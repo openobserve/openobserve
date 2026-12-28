@@ -73,9 +73,6 @@ pub enum FolderError {
     #[error("Folder contains synthetics. Please move/delete synthetics from folder.")]
     DeleteWithSynthetics,
 
-    /// An error that occurs when trying to delete a folder that contains workflows.
-    #[error("Folder contains workflows. Please move/delete workflows from folder.")]
-    DeleteWithWorkflows,
     /// An error that occurs when trying to delete a folder that contains prompts.
     #[error("Folder contains prompts. Please move/delete prompts from folder.")]
     DeleteWithPrompts,
@@ -164,6 +161,25 @@ pub async fn save_folder(
     Ok(folder)
 }
 
+fn default_folder() -> Folder {
+    Folder {
+        folder_id: DEFAULT_FOLDER.to_owned(),
+        name: DEFAULT_FOLDER.to_owned(),
+        description: DEFAULT_FOLDER.to_owned(),
+        icon: None,
+    }
+}
+
+/// Lists the default folder the first downtime creates, so an empty list only means no access.
+fn with_first_use_default(mut folders: Vec<Folder>, folder_type: FolderType) -> Vec<Folder> {
+    if folder_type == FolderType::Downtimes
+        && !folders.iter().any(|f| f.folder_id == DEFAULT_FOLDER)
+    {
+        folders.insert(0, default_folder());
+    }
+    folders
+}
+
 /// Returns the org's default folder of the given type, creating it if this is the first use.
 ///
 /// Safe to call concurrently: the folder is created idempotently, so a request that loses the race
@@ -174,15 +190,8 @@ pub async fn ensure_default_folder(
     org_id: &str,
     folder_type: FolderType,
 ) -> Result<Folder, FolderError> {
-    let default_folder = Folder {
-        folder_id: DEFAULT_FOLDER.to_owned(),
-        name: DEFAULT_FOLDER.to_owned(),
-        description: DEFAULT_FOLDER.to_owned(),
-        icon: None,
-    };
-
     let (_id, folder, created) =
-        table::folders::get_or_create(org_id, default_folder, folder_type).await?;
+        table::folders::get_or_create(org_id, default_folder(), folder_type).await?;
     if !created {
         return Ok(folder);
     }
@@ -261,13 +270,13 @@ pub async fn list_folders(
 ) -> Result<Vec<Folder>, FolderError> {
     let permitted_folders = permitted_folders(org_id, user_id, folder_type).await?;
     let folders = table::folders::list_folders(org_id, folder_type).await?;
+    let folders = with_first_use_default(folders, folder_type);
     #[cfg(feature = "enterprise")]
     let folder_ofga_model = match folder_type {
         FolderType::Dashboards => OFGA_MODELS.get("folders").unwrap().key,
         FolderType::Alerts => OFGA_MODELS.get("alert_folders").unwrap().key,
         FolderType::Reports => OFGA_MODELS.get("report_folders").unwrap().key,
         FolderType::Synthetics => OFGA_MODELS.get("synthetic_folder").unwrap().key,
-        FolderType::Workflows => OFGA_MODELS.get("workflow_folder").unwrap().key,
         FolderType::Downtimes => OFGA_MODELS.get("downtime_folders").unwrap().key,
         FolderType::Prompts => OFGA_MODELS.get("prompt_folders").unwrap().key,
         FolderType::Fleets => OFGA_MODELS.get("fleets").unwrap().key,
@@ -395,18 +404,6 @@ pub async fn delete_folder(
                 }
             }
         }
-        FolderType::Workflows => {
-            // `folder_id` is the user-facing id from the URL; the workflows
-            // table stores the folder's primary key, so translate before
-            // counting. A missing folder falls through to the `exists` check
-            // below, which reports NotFound.
-            if let Some(folder_pk) =
-                table::folders::get_pk_by_name(org_id, folder_id, folder_type).await?
-                && table::workflows::count_by_folder(org_id, &folder_pk).await? > 0
-            {
-                return Err(FolderError::DeleteWithWorkflows);
-            }
-        }
         FolderType::Downtimes => {
             if let Some(folder_pk) =
                 table::folders::get_pk_by_name(org_id, folder_id, folder_type).await?
@@ -465,7 +462,6 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), FolderError> {
         FolderType::Alerts,
         FolderType::Reports,
         FolderType::Synthetics,
-        FolderType::Workflows,
         FolderType::Prompts,
         FolderType::Downtimes,
     ];
@@ -502,7 +498,6 @@ fn folder_type_ofga_name(folder_type: FolderType) -> &'static str {
         FolderType::Alerts => "alert_folders",
         FolderType::Reports => "report_folders",
         FolderType::Synthetics => "synthetic_folder",
-        FolderType::Workflows => "workflow_folder",
         FolderType::Downtimes => "downtime_folders",
         FolderType::Prompts => "prompt_folders",
         FolderType::Fleets => "fleets",
@@ -561,10 +556,6 @@ async fn permitted_folders(
         FolderType::Synthetics => (
             OFGA_MODELS.get("synthetic_folder").unwrap().key,
             OFGA_MODELS.get("synthetics").unwrap().key,
-        ),
-        FolderType::Workflows => (
-            OFGA_MODELS.get("workflow_folder").unwrap().key,
-            OFGA_MODELS.get("workflows").unwrap().key,
         ),
         FolderType::Downtimes => (
             OFGA_MODELS.get("downtime_folders").unwrap().key,
@@ -692,6 +683,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_default_downtime_folder_is_listed_before_first_use() {
+        let ids =
+            |folders: Vec<Folder>| folders.into_iter().map(|f| f.folder_id).collect::<Vec<_>>();
+        for (folder_type, stored, listed) in [
+            (FolderType::Downtimes, vec![], vec!["default"]),
+            (
+                FolderType::Downtimes,
+                vec!["payments"],
+                vec!["default", "payments"],
+            ),
+            (
+                FolderType::Downtimes,
+                vec!["payments", "default"],
+                vec!["payments", "default"],
+            ),
+            (FolderType::Alerts, vec![], vec![]),
+        ] {
+            let stored = stored.into_iter().map(alert_folder).collect();
+            assert_eq!(ids(with_first_use_default(stored, folder_type)), listed);
+        }
+    }
+
     #[tokio::test]
     async fn test_alert_folder_holding_a_composite_is_not_deleted() {
         use infra::table::entity::alert_composites;
@@ -722,7 +736,6 @@ mod tests {
             enabled: Set(true),
             silence_seconds: Set(0),
             creates_incident: Set(false),
-            workflows: Set(serde_json::json!([])),
             priority: Set(None),
             tags: Set(None),
             owner: Set(None),

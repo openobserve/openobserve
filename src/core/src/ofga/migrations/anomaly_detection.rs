@@ -79,6 +79,7 @@ pub async fn migrate_anomaly_detection<C: ConnectionTrait>(db: &C) -> Result<(),
                 &mut tuples,
             );
             authorizer::authz::get_parent_tuple(
+                &config.org_id,
                 &folder_name,
                 alert_folders_ofga_type,
                 &object,

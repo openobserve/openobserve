@@ -34,7 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
 
-    <div class="flex min-h-0 flex-1">
+    <div class="flex min-h-0 flex-1 @max-3xl/page:flex-col">
       <ModuleRail
         v-show="activeTab === 'permissions' && permissionsUiType === 'table'"
         v-model="activeModule"
@@ -208,7 +208,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
         <div class="z-2 mt-2.5 flex w-full flex-shrink-0 justify-end">
           <div
-            class="bg-card-glass-bg border-border-default flex w-full items-center justify-end gap-2 border-t px-3 py-2"
+            class="bg-card-glass-bg border-border-default flex w-full flex-wrap items-center justify-end gap-2 border-t px-3 py-2"
           >
             <!-- Table view only: JSON edits stage when the view switches back, which would overwrite an undo made here. -->
             <OTooltip
@@ -301,6 +301,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { updateRoleMutation } from "@/services/iam.queries";
 import { useOrgId } from "@/composables/query/useOrgId";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { useMutation } from "@tanstack/vue-query";
 import { resourcesQuery } from "@/services/iam.queries";
 import { queryClient } from "@/composables/query/queryClient";
@@ -452,7 +453,8 @@ const licenseDenied = ref<string[] | null>(null);
 const permissionsUiType = ref("table");
 
 // Held here, not in RoleSummary, so a closed Presets panel stays closed when a module is opened and left.
-const presetsOpen = ref(true);
+const narrowPage = useNarrowPage();
+const presetsOpen = ref(!narrowPage.value);
 
 const { getStreams } = useStreams(t);
 
@@ -541,8 +543,10 @@ useRoleFocusLink({
 const resourceLabel = (key: string) =>
   permissionsState.resources.find((resource: any) => resource.key === key)?.display_name ?? key;
 
-const moduleLabel = (key: string) =>
-  MODULE_COPY[key] ? t(MODULE_COPY[key].labelKey, moduleCopyParams) : raw(resourceLabel(key));
+const moduleLabel = (key: string) => {
+  const labelKey = MODULE_COPY[key]?.labelKey;
+  return labelKey ? t(labelKey, moduleCopyParams) : raw(resourceLabel(key));
+};
 
 const railModules = computed<RailModule[]>(() =>
   roleModules.value.map((module) => {

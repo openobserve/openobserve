@@ -8,6 +8,8 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -15,6 +17,7 @@ import { useI18nTyped, type I18nText } from "@/types/i18n";
 
 import type {
   OTableRowAction,
+  OTableRowActionItem,
   OTableRowActionMark,
   OTableRowActionPlacement,
   OTableRowValue,
@@ -44,7 +47,12 @@ interface ResolvedAction {
   disabled: boolean;
   reason: I18nText | undefined;
   loading: OTableRowActionMark | undefined;
+  items: OTableRowActionItem[];
 }
+
+const itemsOf = (a: OTableRowAction) => a.items?.(props.row) ?? [];
+const itemReason = (it: OTableRowActionItem) =>
+  typeof it.disabled === "string" ? it.disabled : undefined;
 
 const read = <T,>(value: OTableRowValue<T>): T =>
   typeof value === "function" ? (value as (row: any) => T)(props.row) : value;
@@ -56,13 +64,17 @@ const badgeOf = (item: ResolvedAction, placement: OTableRowActionPlacement) =>
   mark(item.action.badge?.(props.row, placement));
 
 const ordered = computed<ResolvedAction[]>(() => {
-  const visible = props.actions.filter((a) => a.visible?.(props.row) ?? true);
+  const visible = props.actions.filter(
+    (a) => (a.visible?.(props.row) ?? true) && (!a.items || itemsOf(a).length > 0),
+  );
   const rank = (a: OTableRowAction) => (a.id === "edit" ? 0 : a.id === "delete" ? 2 : 1);
   return [0, 1, 2]
     .flatMap((r) => visible.filter((a) => rank(a) === r))
     .map((action) => {
       const state = action.disabled?.(props.row) ?? false;
       const loading = mark(action.loading?.(props.row));
+      const items = itemsOf(action);
+      const allOff = items.length > 0 && items.every((it) => it.disabled);
       const tone = action.tone === undefined ? undefined : read(action.tone);
       return {
         action,
@@ -73,9 +85,13 @@ const ordered = computed<ResolvedAction[]>(() => {
         shortcut: action.shortcut === undefined ? action.id : read(action.shortcut),
         dataTest:
           action.dataTest?.(props.row, props.index ?? 0) ?? `o2-table-row-action-${action.id}`,
-        disabled: state !== false || !!loading,
-        reason: typeof state === "string" ? state : loading?.label,
+        disabled: state !== false || !!loading || allOff,
+        reason:
+          typeof state === "string"
+            ? state
+            : (loading?.label ?? (allOff ? itemReason(items[0]) : undefined)),
         loading,
+        items,
       };
     });
 });
@@ -84,7 +100,9 @@ const inlineIds = computed<Set<string>>(() => {
   const all = ordered.value.map((r) => r.action);
   if (isMobile.value) return new Set();
   if (all.length <= MAX_INLINE) return new Set(all.map((a) => a.id));
-  const marked = all.filter((a) => a.inline).slice(0, INLINE_WITH_MENU);
+  const pinned = (a: OTableRowAction) =>
+    typeof a.inline === "function" ? a.inline(props.row) : a.inline;
+  const marked = all.filter(pinned).slice(0, INLINE_WITH_MENU);
   const fill = all.filter((a) => !marked.includes(a)).slice(0, INLINE_WITH_MENU - marked.length);
   return new Set([...marked, ...fill].map((a) => a.id));
 });
@@ -100,8 +118,16 @@ const moreTest = computed(() =>
     : (props.moreDataTest ?? "o2-table-row-more-actions"),
 );
 
+const hasMenu = (item: ResolvedAction) => item.items.length > 1;
+
 function run(item: ResolvedAction): void {
-  if (!item.disabled) item.action.onSelect(props.row);
+  if (item.disabled) return;
+  if (item.items.length === 1) item.items[0].onSelect();
+  else if (!hasMenu(item)) item.action.onSelect?.(props.row);
+}
+
+function pick(it: OTableRowActionItem): void {
+  if (!it.disabled) it.onSelect();
 }
 </script>
 
@@ -120,6 +146,43 @@ function run(item: ResolvedAction): void {
         <OSpinner size="xs" />
         <OTooltip :content="item.loading.label ?? item.label" />
       </span>
+      <ODropdown v-else-if="hasMenu(item)" side="bottom" align="end">
+        <template #trigger>
+          <OButton
+            :variant="
+              item.destructive ? 'ghost-destructive' : item.success ? 'ghost-success' : 'ghost'
+            "
+            size="icon-xs-sq"
+            :icon-left="item.icon"
+            :aria-label="badgeOf(item, 'inline')?.label ?? item.label"
+            :disabled="item.disabled"
+            focusable-unavailable
+            :data-row-action="item.shortcut"
+            :data-test="item.dataTest"
+            @click.stop
+          >
+            <OTooltip :content="item.reason ?? badgeOf(item, 'inline')?.label ?? item.label" />
+            <template v-if="item.reason" #unavailable-reason>{{ item.reason }}</template>
+            <span
+              v-if="badgeOf(item, 'inline')"
+              class="bg-button-pending-bg ring-button-pending-bg/30 pointer-events-none absolute -end-1 -top-1 size-2.5 rounded-full ring-4"
+              aria-hidden="true"
+              :data-test="badgeOf(item, 'inline')?.dataTest ?? `${item.dataTest}-badge`"
+            />
+          </OButton>
+        </template>
+        <ODropdownItem
+          v-for="it in item.items"
+          :key="it.id"
+          :disabled="!!it.disabled"
+          focusable-unavailable
+          :description="itemReason(it) ?? it.description"
+          :data-test="`${item.dataTest}-item-${it.id}`"
+          @select="pick(it)"
+        >
+          <span>{{ it.label }}</span>
+        </ODropdownItem>
+      </ODropdown>
       <OButton
         v-else
         :variant="item.destructive ? 'ghost-destructive' : item.success ? 'ghost-success' : 'ghost'"
@@ -175,7 +238,29 @@ function run(item: ResolvedAction): void {
       </template>
       <template v-for="(item, index) in menu" :key="item.action.id">
         <ODropdownSeparator v-if="item.action.id === 'delete' && index > 0" />
+        <ODropdownSub
+          v-if="hasMenu(item)"
+          :text-value="item.label"
+          :disabled="item.disabled"
+          :description="item.reason"
+          :data-test="`${item.dataTest}-menu`"
+        >
+          <template #icon-left><OIcon :name="item.icon" size="sm" /></template>
+          <template #trigger>{{ item.label }}</template>
+          <ODropdownItem
+            v-for="it in item.items"
+            :key="it.id"
+            :disabled="!!it.disabled"
+            focusable-unavailable
+            :description="itemReason(it) ?? it.description"
+            :data-test="`${item.dataTest}-item-${it.id}`"
+            @select="pick(it)"
+          >
+            <span>{{ it.label }}</span>
+          </ODropdownItem>
+        </ODropdownSub>
         <ODropdownItem
+          v-else
           :icon-left="item.icon"
           :variant="item.destructive ? 'destructive' : 'default'"
           :disabled="item.disabled"

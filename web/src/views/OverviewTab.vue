@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div
       v-if="showOverviewCards"
-      class="grid grid-cols-[1.15fr_1fr] gap-3 max-lg:grid-cols-1"
+      class="grid grid-cols-[1.15fr_1fr] gap-3 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
       data-test="overview-alerts-health-grid"
     >
       <OverviewAlertsCard
@@ -129,7 +129,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-for="inc in incidents"
           :key="inc.id"
-          class="group bg-surface-panel border-b-border-default flex items-center gap-3 border-s-[0.1875em] border-b-[0.0625em] px-3 py-2 last:border-b-0"
+          class="group bg-surface-panel border-b-border-default flex items-center gap-3 border-s-[0.1875em] border-b-[0.0625em] px-3 py-2 last:border-b-0 max-md:flex-wrap max-md:gap-y-1"
           :class="incidentRowClass(inc.severity)"
         >
           <span class="flex shrink-0 items-center" :class="incidentIconClass(inc.severity)">
@@ -143,7 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </svg>
           </span>
-          <div class="min-w-0 flex-1">
+          <div class="min-w-0 flex-1 max-md:basis-[calc(100%-2rem)]">
             <div class="text-text-body flex flex-wrap items-center gap-1 text-sm">
               <OTag type="severity" :value="(inc.severity || 'p4').toLowerCase()" />
               {{ inc.title || t("overview.untitledIncident") }}
@@ -159,7 +159,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </div>
           </div>
-          <div class="flex w-48 shrink-0 items-center gap-[0.3rem] whitespace-nowrap">
+          <div
+            class="flex w-48 shrink-0 items-center gap-[0.3rem] whitespace-nowrap max-md:ms-7 max-md:w-auto max-md:flex-1"
+          >
             <span class="text-text-secondary min-w-[4.5rem] text-xs">{{
               relativeTime_(inc.first_alert_at)
             }}</span>
@@ -223,6 +225,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("overview.activeIncidents") }}
         </OText>
       </div>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only while it opens the upgrade dialog, with Enter and Space -->
       <div
         class="border-border-default bg-surface-subtle rounded-surface focus-visible:ring-button-ghost-focus-ring flex items-center gap-3 border border-[0.0625em] px-4 py-5 transition-colors focus-visible:ring-3 focus-visible:outline-none"
         :class="{ 'hover:border-accent cursor-pointer': !incidentsLicenseLocked }"
@@ -241,7 +244,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div
       v-if="showOverviewCards"
-      class="grid grid-cols-[2fr_1fr] gap-3 max-lg:grid-cols-1"
+      class="grid grid-cols-[2fr_1fr] gap-3 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
       data-test="overview-streams-limit-grid"
     >
       <OverviewTopStreamsCard
@@ -358,6 +361,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="flex [scrollbar-width:none] flex-row gap-2 overflow-x-auto [&::-webkit-scrollbar]:hidden"
             @scroll="onSvcScroll"
           >
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- focusable, with Enter and Space; a button role would wrap the lock button inside -->
             <div
               v-for="svc in services"
               :key="svc.id"
@@ -490,6 +494,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("overview.services") }}
           </OText>
         </div>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only while it opens the upgrade dialog, with Enter and Space -->
         <div
           class="border-border-default bg-surface-subtle rounded-surface focus-visible:ring-button-ghost-focus-ring flex items-center gap-3 border border-[0.0625em] px-4 py-5 transition-colors focus-visible:ring-3 focus-visible:outline-none"
           :class="{ 'hover:border-accent cursor-pointer': !servicesLicenseLocked }"
@@ -515,6 +520,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <!-- Service node side panel (latency / RED charts) -->
       <template v-if="incidentsAccess.allowed && selectedService">
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- click-away area; the side panel has a close button -->
         <div
           v-if="servicePanelVisible"
           class="fixed inset-0 z-99 bg-transparent"
@@ -798,7 +804,16 @@ import { orgSummaryQuery } from "@/services/organizations.queries";
 import { STREAM_PROBE_PAGE, streamPageQuery, streamProbeQuery } from "@/services/stream.queries";
 import { readFirstDataRecord } from "@/composables/firstEvent/useFirstDataNotice";
 import { USER_DATA_STREAM_TYPES, userDataStreams } from "@/utils/internalStreams";
-import { ref, reactive, computed, defineAsyncComponent, onMounted, watch, nextTick } from "vue";
+import {
+  ref,
+  reactive,
+  computed,
+  defineAsyncComponent,
+  onErrorCaptured,
+  onMounted,
+  watch,
+  nextTick,
+} from "vue";
 
 import { raw, useI18nTyped } from "@/types/i18n";
 import { b64EncodeUnicode } from "@/utils/zincutils";
@@ -837,9 +852,9 @@ import { type OverviewDestination, type OverviewSignal } from "./overview/overvi
 import { overviewKeys } from "@/services/overview.querykeys";
 import type { IncidentsTile, OrgOverview } from "@/ts/interfaces/overview";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
-import ServiceGraphNodeSidePanel from "@/plugins/traces/ServiceGraphNodeSidePanel.vue";
 import { buildViewTracesFilter } from "@/plugins/traces/viewTracesHandoff";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "@/utils/traces/serviceHealth";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -850,6 +865,10 @@ import type { AiChatHandoff } from "@/plugins/traces/utils/traceAiPayload";
 
 const AlertHistoryDrawer = defineAsyncComponent(
   () => import("@/components/alerts/AlertHistoryDrawer.vue"),
+);
+// Mounts only after a service card click, so its chart code loads then.
+const ServiceGraphNodeSidePanel = defineAsyncComponent(
+  () => import("@/plugins/traces/ServiceGraphNodeSidePanel.vue"),
 );
 
 const { t } = useI18nTyped();
@@ -1802,6 +1821,13 @@ const closeServicePanel = () => {
   servicePanelVisible.value = false;
   selectedService.value = null;
 };
+
+// A failed panel chunk would leave only the click-catching backdrop over the page.
+onErrorCaptured((_err, instance) => {
+  if (instance?.$.type !== ServiceGraphNodeSidePanel) return;
+  closeServicePanel();
+  toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+});
 
 const goToIncident = (inc: any) => {
   trackDrilldown("incident");

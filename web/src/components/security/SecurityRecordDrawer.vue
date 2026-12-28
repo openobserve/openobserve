@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Non-modal so the list beside it stays live; j/k step through that list without closing. -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -29,6 +29,8 @@ export interface RecordTab {
   label: string;
   icon?: IconName;
   count?: number | null;
+  /** Says what the count counts. */
+  countTip?: I18nText;
 }
 
 type DrawerTone = SeverityTone | "primary" | "neutral" | "success";
@@ -51,6 +53,8 @@ const props = withDefaults(
     shareUrl?: string;
     loading?: boolean;
     dataTest?: string;
+    /** Width in percent of the viewport. */
+    width?: number;
   }>(),
   {
     tone: "primary",
@@ -60,6 +64,7 @@ const props = withDefaults(
     total: null,
     loading: false,
     dataTest: "security-record-drawer",
+    width: 50,
   },
 );
 
@@ -162,7 +167,7 @@ const shownFacts = computed(() =>
   <ODrawer
     :open="open"
     side="right"
-    :width="50"
+    :width="width"
     seamless
     :modal="false"
     :aria-label="eyebrow ? `${eyebrow}: ${title}` : title"
@@ -304,8 +309,8 @@ const shownFacts = computed(() =>
                 <span
                   v-if="tb.count"
                   class="bg-surface-subtle text-text-secondary text-2xs rounded-full px-1.5 font-semibold tabular-nums"
-                  >{{ tb.count }}</span
-                >
+                  >{{ tb.count }}<OTooltip v-if="tb.countTip" :content="tb.countTip"
+                /></span>
               </span>
             </OTab>
           </OTabs>

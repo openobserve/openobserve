@@ -30,6 +30,8 @@ export interface LogsValuesSource {
   searchValues: (name: string, term: string) => void;
   loadMoreValues: (name: string) => void;
   valuesRequest: (field: PanelField) => ValuesRequest;
+  /** True when an open field's counts come from SQL whose WHERE the values API drops. */
+  countsWholeStream: (field: PanelField) => boolean;
 }
 
 export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
@@ -54,6 +56,7 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
   const sizePerField = ref<Record<string, number>>({});
   const keywordPerField = ref<Record<string, string>>({});
   const pinnedRange = ref<Record<string, TimeRange>>({});
+  const pinnedWholeStream = ref<Record<string, boolean>>({});
 
   const isExpandable = (field: PanelField) =>
     field.isSchemaField && field.showValues && !(field.ftsKey && !deps.showFtsFieldValues());
@@ -72,6 +75,7 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
       field.streams ?? searchObj.data.stream.selectedStream,
       range,
     );
+    pinnedWholeStream.value[name] = !!plan.wholeStream;
     payloadsPerField.value[name] = plan.payloads;
     if (plan.error !== undefined) {
       setFieldError(name, plan.error);
@@ -103,6 +107,7 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
     delete sizePerField.value[name];
     delete keywordPerField.value[name];
     delete pinnedRange.value[name];
+    delete pinnedWholeStream.value[name];
     forgetUnfiltered(name);
     resetFieldValues(name);
     expandedFields.value = expandedFields.value.filter((id) => id !== name);
@@ -158,11 +163,15 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
     sizePerField.value = {};
     keywordPerField.value = {};
     pinnedRange.value = {};
+    pinnedWholeStream.value = {};
     fieldValues.value = {};
   };
 
   // Open lists belong to the streams they were fetched from.
   watch(() => deps.streamsKey(), resetValues);
+
+  // Read from the request the shown counts came from, not from the editor.
+  const countsWholeStream = (field: PanelField): boolean => !!pinnedWholeStream.value[field.name];
 
   const valuesRequest = (field: PanelField): ValuesRequest => {
     const range = pinnedRange.value[field.name] ?? valuesTimeRange(searchObj);
@@ -184,5 +193,6 @@ export function useLogsValuesSource(deps: LogsValuesDeps): LogsValuesSource {
     searchValues,
     loadMoreValues,
     valuesRequest,
+    countsWholeStream,
   };
 }

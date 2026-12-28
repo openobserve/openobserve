@@ -165,6 +165,8 @@ fn index_schema() -> Schema {
 }
 
 async fn ensure_index_stream(org_id: &str, source_stream: &str, index_stream: &str) -> Result<()> {
+    const LOOKUP_FIELDS: [&str; 2] = ["trace_id", "session_id"];
+
     let schema_cache = infra::schema::get_cache(org_id, index_stream, StreamType::Metadata)
         .await
         .map_err(|e| Error::Message(format!("load trace time index schema: {e}")))?;
@@ -196,7 +198,6 @@ async fn ensure_index_stream(org_id: &str, source_stream: &str, index_stream: &s
                 enable_distinct_fields: false,
                 ..Default::default()
             });
-    const LOOKUP_FIELDS: [&str; 2] = ["trace_id", "session_id"];
     let missing_lookup_field = LOOKUP_FIELDS.iter().any(|field| {
         !index_settings
             .bloom_filter_fields
@@ -331,9 +332,10 @@ mod tests {
             infra::file_list::stream_key_violation(org_id, StreamType::Traces, &source).is_none()
         );
         let index_stream = get_trace_time_index_stream_name(&source);
-        let bounded =
+        assert!(
             infra::file_list::stream_key_violation(org_id, StreamType::Metadata, &index_stream)
-                .is_some();
+                .is_some()
+        );
 
         write(
             org_id,
@@ -342,10 +344,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            infra::schema::exists(org_id, StreamType::Metadata, &index_stream).await,
-            !bounded
-        );
+        assert!(!infra::schema::exists(org_id, StreamType::Metadata, &index_stream).await);
     }
 
     #[test]

@@ -38,6 +38,7 @@ vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
     listAgents: async () => ({
       agents: [
         { name: "omp", source_stream: "agents_stream", env: "staging" },
+        { name: "claude-code", source_stream: "agents_stream", tracks_subagents: true },
         { name: "shared", source_stream: "agents_stream", env: "prod" },
         { name: "shared", source_stream: "other_stream", env: "prod" },
       ],
@@ -65,6 +66,16 @@ describe("useLlmPageScope", () => {
     await nextTick();
     expect(agentName.value).toBeNull();
     expect(scope.value).toBe("");
+  });
+
+  // Before, Users and Budgets scoped by gen_ai_agent_name alone and missed subagent spend.
+  it("includes the picked agent's subagents when its stream stores the root agent", async () => {
+    const { agentName, scope } = await loaded();
+    agentName.value = "claude-code";
+    expect(scope.value).toContain("gen_ai_root_agent_name = 'claude-code'");
+    agentName.value = "omp";
+    expect(scope.value).not.toContain("gen_ai_root_agent_name");
+    expect(scope.value).toContain("gen_ai_agent_name = 'omp'");
   });
 
   it("keeps the agent when the new stream has it too", async () => {

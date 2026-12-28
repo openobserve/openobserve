@@ -31,11 +31,10 @@ use sea_orm::{ConnectionTrait, Statement};
 const ORG: &str = "acme";
 const MASTER: [u8; 64] = [7; 64];
 const DEK: [u8; 64] = [3; 64];
-const PRE_STORE_KINDS: [SecretOwnerKind; 4] = [
+const PRE_STORE_KINDS: [SecretOwnerKind; 3] = [
     SecretOwnerKind::Task,
     SecretOwnerKind::Scorer,
     SecretOwnerKind::PromptWebhook,
-    SecretOwnerKind::WorkflowTrigger,
 ];
 
 async fn run(sql: &str) {

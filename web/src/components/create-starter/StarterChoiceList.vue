@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- The ways to start, one row each, the form last; arrow keys move between rows. -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the row buttons inside -->
   <div
     ref="listEl"
     class="flex flex-col gap-2"
@@ -36,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click="emit('pick', pane.id)"
     />
     <StarterChoiceRow
+      v-if="formLabel && formDescription"
       icon="edit-note"
       :label="formLabel"
       :description="formDescription"
@@ -54,8 +56,9 @@ import { PANE_ICON, type StarterPane } from "./createStarter.types";
 
 defineProps<{
   panes: readonly StarterPane[];
-  formLabel: I18nText;
-  formDescription: I18nText;
+  /** Unset where the form is already open, so no row leads nowhere. */
+  formLabel?: I18nText;
+  formDescription?: I18nText;
 }>();
 
 const emit = defineEmits<{ pick: [id: StarterPane["id"]]; form: [] }>();

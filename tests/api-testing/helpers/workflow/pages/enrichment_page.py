@@ -60,16 +60,6 @@ class EnrichmentPage:
             'Custom-Header': 'value'
         }
 
-        # Build auth_ext cookie
-        auth_ext_dict = {
-            "auth_ext": "",
-            "refresh_token": "",
-            "request_time": 0,
-            "expires_in": 0
-        }
-        auth_ext_json = json.dumps(auth_ext_dict)
-        auth_ext_b64 = base64.b64encode(auth_ext_json.encode()).decode()
-
         # Build auth_tokens cookie
         access_token = "Basic " + base64.b64encode((user_email + ":" + user_password).encode()).decode()
         auth_tokens_dict = {
@@ -81,7 +71,6 @@ class EnrichmentPage:
 
         # Final cookies dictionary
         cookies = {
-            'auth_ext': auth_ext_b64,
             'auth_tokens': auth_tokens_b64
         }
 

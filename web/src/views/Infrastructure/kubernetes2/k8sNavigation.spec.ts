@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { b64DecodeUnicode } from "@/utils/formatters";
 import {
+  eventsLogsRoute,
   metricsRoute,
   metricsTarget,
   pickTracesStream,
@@ -104,5 +105,34 @@ describe("pickTracesStream", () => {
     expect(pickTracesStream(["zeta", "default", "alpha"])).toBe("default");
     expect(pickTracesStream(["zeta", "alpha"])).toBe("alpha");
     expect(pickTracesStream([])).toBeNull();
+  });
+});
+
+describe("eventsLogsRoute", () => {
+  const logs = (cluster: string, stream = "team_a_k8s_events") =>
+    (eventsLogsRoute({ orgId: "default", start: 1000, end: 2000, stream, cluster }) as any).query;
+
+  it("opens the stream pre-filled with the cluster filter over the same range", () => {
+    const q = logs("cluster-a");
+    expect(q).toMatchObject({
+      stream: "team_a_k8s_events",
+      stream_type: "logs",
+      from: "1000",
+      to: "2000",
+      org_identifier: "default",
+      sql_mode: "false",
+      quick_mode: "false",
+    });
+    expect(b64DecodeUnicode(q.query)).toBe("k8s_cluster = 'cluster-a'");
+  });
+
+  it("escapes single quotes in the cluster name", () => {
+    expect(b64DecodeUnicode(logs("o'brien").query)).toBe("k8s_cluster = 'o''brien'");
+  });
+
+  it("targets the Logs page", () => {
+    expect(
+      (eventsLogsRoute({ orgId: "d", start: 1, end: 2, stream: "s", cluster: "c" }) as any).path,
+    ).toBe("/logs");
   });
 });

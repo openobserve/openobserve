@@ -169,7 +169,7 @@ def test_a_composite_or_anomaly_alert_cannot_be_temporary(alerts):
         {
             "alert_type": "composite", "name": composite, "description": "lease", "enabled": True,
             "destinations": ["auto_p0_dest"], "template": "auto_p0_tmpl", "context_attributes": {},
-            "trigger_condition": {"silence": 0}, "creates_incident": False, "workflows": [],
+            "trigger_condition": {"silence": 0}, "creates_incident": False,
             "priority": 2, "tags": [],
             "composite_condition": {
                 "expression": f"{{{child}}}", "warning_counts_as_firing": True, "stale_child_policy": "use_last_state",

@@ -8,8 +8,9 @@ import { ingestBase } from '../../utils/ingest-url.js';
 const testLogger = require('../../utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, refreshCloudConfig } = require('../../utils/cloud-auth.js');
 
-// Streams this worker process has already loaded the fixture into.
-const ingestedStreams = new Set();
+// Rows are stamped at ingest time, so re-post after 8 minutes to keep data inside a panel's default 15-minute range.
+const ingestedStreams = new Map();
+const INGESTED_STREAM_MAX_AGE_MS = 8 * 60 * 1000;
 
 // Exported function to remove UTF characters
 const removeUTFCharacters = (text) => {
@@ -86,15 +87,15 @@ export const ingestion = async (page, streamName = "e2e_automate") => {
     throw new Error("Required environment variables are not set");
   }
 
-  // Every beforeEach re-posts this fixture, but the rows are identical and the org is
-  // shared, so repeats add nothing observable while costing ~90 s of each test's
-  // 180 s budget on cloud — enough on its own to time out the longer specs.
+  // Skip repeat posts within the max age: each costs ~90 s of a test's 180 s cloud budget.
   const ingestKey = `${getOrgIdentifier()}:${streamName}`;
-  if (ingestedStreams.has(ingestKey)) {
+  const ingestedAt = ingestedStreams.get(ingestKey);
+  if (ingestedAt && Date.now() - ingestedAt < INGESTED_STREAM_MAX_AGE_MS) {
     return { skipped: true };
   }
 
   try {
+    const postedAt = Date.now();
     const fetchResponse = await postWithRetry(page, streamName, logsdata, "Ingestion");
 
     if (!fetchResponse.ok) {
@@ -104,7 +105,7 @@ export const ingestion = async (page, streamName = "e2e_automate") => {
       );
     }
 
-    ingestedStreams.add(ingestKey);
+    ingestedStreams.set(ingestKey, postedAt);
     return await fetchResponse.json();
   } catch (error) {
     testLogger.error("Ingestion failed", { error: error.message, cause: String(error.cause ?? '') });

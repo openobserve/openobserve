@@ -162,12 +162,16 @@ describe("ONavGroup", () => {
     });
   }
 
+  function root(w = wrapper) {
+    return w.get('[data-test^="nav-group-"]');
+  }
+
   function flyout() {
     return wrapper.find('[data-test="nav-group-flyout-data"]');
   }
 
   async function hoverOpen() {
-    await wrapper.trigger("mouseenter");
+    await root().trigger("mouseenter");
     vi.advanceTimersByTime(OPEN_DELAY);
     await flushPromises();
   }
@@ -176,7 +180,7 @@ describe("ONavGroup", () => {
     wrapper = mountGroup();
     expect(flyout().exists()).toBe(false);
 
-    await wrapper.trigger("mouseenter");
+    await root().trigger("mouseenter");
     // Still within the debounce window — not open yet.
     vi.advanceTimersByTime(OPEN_DELAY - 1);
     await flushPromises();
@@ -247,7 +251,7 @@ describe("ONavGroup", () => {
   it("positions the flyout after the rail in LTR", async () => {
     document.documentElement.dir = "ltr";
     wrapper = mountGroup();
-    vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
+    vi.spyOn(root().element, "getBoundingClientRect").mockReturnValue({
       left: 10,
       right: 98,
       top: 40,
@@ -272,7 +276,7 @@ describe("ONavGroup", () => {
       spies.push(vi.spyOn(window, "innerHeight", "get").mockReturnValue(500));
       wrapper = mountGroup();
       spies.push(
-        vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
+        vi.spyOn(root().element, "getBoundingClientRect").mockReturnValue({
           left: 10,
           right: 98,
           top: 300,
@@ -350,7 +354,7 @@ describe("ONavGroup", () => {
       wrapper = mountGroup();
       await wrapper.setProps({ children: kids });
       spies.push(
-        vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
+        vi.spyOn(root().element, "getBoundingClientRect").mockReturnValue({
           left: tileLeft,
           right: tileLeft + 88,
           top: tileTop,
@@ -479,7 +483,7 @@ describe("ONavGroup", () => {
     vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(viewportWidth);
     document.documentElement.dir = "rtl";
     wrapper = mountGroup();
-    vi.spyOn(wrapper.element, "getBoundingClientRect").mockReturnValue({
+    vi.spyOn(root().element, "getBoundingClientRect").mockReturnValue({
       left: viewportWidth - 88,
       right: viewportWidth,
       top: 40,
@@ -677,7 +681,7 @@ describe("ONavGroup", () => {
     const tileLink = () => wrapper.find('[data-test="tile"]').attributes("data-link");
 
     async function hoverOpenInfra() {
-      await wrapper.trigger("mouseenter");
+      await root().trigger("mouseenter");
       vi.advanceTimersByTime(OPEN_DELAY);
       await flushPromises();
     }
@@ -1028,7 +1032,7 @@ describe("ONavGroup", () => {
 
   it("opens the flyout immediately when the tile is clicked during the hover delay", async () => {
     wrapper = mountGroup();
-    await wrapper.trigger("mouseenter");
+    await root().trigger("mouseenter");
     // Click lands before the 120ms hover debounce elapses.
     vi.advanceTimersByTime(OPEN_DELAY / 2);
     await flushPromises();
@@ -1066,7 +1070,7 @@ describe("ONavGroup", () => {
     wrapper = mountGroup();
     await hoverOpen();
 
-    await wrapper.trigger("mouseleave");
+    await root().trigger("mouseleave");
     vi.advanceTimersByTime(CLOSE_DELAY);
     await flushPromises();
     expect(flyout().exists()).toBe(false);
@@ -1077,7 +1081,7 @@ describe("ONavGroup", () => {
     await hoverOpen();
 
     // Leaving the tile schedules the close; entering the flyout cancels it.
-    await wrapper.trigger("mouseleave");
+    await root().trigger("mouseleave");
     await flyout().trigger("mouseenter");
     vi.advanceTimersByTime(CLOSE_DELAY);
     await flushPromises();
@@ -1161,7 +1165,7 @@ describe("ONavGroup", () => {
           stubs: { MenuLink: menuLinkStub, OIcon: oIconStub, teleport: true },
         },
       });
-      await w.trigger("mouseenter");
+      await root(w).trigger("mouseenter");
       vi.advanceTimersByTime(OPEN_DELAY);
       await flushPromises();
       return w;
@@ -1277,7 +1281,7 @@ describe("ONavGroup", () => {
           stubs: { MenuLink: menuLinkStub, OIcon: oIconStub, teleport: true },
         },
       });
-      await w.trigger("mouseenter");
+      await root(w).trigger("mouseenter");
       vi.advanceTimersByTime(OPEN_DELAY);
       await flushPromises();
       return w;
@@ -1398,7 +1402,7 @@ describe("ONavGroup", () => {
           stubs: { MenuLink: menuLinkStub, OIcon: oIconStub, teleport: true },
         },
       });
-      await w.trigger("mouseenter");
+      await root(w).trigger("mouseenter");
       vi.advanceTimersByTime(OPEN_DELAY);
       await flushPromises();
       return { wrapper: w, router };
@@ -1464,7 +1468,7 @@ describe("ONavGroup", () => {
       await w.get('[data-test="nav-group-item-traces-deadlocks-locked"]').trigger("keydown", {
         key: "Enter",
       });
-      await w.trigger("mouseleave");
+      await root(w).trigger("mouseleave");
       vi.advanceTimersByTime(CLOSE_DELAY * 10);
       await flushPromises();
       expect(flyoutEl().exists()).toBe(false);
@@ -1550,7 +1554,7 @@ describe("ONavGroup", () => {
           stubs: { MenuLink: tileStub, OIcon: oIconStub, teleport: true },
         },
       });
-      await w.trigger("mouseenter");
+      await root(w).trigger("mouseenter");
       vi.advanceTimersByTime(OPEN_DELAY);
       await flushPromises();
       return w;
@@ -1648,7 +1652,7 @@ describe("ONavGroup", () => {
     }
 
     async function openFlyout() {
-      await wrapper.trigger("mouseenter");
+      await root().trigger("mouseenter");
       vi.advanceTimersByTime(OPEN_DELAY);
       await flushPromises();
       return wrapper.find('[data-test="nav-group-flyout-data"]');
@@ -1751,18 +1755,18 @@ describe("ONavGroup", () => {
       buildConfig.isEnterprise = "false";
     });
 
-    const workflowsChild: SubnavChild = {
-      titleKey: "menu.workflows",
+    const syntheticsChild: SubnavChild = {
+      titleKey: "menu.synthetic",
       icon: "schema",
-      name: "workflows",
-      feature: "workflows",
+      name: "synthetics",
+      feature: "synthetics",
     };
 
     async function mountWithFeature(state?: "enabled" | "locked" | "hidden") {
       const featureStore = createStore({
         state: () => ({
           theme: "light",
-          zoConfig: { features: state ? { workflows: state } : {} },
+          zoConfig: { features: state ? { synthetics: state } : {} },
           organizationData: {},
           selectedOrganization: { identifier: "default" },
         }),
@@ -1773,7 +1777,7 @@ describe("ONavGroup", () => {
           { path: "/", name: "home", component: { template: "<div />" } },
           { path: "/streams", name: "logstreams", component: { template: "<div />" } },
           { path: "/pipelines", name: "pipelines", component: { template: "<div />" } },
-          { path: "/workflows", name: "workflows", component: { template: "<div />" } },
+          { path: "/synthetics", name: "synthetics", component: { template: "<div />" } },
           {
             path: "/feature-locked/:feature",
             name: "featureLocked",
@@ -1788,7 +1792,7 @@ describe("ONavGroup", () => {
           groupKey: "data",
           title: "Data",
           icon: "database",
-          children: [...children, workflowsChild],
+          children: [...children, syntheticsChild],
           parentItem: { link: "/streams", title: "Data", icon: "database", name: "logstreams" },
         },
         global: {
@@ -1803,38 +1807,40 @@ describe("ONavGroup", () => {
     it("on an OSS build names the missing edition, not a licence, in the tooltip and screen-reader text", async () => {
       buildConfig.isEnterprise = "false";
       await mountWithFeature("locked");
-      const item = flyout().get('[data-test="nav-group-item-workflows-license-lock"]');
-      expect(item.find(".sr-only").text()).toBe("workflows is available in OpenObserve Enterprise");
+      const item = flyout().get('[data-test="nav-group-item-synthetics-license-lock"]');
+      expect(item.find(".sr-only").text()).toBe(
+        "synthetics is available in OpenObserve Enterprise",
+      );
       expect(String(item.findComponent({ name: "OTooltip" }).props("content"))).toBe(
-        "workflows is available in OpenObserve Enterprise",
+        "synthetics is available in OpenObserve Enterprise",
       );
     });
 
     it("shows a locked child as a real link with a gold lock and screen-reader text", async () => {
       const router = await mountWithFeature("locked");
-      const item = flyout().get('[data-test="nav-group-item-workflows-license-lock"]');
+      const item = flyout().get('[data-test="nav-group-item-synthetics-license-lock"]');
       expect(item.element.tagName).toBe("A");
-      expect(item.attributes("href")).toContain("/workflows");
-      const lock = flyout().get('[data-test="nav-group-item-workflows-lock"]');
+      expect(item.attributes("href")).toContain("/synthetics");
+      const lock = flyout().get('[data-test="nav-group-item-synthetics-lock"]');
       expect(lock.classes()).toContain("lock-chip");
       expect(item.find(".sr-only").text()).toContain("Locked");
       await item.trigger("click");
       await flushPromises();
-      expect(router.currentRoute.value.fullPath).toBe("/workflows?org_identifier=default");
+      expect(router.currentRoute.value.fullPath).toBe("/synthetics?org_identifier=default");
     });
 
     it("drops a hidden child", async () => {
       await mountWithFeature("hidden");
-      expect(flyout().find('[data-test="nav-group-item-workflows"]').exists()).toBe(false);
-      expect(flyout().find('[data-test="nav-group-item-workflows-license-lock"]').exists()).toBe(
+      expect(flyout().find('[data-test="nav-group-item-synthetics"]').exists()).toBe(false);
+      expect(flyout().find('[data-test="nav-group-item-synthetics-license-lock"]').exists()).toBe(
         false,
       );
     });
 
     it("renders an enabled or unsent feature as a normal link", async () => {
       await mountWithFeature();
-      expect(flyout().find('[data-test="nav-group-item-workflows"]').exists()).toBe(true);
-      expect(flyout().find('[data-test="nav-group-item-workflows-license-lock"]').exists()).toBe(
+      expect(flyout().find('[data-test="nav-group-item-synthetics"]').exists()).toBe(true);
+      expect(flyout().find('[data-test="nav-group-item-synthetics-license-lock"]').exists()).toBe(
         false,
       );
     });
@@ -1908,12 +1914,12 @@ describe("ONavGroup", () => {
     // Opens Reliability, sizes its flyout, then leaves the tile at `exit` towards it.
     async function openAndLeave(n: number, flyoutRect: DOMRect, exit: { x: number; y: number }) {
       mountPair(n);
-      await wrapper.trigger("mouseenter", { clientX: exit.x - 10, clientY: exit.y });
+      await root().trigger("mouseenter", { clientX: exit.x - 10, clientY: exit.y });
       tick(OPEN_DELAY);
       await flushPromises();
       expect(openFlyout().exists()).toBe(true);
       (openFlyout().element as HTMLElement).getBoundingClientRect = () => flyoutRect;
-      await wrapper.trigger("mouseleave", { clientX: exit.x, clientY: exit.y });
+      await root().trigger("mouseleave", { clientX: exit.x, clientY: exit.y });
     }
 
     function sample(x: number, y: number) {
@@ -1933,7 +1939,7 @@ describe("ONavGroup", () => {
       await openAndLeave(5, rect(92, 100, 310, 300), { x: 80, y: 150 });
       tick(100);
       sample(86, 220);
-      await neighbour.trigger("mouseenter", { clientX: 86, clientY: 220 });
+      await root(neighbour).trigger("mouseenter", { clientX: 86, clientY: 220 });
       tick(OPEN_DELAY);
       await flushPromises();
       expect(infraFlyout().exists()).toBe(false);
@@ -1953,7 +1959,7 @@ describe("ONavGroup", () => {
       await openAndLeave(5, rect(92, 100, 310, 300), { x: 80, y: 150 });
       tick(100);
       sample(86, 400);
-      await neighbour.trigger("mouseenter", { clientX: 86, clientY: 400 });
+      await root(neighbour).trigger("mouseenter", { clientX: 86, clientY: 400 });
       tick(OPEN_DELAY);
       await flushPromises();
       expect(infraFlyout().exists()).toBe(true);
@@ -1965,7 +1971,7 @@ describe("ONavGroup", () => {
       await openAndLeave(5, rect(1130, 100, 1348, 300), { x: 1360, y: 150 });
       tick(100);
       sample(1354, 220);
-      await neighbour.trigger("mouseenter", { clientX: 1354, clientY: 220 });
+      await root(neighbour).trigger("mouseenter", { clientX: 1354, clientY: 220 });
       tick(OPEN_DELAY);
       await flushPromises();
       expect(infraFlyout().exists()).toBe(false);
@@ -1981,7 +1987,7 @@ describe("ONavGroup", () => {
       await openAndLeave(10, rect(92, 100, 310, 500), { x: 80, y: 150 });
       tick(100);
       sample(90, 480);
-      await neighbour.trigger("mouseenter", { clientX: 90, clientY: 480 });
+      await root(neighbour).trigger("mouseenter", { clientX: 90, clientY: 480 });
       tick(OPEN_DELAY);
       await flushPromises();
       expect(infraFlyout().exists()).toBe(false);
@@ -2027,14 +2033,14 @@ describe("ONavGroup", () => {
   describe("rest open (AC-4)", () => {
     it("re-arms the open delay while the pointer moves, and opens 120 ms after it rests", async () => {
       wrapper = mountGroup();
-      await wrapper.trigger("mouseenter", { clientX: 10, clientY: 10 });
+      await root().trigger("mouseenter", { clientX: 10, clientY: 10 });
       vi.advanceTimersByTime(100);
-      await wrapper.trigger("mousemove", { clientX: 30, clientY: 30 });
+      await root().trigger("mousemove", { clientX: 30, clientY: 30 });
       vi.advanceTimersByTime(100);
       await flushPromises();
       expect(flyout().exists()).toBe(false);
       // A jitter within REST_TOLERANCE is still a rest.
-      await wrapper.trigger("mousemove", { clientX: 32, clientY: 31 });
+      await root().trigger("mousemove", { clientX: 32, clientY: 31 });
       vi.advanceTimersByTime(OPEN_DELAY - 100);
       await flushPromises();
       expect(flyout().exists()).toBe(true);
@@ -2042,10 +2048,10 @@ describe("ONavGroup", () => {
 
     it("never opens for a pointer that keeps moving", async () => {
       wrapper = mountGroup();
-      await wrapper.trigger("mouseenter", { clientX: 0, clientY: 0 });
+      await root().trigger("mouseenter", { clientX: 0, clientY: 0 });
       for (let i = 1; i <= 20; i++) {
         vi.advanceTimersByTime(50);
-        await wrapper.trigger("mousemove", { clientX: i * 10, clientY: i * 10 });
+        await root().trigger("mousemove", { clientX: i * 10, clientY: i * 10 });
       }
       await flushPromises();
       expect(flyout().exists()).toBe(false);
@@ -2060,9 +2066,9 @@ describe("ONavGroup", () => {
       document.addEventListener("keydown", listener);
 
       wrapper = mountGroup();
-      await wrapper.trigger("mouseenter", { clientX: 0, clientY: 0 });
+      await root().trigger("mouseenter", { clientX: 0, clientY: 0 });
       vi.advanceTimersByTime(100);
-      await wrapper.trigger("mousemove", { clientX: 40, clientY: 40 });
+      await root().trigger("mousemove", { clientX: 40, clientY: 40 });
       vi.advanceTimersByTime(100);
       await flushPromises();
       expect(keys).not.toContain("Escape");

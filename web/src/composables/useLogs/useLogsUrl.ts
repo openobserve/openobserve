@@ -140,9 +140,7 @@ export function pageFromRequest(req: unknown): { page: number; rows: number | nu
   const size = numberOr(query?.size, null);
   const from = numberOr(query?.from, 0) ?? 0;
   if (size === null || size <= 0) return { page: 1, rows: null };
-  let rows: number | null = null;
-  if (ROWS_PER_PAGE_OPTIONS.includes(size)) rows = size;
-  else if (ROWS_PER_PAGE_OPTIONS.includes(size - 1)) rows = size - 1;
+  const rows = ROWS_PER_PAGE_OPTIONS.includes(size) ? size : null;
   return { page: rows === null ? 1 : Math.floor(from / rows) + 1, rows };
 }
 
@@ -191,6 +189,9 @@ export function initShownSearchFromUrl(query: LocationQuery | Record<string, unk
     ? { type: "relative", period }
     : { type: "absolute", startUs: from ?? 0, endUs: to ?? 0 };
   const encodedQuery = firstString(query.query);
+  const decodedQuery = encodedQuery
+    ? b64DecodeUnicodeSafe(encodedQuery.replace(/ /g, "+"), "")
+    : "";
   const fn = firstString(query.functionContent);
   const page = parseSharedPage(query.page);
   shownSearch.logs = {
@@ -198,8 +199,9 @@ export function initShownSearchFromUrl(query: LocationQuery | Record<string, unk
     inputs: {
       streams: stream ? stream.split(",") : [],
       streamType: firstString(query.stream_type) || "logs",
-      query: encodedQuery ? b64DecodeUnicodeSafe(encodedQuery, "").trim() : "",
-      sqlMode: firstString(query.sql_mode) === "true",
+      query: decodedQuery.trim(),
+      // The restore turns SQL mode off for a query it cannot read; the snapshot must agree.
+      sqlMode: firstString(query.sql_mode) === "true" && !(encodedQuery && decodedQuery === ""),
       functionContent: fn ? b64DecodeUnicodeSafe(fn, "") || null : null,
       quickMode: firstString(query.quick_mode) !== "false",
       regions: (firstString(query.regions) ?? "").split(",").filter(Boolean),

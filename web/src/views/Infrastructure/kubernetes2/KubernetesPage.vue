@@ -37,7 +37,8 @@ import WorkloadsOverview from "./WorkloadsOverview.vue";
 import K8sDetailsDrawer from "./K8sDetailsDrawer.vue";
 import K8sCommandPalette from "./K8sCommandPalette.vue";
 import K8sDock from "./K8sDock.vue";
-import { metricsRoute, pickTracesStream, tracesRoute } from "./k8sNavigation";
+import { eventsLogsRoute, metricsRoute, pickTracesStream, tracesRoute } from "./k8sNavigation";
+import useBreakpoint from "@/composables/useBreakpoint";
 import useStreams from "@/composables/useStreams";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
@@ -57,7 +58,13 @@ import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { buildPaletteItems, mergePaletteItems, type PaletteItem } from "./k8sPalette";
 import { usePaletteIndex } from "./usePaletteIndex";
 import { useKubernetesInventory, type K8sTime } from "./useKubernetesInventory";
-import { KIND_INFO, MAP_ANCHOR, groupsPodsByNode, type View } from "./kubernetesQueries";
+import {
+  EVENTS_STREAM,
+  KIND_INFO,
+  MAP_ANCHOR,
+  groupsPodsByNode,
+  type View,
+} from "./kubernetesQueries";
 import {
   INVENTORY_KEY,
   findRow,
@@ -93,6 +100,7 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18nTyped();
 const { isLocked } = useLicenseLocks();
+const { isMobile } = useBreakpoint();
 
 const state = computed(() => parseUrlState(route.query));
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
@@ -260,6 +268,45 @@ const unscopedChip = computed(() =>
     : undefined,
 );
 
+// The default stream is the expected source, so only another one is worth naming.
+const eventsSource = computed(() => {
+  const stream = k8s.eventsStream.value;
+  if (state.value.view !== "events" || !stream || stream === EVENTS_STREAM) return null;
+  return stream;
+});
+
+const eventsSourceLabel = computed(() =>
+  eventsSource.value
+    ? t("infra.k8s2.eventsSource", { stream: raw(eventsSource.value) })
+    : undefined,
+);
+
+const eventsSourceTip = computed(() => {
+  const cluster = k8s.effectiveCluster.value;
+  return eventsSource.value && cluster
+    ? t("infra.k8s2.eventsSourceTip", { cluster: raw(cluster), stream: raw(eventsSource.value) })
+    : undefined;
+});
+
+// The Logs link pre-fills a cluster filter, which a stream without k8s_cluster cannot take.
+const eventsEmpty = computed(() => (k8s.eventsScoped.value ? k8s.eventsEmpty.value : null));
+
+const openEventsInLogs = () => {
+  const empty = eventsEmpty.value;
+  if (!empty) return;
+  const { href } = router.resolve(
+    eventsLogsRoute({
+      orgId: orgId.value,
+      start: range.value.start,
+      end: range.value.end,
+      stream: empty.stream,
+      cluster: empty.cluster,
+    }),
+  );
+  window.open(href, "_blank", "noopener");
+  analytics.track("infra_k8s_events_stream_opened_in_logs");
+};
+
 const mapAnchor = computed(() =>
   k8s.has(MAP_ANCHOR[state.value.entity]) ? null : MAP_ANCHOR[state.value.entity],
 );
@@ -267,7 +314,13 @@ const mapAnchor = computed(() =>
 const mapObjects = computed<MapObjects>(() => {
   const name = `O:${state.value.entity === "nodes" ? "node" : "pod"}`;
   if (!k8s.hasEvents.value) return { state: "skipped", reason: "noStream" };
-  if (!k8s.eventsScoped.value) return { state: "skipped", reason: "unscoped" };
+  if (!k8s.eventsScoped.value) {
+    return {
+      state: "skipped",
+      reason: "unscoped",
+      stream: k8s.eventsStream.value!,
+    };
+  }
   if (mapAnchor.value) return { state: "skipped", reason: "anchor" };
   if (!k8s.loading.value && !k8s.effectiveCluster.value) {
     return { state: "skipped", reason: "noCluster" };
@@ -511,9 +564,23 @@ k8s.loadStreams();
         >
           <OIcon name="search" size="sm" />
         </OButton>
+        <DateTime
+          ref="dateTimePickerRef"
+          apply-presets
+          menu-align="end"
+          default-type="relative"
+          :default-relative-time="DEFAULT_RELATIVE_PERIOD"
+          data-test-name="k8s2-date-time"
+          @on:date-change="onDateChange"
+        />
+      </div>
+    </template>
+
+    <template v-if="isMobile && detection === 'detected'" #subnav>
+      <div class="px-page-edge flex items-center gap-2 py-2" data-test="k8s2-phone-pickers">
         <OSelect
           v-if="ready"
-          class="w-40 md:hidden"
+          class="min-w-0 flex-1"
           size="sm"
           :model-value="state.view"
           :options="viewOptions"
@@ -522,8 +589,8 @@ k8s.loadStreams();
           @update:model-value="(view: unknown) => onView(view as View)"
         />
         <OSelect
-          v-if="detection === 'detected' && (clusterOptions.length || clustersLoading)"
-          class="w-48 max-md:w-32 md:hidden"
+          v-if="clusterOptions.length || clustersLoading"
+          class="min-w-0 flex-1"
           size="sm"
           searchable
           :model-value="clusterOptions.length ? k8s.effectiveCluster.value : null"
@@ -534,15 +601,6 @@ k8s.loadStreams();
           :placeholder="t('infra.k8s2.clusterPickerLoading')"
           data-test="k8s2-cluster-select"
           @update:model-value="onCluster"
-        />
-        <DateTime
-          ref="dateTimePickerRef"
-          apply-presets
-          menu-align="end"
-          default-type="relative"
-          :default-relative-time="DEFAULT_RELATIVE_PERIOD"
-          data-test-name="k8s2-date-time"
-          @on:date-change="onDateChange"
         />
       </div>
     </template>
@@ -675,10 +733,16 @@ k8s.loadStreams();
             :anchor-missing="k8s.anchorMissing(state.view)"
             :capped="state.view === 'events' && k8s.eventsCapped.value"
             :chip="unscopedChip"
+            :source="eventsSourceLabel"
+            :source-tip="eventsSourceTip"
+            :has-events="k8s.hasEvents.value"
+            :events-empty="eventsEmpty"
             :last-updated-at="k8s.lastUpdatedAt.value"
             @open="onOpen"
             @update="onUpdate"
             @refresh="onRefresh"
+            @open-logs="openEventsInLogs"
+            @setup-guide="onAddCluster"
             @action="onAction"
           />
         </div>
@@ -752,6 +816,7 @@ k8s.loadStreams();
       :has-events="k8s.hasEvents.value"
       :events-failed="k8s.detailEventsFailed.value"
       :events-scoped="k8s.eventsScoped.value"
+      :events-stream="k8s.eventsStream.value"
       :events="k8s.detailEvents.value"
       :range="range"
       :refresh-nonce="k8s.refreshNonce.value"

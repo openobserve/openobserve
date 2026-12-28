@@ -285,6 +285,16 @@ describe("ThresholdsConfig", () => {
       expect(stepText(0)).toContain("= 90.00%");
     });
 
+    it("still adds and hints steps when a saved panel has Decimals outside 0–100", async () => {
+      mountBound({ unit: "bytes", decimals: 101 }, { steps: [{ value: 1024, color: AMBER }] });
+      expect(stepText(0)).toContain("= 1." + "0".repeat(100) + "KB");
+      await addStep();
+      expect(stepInput(1).exists()).toBe(true);
+      wrapper!.unmount();
+      mountBound({ unit: "bytes", decimals: -1 }, { steps: [{ value: 1024, color: AMBER }] });
+      expect(stepText(0)).toContain("= 1KB");
+    });
+
     it("shows a plain example as placeholder", async () => {
       mountBound({}, twoSteps);
       expect(stepInput(0).attributes("placeholder")).toBe("e.g. 500");

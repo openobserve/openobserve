@@ -32,7 +32,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="metrics-progress-line"
           />
         </div>
-        <div class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1">
+        <div
+          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2"
+        >
           <div
             v-for="slot in PENDING_TILES"
             :key="slot"
@@ -415,7 +417,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div class="relative" :aria-busy="gridBusy ? 'true' : undefined">
         <div
-          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1"
+          class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2"
           data-test="metrics-breakdown-grid"
         >
           <MetricChartTile
@@ -473,6 +475,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <AddToDashboard
+      v-if="!dashboardDialogFailed"
       v-model:open="dashboardDialogOpen"
       :dashboard-panel-data="dashboardPanel"
       :default-panel-title="dashboardPanelTitle"
@@ -487,6 +490,7 @@ import {
   defineAsyncComponent,
   defineComponent,
   onBeforeUnmount,
+  onErrorCaptured,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -495,6 +499,7 @@ import {
 import { getInstanceByDom, type ECharts } from "echarts/core";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import MetricChartTile, {
   type TileCompare,
@@ -503,7 +508,6 @@ import MetricChartTile, {
 } from "./MetricChartTile.vue";
 import MetricCardChart from "./MetricCardChart.vue";
 import MetricOverlayKey from "./MetricOverlayKey.vue";
-import AddToDashboard from "../AddToDashboard.vue";
 import PanelBar from "@/components/common/PanelBar.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -651,6 +655,9 @@ const UNCOUNTED: LabelCounts = {
   error: "",
   values: [],
 };
+
+// Async: the folder picker and its icon set load with the detail view, not with Explore.
+const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
 
 export default defineComponent({
   name: "MetricBreakdown",
@@ -1339,6 +1346,20 @@ export default defineComponent({
       dashboardDialogOpen.value = true;
     };
 
+    // The dialog's chunk loads with this view, so its failure is told on the click that needs it.
+    const dashboardDialogFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      if (instance?.$.type !== AddToDashboard) return;
+      dashboardDialogFailed.value = true;
+      if (!dashboardDialogOpen.value) return;
+      dashboardDialogOpen.value = false;
+      toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+    });
+    // A click after a failed load mounts the dialog again, which loads it again.
+    watch(dashboardDialogOpen, (open) => {
+      if (open) dashboardDialogFailed.value = false;
+    });
+
     /** The focused chart as a panel: its queries, filters and topk cap included. */
     const openAddToDashboard = () => {
       const label = activeLabel.value;
@@ -1442,7 +1463,7 @@ export default defineComponent({
       { immediate: true },
     );
     // While the page announces a range change for every chart, this grid adds no words of its own.
-    const gridRegion = useRegionLoading({
+    useRegionLoading({
       busy: () => gridBusy.value && props.announces,
       noun: "charts",
       // A failed grid is said once, by its own alert or the page's, never as "Charts loaded".
@@ -1454,8 +1475,6 @@ export default defineComponent({
       PENDING_TILES,
       onTileBusy,
       onTileFailed,
-      gridFailure,
-      gridRegion,
       gridBusy,
       focusedBusy,
       statsFailed,
@@ -1503,6 +1522,7 @@ export default defineComponent({
       select,
       addFilter,
       dashboardDialogOpen,
+      dashboardDialogFailed,
       dashboardPanel,
       dashboardPanelTitle,
       openAddToDashboard,

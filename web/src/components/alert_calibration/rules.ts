@@ -402,6 +402,11 @@ export const PATTERN_EVIDENCE: Record<NotWorkingPattern, EvidenceField[]> = {
       labelKey: "alertCalibration.evidence.searchedWindow",
       format: "seconds",
     },
+    {
+      column: "evidence_notworking_last_fired_micros",
+      labelKey: "alertCalibration.evidence.lastFired",
+      format: "time",
+    },
     CHECKED_AT,
   ],
   source_inactive: [

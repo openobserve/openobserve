@@ -20,6 +20,8 @@ const {
 } = require("../utils/enhanced-baseFixtures.js");
 const { trackSearches, ingestRows } = require("../utils/auto-run-helpers.js");
 const { getAuthHeaders, getOrgIdentifier } = require("../utils/cloud-auth.js");
+const { ingestWithRetry } = require("../utils/ingest-retry.js");
+const { axeScan } = require("../utils/axe-scan.js");
 const PageManager = require("../../pages/page-manager.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -57,21 +59,23 @@ function fromOf(request) {
 
 async function apiTotal(request) {
   const now = Date.now() * 1000;
-  const response = await request.post(
-    `${process.env.ZO_BASE_URL}/api/${ORG}/_search?type=logs`,
-    {
-      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-      data: {
-        query: {
-          sql: `SELECT * FROM "${STREAM}"`,
-          start_time: now - 3600e6,
-          end_time: now,
-          from: 0,
-          size: 0,
-          track_total_hits: true,
+  // A count search is read-only, so resending it after a dropped socket is safe.
+  const response = await ingestWithRetry(
+    () =>
+      request.post(`${process.env.ZO_BASE_URL}/api/${ORG}/_search?type=logs`, {
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        data: {
+          query: {
+            sql: `SELECT * FROM "${STREAM}"`,
+            start_time: now - 3600e6,
+            end_time: now,
+            from: 0,
+            size: 0,
+            track_total_hits: true,
+          },
         },
-      },
-    },
+      }),
+    { label: `count ${STREAM}`, resendDropped: true },
   );
   expect(response.ok(), await response.text()).toBe(true);
   return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
@@ -138,40 +142,6 @@ async function openRow(page, logs, n) {
   await logs.logResultsRow(n).scrollIntoViewIfNeeded();
   await logs.logResultsRow(n).click();
   await drawerShows(page, await rowMessage(logs, n));
-}
-
-async function axeScan(page, selectors, excluded = []) {
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every(
-        (a) =>
-          a.playState !== "running" ||
-          a.effect?.getTiming().iterations === Infinity,
-      ),
-  );
-  return page.evaluate(
-    async ({ include, exclude }) => {
-      const result = await window.axe.run(
-        {
-          include: include.map((selector) => [selector]),
-          exclude: exclude.map((selector) => [selector]),
-        },
-        { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } },
-      );
-      return {
-        passes: result.passes.length,
-        violations: result.violations.map((v) => ({
-          id: v.id,
-          nodes: v.nodes.map(
-            (n) =>
-              `${n.target.join(" ")} :: ${n.failureSummary?.split("\n")[1] ?? ""}`,
-          ),
-        })),
-      };
-    },
-    { include: selectors, exclude: excluded },
-  );
 }
 
 test.describe.configure({ mode: "serial" });
@@ -602,37 +572,33 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       const pm = new PageManager(page);
       const logs = pm.logsPage;
       await openResults(page);
-      await page.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
-
       await logs.pressLogRowKey("j");
       await logs.pressLogRowKey("j");
       await expect(page.locator(logs.logsDetailNavLive)).toHaveText(
         "Log 2 of 50, page 1",
       );
-      const drawerScan = await axeScan(
-        page,
-        [
+      const drawerScan = await axeScan(page, {
+        include: [
           logs.logDetailDialog,
           logs.logsRowNavLive,
           `${table} [data-active-row]`,
         ],
-        [
+        exclude: [
           `${logs.logDetailDialog} .select-noof-records`,
           `${logs.logDetailDialog} label`,
           `${logs.logDetailDialog} [role="tab"]`,
           activeRowLogText,
         ],
-      );
+      });
       expect(drawerScan.passes).toBeGreaterThan(0);
       expect(drawerScan.violations).toEqual([]);
 
       await page.keyboard.press("Escape");
       await expect(logs.logResultsRow(1)).toBeFocused();
-      const rowScan = await axeScan(
-        page,
-        [`${table} [data-active-row]`, logs.logsRowNavLive],
-        [activeRowLogText],
-      );
+      const rowScan = await axeScan(page, {
+        include: [`${table} [data-active-row]`, logs.logsRowNavLive],
+        exclude: [activeRowLogText],
+      });
       expect(rowScan.passes).toBeGreaterThan(0);
       expect(rowScan.violations).toEqual([]);
 
@@ -640,21 +606,20 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await expect(
         page.locator('[data-test="shortcut-cheatsheet-row-logsNextRow"]'),
       ).toBeVisible();
-      const sheetScan = await axeScan(page, [
-        '[role="dialog"]:has([data-test="shortcut-cheatsheet-row-logsNextRow"])',
-      ]);
+      const sheetScan = await axeScan(page, {
+        include: [
+          '[role="dialog"]:has([data-test="shortcut-cheatsheet-row-logsNextRow"])',
+        ],
+      });
       expect(sheetScan.passes).toBeGreaterThan(0);
       const preexisting = {
-        "scrollable-region-focusable": /^\.px-dialog-content-px /,
+        "scrollable-region-focusable": /^\.px-dialog-content-px$/,
         "color-contrast":
-          /\.text-accent\b|\.tracking-wider\.uppercase|> \.opacity-60 /,
+          /\.text-accent\b|\.tracking-wider\.uppercase|> \.opacity-60$/,
       };
-      const newViolations = sheetScan.violations
-        .map((v) => ({
-          ...v,
-          nodes: v.nodes.filter((n) => !preexisting[v.id]?.test(n)),
-        }))
-        .filter((v) => v.nodes.length);
+      const newViolations = sheetScan.violations.filter(
+        (v) => !preexisting[v.rule]?.test(v.target),
+      );
       expect(newViolations).toEqual([]);
     },
   );

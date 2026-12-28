@@ -6,7 +6,7 @@
  *
  * Example Usage:
  * ```typescript
- * import { contextRegistry, type PageContext, type ContextProvider } from '@/composables/contextProviders';
+ * import { contextRegistry, type ContextProvider } from '@/composables/contextProviders';
  *
  * // Create a context provider
  * const myProvider: ContextProvider = {
@@ -23,7 +23,7 @@
  */
 
 // Export types
-export type { PageContext, ContextProvider, OverviewNowSnapshot } from "./types";
+export type { ContextProvider } from "./types";
 
 // Export registry
 export { contextRegistry, default as registry } from "./registry";

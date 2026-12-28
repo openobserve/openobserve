@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       dataTest: 'downtime-detail-back',
     }"
     tabs-below
+    trail-below
     title-data-test="downtime-detail-title"
   >
     <template #title>
@@ -188,7 +189,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template v-if="downtime.reason">{{ downtime.reason }}</template>
             </ODescriptionItem>
             <ODescriptionItem :label="t('alerts.downtimes.columns.createdBy')">
-              <span class="inline-flex items-center gap-2">
+              <span class="inline-flex max-w-full flex-wrap items-center gap-x-2">
                 <OUserCell :value="downtime.created_by" />
                 <OTimeCell :value="downtime.created_at" unit="us" mode="date" />
               </span>

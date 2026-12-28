@@ -42,6 +42,22 @@ describe("pod events link", () => {
     );
     expect(b64DecodeUnicode(String(link?.route.query.query))).not.toContain("k8s_cluster");
   });
+  it("reads a lone team-prefixed events stream when k8s_events is absent", async () => {
+    const link = await resolvePodEvents(
+      [pod("a")],
+      ctx,
+      api(["team_a_k8s_events", "web"], ["body_object_regarding"]),
+    );
+    expect(link?.route.query.stream).toBe("team_a_k8s_events");
+  });
+
+  it("prefers k8s_events, and reports many when several others compete", async () => {
+    const both = api(["team_a_k8s_events", "k8s_events"], ["body_object_regarding"]);
+    expect((await resolvePodEvents([pod("a")], ctx, both))?.route.query.stream).toBe("k8s_events");
+    const many = api(["team_a_k8s_events", "team_b_k8s_events"], ["body_object_regarding"]);
+    expect(await resolvePodEvents([pod("a")], ctx, many)).toBe("many");
+  });
+
   it("returns null without a readable events stream or its regarding field", async () => {
     expect(await resolvePodEvents([pod("a")], ctx, api(["default"], []))).toBeNull();
     expect(await resolvePodEvents([pod("a")], ctx, api(["k8s_events"], ["body"]))).toBeNull();

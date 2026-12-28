@@ -162,7 +162,7 @@ describe("SlackInsightsSection: load (S7a)", () => {
     expect(text).toContain("Allow changes from Slack");
     expect(find(w, "slack-insights-channel-select").text()).toContain("#ops-insights");
     expect(find(w, "slack-insights-channel-line").text()).toContain(
-      "Last digest today 09:00: 2 need attention, 30 suggestions, 1 calibration run.",
+      "Last digest today 09:00 posted 2 need attention, 30 suggestions, 1 calibration run.",
     );
     expect(find(w, "slack-insights-open-digest").attributes("href")).toBe(
       fixture.adminOneChannel.last_digest.link,
@@ -538,6 +538,33 @@ describe("SlackInsightsSection: app removed (S7d)", () => {
     );
     expect(find(w, "slack-insights-go-reinstall").exists()).toBe(false);
   });
+});
+
+describe("SlackInsightsSection: posts failing", () => {
+  // error, saved installation listed, line tone, action, reason key, Save enabled
+  it.each<[string | null, boolean, string, string, string | null, boolean]>([
+    ["token_revoked", true, "warning", "go-reinstall", "tokenRevoked", false],
+    ["token_revoked", false, "warning", "pick-channel", "appGone", true],
+    [null, true, "info", "open-digest", null, false],
+    ["something_new", true, "warning", "go-reinstall", "other", false],
+  ])(
+    "%s with the saved installation listed: %s",
+    async (error, listed, state, action, reason, saveOn) => {
+      const data = { ...settings("adminOneChannel"), last_error: error, failing_since: NOW * 1000 };
+      const w = await mountSection(data, [
+        installationView({ id: listed ? "inst-1" : "inst-2", team_name: "demo-workspace" }),
+      ]);
+      const line = find(w, "slack-insights-channel-line");
+      expect(line.attributes("data-state")).toBe(state);
+      expect(find(w, `slack-insights-${action}`).exists()).toBe(true);
+      const why = reason
+        ? i18n.global.t(`slackApp.insights.failing.${reason}`, { workspace: "demo-workspace" })
+        : "";
+      expect(line.text()).toContain(why);
+      expect(line.text()).not.toContain(String(error));
+      expect(find(w, "slack-insights-save").attributes("disabled") === undefined).toBe(saveOn);
+    },
+  );
 });
 
 describe("SlackInsightsSection: several workspaces (S7h)", () => {

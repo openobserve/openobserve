@@ -152,8 +152,9 @@ const jstransform = {
         return res;
       });
   },
-  get_all_enrichment_table_statuses: (org_identifier: string) => {
-    return http().get(`/api/${org_identifier}/enrichment_tables/status`);
+  get_all_enrichment_table_statuses: (org_identifier: string, signal?: AbortSignal) => {
+    const url = `/api/${org_identifier}/enrichment_tables/status`;
+    return signal ? http().get(url, { signal }) : http().get(url);
   },
   test: (org_identifier: string, data: TestFunctionPayload) => {
     return http()

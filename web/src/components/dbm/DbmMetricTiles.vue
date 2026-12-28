@@ -120,7 +120,7 @@ const props = withDefaults(
 
 const containerClass = computed(() =>
   props.variant === "standalone"
-    ? "border-border-default rounded-surface grid grid-cols-2 overflow-hidden border md:grid-cols-3 xl:grid-cols-6"
-    : "border-border-default grid grid-cols-2 overflow-hidden border-t md:grid-cols-3 xl:grid-cols-6",
+    ? "border-border-default rounded-surface grid grid-cols-2 overflow-hidden border md:grid-cols-3 xl:grid-cols-6 xl:@max-4xl/page:grid-cols-3"
+    : "border-border-default grid grid-cols-2 overflow-hidden border-t md:grid-cols-3 xl:grid-cols-6 xl:@max-4xl/page:grid-cols-3",
 );
 </script>

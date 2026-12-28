@@ -335,8 +335,8 @@ const props = defineProps<{
 }>();
 
 const MENTION_LISTBOX_ID = "assistant-launcher-mention-listbox";
-// The menu's max height (20rem) plus the header's height.
-const MENTION_ROOM_PX = 400;
+// The menu's max height (20rem) plus its 0.25rem gap from the field.
+const MENTION_ROOM_REM = 20.25;
 
 // Overlays opened from here are teleported to body, so they carry the assistant colour roles with them.
 provideAssistantSurface();
@@ -563,11 +563,23 @@ function detectMention(): void {
   endedMention = heldEndedMention(target.value, endedMention);
   const typed = typedMention(target.value, caret, mentionChips.value, endedMention);
   if (!typed) return closeMention();
-  // The menu opens above as in the composer, unless the field sits too near the top to hold it.
-  if (mentionAt.value === null)
-    mentionBelow.value = target.getBoundingClientRect().top < MENTION_ROOM_PX;
+  // Above as in the composer, unless the room there cannot hold it; below needs no check, as Home's
+  // scroller (AssistantHomeTab, overflow-y-auto) scrolls to it. The rem follows the browser's font size.
+  if (mentionAt.value === null) {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    mentionBelow.value = roomAbove(field.value ?? target) < MENTION_ROOM_REM * rem;
+  }
   mentionAt.value = typed.at;
   mentionQuery.value = typed.query;
+}
+
+// Home's panel clips at its own top, under its tab bar, so the room ends at the lowest top edge of any clipping ancestor.
+function roomAbove(el: HTMLElement): number {
+  let edge = 0;
+  for (let node = el.parentElement; node; node = node.parentElement)
+    if (/auto|scroll|hidden|clip/.test(getComputedStyle(node).overflowY))
+      edge = Math.max(edge, node.getBoundingClientRect().top);
+  return el.getBoundingClientRect().top - edge;
 }
 
 function closeMention(): void {

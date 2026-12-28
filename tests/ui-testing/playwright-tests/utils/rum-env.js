@@ -13,6 +13,8 @@
 //      interpolated into URL paths, so a hostile ORGNAME value cannot inject
 //      path traversal ("../") or query/fragment characters.
 
+const { getCloudConfig, isCloudEnvironment } = require('./cloud-auth.js');
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
 
 // OpenObserve org identifiers are alphanumeric with `_` / `-` (e.g. "default",
@@ -56,6 +58,9 @@ function validatedBaseUrl() {
  * the root user when configured.
  */
 function credentials() {
+  // On cloud ZO_ROOT_USER_PASSWORD is the Dex password, which Basic auth refuses; the passcode opens ingest and page.request's session cookie wins elsewhere.
+  const cloud = !process.env.ZO_RUM_TEST_EMAIL && isCloudEnvironment() ? getCloudConfig() : null;
+  if (cloud?.passcode) return { email: cloud.userEmail, password: cloud.passcode };
   const email = process.env.ZO_RUM_TEST_EMAIL || process.env.ZO_ROOT_USER_EMAIL;
   const password = process.env.ZO_RUM_TEST_PASSWORD || process.env.ZO_ROOT_USER_PASSWORD;
   if (!email || !password) {

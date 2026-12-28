@@ -266,7 +266,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="text-text-body"
             :data-test="`bulk-review-stream-${row.key}`"
           >
-            {{ streamLabel(row) }}
+            {{ streamLabel(t, row) }}
           </OTruncatedText>
         </template>
         <template #cell-firesWhen="{ row }">
@@ -312,9 +312,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-else-if="asksThreshold(row)"
             class="text-text-secondary"
             :data-test="`bulk-review-no-usual-${row.key}`"
-            >{{
-              row.timedOut ? t("insight.threshold.notMeasured") : t("insight.threshold.noUsual")
-            }}</span
+            >{{ noUsualOf(row) }}</span
           >
           <span v-else class="text-text-body tabular-nums">{{
             usuallyOf(t, locale, row, kind)
@@ -324,7 +322,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <template #footer>
-      <div class="flex flex-wrap items-center justify-between gap-3">
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 max-md:flex-col max-md:items-stretch"
+      >
         <p
           v-if="unreachable.length && !done"
           :id="FOOTER_ID"
@@ -371,7 +371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("insight.bulk.footerOrigin") }}
           </template>
         </p>
-        <div class="flex shrink-0 items-center gap-2">
+        <div class="flex shrink-0 items-center justify-end gap-2">
           <OButton
             variant="outline"
             size="sm-action"
@@ -385,13 +385,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="!done"
             variant="primary"
             size="sm-action"
-            :disabled="toCreate.length === 0 || checking || unreachable.length > 0"
+            :disabled="toCreate.length === 0 || unreachable.length > 0"
             :loading="running"
             :aria-describedby="FOOTER_ID"
+            class="min-w-32 tabular-nums"
             data-test="bulk-review-create"
             @click="createTicked()"
           >
-            {{ t("insight.bulk.create") }}
+            {{ t("insight.bulk.createCount", { count: toCreate.length }, toCreate.length) }}
           </OButton>
         </div>
       </div>
@@ -472,7 +473,7 @@ const store = useStore();
 const router = useRouter();
 const enterprise = config.isEnterprise === "true";
 const { isMobile } = useBreakpoint();
-const { state, reviewRows, groups, toCreate, tickedRows, checking, silent } = useBulkReview();
+const { state, reviewRows, groups, toCreate, tickedRows, silent } = useBulkReview();
 const locale = computed(() => String(i18nLocale.value));
 // What the user typed in each threshold field, so a value the review can't use stays visible with its reason.
 const typed = reactive<Record<string, string>>({});
@@ -527,7 +528,7 @@ const title = computed(() =>
 );
 const rule = computed(() => ruleOf(t, kind.value, reviewRows.value));
 const rights = computed(() => rightsBanner(t, locale.value, reviewRows.value));
-const waitLine = computed(() => waitingFooter(t, tickedRows.value));
+const waitLine = computed(() => waitingFooter(t, tickedRows.value, toCreate.value.length));
 const footer = computed(() => {
   if (done.value) return raw("");
   const existing = existingFooter(t, reviewRows.value);
@@ -580,7 +581,7 @@ const mixed = computed(() => mixedKinds(kind.value, reviewRows.value));
 const compactLine = (row: ReviewRow) =>
   [
     mixed.value ? alertName(row) : "",
-    streamLabel(row),
+    streamLabel(t, row),
     firesWhenOf(t, locale.value, kind.value, row),
     usuallyOf(t, locale.value, row, kind.value),
   ]
@@ -592,7 +593,12 @@ const measuring = (row: ReviewRow) => row.block?.code === "measuring";
 const waits = (row: ReviewRow) => measuring(row) || row.block?.code === "checking";
 
 const waitNote = (row: ReviewRow) =>
-  waits(row) || (row.timedOut && row.block?.code === "noBaseline");
+  waits(row) || ((row.timedOut || row.quietDay) && row.block?.code === "noBaseline");
+
+const noUsualOf = (row: ReviewRow) => {
+  if (row.timedOut) return t("insight.threshold.notMeasured");
+  return row.quietDay ? t("insight.threshold.noUsualDay") : t("insight.threshold.noUsual");
+};
 
 // A no-data row's Usually is the service's traffic, known before any wait ends.
 const measuresLevel = (row: ReviewRow) =>

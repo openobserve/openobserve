@@ -166,14 +166,6 @@ describe("tupleCountDisclosure", () => {
 });
 
 describe("tableHealthEmptyCause", () => {
-  it("names the ENGINE when the signal is not collected for it", () => {
-    // The dangerous empty state: a MySQL user sees no rows and reads it as
-    // "no problems found" about a check that never ran.
-    expect(tableHealthEmptyCause(response({ engine_coverage: "unsupported", hits: [] }))).toBe(
-      "engine-unsupported",
-    );
-  });
-
   it("reports NOT-COLLECTING when the engine supports it but nothing arrived", () => {
     expect(tableHealthEmptyCause(response({ engine_coverage: "supported", hits: [] }))).toBe(
       "not-collecting",

@@ -62,7 +62,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <div class="mt-3 flex flex-wrap items-center gap-x-2">
       <router-link
-        :to="errorsLink(versionFilter(release.cur.version))"
+        :to="
+          errorsLink(
+            andFilters(
+              release.service ? serviceFilter(release.service) : null,
+              versionFilter(release.cur.version),
+            ),
+          )
+        "
         class="text-text-link text-sm font-bold"
         data-test="rum-overview-release-errors-link"
       >
@@ -92,10 +99,12 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import {
+  andFilters,
   formatCount,
   formatPercent,
   formatVital,
   releaseTone,
+  serviceFilter,
   versionFilter,
 } from "@/utils/rum/performanceOverview";
 
@@ -117,7 +126,7 @@ interface Row {
 }
 
 const props = defineProps<{
-  release: { cur: Side; prev: Side; newErrors: number | null };
+  release: { service?: string; cur: Side; prev: Side; newErrors: number | null };
   errorsLink: (filter: string) => RouteLocationRaw;
 }>();
 const { t } = useI18nTyped();

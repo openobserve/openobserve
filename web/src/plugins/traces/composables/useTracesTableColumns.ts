@@ -49,9 +49,6 @@ import {
   spanResultCellsFor,
 } from "@/plugins/traces/components/spanResultCells";
 
-/** IDs of LLM columns injected at runtime — never stored in selectedFields. */
-export const LLM_COLUMN_IDS = new Set(["input_tokens", "output_tokens", "cost"]);
-
 /** IDs of the Spans-view columns derived per row — never stored in selectedFields. */
 export const SPAN_DERIVED_COLUMN_IDS = new Set([SPAN_ERROR_COLUMN_ID, SPAN_EVENTS_COLUMN_ID]);
 

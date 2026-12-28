@@ -530,6 +530,10 @@ fn default_usage_stream_enabled() -> bool {
     false
 }
 
+fn default_oncall_lock_screen() -> String {
+    config::meta::oncall::DEFAULT_LOCK_SCREEN.to_string()
+}
+
 #[cfg(feature = "enterprise")]
 fn default_claim_parser_function() -> String {
     "".to_string()
@@ -592,6 +596,11 @@ pub struct OrganizationSettingPayload {
     pub red_insights_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai_rca_thread_tool_output: Option<bool>,
+    /// `full`, `title` or `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oncall_lock_screen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oncall_require_unlock: Option<bool>,
     #[cfg(feature = "enterprise")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim_parser_function: Option<String>,
@@ -657,10 +666,21 @@ pub struct OrganizationSetting {
     /// Show raw tool input and output in incident investigation threads.
     #[serde(default)]
     pub ai_rca_thread_tool_output: bool,
+    /// What a page shows on a locked phone: `full`, `title` or `none` (MP-15).
+    #[serde(default = "default_oncall_lock_screen")]
+    pub oncall_lock_screen: String,
+    /// The app acknowledges a page only once the phone is unlocked (MP-15).
+    #[serde(default)]
+    pub oncall_require_unlock: bool,
     /// Set through the Security case settings route, which checks the Security grant.
     #[cfg(feature = "enterprise")]
     #[serde(default)]
     pub security_cases: o2_enterprise::enterprise::security::cases::CaseSettings,
+    /// Set only through the AutoObserve mode routes; the general settings writes keep it.
+    #[cfg(feature = "enterprise")]
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub autoobserve: o2_enterprise::enterprise::autoobserve::org_mode::AoOrgSettings,
     /// Set through the Security tuning routes; the org settings response leaves it out.
     #[cfg(feature = "enterprise")]
     #[serde(default)]
@@ -724,8 +744,12 @@ impl Default for OrganizationSetting {
             usage_stream_enabled: default_usage_stream_enabled(),
             red_insights_enabled: false,
             ai_rca_thread_tool_output: false,
+            oncall_lock_screen: default_oncall_lock_screen(),
+            oncall_require_unlock: false,
             #[cfg(feature = "enterprise")]
             security_cases: Default::default(),
+            #[cfg(feature = "enterprise")]
+            autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]
@@ -756,6 +780,7 @@ impl MemorySize for OrganizationSetting {
             + self.span_id_field_name.mem_size()
             + self.light_mode_theme_color.mem_size()
             + self.dark_mode_theme_color.mem_size()
+            + self.oncall_lock_screen.mem_size()
     }
 }
 
@@ -1679,6 +1704,8 @@ mod tests {
             max_series_per_query: None,
             usage_stream_enabled: None,
             red_insights_enabled: None,
+            oncall_lock_screen: None,
+            oncall_require_unlock: None,
             ai_rca_thread_tool_output: None,
             #[cfg(feature = "enterprise")]
             claim_parser_function: None,
@@ -1769,9 +1796,13 @@ mod tests {
             max_series_per_query: None,
             usage_stream_enabled: false,
             red_insights_enabled: false,
+            oncall_lock_screen: default_oncall_lock_screen(),
+            oncall_require_unlock: false,
             ai_rca_thread_tool_output: false,
             #[cfg(feature = "enterprise")]
             security_cases: Default::default(),
+            #[cfg(feature = "enterprise")]
+            autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]
@@ -1816,9 +1847,13 @@ mod tests {
             max_series_per_query: Some(1000),
             usage_stream_enabled: false,
             red_insights_enabled: false,
+            oncall_lock_screen: default_oncall_lock_screen(),
+            oncall_require_unlock: false,
             ai_rca_thread_tool_output: false,
             #[cfg(feature = "enterprise")]
             security_cases: Default::default(),
+            #[cfg(feature = "enterprise")]
+            autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]

@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use config::{META_ORG_ID, spawn_pausable_job};
 use o2_enterprise::enterprise::common::auditor;
 pub use o2_enterprise::enterprise::common::auditor::{
-    Change, ChangeCapture, Pending, capture_changes, record_change,
+    Change, ChangeCapture, Pending, buffered_len, capture_changes, record_change,
 };
 use proto::cluster_rpc;
 
@@ -116,6 +116,7 @@ pub async fn report_with_protocol(
                 trace_id: Some(trace_id),
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
             v2: Default::default(),
@@ -135,6 +136,14 @@ pub fn run_publish_job() -> Option<tokio::task::JoinHandle<()>> {
     let cfg = o2_enterprise::enterprise::common::config::get_config();
     if !cfg.common.audit_enabled {
         return None;
+    }
+    if cfg.common.audit_reporting_mode != "local"
+        && (cfg.common.audit_reporting_url.is_empty()
+            || cfg.common.audit_reporting_creds.is_empty())
+    {
+        log::warn!(
+            "[AUDIT-REPORTING] O2_AUDIT_REPORTING_URL or O2_AUDIT_REPORTING_CREDS is empty, so audit rows are not sent to the remote URL"
+        );
     }
     tokio::spawn(auditor::run_publisher(META_ORG_ID, publish_audit));
 

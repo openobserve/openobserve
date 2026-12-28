@@ -122,6 +122,15 @@ describe("Alert List", async () => {
     const chip = (name: string) =>
       wrapper.find(`[data-test="alert-template-list-${name}-limited-chip"]`);
 
+    it("greys the delete icon of a prebuilt row only", () => {
+      const icon = (name: string) =>
+        wrapper
+          .find(`[data-test="alert-template-list-${name}-delete-template"] [data-destructive-icon]`)
+          .classes();
+      expect(icon("prebuilt_default")).toContain("text-current!");
+      expect(icon("every")).not.toContain("text-current!");
+    });
+
     it("shows the Limited chip only on a limited user row, titled with the editor note", () => {
       expect(chip("limited").text()).toBe("Limited: Synthetics, Downtime");
       expect(chip("limited").attributes("title")).toBe(

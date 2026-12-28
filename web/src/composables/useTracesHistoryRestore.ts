@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { LocationQuery, Router } from "vue-router";
+import type { LocationQueryRaw, Router } from "vue-router";
 
 // The URL keys that name a search; columns, rows and the open trace are view state a step keeps.
 const SEARCH_PARAMS = [
@@ -25,11 +25,28 @@ const SEARCH_PARAMS = [
   "to",
   "period",
   "scope",
+  "view",
   "group_by",
+  "group_sort",
+  "sort_by",
+  "sort_order",
   "page",
 ] as const;
 
-const valueOf = (query: LocationQuery, key: string) => String(query[key] ?? "");
+const valueOf = (query: LocationQueryRaw, key: string) => String(query[key] ?? "");
+
+/** The query that puts `ran`, the search this entry ran, back over later edits; null when it needs no write. */
+export function ranSearchEntry(
+  entry: LocationQueryRaw,
+  ran: LocationQueryRaw,
+): LocationQueryRaw | null {
+  // The page is view state here: paging moves it without a new search.
+  const keys = SEARCH_PARAMS.filter((key) => key !== "page");
+  if (keys.every((key) => valueOf(entry, key) === valueOf(ran, key))) return null;
+  // Columns and page belong to one tab, so a tab switch puts the whole view back.
+  if (valueOf(entry, "tab") !== valueOf(ran, "tab")) return { ...ran };
+  return { ...entry, ...Object.fromEntries(keys.map((key) => [key, ran[key]])) };
+}
 
 /** Calls `onRestore` when Back or Forward moves between two Traces entries that hold different searches. */
 export function useTracesHistoryRestore(router: Router, onRestore: () => void): () => void {

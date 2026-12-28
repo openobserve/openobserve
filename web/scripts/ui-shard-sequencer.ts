@@ -8,10 +8,10 @@ const durations: Record<string, number> = JSON.parse(
   readFileSync(new URL('./ui-shard-durations.json', import.meta.url), 'utf8'),
 )
 
-export function partition(paths: string[], count: number): string[][] {
-  const known = Object.values(durations).sort((a, b) => a - b)
+export function partition(paths: string[], count: number, times: Record<string, number> = durations): string[][] {
+  const known = Object.values(times).sort((a, b) => a - b)
   const median = known[Math.floor(known.length / 2)] ?? 1
-  const secs = (p: string) => durations[p] ?? median
+  const secs = (p: string) => times[p] ?? median
   const bins: string[][] = Array.from({ length: count }, () => [])
   const load = new Array(count).fill(0)
   for (const p of [...paths].sort((a, b) => secs(b) - secs(a) || (a < b ? -1 : 1))) {

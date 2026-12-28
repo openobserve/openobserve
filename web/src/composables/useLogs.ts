@@ -97,7 +97,7 @@ const useLogs = (t: TranslateFn) => {
     prefetchSelectedStreamFields,
   } = useStreamFields();
 
-  const { showErrorNotification } = useNotifications();
+  const { showErrorNotification, showWarningNotification } = useNotifications();
   const { getStreams, getStream } = useStreams(t);
 
   const router = useRouter();
@@ -386,21 +386,6 @@ const useLogs = (t: TranslateFn) => {
     }
   };
 
-  const loadJobData = async () => {
-    try {
-      useLogsAutoRun().engine.resetScope("job");
-      resetFunctions();
-      await getStreamList();
-      await getFunctions();
-      await extractFields();
-      await getJobData();
-      refreshData();
-    } catch (e: any) {
-      searchObj.loading = false;
-      console.log("Error while loading logs data");
-    }
-  };
-
   const handleRunQuery = async (clear_cache = false) => {
     try {
       searchObj.meta.clearCache = clear_cache;
@@ -472,14 +457,15 @@ const useLogs = (t: TranslateFn) => {
     }
 
     if (queryParams.query) {
-      searchObj.meta.sqlMode = queryParams.sql_mode == "true" ? true : false;
+      // A `+` in the link's base64 reaches us as a space once the URL is decoded.
+      const decodedQuery = b64DecodeUnicode(String(queryParams.query).replace(/ /g, "+")) ?? "";
+      // SQL mode with no SQL would send an empty statement.
+      searchObj.meta.sqlMode = queryParams.sql_mode == "true" && decodedQuery !== "";
       // Added nextTick() for a purpose, don't remove.
       // If value of sqlMode is changed, watcher gets called which resets the editor and query value
       // The editor value and query value assigned below, is overrided by the watcher
       await nextTick();
-      // b64DecodeUnicode is string|undefined only on its decode-error path; the
-      // guard above ensures a valid encoded query, so decode yields a string.
-      const decodedQuery = b64DecodeUnicode(queryParams.query)!;
+      if (!decodedQuery) showWarningNotification(t("search.invalidQueryInLink"));
       searchObj.data.editorValue = decodedQuery;
       searchObj.data.query = decodedQuery;
       // The Monaco query editor is lazy-loaded and, while it mounts, fires its
@@ -883,11 +869,9 @@ const useLogs = (t: TranslateFn) => {
     handleRunQuery,
     runGridSearch,
     resetRunStateForReapply,
-    armRefreshInterval,
     reorderSelectedFields,
     getFilterExpressionByFieldType,
     extractValueQuery,
-    loadJobData,
     enableRefreshInterval,
     routeToSearchSchedule,
     processPostPaginationData,

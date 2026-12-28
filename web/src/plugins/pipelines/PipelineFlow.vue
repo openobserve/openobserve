@@ -54,19 +54,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @dragleave="onDragLeave"
     class="basic-flow"
   >
-    <!-- <template #edge-button="buttonEdgeProps">
-      <EdgeWithButton
-        :id="buttonEdgeProps.id"
-        :source-x="buttonEdgeProps.sourceX"
-        :source-y="buttonEdgeProps.sourceY"
-        :target-x="buttonEdgeProps.targetX"
-        :target-y="buttonEdgeProps.targetY"
-        :source-position="buttonEdgeProps.sourcePosition"
-        :target-position="buttonEdgeProps.targetPosition"
-        :marker-end="buttonEdgeProps.markerEnd"
-        :style="buttonEdgeProps.style"
-      />
-    </template> -->
     <template #edge-custom="customEdgeProps">
       <FlowEdge
         :id="customEdgeProps.id"
@@ -148,10 +135,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            `transform-origin:0 0` (which scaled it toward the top-left). This
            card is positioned by us, so it needs neither. -->
     <div
+      role="button"
+      tabindex="0"
       data-test="pipeline-flow-start-node"
-      class="vue-flow__node vue-flow__node-input relative! w-max origin-top! scale-[var(--ghost-zoom,1)] cursor-pointer! whitespace-nowrap"
+      class="vue-flow__node vue-flow__node-input focus-visible:ring-accent relative! w-max origin-top! scale-[var(--ghost-zoom,1)] cursor-pointer! whitespace-nowrap focus-visible:ring-2 focus-visible:outline-none"
       :style="{ '--ghost-zoom': viewport.zoom }"
       @click="openSourcePicker($event)"
+      @keydown.enter.self.prevent="openSourcePickerByKey($event)"
+      @keydown.space.self.prevent="openSourcePickerByKey($event)"
     >
       <FlowNodeCard icon="add" io-type="input" :has-input="false" :has-output="false">
         <template #body>{{ t("pipeline.chooseSource") }}</template>
@@ -164,17 +155,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { ref, onMounted, watch, computed } from "vue";
 import type { Ref } from "vue";
-import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { VueFlow, useVueFlow } from "@vue-flow/core";
 import type { VueFlowStore } from "@vue-flow/core";
 import { ControlButton } from "@vue-flow/controls";
 import FlowControls from "@/components/flow/FlowControls.vue";
 // import vueFlowConfig from "./vueFlowConfig";
-// Shared, token-driven canvas styling — the SAME file the workflow canvas
-// imports, so the two canvases cannot drift. It owns the vue-flow node chrome
-// and the input/default/output role colours (including their dark variants);
-// PipelineEditor.vue used to carry a private copy of those rules, which is why
-// the two editors' nodes rendered differently in dark mode.
+// Token-driven canvas styling: vue-flow node chrome and the input/default/output role colours.
 import "@/components/flow/flow-canvas.css";
 import CustomNode from "./CustomNode.vue";
 import FlowEdge from "@/components/flow/FlowEdge.vue";
@@ -202,7 +189,6 @@ export default {
   setup() {
     const { t } = useI18nTyped();
     const {
-      onDragStart,
       onDragOver,
       onDrop,
       onDragLeave,
@@ -225,6 +211,15 @@ export default {
         isDragOver.value = value;
       },
     );
+    // The picker opens at the click point; a key press has none, so the card's own place stands in.
+    const openSourcePickerByKey = (event: KeyboardEvent) => {
+      const { left, top, width, height } = (
+        event.currentTarget as HTMLElement
+      ).getBoundingClientRect();
+      openSourcePicker(
+        new MouseEvent("click", { clientX: left + width / 2, clientY: top + height / 2 }),
+      );
+    };
     const vueFlowRef: Ref<VueFlowStore | null> = ref(null);
     const isCanvasEmpty = computed(() => pipelineObj.currentSelectedPipeline.nodes.length === 0);
     // The start node ("Choose a Source") shows whenever the pipeline has NO
@@ -284,14 +279,11 @@ export default {
     onMounted(async () => {
       setTimeout(fitToNodes, 100);
     });
-    // < lg a loaded pipeline (a new object, not a node pushed by the user) re-fits: desktop-saved coordinates land off-screen.
-    const { lgUp } = useBreakpoint();
-    watch(
-      () => pipelineObj.currentSelectedPipeline,
-      (pipeline) => {
-        if (!lgUp.value && pipeline?.nodes?.length) setTimeout(fitToNodes, 100);
-      },
-    );
+    // On a narrow page a loaded pipeline (a new object, not a node pushed by the user) re-fits: its saved coordinates land off-screen.
+    const narrowPage = useNarrowPage();
+    watch([() => pipelineObj.currentSelectedPipeline, narrowPage], ([pipeline, narrow]) => {
+      if (narrow && pipeline?.nodes?.length) setTimeout(fitToNodes, 100);
+    });
 
     function resetTransform() {
       setViewport({ x: 0, y: 0, zoom: 1 });
@@ -306,7 +298,6 @@ export default {
 
     return {
       pipelineObj,
-      onDragStart,
       onDragOver,
       onDrop,
       onDragLeave,
@@ -325,6 +316,7 @@ export default {
       isCanvasEmpty,
       needsSource,
       openSourcePicker,
+      openSourcePickerByKey,
       viewport,
       store,
       setViewport,

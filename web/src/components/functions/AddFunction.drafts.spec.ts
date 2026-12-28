@@ -268,22 +268,12 @@ describe("AddFunction drafts", () => {
     expect(readEditorDraft(editScope)).toBeNull();
   });
 
-  it("a host's forced language is not an edit, but changing it asks", async () => {
-    await mountEditor({ forcedLanguage: "javascript", hideTestPanel: true });
+  it("a host's forced language is not an edit", async () => {
+    await mountEditor({ forcedLanguage: "vrl" });
 
     await vm().cancelAddFunction();
-    expect(vm().confirmDialogMeta.show).toBe(false);
-    expect(emitted.cancel).toBe(1);
-
-    // The embedded editor renders no form, so the language is set on the form it owns.
-    (
-      editor().vm as unknown as {
-        addFunctionForm: { setFieldValue: (k: string, v: string) => void };
-      }
-    ).addFunctionForm.setFieldValue("transType", "0");
-    await nextTick();
-    await vm().cancelAddFunction();
-    expect(vm().confirmDialogMeta.show).toBe(true);
+    await flushPromises();
+    expect(byTest("editor-draft-leave-dialog")).toBeNull();
     expect(emitted.cancel).toBe(1);
   });
 

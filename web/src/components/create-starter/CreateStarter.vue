@@ -163,9 +163,9 @@ const SHEET_QUERY = "(max-width: 39.9375rem)";
 const props = defineProps<{
   /** Listed in row order; a locked pane shows with its reason, a hidden one is left out. */
   panes: readonly StarterPane[];
-  /** The last row, which leaves for the form. */
-  formLabel: I18nText;
-  formDescription: I18nText;
+  /** The last row, which leaves for the form; unset where the form is already open. */
+  formLabel?: I18nText;
+  formDescription?: I18nText;
   /** The menu's and the panel's title. */
   title: I18nText;
   /** A pane is writing: the panel neither closes nor switches until it ends. */

@@ -36,9 +36,9 @@ test("removes every opencode loader at any depth, and all symlinks", t => {
   symlinkSync("/etc/passwd", join(pr, "src", "passwd"));
   symlinkSync("main.rs", join(pr, "src", "alias.rs"));
   const engine = tree({
-    ".claude/skills/ui-architect/references/house-rules.md": "rules",
-    ".claude/skills/eslint-error-handling/SKILL.md": "lint",
-    ".claude/skills/other/SKILL.md": "not copied",
+    ".agents/skills/ui-architect/references/house-rules.md": "rules",
+    ".agents/skills/eslint-error-handling/SKILL.md": "lint",
+    ".agents/skills/other/SKILL.md": "not copied",
   });
   t.after(() => {
     rmSync(pr, { recursive: true, force: true });

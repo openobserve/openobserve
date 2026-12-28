@@ -948,6 +948,7 @@ export function buildSQLContext(
     getSeriesMarkArea: seriesHelpers.getSeriesMarkArea,
     getPieChartRadius,
     updateTrellisConfig: trellisHelpers.updateTrellisConfig,
+    fitTrellisTimeLabels: trellisHelpers.fitTimeAxisLabels,
   };
 
   return ctx;

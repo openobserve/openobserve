@@ -145,11 +145,6 @@ describe("SettingsIndex", () => {
   });
 
   describe("Component mounting", () => {
-    it("should mount successfully", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the settings page layout", () => {
       const wrapper = createWrapper();
       const layout = wrapper.find('[data-test-stub="page-layout"]');
@@ -222,6 +217,17 @@ describe("SettingsIndex", () => {
       });
       mockStore.state.zoConfig = { service_streams_enabled: true, oncall_enabled: false } as any;
       expect(telephony().visible).toBe(false);
+    });
+
+    it("shows Platform secrets in the meta org only to an org admin, from the server's flag", () => {
+      mockIsMetaOrg.value = true;
+      const secrets = () => getAllItems(createWrapper()).find((i: any) => i.key === "secrets");
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: true };
+      expect(secrets()).toMatchObject({ visible: true, dataTest: "management-secrets-tab" });
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false };
+      expect(secrets().visible).toBe(false);
+      mockIsMetaOrg.value = false;
+      expect(secrets().visible).toBe(true);
     });
 
     it("should include synthetics_locations item with correct properties", () => {

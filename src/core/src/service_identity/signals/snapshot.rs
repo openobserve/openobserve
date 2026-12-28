@@ -20,7 +20,11 @@ use std::{
     sync::LazyLock,
 };
 
-use config::{cluster::LOCAL_NODE, utils::time::SECOND_MICRO_SECS};
+use config::{
+    cluster::LOCAL_NODE,
+    memory::{MemoryConsumer, memory_budget},
+    utils::time::SECOND_MICRO_SECS,
+};
 use dashmap::DashMap;
 use o2_enterprise::enterprise::service_identity::signals::series::OrgSeries;
 use serde::{Deserialize, Serialize};
@@ -33,7 +37,7 @@ pub const SCHEMA: u32 = 3;
 const DIR: &str = "service_signals";
 const EXT: &str = ".json.zst";
 const EVERY_MICROS: i64 = 600 * SECOND_MICRO_SECS;
-// Derived bounds keep an org near 150 MiB; past this the org rebuilds from storage instead.
+// A kept day can outgrow this; past it nothing is written and a restart reads from storage.
 const MAX_BYTES: usize = 256 << 20;
 const ZSTD_LEVEL: i32 = 3;
 // Past a day behind the cursor, the kept day holds nothing a fresh read would not.
@@ -106,7 +110,8 @@ pub(super) async fn restore_all(owner_node: &str) -> usize {
         match accepts(&snapshot.header, &expect, offset) {
             Restore::Nothing => remove(&path(&dir, &org)),
             kind => {
-                install(snapshot, kind);
+                let quota = memory_budget().quota(MemoryConsumer::ServiceVersionsDetect);
+                install(snapshot, kind, quota);
                 restored += 1;
             }
         }
@@ -167,13 +172,14 @@ pub(super) fn accepts(header: &Header, expect: &Expect<'_>, org_offset: Option<i
     }
 }
 
-pub(super) fn install(snapshot: Snapshot, kind: Restore) {
+/// Installs a snapshot; its day is kept only if it fits `quota` beside the days already kept.
+pub(super) fn install(snapshot: Snapshot, kind: Restore, quota: usize) {
     let org = snapshot.header.org;
     if kind == Restore::All {
         super::writer::restore(&org, snapshot.series);
     }
     if kind != Restore::Nothing {
-        super::deploys::restore(&org, snapshot.kept);
+        super::deploys::restore(&org, snapshot.kept, quota);
     }
 }
 

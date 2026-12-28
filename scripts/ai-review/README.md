@@ -393,7 +393,7 @@ gets reviewed even at the `trivial` tier. `requiresFocus: true` is the other hal
 falls back to the *full* diff when an agent matches no files, which would otherwise have the
 frontend reviewer opining on Rust; with the flag set it skips the PR entirely instead.
 
-Its remit is deliberately narrow: **only the half of `.claude/skills/ui-architect/` that no lint
+Its remit is deliberately narrow: **only the half of `.agents/skills/ui-architect/` that no lint
 rule or check script can see** — structure (`OPageHeader`/`OPageLayout`/`OTable` vs hand-rolled
 markup), cross-file consistency (a `sortable` column vs the Rust handler's sort keys; route ↔ nav
 entry ↔ rail gate agreement; a token in `:root` but not `dark.css`), values that are well-formed

@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="bg-surface-chrome-deeper flex h-10 w-full shrink-0 flex-nowrap items-center">
     <!-- LEFT SIDE: Logo -->
     <div
-      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 xl:flex-1 xl:basis-0"
+      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 md:max-xl:max-w-[45%] md:max-xl:shrink-0 xl:flex-1 xl:basis-0"
     >
       <OButton
         v-if="!focusMode"
@@ -115,13 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <img
               data-test="header-openobserve-logo"
               class="openobserve-logo block h-8 max-w-37.5 cursor-pointer transition-opacity duration-200 hover:opacity-80 max-md:h-6"
-              :src="
-                getImageURL(
-                  isDark
-                    ? 'images/common/openobserve_latest_dark_2.svg'
-                    : 'images/common/openobserve_latest_light_2.svg',
-                )
-              "
+              :src="logoSrc"
               :alt="raw('OpenObserve')"
             />
           </a>
@@ -134,13 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <img
             data-test="header-openobserve-logo"
             class="openobserve-logo block h-8 max-w-37.5 cursor-pointer transition-opacity duration-200 hover:opacity-80 max-md:h-6"
-            :src="
-              getImageURL(
-                isDark
-                  ? 'images/common/openobserve_latest_dark_2.svg'
-                  : 'images/common/openobserve_latest_light_2.svg',
-              )
-            "
+            :src="logoSrc"
             :alt="raw('OpenObserve')"
           />
         </a>
@@ -156,19 +144,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- A crowded header (wide custom logo, solution switcher) sheds the label, then the keycap, never the button. -->
     <div
-      class="@container/search flex min-w-14 flex-1 justify-center px-3 max-md:px-1 xl:w-66 xl:flex-none"
+      class="@container/search flex min-w-14 flex-1 justify-center px-3 max-md:min-w-9 max-md:px-0 xl:w-66 xl:flex-initial"
     >
       <OButton
         variant="field"
         size="xs"
-        class="w-full max-w-60 justify-start ps-1.5! pe-0.75! max-md:w-auto max-md:px-3! @max-[10rem]/search:w-auto @max-[6rem]/search:px-3!"
+        class="w-full max-w-60 justify-start ps-1.5! pe-0.75! max-md:w-auto max-md:px-2! @max-[10rem]/search:w-auto md:@max-[6rem]/search:px-3!"
         data-test="header-command-palette"
-        :aria-label="t('commandPalette.title')"
         @click="$emit('open-command-palette')"
       >
         <OIcon name="search" size="sm" />
+        <!-- Where there is no room for it, the text stays as the button's name. -->
         <OTruncatedText
-          class="text-text-secondary min-w-0 flex-1 text-start max-md:hidden @max-[10rem]/search:hidden"
+          class="text-text-secondary min-w-0 flex-1 text-start max-md:sr-only @max-[10rem]/search:sr-only"
           >{{ t("commandPalette.trigger") }}</OTruncatedText
         >
         <OShortcut id="commandPalette" class="max-md:hidden @max-[6rem]/search:hidden" />
@@ -176,12 +164,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <!-- RIGHT SIDE: Controls -->
+    <!-- In a root session this side keeps its narrow-screen sizing, so the strip shrinks before an icon is pushed off. -->
     <div
-      class="flex shrink-0 items-center justify-end gap-1 pe-3 max-xl:min-w-0 max-xl:shrink max-md:pe-1.5 xl:flex-1 xl:basis-0"
+      class="flex items-center justify-end gap-1 pe-3 max-md:pe-1.5"
+      :class="
+        inSupportSession
+          ? 'min-w-0 shrink'
+          : 'shrink-0 max-xl:min-w-0 max-xl:shrink md:max-xl:shrink-12 xl:flex-1 xl:basis-0'
+      "
     >
+      <!-- A root session puts its strip in the slot of Starter packs and the edition badge. -->
+      <SupportSessionStrip v-if="inSupportSession" class="me-2" @end="signout" />
       <!-- keyed by org: the chip reads one org's browser copy -->
-      <StarterPackCatalogGate v-if="packsWanted" :org="store.state.selectedOrganization.identifier">
-        <StarterPackHeaderChip :key="store.state.selectedOrganization.identifier" class="me-1" />
+      <StarterPackCatalogGate
+        v-else-if="packsWanted"
+        :org="store.state.selectedOrganization.identifier"
+      >
+        <StarterPackHeaderChip
+          :key="store.state.selectedOrganization.identifier"
+          class="me-1 max-md:me-0"
+        />
       </StarterPackCatalogGate>
       <!-- SAMPLE DATA: stays visible while the org holds sample data -->
       <SampleDataHeaderChip class="me-2" />
@@ -233,6 +235,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Enterprise/Cloud: ghost-muted badge (informational, opens about dialog) -->
         <!-- Open Source: primary CTA to drive upgrades -->
         <OButton
+          v-if="!inSupportSession"
           :variant="
             config.isEnterprise === 'true' || config.isCloud === 'true'
               ? 'outline-primary'
@@ -253,7 +256,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm"
             />
           </template>
-          <span class="md:max-xl:truncate">{{ enterpriseButtonText }}</span>
+          <span
+            class="md:max-xl:truncate"
+            :class="securityAccess.canOpen.value ? 'md:max-lg:sr-only' : ''"
+            >{{ enterpriseButtonText }}</span
+          >
           <OTooltip :content="enterpriseButtonText" />
         </OButton>
 
@@ -422,6 +429,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <OIcon size="xs" name="chevron-right" />
                 </ODropdownItem>
 
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the menu items inside, which are the keyboard targets -->
                 <div
                   v-if="showLanguageSubmenu"
                   ref="languageListRef"
@@ -515,7 +523,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineAsyncComponent, defineComponent, PropType, computed, nextTick, ref } from "vue";
+import {
+  defineAsyncComponent,
+  defineComponent,
+  PropType,
+  computed,
+  effectScope,
+  nextTick,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
@@ -540,18 +559,53 @@ import { readSlackOrgConfig } from "@/utils/slackSettings";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
-import StarterPackHeaderChip from "@/components/starterPacks/StarterPackHeaderChip.vue";
+import SupportSessionStrip from "@/components/supportSession/SupportSessionStrip.vue";
+import { sessionBanner } from "@/utils/supportSession";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
-import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 
 import { getImageURL } from "@/utils/zincutils";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
 import { useFeatureNames } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
+import { toast } from "@/lib/feedback/Toast/useToast";
+
+// Async: the chip shows only once the pack catalog arrives, so the header chunk does not carry its setup code.
+const loadStarterPackChip = () => import("@/components/starterPacks/StarterPackHeaderChip.vue");
+// The chip draws the starter-pack popup, so when its code fails to load, a button that opens the popup says so.
+const StarterPackChipFailed = defineComponent({
+  setup() {
+    const { t } = useI18nTyped();
+    const org = useStore().state.selectedOrganization.identifier;
+    // Stops with this component.
+    const scope = effectScope();
+    void import("@/composables/starterPacks/useStarterPackPopup")
+      .then(({ useStarterPackPopup }) => {
+        if (!scope.active) return;
+        scope.run(() => {
+          const popup = useStarterPackPopup(org);
+          watch(
+            popup.open,
+            (open) => {
+              if (!open) return;
+              popup.close();
+              toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+            },
+            { immediate: true },
+          );
+        });
+      })
+      .catch(() => {});
+    return () => null;
+  },
+});
+const StarterPackHeaderChip = defineAsyncComponent({
+  loader: loadStarterPackChip,
+  errorComponent: StarterPackChipFailed,
+});
 
 export default defineComponent({
   name: "HeaderComponent",
@@ -568,6 +622,7 @@ export default defineComponent({
     SampleDataHeaderChip,
     StarterPackCatalogGate,
     StarterPackHeaderChip,
+    SupportSessionStrip,
     LinkedAccountsDialog,
     OButton,
     OShortcut,
@@ -579,7 +634,6 @@ export default defineComponent({
     ODropdown,
     ODropdownItem,
     ODropdownSeparator,
-    ODropdownGroup,
   },
   props: {
     // Store instance
@@ -654,6 +708,16 @@ export default defineComponent({
     "signout",
   ],
   setup(props, { emit }) {
+    // Home imports the same pack code even when the chip is off, so fetch it once the first screen is idle and a Home click does not wait.
+    onMounted(() => {
+      if (navigator.connection?.saveData) return;
+      const warm = () => void loadStarterPackChip().catch(() => {});
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(warm, { timeout: 3000 });
+      } else {
+        setTimeout(warm, 1500);
+      }
+    });
     const securityAccess = useSecurityAccess();
     const { t } = useI18nTyped();
     const { featureName } = useFeatureNames();
@@ -678,7 +742,18 @@ export default defineComponent({
 
     const showLanguageSubmenu = ref(false);
     const languageListRef = ref<HTMLElement | null>(null);
-    const { lgUp } = useBreakpoint();
+    const { lgUp, isMobile } = useBreakpoint();
+    const logoSrc = computed(() =>
+      getImageURL(
+        isMobile.value
+          ? isDark.value
+            ? "openobserve_favicon_dark.ico"
+            : "images/common/openobserve_favicon.png"
+          : isDark.value
+            ? "images/common/openobserve_latest_dark_2.svg"
+            : "images/common/openobserve_latest_light_2.svg",
+      ),
+    );
 
     const languageItems = (): HTMLElement[] =>
       Array.from(
@@ -836,6 +911,8 @@ export default defineComponent({
       return askedElsewhere || hasSavedMatches(org);
     });
 
+    const inSupportSession = computed(() => !!sessionBanner(props.store.state.zoConfig));
+
     // Event handlers that emit to parent component
     const updateOrganization = () => {
       emit("updateOrganization");
@@ -892,11 +969,12 @@ export default defineComponent({
 
     return {
       packsWanted,
+      inSupportSession,
       securityAccess,
       isDark,
+      logoSrc,
       t,
       raw,
-      featureName,
       getImageURL,
       enterpriseButtonText,
       ingestionQuotaPercentage,

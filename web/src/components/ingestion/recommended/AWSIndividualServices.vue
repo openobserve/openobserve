@@ -44,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Responsive columns via Tailwind utilities — replaces a scoped-style
          block whose px media queries leaked to every page in the app. -->
     <div
-      class="integrations-grid grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+      class="integrations-grid grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 lg:@max-4xl/page:grid-cols-2 xl:@max-4xl/page:grid-cols-2"
       v-else
     >
       <AWSIntegrationTile

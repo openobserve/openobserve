@@ -4,6 +4,7 @@ import { isOssBuild, notFoundLocation, withFeatureGate } from "@/utils/enterpris
 import { withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
+import { supportSessionsRouteGuard } from "./supportSessionsRouteGuard";
 
 const Settings = () => import("@/components/settings/index.vue");
 const ASSISTANT_TAB_PAGES = new Map([
@@ -289,6 +290,15 @@ const useManagementRoutes = () => {
             titleKey: "routeTitles.passwordPolicy",
           },
           beforeEnter: withFeatureGate("passwordPolicy", routeGuard),
+        },
+        {
+          path: "support_sessions",
+          name: "supportSessions",
+          component: () => import("@/components/settings/SupportSessions.vue"),
+          meta: {
+            titleKey: "routeTitles.supportSessions",
+          },
+          beforeEnter: withFeatureGate("supportSessions", supportSessionsRouteGuard),
         },
         {
           path: "correlation/:tab?",

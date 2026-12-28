@@ -148,11 +148,3 @@ export function interpolateParsed(series: ParsedSeries, tsSec: number): number |
   const ratio = (tsSec - ts[lo]) / (ts[hi] - ts[lo]);
   return values[lo] + ratio * (values[hi] - values[lo]);
 }
-
-/** One-off form of {@link interpolateParsed}; callers placing many markers should parse once. */
-export function interpolateSeriesValue(
-  values: [unknown, unknown][] | undefined,
-  tsSec: number,
-): number | null {
-  return interpolateParsed(parseSeries(values), tsSec);
-}

@@ -460,7 +460,7 @@ test.describe('On-call escalation policy editor', {
     await pm.oncallPolicyEditorPage.setChannel(1, 'email', false);
     testLogger.info('Expect the inline warning (D13, U4, guide 5)');
     await pm.oncallPolicyEditorPage.expectPhoneWithoutEmailWarning(
-      'Texts and calls need Email too: people without a phone would get nothing.',
+      'Texts, calls, Slack and the mobile app need Email too: people they cannot reach would get nothing.',
     );
 
     const refused = await pm.oncallPolicyEditorPage.savePolicyExpectingRefusal();

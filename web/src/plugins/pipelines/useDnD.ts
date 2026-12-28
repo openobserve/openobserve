@@ -272,9 +272,8 @@ export default function useDragAndDrop(t: TranslateFn) {
     ]; // Update edges state
   }
 
-  // detectCycle is shared with the workflow canvas (composables/flow). It
-  // normalizes edge endpoints, so it accepts both plain source/target and
-  // VueFlow's runtime-enriched sourceNode/targetNode.
+  // detectCycle normalizes edge endpoints, so it accepts both plain source/target
+  // and VueFlow's runtime-enriched sourceNode/targetNode.
 
   function validateConnection({ source, target }: any) {
     // Example validation rules

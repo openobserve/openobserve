@@ -24,6 +24,7 @@ import {
   cloudtrailEvent,
   makeSecurityRouter,
   okResponse,
+  securitySourceNames,
   triageOnly,
 } from "@/views/Security/__fixtures__/securityFixtures";
 
@@ -351,5 +352,103 @@ describe("SecurityNewDetectionDialog edit in place", () => {
     });
     expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
     expect(w.emitted("updated")).toBeTruthy();
+  });
+});
+
+describe("SecurityNewDetectionDialog unseen columns", () => {
+  const UNSEEN = [{ name: "useridentity_type", type: "Utf8" }];
+  const ruleId = "2b1a2a3d-6b41-4e58-91f0-31b7e4b8b7a1";
+
+  /** Compiles every rule as needing a column the stream has not shown, until the test ends. */
+  const withUnseenColumn = async () => {
+    const sigma = (await import("@/services/securitySigma")).default as any;
+    const realCompile = sigma.compile;
+    const realAdd = sigma.addColumns;
+    sigma.compile = async (org: string, body: Record<string, unknown>) => {
+      const res = await realCompile(org, body);
+      if (res.data.compiled) res.data.compiled.unseenFields = UNSEEN;
+      return res;
+    };
+    const css = globalThis.CSS;
+    Object.assign(globalThis, { CSS: { escape: (v: string) => v } });
+    onTestFinished(() => {
+      sigma.compile = realCompile;
+      sigma.addColumns = realAdd;
+      securitySourceNames.clear();
+      Object.assign(globalThis, { CSS: css });
+    });
+    vi.mocked(streamService.schema).mockResolvedValue(
+      okResponse({
+        schema: Object.keys(cloudtrailEvent()).map((name) => ({ name, type: "Utf8" })),
+      }) as never,
+    );
+    vi.mocked(alertsService.create_by_alert_id).mockResolvedValue(okResponse({}) as never);
+    return sigma;
+  };
+
+  it("blocks a save that needs columns on a stream that is not a Security source", async () => {
+    authorOnly();
+    await withUnseenColumn();
+    const w = await mountDialog({ sigmaId: ruleId, stream: "ct_plain", source: "aws_cloudtrail" });
+    const banner = w.findComponent('[data-test="security-detections-new-unseen-fields"]');
+    expect(banner.props("variant")).toBe("warning");
+    expect(banner.text()).toContain("ct_plain is not a Security source");
+    expect(w.findComponent({ name: "ODialog" }).props("primaryButtonDisabled")).toBe(true);
+  });
+
+  it("saves into the org and stream it started with, or not at all", async () => {
+    authorOnly();
+    const sigma = await withUnseenColumn();
+    securitySourceNames.add("ct_src");
+    let release!: () => void;
+    sigma.addColumns = vi.fn(
+      () => new Promise((resolve) => (release = () => resolve({ data: {} }))),
+    );
+    const w = await mountDialog({ sigmaId: ruleId, stream: "ct_src", source: "aws_cloudtrail" });
+    expect(w.findComponent({ name: "ODialog" }).props("primaryButtonDisabled")).toBe(false);
+    await w.find("form").trigger("submit");
+    await vi.waitFor(() => expect(sigma.addColumns).toHaveBeenCalled());
+    expect(sigma.addColumns).toHaveBeenCalledWith("default", "ct_src", UNSEEN);
+    await w.setProps({ orgId: "other" });
+    release();
+    await flushPromises();
+    expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+  });
+
+  it("re-reads the schema after adding columns, even when the save then fails", async () => {
+    authorOnly();
+    const sigma = await withUnseenColumn();
+    securitySourceNames.add("ct_retry");
+    sigma.addColumns = vi.fn(async () => okResponse({}));
+    vi.mocked(alertsService.create_by_alert_id).mockRejectedValue({
+      response: { status: 500, data: {} },
+    });
+    const w = await mountDialog({ sigmaId: ruleId, stream: "ct_retry", source: "aws_cloudtrail" });
+    const loads = vi.mocked(streamService.schema).mock.calls.length;
+    await submit(w);
+    await flushPromises();
+    expect(vi.mocked(streamService.schema).mock.calls.length).toBeGreaterThan(loads);
+  });
+
+  it("names the column step when the server refuses it with a reason", async () => {
+    authorOnly();
+    const sigma = await withUnseenColumn();
+    securitySourceNames.add("ct_denied");
+    sigma.addColumns = vi.fn(async () =>
+      Promise.reject({
+        response: {
+          status: 403,
+          data: { message: "Security sources need the Security permission" },
+        },
+      }),
+    );
+    const w = await mountDialog({ sigmaId: ruleId, stream: "ct_denied", source: "aws_cloudtrail" });
+    await w.find("form").trigger("submit");
+    await vi.waitFor(() => expect(sigma.addColumns).toHaveBeenCalled());
+    await flushPromises();
+    expect(w.text()).toContain(
+      "Could not add the columns this rule reads: Security sources need the Security permission",
+    );
+    expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
   });
 });

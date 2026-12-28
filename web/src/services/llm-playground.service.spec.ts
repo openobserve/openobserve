@@ -8,7 +8,6 @@ vi.mock("@/services/http", () => ({ attemptTokenRefresh: vi.fn() }));
 import {
   PlaygroundRunError,
   chatProviders,
-  dropsResponseSchema,
   isDecisionOnlyProvider,
   providerDropsResponseSchema,
   responseSchemaSupport,
@@ -437,20 +436,6 @@ describe("runPlayground — live adapter", () => {
       type: "json_schema",
       json_schema: { name: "playground_response", schema: { type: "object" }, strict: false },
     });
-    expect(dropsResponseSchema(request({ providerType: "deepseek", responseSchema: {} }))).toBe(
-      false,
-    );
-  });
-
-  it("reports a drop only when a schema was asked for", () => {
-    const anthropic = { providerType: "anthropic" };
-    expect(dropsResponseSchema(request({ ...anthropic, responseSchema: { type: "object" } }))).toBe(
-      true,
-    );
-    expect(dropsResponseSchema(request({ ...anthropic, responseSchema: null }))).toBe(false);
-    expect(
-      dropsResponseSchema(request({ providerType: "openai", responseSchema: { type: "object" } })),
-    ).toBe(false);
   });
 
   it("sends no tools key at all when the bench defines none", async () => {

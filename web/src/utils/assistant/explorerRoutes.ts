@@ -33,11 +33,22 @@ const FALLBACK_PERIOD = "15m";
 
 const STREAM_TYPES: ReadonlySet<string> = new Set(["logs", "metrics", "traces"]);
 
-const CLAUSE_END = /^(group\s+by|order\s+by|limit|having)\b/i;
+// The later words are also field names, so each needs what its clause takes next.
+const CLAUSE_END =
+  /^(?:(?:group\s+by|order\s+by|limit|having|fetch\s+(?:first|next)|window\s+\w+\s+as)\b|offset\s+\d)/i;
 
-const FROM_STREAM = /\bfrom\s+["'`]?([^"'`\s,()]+)["'`]?/i;
+const SET_OPERATION = /^(?:union\b|(?:intersect|except)\s+(?:all|distinct|select|\())/i;
+
+const FROM_STREAM = /^from\s+["'`]?([^"'`\s,()]+)["'`]?/i;
+
+// `extract(hour FROM ts)` and its kind hold a FROM that names no stream.
+const FROM_FUNCTION = /\b(?:extract|substring|trim|overlay)\s*$/i;
 
 const STATEMENT = /^\s*(select|with)\b/i;
+
+// The only statement the Traces filter editor can hold: every span of one stream, with at most a WHERE.
+const PLAIN_SELECT =
+  /^select\s+\*\s+from\s+(?:"(?:[^"]|"")*"|[^\s;()",]+)(?:\s+(where\b[\s\S]*))?$/i;
 
 // The search parser (sqlparser's PostgreSQL dialect) reads `$tag$…$tag$` as a literal, unless `$` continues a name.
 const DOLLAR_TAG = /^\$[\p{L}\p{N}_]*\$/u;
@@ -50,7 +61,29 @@ export function streamTypeOf(value: unknown): Explorer | undefined {
 
 /** The stream a statement reads from, so a step without a stream argument is still named by it. */
 export function sqlStreamOf(sql: unknown): string | undefined {
-  return typeof sql === "string" ? FROM_STREAM.exec(sql)?.[1] : undefined;
+  if (typeof sql !== "string") return undefined;
+  let depth = 0;
+  let functionDepth = 0;
+  for (let i = 0; i < sql.length; i++) {
+    const skipped = skipSpan(sql, i);
+    if (skipped === null) return undefined;
+    if (skipped > i) {
+      i = skipped - 1;
+      continue;
+    }
+    if (sql[i] === "(") {
+      depth += 1;
+      if (!functionDepth && FROM_FUNCTION.test(sql.slice(Math.max(0, i - 20), i)))
+        functionDepth = depth;
+    } else if (sql[i] === ")") {
+      if (depth === functionDepth) functionDepth = 0;
+      depth -= 1;
+    } else if (!functionDepth && !NAME_PART.test(sql[i - 1] ?? "")) {
+      const stream = FROM_STREAM.exec(sql.slice(i, i + 300))?.[1];
+      if (stream) return stream;
+    }
+  }
+  return undefined;
 }
 
 /** True when the text is a SQL statement, so a metrics stream's query opens in the SQL editor, not PromQL. */
@@ -98,7 +131,7 @@ export function whereClauseOf(sql: string): string | null {
     else if (char === ")") depth -= 1;
     else if (depth === 0 && /[\s)]/.test(sql[i - 1] ?? " ")) {
       const rest = sql.slice(i);
-      if (/^union\b/i.test(rest)) return null;
+      if (SET_OPERATION.test(rest)) return null;
       if (start < 0 && /^where\b/i.test(rest)) start = i + 5;
       else if (start >= 0 && CLAUSE_END.test(rest))
         return clean(withoutComments(sql.slice(start, i)));
@@ -158,9 +191,16 @@ function logs(query: QueryRef, base: Record<string, string>): Record<string, str
 
 function traces(query: QueryRef, base: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = { ...base };
-  if (query.stream) out.stream = query.stream;
-  // The Traces editor holds a filter, not a statement, so only the WHERE clause carries over.
   const statement = STATEMENT.test(withoutComments(query.text));
+  // Bare filter text has no FROM, and a FROM inside one of its literals is no stream.
+  const stream = query.stream || (statement ? sqlStreamOf(withoutComments(query.text)) : undefined);
+  if (stream) out.stream = stream;
+  if (statement && !isPlainFilter(query.text)) {
+    const sql = b64EncodeUnicode(query.text);
+    if (sql) Object.assign(out, { tab: "spans", sql_mode: "true", query: sql });
+    return { ...out, ...microRange(query) };
+  }
+  // The Traces editor holds a filter, not a statement, so only the WHERE clause carries over.
   const filter = whereClauseOf(statement ? query.text : `WHERE ${query.text}`);
   const encoded = filter ? b64EncodeUnicode(filter) : null;
   if (encoded) out.query = encoded;
@@ -183,6 +223,14 @@ function metrics(query: QueryRef, base: Record<string, string>): Record<string, 
 function microRange(query: QueryRef): Record<string, string> {
   if (!query.from || !query.to) return { period: query.period ?? FALLBACK_PERIOD };
   return { from: String(query.from * 1000), to: String(query.to * 1000) };
+}
+
+function isPlainFilter(sql: string): boolean {
+  const text = clean(withoutComments(sql)) ?? "";
+  const match = PLAIN_SELECT.exec(text);
+  if (!match || sqlStatements(text).length > 1 || /\(\s*select\b/i.test(text)) return false;
+  // A WHERE that stops early is followed by GROUP BY, ORDER BY, LIMIT, HAVING or a UNION.
+  return !match[1] || whereClauseOf(text) === clean(match[1].slice("where".length));
 }
 
 function clean(clause: string): string | null {

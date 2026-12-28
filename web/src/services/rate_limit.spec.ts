@@ -30,6 +30,19 @@ describe("rate_limit service", () => {
     (http as any).mockReturnValue(mockHttpInstance);
   });
 
+  it("preserves a role name as a single query parameter on reads and saves", async () => {
+    mockHttpInstance.put.mockResolvedValue({ status: 200 });
+    await rate_limit.getRoleLimits("OrgX", "A+B");
+    await rate_limit.update_batch("OrgX", {}, "role", "A+B");
+    expect(mockHttpInstance.get).toHaveBeenCalledWith(
+      "/api/_meta/ratelimit/role_list?user_role=A%2BB&org_id=OrgX",
+    );
+    expect(mockHttpInstance.put).toHaveBeenCalledWith(
+      "/api/_meta/ratelimit/update?update_type=role&user_role=A%2BB&org_id=OrgX",
+      {},
+    );
+  });
+
   describe("getApiLimits", () => {
     it("should make GET request with org_id query param", async () => {
       mockHttpInstance.get.mockResolvedValue({ data: {} });

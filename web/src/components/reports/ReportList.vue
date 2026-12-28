@@ -126,7 +126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="@container/report-toolbar flex min-w-0 flex-1 flex-wrap items-center gap-2 gap-y-1.5 max-md:contents"
                 >
                   <!-- flex-1 is basis-0, so below lg the full-width basis is what wraps the input before its scope chips spill. -->
-                  <div class="min-w-0 flex-1 max-lg:basis-full max-md:order-last">
+                  <div class="min-w-0 flex-1 max-md:min-w-32 md:max-lg:basis-full">
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -186,6 +186,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <template #empty>
                 <OEmptyState
+                  v-if="loadFailed"
+                  size="hero"
+                  preset="load-error"
+                  data-test="report-list-load-error"
+                  @action="refreshReports"
+                />
+                <OEmptyState
+                  v-else
                   size="hero"
                   preset="no-reports"
                   :filtered="!!(filterQuery || searchQuery)"
@@ -573,6 +581,11 @@ const forbidden = computed(() => {
   const e: any = reportsList.error.value;
   return forbiddenState(e) || e?.status === 403;
 });
+
+// A failed refetch keeps the last rows, so the error shows only when nothing loaded.
+const loadFailed = computed(
+  () => reportsList.isError.value && !forbidden.value && !reportsList.data.value?.length,
+);
 
 const isLoadingReports = ref(true);
 const fetching = reportsList.isFetching;

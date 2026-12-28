@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OSearchInput
                   data-test="enrichment-tables-search-input"
                   v-model="filterQuery"
-                  class="ms-auto w-64 max-md:ms-0 max-md:w-auto max-md:min-w-40 max-md:flex-1"
+                  class="ms-auto w-64 max-md:ms-0 max-md:w-auto max-md:min-w-32 max-md:flex-1"
                   :placeholder="t('function.searchEnrichmentTable')"
                 />
               </div>
@@ -141,8 +141,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template v-else>
                   <span
                     :data-test="`${row.name}-type-url-trigger`"
-                    class="inline-flex cursor-pointer items-center gap-1"
+                    role="button"
+                    tabindex="0"
+                    class="rounded-default focus-visible:ring-focus-ring-accent inline-flex cursor-pointer items-center gap-1 focus-visible:ring-2 focus-visible:outline-none"
                     @click="showUrlJobsDialog(row)"
+                    @keydown.enter.prevent="showUrlJobsDialog(row)"
+                    @keydown.space.prevent="showUrlJobsDialog(row)"
                   >
                     <OTag type="enrichmentType" value="url" />
                     <span v-if="row.urlJobs.length > 1" class="text-text-body">
@@ -842,7 +846,6 @@ export default defineComponent({
       }
     };
 
-    const maxRecordToReturn = ref<number>(100);
     const selectedPerPage = ref<number>(viewState.pageSize);
     const selectedEnrichmentTable = ref<any>(null);
     const selectedFilter = ref<string>(viewState.filter);
@@ -1125,6 +1128,8 @@ export default defineComponent({
           refresh: "0",
           query: "",
           type: "stream_explorer",
+          // An enrichment table's only interesting field is _timestamp, so quick mode would select just that.
+          quick_mode: "false",
           org_identifier: store.state.selectedOrganization.identifier,
           ...timestamps,
         },
@@ -1165,7 +1170,6 @@ export default defineComponent({
       if (!filterQuery.value) return rows;
       return filterData(rows, filterQuery.value);
     });
-    const hasVisibleRows = computed(() => visibleRows.value.length > 0);
 
     useShortcuts([
       {
@@ -1199,13 +1203,11 @@ export default defineComponent({
       refreshList,
       perPageOptionsList,
       selectedPerPage,
-      addLookupTable,
       deleteLookupTable,
       isUpdated,
       showAddUpdateFn,
       showDeleteDialogFn,
       changePagination,
-      maxRecordToReturn,
       showAddJSTransformDialog,
       formKey,
       delete: "delete",
@@ -1219,7 +1221,6 @@ export default defineComponent({
       selectedEnrichmentTable,
       getTimeRange,
       visibleRows,
-      hasVisibleRows,
       confirmBulkDelete,
       selectedEnrichmentTables,
       selectedEnrichmentTableIds,

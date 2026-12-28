@@ -25,9 +25,9 @@
             <LeftJoinSvg class="h-4" />
             <span class="text-compact font-semibold">{{ t("dashboard.addJoinPopUp.join") }}</span>
           </div>
-          <label class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
+          <span class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
             t("dashboard.addJoinPopUp.joiningStream")
-          }}</label>
+          }}</span>
           <OSelect
             v-if="isDashboard"
             :model-value="currentStreamType"
@@ -42,6 +42,7 @@
             :options="[]"
             disabled
             data-test="dashboard-config-panel-join-from"
+            :aria-label="t('dashboard.addJoinPopUp.joiningStream')"
           />
         </div>
 
@@ -80,9 +81,9 @@
             <RightJoinSvg class="h-4" />
             <span class="text-compact font-semibold">{{ t("dashboard.addJoinPopUp.on") }}</span>
           </div>
-          <label class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
+          <span class="text-2xs text-text-secondary font-semibold tracking-wider uppercase">{{
             t("dashboard.addJoinPopUp.onStream")
-          }}</label>
+          }}</span>
           <OSelect
             v-if="isDashboard"
             :model-value="listType ?? joinStreamType"
@@ -98,6 +99,7 @@
             :loading="streamsLoading"
             searchable
             data-test="dashboard-config-panel-join-to"
+            :aria-label="t('dashboard.addJoinPopUp.onStream')"
           />
         </div>
       </div>
@@ -199,13 +201,24 @@
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { defineComponent, watch, onMounted, inject, ref, computed, markRaw, PropType } from "vue";
+import {
+  defineComponent,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  inject,
+  ref,
+  computed,
+  markRaw,
+  toRaw,
+  PropType,
+} from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
-import { useStore } from "vuex";
 import useStreams from "@/composables/useStreams";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { joinStreamTypeOf } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import { dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import StreamFieldSelect from "@/components/dashboards/addPanel/StreamFieldSelect.vue";
 import LeftJoinSvg from "@/components/icons/LeftJoinSvg.vue";
 import LeftJoinTypeSvg from "@/components/icons/LeftJoinTypeSvg.vue";
@@ -262,7 +275,6 @@ const JOIN_STREAM_TYPES = ["logs", "metrics", "traces", "enrichment_tables"] as 
 
 const JOIN_LOGICAL_OPERATORS = {
   AND: "AND",
-  OR: "OR",
 } as const;
 
 export default defineComponent({
@@ -318,7 +330,6 @@ export default defineComponent({
 
   setup(props) {
     const { t } = useI18nTyped();
-    const store = useStore();
     const { getStreams } = useStreams(t);
 
     const dashboardPanelDataPageKey = inject<string>("dashboardPanelDataPageKey", "dashboard");
@@ -569,15 +580,28 @@ export default defineComponent({
       loadInitialStreams();
     });
 
+    // A list landing after the popup closed would switch the join unseen, with no watcher left to clear its clauses.
+    onBeforeUnmount(() => streamsRequest++);
+
     watch(joinStreamType, (streamType) => {
       if (streamType && streamType !== listType.value) switchStreamType(streamType);
     });
 
+    // Chart and clause fields name this stream by alias and may read columns the new one lacks.
+    // Its schema lands only after this change, so they all go, as when the join is removed.
+    watch(
+      () => [toRaw(props.modelValue), props.modelValue.stream, joinStreamType.value] as const,
+      ([join], [previousJoin]) => {
+        const alias = props.modelValue.streamAlias;
+        if (join !== previousJoin || !alias) return;
+        const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+        dropJoinAliasFields(query, alias);
+      },
+    );
+
     return {
       t,
-      store,
       modelValueModel,
-      operationOptions,
       operationSelectOptions,
       streamOptions,
       streamTypeOptions,

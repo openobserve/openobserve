@@ -122,7 +122,6 @@ export default defineComponent({
     };
 
     return {
-      raw,
       fieldsFilterFn,
       fieldsFilteredOptions,
       addFields,

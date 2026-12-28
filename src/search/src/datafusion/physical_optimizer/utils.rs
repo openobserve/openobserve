@@ -17,10 +17,7 @@ use std::sync::Arc;
 
 use config::{TIMESTAMP_COL_NAME, meta::inverted_index::UNKNOWN_NAME};
 use datafusion::{
-    common::{
-        Result,
-        tree_node::{TreeNode, TreeNodeRecursion, TreeNodeVisitor},
-    },
+    common::{Result, tree_node::TreeNode},
     error::DataFusionError,
     logical_expr::Operator,
     physical_expr::{
@@ -30,7 +27,6 @@ use datafusion::{
     },
     physical_plan::{
         ExecutionPlan,
-        aggregates::{AggregateExec, AggregateMode},
         expressions::{BinaryExpr, CastExpr, lit},
     },
     scalar::ScalarValue,
@@ -48,39 +44,6 @@ pub fn is_place_holder_or_empty(plan: &Arc<dyn ExecutionPlan>) -> bool {
             || plan.name() == "DataSourceExec")
     })
     .unwrap_or(true)
-}
-
-/// Get the first final aggregate plan from bottom to top.
-pub(crate) fn get_final_aggregate_plan(plan: Arc<dyn ExecutionPlan>) -> Option<AggregateExec> {
-    let mut visitor = FinalAggregateVisitor::default();
-    let _ = plan.visit(&mut visitor);
-    visitor
-        .plan
-        .map(|plan| plan.downcast_ref::<AggregateExec>().unwrap().clone())
-}
-
-#[derive(Default)]
-struct FinalAggregateVisitor {
-    plan: Option<Arc<dyn ExecutionPlan>>,
-}
-
-impl<'n> TreeNodeVisitor<'n> for FinalAggregateVisitor {
-    type Node = Arc<dyn ExecutionPlan>;
-
-    fn f_up(&mut self, node: &'n Self::Node) -> Result<TreeNodeRecursion> {
-        let Some(aggregate) = node.downcast_ref::<AggregateExec>() else {
-            return Ok(TreeNodeRecursion::Continue);
-        };
-        if matches!(
-            aggregate.mode(),
-            AggregateMode::Final | AggregateMode::FinalPartitioned
-        ) {
-            self.plan = Some(node.clone());
-            Ok(TreeNodeRecursion::Stop)
-        } else {
-            Ok(TreeNodeRecursion::Continue)
-        }
-    }
 }
 
 pub fn extract_string_literal(expr: &Arc<dyn PhysicalExpr>) -> Result<String> {
@@ -180,34 +143,6 @@ pub fn is_count_rows_aggregate(expr: &AggregateFunctionExpr) -> bool {
 
 pub fn is_value(expr: &Arc<dyn PhysicalExpr>) -> bool {
     expr.downcast_ref::<Literal>().is_some()
-}
-
-pub fn is_only_timestamp_filter(expr: &[&Arc<dyn PhysicalExpr>]) -> bool {
-    expr.iter().all(|expr| is_timestamp_filter(expr))
-}
-
-fn is_timestamp_filter(expr: &Arc<dyn PhysicalExpr>) -> bool {
-    if let Some(expr) = expr.downcast_ref::<BinaryExpr>() {
-        match expr.op() {
-            Operator::Gt | Operator::GtEq | Operator::Lt | Operator::LtEq => {
-                let column = if is_value(expr.left()) && is_column(expr.right()) {
-                    get_column_name(expr.right())
-                } else if is_value(expr.right()) && is_column(expr.left()) {
-                    get_column_name(expr.left())
-                } else {
-                    return false;
-                };
-
-                if column != TIMESTAMP_COL_NAME {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    } else {
-        return false;
-    }
-    true
 }
 
 #[cfg(test)]
@@ -340,11 +275,5 @@ mod tests {
         let expr = utf8_literal("x");
         let result = disjunction(vec![expr.clone()]);
         assert!(is_value(&result));
-    }
-
-    #[test]
-    fn test_is_only_timestamp_filter_empty_slice() {
-        // all() on empty = true
-        assert!(is_only_timestamp_filter(&[]));
     }
 }

@@ -813,6 +813,7 @@ pub async fn move_dashboard(
         // A same-folder move would delete the only parent tuple, cutting off folder grants.
         if get_openfga_config().enabled && curr_folder.folder_id != to_folder {
             set_parent_relation(
+                org_id,
                 dashboard_id,
                 &get_ofga_type("dashboards"),
                 to_folder,
@@ -820,6 +821,7 @@ pub async fn move_dashboard(
             )
             .await;
             remove_parent_relation(
+                org_id,
                 dashboard_id,
                 &get_ofga_type("dashboards"),
                 &curr_folder.folder_id,
@@ -1643,6 +1645,8 @@ pub(crate) fn is_dashboard_permitted(
 
 #[cfg(test)]
 mod tests {
+    use std::hash::{Hash, Hasher};
+
     use config::meta::dashboards::v8;
 
     use super::*;
@@ -2115,7 +2119,6 @@ mod tests {
         assert_eq!(leaf.case_insensitive, None);
         assert_eq!(serde_json::to_string(&leaf).unwrap(), json);
 
-        use std::hash::{Hash, Hasher};
         let mut actual = std::hash::DefaultHasher::new();
         leaf.hash(&mut actual);
         let mut derived = std::hash::DefaultHasher::new();

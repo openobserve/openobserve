@@ -144,6 +144,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default rounded-default divide-border-default flex flex-col divide-y border"
           data-test="dashboard-playlist-items"
         >
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drag target; the Move up and Move down buttons reorder from the keyboard -->
           <li
             v-for="(item, index) in items"
             :key="entryKey(item)"

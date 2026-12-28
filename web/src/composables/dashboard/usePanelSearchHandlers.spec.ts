@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { usePanelSearchHandlers } from "./usePanelSearchHandlers";
 
 // Mock Vue to avoid issues with markRaw/toRaw in test env
@@ -14,6 +14,15 @@ vi.mock("vue", async () => {
 // Re-export the real chunkingDirection module (vitest needs it resolved)
 vi.mock("@/utils/dashboard/chunkingDirection", async () => {
   return await vi.importActual("../../utils/dashboard/chunkingDirection");
+});
+
+// Streamed hits are written to state once per animation frame.
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const makeState = (metadataOverride?: any) => ({
@@ -366,11 +375,59 @@ describe("handleStreamingHistogramHits", () => {
       { content: { results: { hits: [{ id: 1 }, { id: 2 }] } } },
     );
 
-    // Wait for microtask flush
-    await Promise.resolve();
+    vi.advanceTimersToNextFrame();
 
     expect(state.data[0]).toHaveLength(2);
     expect(state.data[0][0].id).toBe(1);
+  });
+
+  // "meta" opens a result, each id list is one hits event, and "frame" flushes the buffer.
+  it.each([
+    [
+      "keeps every chunk of a streaming_aggs result",
+      true,
+      "",
+      ["meta", [1], [2], "frame", [3]],
+      [1, 2, 3],
+    ],
+    [
+      "drops the old streaming_aggs result when a new one opens with an empty event",
+      true,
+      "",
+      ["meta", [9], "frame", "meta", [], "frame", [1]],
+      [1],
+    ],
+    [
+      "prepends RTL ascending partitions that land in one frame in order",
+      false,
+      "asc",
+      ["meta", [5], [6], "frame", "meta", [3, 4], "meta", [1], [2]],
+      [1, 2, 3, 4, 5, 6],
+    ],
+    [
+      "keeps a prepended partition's chunks in arrival order",
+      false,
+      "asc",
+      ["meta", [5, 6], "frame", "meta", [1], "frame", [2]],
+      [1, 2, 5, 6],
+    ],
+  ] as const)("%s, within and across frames", (_case, streamingAggs, orderBy, steps, expected) => {
+    const { state, handlers } = makeHandlers();
+    const query = { meta: { currentQueryIndex: 0 } };
+    for (const step of steps) {
+      if (step === "frame") vi.advanceTimersToNextFrame();
+      else if (step === "meta")
+        handlers.handleStreamingHistogramMetadata(query, {
+          content: { results: { streaming_aggs: streamingAggs, order_by: orderBy } },
+        });
+      else
+        handlers.handleStreamingHistogramHits(query, {
+          content: { results: { hits: step.map((id) => ({ id })) } },
+        });
+    }
+    vi.advanceTimersToNextFrame();
+
+    expect(state.data[0].map((hit: any) => hit.id)).toEqual(expected);
   });
 
   it("does not replace data when streaming_aggs is true but hits are empty", () => {
@@ -396,8 +453,7 @@ describe("handleStreamingHistogramHits", () => {
       { content: { results: { hits: [{ id: 1 }] } } },
     );
 
-    // Wait for microtask flush
-    await Promise.resolve();
+    vi.advanceTimersToNextFrame();
 
     expect(state.data[0][0].id).toBe(1);
     expect(state.data[0][1].id).toBe(10);
@@ -413,8 +469,7 @@ describe("handleStreamingHistogramHits", () => {
       { content: { results: { hits: [{ id: 2 }] } } },
     );
 
-    // Wait for microtask flush
-    await Promise.resolve();
+    vi.advanceTimersToNextFrame();
 
     expect(state.data[0][0].id).toBe(1);
     expect(state.data[0][1].id).toBe(2);
@@ -454,7 +509,7 @@ describe("handleStreamingHistogramHits", () => {
       { content: { results: { hits: [{ id: 1 }] } } },
     );
 
-    await Promise.resolve();
+    vi.advanceTimersToNextFrame();
 
     // LTR + asc → append
     expect(state.data[0][0].id).toBe(10);
@@ -482,7 +537,7 @@ describe("handleStreamingHistogramHits", () => {
       { content: { results: { hits: [{ id: 1 }] } } },
     );
 
-    await Promise.resolve();
+    vi.advanceTimersToNextFrame();
 
     // LTR + desc → prepend
     expect(state.data[0][0].id).toBe(1);
@@ -522,7 +577,7 @@ describe("chunking direction – comprehensive edge cases", () => {
       { meta: { currentQueryIndex: 0 } },
       { content: { results: { hits: opts.hits } } },
     );
-    await Promise.resolve(); // flush microtask
+    vi.advanceTimersToNextFrame();
   };
 
   // --- streaming_aggs: true always replaces data regardless of direction ---
@@ -901,7 +956,7 @@ describe("handleSearchResponse", () => {
 
     handlers.handleSearchResponse({}, { type: "event_progress", content: { percent: 55 } });
 
-    await Promise.resolve();
+    vi.advanceTimersToNextFrame();
 
     expect(state.loadingProgressPercentage).toBe(55);
     expect(state.isPartialData).toBe(true);

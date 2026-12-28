@@ -74,6 +74,7 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import {
   checkFeatureAccess,
   buildFeatureGateContext,
@@ -108,6 +109,7 @@ export default defineComponent({
       domainManagement: "domain_management",
       orgDomainMapping: "org_domain_mapping",
       passwordPolicy: "password_policy",
+      supportSessions: "support_sessions",
       announcementBanners: "announcements",
       announcementBannerEditor: "announcements",
       pipelineDestinations: "pipeline_destinations",
@@ -164,12 +166,13 @@ export default defineComponent({
           query: { org_identifier: store.state.selectedOrganization?.identifier },
         });
       };
-      // License, Password policy, Query Management and Announcements are enterprise-only meta-org pages.
+      // License, Password policy, Support sessions, Query Management and Announcements are enterprise-only meta-org pages.
       const notMeta =
         store.state.zoConfig.meta_org && (!isMetaOrg.value || config.isEnterprise === "false");
       if (
         (name === "license" ||
           name === "passwordPolicy" ||
+          name === "supportSessions" ||
           name === "query_management" ||
           name === "announcementBanners" ||
           name === "announcementBannerEditor") &&
@@ -243,6 +246,7 @@ export default defineComponent({
       const regexPatternsAccess = checkFeatureAccess("regexPatterns", featureGateCtx);
       const domainManagementAccess = checkFeatureAccess("domainManagement", featureGateCtx);
       const passwordPolicyAccess = checkFeatureAccess("passwordPolicy", featureGateCtx);
+      const supportSessionsAccess = checkFeatureAccess("supportSessions", featureGateCtx);
       const pipelineDestinationsAccess = checkFeatureAccess("pipelineDestinations", featureGateCtx);
       const oncallAccess = checkFeatureAccess("oncall", featureGateCtx);
       const storageSettingsAccess = checkFeatureAccess("storageSettings", featureGateCtx);
@@ -306,11 +310,12 @@ export default defineComponent({
         },
         {
           key: "secrets",
-          label: t("secrets.title"),
-          description: t("secrets.navDesc"),
+          label: meta ? t("secrets.platform.title") : t("secrets.title"),
+          description: meta ? t("secrets.platform.navDesc") : t("secrets.navDesc"),
           icon: "lock",
           to: { name: "secrets", query: { org_identifier: org } },
-          visible: config.isEnterprise == "true",
+          // Visibility only: the server refuses non-admins in _meta, and the page shows that 403.
+          visible: config.isEnterprise == "true" && (!meta || isOrgAdmin(store.state)),
           dataTest: "management-secrets-tab",
           group: "Access & Security",
         },
@@ -370,6 +375,18 @@ export default defineComponent({
           locked: !passwordPolicyAccess.allowed,
           lockedMessage: passwordPolicyAccess.message,
           dataTest: "password-policy-tab",
+          group: "Access & Security",
+        },
+        {
+          key: "support_sessions",
+          label: t("supportSessions.title"),
+          description: t("supportSessions.navDesc"),
+          icon: "shield",
+          to: { name: "supportSessions", query: { org_identifier: org } },
+          visible: meta && supportSessionsAccess.visible && z?.support_sessions_enabled === true,
+          locked: !supportSessionsAccess.allowed,
+          lockedMessage: supportSessionsAccess.message,
+          dataTest: "support-sessions-tab",
           group: "Access & Security",
         },
         // Notification Destinations and Templates are alerting configuration and

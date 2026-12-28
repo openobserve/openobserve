@@ -830,14 +830,10 @@ mod tests {
         let source =
             "s".repeat(infra::file_list::STREAM_KEY_MAX_LEN - org_id.len() - "/logs/".len());
         assert!(infra_file_list::stream_key_violation(org_id, StreamType::Logs, &source).is_none());
-        let bounded =
-            infra_file_list::stream_key_violation(org_id, StreamType::Logs, &format!("{source}s"))
-                .is_some();
         let dump_stream = generate_dump_stream_name(StreamType::Logs, &source);
-        assert_eq!(
+        assert!(
             infra_file_list::stream_key_violation(org_id, StreamType::Filelist, &dump_stream)
-                .is_some(),
-            bounded
+                .is_some()
         );
     }
 

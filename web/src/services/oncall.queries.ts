@@ -46,6 +46,9 @@ import type {
   Override,
   OwnershipRule,
   OwnershipStats,
+  DeviceView,
+  PairingCreated,
+  PairingStatus,
   PresetDescriptor,
   ResolvedSegment,
   Rotation,
@@ -58,7 +61,7 @@ import type {
   TeamOverview,
   Unavailability,
 } from "@/ts/interfaces/oncall";
-import { holderStretches } from "@/utils/oncall";
+import { holderStretches, pairingPolls } from "@/utils/oncall";
 import type { OncallTeamRoom } from "@/utils/slackAppDestination";
 
 /// Derived from the service so a new filter cannot silently fall out of the key.
@@ -500,6 +503,19 @@ export const contactQuery = (org: string, userEmail: string) =>
     queryFn: async (): Promise<Contact | null> =>
       (await oncallService.getContact({ org_identifier: org, user_email: userEmail })).data ?? null,
     staleTime: LIVE_STALE_TIME,
+  });
+
+/** How often the add-a-phone dialog asks whether the phone has claimed or picked up its code. */
+export const PAIRING_POLL_MS = 2_000;
+
+/** One pairing code's state; polled until the server says it ended (approved, expired, burned). */
+export const pairingStatusQuery = (org: string, codeId: string) =>
+  queryOptions({
+    queryKey: oncallKeys.pairing(org, codeId),
+    queryFn: async (): Promise<PairingStatus> =>
+      (await oncallService.getPairing({ org_identifier: org, code_id: codeId })).data,
+    staleTime: LIVE_STALE_TIME,
+    refetchInterval: (query) => (pairingPolls(query.state.data?.status) ? PAIRING_POLL_MS : false),
   });
 
 /** The org's phone provider; a settings read, and a 403 here is an answer the page shows. */
@@ -1004,6 +1020,72 @@ export const setContactMutation = (org: string, userEmail: string) =>
     mutationFn: (phone: string) =>
       oncallService.setContact({ org_identifier: org, user_email: userEmail, data: { phone } }),
     meta: { invalidates: phoneWriteScopes(org, userEmail), silentError: true },
+  });
+
+export const myDevicesQuery = (org: string) =>
+  queryOptions({
+    queryKey: oncallKeys.myDevices(org),
+    queryFn: async (): Promise<DeviceView[]> =>
+      (await oncallService.listMyDevices({ org_identifier: org })).data?.devices ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const memberDevicesQuery = (org: string, userEmail: string) =>
+  queryOptions({
+    queryKey: oncallKeys.memberDevices(org, userEmail),
+    queryFn: async (): Promise<DeviceView[]> =>
+      (await oncallService.listMemberDevices({ org_identifier: org, user_email: userEmail })).data
+        ?.devices ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A removed phone also leaves every team's reachability. */
+export const deleteMyDeviceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.deleteMyDevice({ org_identifier: org, install_id: installId }),
+    meta: { invalidates: [oncallKeys.myDevices(org), oncallKeys.teamsAll(org)], silentError: true },
+  });
+
+/** A test changes nothing stored until the phone confirms it, so it invalidates nothing. */
+export const testMyDeviceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.testMyDevice({ org_identifier: org, install_id: installId }),
+    meta: { silentError: true },
+  });
+
+export const deleteMemberDeviceMutation = (org: string, userEmail: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.deleteMemberDevice({
+        org_identifier: org,
+        user_email: userEmail,
+        install_id: installId,
+      }),
+    meta: {
+      invalidates: [oncallKeys.memberDevices(org, userEmail), oncallKeys.teamsAll(org)],
+      silentError: true,
+    },
+  });
+
+/** A new code reads nothing already cached, so it invalidates nothing. */
+export const createPairingMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (): Promise<PairingCreated> =>
+      (await oncallService.createPairing({ org_identifier: org })).data,
+    meta: { silentError: true },
+  });
+
+export const approvePairingMutation = (org: string, codeId: string) =>
+  mutationOptions({
+    mutationFn: (matchNumber: number) =>
+      oncallService.approvePairing({
+        org_identifier: org,
+        code_id: codeId,
+        match_number: matchNumber,
+      }),
+    meta: { invalidates: [oncallKeys.pairing(org, codeId)], silentError: true },
   });
 
 export const sendCodeMutation = (org: string, userEmail: string) =>

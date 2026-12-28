@@ -23,11 +23,12 @@ import {
 import type { I18nText } from "@/types/i18n";
 import { drawnQueryIndex } from "@/utils/dashboard/chartTypeGroups";
 import { quoteSqlIdentifierIfNeeded, stripSqlIdentifierQuotes } from "@/utils/query/sqlIdentifiers";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 
 /** One `field = value` condition; a null value matches rows where the field is empty. */
 export interface FieldFilter {
   field: string;
-  value: string | number | null;
+  value: string | number | boolean | null;
 }
 
 /** One View logs / traces / metrics row of the point menu; `detail` is its slice or why it cannot open. */
@@ -394,10 +395,6 @@ export const promqlMetricName = (
   return "";
 };
 
-/** The group-by conditions of a clicked point: its category, series and tile values. */
-export const pointGroupFilters = (...args: Parameters<typeof pointGroupScope>): FieldFilter[] =>
-  pointGroupScope(...args).filters;
-
 /** The point's group-by conditions, and whether a group-by had no column to filter on (a computed one). */
 export const pointGroupScope = (
   query: any,
@@ -455,19 +452,17 @@ export const pointGroupScope = (
   return { filters, unfiltered };
 };
 
-const escSql = (value: string | number): string => String(value).replace(/'/g, "''");
-
 // The quoting writes a blank name, even a quoted one, or `*` bare, and no condition can name either.
 const namesOneColumn = (field: string): boolean =>
   !["", "*"].includes(stripSqlIdentifierQuotes(field).trim());
 
-/** One condition as SQL: IS NULL for NULL, unquoted for numbers, an escaped literal otherwise. */
+/** One condition as SQL: IS NULL for NULL, unquoted for numbers and booleans, an escaped literal otherwise. */
 export const fieldPredicate = ({ field, value }: FieldFilter): string => {
   // A name such as `user-agent` or `@service` reads as one column only when quoted.
   const column = quoteSqlIdentifierIfNeeded(field);
   if (value === null || value === undefined) return `${column} IS NULL`;
-  if (typeof value === "number") return `${column} = ${value}`;
-  return `${column} = '${escSql(value)}'`;
+  if (typeof value === "number" || typeof value === "boolean") return `${column} = ${value}`;
+  return `${column} = '${escapeSqlLiteral(value)}'`;
 };
 
 /** The panel WHERE AND every condition, or "" when there is neither. */

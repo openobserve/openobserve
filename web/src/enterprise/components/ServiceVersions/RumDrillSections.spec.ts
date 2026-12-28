@@ -51,7 +51,7 @@ it("lists the slowest interactions of the new version with a replay into Session
   expect(wrapper.findAll('[data-test^="svcver-inp-target-replay-"]')).toHaveLength(3);
   await wrapper.find('[data-test="svcver-inp-target-replay-2"]').trigger("click");
   const url = new URL(push.mock.calls[0][0], "http://x");
-  expect(url.pathname).toBe("/web/rum/sessions");
+  expect(url.pathname).toBe("/rum/sessions");
   expect(url.searchParams.get("from")).toBe(String(golden.compare_e2.arms.a.start_time));
   const query = b64DecodeUnicode(url.searchParams.get("query") || "") || "";
   expect(query).toContain("service = 'storefront' AND version = '0.0.2'");

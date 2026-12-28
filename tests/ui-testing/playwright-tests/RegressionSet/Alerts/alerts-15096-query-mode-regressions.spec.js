@@ -134,14 +134,17 @@ test.describe('Alerts — query-mode regressions (#15096, #15097, #15098)', {
     // Realtime runs Builder only, so the section goes away while it is selected.
     await pm.alertSaveQueryModePage.selectRealtime();
     await pm.alertSaveQueryModePage.selectScheduled();
+    // The type still resets to Builder — that part was never the bug.
+    await pm.alertSaveQueryModePage.expectQueryModeSelected('custom');
+
+    // Compare-with-Past renders only for SQL, so the windows are read back once SQL is picked again.
+    await pm.alertSaveQueryModePage.selectQueryMode('sql');
     await pm.alertSaveQueryModePage.openAdvancedTab();
 
     // Before the fix the window was gone for good: cleared on the way to Realtime
     // and never restored. The payload guard already keeps windows off a realtime
     // alert, so clearing the form only ever cost the user their work.
     await pm.alertSaveQueryModePage.expectCompareWithPastWindowCount(1);
-    // The type still resets to Builder — that part was never the bug.
-    await pm.alertSaveQueryModePage.expectQueryModeSelected('custom');
   });
 
   test('#15098 a PromQL save keeps the stored SQL', async ({ page }) => {

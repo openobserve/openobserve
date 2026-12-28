@@ -204,11 +204,6 @@ describe("CorrelationSettings", () => {
   });
 
   describe("initial render", () => {
-    it("should render without errors", () => {
-      wrapper = mountComponent();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the section (title is provided by the Settings shell)", () => {
       wrapper = mountComponent();
       expect(wrapper.find('[data-test="correlation-settings-tabs"]').exists()).toBe(true);

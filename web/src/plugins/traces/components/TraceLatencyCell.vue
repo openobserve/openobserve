@@ -57,24 +57,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import useTraces from "@/composables/useTraces";
+import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
-
-// TODO(design-tokens): the "unknown service" grey has no semantic token. It is the
-// shared fallback for a service the colour allocator never assigned (also in
-// TraceServiceCell + TraceDetailsSidebar, and asserted by their specs), so it is
-// NOT --color-dag-node-default (same value, but that token means "LLM span type:
-// default"). Needs e.g. --color-trace-service-unknown; then this const is the only
-// site in this file to change.
-const UNKNOWN_SERVICE_COLOR = "#9e9e9e";
 
 const props = defineProps<{
   item: Record<string, any>;
 }>();
 
 const { t } = useI18nTyped();
-const { searchObj } = useTraces();
-const serviceColors = computed(() => searchObj.meta.serviceColors ?? {});
 
 const totalDuration = computed(() => {
   const svcs = props.item.services ?? {};
@@ -93,20 +83,16 @@ function segmentPercent(svc: any): number {
   return ((svc.duration ?? 0) / totalDuration.value) * 100;
 }
 
-function serviceColor(service: string): string {
-  return serviceColors.value[service] || UNKNOWN_SERVICE_COLOR;
-}
-
 /** Legend dot — per-service colour, so it can only be a runtime binding. */
 function serviceDotStyle(service: string): Record<string, string> {
-  return { backgroundColor: serviceColor(service) };
+  return { backgroundColor: getOrSetServiceColor(service) };
 }
 
 /** Segment — runtime width (share of total duration) + per-service colour. */
 function segmentStyle(service: string, svc: any): Record<string, string> {
   return {
     width: `${segmentPercent(svc)}%`,
-    backgroundColor: serviceColor(service),
+    backgroundColor: getOrSetServiceColor(service),
   };
 }
 </script>

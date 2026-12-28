@@ -3,6 +3,7 @@ const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { getHeaders, getIngestionUrl, waitForStreamData } = require('../../utils/data-ingestion.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
+const { ingestWithRetry } = require('../../utils/ingest-retry.js');
 
 const REPORTED_ID = '646586703926004764';
 const LARGE_IDS = {
@@ -24,23 +25,29 @@ const rounded = (id) => String(Number(id));
 test.describe("Logs int64 precision (#14376)", () => {
   test.describe.configure({ mode: 'parallel' });
   let pm;
+  let stream;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
 
-    const stream = 'e2e_14376_' + Math.random().toString(36).slice(2, 7);
-    const ingest = await page.request.post(getIngestionUrl(getOrgIdentifier() || 'default', stream), {
+    stream = 'e2e_14376_' + Math.random().toString(36).slice(2, 7);
+    // A resend after a stored write would show 10 rows, which the 5-row check below catches.
+    const ingest = await ingestWithRetry(() => page.request.post(getIngestionUrl(getOrgIdentifier() || 'default', stream), {
       headers: getHeaders(),
       data: PAYLOAD,
-    });
+    }), { label: `ingest ${stream}`, resendDropped: true });
     expect(ingest.status(), 'Precondition: int64 records must ingest').toBe(200);
     await waitForStreamData(page, stream, 5);
 
     await pm.logsPage.openLogsWithSqlQuery(stream, `SELECT label, userid FROM "${stream}"`);
     await pm.logsPage.clickRefreshButton();
     await expect.poll(async () => (await pm.logsPage.getResultRowTexts()).length, { timeout: 30000 }).toBe(5);
+  });
+
+  test.afterEach(async () => {
+    await pm.apiCleanup.deleteStream(stream);
   });
 
   test("results table shows every digit of integers beyond 2^53", {

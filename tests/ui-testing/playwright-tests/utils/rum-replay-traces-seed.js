@@ -409,7 +409,7 @@ async function seedReplayTracesSession(page) {
     requests: fx.requests.map(({ op, duration, httpStatus }) => ({
       op,
       duration,
-      status: httpStatus ? '1 ERROR' : 'SUCCESS',
+      status: httpStatus ? '1 error' : 'SUCCESS',
       httpStatus: httpStatus || null,
     })),
   };

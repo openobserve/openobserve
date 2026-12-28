@@ -231,20 +231,6 @@ describe("App.vue", () => {
   });
 
   describe("Store and Router Integration", () => {
-    it("uses the provided store correctly", () => {
-      wrapper = mount(App, {
-        global: {
-          plugins: [store, router],
-          stubs: {
-            "router-view": true,
-          },
-        },
-      });
-
-      // Verify store is accessible in component
-      expect(wrapper.vm).toBeDefined();
-    });
-
     it("uses the provided router correctly", () => {
       const mockCreds = JSON.stringify({ test: "data" });
       mockLocalStorage.getItem.mockReturnValue(mockCreds);

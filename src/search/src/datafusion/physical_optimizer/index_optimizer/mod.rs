@@ -594,8 +594,8 @@ mod tests {
         let provider = NewEmptyTable::new("t", schema).with_partitions(12);
         ctx.register_table("t", Arc::new(provider)).unwrap();
 
-        let sql = "select name from t where _timestamp >= 1 and _timestamp < 2 \
-                   and name like '%open%' group by name order by name limit 10";
+        let sql =
+            "select name from t where name like '%open%' group by name order by name limit 10";
         let plan = ctx.state().create_logical_plan(sql).await.unwrap();
         let plan = ctx.state().create_physical_plan(&plan).await.unwrap();
 

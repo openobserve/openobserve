@@ -88,6 +88,8 @@ pub mod llm_eval;
 pub mod llm_prompts;
 pub mod llm_secrets;
 mod migration;
+pub mod mobile_pairing_codes;
+pub mod mobile_sessions;
 pub mod model_pricing;
 pub mod oncall_chat_messages;
 pub mod oncall_deliveries;
@@ -95,6 +97,7 @@ pub mod oncall_overrides;
 pub mod oncall_ownership;
 pub mod oncall_phone_verifications;
 pub mod oncall_policies;
+pub mod oncall_push_devices;
 pub mod oncall_response_reports;
 pub mod oncall_responses;
 pub mod oncall_routing_config;
@@ -116,6 +119,7 @@ pub mod org_users;
 pub mod organizations;
 pub mod providers;
 pub mod public_dashboards;
+pub mod push_relay_registration;
 pub mod query_history;
 pub mod ratelimit;
 pub mod rca_runs;
@@ -128,6 +132,7 @@ pub mod score_configs;
 pub mod scorers;
 pub mod search_job;
 pub mod search_queue;
+pub mod secret_ref_validations;
 pub mod security_entity_evaluations;
 pub mod service_identity_rules;
 pub mod service_name_aliases;
@@ -178,9 +183,6 @@ mod ttl_cache;
 pub mod user_auth_state;
 pub mod user_password_history;
 pub mod users;
-pub mod workflow_http_trigger_requests;
-pub mod workflow_http_triggers;
-pub mod workflows;
 
 // local mode skips the dist lock, and tests in one process migrate from many threads at once
 static MIGRATION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -277,6 +279,25 @@ pub async fn create_user_tables() -> Result<(), anyhow::Error> {
     sessions::create_table().await?;
 
     Ok(())
+}
+
+/// Counts the rows of `E` that match `filter`, across orgs.
+pub async fn count_rows<E: sea_orm::EntityTrait>(
+    db: &DatabaseConnection,
+    filter: sea_orm::Condition,
+) -> Result<u64, sea_orm::DbErr> {
+    use sea_orm::{
+        QueryFilter, QuerySelect,
+        sea_query::{Asterisk, Expr},
+    };
+    let count = E::find()
+        .select_only()
+        .column_as(Expr::col(Asterisk).count(), "n")
+        .filter(filter)
+        .into_tuple::<i64>()
+        .one(db)
+        .await?;
+    Ok(count.unwrap_or_default().unsigned_abs())
 }
 
 /// Deletes the rows `delete` matches and returns `cols` of each, in one statement.
@@ -533,5 +554,33 @@ mod tests {
         check_migration_history(&db).await.unwrap_err();
         let manager = SchemaManager::new(&db);
         assert!(!manager.has_table("seaql_migrations").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn count_rows_covers_every_org_and_fails_without_the_table() {
+        use sea_orm::{ColumnTrait, Condition, EntityTrait, Schema, Set};
+
+        use super::entity::kv_store::{ActiveModel, Column, Entity};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        assert!(count_rows::<Entity>(&db, Condition::all()).await.is_err());
+        let backend = db.get_database_backend();
+        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
+            .await
+            .unwrap();
+        assert_eq!(count_rows::<Entity>(&db, Condition::all()).await, Ok(0));
+        for org in ["a", "b"] {
+            let row = ActiveModel {
+                org_id: Set(org.to_string()),
+                key: Set("k".to_string()),
+                value: Set(vec![]),
+                created_at: Set(1),
+                updated_at: Set(1),
+            };
+            Entity::insert(row).exec(&db).await.unwrap();
+        }
+        assert_eq!(count_rows::<Entity>(&db, Condition::all()).await, Ok(2));
+        let only_a = Condition::all().add(Column::OrgId.eq("a"));
+        assert_eq!(count_rows::<Entity>(&db, only_a).await, Ok(1));
     }
 }

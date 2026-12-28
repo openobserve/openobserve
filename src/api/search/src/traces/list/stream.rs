@@ -31,7 +31,7 @@ use tokio::sync::mpsc;
 use tracing::{Instrument, Span};
 
 use super::{plan::TraceListPlan, query::TraceSearchContext, response::TraceBatch, topk::TopKHeap};
-use crate::search::error_utils::map_error_to_http_response;
+use crate::search::{error_utils::map_error_to_http_response, utils::SearchStreamGuard};
 
 #[cfg_attr(test, derive(Clone))]
 struct CandidateMerge {
@@ -107,14 +107,71 @@ impl CandidateMerge {
     }
 }
 
+struct TracePages<'a> {
+    sender: &'a mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    trace_id: &'a str,
+    range_error: &'a str,
+    any_partial: bool,
+    partial_reported: bool,
+}
+
+impl TracePages<'_> {
+    async fn send(
+        &mut self,
+        hits: Vec<json::Value>,
+        total: usize,
+        (start_time, end_time): (i64, i64),
+    ) -> bool {
+        let mut results = page_response(hits, total, self.trace_id, self.any_partial);
+        if !self.range_error.is_empty() {
+            results.function_error.push(self.range_error.to_owned());
+            self.range_error = "";
+        }
+        if self
+            .sender
+            .send(Ok(StreamResponses::SearchResponse {
+                results,
+                streaming_aggs: false,
+                streaming_id: None,
+                time_offset: TimeOffset {
+                    start_time,
+                    end_time,
+                },
+            }))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        self.partial_reported = self.any_partial;
+        true
+    }
+
+    async fn finish(mut self, range: (i64, i64), total: usize, hits: Option<Vec<json::Value>>) {
+        // Empty, duplicate or skipped rows can leave a partial read without a page to carry it.
+        if hits.is_some() || (self.any_partial && !self.partial_reported) {
+            self.send(hits.unwrap_or_default(), total, range).await;
+        }
+        let _ = self.sender.send(Ok(StreamResponses::Done)).await;
+    }
+}
+
 pub fn stream_response(ctx: TraceSearchContext, plan: TraceListPlan, span: Span) -> Response {
     let trace_id = ctx.trace_id.clone();
+    let org_id = ctx.org_id.clone();
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
     tokio::spawn(run(ctx, plan, tx).instrument(span));
+    let mut guard = SearchStreamGuard::new(org_id, trace_id.clone());
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
         let chunks_iter = match result {
-            Ok(v) => v.to_chunks(),
+            Ok(v) => {
+                if matches!(v, StreamResponses::Done | StreamResponses::Cancelled) {
+                    guard.mark_finished();
+                }
+                v.to_chunks()
+            }
             Err(err) => {
+                guard.mark_finished();
                 log::error!("[TRACES_STREAM trace_id {trace_id}] Error: {err}");
                 let err_res = match err {
                     infra::errors::Error::ErrorCode(ref code) => {
@@ -134,7 +191,6 @@ pub fn stream_response(ctx: TraceSearchContext, plan: TraceListPlan, span: Span)
         };
         futures::stream::iter(chunks_iter)
     });
-
     axum::response::Response::builder()
         .header("content-type", "text/event-stream")
         .body(axum::body::Body::from_stream(stream))
@@ -154,7 +210,6 @@ async fn run(
     let (start_time, end_time) = plan.options.range;
     let from = plan.options.from;
     let size = plan.options.size;
-    let range_error = plan.options.range_error.clone();
     if sender
         .send(Ok(StreamResponses::Progress { percent: 0 }))
         .await
@@ -227,7 +282,13 @@ async fn run(
     let non_ts_is_desc = !plan.sort.ascending;
     let mut candidate_merge = ranks_by_candidate.then(|| CandidateMerge::new(heap_k));
     let mut topk_heap: Option<TopKHeap> = if is_non_ts_order_by && !ranks_by_candidate {
-        Some(TopKHeap::new(heap_k, &[(non_ts_col, non_ts_is_desc)]))
+        Some(TopKHeap::new(
+            heap_k,
+            &[
+                (non_ts_col, non_ts_is_desc),
+                ("trace_id".to_string(), false),
+            ],
+        ))
     } else {
         None
     };
@@ -238,13 +299,18 @@ async fn run(
     let hits_to_deliver = size;
     let mut hits_delivered: i64 = 0;
     let mut total_across_partitions: usize = 0;
-    let mut range_error_sent = false;
     let mut seen_trace_ids: HashSet<String> = HashSet::new();
-    let mut consecutive_empty_partitions: i64 = 0;
+    let mut pages = TracePages {
+        sender: &sender,
+        trace_id: &trace_id,
+        range_error: &plan.options.range_error,
+        any_partial: false,
+        partial_reported: false,
+    };
 
     for (idx, partition) in partitions_desc.iter().enumerate() {
         if sender.is_closed() {
-            break;
+            return;
         }
         if hits_delivered >= hits_to_deliver {
             break;
@@ -278,18 +344,9 @@ async fn run(
             }
         };
 
-        let raw_hit_count = agg_res.hits.len();
-        if !is_non_ts_order_by {
-            if raw_hit_count == 0 {
-                consecutive_empty_partitions += 1;
-                if consecutive_empty_partitions >= 3 {
-                    break;
-                }
-            } else {
-                consecutive_empty_partitions = 0;
-            }
-        }
+        pages.any_partial |= agg_res.is_partial;
 
+        // Empty partitions do not rule out matches later in a sparse trace stream.
         let deduped_hits: Vec<_> = agg_res
             .hits
             .into_iter()
@@ -340,6 +397,7 @@ async fn run(
         let deliverable_q1 = select_timestamp_page(
             deduped_hits,
             &mut seen_trace_ids,
+            plan.sort.ascending,
             hits_to_skip - hits_seen_before,
             (hits_to_deliver - hits_delivered) as usize,
         );
@@ -364,6 +422,7 @@ async fn run(
         else {
             return;
         };
+        pages.any_partial |= batch.is_partial;
 
         let deliverable: Vec<serde_json::Value> = batch
             .into_sorted_items(plan.sort)
@@ -373,29 +432,14 @@ async fn run(
 
         hits_delivered += deliverable.len() as i64;
 
-        let mut results = page_response(deliverable, total_across_partitions, &trace_id);
-        if !range_error.is_empty() && !range_error_sent {
-            results.function_error.push(range_error.clone());
-            range_error_sent = true;
-        }
-
-        let progress = ((idx + 1) * 100) / total_partitions;
-        if sender
-            .send(Ok(StreamResponses::SearchResponse {
-                results,
-                streaming_aggs: false,
-                streaming_id: None,
-                time_offset: TimeOffset {
-                    start_time: p_start,
-                    end_time: p_end,
-                },
-            }))
+        if !pages
+            .send(deliverable, total_across_partitions, (p_start, p_end))
             .await
-            .is_err()
         {
             return;
         }
 
+        let progress = ((idx + 1) * 100) / total_partitions;
         if sender
             .send(Ok(StreamResponses::Progress { percent: progress }))
             .await
@@ -405,23 +449,19 @@ async fn run(
         }
     }
 
-    if is_non_ts_order_by {
-        let (total, deliverable_q1) = match candidate_merge.take() {
-            Some(merge) => (merge.len(), merge.into_page(from, size)),
-            None => (
-                total_across_partitions,
-                topk_heap
-                    .take()
-                    .map(|h| h.into_sorted_vec(from as usize))
-                    .unwrap_or_default(),
-            ),
-        };
-
-        if deliverable_q1.is_empty() {
-            let _ = sender.send(Ok(StreamResponses::Done)).await;
-            return;
-        }
-
+    // Timestamp pages were sent in the loop. Only duration sorts buffer a final page.
+    let (total, deliverable_q1) = match candidate_merge {
+        Some(merge) => (merge.len(), merge.into_page(from, size)),
+        None => (
+            total_across_partitions,
+            topk_heap
+                .map(|h| h.into_sorted_vec(from as usize))
+                .unwrap_or_default(),
+        ),
+    };
+    let final_hits = if deliverable_q1.is_empty() {
+        None
+    } else {
         let Some(batch) = load_batch(
             &ctx,
             &plan,
@@ -434,6 +474,7 @@ async fn run(
         else {
             return;
         };
+        pages.any_partial |= batch.is_partial;
 
         let deliverable: Vec<serde_json::Value> = batch
             .into_sorted_items(plan.sort)
@@ -441,27 +482,10 @@ async fn run(
             .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
             .collect();
 
-        let mut results = page_response(deliverable, total, &trace_id);
-        if !range_error.is_empty() {
-            results.function_error.push(range_error.clone());
-        }
+        Some(deliverable)
+    };
 
-        let _ = sender
-            .send(Ok(StreamResponses::SearchResponse {
-                results,
-                streaming_aggs: false,
-                streaming_id: None,
-                time_offset: TimeOffset {
-                    start_time,
-                    end_time,
-                },
-            }))
-            .await;
-        let _ = sender.send(Ok(StreamResponses::Done)).await;
-        return;
-    }
-
-    let _ = sender.send(Ok(StreamResponses::Done)).await;
+    pages.finish(plan.options.range, total, final_hits).await;
 }
 
 async fn load_batch(
@@ -472,8 +496,9 @@ async fn load_batch(
     base_request: &Request,
     sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
 ) -> Option<TraceBatch> {
-    let hits = match ctx.summarize_traces(plan, base_request, hits, range).await {
-        Ok(hits) => hits,
+    let (hits, summary_partial) = match ctx.summarize_traces(plan, base_request, hits, range).await
+    {
+        Ok(summary) => summary,
         Err(error) => {
             log::error!(
                 "[TRACES_STREAM trace_id {}] Q2a error ({range:?}): {error}",
@@ -484,6 +509,7 @@ async fn load_batch(
         }
     };
     let mut batch = TraceBatch::from_hits(&hits, range);
+    batch.is_partial = summary_partial;
     if !batch.multi_service_ids.is_empty() && sender.is_closed() {
         return None;
     }
@@ -505,14 +531,22 @@ async fn load_batch(
 fn select_timestamp_page(
     mut hits: Vec<json::Value>,
     seen_trace_ids: &mut HashSet<String>,
+    ascending: bool,
     skip: i64,
     need: usize,
 ) -> Vec<json::Value> {
+    // The Q1 ORDER BY, so the skip lands where that partition's LIMIT cut.
+    let timestamp =
+        |hit: &json::Value| json::get_int_value(hit.get("zo_sql_timestamp").unwrap_or_default());
     hits.sort_by(|a, b| {
-        let a_t = json::get_int_value(a.get("trace_start_time").unwrap_or_default());
-        let b_t = json::get_int_value(b.get("trace_start_time").unwrap_or_default());
-        b_t.cmp(&a_t)
+        let by_time = if ascending {
+            timestamp(a).cmp(&timestamp(b))
+        } else {
+            timestamp(b).cmp(&timestamp(a))
+        };
+        by_time.then_with(|| trace_id_of(a).cmp(&trace_id_of(b)))
     });
+
     // Skipped IDs must also be remembered because their spans can appear in later partitions.
     for item in &hits {
         if let Some(tid) = item.get("trace_id").and_then(json::Value::as_str)
@@ -530,6 +564,7 @@ fn page_response(
     hits: Vec<json::Value>,
     total: usize,
     trace_id: &str,
+    is_partial: bool,
 ) -> config::meta::search::Response {
     let mut results = config::meta::search::Response::default();
     for h in hits {
@@ -537,6 +572,7 @@ fn page_response(
     }
     results.set_total(total);
     results.set_trace_id(trace_id.to_string());
+    results.is_partial = is_partial;
     results
 }
 
@@ -595,10 +631,87 @@ mod tests {
 
     #[test]
     fn page_response_carries_the_request_trace_id_and_total() {
-        let page = page_response(vec![row("a", 1), row("b", 2)], 7, "4bf92f3577b34da6");
+        let page = page_response(vec![row("a", 1), row("b", 2)], 7, "4bf92f3577b34da6", false);
         assert_eq!(page.trace_id, "4bf92f3577b34da6");
         assert_eq!(page.total, 7);
         assert_eq!(ids(&page.hits), ["a", "b"]);
+        assert!(!page.is_partial);
+    }
+
+    #[test]
+    fn page_response_reports_a_partial_search() {
+        let page = page_response(vec![row("a", 1)], 1, "4bf92f3577b34da6", true);
+        assert_eq!(json::to_value(&page).unwrap()["is_partial"], true);
+    }
+
+    #[tokio::test]
+    async fn only_an_unreported_partial_read_needs_a_page_before_done() {
+        for (total, pending) in [(0, true), (3, true), (0, false), (3, false)] {
+            let (tx, mut rx) = mpsc::channel(3);
+            TracePages {
+                sender: &tx,
+                trace_id: "trace",
+                range_error: "range restricted",
+                any_partial: pending,
+                partial_reported: false,
+            }
+            .finish((10, 20), total, None)
+            .await;
+            if pending {
+                let response = rx.try_recv().unwrap().unwrap();
+                let metadata = response.to_chunks().next().unwrap().unwrap();
+                let frame = String::from_utf8_lossy(&metadata);
+                assert!(frame.starts_with("event: search_response_metadata"));
+                assert!(frame.contains("\"is_partial\":true"));
+                let StreamResponses::SearchResponse {
+                    results,
+                    time_offset,
+                    ..
+                } = response
+                else {
+                    panic!("missing partial response before Done");
+                };
+                assert!(results.is_partial);
+                assert!(results.hits.is_empty());
+                assert_eq!(results.total, total);
+                assert_eq!(results.trace_id, "trace");
+                assert_eq!(results.function_error, ["range restricted"]);
+                assert_eq!((time_offset.start_time, time_offset.end_time), (10, 20));
+            }
+            assert!(matches!(rx.try_recv(), Ok(Ok(StreamResponses::Done))));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_pages_are_sticky_and_only_flush_once() {
+        for first_partial in [false, true] {
+            let (tx, mut rx) = mpsc::channel(5);
+            let mut pages = TracePages {
+                sender: &tx,
+                trace_id: "trace",
+                range_error: "limited",
+                any_partial: first_partial,
+                partial_reported: false,
+            };
+            for id in ["a", "b"] {
+                assert!(pages.send(vec![row(id, 1)], 2, (10, 20)).await);
+            }
+            pages.any_partial |= true;
+            pages.finish((10, 20), 2, None).await;
+            for index in 0..if first_partial { 2 } else { 3 } {
+                let StreamResponses::SearchResponse { results, .. } =
+                    rx.try_recv().unwrap().unwrap()
+                else {
+                    panic!("expected page")
+                };
+                assert_eq!(results.is_partial, first_partial || index == 2);
+                assert_eq!(results.hits.is_empty(), index == 2);
+                assert_eq!(results.function_error.is_empty(), index != 0);
+            }
+            assert!(matches!(rx.try_recv(), Ok(Ok(StreamResponses::Done))));
+            assert!(rx.try_recv().is_err());
+        }
     }
 
     #[test]
@@ -664,30 +777,66 @@ mod tests {
         assert_eq!(page(&partitions, 2, 2, false), ["C", "D"]);
     }
 
+    fn ts_row(trace_id: &str, timestamp: i64) -> json::Value {
+        json::json!({"trace_id": trace_id, "zo_sql_timestamp": timestamp})
+    }
+
+    fn timestamp_pages(hits: &[json::Value], ascending: bool, size: usize) -> Vec<Vec<String>> {
+        (0..hits.len().div_ceil(size))
+            .map(|page| {
+                let mut seen = HashSet::new();
+                let mut shuffled = hits.to_vec();
+                shuffled.rotate_left(page % hits.len());
+                let rows = select_timestamp_page(
+                    shuffled,
+                    &mut seen,
+                    ascending,
+                    (page * size) as i64,
+                    size,
+                );
+                ids(&rows).into_iter().map(str::to_string).collect()
+            })
+            .collect()
+    }
+
     #[test]
     fn timestamp_pagination_remembers_skipped_and_undelivered_ids() {
-        let hits = vec![
-            json::json!({"trace_id": "old", "trace_start_time": 1}),
-            json::json!({"trace_id": "new", "trace_start_time": 3}),
-            json::json!({"trace_id": "middle", "trace_start_time": 2}),
-        ];
+        let hits = vec![ts_row("old", 1), ts_row("new", 3), ts_row("middle", 2)];
         let mut seen = HashSet::new();
-        let page = select_timestamp_page(hits, &mut seen, 1, 1);
-        assert_eq!(
-            page,
-            [json::json!({"trace_id": "middle", "trace_start_time": 2})]
-        );
+        let page = select_timestamp_page(hits, &mut seen, false, 1, 1);
+        assert_eq!(page, [ts_row("middle", 2)]);
         assert_eq!(
             seen,
             HashSet::from(["old".to_string(), "new".to_string(), "middle".to_string()])
         );
-        let later = select_timestamp_page(
-            vec![json::json!({"trace_id": "later", "trace_start_time": 0})],
-            &mut seen,
-            -1,
-            1,
-        );
+        let later = select_timestamp_page(vec![ts_row("later", 0)], &mut seen, false, -1, 1);
         assert_eq!(later.len(), 1);
         assert!(seen.contains("later"));
+    }
+
+    #[test]
+    fn traces_sharing_a_timestamp_page_once_each_whatever_order_the_partition_returns() {
+        // Each page is a fresh query, so equal timestamps arrive in a different order every time.
+        let hits: Vec<_> = ["d", "b", "f", "a", "e", "c"]
+            .into_iter()
+            .map(|id| ts_row(id, 7))
+            .collect();
+        for ascending in [false, true] {
+            let pages = timestamp_pages(&hits, ascending, 2);
+            assert_eq!(pages, [["a", "b"], ["c", "d"], ["e", "f"]], "{ascending}");
+        }
+    }
+
+    #[test]
+    fn ascending_timestamp_pages_move_forward_instead_of_repeating_the_first() {
+        let hits: Vec<_> = (1..=4).map(|t| ts_row(&format!("t{t}"), t)).collect();
+        assert_eq!(
+            timestamp_pages(&hits, true, 2),
+            [["t1", "t2"], ["t3", "t4"]]
+        );
+        assert_eq!(
+            timestamp_pages(&hits, false, 2),
+            [["t4", "t3"], ["t2", "t1"]]
+        );
     }
 }

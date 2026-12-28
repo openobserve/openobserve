@@ -81,11 +81,6 @@ describe("FieldValuesPanel.vue", () => {
   // ─── Mounting ───────────────────────────────────────────────────────────────
 
   describe("Mounting", () => {
-    it("mounts without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the filter-values-container", () => {
       wrapper = createWrapper();
       expect(wrapper.find('[data-test="field-values-panel-container"]').exists()).toBe(true);

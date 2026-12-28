@@ -25,7 +25,7 @@ use o2_enterprise::enterprise::security::{
         ALL_DETECTIONS, AllowList, AllowListInput, DetectionException, EntityKind, ExceptionView,
         MAX_EXCEPTIONS, MAX_EXCEPTIONS_PER_DETECTION, MAX_LISTS, MAX_SUPPRESSION_MINUTES,
         MAX_SUPPRESSIONS, MAX_TRIAGE_SUPPRESSION_MINUTES, NewException, Suppression,
-        TuningSettings, UnenforcedDetection, unenforceable,
+        TuningSettings, UNBLOCKED_LIST_ID, UnenforcedDetection, unenforceable,
     },
 };
 use openobserve_api_common::extractors::Headers;
@@ -536,6 +536,50 @@ pub(super) async fn store_suppressions(
     })
     .await?;
     Ok(created)
+}
+
+/// Puts `value` on the org allowlist "Unblocked by AutoResolve" for a person's Unblock; it needs
+/// the same right as editing allowlists. `true` when this call added it.
+pub(crate) async fn add_unblocked(
+    org_id: &str,
+    user_id: &str,
+    value: &str,
+) -> Result<bool, Response> {
+    require_permission(
+        try_security_allowed(org_id, user_id, "POST").await,
+        "Allowlists need the Security write permission",
+    )?;
+    let (value, author, now) = (value.to_string(), user_id.to_string(), now_micros());
+    write_tuning(org_id, move |tuning| {
+        let held = |t: &TuningSettings| t.list(UNBLOCKED_LIST_ID).map_or(0, |l| l.values.len());
+        let before = held(tuning);
+        tuning
+            .add_unblocked(&value, &author, now)
+            .map_err(Refusal::BadRequest)?;
+        Ok(held(tuning) > before)
+    })
+    .await
+}
+
+/// Takes `value` back off "Unblocked by AutoResolve" when the Unblock that added it did not start.
+pub(crate) async fn drop_unblocked(org_id: &str, value: &str) {
+    let gone = value.trim().to_string();
+    let dropped = write_tuning(org_id, move |tuning| {
+        if let Some(list) = tuning.lists.iter_mut().find(|l| l.id == UNBLOCKED_LIST_ID) {
+            list.values.retain(|v| *v != gone);
+        }
+        tuning
+            .lists
+            .retain(|l| l.id != UNBLOCKED_LIST_ID || !l.values.is_empty());
+        Ok(())
+    })
+    .await;
+    if let Err(res) = dropped {
+        log::error!(
+            "[SECURITY] {org_id}: {value} stays on the Unblock allowlist ({})",
+            res.status()
+        );
+    }
 }
 
 /// Why the triage grant alone may not create `req`; authors may create any suppression.

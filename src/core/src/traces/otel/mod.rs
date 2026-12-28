@@ -107,6 +107,7 @@
 //! - OpenTelemetry Registry: <https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/>
 
 pub mod attributes;
+pub mod emitter;
 pub mod extractors;
 pub mod pricing;
 pub mod processor;

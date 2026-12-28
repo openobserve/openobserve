@@ -20,6 +20,8 @@ import searchService from "@/services/search";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
 import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
+import { IncompleteSearchError, searchFailed } from "@/utils/searchComplete";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
 
 interface StreamErrorBody {
   message?: string;
@@ -159,10 +161,13 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
      * backwards compatibility with LLM Insights; pass `"logs"` for log streams
      * (e.g. `_llm_scores`), `"metrics"` for metric streams, etc. */
     pageType: "traces" | "logs" | "metrics" = "traces",
+    /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError` instead of resolving. */
+    opts: { rejectIncomplete?: boolean } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
       activeTraceIds.add(traceId);
+      let incomplete = false;
       let accumulated: any[] = [];
       const metadataHits: any[] = [];
       const step = createStreamingHits();
@@ -200,6 +205,7 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             // Metadata hits are kept separately as a fallback for responses
             // that never emit a hits event.
             const hits: any[] = response.content?.results?.hits || [];
+            if (searchFailed(response.content?.results)) incomplete = true;
             const merge = step(response);
             if (hits.length === 0) return;
             if (response.type === "search_response_hits") {
@@ -212,8 +218,12 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             activeTraceIds.delete(traceId);
             reject(streamQueryError(response));
           },
-          complete: () => {
+          complete: (_payload: any, end?: StreamEnd) => {
             activeTraceIds.delete(traceId);
+            if (opts.rejectIncomplete && (incomplete || end?.partial === true)) {
+              reject(new IncompleteSearchError("Incomplete stream search"));
+              return;
+            }
             resolve(accumulated.length > 0 ? accumulated : metadataHits);
           },
           reset: () => {},

@@ -75,8 +75,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="seg.type === 'flapping'"
             class="relative flex min-w-3 items-stretch gap-0.5"
             :style="{ flex: seg.weight }"
-            @mouseenter="hoveredIndex = i"
-            @mouseleave="hoveredIndex = null"
           >
             <!-- Persistent callout pill above the zone -->
             <div
@@ -98,6 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <!-- Normal block -->
+          <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- hover detail only; the history table below lists every run's status and time -->
           <div
             v-else
             class="rounded-default relative min-w-1 flex-1 cursor-default transition-opacity duration-100 hover:opacity-75"
@@ -149,7 +148,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import {
   isErrorOutcome,
@@ -163,18 +162,12 @@ const { t } = useI18nTyped();
 
 const props = defineProps<{
   history: Array<{ status: string; timestamp: number }>;
-  // Legend/tooltip wording. Defaults are alert-centric ("Firing"/"Ok");
-  // workflows pass "Failed"/"Success".
-  firingLabel?: I18nText;
-  okLabel?: I18nText;
-  errorLabel?: I18nText;
 }>();
 
-// Not `withDefaults`: a default is evaluated once at module scope, which would
-// freeze the wording in whatever locale was active when the module loaded.
-const firingLabel = computed(() => props.firingLabel ?? t("alerts.historyTimeline.firing"));
-const okLabel = computed(() => props.okLabel ?? t("alerts.historyTimeline.ok"));
-const errorLabel = computed(() => props.errorLabel ?? t("alerts.historyTimeline.error"));
+// Computed, not module constants, so the legend follows a locale switch.
+const firingLabel = computed(() => t("alerts.historyTimeline.firing"));
+const okLabel = computed(() => t("alerts.historyTimeline.ok"));
+const errorLabel = computed(() => t("alerts.historyTimeline.error"));
 
 const hoveredIndex = ref<number | null>(null);
 

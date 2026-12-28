@@ -104,7 +104,7 @@ describe("sqlServerCard builder", () => {
     expect(config).toContain("stream-name: _o2_dbm_server");
     // A processor defined but not listed does nothing, so both halves are asserted.
     expect(config).toContain("filter/dbm:");
-    expect(config).toContain("processors: [memory_limiter, filter/dbm, batch]");
+    expect(config).toContain("processors: [memory_limiter, filter/dbm]");
     expect(config).toContain("sqlquery/mssql_deadlocks");
     expect(config).toContain("mssql_deadlock");
     expect(config).not.toContain("filelog/");
@@ -182,7 +182,7 @@ describe("sqlServerCard builder", () => {
     // The events carry no o2_recipe tag, so filter/dbm would drop every one.
     expect(config).toMatch(/logs\/dbm_events:\n\s+receivers: \[sqlserver\/dbm_events\]/);
     const eventsProcessors = config.match(/logs\/dbm_events:[\s\S]*?processors: \[([^\]]+)\]/)![1];
-    expect(eventsProcessors).toBe("memory_limiter, batch");
+    expect(eventsProcessors).toBe("memory_limiter");
     expect(config).not.toContain("transform/");
   });
 

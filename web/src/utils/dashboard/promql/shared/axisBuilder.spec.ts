@@ -25,7 +25,8 @@ import {
 import { chartAxisTextColor } from "@/utils/chartTheme";
 
 // Mock the convertDataIntoUnitValue module
-vi.mock("../../convertDataIntoUnitValue", () => ({
+vi.mock("../../convertDataIntoUnitValue", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../convertDataIntoUnitValue")>()),
   formatUnitValue: vi.fn((obj) => {
     const { unit, value } = obj;
     if (["$", "€", "£", "¥", "₹"].includes(unit)) {

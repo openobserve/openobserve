@@ -254,40 +254,6 @@ export const tableHealthEmptyCause = (
   return "not-collecting";
 };
 
-/**
- * Which columns carry a magnitude bar, and against what.
- *
- * A bar is a CLAIM THAT THE NUMBER IS A PROPORTION of something. That claim is
- * true for only two kinds of column here, and applying it to the rest would
- * turn a neutral counter into an implied severity:
- *
- *  • `"max"` — the size columns. A table's bytes against the largest table's
- *    bytes is a real share of a real total, and "which table is eating the
- *    disk" is the question that opens this page. Both ends of the comparison
- *    are exact measurements (`pg_total_relation_size`), not estimates.
- *
- *  • `"percent"` — `dead_tup_pct`, which is ALREADY a 0-100 proportion, so its
- *    100% reference is the literal number 100. Scaling it to the worst row
- *    instead would paint a 3%-bloated table as a full bar merely for being the
- *    worst in a healthy list — the most misleading thing this column could do.
- *
- * Everything else is deliberately bare:
- *
- *  • The scan and vacuum counters (`seq_scan_count`, `seq_tup_read`,
- *    `idx_scan_count`, `autovacuum_count`) are LIFETIME totals since an
- *    unobserved `pg_stat_reset()`. They have no ceiling, so a full bar would
- *    mean "the most of any table since a point in time we never saw" — a
- *    severity reading the number does not support. An old table that was never
- *    reset would dominate the column and make every other row look idle.
- *  • `live_tuples`/`dead_tuples`/`mod_since_analyze` are planner ESTIMATES, and
- *    `frozen_xid_age` is a transaction-id distance, not a quantity of anything.
- *    Barring an estimate against another estimate compounds both.
- *
- * The bar never replaces the number: `meta.format` stays on every column, and
- * the cell renders the formatted value with the bar beneath it.
- */
-export type TableHealthBarScale = "max" | "percent";
-
 export const tableHealthColumns = (
   t: Translate,
   relationTip?: I18nText,

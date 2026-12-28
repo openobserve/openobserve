@@ -18,11 +18,11 @@
 use std::str::FromStr;
 
 use config::meta::alerts::{
-    incidents::IncidentEvent,
+    incidents::{IncidentEvent, SYSTEM_USER_EMAIL},
     rca_runs::{
-        RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunMode, RunState, RunStats,
-        RunSubjectType, RunSummaryFields, RunTrigger, is_live_blocking, is_stale, is_v1_run_id,
-        next_previous,
+        RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunFailure, RunMode, RunState,
+        RunStats, RunSubjectType, RunSummaryFields, RunTrigger, is_live_blocking, is_stale,
+        is_v1_run_id, next_previous,
     },
     rca_steering::SteerRecord,
 };
@@ -130,6 +130,9 @@ pub struct RunUpdate {
     pub context_used: Option<serde_json::Value>,
     /// Adds one to `continuations` in SQL.
     pub continuations_inc: bool,
+    /// The write lands only while `continuations` still holds this value, so of several nodes
+    /// claiming one continuation only one succeeds.
+    pub expected_continuations: Option<i16>,
     /// Final stats cannot change lifecycle state; partial result is filled only if absent.
     pub final_stats_only: bool,
     /// Appended to the incident's timeline in the same transaction (incident subjects).
@@ -607,6 +610,10 @@ fn merge_summary(mut summary: RunSummaryFields, upd: &RunUpdate) -> RunSummaryFi
     }
     if let Some(error) = upd.error.as_ref() {
         summary.detail = Some(error.reason.clone());
+        summary.failure = Some(RunFailure::classify(&error.code, error.details.as_deref()));
+    }
+    if upd.state.is_some_and(|state| state.is_terminal()) {
+        summary.ended_at = Some(upd.now_us);
     }
     // The run's stage columns and the summary carry the same stage.
     let (stage, stage_index) = run_stage(upd);
@@ -808,6 +815,9 @@ pub async fn update_run_with<C: TransactionTrait>(
             Expr::col(rca_runs::Column::Continuations).add(1),
         );
     }
+    if let Some(expected) = upd.expected_continuations {
+        update = update.filter(rca_runs::Column::Continuations.eq(expected));
+    }
     if let Some(deadline) = upd.input_deadline_at {
         update = update.col_expr(rca_runs::Column::InputDeadlineAt, Expr::value(deadline));
     }
@@ -938,7 +948,7 @@ async fn final_stats_with<C: TransactionTrait>(
             .await?;
     }
 
-    let Some((stored_stats, stored_result, state)) = locked(
+    let Some((stored_stats, stored_result, state, _)) = locked(
         &txn,
         rca_runs::Entity::find_by_id(run_id)
             .filter(rca_runs::Column::OrgId.eq(org_id))
@@ -947,12 +957,16 @@ async fn final_stats_with<C: TransactionTrait>(
                 rca_runs::Column::Stats,
                 rca_runs::Column::Result,
                 rca_runs::Column::State,
+                rca_runs::Column::Continuations,
             ]),
     )
-    .into_tuple::<(Option<String>, Option<String>, String)>()
+    .into_tuple::<(Option<String>, Option<String>, String, i16)>()
     .one(&txn)
     .await?
-    else {
+    .filter(|(_, _, _, count)| {
+        upd.expected_continuations
+            .is_none_or(|expected| expected == *count)
+    }) else {
         txn.rollback().await?;
         return Ok(false);
     };
@@ -1290,6 +1304,24 @@ pub async fn list_completed_between(
         .await
 }
 
+/// Runs started since `since_us` across orgs, as (by the system, by a person).
+pub async fn count_started_since(
+    db: &sea_orm::DatabaseConnection,
+    since_us: i64,
+) -> Result<(u64, u64), DbErr> {
+    // Automatic runs are recorded under either name.
+    const SYSTEM: [&str; 2] = ["system", SYSTEM_USER_EMAIL];
+    let started = Condition::all().add(rca_runs::Column::StartedAt.gte(since_us));
+    let by_system = started
+        .clone()
+        .add(rca_runs::Column::StartedBy.is_in(SYSTEM));
+    let by_person = started.add(rca_runs::Column::StartedBy.is_not_in(SYSTEM));
+    Ok((
+        super::count_rows::<rca_runs::Entity>(db, by_system).await?,
+        super::count_rows::<rca_runs::Entity>(db, by_person).await?,
+    ))
+}
+
 /// `running` runs, least recently written first, `limit` at most.
 pub async fn list_running(limit: u64) -> Result<Vec<Model>, DbErr> {
     rca_runs::Entity::find()
@@ -1448,6 +1480,7 @@ pub async fn reopen_waiting_with<C: TransactionTrait>(
         let mut summary = decode_summary(stored.as_deref());
         summary.deadline_at = None;
         summary.detail = None;
+        summary.failure = None;
         alert_incidents::Entity::update_many()
             .col_expr(
                 alert_incidents::Column::RcaState,
@@ -1840,6 +1873,62 @@ mod tests {
             assert_eq!(summary.detail.as_deref(), Some(error.reason.as_str()));
         }
         run
+    }
+
+    #[test]
+    fn merge_summary_classifies_the_failure_and_stamps_the_end() {
+        let credit = "turn: provider_error: Your credit balance is too low";
+        let busy = "turn: provider_error: 529 Overloaded";
+        for (code, details, want) in [
+            ("agent_error", Some(credit), RunFailure::ProviderOutOfCredit),
+            (
+                "agent_error",
+                Some("turn: provider_error: insufficient_quota"),
+                RunFailure::ProviderOutOfCredit,
+            ),
+            ("agent_error", Some(busy), RunFailure::ProviderUnavailable),
+            ("agent_unavailable", None, RunFailure::ProviderUnavailable),
+            (
+                "agent_error",
+                Some("turn: agent_unavailable: o2 ai refused the turn"),
+                RunFailure::ProviderUnavailable,
+            ),
+            ("timeout", Some(busy), RunFailure::TimedOut),
+            ("interrupted", Some(credit), RunFailure::Interrupted),
+            ("no_report", Some(busy), RunFailure::Other),
+            (
+                "agent_error",
+                Some("turn: tool_failed: bad json"),
+                RunFailure::Other,
+            ),
+            (
+                "agent_error",
+                Some("turn: tool_failed: billing_events is unavailable"),
+                RunFailure::Other,
+            ),
+            (
+                "agent_error",
+                Some("turn: provider_error: bad request, request id req_8f503a"),
+                RunFailure::Other,
+            ),
+            ("no_report", None, RunFailure::Other),
+        ] {
+            let mut upd = update(Some(RunState::Failed), T0);
+            upd.error = Some(RunError {
+                code: code.to_string(),
+                reason: "stopped".to_string(),
+                details: details.map(str::to_string),
+                trigger_type: None,
+            });
+            let summary = merge_summary(RunSummaryFields::default(), &upd);
+            assert_eq!(summary.failure, Some(want), "{code} {details:?}");
+            assert_eq!(summary.ended_at, Some(T0));
+        }
+
+        let progress = merge_summary(RunSummaryFields::default(), &update(None, T0));
+        assert_eq!((progress.failure, progress.ended_at), (None, None));
+        let json = serde_json::to_value(&progress).unwrap();
+        assert!(json.get("failure").is_none() && json.get("ended_at").is_none());
     }
 
     #[tokio::test]
@@ -2650,6 +2739,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn two_continuation_claims_on_one_read_count_once() {
+        let db = db().await;
+        incident(&db, "inc-1").await;
+        let run_id = start(&db, "inc-1", T0).await;
+        let claim = |now: i64| RunUpdate {
+            continuations_inc: true,
+            expected_continuations: Some(0),
+            ..update(None, now)
+        };
+
+        assert!(
+            update_run_with(&db, ORG, &run_id, claim(T0 + SEC))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !update_run_with(&db, ORG, &run_id, claim(T0 + 2 * SEC))
+                .await
+                .unwrap()
+        );
+
+        let row = run(&db, &run_id).await.unwrap();
+        assert_eq!(row.continuations, 1);
+        assert_eq!(row.updated_at, T0 + SEC, "the losing claim wrote nothing");
+    }
+
     async fn throwaway_postgres() -> Option<(DatabaseConnection, String, String)> {
         let dsn = std::env::var("ZO_META_POSTGRES_DSN").ok()?;
         if dsn.trim().is_empty() {
@@ -3018,14 +3134,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_resume_start_loses_to_any_start_since_its_decision() {
-        let db = db().await;
-        let source = run_in_state(&db, "inc-1", RunState::Failed).await;
         fn resume_of(latest: &str) -> StartGuards<'_> {
             StartGuards {
                 latest_run_id: Some(latest),
                 ..guards(T0 + 10 * SEC)
             }
         }
+
+        let db = db().await;
+        let source = run_in_state(&db, "inc-1", RunState::Failed).await;
         let other = start(&db, "inc-1", T0 + 5 * SEC).await;
         finish(&db, &other, RunState::Failed, T0 + 6 * SEC).await;
         let refused = start_run_with(
@@ -3578,5 +3695,26 @@ mod tests {
             "a case's run, and a run whose incident is gone, stay hidden"
         );
         assert_eq!(list(CaseFilter::OnlyCases).await, ["r-case"]);
+    }
+
+    #[tokio::test]
+    async fn started_runs_split_by_the_system_and_a_person() {
+        let db = db().await;
+        for (id, started_by, at) in [
+            ("a", "system", T0),
+            ("b", "system@openobserve.ai", T0 + 1),
+            ("c", "a.rao@acme.io", T0),
+            ("early", "a.rao@acme.io", T0 - 1),
+            ("early-system", "system", T0 - 1),
+        ] {
+            let run = NewRun {
+                started_by: started_by.to_string(),
+                ..new_run(RunSubjectType::Alert, id)
+            };
+            start_run_with(&db, run, guards(at), None, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(count_started_since(&db, T0).await.unwrap(), (2, 1));
     }
 }

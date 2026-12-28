@@ -196,7 +196,7 @@ describe("detectCycle", () => {
   });
 
   describe("realistic canvas scenarios", () => {
-    it("allows a workflow trigger -> condition -> destination chain", () => {
+    it("allows a trigger -> condition -> destination chain", () => {
       const edges = [plain("trigger", "condition")];
       expect(detectCycle(edges, { source: "condition", target: "destination" })).toBe(false);
     });

@@ -13,9 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
 import { useStore } from "vuex";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
+import { clampDecimals, MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
 import {
   valueMappingPatternError,
   type ValueMappingPatternError,
@@ -28,6 +29,7 @@ import {
   type SeriesTransform,
   type SeriesYAxisSide,
 } from "@/utils/dashboard/seriesOverrides";
+import { SERIES_STYLE_CHART_TYPES } from "@/utils/dashboard/seriesStyleOverrides";
 
 /** How the dialog matches a series: an exact legend name or a pattern. */
 export type SeriesDraftMatch = "name" | "regex";
@@ -83,12 +85,20 @@ export interface SeriesOverridePreviewSource {
   resultMetaData?: any;
   /** Query indexes the editor hides from the panel. */
   hiddenQueries?: number[];
+  /** The panel is still fetching, so its data is not a result yet. */
+  loading?: boolean;
+  /** The panel's last run failed, so its data is not a result. */
+  failed?: boolean;
 }
 
 const PREVIEW_DEBOUNCE_MS = 120;
 // Converters lay a panel out by its size, and gauges cannot lay out a detached element's 0 x 0.
 const NAME_PROBE_SIZE = { width: 800, height: 400 };
 const STORED_MATCH = { name: "series", regex: "series_regex" } as const;
+const BAR_CHART_TYPES: ReadonlySet<string> = new Set(["bar", "h-bar", "stacked", "h-stacked"]);
+const MAX_FILL_OPACITY = 100;
+
+export const MAX_SERIES_LINE_WIDTH = 20;
 
 let nextDraftId = 0;
 
@@ -191,12 +201,48 @@ export const toSeriesOverrideDraft = (stored: any): SeriesOverrideDraft => {
   return draft;
 };
 
-/** A whole number of decimals, or null when the field is empty or not a number >= 0. */
+/** A whole number of decimals up to 100, or null when the field is empty or not a number >= 0. */
 export const parseDecimals = (text: string | number | null | undefined): number | null => {
   if (text === null || text === undefined || String(text).trim() === "") return null;
   const parsed = Number(text);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+  return Number.isFinite(parsed) && parsed >= 0 ? clampDecimals(parsed) : null;
 };
+
+/** True when a typed Decimals value lies outside 0–100; Save refuses it rather than clamping it. */
+export const isDecimalsOutOfRange = (text: string | number | null | undefined): boolean => {
+  if (text === null || text === undefined || String(text).trim() === "") return false;
+  const parsed = Number(text);
+  return !Number.isFinite(parsed) || parsed < 0 || parsed > MAX_DECIMALS;
+};
+
+/** Whether a series is drawn as a line: bar panels draw bars unless an override draws the series as a line. */
+export const drawsSeriesLine = (chartType: string, drawStyle: SeriesDrawStyle | null): boolean =>
+  drawStyle ? drawStyle === "line" : !BAR_CHART_TYPES.has(chartType);
+
+const isOutOfRange = (text: string, max: number): boolean => {
+  if (text.trim() === "") return false;
+  const parsed = Number(text);
+  return !Number.isFinite(parsed) || parsed < 0 || parsed > max;
+};
+
+/** The style fields whose typed value Save refuses; a field the dialog does not show is not checked. */
+export const seriesStyleErrors = (draft: SeriesOverrideDraft, chartType: string) => {
+  const styled = SERIES_STYLE_CHART_TYPES.has(chartType);
+  return {
+    lineWidth:
+      styled &&
+      drawsSeriesLine(chartType, draft.style.drawStyle) &&
+      isOutOfRange(draft.style.lineWidth, MAX_SERIES_LINE_WIDTH),
+    fillOpacity: styled && isOutOfRange(draft.style.fillOpacity, MAX_FILL_OPACITY),
+  };
+};
+
+/** Writes a clamped value into an OInput's field: a model left at the same value does not re-render it. */
+export const showClampedInputText = (inputRef: Ref<any>, text: string) =>
+  nextTick(() => {
+    const input = inputRef.value?.$el?.querySelector?.("input");
+    if (input && input.value !== text) input.value = text;
+  });
 
 /** Why a regex override can never match, or null when it compiles (name overrides never fail). */
 export const seriesPatternError = (draft: SeriesOverrideDraft): ValueMappingPatternError | null =>

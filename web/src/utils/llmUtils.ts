@@ -418,25 +418,6 @@ export function parseEvaluationScores(data: any): EvaluationScores | null {
 }
 
 /**
- * Format evaluation score as percentage for display
- */
-export function formatScore(score: number | null): string {
-  if (score == null) return "N/A";
-  return `${(score * 100).toFixed(0)}%`;
-}
-
-/**
- * Get color for quality score badge
- * Green for good (>= 0.7), yellow for medium (>= 0.4), red for poor
- */
-export function getQualityScoreColor(score: number | null): string {
-  if (score == null) return "grey";
-  if (score >= 0.7) return "green";
-  if (score >= 0.4) return "orange";
-  return "red";
-}
-
-/**
  * Get color for observation type badge
  */
 export function getObservationTypeColor(type: string | null | undefined): string {
@@ -515,16 +496,4 @@ export function formatModelParameters(params: Record<string, any>, t: TranslateF
 /** Opaque user ids shrink to a recognisable prefix; emails and short ids stay whole (undefined). */
 export function shortUserId(id: string): string | undefined {
   return id && !id.includes("@") && id.length > 12 ? id.slice(0, 8) : undefined;
-}
-
-/**
- * Truncate session ID for display
- */
-export function truncateSessionId(sessionId: string, maxLength: number = 16): string {
-  if (!sessionId) return "N/A";
-  if (sessionId.length <= maxLength) return sessionId;
-
-  // Show first 8 and last 8 characters with ellipsis
-  const half = Math.floor((maxLength - 3) / 2);
-  return `${sessionId.substring(0, half)}...${sessionId.substring(sessionId.length - half)}`;
 }

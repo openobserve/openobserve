@@ -292,7 +292,7 @@ describe("operator names", () => {
 });
 
 describe("extended operators", () => {
-  const ENGINE: FilterProfileName[] = ["alert", "pipeline", "workflow", "eval", "annotation"];
+  const ENGINE: FilterProfileName[] = ["alert", "pipeline", "eval", "annotation"];
   const offered = (name: FilterProfileName) =>
     Object.values(FILTER_PROFILES[name].operators).flat();
 

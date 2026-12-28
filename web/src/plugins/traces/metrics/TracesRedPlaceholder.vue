@@ -20,6 +20,7 @@ import { useI18nTyped } from "@/types/i18n";
 import useTraces from "@/composables/useTraces";
 import metrics from "./metrics.json";
 import TracesRedPanelPlaceholder from "./TracesRedPanelPlaceholder.vue";
+import { RED_CHART_BY_TITLE, RED_CHART_TITLE_KEYS } from "./tracesRedPanels";
 
 const { t } = useI18nTyped();
 const { searchObj } = useTraces();
@@ -27,7 +28,7 @@ const { searchObj } = useTraces();
 // Titles come from the charts' own definition, so the placeholder names the panels that replace it.
 const chartPanels = computed(() =>
   metrics.tabs[0].panels.map((panel) => ({
-    title: panel.title,
+    title: t(RED_CHART_TITLE_KEYS[RED_CHART_BY_TITLE[panel.title]]),
     meta:
       panel.title === "Rate"
         ? searchObj.meta.searchMode === "spans"

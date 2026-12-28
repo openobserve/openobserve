@@ -15,15 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <dl
-    class="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1"
-    :data-test="dataTest"
-  >
+  <dl :class="KV_GRID_CLASS" :data-test="dataTest">
     <template v-for="(row, index) in rows" :key="index">
-      <dt class="text-text-secondary text-xs">{{ row.field }}</dt>
-      <dd
-        class="m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 font-mono text-xs wrap-anywhere"
-      >
+      <dt :class="KV_LABEL_CLASS">{{ row.field }}</dt>
+      <dd :class="[KV_VALUE_CLASS, 'flex flex-wrap items-baseline gap-x-1.5 font-mono']">
         <template v-if="row.before !== null">
           <span
             v-if="row.beforeUnknown"
@@ -68,6 +63,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { reactive } from "vue";
 
+import {
+  KV_GRID_CLASS,
+  KV_LABEL_CLASS,
+  KV_VALUE_CLASS,
+} from "@/components/ai-assistant/common/assistantUi";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";

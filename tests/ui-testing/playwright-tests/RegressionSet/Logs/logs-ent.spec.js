@@ -52,6 +52,21 @@ test.describe('Regression: Undefined Length error on Logs -> Scheduled Search ->
     const body = await jobResponse.json();
     const match = body.message?.match(/\[Job_Id: (.+?)\]/);
     const jobId = match ? match[1] : null;
+    // The delete route is keyed by the job id, not the trace id.
+    if (jobId) {
+      testInfo._cleanup = async () => {
+        try {
+          const response = await page.request.delete(
+            `${process.env['ZO_BASE_URL']}/api/${orgId}/search_jobs/${jobId}`,
+            { headers }
+          );
+          if (response.ok()) testLogger.info(`Cleaned up search job: ${jobId}`);
+          else testLogger.warn(`Failed to clean up search job ${jobId}: ${response.status()} ${await response.text()}`);
+        } catch (e) {
+          testLogger.warn(`Failed to clean up search job ${jobId}: ${e.message}`);
+        }
+      };
+    }
     expect(jobId).toBeTruthy();
     testLogger.info(`Created search job: ${jobId}`);
 
@@ -66,19 +81,6 @@ test.describe('Regression: Undefined Length error on Logs -> Scheduled Search ->
     testLogger.info(`Job trace_id: ${traceId}`);
 
     page._jobTraceId = traceId;
-
-    const cleanupJob = async () => {
-      try {
-        await page.request.delete(
-          `${process.env['ZO_BASE_URL']}/api/${orgId}/search_jobs/${traceId}?type=logs&search_type=UI&use_cache=true`,
-          { headers }
-        );
-        testLogger.info(`Cleaned up search job: ${traceId}`);
-      } catch (e) {
-        testLogger.warn(`Failed to clean up search job: ${e.message}`);
-      }
-    };
-    testInfo._cleanup = cleanupJob;
 
     testLogger.info('Undefined Length error test setup completed');
   });

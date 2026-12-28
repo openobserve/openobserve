@@ -225,7 +225,13 @@ pub fn suggest_with(state: &IndexState, request: &SuggestRequest) -> SuggestResp
                 .filter(|s| !s.already_set_up.is_empty())
                 .count();
             counts.total = ranked.len();
-            let shown = ranked.into_iter().take(request.limit).collect();
+            // The caller reads "already set up" off these rows, so the limit never drops one.
+            let shown = ranked
+                .into_iter()
+                .enumerate()
+                .filter(|(i, s)| *i < request.limit || !s.already_set_up.is_empty())
+                .map(|(_, s)| s)
+                .collect();
             (LibraryState::Ready, Some(index.version.clone()), shown)
         }
         IndexState::Unavailable => (LibraryState::Unavailable, None, Vec::new()),

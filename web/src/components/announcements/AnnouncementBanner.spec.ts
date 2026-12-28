@@ -23,17 +23,19 @@ import type { Banner } from "@/composables/useAnnouncementBanners";
 
 const NOW_MS = 1_770_000_000_000;
 const banners = ref<Banner[]>([]);
+const dismiss = vi.hoisted(() => vi.fn());
 
 vi.mock("@/composables/useAnnouncementBanners", () => ({
   useAnnouncementBanners: () => ({
     banners,
-    dismiss: vi.fn(),
+    dismiss,
     start: vi.fn(),
     serverNowMs: () => NOW_MS,
   }),
 }));
 
 import AnnouncementBanner from "./AnnouncementBanner.vue";
+import AnnouncementBar from "./AnnouncementBar.vue";
 
 const downtimeBanner = (url: string): Banner => ({
   id: "downtime:dt-1:1",
@@ -44,7 +46,7 @@ const downtimeBanner = (url: string): Banner => ({
   ctas: [{ text: raw("View downtimes"), url }],
 });
 
-const mountBanner = async () => {
+const mountBanner = async (errorHandler?: () => void) => {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -54,8 +56,17 @@ const mountBanner = async () => {
   });
   await router.push("/");
   await router.isReady();
-  const wrapper = mount(AnnouncementBanner, { global: { plugins: [store, router] } });
+  const wrapper = mount(AnnouncementBanner, {
+    global: { plugins: [store, router], config: { errorHandler } },
+  });
   await flushPromises();
+  // The bar is an async component, so it shows a few ticks after the banners arrive.
+  if (banners.value.length)
+    await vi.waitFor(() =>
+      expect(
+        wrapper.find(".announcement-message, [data-test^='announcement-banner-body-']").exists(),
+      ).toBe(true),
+    );
   return { wrapper, router };
 };
 
@@ -95,6 +106,33 @@ describe("AnnouncementBanner", () => {
     const cta = wrapper.get('[data-test="announcement-banner-cta-downtime:dt-1:1-0"]');
     expect(cta.attributes("href")).toBe("https://status.example.com/incident");
     expect(cta.attributes("target")).toBe("_blank");
+  });
+
+  it("keeps the notice as it is when a button in it fails", async () => {
+    banners.value = [downtimeBanner("/web/downtimes")];
+    const errorHandler = vi.fn();
+    const { wrapper } = await mountBanner(errorHandler);
+    dismiss.mockImplementationOnce(() => {
+      throw new Error("a bug in the click");
+    });
+    await wrapper.get('[data-test="announcement-banner-dismiss-downtime:dt-1:1"]').trigger("click");
+    expect(errorHandler).toHaveBeenCalled();
+    expect(wrapper.findComponent(AnnouncementBar).exists()).toBe(true);
+  });
+
+  it("renders a plain banner's markdown once the bar loads", async () => {
+    banners.value = [
+      {
+        id: "notice-1",
+        message: raw("Read **this** first."),
+        variant: "info",
+        dismissible: false,
+        ctas: [],
+      },
+    ];
+    const { wrapper } = await mountBanner();
+
+    expect(wrapper.get(".announcement-message").html()).toContain("<strong>this</strong>");
   });
 
   it("stacks the countdown under the message on a phone", async () => {

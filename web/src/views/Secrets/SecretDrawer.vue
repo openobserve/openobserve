@@ -19,13 +19,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :open="open"
     size="lg"
     :form-id="FORM_ID"
-    :title="secret ? t('secrets.drawer.editTitle') : t('secrets.drawer.addTitle')"
+    :title="
+      !secret
+        ? t('secrets.drawer.addTitle')
+        : readOnly
+          ? t('secrets.drawer.viewTitle')
+          : t('secrets.drawer.editTitle')
+    "
     :sub-title="secret ? raw(secret.name) : undefined"
-    :primary-button-label="t('common.save')"
+    :primary-button-label="readOnly ? undefined : t('common.save')"
     primary-button-data-test="secret-drawer-save"
-    :secondary-button-label="t('common.cancel')"
+    :secondary-button-label="readOnly ? t('common.close') : t('common.cancel')"
     secondary-button-variant="outline"
     data-test="secret-drawer"
+    title-data-test="secret-drawer-title"
     @update:open="(v: boolean) => emit('update:open', v)"
     @click:secondary="emit('update:open', false)"
     @after-close="emit('closed')"
@@ -35,6 +42,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <strong>{{ refusal.lead }}</strong>
         <template v-if="refusal.detail">{{ " " }}{{ refusal.detail }}</template>
       </OBanner>
+      <OBanner
+        v-else-if="readOnly"
+        variant="info"
+        icon="info"
+        :content="t('secrets.errors.forbiddenLead')"
+        data-test="secret-drawer-readonly"
+      />
       <OBanner
         v-else-if="pointerLocked"
         variant="info"
@@ -50,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         autocomplete="off"
         :label="t('secrets.drawer.name')"
         :placeholder="
-          t('secrets.drawer.namePlaceholder', { example: raw('pagerduty_routing_key') })
+          t('secrets.drawer.namePlaceholder', { example: raw('PAGERDUTY_ROUTING_KEY') })
         "
         :help-text="t('secrets.drawer.nameHelp')"
         data-test="secret-drawer-name-input"
@@ -66,6 +80,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <OFormInput
         name="description"
+        :disabled="readOnly"
         autocomplete="off"
         :label="t('secrets.drawer.description')"
         :placeholder="t('secrets.drawer.descriptionPlaceholder')"
@@ -80,13 +95,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="secret-drawer-source"
         >
           <OToggleGroupItem value="local" data-test="secret-drawer-source-local">{{
-            t("secrets.drawer.sourceLocal")
+            STORED_IN_OPENOBSERVE
           }}</OToggleGroupItem>
           <OToggleGroupItem
             value="pointer"
             :disabled="!backendManage"
             data-test="secret-drawer-source-pointer"
-            >{{ t("secrets.drawer.sourceCloud") }}</OToggleGroupItem
+            >{{ t("secrets.drawer.sourceExternal") }}</OToggleGroupItem
           >
         </OFormToggleGroup>
         <span class="text-input-hint text-xs leading-snug">{{ sourceHelp }}</span>
@@ -94,9 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OInput
         v-else
         :model-value="
-          secret.source === 'local'
-            ? t('secrets.drawer.sourceLocal')
-            : t('secrets.drawer.sourceCloud')
+          secret.source === 'local' ? STORED_IN_OPENOBSERVE : t('secrets.drawer.sourceExternal')
         "
         disabled
         :label="t('secrets.drawer.source')"
@@ -108,6 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="source === 'local'"
         name="value"
         :state="valueState"
+        :disabled="readOnly"
         :label="t('secrets.drawer.value')"
         :unchanged-label="t('secrets.drawer.stored')"
         :replace-label="t('common.replace')"
@@ -118,7 +132,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :show-label="t('secrets.drawer.showValue')"
         :hide-label="t('secrets.drawer.hideValue')"
         :required="valueState !== 'unchanged'"
-        :keepable="!hostAdded"
         data-test="secret-drawer-value-input"
         @update:state="(s: SecretInputState) => (valueState = s)"
       />
@@ -144,8 +157,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
         <OFormInput
           name="locator"
-          :required="!pointerLocked"
-          :disabled="pointerLocked"
+          :required="!fieldsLocked"
+          :disabled="fieldsLocked"
           autocomplete="off"
           :label="locatorLabel"
           data-test="secret-drawer-locator-input"
@@ -153,33 +166,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="grid grid-cols-2 gap-3 max-md:grid-cols-1">
           <OFormInput
             name="version"
-            :disabled="pointerLocked"
+            :disabled="fieldsLocked"
             autocomplete="off"
             :label="t('secrets.drawer.version')"
             :placeholder="t('secrets.drawer.versionPlaceholder')"
-            :help-text="pointerLocked ? undefined : versionHelp"
+            :help-text="fieldsLocked ? undefined : versionHelp"
             data-test="secret-drawer-version-input"
           />
           <OFormInput
             name="json_key"
-            :disabled="pointerLocked"
+            :disabled="fieldsLocked"
             autocomplete="off"
             :label="t('secrets.drawer.jsonKey')"
-            :help-text="pointerLocked ? undefined : t('secrets.drawer.jsonKeyHelp')"
+            :help-text="fieldsLocked ? undefined : t('secrets.drawer.jsonKeyHelp')"
             data-test="secret-drawer-json-key-input"
           />
         </div>
       </template>
-
-      <OFormTagInput
-        name="allowed_hosts"
-        :required="!pointerLocked"
-        :disabled="pointerLocked"
-        :label="t('secrets.drawer.hosts')"
-        :placeholder="t('secrets.drawer.hostsPlaceholder')"
-        :help-text="pointerLocked ? undefined : t('secrets.drawer.hostsHelp')"
-        data-test="secret-drawer-hosts-input"
-      />
     </OForm>
   </ODrawer>
 </template>
@@ -199,22 +202,26 @@ import OInput from "@/lib/forms/Input/OInput.vue";
 import OFormSecretInput from "@/lib/forms/SecretInput/OFormSecretInput.vue";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
-import OFormTagInput from "@/lib/forms/TagInput/OFormTagInput.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import type { CreateSecretRequest, SecretBackend, SecretItem } from "@/services/secrets";
 import { createSecretMutation, updateSecretMutation } from "@/services/secrets.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
-  addedHosts,
   makeSecretSchema,
   secretDefaults,
   secretUpdateBody,
   type SecretForm,
 } from "./SecretDrawer.schema";
-import { providerProduct, storeFailure } from "./secretStore";
+import {
+  foldSecretName,
+  providerProduct,
+  STORED_IN_OPENOBSERVE,
+  storeFailure,
+} from "./secretStore";
 
 const FORM_ID = "secret-drawer-form";
+const MIN_MASKED_BYTES = 4;
 
 const props = defineProps<{
   open: boolean;
@@ -247,28 +254,28 @@ const form = useOForm<SecretForm>({
     backendManage: backendManage.value,
   }),
   onSubmit: submit,
+  // A source switch or the name's upper-casing must not put errors on fields the user has not left.
+  validateOn: "leave",
 });
 
 const source = form.useStore((s) => s.values.source);
-const hosts = form.useStore((s) => s.values.allowed_hosts);
 const backendId = form.useStore((s) => s.values.backend_id);
+const nameVal = form.useStore((s) => s.values.name);
 
 const pointerLocked = computed(() => source.value === "pointer" && !backendManage.value);
-const hostAdded = computed(
-  () =>
-    !!props.secret &&
-    props.secret.source === "local" &&
-    addedHosts(props.secret.allowed_hosts, hosts.value ?? []).length > 0,
-);
-// The server refuses a new host on a kept value (design §7.4), so ask for the value up front.
-watch(hostAdded, (added) => {
-  if (added && valueState.value === "unchanged") valueState.value = "replacing";
+// The name link opens the drawer for every row; a save without update rights would only 403.
+const readOnly = computed(() => !!props.secret && props.secret.can_update !== true);
+const fieldsLocked = computed(() => pointerLocked.value || readOnly.value);
+// The server stores names upper-cased, so the field shows the name that will be saved.
+watch(nameVal, (name) => {
+  const folded = foldSecretName(name ?? "");
+  if (folded !== name) form.setFieldValue("name", folded);
 });
 
 const sourceHelp = computed<I18nText>(() => {
   if (!backendManage.value) return t("secrets.drawer.sourceNoManageHelp");
   return source.value === "pointer"
-    ? t("secrets.drawer.sourceCloudHelp")
+    ? t("secrets.drawer.sourceExternalHelp")
     : t("secrets.drawer.sourceHelp");
 });
 
@@ -307,9 +314,8 @@ const versionHelp = computed<I18nText | undefined>(() => {
 
 function createBody(v: SecretForm): CreateSecretRequest {
   const body: CreateSecretRequest = {
-    name: v.name.trim(),
+    name: foldSecretName(v.name.trim()),
     description: v.description.trim(),
-    allowed_hosts: v.allowed_hosts.map((h) => h.trim()).filter(Boolean),
   };
   if (v.source === "local") body.local = { value: v.value ?? "" };
   else
@@ -322,6 +328,12 @@ function createBody(v: SecretForm): CreateSecretRequest {
   return body;
 }
 
+// The server masks a value in replies and logs only from 4 bytes up.
+const sentShortValue = (v: SecretForm): boolean => {
+  if (v.source !== "local" || valueState.value === "unchanged" || !v.value) return false;
+  return new TextEncoder().encode(v.value).length < MIN_MASKED_BYTES;
+};
+
 function showFailure(err: unknown) {
   const f = storeFailure(err);
   const field = (name: keyof SecretForm, text: I18nText) =>
@@ -331,13 +343,6 @@ function showFailure(err: unknown) {
       return field("name", t("secrets.errors.nameTaken"));
     case "secret_name_referenced":
       return field("name", t("secrets.errors.nameReferenced"));
-    case "value_too_short":
-      return field("value", t("secrets.errors.valueTooShort"));
-    case "value_required":
-      valueState.value = "replacing";
-      return field("value", t("secrets.errors.valueRequired"));
-    case "host_not_allowed":
-      return field("allowed_hosts", t("secrets.errors.hostNotAllowed"));
     case "secret_not_found":
       refusal.value = { lead: t("secrets.errors.notFound") };
       return;
@@ -368,10 +373,11 @@ async function submit(v: SecretForm) {
     } else {
       await create.mutateAsync(createBody(v));
     }
-    toast({
-      variant: "success",
-      message: t("secrets.saved", { name: raw(props.secret?.name ?? v.name.trim()) }),
-    });
+    const name = raw(props.secret?.name ?? foldSecretName(v.name.trim()));
+    toast({ variant: "success", message: t("secrets.saved", { name }) });
+    if (sentShortValue(v)) {
+      toast({ variant: "warning", message: t("secrets.drawer.shortValueWarning", { name }) });
+    }
     emit("update:open", false);
   } catch (err) {
     showFailure(err);

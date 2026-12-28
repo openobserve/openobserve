@@ -16,7 +16,7 @@
 import type { AiUsage } from "@/services/billings";
 import type { PaidOverageStatus } from "@/services/paidOverage";
 import type { I18nKey } from "@/types/i18n";
-import { formatCount, uiIntlLocale } from "@/utils/formatters";
+import { uiIntlLocale } from "@/utils/formatters";
 
 export type BillingMode = "free" | "consent_required" | "pay_as_you_go" | "exhausted" | "unknown";
 
@@ -83,23 +83,4 @@ export function exhaustedContractKey(isAdmin: boolean): I18nKey {
   return isAdmin
     ? "assistant.billing.mode.exhaustedContract"
     : "assistant.billing.mode.exhaustedContractMember";
-}
-
-/** The used-credits sentence both billing pages show, so Plans and Usage never word the same numbers differently. */
-export function creditsLineOf(usage: Pick<AiUsage, "credits_used" | "credits_limit" | "mode">): {
-  key: I18nKey;
-  params: Record<string, string>;
-} {
-  const used = usage.credits_used ?? 0;
-  const limit = usage.credits_limit ?? 0;
-  // Pay-as-you-go past the included pool is normal use, so it reads as included plus billed, never "1200 / 1000".
-  if (modeOf(usage) === "pay_as_you_go" && used > limit)
-    return {
-      key: "assistant.billing.usedBilled",
-      params: { limit: formatCount(limit), billed: formatCount(used - limit) },
-    };
-  return {
-    key: "assistant.billing.usedOf",
-    params: { used: formatCount(used), limit: formatCount(limit) },
-  };
 }

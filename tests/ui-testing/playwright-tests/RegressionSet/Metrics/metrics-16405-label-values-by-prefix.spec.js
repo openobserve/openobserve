@@ -2,6 +2,8 @@ const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtu
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { postRows, waitForInstantQuery } = require('../../utils/metrics-explore-seed.js');
+const { deleteStreamIfPresent } = require('../../utils/auto-run-helpers.js');
+const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
 const RID = Math.random().toString(36).slice(2, 7);
 const LABEL = 'e2e16405_host';
@@ -31,6 +33,13 @@ test.describe('Metrics Explorer label values follow the selected prefix (#16405)
     await postRows(request, SYSTEM_METRICS.flatMap((m) => [DOCKER_HOST, ...HOSTS].flatMap((h) => rows(m, h))));
     await waitForInstantQuery(request, `${SYSTEM_METRICS[1]}{${LABEL}="${HOSTS[3]}"}`);
     await waitForInstantQuery(request, DOCKER_METRICS[5]);
+  });
+
+  test.afterAll(async ({ request }) => {
+    const errors = [];
+    for (const metric of [...DOCKER_METRICS, ...SYSTEM_METRICS])
+      await deleteStreamIfPresent(request, getOrgIdentifier() || 'default', metric, 'metrics').catch((e) => errors.push(e.message));
+    if (errors.length) throw new Error(`cleanup failed: ${errors.join('; ')}`);
   });
 
   test('with a prefix selected, the value list holds every host of that prefix', {

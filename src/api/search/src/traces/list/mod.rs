@@ -96,13 +96,14 @@ pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<Trace
     if response.hits.is_empty() {
         return Ok(TraceListResult::Empty(Box::new(response)));
     }
-    let hits = ctx
+    let (hits, summary_partial) = ctx
         .summarize_traces(plan, &request, response.hits, options.range)
         .await
         .inspect_err(|error| {
             log::error!("get traces latest full-summary error: {error:?}");
         })?;
     let mut batch = TraceBatch::from_hits(&hits, options.range);
+    batch.is_partial = response.is_partial || summary_partial;
     drop(hits);
     let service_range = batch.range;
     ctx.fill_services(&mut batch, &request, &plan.columns, service_range)

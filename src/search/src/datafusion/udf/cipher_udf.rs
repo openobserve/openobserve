@@ -130,15 +130,7 @@ fn decrypt() -> ScalarFunctionImplementation {
         // if we take a read lock outside of block scope, it might not be dropped
         let mut cipher = {
             match REGISTRY.read().get_key(&key) {
-                None => {
-                    let key_name = match key.split_once(":") {
-                        Some((_, n)) => n,
-                        None => &key,
-                    };
-                    return Err(DataFusionError::Execution(format!(
-                        "key with name {key_name} not found"
-                    )));
-                }
+                None => return Err(key_unavailable(&key)),
                 Some(k) => k,
             }
         };
@@ -286,15 +278,7 @@ fn encrypt() -> ScalarFunctionImplementation {
         // if we take a read lock outside of block scope, it might not be dropped
         let mut cipher = {
             match REGISTRY.read().get_key(&key) {
-                None => {
-                    let key_name = match key.split_once(":") {
-                        Some((_, n)) => n,
-                        None => &key,
-                    };
-                    return Err(DataFusionError::Execution(format!(
-                        "key with name {key_name} not found"
-                    )));
-                }
+                None => return Err(key_unavailable(&key)),
                 Some(k) => k,
             }
         };
@@ -493,15 +477,7 @@ fn decrypt_slow() -> ScalarFunctionImplementation {
         // if we take a read lock outside of block scope, it might not be dropped
         let mut cipher = {
             match REGISTRY.read().get_key(&key) {
-                None => {
-                    let key_name = match key.split_once(":") {
-                        Some((_, n)) => n,
-                        None => &key,
-                    };
-                    return Err(DataFusionError::Execution(format!(
-                        "key with name {key_name} not found"
-                    )));
-                }
+                None => return Err(key_unavailable(&key)),
                 Some(k) => k,
             }
         };
@@ -515,13 +491,20 @@ fn decrypt_slow() -> ScalarFunctionImplementation {
     })
 }
 
+/// A key that is missing, or whose build failed (its login ref refused), fails the query with
+/// its name only.
+fn key_unavailable(key: &str) -> DataFusionError {
+    let key_name = key.split_once(':').map_or(key, |(_, name)| name);
+    DataFusionError::Execution(format!("key {key_name} unavailable"))
+}
+
 #[cfg(test)]
 mod tests {
     use o2_enterprise::enterprise::cipher::{
         Cipher, Key, algorithm::Algorithm, tink::decode_tink_key,
     };
 
-    use super::_decrypt_brute_force;
+    use super::{_decrypt_brute_force, key_unavailable};
     // This is majorly to test the brute force function for out-of-bounds errors.
     // because we are manually managing the start and end points of the substring and not
     // using iterators, there is a possibility of out of bounds access
@@ -597,5 +580,12 @@ mod tests {
             let dec = _decrypt_brute_force(&mut cipher, input);
             assert_eq!(dec, input);
         }
+    }
+
+    #[test]
+    fn a_missing_key_is_reported_unavailable_by_its_name() {
+        let error = key_unavailable("acme:logs_key").to_string();
+        assert!(error.contains("key logs_key unavailable"), "{error}");
+        assert!(!error.contains("acme"), "{error}");
     }
 }

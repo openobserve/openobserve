@@ -82,3 +82,30 @@ describe("K8sListHeader status chips", () => {
     expect(wrapper.find('[data-test="k8s2-status-chips"]').exists()).toBe(false);
   });
 });
+
+describe("K8sListHeader source chip (#18223)", () => {
+  const SOURCE = raw("Source: team_a_k8s_events");
+
+  it("shows the source as a chip beside the count", () => {
+    mountHeader({
+      source: SOURCE,
+      sourceTip: raw("Events for a are read from team_a_k8s_events."),
+    });
+    const chip = wrapper.find('[data-test="k8s2-list-source"]');
+    expect(chip.text()).toBe("Source: team_a_k8s_events");
+    expect(wrapper.find('[data-test="k8s2-list-heading"]').element.contains(chip.element)).toBe(
+      true,
+    );
+  });
+
+  it("renders no chip without a source", () => {
+    mountHeader({});
+    expect(wrapper.find('[data-test="k8s2-list-source"]').exists()).toBe(false);
+  });
+
+  it("keeps the unscoped chip and the source chip side by side", () => {
+    mountHeader({ source: SOURCE, chip: raw("All clusters") });
+    expect(wrapper.find('[data-test="k8s2-list-chip"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="k8s2-list-source"]').exists()).toBe(true);
+  });
+});

@@ -193,12 +193,7 @@ impl SearchCtx {
         self.audit = Some(AuditContext {
             method: "POST".to_string(),
             path: format!("/api/{}/{route}", self.org_id),
-            query_params: self
-                .url_query
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join("&"),
+            query_params: config::utils::audit_redact::redact_query_pairs(&self.url_query),
             body: String::from_utf8_lossy(body).into_owned(),
         });
         self

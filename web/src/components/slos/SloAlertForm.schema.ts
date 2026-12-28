@@ -29,7 +29,6 @@ export const makeSloAlertSchema = (t: Translator) =>
       frequencyMinutes: z.unknown().optional(),
       silenceMinutes: z.unknown().optional(),
       destinations: z.array(z.string()).optional(),
-      workflows: z.array(z.string()).optional(),
       condition: z.looseObject({}).optional(),
     })
     .superRefine((val: any, ctx) => {
@@ -94,5 +93,3 @@ export const makeSloAlertSchema = (t: Translator) =>
         add(["condition", "short_window_secs"], t("slos.validation.shortInsideLong"));
       }
     });
-
-export type SloAlertForm = z.infer<ReturnType<typeof makeSloAlertSchema>>;

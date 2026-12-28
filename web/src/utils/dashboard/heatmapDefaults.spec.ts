@@ -21,7 +21,7 @@ import {
   HEATMAP_MAX_CELLS,
   HEATMAP_MAX_COLUMNS,
   HEATMAP_SPLIT_AREA,
-  addHeatmapWarning,
+  addHeatmapNotice,
   cutHeatmapToBudget,
   cutHistogramsToBudget,
   heatmapBudgetWarning,
@@ -316,12 +316,15 @@ describe("heatmap warnings", () => {
     );
   });
 
-  it("appends to an existing panel warning instead of replacing it", () => {
+  it("adds each tile's limits and duplicate rows to the panel's one notice", () => {
     const extras: any = {};
-    addHeatmapWarning(extras, "First");
-    addHeatmapWarning(extras, "Second");
-    expect(extras.limitNumberOfSeriesWarningMessage).toBe("First. Second");
-    expect(() => addHeatmapWarning(undefined, "x")).not.toThrow();
+    addHeatmapNotice(extras, { limits: [], duplicateRows: 0 });
+    expect(extras).toEqual({});
+    addHeatmapNotice(extras, { limits: ["First"] });
+    addHeatmapNotice(extras, { limits: ["First", "Second"], duplicateRows: 2 });
+    addHeatmapNotice(extras, { duplicateRows: 3 });
+    expect(extras).toEqual({ heatmapNotice: { limits: ["First", "Second"], duplicateRows: 5 } });
+    expect(() => addHeatmapNotice(undefined, { duplicateRows: 1 })).not.toThrow();
   });
 });
 

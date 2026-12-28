@@ -23,7 +23,6 @@ use std::sync::Arc;
 use ::datafusion::{physical_plan::ExecutionPlan, prelude::SessionContext};
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::FlightSearchRequest,
     meta::{search::ScanStats, sql::TableReferenceExt},
 };
 use infra::errors::Error;
@@ -34,6 +33,7 @@ use self::{
     scan::{StreamSearchSettings, collect_table_providers, split_scan_files},
 };
 use crate::{
+    datafusion::request::FlightSearchRequest,
     grpc::QueryParams,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };

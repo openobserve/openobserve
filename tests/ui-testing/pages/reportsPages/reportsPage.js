@@ -134,6 +134,11 @@ export class ReportsPage {
     this.absoluteTabLocator = page.locator(absoluteTabLocator);
     this.absoluteStartTimeField = page.locator('[data-test="date-time-absolute-start-time-field"]');
     this.absoluteEndTimeField = page.locator('[data-test="date-time-absolute-end-time-field"]');
+
+    // List load-error state
+    this.reportListLoadError = page.locator('[data-test="report-list-load-error"]');
+    this.reportListLoadErrorRetry = this.reportListLoadError.locator('[data-test="o2-empty-state-action-retry"]');
+    this.reportListEmptyState = page.locator('[data-test="o2-empty-state"]').first();
   }
 
   // Returns the search-input locator preferring the inner -field variant when present
@@ -446,6 +451,23 @@ export class ReportsPage {
   async expectReportListed(reportName) {
     await this.reportSearchInputField.fill(reportName);
     await expect(this.reportRow(reportName)).toBeVisible({ timeout: 20000 });
+  }
+
+  async expectListLoadError() {
+    // Retries on a 500 delay the error state, hence the long timeout.
+    await expect(this.reportListLoadError).toBeVisible({ timeout: 40000 });
+  }
+
+  async expectNoListLoadError() {
+    await expect(this.reportListLoadError).toHaveCount(0);
+  }
+
+  async retryListLoad() {
+    await this.reportListLoadErrorRetry.click();
+  }
+
+  async expectListEmptyState() {
+    await expect(this.reportListEmptyState).toBeVisible({ timeout: 20000 });
   }
 
   async expectReportNotListed(reportName) {

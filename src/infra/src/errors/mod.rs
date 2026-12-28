@@ -22,6 +22,36 @@ use parquet::errors::ParquetError;
 use thiserror::Error as ThisError;
 pub mod grpc;
 
+/// Defines `$err!` (an `Err`) and `$error!` (the bare `Error`) for `ErrorCodes::$code`, each
+/// taking `format!` arguments; nested macros need `$` passed in as a token.
+macro_rules! make_error {
+    ($err:ident, $error:ident, $code:ident) => {
+        make_error!(@inner ($), $err, $error, $code);
+    };
+    (@inner ($d:tt), $err:ident, $error:ident, $code:ident) => {
+        #[macro_export]
+        macro_rules! $error {
+            ($d($d args:tt)*) => {
+                $crate::errors::Error::ErrorCode($crate::errors::ErrorCodes::$code(
+                    ::std::format!($d($d args)*),
+                ))
+            };
+        }
+
+        #[macro_export]
+        macro_rules! $err {
+            ($d($d args:tt)*) => {
+                ::std::result::Result::Err($crate::errors::Error::ErrorCode(
+                    $crate::errors::ErrorCodes::$code(::std::format!($d($d args)*)),
+                ))
+            };
+        }
+    };
+}
+
+make_error!(bad_sql_err, bad_sql_error, SearchSQLNotValid);
+make_error!(no_stream_err, no_stream_error, SearchStreamNotFound);
+
 /// The `error_code` every answer to a permission-service outage carries.
 pub const AUTHZ_UNAVAILABLE: &str = "authz_unavailable";
 
@@ -87,7 +117,7 @@ pub enum Error {
     #[error("ReadOnly# {0}")]
     ReadOnly(String),
     #[error("ErrorCode# {0}")]
-    ErrorCode(ErrorCodes),
+    ErrorCode(#[from] ErrorCodes),
     #[error("Not implemented")]
     NotImplemented,
     #[error("Unknown error")]
@@ -652,16 +682,16 @@ mod tests {
 
     #[test]
     fn test_license_feature_not_entitled() {
-        let err = ErrorCodes::LicenseFeatureNotEntitled("oncall, workflows".into());
+        let err = ErrorCodes::LicenseFeatureNotEntitled("oncall, incidents".into());
         assert_eq!(err.get_code(), 40001);
         assert_eq!(err.http_status(), 403);
-        assert_eq!(err.get_error_detail(), "oncall, workflows");
+        assert_eq!(err.get_error_detail(), "oncall, incidents");
         assert_eq!(
             err.get_message(),
-            "Features not included in your license: On-Call, Workflows"
+            "Features not included in your license: On-Call, Incidents"
         );
         match ErrorCodes::from_json(&err.to_json()).unwrap() {
-            ErrorCodes::LicenseFeatureNotEntitled(keys) => assert_eq!(keys, "oncall, workflows"),
+            ErrorCodes::LicenseFeatureNotEntitled(keys) => assert_eq!(keys, "oncall, incidents"),
             other => panic!("round trip lost the variant: {other:?}"),
         }
     }

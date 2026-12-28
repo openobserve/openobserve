@@ -105,7 +105,8 @@ export const consumeDraftKeptOnArrival = (): boolean => {
   return kept;
 };
 
-const FORM_ROUTES = ["addAlert", "editAlert", "addAnomalyDetection", "editAnomalyDetection"];
+const NEW_FORM_ROUTES = ["addAlert", "addAnomalyDetection"];
+const FORM_ROUTES = [...NEW_FORM_ROUTES, "editAlert", "editAnomalyDetection"];
 
 export interface UseAlertCreationDeps {
   /** Supplied by callers outside a setup() context, which cannot call useRouter/useStore. */
@@ -146,7 +147,9 @@ export const useAlertCreation = (deps: UseAlertCreationDeps = {}) => {
     const current = router.currentRoute?.value;
     const onListForm = current?.name === "alertList" && current?.query?.action === "add";
     draftKeptOnArrival = onListForm;
-    const navigation = router.push({
+    // The open new-alert form is refilled in place, so its old entry would be a Back that changes only the address.
+    const navigate = NEW_FORM_ROUTES.includes(current?.name) ? router.replace : router.push;
+    const navigation = navigate({
       name: "addAlert",
       query: {
         org_identifier: store.state.selectedOrganization.identifier,

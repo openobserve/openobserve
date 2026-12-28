@@ -7,12 +7,12 @@
 // know which is which:
 //
 //   dashboard / alert / report    `<type>:<folderId>/<itemId>`   folder in the object
-//   synthetics / workflows        `<type>:<itemId>`              folder NOT in the object
+//   synthetics                    `<type>:<itemId>`              folder NOT in the object
 //   logs / metrics / traces / index   `<type>:<streamName>`      own type per stream
 //   "Every Stream"                `stream:_all_<org>`
 //
-// synthetics and workflows are parented to folders in OpenFGA (mapping.rs) yet save
-// flat — useRoleJsonView.ts has to SEARCH the folders to find which one holds an id
+// synthetics are parented to folders in OpenFGA (mapping.rs) yet save flat —
+// useRoleJsonView.ts has to SEARCH the folders to find which one holds an id
 // ("Plain-id entity"). An editor that "helpfully" added the folder would break them,
 // and only a payload assertion catches it.
 //
@@ -26,9 +26,10 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const PageManager = require('../../pages/page-manager.js');
 const { openNavFlyoutChild } = require('../../pages/commonActions.js');
 const testLogger = require('../utils/test-logger.js');
+const { isCloudEnvironment } = require('../utils/cloud-auth.js');
 const {
-    ns, req, listRoles, createRole, setRolePerms, getPerms, makeTracker, uniq, org, rbacEnabled,
-    createDashboardFolder, createDashboardIn,
+    ns, req, createRole, setRolePerms, getPerms, makeTracker, uniq, org, rbacEnabled,
+    createDashboardFolder, createDashboardIn, seedLogStream,
 } = require('./iam-fixtures.js');
 
 // This file's own namespace. Every artifact it creates lives under it, and its
@@ -89,12 +90,10 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
             fid = made.folder(await createDashboardFolder(page, F_OBJ));
             await createDashboardIn(page, fid, `${NS}_o_dash`);
 
-            await req(page, 'POST', `/${S_LOG}/_json`, [
-                { _timestamp: Date.now() * 1000, level: 'info', msg: 'object format seed' },
-            ]);
+            await seedLogStream(page, S_LOG, [{ _timestamp: Date.now() * 1000, level: 'info', msg: 'object format seed' }]);
             await expect
                 .poll(async () => (await req(page, 'GET', `/streams/${S_LOG}/schema?type=logs`)).status,
-                    { timeout: 30000, intervals: [500, 1000, 2000] })
+                    { timeout: isCloudEnvironment() ? 60000 : 30000, intervals: [500, 1000, 2000] })
                 .toBeLessThan(400);
 
             testLogger.info('object-format fixtures ready');
@@ -131,7 +130,7 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
     }, async ({ page }) => {
         await openFresh(page, 'dash');
         await pm.rolesPage.openModule('dfolder');
-        await pm.rolesPage.openNode(fid);
+        await pm.rolesPage.openNode(fid, F_OBJ);
 
         const payload = await tickFirstRowAndSave(page);
         expect(payload, 'save fired no PUT').toBeTruthy();
@@ -161,34 +160,6 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
         await expect
             .poll(async () => (await getPerms(page, name)).map((p) => p.object), { timeout: 15000 })
             .toEqual([payload.add[0].object]);
-    });
-
-    // ---------------- flow 8 ----------------
-
-    test('O-03 · a workflow saves as a plain id, with no folder part', {
-        tag: ['@iam', '@iamRolesObjects', '@P0', '@all']
-    }, async ({ page }) => {
-        await openFresh(page, 'wf');
-
-        const hasModule = await pm.rolesPage.railItem('workflow_folder')
-            .isVisible({ timeout: 10000 }).catch(() => false);
-        test.skip(!hasModule, 'workflow folders not present in this org');
-
-        await pm.rolesPage.openModule('workflow_folder');
-        const folders = pm.rolesPage.page.locator('[data-test^="edit-role-module-pane-open-"]');
-        const n = await folders.count();
-        test.skip(n === 0, 'no workflow folder to descend into');
-        await folders.first().click();
-        await expect(pm.rolesPage.paneBack).toBeVisible({ timeout: 15000 });
-
-        const boxes = pm.rolesPage.entityCheckboxes('AllowGet');
-        test.skip(await boxes.count() === 0, 'no workflow in this folder to grant');
-        await pm.rolesPage.setCheckbox(boxes.first(), true);
-        const payload = await pm.rolesPage.saveAndCapture();
-
-        // The asymmetry this test exists for: parented in OpenFGA, flat in the object.
-        expect(payload.add).toHaveLength(1);
-        expect(payload.add[0].object).toMatch(/^workflows:[^/]+$/);
     });
 
     // ---------------- flow 9 ----------------
@@ -253,7 +224,7 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
     }, async ({ page }) => {
         await openFresh(page, 'undo');
         await pm.rolesPage.openModule('dfolder');
-        await pm.rolesPage.openNode(fid);
+        await pm.rolesPage.openNode(fid, F_OBJ);
 
         const boxes = pm.rolesPage.entityCheckboxes('AllowGet');
         await expect.poll(async () => await boxes.count(), { timeout: 20000 }).toBeGreaterThan(0);

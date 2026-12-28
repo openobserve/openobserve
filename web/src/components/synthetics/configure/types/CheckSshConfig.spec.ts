@@ -21,6 +21,8 @@ vi.mock("vue-i18n", () => ({
 }));
 
 import CheckSshConfig from "./CheckSshConfig.vue";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
+import store from "@/test/unit/helpers/store";
 import { mockSshConfig } from "@/test/unit/mockData/synthetics";
 import type { ProtocolCheck } from "@/types/synthetics";
 
@@ -216,4 +218,27 @@ describe("CheckSshConfig", () => {
       expect(lastEmit.ssh.timeout_ms).toBe(30000);
     });
   });
+});
+
+describe("CheckSshConfig secret refs", () => {
+  const mountReal = (authType: "password" | "private_key", secret = "") =>
+    mount(CheckSshConfig, {
+      props: {
+        check: { ...mockProtocolCheckSsh, ssh: { ...mockSshConfig, authType, secret } },
+      },
+      global: { plugins: [store] },
+    });
+
+  it.each(["password", "private_key"] as const)(
+    "offers no picker for the %s, and notes a typed ref is refused",
+    (authType) => {
+      const blank = mountReal(authType);
+      expect(blank.findComponent(SecretPicker).exists()).toBe(false);
+      expect(blank.text()).not.toContain("secrets.ref.error.fieldRefused");
+      blank.unmount();
+      const withRef = mountReal(authType, "{{secrets.SSH_SECRET}}");
+      expect(withRef.text()).toContain("secrets.ref.error.fieldRefused");
+      withRef.unmount();
+    },
+  );
 });

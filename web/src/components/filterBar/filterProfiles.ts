@@ -24,8 +24,8 @@ import {
   MAX_KEY_LENGTH,
   MAX_REGEX_LENGTH,
   regexProblem,
-  type SessionField,
-} from "@/utils/rum/productAnalyticsModel";
+} from "@/utils/rum/productAnalyticsFilterFields";
+import type { SessionField } from "@/utils/rum/productAnalyticsModel";
 import {
   OPERATORS,
   type FilterArity,
@@ -73,7 +73,6 @@ export type FilterProfileName =
   | "promql-builder"
   | "alert"
   | "pipeline"
-  | "workflow"
   | "eval"
   | "annotation"
   | "downtime"
@@ -494,7 +493,6 @@ export const FILTER_PROFILES: Record<FilterProfileName, FilterProfile> = {
     rowTooltipSide: "left",
   },
   pipeline: { ...engine, name: "pipeline", allowCustomFields: true, required: true },
-  workflow: { ...engine, name: "workflow", allowCustomFields: true, required: true },
   eval: { ...engine, name: "eval", allowCustomFields: true, required: false },
   annotation: {
     ...engine,

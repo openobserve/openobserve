@@ -27,6 +27,7 @@ use config::{
     get_config,
     meta::{
         search::SearchEventType,
+        secret_refs::{Zeroizing, has_ref_marker},
         self_reporting::{
             RowKind,
             usage::{
@@ -35,7 +36,10 @@ use config::{
         },
         stream::{StreamParams, StreamType},
     },
-    utils::json,
+    utils::{
+        json,
+        ssrf_guard::{RedirectMode, build_secret_bearing_client},
+    },
 };
 use hashbrown::{HashMap, HashSet, hash_map::Entry};
 use ingestion_common::{self as ingestion, IngestUser, SystemJobType};
@@ -43,12 +47,16 @@ use proto::cluster_rpc;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use usage_reporting::{Destination, PendingWrite, WriteOutcome};
 
-use crate::ingestion::ingestion_service::{self, IngestCallError, WRITE_FAILED_MESSAGE};
+use crate::{
+    ingestion::ingestion_service::{self, IngestCallError, WRITE_FAILED_MESSAGE},
+    platform_secrets::{self, PlatformSecretError},
+};
 
 /// Usage and trigger writes give up on an ingester well before the 600 s default.
 const STRICT_GRPC_TIMEOUT: Duration = Duration::from_secs(30);
 const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(30);
+const USAGE_CREDS_ENV: &str = "ZO_USAGE_REPORTING_CREDS";
 
 static REMOTE: LazyLock<Option<RemoteTarget>> = LazyLock::new(remote_target);
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -61,12 +69,29 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
             reqwest::Client::new()
         })
 });
+/// For a platform secret: no redirect or `Referer` may carry it on, and `None` sends nothing.
+static SECRET_HTTP: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+    let builder = reqwest::Client::builder()
+        .connect_timeout(REMOTE_CONNECT_TIMEOUT)
+        .timeout(REMOTE_TIMEOUT)
+        .referer(false);
+    build_secret_bearing_client(builder, RedirectMode::Deny)
+        .inspect_err(|e| log::error!("[SELF-REPORTING] remote usage client failed: {e}"))
+        .ok()
+});
 
-/// The remote usage endpoint, parsed once.
-#[derive(Debug)]
+/// The remote usage endpoint, parsed once; `creds` is the env text, sent only after [`auth`].
 struct RemoteTarget {
     url: url::Url,
-    auth: String,
+    creds: String,
+}
+
+impl std::fmt::Debug for RemoteTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteTarget")
+            .field("url", &self.url.as_str())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A remote send that got no HTTP status back.
@@ -191,6 +216,13 @@ pub(super) async fn write_destination(write: &PendingWrite) -> WriteOutcome {
     let (org, stream) = match &write.destination {
         Destination::Remote => {
             return match REMOTE.as_ref() {
+                Some(target) if has_ref_marker(&target.creds) => match SECRET_HTTP.as_ref() {
+                    Some(client) => send_remote(client, target, &write.rows).await,
+                    None => WriteOutcome::Refused {
+                        rows: write.rows.len(),
+                        reason: "the remote usage client could not be built".to_string(),
+                    },
+                },
                 Some(target) => send_remote(&HTTP, target, &write.rows).await,
                 None => WriteOutcome::Refused {
                     rows: write.rows.len(),
@@ -602,10 +634,14 @@ async fn send_remote(
     target: &RemoteTarget,
     rows: &[json::Value],
 ) -> WriteOutcome {
+    let auth = match auth(target).await {
+        Ok(auth) => auth,
+        Err(e) => return unsent_auth(&e, rows.len()),
+    };
     let sent = client
         .post(target.url.clone())
         .header(CONTENT_TYPE, "application/json")
-        .header(AUTHORIZATION, &target.auth)
+        .header(AUTHORIZATION, auth.as_str())
         .json(rows)
         .send()
         .await;
@@ -642,15 +678,33 @@ fn remote_target() -> Option<RemoteTarget> {
             return None;
         }
     };
-    let auth = if creds.starts_with("Basic") {
-        creds.to_string()
-    } else {
-        format!("Basic {creds}")
-    };
-    Some(RemoteTarget { url, auth })
+    Some(RemoteTarget {
+        url,
+        creds: creds.clone(),
+    })
 }
 
-fn failed_rows(resp: &ingestion::IngestionResponse) -> usize {
+/// The `Authorization` value for one send: the env literal, or its platform secret fetched now.
+async fn auth(target: &RemoteTarget) -> Result<Zeroizing<String>, PlatformSecretError> {
+    let creds = platform_secrets::resolve(USAGE_CREDS_ENV, &target.creds, &target.url).await?;
+    Ok(if creds.starts_with("Basic") {
+        creds
+    } else {
+        Zeroizing::new(format!("Basic {}", creds.as_str()))
+    })
+}
+
+/// Nothing was sent, so a store outage keeps the rows for the next attempt.
+fn unsent_auth(e: &PlatformSecretError, rows: usize) -> WriteOutcome {
+    let reason = format!("{USAGE_CREDS_ENV}: {e}");
+    if e.is_transient() {
+        WriteOutcome::Retry(reason)
+    } else {
+        WriteOutcome::Refused { rows, reason }
+    }
+}
+
+pub(super) fn failed_rows(resp: &ingestion::IngestionResponse) -> usize {
     resp.status.iter().map(|s| s.status.failed as usize).sum()
 }
 
@@ -695,7 +749,7 @@ async fn lookup_org_names(org_ids: impl Iterator<Item = &str>) -> HashMap<String
 }
 
 /// Why an accepted ingest stored fewer records than it was given, as the gRPC reply's 207 does.
-fn dropped(resp: &ingestion::IngestionResponse) -> Option<String> {
+pub(super) fn dropped(resp: &ingestion::IngestionResponse) -> Option<String> {
     let failed: u32 = resp.status.iter().map(|s| s.status.failed).sum();
     (failed > 0).then(|| {
         let reasons: Vec<&str> = resp
@@ -719,6 +773,49 @@ mod tests {
     use usage_reporting::{BatchPublisher, Reporter};
 
     use super::*;
+
+    #[tokio::test]
+    async fn usage_creds_never_print_and_go_out_as_basic() {
+        let target = |creds: &str| RemoteTarget {
+            url: url::Url::parse("https://usage.example.com/api").unwrap(),
+            creds: creds.to_string(),
+        };
+        let literal = target("Basic usage-SECRET");
+        assert!(!format!("{literal:?}").contains("SECRET"));
+        assert_eq!(auth(&literal).await.unwrap().as_str(), "Basic usage-SECRET");
+        assert_eq!(auth(&target("abc")).await.unwrap().as_str(), "Basic abc");
+    }
+
+    #[test]
+    fn a_store_outage_keeps_usage_rows_for_a_retry() {
+        for code in ["fetch_failed:unavailable", "fetch_failed:throttled"] {
+            let outcome = unsent_auth(&PlatformSecretError(code.into()), 3);
+            assert!(matches!(outcome, WriteOutcome::Retry(_)), "{code}");
+        }
+        for code in ["fetch_failed:denied", "use_denied", "store_disabled"] {
+            let outcome = unsent_auth(&PlatformSecretError(code.into()), 3);
+            assert!(
+                matches!(outcome, WriteOutcome::Refused { rows: 3, .. }),
+                "{code}"
+            );
+        }
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn a_usage_creds_ref_on_an_oss_build_sends_nothing() {
+        let target = RemoteTarget {
+            url: url::Url::parse("https://usage.example.com/api").unwrap(),
+            creds: "{{secrets.USAGE}}".to_string(),
+        };
+        let rows = [json::json!({"event": "search"})];
+        match send_remote(&HTTP, &target, &rows).await {
+            WriteOutcome::Refused { rows: 1, reason } => {
+                assert_eq!(reason, "ZO_USAGE_REPORTING_CREDS: store_disabled");
+            }
+            _ => panic!("a ref must not be sent"),
+        }
+    }
 
     fn class(outcome: WriteOutcome) -> (&'static str, usize) {
         match outcome {
@@ -889,16 +986,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn failed_destination_is_retried_alone() {
-        let (meta_usage, a_usage) = (stream(META_ORG_ID, USAGE_STREAM), stream("a", USAGE_STREAM));
-        let (meta_triggers, a_triggers) = (
-            stream(META_ORG_ID, TRIGGERS_STREAM),
-            stream("a", TRIGGERS_STREAM),
-        );
         type Case<'a> = (
             &'a str,
             fn() -> Vec<PendingWrite>,
             &'a Destination,
             &'a [(&'a Destination, usize)],
+        );
+
+        let (meta_usage, a_usage) = (stream(META_ORG_ID, USAGE_STREAM), stream("a", USAGE_STREAM));
+        let (meta_triggers, a_triggers) = (
+            stream(META_ORG_ID, TRIGGERS_STREAM),
+            stream("a", TRIGGERS_STREAM),
         );
         let remote = Destination::Remote;
         let usage_rows = [(&remote, 2), (&meta_usage, 2), (&a_usage, 1)];

@@ -13,12 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-/** True only for a search response that holds every row: not partial, no function or query error, and a hits array. */
-export function isCompleteSearch(data: unknown): boolean {
-  if (!data || typeof data !== "object") return false;
-  const body = data as Record<string, unknown>;
-  return !searchFailed(body) && Array.isArray(body.hits);
-}
+/** A search that ended partial or with a function or query error, raised where a caller asked for every row. */
+export class IncompleteSearchError extends Error {}
 
 /** True when a search answer, one-shot or streamed, is partial or carries a function or query error. */
 export function searchFailed(body: Record<string, unknown> | undefined): boolean {

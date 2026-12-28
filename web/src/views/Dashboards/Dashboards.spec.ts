@@ -308,6 +308,7 @@ const buildGlobalConfig = (
     },
     AddDashboard: {
       name: "AddDashboard",
+      props: ["activeFolderId"],
       template: '<div data-test-stub="add-dashboard"></div>',
       methods: { submit: vi.fn() },
     },
@@ -394,6 +395,33 @@ describe("Dashboards.vue", () => {
   });
 
   describe("Component Initialization", () => {
+    it("gives New dashboard and Import the URL's folder while the landing folder is still undecided", async () => {
+      let finishFolders!: () => void;
+      vi.mocked(commons.getFoldersList).mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishFolders = resolve)),
+      );
+      await router.push({ path: "/dashboards", query: { folder: "folder1" } });
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n, { folder: "folder1" }),
+      });
+      await nextTick();
+      const newDashboardFolder = () =>
+        wrapper.findComponent({ name: "AddDashboard" }).props("activeFolderId");
+
+      expect(wrapper.vm.activeFolderId).toBeNull();
+      expect(newDashboardFolder()).toBe("folder1");
+      const push = vi.spyOn(router, "push").mockResolvedValueOnce(undefined);
+      wrapper.vm.importDashboard();
+      expect(push).toHaveBeenCalledWith(
+        expect.objectContaining({ query: expect.objectContaining({ folder: "folder1" }) }),
+      );
+
+      finishFolders();
+      await flushPromises();
+      expect(wrapper.vm.activeFolderId).toBe("folder1");
+      expect(newDashboardFolder()).toBe("folder1");
+    });
+
     it("should initialize with default folder when no route query parameter", async () => {
       wrapper = shallowMount(Dashboards, {
         global: buildGlobalConfig(store, router, i18n, {}),

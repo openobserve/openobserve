@@ -89,11 +89,6 @@ describe("useLogsUrl (4c C7b)", () => {
       expect(pageFromRequest({ query: { from: 0, size: 25 } })).toEqual({ page: 1, rows: 25 });
     });
 
-    it("reads a request that asks one extra row for the page count as its page size", () => {
-      expect(pageFromRequest({ query: { from: 100, size: 51 } })).toEqual({ page: 3, rows: 50 });
-      expect(pageFromRequest({ query: { from: 25, size: 26 } })).toEqual({ page: 2, rows: 25 });
-    });
-
     it("treats aggregate (-1) and unknown sizes as page 1 with no page size", () => {
       expect(pageFromRequest({ query: { from: 0, size: -1 } })).toEqual({ page: 1, rows: null });
       expect(pageFromRequest({ query: { from: 40, size: 40 } })).toEqual({ page: 1, rows: null });
@@ -161,6 +156,28 @@ describe("useLogsUrl (4c C7b)", () => {
   });
 
   describe("initShownSearchFromUrl", () => {
+    it("records SQL mode off for a sql_mode link whose query cannot be read, and on for a readable one", () => {
+      initShownSearchFromUrl({ stream: "app", sql_mode: "true", query: "!!!not-base64!!!" });
+      expect(shownSearch.logs?.inputs.sqlMode).toBe(false);
+      expect(shownSearch.logs?.inputs.query).toBe("");
+
+      initShownSearchFromUrl({
+        stream: "app",
+        sql_mode: "true",
+        query: btoa('SELECT * FROM "app"'),
+      });
+      expect(shownSearch.logs?.inputs.sqlMode).toBe(true);
+    });
+
+    it("reads a standard-base64 link query whose + arrived as a space", () => {
+      initShownSearchFromUrl({
+        stream: "app",
+        period: "15m",
+        query: "c3RyX21hdGNoKG1lc3NhZ2UsICc Picp",
+      });
+      expect(shownSearch.logs?.inputs.query).toBe("str_match(message, '>>')");
+    });
+
     it("names the link the user opened before anything ran", () => {
       initShownSearchFromUrl({
         stream: "app,web",

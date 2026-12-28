@@ -17,6 +17,8 @@ pub struct Model {
     pub delivered: Option<bool>,
     #[sea_orm(column_type = "Text", nullable)]
     pub templates: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub devices: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

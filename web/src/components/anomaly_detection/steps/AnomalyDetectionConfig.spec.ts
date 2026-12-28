@@ -73,7 +73,6 @@ import {
   anomalyBandGrouping,
   anomalyTrainingFact,
   anomalyBandWidthPrefill,
-  anomalyExpectedGroupingKey,
   anomalyNoticeBadgeKeys,
   isAnomalyDataReadinessStatus,
   anomalyCanCheckDataNow,
@@ -1152,16 +1151,6 @@ describe("AnomalyDetectionConfig", () => {
           .attributes("aria-label"),
       ).toBe("Bucket size unit");
     });
-
-    it("exposes no mark-line or series-max machinery", async () => {
-      wrapper = mountConfig();
-      await flushPromises();
-
-      // Only symbols actually exposed today are asserted — `updateMarkLines` was
-      // never in the setup() return, so asserting it would pass either way.
-      expect((wrapper.vm as any).onSeriesDataUpdate).toBeUndefined();
-      expect((wrapper.vm as any).previewHasData).toBeUndefined();
-    });
   });
 
   // Rows the user does not touch must be written back exactly as loaded.
@@ -2164,15 +2153,6 @@ describe("anomalyBandGrouping", () => {
 
   it("assumes weekday/weekend × hour while the interval is not yet valid", () => {
     expect(anomalyBandGrouping(null)).toBe("weekend_hour");
-  });
-
-  // The trainer picks from the data the stream returns: under 3 days global.
-  it("labels weekday/weekend × hour with its data condition, and global as it is", () => {
-    expect(anomalyExpectedGroupingKey(300)).toBe("alerts.anomaly.bandGroupingWeekendHourIfData");
-    const label = String(i18n.global.t("alerts.anomaly.bandGroupingWeekendHourIfData"));
-    for (const outcome of ["weekday/weekend × hour of day", "3+ days", "global"])
-      expect(label).toContain(outcome);
-    expect(anomalyExpectedGroupingKey(7200)).toBe("alerts.anomaly.bandGroupingGlobal");
   });
 });
 

@@ -69,6 +69,7 @@ export const createTracesContextProvider = (searchObj: any, store: any): Context
     async getContext(): Promise<PageContext> {
       try {
         const selectedStream = searchObj.data?.stream?.selectedStream?.value || "";
+        const sqlMode = !!searchObj.meta?.sqlMode;
 
         // Build selected trace context if user is viewing a specific trace
         const traceDetails = searchObj.data?.traceDetails;
@@ -88,7 +89,10 @@ export const createTracesContextProvider = (searchObj: any, store: any): Context
           streamType: "traces",
 
           // Search query
-          currentQuery: searchObj.data?.editorValue || "",
+          currentQuery: sqlMode ? "" : searchObj.data?.editorValue || "",
+          // In SQL Mode Traces keeps the SQL statement in data.editorValue.
+          sqlMode,
+          currentSQLQuery: sqlMode ? searchObj.data?.editorValue || "" : "",
 
           // Search mode: traces (full traces) vs spans (individual spans)
           searchMode: searchObj.meta?.searchMode || "traces",

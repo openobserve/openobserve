@@ -16,12 +16,11 @@
 use std::{cmp::Reverse, collections::BTreeMap};
 
 use config::meta::search::Interval;
+use infra::cache::file_data::disk;
 
 use crate::datafusion::physical_plan::streaming_aggs_exec::files::STREAMING_AGGS_CACHE_DIR;
 
-/// Time conversion constants
-pub const MICROS_PER_SECOND: i64 = 1_000_000;
-pub const MICROS_PER_MINUTE: i64 = 60 * MICROS_PER_SECOND;
+const MICROS_PER_MINUTE: i64 = 60 * 1_000_000;
 
 /// Represents a single cache file entry with its metadata
 #[derive(Debug, Clone, PartialEq)]
@@ -40,147 +39,50 @@ impl CacheEntry {
     }
 }
 
-/// Represents a time range that is not covered by cache
-#[derive(Debug, Clone, PartialEq)]
-pub struct TimeRange {
-    pub start_time: i64,
-    pub end_time: i64,
-}
-
-impl TimeRange {
-    pub fn new(start_time: i64, end_time: i64) -> Self {
-        Self {
-            start_time,
-            end_time,
-        }
-    }
-}
-
-/// Result of cache discovery operation
-#[derive(Debug, Clone)]
-pub struct CacheDiscoveryResult {
-    pub cached_ranges: Vec<CacheEntry>,
-    pub uncached_ranges: Vec<TimeRange>,
-    pub cache_coverage_ratio: f64,
-}
-
-impl CacheDiscoveryResult {
-    pub fn new(
-        cached_ranges: Vec<CacheEntry>,
-        uncached_ranges: Vec<TimeRange>,
-        cache_coverage_ratio: f64,
-    ) -> Self {
-        Self {
-            cached_ranges,
-            uncached_ranges,
-            cache_coverage_ratio,
-        }
-    }
-
-    /// Creates an empty discovery result (no cache available) for the given time range
-    pub fn empty(start_time: i64, end_time: i64) -> Self {
-        Self {
-            cached_ranges: vec![],
-            uncached_ranges: vec![TimeRange::new(start_time, end_time)],
-            cache_coverage_ratio: 0.0,
-        }
-    }
-
-    /// Returns true if the entire query range is cached
-    pub fn is_fully_cached(&self) -> bool {
-        self.uncached_ranges.is_empty() && self.cache_coverage_ratio >= 1.0
-    }
-
-    /// Returns true if no cache is available
-    pub fn has_no_cache(&self) -> bool {
-        self.cache_coverage_ratio == 0.0
-    }
-
-    fn from_entries(cache_entries: Vec<CacheEntry>, query_start: i64, query_end: i64) -> Self {
-        let cache_entries = select_disjoint_cache_entries(cache_entries);
-        let uncached_ranges = calculate_uncached_ranges(&cache_entries, query_start, query_end);
-        let total_duration = query_end - query_start;
-        let cached_duration = calculate_cached_duration(&cache_entries, query_start, query_end);
-        let cache_coverage_ratio = if total_duration > 0 {
-            cached_duration as f64 / total_duration as f64
-        } else {
-            0.0
-        };
-
-        Self::new(cache_entries, uncached_ranges, cache_coverage_ratio)
-    }
-}
-
-/// Discovers existing cache files for a given query
-///
-/// # Arguments
-/// * `cache_file_path` - The base cache file path (e.g., "org_id/stream_type/stream_name/hash")
-/// * `query_start` - Query start time in microseconds
-/// * `query_end` - Query end time in microseconds
-/// * `query_interval` - The interval of the query
-///
-/// # Returns
-/// * `Ok(CacheDiscoveryResult)` - Discovery result with cached and uncached ranges
-/// * `Err(std::io::Error)` - If cache directory cannot be accessed
-pub async fn discover_cache_for_query(
+/// The disjoint cache files inside the query range, sorted by start.
+pub async fn discover_cache_files(
     cache_file_path: &str,
     query_start: i64,
     query_end: i64,
     query_interval: Interval,
-) -> std::io::Result<CacheDiscoveryResult> {
-    let cache_path = format!(
-        "{}{}/{}",
-        config::get_config().common.data_cache_dir,
-        STREAMING_AGGS_CACHE_DIR,
-        cache_file_path
-    );
-
-    // If cache directory doesn't exist, return empty result
-    if !tokio::fs::try_exists(&cache_path).await.unwrap_or(false) {
-        return Ok(CacheDiscoveryResult::new(
-            vec![],
-            vec![TimeRange::new(query_start, query_end)],
-            0.0,
-        ));
-    }
-
-    // Read all cache files in the directory asynchronously
-    let mut read_dir = tokio::fs::read_dir(&cache_path).await?;
-    let mut files = Vec::new();
-
-    // Collect all directory entries
-    while let Some(entry) = read_dir.next_entry().await? {
-        files.push(entry);
-    }
-
-    let mut cache_entries = Vec::new();
-
-    // Parse each cache file to extract metadata
-    for file in files {
-        let file_name = file.file_name();
-        let file_name_str = match file_name.to_str() {
-            Some(name) => name,
-            None => continue,
-        };
-
-        // Skip temporary files
-        if file_name_str.contains("_tmp") {
-            continue;
+) -> Vec<CacheEntry> {
+    // The disk cache root carries the bucket prefix; the reader resolves it without a bucket lock.
+    let Some(dir) = disk::get_file_path(&format!("{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}"))
+    else {
+        return Vec::new();
+    };
+    let mut read_dir = match tokio::fs::read_dir(&dir).await {
+        Ok(read_dir) => read_dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            log::warn!("streaming aggregation discovery failed to list {dir}: {e}");
+            return Vec::new();
         }
+    };
 
-        // Parse the cache entry
-        if let Some(entry) = parse_cache_file_name(cache_file_path, file_name_str)
+    let mut entries = Vec::new();
+    // Names only: a file renamed or deleted mid-scan must not fail the whole scan.
+    loop {
+        let file = match read_dir.next_entry().await {
+            Ok(Some(file)) => file,
+            Ok(None) => break,
+            Err(e) => {
+                log::warn!("streaming aggregation discovery stopped listing {dir}: {e}");
+                break;
+            }
+        };
+        let file_name = file.file_name();
+        // A `_tmp` file belongs to one running query.
+        let Some(name) = file_name.to_str().filter(|name| !name.contains("_tmp")) else {
+            continue;
+        };
+        if let Some(entry) = parse_cache_file_name(cache_file_path, name)
             && entry.is_within(query_start, query_end, query_interval)
         {
-            cache_entries.push(entry);
+            entries.push(entry);
         }
     }
-
-    Ok(CacheDiscoveryResult::from_entries(
-        cache_entries,
-        query_start,
-        query_end,
-    ))
+    select_disjoint_cache_entries(entries)
 }
 
 fn select_disjoint_cache_entries(mut cache_entries: Vec<CacheEntry>) -> Vec<CacheEntry> {
@@ -222,10 +124,7 @@ fn parse_cache_file_name(cache_file_path: &str, file_name: &str) -> Option<Cache
     let start_time = parts[0].parse::<i64>().ok()?;
     let end_time = parts[1].parse::<i64>().ok()?;
 
-    // Calculate interval from the time range duration in the filename
-    // The interval is inferred from the duration (end_time - start_time)
-    let duration_micros = end_time - start_time;
-    let interval = interval_from_duration_micros(duration_micros);
+    let interval = Interval::from((end_time - start_time) / MICROS_PER_MINUTE);
 
     // Build the full cache file path
     let full_cache_path = format!("{STREAMING_AGGS_CACHE_DIR}/{cache_file_path}/{file_name}",);
@@ -238,91 +137,17 @@ fn parse_cache_file_name(cache_file_path: &str, file_name: &str) -> Option<Cache
     })
 }
 
-/// Infers the interval enum from duration in microseconds
-///
-/// # Arguments
-/// * `duration_micros` - Duration in microseconds (expected range: 5 min to 2 days)
-///
-/// # Returns
-/// The corresponding `Interval` enum variant based on the duration in minutes
-fn interval_from_duration_micros(duration_micros: i64) -> Interval {
-    // Convert microseconds to minutes
-    let duration_minutes = duration_micros / MICROS_PER_MINUTE;
-    Interval::from(duration_minutes)
-}
-
-/// Calculates the uncached ranges (gaps) in the query time range
-fn calculate_uncached_ranges(
-    cache_entries: &[CacheEntry],
-    query_start: i64,
-    query_end: i64,
-) -> Vec<TimeRange> {
-    if cache_entries.is_empty() {
-        return vec![TimeRange::new(query_start, query_end)];
-    }
-
-    let mut uncached_ranges = Vec::new();
-    let mut current_time = query_start;
-
-    for entry in cache_entries {
-        // If there's a gap before this entry, add it as uncached
-        if current_time < entry.start_time {
-            uncached_ranges.push(TimeRange::new(
-                current_time,
-                entry.start_time.min(query_end),
-            ));
-        }
-
-        // Move current time to the end of this cached entry
-        current_time = current_time.max(entry.end_time);
-
-        // If we've covered the entire query range, stop
-        if current_time >= query_end {
-            break;
-        }
-    }
-
-    // If there's still time left after the last cache entry, add it as uncached
-    if current_time < query_end {
-        uncached_ranges.push(TimeRange::new(current_time, query_end));
-    }
-
-    uncached_ranges
-}
-
-/// Calculates the total cached duration within the query range
-fn calculate_cached_duration(
-    cache_entries: &[CacheEntry],
-    query_start: i64,
-    query_end: i64,
-) -> i64 {
-    let mut total_cached = 0i64;
-    let mut last_covered_time = query_start;
-
-    for entry in cache_entries {
-        // Calculate the overlap between this cache entry and the query range
-        let overlap_start = entry.start_time.max(last_covered_time);
-        let overlap_end = entry.end_time.min(query_end);
-
-        if overlap_start < overlap_end {
-            total_cached += overlap_end - overlap_start;
-            last_covered_time = overlap_end;
-        }
-
-        if last_covered_time >= query_end {
-            break;
-        }
-    }
-
-    total_cached
-}
-
 #[cfg(test)]
 mod tests {
-    use config::meta::{search::CardinalityLevel, sql::OrderBy};
+    use config::meta::{
+        search::{CardinalityLevel, generate_aggregation_search_interval},
+        sql::OrderBy,
+    };
 
     use super::*;
-    use crate::datafusion::physical_plan::streaming_aggs_exec::partition::partition_optimizer::generate_optimal_partitions;
+    use crate::datafusion::physical_plan::streaming_aggs_exec::{
+        partition::partition_optimizer::plan_slices, state::SliceSource,
+    };
 
     #[test]
     fn test_overlapping_cache_files_produce_disjoint_partitions() {
@@ -341,17 +166,22 @@ mod tests {
                 .collect();
             let query_start = start_minute * MICROS_PER_MINUTE;
             let query_end = 25 * hour;
-            let discovery =
-                CacheDiscoveryResult::from_entries(cache_entries, query_start, query_end);
-            let strategy = generate_optimal_partitions(
-                discovery,
-                query_start,
-                query_end,
-                CardinalityLevel::Low,
-            );
+            let entries = select_disjoint_cache_entries(cache_entries);
+            let interval =
+                generate_aggregation_search_interval(query_start, query_end, CardinalityLevel::Low);
 
+            let ranges = plan_slices(
+                entries,
+                [query_start, query_end],
+                interval,
+                OrderBy::Asc,
+                i64::MAX,
+            )
+            .into_iter()
+            .map(|(range, _)| range)
+            .collect::<Vec<_>>();
             assert_eq!(
-                strategy.to_time_partitions(OrderBy::Asc),
+                ranges,
                 vec![
                     [query_start, 2 * hour],
                     [2 * hour, 24 * hour],
@@ -400,15 +230,18 @@ mod tests {
         assert!(entries[0].is_within(query_start, query_end, Interval::TwoDays));
         assert!(!entries[0].is_within(query_start, query_end, Interval::OneDay));
 
-        let discovery = CacheDiscoveryResult::from_entries(entries, query_start, query_end);
-        assert_eq!(discovery.cached_ranges.len(), 2);
-        assert_eq!(
-            discovery.uncached_ranges,
-            vec![
-                TimeRange::new(query_start, 11 * two_days),
-                TimeRange::new(13 * two_days, query_end),
-            ]
+        let entries = select_disjoint_cache_entries(entries);
+        let slices = plan_slices(
+            entries,
+            [query_start, query_end],
+            Interval::TwoDays,
+            OrderBy::Asc,
+            i64::MAX,
         );
+        assert_eq!(slices[0].0, [query_start, 11 * two_days]);
+        assert_eq!(slices[1].0, [11 * two_days, 13 * two_days]);
+        assert!(matches!(&slices[1].1, SliceSource::Cached(files) if files.len() == 2));
+        assert_eq!(slices.last().unwrap().0[1], query_end);
     }
 
     #[test]
@@ -426,151 +259,35 @@ mod tests {
         assert_eq!(Interval::from(999), Interval::Zero); // Unknown interval
     }
 
-    #[test]
-    fn test_calculate_uncached_ranges_no_cache() {
-        let cache_entries = vec![];
-        let ranges = calculate_uncached_ranges(&cache_entries, 0, 10000);
-
-        assert_eq!(ranges.len(), 1);
-        assert_eq!(ranges[0].start_time, 0);
-        assert_eq!(ranges[0].end_time, 10000);
-    }
-
-    #[test]
-    fn test_calculate_uncached_ranges_fully_cached() {
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 5000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 5000,
-                end_time: 10000,
-                interval: Interval::OneHour,
-            },
+    #[tokio::test]
+    async fn test_discover_finds_windows_where_the_disk_cache_writes_them() {
+        let hour = 60 * MICROS_PER_MINUTE;
+        let dir = "org_a/logs/s/discover_disk_paths";
+        let names = [
+            format!("0_{hour}.arrow"),
+            format!("{hour}_{}_id_tmp.arrow", 2 * hour),
         ];
+        let paths = names
+            .iter()
+            .map(|name| {
+                let key = format!("{STREAMING_AGGS_CACHE_DIR}/{dir}/{name}");
+                let path = disk::get_file_path(&key).unwrap();
+                std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+                std::fs::write(&path, b"x").unwrap();
+                path
+            })
+            .collect::<Vec<_>>();
 
-        let ranges = calculate_uncached_ranges(&cache_entries, 0, 10000);
-        assert_eq!(ranges.len(), 0); // No gaps
-    }
+        let found = discover_cache_files(dir, 0, 2 * hour, Interval::OneHour).await;
 
-    #[test]
-    fn test_calculate_uncached_ranges_with_gaps() {
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 1000,
-                end_time: 2000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 5000,
-                end_time: 7000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let ranges = calculate_uncached_ranges(&cache_entries, 0, 10000);
-
-        assert_eq!(ranges.len(), 3);
-        assert_eq!(ranges[0].start_time, 0);
-        assert_eq!(ranges[0].end_time, 1000);
-        assert_eq!(ranges[1].start_time, 2000);
-        assert_eq!(ranges[1].end_time, 5000);
-        assert_eq!(ranges[2].start_time, 7000);
-        assert_eq!(ranges[2].end_time, 10000);
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_no_cache() {
-        let cache_entries = vec![];
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 0);
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_fully_cached() {
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 5000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 5000,
-                end_time: 10000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 10000);
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_partial() {
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 1000,
-                end_time: 4000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 6000,
-                end_time: 9000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 6000); // 3000 + 3000
-    }
-
-    #[test]
-    fn test_calculate_cached_duration_overlapping() {
-        // This tests the case where cache entries might overlap (shouldn't double count)
-        let cache_entries = vec![
-            CacheEntry {
-                file_path: "test1.arrow".to_string(),
-                start_time: 0,
-                end_time: 6000,
-                interval: Interval::OneHour,
-            },
-            CacheEntry {
-                file_path: "test2.arrow".to_string(),
-                start_time: 4000,
-                end_time: 10000,
-                interval: Interval::OneHour,
-            },
-        ];
-
-        let duration = calculate_cached_duration(&cache_entries, 0, 10000);
-        assert_eq!(duration, 10000); // Should cover 0-10000 without double counting
-    }
-
-    #[test]
-    fn test_cache_discovery_result_states() {
-        // Fully cached
-        let result = CacheDiscoveryResult::new(vec![], vec![], 1.0);
-        assert!(result.is_fully_cached());
-        assert!(!result.has_no_cache());
-
-        // Partial cache
-        let result = CacheDiscoveryResult::new(vec![], vec![], 0.5);
-        assert!(!result.is_fully_cached());
-        assert!(!result.has_no_cache());
-
-        // No cache
-        let result = CacheDiscoveryResult::new(vec![], vec![], 0.0);
-        assert!(!result.is_fully_cached());
-        assert!(result.has_no_cache());
+        paths.iter().for_each(|path| _ = std::fs::remove_file(path));
+        let found = found
+            .iter()
+            .map(|e| e.file_path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [format!("{STREAMING_AGGS_CACHE_DIR}/{dir}/{}", names[0])]
+        );
     }
 }

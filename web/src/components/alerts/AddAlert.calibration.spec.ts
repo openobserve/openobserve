@@ -147,7 +147,6 @@ const savedAlert = {
   tz_offset: 0,
   owner: "root@example.com",
   last_edited_by: "root@example.com",
-  workflows: ["wf-1"],
   pending_period_sec: 60,
   keep_firing_for: 0,
   recovery_destinations: [],
@@ -309,7 +308,6 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.keep_firing_for).toBe(300);
     expect(vm().formData.trigger_condition.silence).toBe(45);
     expect(vm().formData.destinations).toEqual(["ops-pager"]);
-    expect(vm().formData.workflows).toEqual(["wf-1"]);
     expect(vm().alertDraft.hasUnsavedChanges()).toBe(true);
     expect(vm().unsavedChanges.map((c: { path: string }) => c.path)).toContain(
       "trigger_condition.silence",
@@ -342,15 +340,16 @@ describe("AddAlert calibration handoff", () => {
     expect((input.element as HTMLInputElement).value).toBe("2");
   });
 
-  it("a stored draft is never overwritten", async () => {
-    const seedDraft = async () => {
-      await mountEditor(savedAlert, "");
-      await editSilence(99);
-      window.dispatchEvent(new Event("pagehide"));
-      wrapper!.unmount();
-      writeAlertEditHandoff(handoff());
-    };
+  // One stored draft per test: three editor mounts each, so no test nears the time limit.
+  const seedDraft = async () => {
+    await mountEditor(savedAlert, "");
+    await editSilence(99);
+    window.dispatchEvent(new Event("pagehide"));
+    wrapper!.unmount();
+    writeAlertEditHandoff(handoff());
+  };
 
+  it("a stored draft is never overwritten: Continue keeps the draft", async () => {
     await seedDraft();
     await mountEditor();
     clickRestore("editor-draft-continue");
@@ -359,9 +358,9 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.pending_period_sec).toBe(1);
     expect(banner()?.getAttribute("data-severity")).toBe("warning");
     expect(bannerText()).toContain("this alert has unsaved changes");
-    wrapper!.unmount();
-    localStorage.clear();
+  });
 
+  it("a stored draft is never overwritten: Escape keeps the saved alert", async () => {
     await seedDraft();
     await mountEditor();
     pressEscape();
@@ -369,9 +368,9 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.trigger_condition.silence).toBe(10);
     expect(vm().formData.pending_period_sec).toBe(1);
     expect(bannerText()).toContain("this alert has unsaved changes");
-    wrapper!.unmount();
-    localStorage.clear();
+  });
 
+  it("a stored draft is never overwritten: discarding it applies the handoff", async () => {
     await seedDraft();
     await mountEditor();
     clickRestore("o-dialog-secondary-btn");
@@ -697,18 +696,25 @@ describe("AddAlert calibration handoff", () => {
     );
   });
 
-  it("a server without the decision route saves as today, with no notice (D7)", async () => {
-    vi.mocked(autoobserveDecisions.decide).mockRejectedValueOnce({
-      response: { status: 404, data: {} },
-    });
-    writeAlertEditHandoff(handoff());
-    await mountEditor();
-    await vm().handleSave();
-    await flushPromises();
-    expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
-    const messages = vi.mocked(toast).mock.calls.map(([options]) => String(options.message));
-    expect(messages.join(" ")).not.toMatch(/not recorded/);
-  });
+  it.each([
+    ["a server without the decision route", 404, {}, false],
+    ["a caller who may not act on AutoObserve", 403, {}, false],
+    ["a refused decision", 403, { code: "decision_refused", message: "refused" }, true],
+  ])(
+    "%s: the save stands, and only a refusal says it was not recorded (D7)",
+    async (_who, status, data, warns) => {
+      vi.mocked(autoobserveDecisions.decide).mockRejectedValueOnce({
+        response: { status, data },
+      });
+      writeAlertEditHandoff(handoff());
+      await mountEditor();
+      await vm().handleSave();
+      await flushPromises();
+      expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
+      const messages = vi.mocked(toast).mock.calls.map(([options]) => String(options.message));
+      expect(/not recorded/.test(messages.join(" "))).toBe(warns);
+    },
+  );
 
   it("Save records nothing when the handoff did not apply", async () => {
     vi.mocked(autoobserveDecisions.decide).mockClear();

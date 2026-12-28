@@ -1,6 +1,8 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { markRaw, reactive } from "vue";
 import { usePanelCache } from "./usePanelCache";
-import { queryClient } from "@/composables/query/queryClient";
+import { queryClient, purgeOrgQueries } from "@/composables/query/queryClient";
+import { idbPersister } from "@/composables/query/persisters";
 // Import the module to ensure window functions are defined
 import "./usePanelCache";
 
@@ -296,6 +298,52 @@ describe("usePanelCache", () => {
       const result = await cache.getPanelCache("key2");
       expect(result.key).toBe("key2");
       expect(result.value).toEqual({ value: 2 });
+    });
+    it("persists the newest entry in a later task, not while saving", async () => {
+      const persisted: unknown[] = [];
+      const persist = vi
+        .spyOn(idbPersister, "persistQueryByKey")
+        .mockImplementation(async (queryKey) => {
+          // Writes the earlier tests scheduled can land here too.
+          if ((queryKey as unknown[]).includes("panel-later")) {
+            persisted.push(queryClient.getQueryData(queryKey as any));
+          }
+        });
+      const cache = usePanelCache("folder1", "dashboard1", "panel-later");
+
+      await cache.savePanelCache("key1", { value: 1 }, {});
+      await cache.savePanelCache("key2", { value: 2 }, {});
+      expect(persisted).toEqual([]);
+
+      await vi.waitFor(() => expect(persisted).toHaveLength(1));
+      expect(persisted[0]).toMatchObject({ key: "key2", value: { value: 2 } });
+      persist.mockRestore();
+    });
+
+    it("drops a pending write when the org's cache is purged before it runs", async () => {
+      const persist = vi
+        .spyOn(idbPersister, "persistQueryByKey")
+        .mockImplementation(async () => {});
+      const cache = usePanelCache("folder1", "dashboard1", "panel-purged", "org-left");
+
+      await cache.savePanelCache("key", { value: 1 }, {});
+      purgeOrgQueries("org-left");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      const writes = persist.mock.calls.filter(([queryKey]) =>
+        (queryKey as unknown[]).includes("panel-purged"),
+      );
+      expect(writes).toEqual([]);
+      persist.mockRestore();
+    });
+
+    it("unwraps a reactive row inside a raw array, so the entry clones for IndexedDB", async () => {
+      const cache = usePanelCache("folder1", "dashboard1", "panel-raw");
+
+      await cache.savePanelCache("key", { data: [markRaw([reactive({ a: 1 })])] }, {});
+
+      const entry = await cache.getPanelCache("key");
+      expect(structuredClone(entry).value.data).toEqual([[{ a: 1 }]]);
     });
   });
 

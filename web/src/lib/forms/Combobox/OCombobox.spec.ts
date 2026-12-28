@@ -84,6 +84,21 @@ describe("OCombobox", () => {
     await open(described, row.service_name.slice(0, 6));
     expect(options().map((o) => o.dataset.testValue)).toEqual([row.service_name]);
   });
+
+  it("draws the empty slot in place of the no-options line", async () => {
+    wrapper = mount(OCombobox, {
+      props: { items: [] },
+      slots: { empty: "Loading suggestions" },
+      attrs: { "data-test": "box" },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    await wrapper.get('[data-test="box-input"]').trigger("click");
+    await flushPromises();
+    expect(document.body.textContent).toContain("Loading suggestions");
+    expect(document.body.textContent).not.toContain("No options found");
+  });
 });
 
 describe("OCombobox aria", () => {

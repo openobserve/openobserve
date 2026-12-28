@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // API fixtures and request tracking for the dashboard Auto Run spec (openobserve#15216).
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('./cloud-auth.js');
 
 const BASE = (process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/$/, '');
 const ORG = () => getOrgIdentifier() || process.env.ORGNAME || 'default';
@@ -65,7 +65,7 @@ function namespaceTablePanel(id, key, where = '') {
 }
 
 async function createDashboard(title, { panels, variables = [], tabs }) {
-  const res = await fetch(`${BASE}/api/${ORG()}/dashboards?folder=default`, {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards?folder=default`, {
     method: 'POST',
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -86,7 +86,7 @@ async function createDashboard(title, { panels, variables = [], tabs }) {
 
 async function deleteDashboard(dashboardId) {
   if (!dashboardId) return;
-  await fetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, {
+  await sessionFetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, {
     method: 'DELETE',
     headers: getAuthHeaders(),
   }).catch(() => {});
@@ -102,7 +102,7 @@ async function deleteCreatedDashboards() {
 }
 
 async function settingsApi(method, path, body) {
-  const res = await fetch(`${BASE}/api/${ORG()}/settings/v2${path}`, {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/settings/v2${path}`, {
     method,
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -135,7 +135,8 @@ async function readHomePin() {
 async function pinAutoQuery(page, enabled, extra = {}) {
   await page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
-    const response = await route.fetch();
+    // One dropped proxy socket would fail the whole test; maxRetries resends on ECONNRESET only.
+    const response = await route.fetch({ maxRetries: 3 });
     const body = await response.json().catch(() => ({}));
     await route.fulfill({ response, json: { ...body, auto_query_enabled: enabled, ...extra } });
   });

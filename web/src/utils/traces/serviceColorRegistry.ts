@@ -1,16 +1,16 @@
 // Copyright 2026 OpenObserve Inc.
-import { getSpanColorHex } from "@/utils/traces/traceColors";
+import { shallowRef } from "vue";
+import { getServiceColorHex, getSpanColorHex } from "@/utils/traces/traceColors";
 
-const registry = new Map<string, string>();
+// Light and dark draw a slot in different hues, so a theme change drops the cache and recomputes whatever is shown.
+const colors = shallowRef(new Map<string, string>());
+window.addEventListener("themeColorChanged", () => (colors.value = new Map()));
 
 export function getOrSetServiceColor(name: string): string {
-  if (!name) return getSpanColorHex(0);
-  if (!registry.has(name)) {
-    registry.set(name, getSpanColorHex(registry.size));
+  let color = colors.value.get(name);
+  if (color === undefined) {
+    color = name ? getServiceColorHex(name) : getSpanColorHex(0);
+    colors.value.set(name, color);
   }
-  return registry.get(name)!;
-}
-
-export function clearServiceColorRegistry(): void {
-  registry.clear();
+  return color;
 }

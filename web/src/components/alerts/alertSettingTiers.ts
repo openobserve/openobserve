@@ -260,7 +260,7 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
     case "holdFor":
       return scheduled || ctx.kind === "composite";
     case "createsIncident":
-      return ctx.kind !== "anomaly" && ctx.incidentsEnabled;
+      return ctx.kind !== "anomaly" && ctx.kind !== "realtime" && ctx.incidentsEnabled;
     case "oncall":
       return ctx.kind !== "anomaly" && ctx.kind !== "composite" && ctx.oncallEnabled;
     // A composite reads no rows, so the server refuses a row text.

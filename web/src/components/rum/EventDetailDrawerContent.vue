@@ -63,15 +63,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("common.versionAbbreviation") }}
                 {{ rawEvent.version || t("common.unknownUser") }}
               </div>
-              <div class="flex items-center text-xs">
-                <OIcon name="mail" size="sm" class="pe-1" />
-                {{ sessionDetails.user_email || t("common.unknownUser") }}
+              <div class="flex min-w-0 items-center text-xs">
+                <OIcon name="person" size="sm" class="pe-1" />
+                <OTruncatedText>{{
+                  sessionDetails.user_label || t("common.unknownUser")
+                }}</OTruncatedText>
               </div>
               <div class="flex min-w-0 items-center text-xs">
                 <OIcon name="settings" size="sm" class="pe-1" />
-                <OTruncatedText
-                  >{{ sessionDetails.browser }}, {{ sessionDetails.os }}</OTruncatedText
-                >
+                <OTruncatedText>{{ browserOs }}</OTruncatedText>
               </div>
               <div class="flex min-w-0 items-center text-xs">
                 <OIcon name="location-on" size="sm" class="pe-1" />
@@ -293,15 +293,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("common.relatedEvents") }} ({{ relatedResources.length }})
               </div>
               <div>
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse area; the button stretched over the row takes the keys -->
                 <div
                   v-for="item in relatedResources"
                   :key="item[`${item.type}_id`] || item.id"
-                  class="bg-surface-accent rounded-default hover:bg-interactive-hover-bg mb-1 cursor-pointer p-1.5 transition-colors"
+                  class="bg-surface-accent rounded-default hover:bg-interactive-hover-bg relative mb-1 cursor-pointer p-1.5 transition-colors"
                   data-test="related-resource-item"
                   @click="viewResourceDetails(item)"
                 >
+                  <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+                  <button
+                    type="button"
+                    class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                    :aria-labelledby="`related-event-${item[`${item.type}_id`] || item.id}`"
+                    data-test="related-resource-item-key"
+                  />
                   <!-- Event Type Badge -->
-                  <div class="mb-0.5 flex items-center">
+                  <div
+                    :id="`related-event-${item[`${item.type}_id`] || item.id}`"
+                    class="mb-0.5 flex items-center"
+                  >
                     <div
                       class="rounded-default text-3xs me-1.5 px-1 py-0.5 font-semibold uppercase"
                       :class="getEventTypeClass(item.type)"
@@ -518,6 +529,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { rumField, normalizeTraceId } from "@/utils/rum/fields";
+import { browserOsLabel } from "@/utils/rum/browserOs";
 import useCorrelatedTracesStream from "@/composables/rum/useCorrelatedTracesStream";
 import { traceQueryWindow } from "@/utils/rum/traceWindow";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
@@ -565,7 +577,7 @@ const props = defineProps({
   sessionDetails: {
     type: Object,
     default: () => ({
-      user_email: "",
+      user_label: null,
       date: "",
       browser: "",
       os: "",
@@ -575,6 +587,10 @@ const props = defineProps({
     }),
   },
 });
+
+const browserOs = computed(() =>
+  browserOsLabel(props.sessionDetails.browser, props.sessionDetails.os, t("common.unknown")),
+);
 
 const emit = defineEmits(["update:open", "resource-selected"]);
 
@@ -959,8 +975,4 @@ const navigateToSpecificTrace = async (traceId: string) => {
     isResolvingTraceNav.value = false;
   }
 };
-
-defineExpose({
-  outlinedAccountTree: "account-tree",
-});
 </script>

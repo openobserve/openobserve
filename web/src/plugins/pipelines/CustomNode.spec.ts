@@ -223,11 +223,6 @@ describe("CustomNode.vue", () => {
 
   // =========================================================================
   describe("component mounting", () => {
-    it("mounts without errors for a function node", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("mounts without errors for a stream node", () => {
       wrapper = createWrapper({
         data: {
@@ -236,14 +231,6 @@ describe("CustomNode.vue", () => {
           stream_name: "my-stream",
         },
         io_type: "output",
-      });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("mounts without errors for a condition node", () => {
-      wrapper = createWrapper({
-        data: { node_type: "condition", condition: null },
-        io_type: "default",
       });
       expect(wrapper.exists()).toBe(true);
     });
@@ -774,7 +761,7 @@ describe("CustomNode.vue", () => {
     });
 
     // The delete button now labels itself with the central OTooltip (same as the
-    // workflow node and the rest of the app) — the hand-rolled `showDeleteTooltip`
+    // rest of the app) — the hand-rolled `showDeleteTooltip`
     // state it replaced is gone, so there is nothing bespoke left to assert here.
     it("renders an OTooltip on the delete button", async () => {
       wrapper = createWrapper();

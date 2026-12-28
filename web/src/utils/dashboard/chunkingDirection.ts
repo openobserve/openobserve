@@ -52,14 +52,15 @@ export const shouldPrependChunk = (isLTR: boolean, orderAsc: boolean): boolean =
   return isLTR !== orderAsc;
 };
 
-/** Merges one streamed hits chunk into the held rows; an empty chunk keeps them, streaming aggs replace them. */
+/** Merges one streamed hits chunk into the held rows; an empty chunk keeps them, streaming aggs replace them
+ * unless the chunk continues the result the server split across several hits events. */
 export const mergeHitsChunk = <T>(
   held: T[],
   chunk: T[],
-  options: { streamingAggs: boolean; isLTR: boolean; orderAsc: boolean },
+  options: { streamingAggs: boolean; isLTR: boolean; orderAsc: boolean; continuesResult?: boolean },
 ): T[] => {
   if (chunk.length === 0) return held;
-  if (options.streamingAggs) return [...chunk];
+  if (options.streamingAggs) return options.continuesResult ? [...held, ...chunk] : [...chunk];
   return shouldPrependChunk(options.isLTR, options.orderAsc)
     ? [...chunk, ...held]
     : [...held, ...chunk];

@@ -24,6 +24,7 @@ import {
   processVariableContent,
   escapeHtmlValue,
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
   getReferencedVariableNames,
   placeholderNamesIn,
@@ -31,6 +32,7 @@ import {
   withTimeRangeVariables,
 } from "./variablesUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
+import { escapeSqlLiteral, type SqlLiteralSides } from "@/utils/queryUtils";
 
 describe("Variables Utils", () => {
   describe("formatInterval", () => {
@@ -759,6 +761,69 @@ describe("Variables Utils", () => {
 
     it("returns the text unchanged when there are no names", () => {
       expect(replaceVariablePlaceholders("$v", [], () => "hit")).toBe("$v");
+    });
+  });
+
+  describe("replaceSqlVariablePlaceholders", () => {
+    const escaped =
+      (value: string) =>
+      ({ sides }: { sides: SqlLiteralSides }) =>
+        escapeSqlLiteral(value, sides);
+
+    it.each([
+      "WHERE a = '$v' AND b LIKE '%$v%' AND c NOT LIKE '${v}%' AND d IN ('$v', 'z')",
+      "WHERE b LIKE $v OR c LIKE '%' || '$v'",
+      `SELECT '$v' AS "x LIKE" FROM "t" WHERE c ILIKE '{{v}}%' -- LIKE`,
+    ])(
+      "writes exactly what replaceVariablePlaceholders writes when no pattern is split: %s",
+      (text) => {
+        for (const value of ["plain", "it's", "C:\\temp\\", "50%", "a\\b"]) {
+          expect(replaceSqlVariablePlaceholders(text, ["v"], escaped(value))).toBe(
+            replaceVariablePlaceholders(text, ["v"], escaped(value)),
+          );
+        }
+      },
+    );
+
+    it("puts only the author's LIKE and ILIKE patterns that hold pieces in parentheses", () => {
+      expect(
+        replaceSqlVariablePlaceholders(
+          "WHERE a = '$v' AND b LIKE '%$v%' AND c ilike '$v%' AND d NOT LIKE '%${v}'",
+          ["v"],
+          escaped("a''b"),
+        ),
+      ).toBe(
+        "WHERE a = 'a''' || '''b' AND b LIKE ('%a''' || '''b%') AND c ilike ('a''' || '''b%')" +
+          " AND d NOT LIKE ('%a''' || '''b')",
+      );
+    });
+
+    it("wraps a pattern that a trailing backslash splits, wherever its placeholder sits", () => {
+      expect(
+        replaceSqlVariablePlaceholders(
+          "WHERE p LIKE '%$dir' OR p LIKE '$dir%$dir'",
+          ["dir"],
+          escaped("C:\\logs\\"),
+        ),
+      ).toBe(
+        "WHERE p LIKE ('%C:\\logs' || chr(92) || '') OR p LIKE ('C:\\logs\\%C:\\logs' || chr(92) || '')",
+      );
+    });
+
+    it("skips quotes in names and comments when it finds the patterns", () => {
+      expect(
+        replaceSqlVariablePlaceholders(
+          `SELECT "it's" FROM "t" /* don't LIKE */ WHERE c = '$v' -- it's LIKE`,
+          ["v"],
+          escaped("x\\"),
+        ),
+      ).toBe(`SELECT "it's" FROM "t" /* don't LIKE */ WHERE c = 'x' || chr(92) || '' -- it's LIKE`);
+    });
+
+    it("leaves a placeholder the resolver skips", () => {
+      expect(replaceSqlVariablePlaceholders("WHERE c LIKE '%$v%'", ["v"], () => undefined)).toBe(
+        "WHERE c LIKE '%$v%'",
+      );
     });
   });
 

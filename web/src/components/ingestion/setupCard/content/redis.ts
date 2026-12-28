@@ -32,24 +32,22 @@ const CONFIG_YAML = `receivers:
     collection_interval: 10s
     password: \${env:REDIS_PASSWORD}
 
-processors:
-  batch:
-    send_batch_size: 10000
-    send_batch_max_size: 11000
-    timeout: 10s
-
 exporters:
   otlphttp/openobserve:
     endpoint: {url}/api/{org}
     headers:
       Authorization: Basic {token}
       stream-name: default
+    sending_queue:
+      batch:
+        flush_timeout: 10s
+        min_size: 10000
+        max_size: 11000
 
 service:
   pipelines:
     metrics:
       receivers: [redis]
-      processors: [batch]
       exporters: [otlphttp/openobserve]`;
 
 export default function redisCard(subs: CardSubstitutions, t: TranslateFn): RichCardContent {

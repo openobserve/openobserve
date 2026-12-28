@@ -182,7 +182,6 @@
       "addSource": "Stream als Quelle hinzufügen",
       "removeSource": "Aus Quellen entfernen",
       "autoSource": "Automatisch ausgewählt: {label}, {n}% Übereinstimmung",
-      "nameSource": "Ausgewählt, weil der Name auf eine Sicherheitsquelle hindeutet",
       "autoTag": "auto",
       "suggested": "Vorgeschlagen",
       "suggestedSource": "Sieht aus wie {label} ({n}% Übereinstimmung)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "Die Zeitachse und die Aufteilung nach Schweregrad folgen den Filtern des Builders. Wechseln Sie zurück zu Builder, um sie für diese Suche zu sehen.",
       "noStreamTitle": "Keine Streams zum Durchsuchen",
       "noStreamHint": "Erfassen Sie Sicherheitslogs, um mit der Suche zu beginnen. Streams erscheinen hier, sobald Daten eintreffen.",
-      "showingOf": "Neueste {shown} von {total} Ereignissen werden angezeigt",
       "count": "{n} Ereignis | {n} Ereignisse",
       "hideTimeline": "Zeitachse ausblenden",
       "showTimeline": "Zeitachse anzeigen",
@@ -233,7 +231,6 @@
       "searchFailed": "Suche fehlgeschlagen",
       "cancel": "Abbrechen",
       "cancelled": "Suche abgebrochen",
-      "latestCount": "{n} neuestes passendes Ereignis | {n} neueste passende Ereignisse",
       "sql": "SQL",
       "invertFilter": "Zwischen Ein- und Ausschluss wechseln",
       "timeColumnAlwaysShown": "Wird immer als Zeitspalte angezeigt",
@@ -246,7 +243,7 @@
       "excludeFailed": "{name} konnte nicht aus Security entfernt werden",
       "hunt": {
         "title": "Alle Security-Quellen auf einmal durchsuchen",
-        "hint": "Geben Sie eine IP-Adresse, einen Benutzer oder einen Host ein. Jede Quelle wird mit ihren eigenen Spalten durchsucht, und jede Zeile zeigt, aus welcher Quelle sie stammt.",
+        "hint": "Geben Sie eine IP-Adresse oder ein Netzwerk, einen Benutzer oder einen Host ein. Eine IP wird als Quelle, Ziel sowie im Nachrichten- oder Pfadtext abgeglichen. Jede Zeile gibt an, aus welcher Quelle sie stammt.",
         "noMatches": "Keine Treffer in diesem Zeitfenster",
         "noMatchesHint": "Erweitern Sie den Zeitraum oder durchsuchen Sie ein beliebiges Feld statt nur einer Art.",
         "noFields": "Die Felder unterscheiden sich je Quelle. Wählen Sie eine Quelle aus, um ihre Felder zu durchsuchen.",
@@ -263,7 +260,7 @@
         "placeholder": {
           "any": "IP-Adresse, Benutzer, Host oder Text",
           "user": "dave, ACME\\dave oder dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 oder 185.220.101.0/24",
           "host": "Hostname"
         },
         "column": {
@@ -271,10 +268,12 @@
           "source": "Quelle",
           "user": "Benutzer",
           "ip": "Quell-IP",
+          "dstIp": "Ziel-IP",
           "host": "Host",
           "action": "Aktion",
           "outcome": "Ergebnis",
-          "message": "Nachricht"
+          "message": "Nachricht",
+          "url": "URL oder Pfad"
         }
       }
     },
@@ -383,7 +382,6 @@
         "evaluation": "Auswertungsdauer",
         "windowRange": "Ausgewertetes Fenster",
         "group": "Gruppe",
-        "error": "Fehler",
         "evaluatedAt": "Ausgewertet am"
       },
       "tab": {
@@ -456,13 +454,19 @@
         "action": "Aktion",
         "object": "Objekt",
         "host": "Host"
+      },
+      "response": {
+        "inCase": "Im Fall",
+        "waiting": "Reaktion wartet auf Genehmigung | {n} Reaktionen warten auf Genehmigung",
+        "running": "Reaktion läuft",
+        "unavailable": "Reaktion nicht geladen",
+        "open": "Offen"
       }
     },
     "cases": {
       "title": "Fälle",
       "subtitle": "Korrelierte Auslösungen, triagiert bis zur Bewertung",
       "eyebrow": "Fall",
-      "search": "Diese Seite nach Titel, ID, Bearbeiter oder Entität filtern",
       "refresh": "Aktualisieren",
       "loadError": "Fälle konnten nicht geladen werden",
       "openError": "Der Fall konnte nicht geöffnet werden",
@@ -480,7 +484,6 @@
       "column": {
         "priority": "Priorität",
         "title": "Fall",
-        "entity": "Entität",
         "status": "Status",
         "alerts": "Alarme",
         "assignee": "Verantwortlicher",
@@ -499,7 +502,8 @@
         "overview": "Übersicht",
         "alerts": "Alarme",
         "timeline": "Zeitachse",
-        "analysis": "Analyse"
+        "analysis": "Analyse",
+        "response": "Reaktion"
       },
       "detections": "Detektionen in diesem Fall",
       "noDetections": "Noch keine Detektionen aufgezeichnet",
@@ -629,7 +633,6 @@
         "loadFailed": "Die Fall-Einstellungen konnten nicht geladen werden",
         "saveFailed": "Die Fall-Einstellungen konnten nicht gespeichert werden",
         "wholeNumber": "Geben Sie eine ganze Zahl ein",
-        "range": "Geben Sie einen Wert von 0 bis {max} ein",
         "quietAfterHours": "„Keine neuen Alarme“ anzeigen nach",
         "quietAfterHoursHint": "„Zuletzt gesehen“ zeigt „Keine neuen Alarme · N T“, sobald ein Fall so lange keinen Alarm mehr hatte. Der Status ändert sich nicht; der nächste Alarm hebt die Anzeige auf.",
         "autoCloseLowPriorityDays": "Stille P3/P4-Fälle schließen nach",
@@ -726,7 +729,6 @@
         "error": "Ähnliche Alerts konnten nicht unterdrückt werden",
         "noEntity": "Ähnliche unterdrücken ist nicht verfügbar: Dieser Fall nennt keinen Host, Benutzer und keine Adresse"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Als harmlos schließen und unterdrücken",
       "moreActions": "Weitere Aktionen",
       "noEvidence": "Für diese Auslösung wurden keine passenden Ereignisse gefunden.",
@@ -739,7 +741,8 @@
         "showingAll": "Alle Zeilen werden angezeigt, darunter {n} zu anderen Entitäten | Alle Zeilen werden angezeigt, darunter {n} zu anderen Entitäten",
         "showAll": "Alle Zeilen anzeigen",
         "onlyEntity": "Nur Entitäten dieses Falls",
-        "noneForEntity": "Keine Zeile dieser Auslösung nennt die Entitäten dieses Falls"
+        "noneForEntity": "Keine Zeile dieser Auslösung nennt die Entitäten dieses Falls",
+        "noneInCase": "Keine Ereignisse im Zeitraum dieses Falls"
       },
       "entityCount": {
         "ip": "{n} Quell-IP | {n} Quell-IPs",
@@ -868,7 +871,40 @@
       "showAllEntities": "Alle {label} anzeigen",
       "moreEntitiesHidden": "und {n} weitere",
       "showFewerEntities": "Weniger anzeigen",
-      "linkedIncidentTip": "Zu {n} Vorfällen eskaliert"
+      "linkedIncidentTip": "Zu {n} Vorfällen eskaliert",
+      "response": {
+        "analyzing": "Analyse läuft",
+        "analyzingFor": "Analyse läuft · {elapsed}",
+        "analysisFailed": "Analyse fehlgeschlagen",
+        "needsApproval": "Genehmigung erforderlich",
+        "responseRunning": "Reaktion läuft",
+        "responseFailed": "Reaktion fehlgeschlagen",
+        "responseUnavailable": "Reaktion nicht geladen",
+        "countFailed": "Die Anzahl der Elemente mit „Genehmigung erforderlich“ konnte nicht geladen werden.",
+        "statusFailed": "Die Reaktionszustände konnten nicht geladen werden.",
+        "waitingTip": "Genehmigung erforderlich: {n}",
+        "closeWaiting": "Die auf Genehmigung wartende Reaktion wird abgelehnt.",
+        "closePlanning": "Die in Planung befindliche Reaktion wird abgelehnt, sobald ihr Plan bereit ist.",
+        "closeRunning": "Die laufende Reaktion wird abgeschlossen."
+      },
+      "analysis": {
+        "off": "Die Analyse ist hier nicht verfügbar: {reason}",
+        "running": "Analyse läuft · {elapsed}",
+        "runningNote": "Sie können weiterarbeiten; das Ergebnis erscheint hier.",
+        "stage": "Schritt {n} von {total}: {stage}",
+        "stop": "Stoppen",
+        "failed": "Die Analyse wurde ohne Ergebnis beendet.",
+        "earlier": "Frühere Analysen",
+        "report": "Bericht",
+        "state": {
+          "running": "Läuft",
+          "waiting_input": "Wartet auf eine Antwort",
+          "completed": "Abgeschlossen",
+          "failed": "Fehlgeschlagen",
+          "cancelled": "Abgebrochen"
+        },
+        "stepRunning": "läuft"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1067,7 +1103,6 @@
         "hours": "vor {n} Std.",
         "days": "vor {n} T."
       },
-      "firingsError": "Auslöseverlauf konnte nicht geladen werden",
       "firingsErrorBanner": "Auslösezahlen sind nicht verfügbar: {reason}",
       "validation": {
         "positive": "Muss mindestens 1 Minute betragen",
@@ -1080,6 +1115,10 @@
       "notifyFailingHint": "Diese Regel wurde ausgelöst, aber ihre letzte Benachrichtigung konnte nicht zugestellt werden. Prüfen Sie die Ziele im Verlauf.",
       "correlationWindow": "Durch die Zeitspanne der Korrelation festgelegt",
       "createForbidden": "Zum Erstellen einer Erkennung ist die Security-Berechtigung erforderlich",
+      "columnsForbidden": "Zum Hinzufügen der Spalten, die diese Regel liest, ist die Security-Autorenberechtigung für eine lesbare Security-Quelle erforderlich",
+      "columnsFailed": "Die Spalten, die diese Regel liest, konnten nicht hinzugefügt werden",
+      "columnsRefused": "Die Spalten, die diese Regel liest, konnten nicht hinzugefügt werden: {reason}",
+      "unseenNotSource": "{stream} ist keine Security-Quelle, daher können die Spalten, die diese Regel liest ({fields}), nicht hinzugefügt werden. Nehmen Sie den Stream zuerst in die Security-Quellen auf.",
       "preview": {
         "run": "Vorschau im Verlauf",
         "hint": "Führt die Regel wie der Scheduler über den gewählten Bereich aus und gibt an, was ausgelöst worden wäre.",
@@ -1568,8 +1607,7 @@
       "stat": {
         "critical": "Kritisches Risiko",
         "high": "Hohes Risiko",
-        "medium": "Mittleres Risiko",
-        "all": "Analysierte Benutzer"
+        "medium": "Mittleres Risiko"
       },
       "signal": {
         "volume": "Volumenspitze",
@@ -1625,7 +1663,6 @@
       "currentPartial": "Das aktuelle Fenster lieferte nur unvollständige Daten; die Zählungen können zu niedrig sein.",
       "limited": "{stream}: ~{rows} Zeilen in {window} und seiner {baseline}-Baseline. Es werden nur die letzten {slice} und die {slice} vor dem Fenster gelesen, daher werden Signale für erstmals gesehen, neue IPs und ungewöhnliche Stunden nicht ausgewertet, ebenso wenig Volumen- und Fehlerraten-Signale für seine Benutzer.",
       "limitedMany": "{n} große Quellen werden nur über die letzten {slice} von {window} und die {slice} davor gelesen, nicht über die vollständige {baseline}-Baseline, daher werden für sie Signale für erstmals gesehen, neue IPs und ungewöhnliche Stunden nicht ausgewertet, ebenso wenig Volumen- und Fehlerraten-Signale für ihre Benutzer: {streams}",
-      "provisional": "Quellen werden noch gelesen: Signale für erstmals gesehen, neue IPs und ungewöhnliche Stunden erscheinen, sobald jede Quelle geantwortet hat.",
       "limitedTag": "Letzte {slice}",
       "limitedTagHint": "Einige Ereignisse dieses Benutzers stammen aus einer Quelle, die für das vollständige Fenster zu groß ist; diese werden nur über die letzten {slice} gezählt.",
       "excluded": "Ausgelassen (ihre Daten konnten nicht in beiden Fenstern gelesen werden): {streams}.",
@@ -1727,12 +1764,12 @@
       "remove": {
         "action": "Entfernen",
         "title": "Indikator entfernen",
-        "message": "{indicator} aus {table} entfernen? Die Liste wird gelesen und ohne den Eintrag zurückgeschrieben, wobei alle anderen Zeilen unverändert bleiben. Dies ist nicht atomar: Indikatoren, die währenddessen von anderen zu {table} hinzugefügt werden, gingen verloren.",
+        "message": "{indicator} aus {table} entfernen? Der Server entfernt jede Zeile, die ihn enthält, und behält alle anderen Zeilen und Spalten. Bearbeitungen an {table} laufen einzeln nacheinander ab, und eine fehlgeschlagene Entfernung stellt die Liste wieder her.",
         "confirm": "Entfernen",
         "done": "{indicator} entfernt | {n} Zeilen mit {indicator} entfernt",
         "failed": "Der Indikator konnte nicht entfernt werden",
-        "tooLarge": "{table} hat {n} Zeilen – mehr, als diese Seite lesen kann, daher kann die Tabelle nicht sicher neu geschrieben werden. Bearbeiten Sie sie auf der Seite „Enrichment-Tabellen“.",
         "feedHint": "Diese Liste wird aus einem Feed aktualisiert; entfernen Sie den Indikator im Feed.",
+        "feedUnknown": "Es konnte nicht geprüft werden, ob diese Liste über eine URL gespeist wird. Laden Sie die Seite neu, um Indikatoren zu entfernen.",
         "notFound": "{indicator} ist nicht mehr in {table} enthalten; möglicherweise wurde der Eintrag bereits entfernt."
       },
       "form": {
@@ -1771,6 +1808,7 @@
         "defaultSeverity": "Schweregrad für Zeilen ohne Angabe",
         "append": "Zur Liste hinzufügen, anstatt sie zu ersetzen",
         "noIndicatorColumn": "Die Datei enthält keine Indikator-Spalte",
+        "notVerified": "{table} konnte nicht vollständig geprüft werden, daher kann noch nichts hinzugefügt werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
         "noValidRows": "Keine Zeile in der Datei wird als Indikator erkannt",
         "feedTitle": "Feed abonnieren",
         "feedSubtitle": "Der Server ruft die CSV im Hintergrund ab und hält die Liste damit synchron.",
@@ -1782,7 +1820,6 @@
         "allPresent": "Jeder Indikator ist bereits in {table}.",
         "addedSkippedDupes": "{n} Indikator zu {table} hinzugefügt; {dupes} bereits vorhanden | {n} Indikatoren zu {table} hinzugefügt; {dupes} bereits vorhanden",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} hat keine Spalte „indicator“, „ioc“ oder „value“, daher können keine Indikatoren hinzugefügt werden. Wählen Sie eine andere Liste.",
         "replaceTitle": "Liste ersetzen",
         "replaceMessage": "Beim Import mit deaktiviertem Anhängen wird {table} vollständig ersetzt: Alle vorhandenen Zeilen, ihre Spalten und Einstellungen werden entfernt, und nur die Indikatoren dieser Datei bleiben erhalten.",
         "replaceConfirm": "Ersetzen",
@@ -1792,6 +1829,8 @@
       },
       "importCsv": "CSV importieren",
       "unreadTables": "{lists} konnte nicht gelesen werden; seine Indikatoren werden nicht angezeigt oder durchsucht. | {lists} konnten nicht gelesen werden; ihre Indikatoren werden nicht angezeigt oder durchsucht.",
+      "listsNotLoaded": "Die Listen wurden noch nicht geladen, daher kann noch nichts hinzugefügt oder importiert werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
+      "incompleteTables": "{lists} wurde nur teilweise gelesen; einige ihrer Indikatoren fehlen hier und beim Sweep möglicherweise. | {lists} wurden nur teilweise gelesen; einige ihrer Indikatoren fehlen hier und beim Sweep möglicherweise.",
       "noIndicatorColumn": "{lists} hat keine Indikatorspalte, daher werden keine seiner Zeilen verwendet. | {lists} haben keine Indikatorspalte, daher werden keine ihrer Zeilen verwendet.",
       "skippedRows": "Zeilen, die nicht als Indikatoren erkennbar sind, wurden übersprungen: {detail}.",
       "unreadStreams": "Das Schema von {streams} konnte nicht gelesen werden, daher wurde es nicht durchsucht. | Die Schemas von {streams} konnten nicht gelesen werden, daher wurden sie nicht durchsucht.",
@@ -1810,7 +1849,6 @@
     },
     "sources": {
       "title": "Datenquellen",
-      "comingSoon": "Geführtes Onboarding mit OCSF-Normalisierungsvorlagen ist in Kürze verfügbar. Bis dahin erfassen Sie Sicherheits-Logs wie jeden anderen Stream; die Seite „Ereignisse“ erkennt und normalisiert sie automatisch.",
       "subtitle": "Hängen Sie ein OCSF-Paket an, um einen Stream bei der Datenerfassung zu normalisieren, oder beziehen Sie es unverändert als Sicherheitsquelle ein.",
       "colStream": "Stream",
       "colSourceType": "Quellentyp",

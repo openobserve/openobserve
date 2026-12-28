@@ -21,7 +21,7 @@
 import { expect } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { settleRows } = require('../../playwright-tests/utils/oncall-settle.js');
-const { getAuthHeaders, getOrgIdentifier: orgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier: orgIdentifier, getUserEmail } = require('../../playwright-tests/utils/cloud-auth.js');
 
 function baseUrl() {
   return (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
@@ -309,8 +309,8 @@ export class OnCallTeamsPage {
   }
 
   /** Create through the UI and wait for the drawer to actually close. */
-  /** Create stays disabled until a member is picked, so `members` defaults to the signed-in root user. */
-  async createTeam({ name, description = null, timezone = null, members = [process.env.ZO_ROOT_USER_EMAIL] } = {}) {
+  /** Create stays disabled until a member is picked, so `members` defaults to the signed-in user. */
+  async createTeam({ name, description = null, timezone = null, members = [getUserEmail()] } = {}) {
     await this.openCreateDrawer();
     await this.fillTeamName(name);
     if (description) await this.fillTeamDescription(description);

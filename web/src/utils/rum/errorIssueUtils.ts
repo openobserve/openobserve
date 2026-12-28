@@ -213,11 +213,12 @@ export const histogramKeyToMicros = (key: string | number): number => {
   return Number.isNaN(ms) ? 0 : ms * 1000;
 };
 
-/** "2 minutes ago" style relative time from a microsecond timestamp. */
+/** "2 minutes ago" style relative time from a microsecond timestamp, rounded down like formatCompactAge. */
 export const formatRelativeTime = (timestampMicros: number): string => {
   if (!timestampMicros) return "";
   return formatDistanceToNowStrict(new Date(timestampMicros / 1000), {
     addSuffix: true,
+    roundingMethod: "floor",
   });
 };
 

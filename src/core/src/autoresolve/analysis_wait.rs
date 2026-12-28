@@ -31,9 +31,10 @@ use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value, json};
 
+pub(crate) use super::analysis::Analysis;
 use super::{
     AutoResolveError, Gate, LiveTurns, TurnLauncher, after_transition, autoresolve_on,
-    fail_unstarted, incident::probable_cause, transition_with, turn_deadline_us,
+    fail_unstarted, transition_with, turn_deadline_us,
 };
 
 /// Why a waiting run ended once AutoResolve was turned off.
@@ -53,21 +54,13 @@ const SWEEP_BATCH: u64 = 200;
 /// The longest cause the Slack card quotes.
 const QUOTED_CAUSE_CHARS: usize = 300;
 
-/// What a completed analysis hands the run's planning turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Analysis {
-    pub run_id: String,
-    pub probable_cause: Option<String>,
-    pub report: Option<String>,
-}
-
 /// Where the analysis a run waits for stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AnalysisState {
     /// Running, or waiting for a person's answer.
     Live,
     /// `Some` only for an analysis that completed; `None` also for one that is gone.
-    Ended(Option<Analysis>),
+    Ended(Option<Box<Analysis>>),
 }
 
 /// Reads the incident analysis a run waits for, and whether the run is still wanted; tests pass
@@ -92,12 +85,7 @@ impl AnalysisSource for LiveAnalysis {
             return Ok(AnalysisState::Ended(None));
         };
         let state = rca_runs::to_item(&run).state;
-        let analysis = Analysis {
-            probable_cause: run.result.as_deref().and_then(probable_cause),
-            report: run.report,
-            run_id: run.run_id,
-        };
-        Ok(state_of(state, analysis))
+        Ok(state_of(state, Analysis::of(run)))
     }
 
     async fn overtaken(&self, run: &RunRow) -> anyhow::Result<Option<&'static str>> {
@@ -148,7 +136,7 @@ pub fn on_analysis_ended(org: &str, analysis_run_id: &str) {
 pub(crate) async fn awaited(org: &str, incident_id: Option<&str>) -> Option<String> {
     let incident_id = incident_id?;
     match alert_incidents::get_rw(org, incident_id).await {
-        Ok(incident) => incident.and_then(|i| i.rca_run_id),
+        Ok(incident) => incident.and_then(|i| awaited_of(i.security_case, i.rca_run_id)),
         Err(e) => {
             log::warn!("[autoresolve] {org}: incident {incident_id} not read, so no wait: {e}");
             None
@@ -459,7 +447,7 @@ async fn start_or_end(
     turns: &dyn TurnLauncher,
     analyses: &dyn AnalysisSource,
     run: &RunRow,
-    analysis: Option<Analysis>,
+    analysis: Option<Box<Analysis>>,
 ) -> Swept {
     if end_if_overtaken(db, analyses, run).await {
         return Swept::Ended;
@@ -552,11 +540,11 @@ async fn start_with(
     db: &DatabaseConnection,
     turns: &dyn TurnLauncher,
     run: &RunRow,
-    analysis: Option<Analysis>,
+    analysis: Option<Box<Analysis>>,
 ) -> bool {
     let now_us = config::utils::time::now_micros();
     let patch = RunPatch {
-        trigger_context: analysis.map(|a| with_analysis(run.trigger_context.as_deref(), a)),
+        trigger_context: analysis.map(|a| with_analysis(run.trigger_context.as_deref(), *a)),
         turn_deadline_us: Some(Some(turn_deadline_us(now_us))),
         turn_started_at_us: Some(Some(now_us)),
         updated_at_us: now_us,
@@ -616,11 +604,7 @@ fn with_analysis(context: Option<&str>, analysis: Analysis) -> String {
         .and_then(|c| serde_json::from_str::<Value>(c).ok())
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
-    context["analysis"] = json!({
-        "run_id": analysis.run_id,
-        "probable_cause": analysis.probable_cause,
-        "report": analysis.report,
-    });
+    context["analysis"] = analysis.payload();
     context.to_string()
 }
 
@@ -638,7 +622,12 @@ fn state_of(state: AnalysisRunState, analysis: Analysis) -> AnalysisState {
     if state.is_live() {
         return AnalysisState::Live;
     }
-    AnalysisState::Ended((state == AnalysisRunState::Completed).then_some(analysis))
+    AnalysisState::Ended((state == AnalysisRunState::Completed).then(|| Box::new(analysis)))
+}
+
+/// A security case's run never waits: blocking the entities it names needs no root cause.
+fn awaited_of(security_case: bool, rca_run_id: Option<String>) -> Option<String> {
+    rca_run_id.filter(|_| !security_case)
 }
 
 #[cfg(test)]
@@ -917,7 +906,7 @@ mod tests {
     fn only_a_completed_analysis_hands_its_result_to_the_run() {
         use AnalysisRunState::{Cancelled, Completed, Failed, Running, WaitingInput};
         let found = || match completed(ANALYSIS) {
-            AnalysisState::Ended(Some(analysis)) => analysis,
+            AnalysisState::Ended(Some(analysis)) => *analysis,
             other => panic!("{other:?}"),
         };
         for live in [Running, WaitingInput] {
@@ -928,5 +917,13 @@ mod tests {
             let state = state_of(ended, found());
             assert_eq!(state, AnalysisState::Ended(None), "{ended:?}");
         }
+    }
+
+    #[test]
+    fn only_an_ops_incident_makes_its_run_wait_for_its_analysis() {
+        let analysis = || Some(ANALYSIS.to_string());
+        assert_eq!(awaited_of(false, analysis()), analysis());
+        assert_eq!(awaited_of(true, analysis()), None, "a security case");
+        assert_eq!(awaited_of(false, None), None);
     }
 }

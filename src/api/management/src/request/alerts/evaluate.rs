@@ -154,7 +154,6 @@ fn unsaved_alert(body: CreateAlertRequestBody) -> Result<MetaAlert, DryRunError>
     alert.warning_destinations.clear();
     alert.recovery_destinations.clear();
     alert.template = None;
-    alert.workflows.clear();
     if alert.name.trim().is_empty() {
         alert.name = UNSAVED_NAME.to_string();
     }

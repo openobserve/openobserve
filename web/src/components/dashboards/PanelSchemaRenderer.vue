@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- hover tracking for the pointer-placed popups; the panel's Data view shows the values from the keyboard -->
   <div
     class="h-full w-full"
     @mouseleave="hidePopupsAndOverlays"
@@ -126,6 +127,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @error="onCustomChartError"
           @rendered="onCustomChartRendered"
         />
+        <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- chart engine events, not DOM ones; the panel's Data view shows the values from the keyboard -->
         <ChartRenderer
           v-else
           ref="chartRendererRef"
@@ -190,23 +192,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="pointer-events-none absolute inset-0 z-8"
         data-test="dashboard-metric-copy-overlay"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- focusable where the value drills down; a button role cannot hold the copy button inside -->
         <div
-          class="pointer-events-auto absolute"
+          role="group"
+          :aria-label="m.text"
+          :tabindex="metricDrilldownEnabled ? 0 : undefined"
+          class="focus-visible:ring-focus-ring-accent pointer-events-auto absolute focus-visible:ring-2 focus-visible:ring-inset"
           v-for="m in metricItems"
           :key="m.idx"
           :style="metricZoneStyle(m)"
           data-test="dashboard-metric-zone"
           @mouseenter="hoveredMetricIdx = m.idx"
           @mouseleave="hoveredMetricIdx = null"
+          @focusin="hoveredMetricIdx = m.idx"
+          @focusout="hoveredMetricIdx = null"
           @click="onMetricZoneClick(m, $event)"
+          @keydown.enter.self.prevent="onMetricZoneEnter(m, $event)"
           @contextmenu="onMetricZoneContextMenu(m, $event)"
         >
           <OTooltip v-if="m.fullLabel" :content="m.fullLabel" />
           <OButton
             v-if="m.iconStyle"
             :aria-label="t('common.copyToClipboard')"
-            class="absolute"
-            v-show="hoveredMetricIdx === m.idx || metricCopiedIdx === m.idx"
+            class="absolute focus-visible:opacity-100"
+            :class="{
+              'pointer-events-none opacity-0':
+                hoveredMetricIdx !== m.idx && metricCopiedIdx !== m.idx,
+            }"
             variant="ghost"
             size="icon-xs-sq"
             :style="m.iconStyle"
@@ -273,10 +285,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
+      <!-- Page-level Escape handlers stand down while any role="menu" is in the page, so a closed one has none. -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the role is bound: it is a menu while open -->
       <div
         class="rounded-default bg-dropdown-bg shadow-overlay absolute top-0 left-0 z-9999999 hidden min-w-50 border border-transparent px-0 py-1 whitespace-nowrap"
         data-test="drilldown-menu"
         ref="drilldownPopUpRef"
+        :role="drilldownMenuOpen ? 'menu' : undefined"
+        tabindex="-1"
+        @focusout="onDrilldownMenuFocusOut"
+        @keydown.escape.stop="closeDrilldownMenuByKey"
         @mouseleave="hidePopupsAndOverlays"
       >
         <template v-for="(drilldown, index) in drilldownArray" :key="JSON.stringify(drilldown)">
@@ -291,6 +309,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="drilldownLockedReason(drilldown)"
             class="text-dropdown-item-disabled flex cursor-not-allowed items-center px-4 py-2 text-sm"
             aria-disabled="true"
+            role="menuitem"
             tabindex="0"
             :data-test="`drilldown-menu-item-${drilldown.name}`"
           >
@@ -310,8 +329,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </div>
           <div
+            role="menuitem"
+            tabindex="0"
+            @keydown.enter.prevent="openDrilldownByKey(index)"
+            @keydown.space.prevent="openDrilldownByKey(index)"
             v-else
-            class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm transition-colors duration-200"
+            class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg flex cursor-pointer items-center px-4 py-2 text-sm transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset"
             :data-test="`drilldown-menu-item-${drilldown.name}`"
             @click="openDrilldown(index)"
           >
@@ -398,8 +421,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <div
               v-else
-              class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm transition-colors duration-200"
+              class="focus-visible:ring-focus-ring-accent text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset"
               role="menuitem"
+              tabindex="0"
+              @keydown.enter.prevent="item.open"
+              @keydown.space.prevent="item.open"
               :data-test="`point-menu-item-${item.id}`"
               @click="item.open"
             >
@@ -459,6 +485,7 @@ import {
   inject,
   nextTick,
   defineAsyncComponent,
+  h,
   provide,
   onMounted,
   onUnmounted,
@@ -469,15 +496,16 @@ import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { gt, raw, useI18nTyped } from "@/types/i18n";
 import { usePanelTitle } from "@/composables/dashboard/usePanelTitle";
 import { usePanelDataLoader } from "@/composables/dashboard/usePanelDataLoader";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
+import { isTrellisActive } from "@/utils/dashboard/chartTypeGroups";
 import {
   CustomChartSkippedError,
   panelRefreshEpoch,
   type CustomChartContext,
-} from "@/utils/dashboard/convertCustomChartData";
+} from "@/utils/dashboard/customChartRun";
 import type { CustomChartRun } from "@/utils/dashboard/customChartSandbox";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { getDataValue } from "@/utils/dashboard/aliasUtils";
@@ -488,6 +516,7 @@ import useNotifications from "@/composables/useNotifications";
 import { panelAxisLabels, validateSQLPanelFields } from "@/utils/dashboard/panelValidation";
 import { useAnnotationsData } from "@/composables/dashboard/useAnnotationsData";
 import { usePanelAnnotationSources } from "@/composables/dashboard/usePanelAnnotationSources";
+import { fadeCrowdedMarkers } from "@/utils/dashboard/annotationCrowding";
 import QueryAnnotationTooltip from "./QueryAnnotationTooltip.vue";
 import type { QueryAnnotationMarker } from "@/ts/interfaces/dashboard";
 import {
@@ -550,6 +579,7 @@ import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
 import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
+import type { HeatmapNotice } from "@/utils/dashboard/heatmapDefaults";
 
 interface CustomChartVariable {
   name: string;
@@ -596,10 +626,20 @@ const LogsPanelRenderer = defineAsyncComponent(() => import("./panels/LogsPanelR
 const AddAnnotation = defineAsyncComponent(() => {
   return import("./addPanel/AddAnnotation.vue");
 });
-// Statically imported by several route-level components, so it cannot be
-// code-split into its own chunk — import it statically to avoid the mixed
-// dynamic/static import build warning.
-import CustomChartSandboxRenderer from "./panels/CustomChartSandboxRenderer.vue";
+// A failed chunk shows the load error; no Retry, since a browser repeats the failure until the page reloads.
+const loadCustomChartSandbox = () => import("./panels/CustomChartSandboxRenderer.vue");
+const CustomChartSandboxRenderer = defineAsyncComponent({
+  loader: loadCustomChartSandbox,
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+  errorComponent: () =>
+    h(OEmptyState, {
+      size: "block",
+      preset: "load-error",
+      description: gt("emptyState.loadError.reloadPage"),
+      hideAction: true,
+    }),
+});
 
 const AlertContextMenu = defineAsyncComponent(() => {
   return import("./AlertContextMenu.vue");
@@ -830,6 +870,7 @@ export default defineComponent({
     "flame-graph-notice-update",
     "boxplot-notice-update",
     "hostmap-notice-update",
+    "heatmap-notice-update",
     "panel-diagnostics-update",
     "sparkline-warning-update",
     "is-partial-data-update",
@@ -909,6 +950,7 @@ export default defineComponent({
     const flameGraphNotice = ref<FlameGraphNotice | null>(null);
     const boxplotNotice = ref<BoxplotNotice | null>(null);
     const hostmapNotice = ref<HostmapNotice | null>(null);
+    const heatmapNotice = ref<HeatmapNotice | null>(null);
 
     const chartPanelStyle = ref({
       height: "100%",
@@ -1041,6 +1083,8 @@ export default defineComponent({
       exemplarsOverride,
       injectedExemplars,
     } = toRefs(props);
+    // Download the sandbox with the query, not after it, so a report is less likely to show the placeholder.
+    if (panelSchema.value?.type === "custom_chart") loadCustomChartSandbox().catch(() => {});
 
     const textPanelVariablesData = computed(() =>
       withTimeRangeVariables(
@@ -1122,9 +1166,21 @@ export default defineComponent({
       () => panelSchema.value?.id,
       () => panelSchema.value?.type,
     );
+    const markersPlotWidth = ref(0);
+    // Kept apart from the merge below: with nothing crowded it stays the same array, so nothing redraws.
+    const readableAnnotationMarkers = computed(() =>
+      fadeCrowdedMarkers(
+        sourceAnnotationMarkers.value,
+        {
+          start: toMicros(props.selectedTimeObj?.start_time),
+          end: toMicros(props.selectedTimeObj?.end_time),
+        },
+        markersPlotWidth.value,
+      ),
+    );
     const panelAnnotations = computed(() => [
       ...(annotations.value ?? []),
-      ...sourceAnnotationMarkers.value,
+      ...readableAnnotationMarkers.value,
     ]);
 
     const {
@@ -1188,9 +1244,17 @@ export default defineComponent({
       const queries = metadata.value?.queries;
       if (!Array.isArray(queries)) return metadata.value;
       if (filtersPromQLMeta()) {
+        const isShown = (_: any, index: number) => !isHiddenAt(index);
+        const { seriesLimiting } = metadata.value;
         return {
           ...metadata.value,
-          queries: queries.filter((_: any, index: number) => !isHiddenAt(index)),
+          queries: queries.filter(isShown),
+          ...(seriesLimiting?.histogramsSeen && {
+            seriesLimiting: {
+              ...seriesLimiting,
+              histogramsSeen: seriesLimiting.histogramsSeen.filter(isShown),
+            },
+          }),
         };
       }
       const kept = keptDataIndexes.value;
@@ -1715,6 +1779,45 @@ export default defineComponent({
         errorDetail.value = { message: "", code: "" };
       }
     };
+    // Types whose converters read only step and histogram_interval from the run metadata.
+    const inputSignedTypes = new Set([
+      "area",
+      "area-stacked",
+      "bar",
+      "h-bar",
+      "stacked",
+      "h-stacked",
+      "line",
+      "scatter",
+      "heatmap",
+    ]);
+    // Formatters capture these, so the renderer redraws the same points unless they match. Loading is left
+    // out: it changes only the filled points and the axis bounds, which the renderer compares itself.
+    const conversionInputs = (): string | undefined => {
+      const schema = filteredPanelSchema.value;
+      if (!inputSignedTypes.has(schema?.type)) return undefined;
+      try {
+        return JSON.stringify([
+          schema,
+          filteredMetadata.value,
+          filteredResultMetaData.value?.map?.((query: any) => [
+            query?.[0]?.step,
+            query?.[0]?.histogram_interval,
+          ]),
+          chartPanelStyle.value,
+          panelAnnotations.value,
+          filteredSparklineData.value,
+          store.state.theme,
+          store.state.timezone,
+          store.state.zoConfig?.timestamp_column,
+          props.autoTooltipTimeFormat,
+          chartPanelRef.value?.clientWidth,
+          chartPanelRef.value?.clientHeight,
+        ]);
+      } catch {
+        return undefined;
+      }
+    };
     const convertPanelDataCommon = async (applyOverlay = false) => {
       // Converting the empty pre-load buffer would publish an empty result to the header and curated tiles.
       if (isAwaitingFirstLoad.value) return;
@@ -1734,6 +1837,7 @@ export default defineComponent({
         const generation = ++conversionGeneration;
         // A stream error set while awaiting is newer than this conversion's data.
         const superseded = () => generation !== conversionGeneration || errorBlocksConversion();
+        const inputs = conversionInputs();
         try {
           const result = await convertPanelData(
             filteredPanelSchema.value,
@@ -1752,6 +1856,8 @@ export default defineComponent({
           );
           // Superseded while awaiting: its data is older than what is coming.
           if (superseded()) return;
+          // Inputs changed while the conversion awaited may be half applied, so the result goes unsigned.
+          result.inputs = inputs === conversionInputs() ? inputs : undefined;
 
           // Apply overlay BEFORE assigning to panelData.value.
           // This ensures a single watcher trigger with the overlaid options,
@@ -1868,6 +1974,7 @@ export default defineComponent({
           flameGraphNotice.value = panelData.value?.extras?.flameGraphNotice ?? null;
           boxplotNotice.value = panelData.value?.extras?.boxplotNotice ?? null;
           hostmapNotice.value = panelData.value?.extras?.hostmapNotice ?? null;
+          heatmapNotice.value = panelData.value?.extras?.heatmapNotice ?? null;
 
           // A new run reports its own outcome; with no run left there is nothing to report it.
           if (!showsCustomChartError.value || !customChartRun.value) {
@@ -1889,6 +1996,7 @@ export default defineComponent({
           flameGraphNotice.value = null;
           boxplotNotice.value = null;
           hostmapNotice.value = null;
+          heatmapNotice.value = null;
           errorDetail.value = {
             message: error?.message,
             code: error?.code || "",
@@ -1902,6 +2010,7 @@ export default defineComponent({
         flameGraphNotice.value = null;
         boxplotNotice.value = null;
         hostmapNotice.value = null;
+        heatmapNotice.value = null;
         // if no data is available, then show the default data
         // if there is an error config in the panel schema, then show the default data on error
         // if no default data on error is set, then show the custom error message
@@ -2168,6 +2277,7 @@ export default defineComponent({
       // The frame resizes its own chart; a new run would re-run the code and drop the user's zoom and legend picks.
       if (panelSchema.value?.type === "custom_chart") return;
       if (chartPanelRef.value) {
+        markersPlotWidth.value = chartPanelRef.value.clientWidth;
         await nextTick();
         await convertPanelDataCommon();
       }
@@ -2179,6 +2289,7 @@ export default defineComponent({
 
     onMounted(() => {
       if (chartPanelRef.value) {
+        markersPlotWidth.value = chartPanelRef.value.clientWidth;
         resizeObserver = new ResizeObserver(() => {
           // Debounce the resize handler to prevent "ResizeObserver loop" errors
           // This error occurs when the callback takes longer than one animation frame
@@ -2328,6 +2439,13 @@ export default defineComponent({
       hostmapNotice,
       (value) => {
         emit("hostmap-notice-update", value);
+      },
+      { immediate: true },
+    );
+    watch(
+      heatmapNotice,
+      (value) => {
+        emit("heatmap-notice-update", value);
       },
       { immediate: true },
     );
@@ -2636,6 +2754,7 @@ export default defineComponent({
     const { findRelatedTelemetry, semanticGroups } = useServiceCorrelation();
     const {
       drilldownArray,
+      drilldownMenuOpen,
       pointExplore,
       explorePoint,
       metricPointHasRows,
@@ -2772,21 +2891,50 @@ export default defineComponent({
       emit("chart-click", args[0]);
       return allowDrilldown.value && !store.state.kioskMode ? onChartClick(...args) : undefined;
     };
+    let drilldownMenuOpener: HTMLElement | null = null;
     // The copy hover zone covers its value, so a click there stands in for a click on that cell's series.
     const onMetricZoneClick = (
       m: { idx: number; layout?: { left?: number; top?: number } },
-      event: MouseEvent,
+      event: MouseEvent | KeyboardEvent,
     ) => {
       if ((event.target as HTMLElement | null)?.closest("button")) return;
-      onPanelClick({
+      drilldownMenuOpener = null;
+      return onPanelClick({
         componentType: "series",
         seriesType: "custom",
         seriesIndex: m.idx,
         event: {
-          offsetX: (m.layout?.left ?? 0) + event.offsetX,
-          offsetY: (m.layout?.top ?? 0) + event.offsetY,
+          offsetX: (m.layout?.left ?? 0) + (event instanceof MouseEvent ? event.offsetX : 0),
+          offsetY: (m.layout?.top ?? 0) + (event instanceof MouseEvent ? event.offsetY : 0),
         },
       });
+    };
+    const onMetricZoneEnter = async (m: { idx: number }, event: KeyboardEvent) => {
+      const zone = event.currentTarget as HTMLElement;
+      await onMetricZoneClick(m, event);
+      const menu: HTMLElement | null = drilldownPopUpRef.value;
+      if (!menu || menu.style.display !== "block") return;
+      drilldownMenuOpener = zone;
+      menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    };
+    const closeDrilldownMenuByKey = () => {
+      hidePopupsAndOverlays();
+      drilldownMenuOpener?.focus();
+    };
+    const openDrilldownByKey = (index: number | string) => {
+      const opened = openDrilldown(index);
+      drilldownMenuOpener?.focus();
+      return opened;
+    };
+    const metricDrilldownEnabled = computed(
+      () =>
+        allowDrilldown.value &&
+        !store.state.kioskMode &&
+        !!panelSchema.value?.config?.drilldown?.length,
+    );
+    const onDrilldownMenuFocusOut = (event: FocusEvent) => {
+      const menu = event.currentTarget as HTMLElement;
+      if (!menu.contains(event.relatedTarget as Node | null)) hidePopupsAndOverlays();
     };
     // The zone covers the value too, so its right-click opens the point menu for that cell.
     const onMetricZoneContextMenu = (m: { idx: number }, event: MouseEvent) => {
@@ -2868,20 +3016,11 @@ export default defineComponent({
       t,
     });
 
-    // Trellis only applies when EVERY query has a breakdown field (each
-    // breakdown value becomes a subplot). Mirrors the converter's isTrellis.
-    const allQueriesHaveBreakdown = computed(
-      () =>
-        (panelSchema.value?.queries?.length ?? 0) > 0 &&
-        panelSchema.value.queries.every((q: any) => (q?.fields?.breakdown?.length ?? 0) > 0),
-    );
+    // The converter draws from the shown queries, so the frame must judge the trellis from them too.
+    const trellisDrawn = computed(() => isTrellisActive(filteredPanelSchema.value));
 
     const chartPanelHeight = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return chartPanelStyle.value.height;
       }
 
@@ -2889,11 +3028,7 @@ export default defineComponent({
     });
 
     const chartPanelClass = computed(() => {
-      if (
-        allQueriesHaveBreakdown.value &&
-        panelSchema.value.config?.trellis?.layout &&
-        !loading.value
-      ) {
+      if (trellisDrawn.value && !loading.value) {
         return "overflow-auto";
       }
 
@@ -3226,7 +3361,6 @@ export default defineComponent({
       metadata,
       tableRendererRef,
       tableRendererData,
-      onChartClick,
       onPanelClick,
       onFormatColumn,
       onDataZoom,
@@ -3234,11 +3368,9 @@ export default defineComponent({
       tableRowKeyFields,
       drilldownAllColumns,
       drilldownArray,
+      drilldownMenuOpen,
       pointExplore,
       pointExploreItems,
-      openPointLogs,
-      openPointTraces,
-      openPointMetrics,
       cellDrawerTitle,
       selectedAnnotationData,
       openDrilldown,
@@ -3250,6 +3382,8 @@ export default defineComponent({
       drilldownPopUpRef,
       annotationPopupRef,
       hidePopupsAndOverlays,
+      metricDrilldownEnabled,
+      onDrilldownMenuFocusOut,
       chartPanelClass,
       chartPanelHeight,
       validatePanelData,
@@ -3261,7 +3395,6 @@ export default defineComponent({
       annotationToAddEdit,
       checkIfPanelIsTimeSeries,
       panelsList,
-      isCursorOverPanel,
       showPopupsAndOverlays,
       metricItems,
       metricZoneStyle,
@@ -3270,6 +3403,9 @@ export default defineComponent({
       metricCopiedIdx,
       copyMetricItem,
       onMetricZoneClick,
+      onMetricZoneEnter,
+      closeDrilldownMenuByKey,
+      openDrilldownByKey,
       onMetricZoneContextMenu,
       downloadDataAsCSV,
       downloadDataAsJSON,
@@ -3305,8 +3441,6 @@ export default defineComponent({
       panelBaseWhere,
       onCellDrawerOpenChange,
       cellDrawerCloseGuard,
-      exemplarsEligible,
-      exemplarsEnabled,
       exemplarsStatus,
       exemplarsCount,
       exemplarsError,

@@ -118,9 +118,6 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
   /** Whether to show legends dialog */
   const showLegendsDialog: Ref<boolean> = ref(false);
 
-  /** Whether to show add to dashboard dialog */
-  const showAddToDashboardDialog: Ref<boolean> = ref(false);
-
   /** Whether to refresh without using cache */
   const shouldRefreshWithoutCache: Ref<boolean> = ref(false);
 
@@ -142,6 +139,7 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     handleFlameGraphNoticeUpdate,
     handleBoxplotNoticeUpdate,
     handleHostmapNoticeUpdate,
+    handleHeatmapNoticeUpdate,
   } = usePanelNotices(() => store.state.timezone);
 
   /** Series limit warning message */
@@ -695,6 +693,16 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     return copy;
   };
 
+  // Sync, so errors reported in the same tick right after the type change are kept. Warnings
+  // stay: they mirror renderer state that is re-emitted only when it changes.
+  watch(
+    () => dashboardPanelData.data.type,
+    () => {
+      errorData.errors.splice(0);
+    },
+    { flush: "sync" },
+  );
+
   // Watch for chart type changes - update chartData
   watch(
     () => dashboardPanelData.data.type,
@@ -838,7 +846,6 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     seriesData,
     lastTriggeredAt,
     showLegendsDialog,
-    showAddToDashboardDialog,
     shouldRefreshWithoutCache,
     maxQueryRangeWarning,
     panelDiagnostics,
@@ -863,7 +870,6 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     sparklinePendingApply,
     isLoading,
     currentPanelData,
-    isInitialDashboardPanelData,
 
     // Actions
     initChartData,
@@ -886,6 +892,7 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     handleFlameGraphNoticeUpdate,
     handleBoxplotNoticeUpdate,
     handleHostmapNoticeUpdate,
+    handleHeatmapNoticeUpdate,
     metaDataValue,
     seriesDataUpdate,
     collapseFieldList,

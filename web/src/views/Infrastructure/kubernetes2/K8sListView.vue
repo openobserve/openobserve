@@ -31,6 +31,7 @@ import ContainerSquares from "./ContainerSquares.vue";
 import K8sListHeader from "./K8sListHeader.vue";
 import K8sRowMenu from "./K8sRowMenu.vue";
 import { TONE_PILL } from "./k8sTone";
+import { EVENTS_STREAM } from "./kubernetesQueries";
 import type { K8sAction } from "./k8sActions";
 import {
   hasStatusChip,
@@ -79,15 +80,28 @@ const props = withDefaults(
     anchorMissing: string | null;
     capped: boolean;
     chip?: I18nText;
+    source?: I18nText;
+    sourceTip?: I18nText;
+    hasEvents?: boolean;
+    eventsEmpty?: { cluster: string; stream: string } | null;
     lastUpdatedAt: number | null;
   }>(),
-  { chip: undefined, pods: () => [] },
+  {
+    chip: undefined,
+    source: undefined,
+    sourceTip: undefined,
+    hasEvents: true,
+    eventsEmpty: null,
+    pods: () => [],
+  },
 );
 
 const emit = defineEmits<{
   open: [details: DetailsRef];
   update: [patch: Partial<K8sUrlState>];
   refresh: [];
+  openLogs: [];
+  setupGuide: [];
   action: [type: K8sAction, ref: DetailsRef];
 }>();
 
@@ -309,6 +323,8 @@ const namespaceOf = (row: any): string =>
         :total="rows.length"
         :capped="capped"
         :chip="chip"
+        :source="source"
+        :source-tip="sourceTip"
         :namespaced="namespaced"
         :namespace-options="namespaceOptions"
         :namespaces="activeNamespaces"
@@ -494,13 +510,44 @@ const namespaceOf = (row: any): string =>
 
     <template #empty>
       <OEmptyState
-        v-if="anchorMissing"
+        v-if="view === 'events' && !hasEvents"
+        size="inline"
+        icon="database"
+        :title="t('infra.k8s2.eventsNoStreamTitle')"
+        :description="
+          t('infra.k8s2.eventsNoStreamHint', {
+            default: raw(EVENTS_STREAM),
+            pattern: raw(`*_${EVENTS_STREAM}`),
+          })
+        "
+        :action-label="t('infra.k8s2.offlineGuide')"
+        data-test="k8s2-events-no-stream"
+        @action="emit('setupGuide')"
+      />
+      <OEmptyState
+        v-else-if="anchorMissing"
         preset="no-data"
         size="inline"
         :title="t('infra.k8s2.noKindData', { kind: kindLabel })"
         :description="t('infra.k8s2.needsMetric', { stream: raw(anchorMissing) })"
         hide-action
         data-test="k8s2-empty-anchor"
+      />
+      <OEmptyState
+        v-else-if="view === 'events' && eventsEmpty && !narrowed && !rows.length"
+        size="inline"
+        icon="event-busy"
+        :title="
+          t('infra.k8s2.eventsEmptyTitle', {
+            cluster: raw(eventsEmpty.cluster),
+            stream: raw(eventsEmpty.stream),
+          })
+        "
+        :description="t('infra.k8s2.eventsEmptyHint', { stream: raw(eventsEmpty.stream) })"
+        :action-label="t('infra.k8s2.eventsOpenInLogs')"
+        action-icon="open-in-new"
+        data-test="k8s2-events-empty-stream"
+        @action="emit('openLogs')"
       />
       <OEmptyState
         v-else

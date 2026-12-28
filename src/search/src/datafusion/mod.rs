@@ -26,6 +26,7 @@ pub mod optimizer;
 pub mod physical_optimizer;
 pub mod physical_plan;
 pub mod planner;
+pub mod request;
 pub mod sort_order;
 pub mod storage;
 pub mod udaf;

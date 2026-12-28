@@ -541,6 +541,7 @@ mod tests {
         let id = add_incident(org, None).await;
         let now = now_micros();
         let link: alert_incident_alerts::ActiveModel = alert_incident_alerts::Model {
+            row_labels: None,
             incident_id: id.clone(),
             alert_id: ALERT.to_string(),
             alert_fired_at: now,

@@ -142,11 +142,6 @@ describe("AddFolder.vue", () => {
     });
 
   describe("Component", () => {
-    it("renders correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has the correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("CommonAddFolder");
@@ -340,6 +335,34 @@ describe("AddFolder.vue", () => {
       expect(modelEvents![0][0]).toMatchObject({ folderId: "folder-1", name: "Test Folder" });
       const openEvents = wrapper.emitted("update:open");
       expect(openEvents![openEvents!.length - 1]).toEqual([false]);
+    });
+  });
+
+  describe("rename with the real form", () => {
+    it("keeps a folder without an icon iconless when it is renamed", async () => {
+      const { updateFolderByType } = await import("@/utils/commons");
+      wrapper = mount(AddFolder, {
+        props: { open: true, folderId: "folder-1", editMode: true, type: "alerts" },
+        attachTo: document.body,
+        global: {
+          plugins: [i18n],
+          mocks: { $store: store },
+          provide: { store: store },
+          stubs: { ODialog: ODialogStub },
+        },
+      });
+      await flushPromises();
+
+      // "production" maps to a suggested icon when creating a folder.
+      await wrapper.find('[data-test="dashboard-folder-add-name"] input').setValue("production");
+      await flushPromises();
+      await wrapper.find("form").trigger("submit");
+
+      await vi.waitFor(() => expect(updateFolderByType).toHaveBeenCalled());
+      expect((updateFolderByType as any).mock.calls[0][2]).toMatchObject({
+        name: "production",
+        icon: null,
+      });
     });
   });
 

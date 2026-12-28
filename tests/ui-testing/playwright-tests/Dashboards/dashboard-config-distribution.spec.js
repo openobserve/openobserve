@@ -14,10 +14,12 @@ import {
   setupDistributionPanelWithConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 // Feature: distribution panel type (PR #15920) — a histogram of raw values with
 // bucket count, bucket size and bucket offset options.
 
+const PANEL_STREAM = "e2e_automate";
 // Numeric column of the e2e_automate fixture (HTTP status codes), so the histogram has real values to bucket.
 const NUMERIC_FIELD = "code";
 const BREAKDOWN_FIELD = "kubernetes_namespace_name";
@@ -37,10 +39,20 @@ const BUCKET_SIZE_ERROR = "Bucket size must be greater than 0";
 
 test.describe.configure({ mode: "parallel" });
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("ConfigPanel — Distribution Settings", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToBase(page);
     await ingestion(page);
+    // A new panel otherwise opens on the org's freshest stream, which other workers keep changing in a shared org.
+    await new PageManager(page).dashboardLivePreview.rememberPanelStream(PANEL_STREAM);
   });
 
   test(
@@ -49,7 +61,7 @@ test.describe("ConfigPanel — Distribution Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupDistributionPanelWithConfig(page, pm, dashboardName);
       await pm.dashboardPanelActions.waitForChartToRender();
@@ -90,7 +102,7 @@ test.describe("ConfigPanel — Distribution Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupDistributionPanelWithConfig(page, pm, dashboardName);
 
@@ -121,7 +133,7 @@ test.describe("ConfigPanel — Distribution Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupDistributionPanelWithConfig(page, pm, dashboardName);
 
@@ -157,7 +169,7 @@ test.describe("ConfigPanel — Distribution Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupDistributionPanelWithConfig(page, pm, dashboardName);
       await configs.setDistributionBucketCount("10");
@@ -191,7 +203,7 @@ test.describe("ConfigPanel — Distribution Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupDistributionPanelWithConfig(page, pm, dashboardName);
 
@@ -230,7 +242,7 @@ test.describe("ConfigPanel — Distribution Settings", () => {
     { tag: ["@dashboards", "@distributionConfig", "@P1"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupDistributionPanelWithConfig(page, pm, dashboardName, { breakdownField: BREAKDOWN_FIELD });
       await pm.dashboardPanelActions.waitForChartToRender();
@@ -255,7 +267,7 @@ test.describe("ConfigPanel — Distribution Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBarPanelWithConfig(page, pm, dashboardName);
       await pm.chartTypeSelector.expectXAxisLayoutVisible(true);

@@ -24,9 +24,11 @@ const props = withDefaults(
     rows: KeyValueRow[];
     searchable?: boolean;
     pivotable?: boolean;
+    /** Leaves room for a status beside each value. */
+    narrowLabel?: boolean;
     dataTest?: string;
   }>(),
-  { searchable: false, pivotable: false, dataTest: "security-key-values" },
+  { searchable: false, pivotable: false, narrowLabel: false, dataTest: "security-key-values" },
 );
 
 const emit = defineEmits<{ pivot: [field: string, value: string, op: "=" | "!="] }>();
@@ -82,8 +84,8 @@ const pivotField = (row: KeyValueRow) => (row.field === undefined ? row.key : ro
         class="group border-border-subtle hover:bg-surface-subtle flex items-start gap-3 border-b px-3 py-1.5 last:border-b-0"
       >
         <span
-          class="text-text-secondary w-2/5 shrink-0 truncate text-xs"
-          :class="{ 'font-mono': !row.label }"
+          class="text-text-secondary shrink-0 truncate text-xs"
+          :class="[narrowLabel ? 'w-28' : 'w-2/5', { 'font-mono': !row.label }]"
           >{{ row.label ?? row.key }}<OTooltip v-if="!row.label" :content="raw(row.key)"
         /></span>
         <span
@@ -91,6 +93,7 @@ const pivotField = (row: KeyValueRow) => (row.field === undefined ? row.key : ro
           :class="{ 'font-mono': row.mono ?? !row.label }"
           >{{ row.value }}</span
         >
+        <slot name="extra" :row="row" />
         <div
           class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
         >

@@ -8,6 +8,9 @@ const ALLOWLIST = [
   { urlPart: '/rum/v1/', textPart: 'Failed to load resource' },
   // The UI reads a 404 from the AutoObserve decisions probe as "decisions switch off".
   { urlPart: '/autoobserve/decisions', textPart: 'status of 404' },
+  // The third-party reo.dev analytics beacon has no CORS allowance for test origins; the CORS line carries the app page as its url.
+  { urlPart: 'api.reo.dev', textPart: 'Failed to load resource' },
+  { urlPart: '', textPart: "Access to fetch at 'https://api.reo.dev/" },
 ];
 
 function isAllowed(entry) {

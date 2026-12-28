@@ -1,7 +1,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
-const { ingestRows, waitForSearchable } = require('../../utils/auto-run-helpers.js');
+const { ingestRows, waitForSearchable, deleteStreamIfPresent } = require('../../utils/auto-run-helpers.js');
 const { ingestTestData } = require('../../utils/data-ingestion.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
@@ -16,6 +16,10 @@ const logsUrl = (stream) =>
 
 // openobserve#16223: restoring a recent search checked its stream against a list cached before the stream existed, so it read "not found".
 test.describe('Recent search restores a stream created after the list was cached (#16223)', () => {
+  test.afterAll(async ({ request }) => {
+    await deleteStreamIfPresent(request, ORG, NEW_STREAM);
+  });
+
   test('a recent search on a newer stream restores it and runs', {
     tag: ['@bug-16223', '@P2', '@regression', '@logsRegression', '@recentSearches'],
   }, async ({ page, context }, testInfo) => {

@@ -18,6 +18,7 @@ import { createTracesSqlTexts } from "@/utils/traces/tracesSqlTexts";
 import { defineComponent, h, KeepAlive, nextTick, reactive, ref, watch } from "vue";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import Index from "@/plugins/traces/Index.vue";
+import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import {
   reportTracesChartRefreshFailed,
   startTracesChartLoad,
@@ -289,6 +290,75 @@ describe("Traces page load states", () => {
       await waitFor(() => expect(searchObj.loadingStream).toBe(false));
 
       expect(mockGetStreams).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("service graph tab by stream list state", () => {
+    const serviceGraph = { template: '<div data-test="service-graph-view" />' };
+    const mountGraphTab = () => {
+      searchObj.meta.searchMode = "service-graph";
+      setRouteQuery({ tab: "service-graph" });
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: { ...globalOptions, stubs: { ...stubs, "service-graph": serviceGraph } },
+      });
+    };
+    const graphShown = () => wrapper!.find('[data-test="service-graph-view"]').exists();
+    const onboardingShown = () =>
+      wrapper!.find('[data-test="traces-no-streams-in-org-text"]').exists();
+
+    it("shows the onboarding and never mounts the graph when the org has no trace streams", async () => {
+      let settleList!: (list: unknown) => void;
+      mockGetStreams.mockReturnValue(new Promise((resolve) => (settleList = resolve)));
+      let settleParser!: () => void;
+      mockLoadTracesParser.mockReturnValue(
+        new Promise<void>((resolve) => (settleParser = resolve)),
+      );
+      mountGraphTab();
+      await flushPromises();
+      expect(mockGetStreams).toHaveBeenCalledWith("traces", false);
+      expect(graphShown()).toBe(false);
+      expect(onboardingShown()).toBe(false);
+      expect(wrapper!.find('[data-test="traces-service-graph-loading"]').exists()).toBe(true);
+
+      settleList({ list: [] });
+      await flushPromises();
+      expect(graphShown()).toBe(false);
+
+      settleParser();
+      await waitFor(() => expect(onboardingShown()).toBe(true));
+      expect(graphShown()).toBe(false);
+    });
+
+    it("shows the graph as soon as the list has streams, without waiting for the parser", async () => {
+      mockLoadTracesParser.mockReturnValue(new Promise(() => {}));
+      mountGraphTab();
+      await waitFor(() => expect(graphShown()).toBe(true));
+      expect(searchObj.loadingStream).toBe(true);
+      expect(onboardingShown()).toBe(false);
+    });
+
+    it("shows the graph, not the onboarding, when the stream list fails to load", async () => {
+      mockGetStreams.mockRejectedValue(new Error("boom"));
+      mountGraphTab();
+      await waitFor(() => expect(searchObj.loadingStream).toBe(false));
+      await waitFor(() => expect(graphShown()).toBe(true));
+      expect(onboardingShown()).toBe(false);
+    });
+
+    it("swaps the onboarding for the graph once the first traces stream is detected", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      mountGraphTab();
+      await waitFor(() => expect(onboardingShown()).toBe(true));
+
+      mockGetStreams.mockResolvedValue(streamList);
+      wrapper!
+        .findComponent(FirstDataPanel)
+        .vm.$emit("detected", { streamType: "traces", streamName: "default", count: 1 });
+      await waitFor(() => expect(graphShown()).toBe(true));
+      expect(onboardingShown()).toBe(false);
+      expect(searchObj.data.stream.selectedStream.value).toBe("default");
+      expect(mockFetch).not.toHaveBeenCalled();
     });
   });
 

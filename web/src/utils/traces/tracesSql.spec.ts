@@ -43,6 +43,7 @@ import {
   resultShape,
   openEndedPageCount,
   sqlPaging,
+  sqlSpanStream,
 } from "./tracesSql";
 import { MISSING_VALUE_KEY } from "@/components/common/fieldPanel/valueFilterExpression";
 import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
@@ -623,6 +624,55 @@ describe("deriveSpanSet: the RED span-set ladder", () => {
 
   it("treats every stream as a traces stream when no list is given", () => {
     expect(deriveSpanSet(`SELECT * FROM "any" WHERE a = 1`, parser).kind).toBe("set");
+  });
+});
+
+describe("sqlSpanStream", () => {
+  const stream = (sql: string) => sqlSpanStream(sql, parser);
+
+  it("names the stream a plain FROM reads, quoted or bare, alias or not", () => {
+    expect(stream(`SELECT trace_id FROM "many_groups" LIMIT 5`)).toBe("many_groups");
+    expect(stream(`SELECT s.trace_id FROM many_groups AS s`)).toBe("many_groups");
+  });
+
+  it("looks through a CTE and a FROM subquery to the stream they read", () => {
+    expect(
+      stream(
+        `WITH t AS (SELECT trace_id, service_name FROM "many_groups") SELECT trace_id, service_name FROM t LIMIT 5`,
+      ),
+    ).toBe("many_groups");
+    expect(stream(`SELECT trace_id FROM (SELECT * FROM "many_groups" WHERE a = 1)`)).toBe(
+      "many_groups",
+    );
+    expect(stream(`WITH t AS (SELECT * FROM "many_groups" WHERE a = 1) SELECT * FROM t`)).toBe(
+      "many_groups",
+    );
+  });
+
+  it("follows a CTE that reads an earlier CTE down to the stream", () => {
+    expect(stream(`WITH a AS (SELECT * FROM "x"), b AS (SELECT * FROM a) SELECT * FROM b`)).toBe(
+      "x",
+    );
+  });
+
+  it("names the main FROM when only the WHERE or a JOIN reads the CTE", () => {
+    const ids = `WITH ids AS (SELECT trace_id FROM "other" WHERE duration > 1)`;
+    expect(
+      stream(`${ids} SELECT * FROM "many_groups" WHERE trace_id IN (SELECT trace_id FROM ids)`),
+    ).toBe("many_groups");
+    expect(
+      stream(`${ids} SELECT a.* FROM "many_groups" a JOIN ids b ON a.trace_id = b.trace_id`),
+    ).toBe("many_groups");
+  });
+
+  it("names the stream, not its type, in a type-qualified FROM", () => {
+    expect(stream(`SELECT * FROM "traces"."many_groups"`)).toBe("many_groups");
+    expect(stream(`SELECT * FROM traces.many_groups`)).toBe("many_groups");
+  });
+
+  it("gives null when the stream cannot be read from the text", () => {
+    expect(stream(`service_name = 'a'`)).toBeNull();
+    expect(stream("")).toBeNull();
   });
 });
 

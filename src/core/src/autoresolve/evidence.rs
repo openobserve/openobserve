@@ -221,6 +221,8 @@ fn run_end_record(run: &autoresolve_runs::Model, summary: &str, no_longer_needed
         "record": "run_end",
         "run_id": run.id,
         "autoresolve_id": run.autoresolve_id,
+        "alert_id": run.alert_id,
+        "incident_id": run.incident_id,
         "state": run.state,
         "revision": run.revision,
         "trigger_kind": run.trigger_kind,
@@ -642,5 +644,29 @@ mod tests {
             ..run
         };
         assert_eq!(run_end_record(&open, "", false)["declined_by"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn the_run_end_record_names_the_alert_or_the_incident_the_run_worked_on() {
+        use infra::table::autoresolve_runs::{NewRun, insert_with};
+
+        use crate::autoresolve::test_support::{memory_db, new_run};
+        let db = memory_db().await;
+        let on_alert = NewRun {
+            alert_id: Some("a1".into()),
+            ..new_run("r1")
+        };
+        let on_incident = NewRun {
+            incident_id: Some("i1".into()),
+            ..new_run("r2")
+        };
+        let subject = |record: Value| (record["alert_id"].clone(), record["incident_id"].clone());
+
+        let run = insert_with(&db, on_alert).await.unwrap();
+        let record = run_end_record(&run, "", false);
+        assert_eq!(subject(record), (json!("a1"), Value::Null));
+        let run = insert_with(&db, on_incident).await.unwrap();
+        let record = run_end_record(&run, "", false);
+        assert_eq!(subject(record), (Value::Null, json!("i1")));
     }
 }

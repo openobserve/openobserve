@@ -230,9 +230,13 @@ pub async fn remote_write(
             json::to_string(&metadata).unwrap(),
         );
         log::info!("Metadata for stream {org_id}/metrics/{metric_name} needs to be updated");
-        if let Err(e) =
-            db::schema::update_setting(org_id, &metric_name, StreamType::Metrics, extra_metadata)
-                .await
+        if let Err(e) = ::schema::update_stream_metadata(
+            org_id,
+            &metric_name,
+            StreamType::Metrics,
+            extra_metadata,
+        )
+        .await
         {
             log::error!("Error updating metadata for stream: {org_id}/{metric_name}, err: {e}");
         }
@@ -677,8 +681,6 @@ pub async fn remote_write(
 
     let step_start = std::time::Instant::now();
     for (stream_name, mut json_data) in json_data_by_stream {
-        #[cfg(feature = "enterprise")]
-        apply_redaction(org_id, &stream_name, &mut json_data).await;
         finish_identity_columns(&mut json_data);
         let has_uds = matches!(user_defined_schema_map.get(&stream_name), Some(Some(_)));
         let min_timestamp = json_data.iter().map(|(_, ts, _)| *ts).min().unwrap_or(0);
@@ -1220,56 +1222,6 @@ fn metadata_sql(
         sql.push_str(&predicates.join(" AND "));
     }
     sql
-}
-
-/// Fills in `__hash__` and `_timestamp`, so the schema below sees the fields that get written.
-/// Redacts a stream's pending records and drops the series hash computed from the raw labels.
-#[cfg(feature = "enterprise")]
-async fn apply_redaction(org_id: &str, stream_name: &str, json_data: &mut [PendingRecord]) {
-    if json_data.is_empty()
-        || config::meta::self_reporting::redaction::is_self_reporting_stream(
-            org_id,
-            stream_name,
-            config::meta::stream::StreamType::Metrics,
-        )
-    {
-        return;
-    }
-    let mut rows: Vec<(i64, json::Map<String, json::Value>)> = json_data
-        .iter_mut()
-        .map(|(record, timestamp, _)| (*timestamp, std::mem::take(record)))
-        .collect();
-    match o2_enterprise::enterprise::re_patterns::get_pattern_manager().await {
-        Ok(pattern_manager) => {
-            if let Err(e) = pattern_manager.process_at_ingestion(
-                org_id,
-                StreamType::Metrics,
-                stream_name,
-                &mut rows,
-            ) {
-                log::error!(
-                    "[METRICS] error applying SDR patterns for stream {org_id}/{stream_name}: {e}"
-                );
-            }
-        }
-        Err(e) => {
-            log::error!(
-                "[METRICS] failed to get pattern manager for SDR redaction: org_id: {org_id}, error: {e}"
-            );
-            crate::self_reporting::redaction_evidence::publish_scan_unavailable_for_streams(
-                org_id,
-                StreamType::Metrics,
-                std::iter::once((stream_name, rows.as_slice())),
-                config::meta::self_reporting::redaction::FailPosture::Open,
-            )
-            .await;
-        }
-    }
-    for ((record, _, known_hash), (_, redacted)) in json_data.iter_mut().zip(rows) {
-        *record = redacted;
-        // the pre-computed hash identifies the unredacted labels, so it must be recomputed
-        *known_hash = None;
-    }
 }
 
 /// Fills in `__hash__` and `_timestamp`, so the schema below sees the fields that get written.
@@ -2612,46 +2564,32 @@ mod tests {
         .await
         .unwrap();
 
-        let bounded =
-            infra::file_list::stream_key_violation(org_id, StreamType::Metrics, &long_name)
-                .is_some();
         // stale markers, float or histogram, count as written; a histogram missing buckets does not
-        let expected_written = if bounded {
-            WrittenCounts {
-                samples: 2,
-                histograms: 1,
-                exemplars: 0,
-            }
-        } else {
-            WrittenCounts {
-                samples: 3,
-                histograms: 3,
-                exemplars: 2,
-            }
+        let expected_written = WrittenCounts {
+            samples: 2,
+            histograms: 1,
+            exemplars: 0,
         };
         assert_eq!(outcome.written, expected_written);
-        match outcome.rejected {
-            Some(reason) => assert!(
-                bounded
-                    && reason.starts_with(
-                        "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
-                    ),
-                "{reason}"
+        let reason = outcome.rejected.unwrap();
+        assert!(
+            reason.starts_with(
+                "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
             ),
-            None => assert!(!bounded),
-        }
+            "{reason}"
+        );
         let labels = [WRITE_ENDPOINT, "400", org_id, "metrics", "", ""];
         let rejected_requests = config::metrics::HTTP_INCOMING_REQUESTS
             .with_label_values(&labels)
             .get();
-        assert_eq!(rejected_requests > 0, bounded);
+        assert!(rejected_requests > 0);
         let expected = [
             ("test_prom_key_len_ok".to_string(), true),
             (format!("{histogram_name}_sum"), true),
-            (long_name, !bounded),
-            (format!("{histogram_name}_count"), !bounded),
-            (format!("{histogram_name}_bucket"), !bounded),
-            (exemplars_stream_name(&histogram_name), !bounded),
+            (long_name, false),
+            (format!("{histogram_name}_count"), false),
+            (format!("{histogram_name}_bucket"), false),
+            (exemplars_stream_name(&histogram_name), false),
         ];
         for (name, created) in expected {
             let exists = infra::schema::exists(org_id, StreamType::Metrics, &name).await;

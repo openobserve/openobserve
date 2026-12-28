@@ -40,7 +40,6 @@ const ORG_SCOPED_DETAIL_ROUTES: Record<string, string> = {
   incidentDetail: "incidentList",
   onCallResponseDetail: "onCallResponses",
   onCallTeamDetail: "onCallTeams",
-  workflowRuns: "workflows",
   traceDetails: "traces",
   "synthetics-edit": "synthetics",
   "synthetic-monitor-results": "synthetics",

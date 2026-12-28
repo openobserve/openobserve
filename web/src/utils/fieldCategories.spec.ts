@@ -13,16 +13,62 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import i18n from "@/locales";
 import type { FieldAlias } from "@/services/service_streams";
 import {
   buildSemanticIndex,
   discoverPrefixes,
+  getGroupLabel,
   resolveFieldGroup,
   applyFieldGrouping,
   applyStreamGrouping,
   CATEGORY,
 } from "@/utils/fieldCategories";
+
+// ---- getGroupLabel tests -----------------------------------------------------
+
+describe("getGroupLabel", () => {
+  const grouping = {
+    prefix_aliases: {},
+    group_labels: { db: "Database", http: "HTTP", acme: "ACME Corp" },
+  };
+  const custom = buildSemanticIndex([], {
+    prefix_aliases: {},
+    group_labels: { http: "Web requests" },
+  });
+  const index = buildSemanticIndex(
+    [{ id: "net_alias", display: "Net", fields: ["net_peer"], group: "net" }],
+    grouping,
+  );
+
+  afterEach(() => {
+    (i18n.global.locale as unknown as { value: string }).value = "en-us";
+  });
+
+  it("names a known group in the user's language before the server's English label", () => {
+    i18n.global.setLocaleMessage("de", {
+      search: { fieldGroup: { db: "Datenbank", net: "Netzwerk", trace: "Tracing" } },
+    });
+    (i18n.global.locale as unknown as { value: string }).value = "de";
+    expect(getGroupLabel("db", index)).toBe("Datenbank");
+    expect(getGroupLabel("net", index)).toBe("Netzwerk");
+  });
+
+  it("keeps a label the org set itself, in every language", () => {
+    i18n.global.setLocaleMessage("de", { search: { fieldGroup: { http: "HTTP-Anfragen" } } });
+    (i18n.global.locale as unknown as { value: string }).value = "de";
+    expect(getGroupLabel("http", custom)).toBe("Web requests");
+    expect(getGroupLabel("http", index)).toBe("HTTP-Anfragen");
+  });
+
+  it("keeps the server label, then the capitalised key, for a group it does not know", () => {
+    expect(getGroupLabel("db", index)).toBe("Database");
+    expect(getGroupLabel("acme", index)).toBe("ACME Corp");
+    expect(getGroupLabel("widgets", index)).toBe("Widgets");
+    expect(getGroupLabel("widgets", null)).toBe("Widgets");
+  });
+});
 
 // ---- resolveFieldGroup tests ------------------------------------------------
 

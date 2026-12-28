@@ -54,6 +54,17 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+// Hover opens the toolbar only after the pointer stays on the cell for 150ms.
+function hoverAndWait(td: Element, clientX = 10, clientY = 10) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    td.dispatchEvent(new MouseEvent("mouseenter", { clientX, clientY }));
+    vi.advanceTimersByTime(150);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("OTableBodyCell default render", () => {
   it("is byte-identical without focusToolbar (snapshot taken before the prop existed)", async () => {
     const table = render();
@@ -328,7 +339,7 @@ describe("OTableBodyCell hover toolbar lifecycle", () => {
     await flushPromises();
   };
   const hover = async (td: Element) => {
-    td.dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    hoverAndWait(td);
     await flushPromises();
   };
   // The action closes the toolbar through the slot's `close`, as the Logs Add to chat does.
@@ -401,9 +412,7 @@ describe("OTableBodyCell hover toolbar lifecycle", () => {
     });
     wrapper = mount(Host, { attachTo: document.body });
     await flushPromises();
-    document
-      .querySelector("tbody td")!
-      .dispatchEvent(new MouseEvent("mouseenter", { clientX: 10, clientY: 10 }));
+    hoverAndWait(document.querySelector("tbody td")!);
     await flushPromises();
     expect(toolbar()).not.toBeNull();
 
@@ -434,9 +443,7 @@ describe("OTableBodyCell hover toolbar under the sticky header", () => {
     try {
       render(props);
       await flushPromises();
-      document
-        .querySelector("tbody td")!
-        .dispatchEvent(new MouseEvent("mouseenter", { clientX: 250, clientY: 110 }));
+      hoverAndWait(document.querySelector("tbody td")!, 250, 110);
       await flushPromises();
       return toolbar()!;
     } finally {
@@ -459,5 +466,112 @@ describe("OTableBodyCell hover toolbar under the sticky header", () => {
     expect(bar.querySelector('[data-test^="o2-table-cell-hover-arrow-"]')?.className).toContain(
       "hidden",
     );
+  });
+});
+
+describe("OTableBodyCell hover toolbar delay", () => {
+  const toolbar = () => document.body.querySelector<HTMLElement>(".o2-table-cell-hover-actions");
+  const cells = () => [...document.querySelectorAll<HTMLElement>("tbody tr td:first-child")];
+  const fire = (el: Element, type: string) =>
+    el.dispatchEvent(new MouseEvent(type, { clientX: 10, clientY: 10 }));
+  const wait = async (ms: number) => {
+    vi.advanceTimersByTime(ms);
+    await flushPromises();
+  };
+  const start = async (props: Record<string, unknown> = {}) => {
+    render(props);
+    await flushPromises();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("opens only after the pointer stays on the cell for 150ms", async () => {
+    await start();
+    fire(cells()[0], "mouseenter");
+    await wait(149);
+    expect(toolbar()).toBeNull();
+    await wait(1);
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("never opens on cells the pointer leaves before the delay ends", async () => {
+    await start();
+    for (const cell of cells()) {
+      fire(cell, "mouseenter");
+      await wait(100);
+      fire(cell, "mouseleave");
+    }
+    await wait(500);
+    expect(toolbar()).toBeNull();
+  });
+
+  it("stays open when the pointer goes into the toolbar and back to the cell", async () => {
+    await start();
+    const [cell] = cells();
+    fire(cell, "mouseenter");
+    await wait(150);
+    fire(cell, "mouseleave");
+    await wait(60);
+    fire(toolbar()!, "mouseenter");
+    await wait(500);
+    expect(toolbar()).not.toBeNull();
+    fire(toolbar()!, "mouseleave");
+    fire(cell, "mouseenter");
+    await wait(500);
+    expect(toolbar()).not.toBeNull();
+  });
+
+  it("closes during a continuous scroll, not only after it ends", async () => {
+    await start();
+    fire(cells()[0], "mouseenter");
+    await wait(150);
+    for (let i = 0; i < 4; i++) {
+      document.dispatchEvent(new Event("scroll"));
+      await wait(50);
+    }
+    expect(toolbar()).toBeNull();
+  });
+
+  it("keeps the focus placement when a click focuses the cell during the delay", async () => {
+    await start({ focusToolbar: true });
+    const [cell] = cells();
+    fire(cell, "mouseenter");
+    await wait(60);
+    cell.focus();
+    await wait(0);
+    const placed = toolbar()!.style.transform;
+    expect(placed).toBe("translate(0, -50%)");
+    await wait(500);
+    expect(toolbar()!.style.transform).toBe(placed);
+  });
+
+  it("does not open after keep-alive hides the page during the delay", async () => {
+    const shown = ref(true);
+    const Host = defineComponent({
+      setup: () => () =>
+        h(KeepAlive, null, [
+          shown.value
+            ? h(
+                OTable,
+                { columns, data: rows, rowKey: "id", pagination: "none", sorting: "none" },
+                { "cell-hover-actions": () => h("button", { type: "button" }, "act") },
+              )
+            : h("div"),
+        ]),
+    });
+    wrapper = mount(Host, { attachTo: document.body });
+    await flushPromises();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fire(cells()[0], "mouseenter");
+    await wait(50);
+    shown.value = false;
+    await flushPromises();
+    await wait(500);
+    shown.value = true;
+    await wait(500);
+    expect(toolbar()).toBeNull();
   });
 });

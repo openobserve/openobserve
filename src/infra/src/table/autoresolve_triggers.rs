@@ -102,26 +102,22 @@ pub async fn pause_with<C: ConnectionTrait>(
     Ok(res.rows_affected == 1)
 }
 
-/// Switches the link on; `approved` records who approved it and when, and `None` keeps the last
-/// approval. False when the link does not exist.
+/// Switches the link on as `approved_by`'s approval at `now_us`. False when the link does not
+/// exist.
 pub async fn resume_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
     id: &str,
-    approved: Option<(&str, i64)>,
+    approved_by: &str,
     now_us: i64,
 ) -> Result<bool, Error> {
-    let mut update = Entity::update_many()
+    let res = Entity::update_many()
         .col_expr(Column::Enabled, Expr::value(true))
         .col_expr(Column::PausedBy, Expr::value(None::<String>))
         .col_expr(Column::PausedAtUs, Expr::value(None::<i64>))
-        .col_expr(Column::UpdatedAtUs, Expr::value(now_us));
-    if let Some((by, at_us)) = approved {
-        update = update
-            .col_expr(Column::ApprovedBy, Expr::value(by))
-            .col_expr(Column::ApprovedAtUs, Expr::value(at_us));
-    }
-    let res = update
+        .col_expr(Column::ApprovedBy, Expr::value(approved_by))
+        .col_expr(Column::ApprovedAtUs, Expr::value(now_us))
+        .col_expr(Column::UpdatedAtUs, Expr::value(now_us))
         .filter(Column::Org.eq(org))
         .filter(Column::Id.eq(id))
         .exec(conn)
@@ -196,6 +192,21 @@ pub async fn list_enabled_with<C: ConnectionTrait>(
         .filter(Column::Region.eq(region))
         .filter(Column::Kind.eq(kind.as_str()))
         .filter(Column::AlertId.eq(alert_id))
+        .filter(Column::Enabled.eq(true));
+    Ok(oldest_first(links).all(conn).await?)
+}
+
+/// The org's switched-on links of this region for this kind, oldest first.
+pub async fn list_enabled_in_region_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    region: &str,
+    kind: TriggerKind,
+) -> Result<Vec<Model>, Error> {
+    let links = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Region.eq(region))
+        .filter(Column::Kind.eq(kind.as_str()))
         .filter(Column::Enabled.eq(true));
     Ok(oldest_first(links).all(conn).await?)
 }
@@ -311,14 +322,15 @@ mod tests {
                 ["l1"],
                 "{backend}"
             );
-            let by_bob = Some(("bob@example.com", 70));
-            assert!(resume_with(&db, ORG, "l2", by_bob, 70).await.unwrap());
+            let resumed = resume_with(&db, ORG, "l2", "bob@example.com", 70).await;
+            assert!(resumed.unwrap());
             let resumed = get_with(&db, ORG, "f2", "l2").await.unwrap().unwrap();
             assert_eq!(
                 (resumed.enabled, resumed.approved_by.as_deref()),
                 (true, Some("bob@example.com")),
                 "{backend}"
             );
+            assert_eq!(resumed.approved_at_us, Some(70), "{backend}");
             assert_eq!(
                 (resumed.paused_by, resumed.paused_at_us),
                 (None, None),

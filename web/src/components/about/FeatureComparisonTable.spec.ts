@@ -50,16 +50,6 @@ describe("FeatureComparisonTable", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = mount(FeatureComparisonTable, {
-      global: {
-        plugins: [i18n, store],
-      },
-    });
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render three edition cards", () => {
     const wrapper = mount(FeatureComparisonTable, {
       global: {
@@ -84,12 +74,12 @@ describe("FeatureComparisonTable", () => {
   it.each([
     [
       "one locked state gives the partial sentence",
-      { workflows: "locked", oncall: "enabled", legacy: "hidden" },
+      { synthetics: "locked", oncall: "enabled", legacy: "hidden" },
       "You're using OpenObserve Enterprise Edition. Some features are not in your license; see the list above.",
     ],
     [
       "no locked state gives the full sentence",
-      { workflows: "enabled", legacy: "hidden" },
+      { synthetics: "enabled", legacy: "hidden" },
       "You're using OpenObserve Enterprise Edition with access to all advanced features listed below.",
     ],
     [

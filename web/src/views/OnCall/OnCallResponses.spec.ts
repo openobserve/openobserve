@@ -1044,6 +1044,27 @@ describe("OnCallResponses", () => {
       expect(wrapper.find('[data-test$="-email"]').exists()).toBe(true);
       expect(wrapper.find('[data-test$="-webhook"]').exists()).toBe(true);
     });
+
+    /// Mobile app shows among them only while this deployment sends push.
+    it.each([
+      [true, true],
+      [false, false],
+      [undefined, false],
+    ])("with oncall_push_on %s shows Mobile app: %s", async (pushOn, shown) => {
+      store.state.zoConfig.oncall_push_on = pushOn;
+      try {
+        answerTeams(() => ({
+          ...emptyTeam,
+          policy: { rungs: [{ priority: 1, steps: [{}], channels: ["email", "push"] }] },
+        }));
+        const wrapper = await withPages([page({ priority: 1 })]);
+
+        expect(wrapper.find('[data-test$="-email"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test$="-push"]').exists()).toBe(shown);
+      } finally {
+        delete store.state.zoConfig.oncall_push_on;
+      }
+    });
   });
 
   describe("the setup checklist", () => {

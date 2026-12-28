@@ -52,3 +52,6 @@ serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 svix-ksuid = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+
+[dev-dependencies]
+infra = { workspace = true, features = ["test-utils"] }

@@ -15,14 +15,13 @@
 
 import { z } from "zod";
 import type { TranslateFn } from "@/types/i18n";
-import {
-  MAX_KEY_LENGTH,
-  regexProblem,
-  type AppExclusions,
-  type MatchOp,
-  type PageRule,
-  type SessionField,
-  type SessionRule,
+import { MAX_KEY_LENGTH, regexProblem } from "@/utils/rum/productAnalyticsFilterFields";
+import type {
+  AppExclusions,
+  MatchOp,
+  PageRule,
+  SessionField,
+  SessionRule,
 } from "@/utils/rum/productAnalyticsModel";
 
 export const MAX_SESSION_RULES = 20;

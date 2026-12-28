@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick } from "vue";
 import { RouterView, createMemoryHistory, createRouter, type Router } from "vue-router";
@@ -38,6 +38,7 @@ import {
   resetLifecycleForTests,
   useLifecycleQuestion,
 } from "@/composables/assistant/lifecycleQuestions";
+import { contextRegistry } from "@/composables/contextProviders";
 import AddAlert from "./AddAlert.vue";
 
 const promqlSyncCancels = vi.hoisted(() => [] as { cancel: () => void }[]);
@@ -104,6 +105,7 @@ vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn
 
 interface AlertForm {
   setFieldValue: (path: string, value: unknown) => void;
+  handleSubmit: () => Promise<void>;
   state: { values: Record<string, unknown> };
 }
 
@@ -113,6 +115,7 @@ interface AddAlertVm {
   formTab: string;
   activeFolderId: string;
   handleSave: () => Promise<void>;
+  saveAlert: () => Promise<void>;
   alertDraft: { hasUnsavedChanges: () => boolean };
 }
 
@@ -165,7 +168,6 @@ const savedAlert = {
   last_satisfied_at: 1793108452309917,
   owner: "example@gmail.com",
   last_edited_by: "example@gmail.com",
-  workflows: [],
   pending_period_sec: 0,
   recovery_destinations: [],
 };
@@ -802,6 +804,27 @@ describe("AddAlert drafts", () => {
     });
   });
 
+  describe("new alert from a prefill source", () => {
+    const reopen = async (path: string) => {
+      wrapper!.unmount();
+      wrapper = null;
+      await mountEditor(path);
+    };
+
+    it("offers a draft only to the source it was made from, never to another one's prefill", async () => {
+      await mountEditor("/alerts?action=add&prefill=logs");
+      await edit("name", "from_logs");
+      window.dispatchEvent(new Event("pagehide"));
+
+      await reopen("/alerts?action=add&prefill=panel");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add");
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      await reopen("/alerts?action=add&prefill=logs");
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+    });
+  });
+
   describe("anomaly edit", () => {
     const anomalyScope: EditorDraftScope = { ...newScope, entityId: "3KueJDSDHSuMkVJzytLUMBNEBLN" };
     const anomalyDraft = {
@@ -838,6 +861,132 @@ describe("AddAlert drafts", () => {
 
       expect(readEditorDraft(anomalyScope)).not.toBeNull();
       expect(byTest("editor-draft-restore-dialog")).toBeNull();
+    });
+
+    describe("while the saved anomaly is loading", () => {
+      const EDIT = "/alerts/anomaly/edit/3KueJDSDHSuMkVJzytLUMBNEBLN";
+      const NAME = "add-alert-header-title";
+      const PICKER = "add-alert-header-folder-select";
+      const body = () => byTest("add-alert-form-body")!;
+      const saveButton = () => byTest("add-alert-submit-btn")!;
+      const savedAnomaly = {
+        anomaly_id: "3KueJDSDHSuMkVJzytLUMBNEBLN",
+        name: "latency_anomaly",
+        stream_name: "k8s",
+        stream_type: "logs",
+        detection_function: "count(*)",
+        histogram_interval: "5m",
+        schedule_interval: "1h",
+        threshold: 97,
+        filters: [],
+        folder_id: "team-a",
+      };
+      const hold = (request: unknown) => {
+        let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+        vi.mocked(request as () => Promise<unknown>).mockReturnValue(
+          new Promise((resolve, reject) => (settle = { resolve, reject })),
+        );
+        return settle;
+      };
+      const expectLocked = () => {
+        expect(body().hasAttribute("inert")).toBe(true);
+        expect(body().getAttribute("aria-busy")).toBe("true");
+        expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+      };
+      const expectUnlocked = () => {
+        expect(body().hasAttribute("inert")).toBe(false);
+        expect(body().hasAttribute("aria-busy")).toBe(false);
+        expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+      };
+      // The real header, as the anomaly's own name and folder land there.
+      const open = (path = EDIT) => mountEditor(path, {}, true, { OPageHeader: false });
+      const saveWithName = async (name: string) => {
+        await edit("name", name);
+        await vm().saveAlert();
+        await flushPromises();
+      };
+
+      it("locks the form, name, folder and Save, then opens with the saved anomaly", async () => {
+        const anomaly = hold(anomalyDetectionService.get);
+        await open();
+        expectLocked();
+        expect(byTest(NAME)).not.toBeNull();
+        expect(byTest(`${NAME}-trigger`)).toBeNull();
+        expect(byTest(PICKER)).toBeNull();
+        for (const button of ["add-alert-back-btn", "add-alert-cancel-btn"])
+          expect(byTest(button)!.closest("[inert]")).toBeNull();
+
+        const submit = vi.spyOn(vm().form, "handleSubmit").mockResolvedValue(undefined);
+        await saveWithName("typed_early");
+        expect(submit).not.toHaveBeenCalled();
+
+        anomaly.resolve({ data: savedAnomaly });
+        await flushPromises();
+        expectUnlocked();
+        expect(vm().formData).toMatchObject({ name: "latency_anomaly", stream_name: "k8s" });
+        expect(vm().activeFolderId).toBe("team-a");
+        expect(byTest(`${NAME}-trigger`)).toBeNull();
+        await vm().saveAlert();
+        expect(submit).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([403, 404, 500])("unlocks when the anomaly fails to load with %i", async (status) => {
+        const anomaly = hold(anomalyDetectionService.get);
+        await open();
+        expectLocked();
+        anomaly.reject({ response: { status } });
+        await flushPromises();
+        expectUnlocked();
+        expect(byTest(`${NAME}-trigger`)).not.toBeNull();
+      });
+
+      it("keeps the draft dialog usable and unlocks with the draft in the form", async () => {
+        vi.mocked(anomalyDetectionService.get).mockResolvedValue({ data: savedAnomaly } as never);
+        await open();
+        await edit("description", "From draft");
+        window.dispatchEvent(new Event("pagehide"));
+        wrapper!.unmount();
+        await open();
+        expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+        expectLocked();
+        click("editor-draft-continue");
+        await vi.waitFor(expectUnlocked);
+        expect(vm().formData.description).toBe("From draft");
+      });
+
+      it("Cancel closes without asking", async () => {
+        hold(anomalyDetectionService.get);
+        await open();
+        expectLocked();
+        click("add-alert-cancel-btn");
+        await flushPromises();
+        expect(emitted.cancel).toBe(1);
+        expect(byTest("editor-draft-leave-dialog")).toBeNull();
+      });
+
+      it.each(["/alerts?action=add", "/alerts/anomaly/add"])("never locks %s", async (path) => {
+        await open(path);
+        expectUnlocked();
+        expect(byTest(`${NAME}-trigger`)).not.toBeNull();
+        expect(byTest(PICKER)).not.toBeNull();
+      });
+
+      it.each([
+        ["answers", (a: ReturnType<typeof hold>) => a.resolve({ data: savedAnomaly })],
+        ["fails", (a: ReturnType<typeof hold>) => a.reject({ response: { status: 500 } })],
+      ])("says nothing when the load %s after the user left", async (_, settle) => {
+        const register = vi.spyOn(contextRegistry, "register");
+        onTestFinished(() => register.mockRestore());
+        const anomaly = hold(anomalyDetectionService.get);
+        await open();
+        wrapper!.unmount();
+        wrapper = null;
+        register.mockClear();
+        settle(anomaly);
+        await flushPromises();
+        expect(toast).not.toHaveBeenCalled();
+        expect(register).not.toHaveBeenCalled();
+      });
     });
   });
 });

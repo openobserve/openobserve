@@ -124,4 +124,15 @@ mod tests {
         let count = Entity::find().all(&db).await.unwrap().len();
         assert_eq!(count, 1, "the second put must replace, not duplicate");
     }
+
+    /// A7-R2: a report is read under its own org only.
+    #[tokio::test]
+    async fn test_another_orgs_report_is_not_found() {
+        let db = db().await;
+        put_with(&db, "acme", "resp_1", "## RCA", None, 1000)
+            .await
+            .unwrap();
+        assert!(get_with(&db, "beta", "resp_1").await.unwrap().is_none());
+        assert!(get_with(&db, "acme", "resp_1").await.unwrap().is_some());
+    }
 }

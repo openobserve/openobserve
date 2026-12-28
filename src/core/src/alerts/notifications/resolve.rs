@@ -39,7 +39,11 @@ use config::meta::alerts::{
     notification_kind::{NotificationEvent, NotificationKind},
 };
 
-use super::{context::NotificationContext, custom::scan_and_replace_var};
+use super::{
+    context::NotificationContext,
+    custom::scan_and_replace_var,
+    modifiers::{Applied, apply_modifier, is_well_formed},
+};
 
 /// Visible marker for an in-context variable with no value — design §5.3.
 /// Never blank, never literal braces.
@@ -378,9 +382,12 @@ fn substitute_with(
             continue;
         };
         // A key may hold a colon, such as a column `http:status`, so the whole text is a key first.
-        let (name, value, len) = match var_value(inner, ctx) {
-            Some(value) => (inner, Some(value), 0),
-            None => match inner.split_once(':') {
+        let (name, value, len) = match (var_value(inner, ctx), modifier_parts(inner)) {
+            (Some(value), _) => (inner, Some(value), 0),
+            (None, Some((field, function))) if !truncates_key(inner, ctx) => {
+                (inner, modifier_value(field, function, ctx), 0)
+            }
+            (None, _) => match inner.split_once(':') {
                 Some((name, n)) => match n.parse::<usize>() {
                     Ok(len) if !name.is_empty() => (name, var_value(name, ctx), len),
                     _ => {
@@ -395,7 +402,7 @@ fn substitute_with(
         match value {
             Some(value) => out.push_str(&esc(&truncate(&value, len))),
             // Only a name that looks like a variable is marked; other braced text stays as typed.
-            None if is_ident(name) => {
+            None if is_ident(name) || modifier_parts(name).is_some() => {
                 out.push_str(UNMATCHED_MARKER);
                 unknown.push(name.to_string());
             }
@@ -410,9 +417,54 @@ fn substitute_with(
 /// `{text}` at the start of `at`: the text inside and the token length. Any text without braces
 /// counts, since a row column or label such as `http-status` is a key too.
 fn parse_token(at: &str) -> Option<(&str, usize)> {
-    let end = at.find('}')?;
+    let end = token_end(at)?;
     let inner = &at[1..end];
-    (!inner.is_empty() && !inner.contains('{')).then_some((inner, end + 1))
+    (!inner.is_empty()).then_some((inner, end + 1))
+}
+
+/// Where the token at the start of `at` closes; a quoted argument of a modifier may hold braces.
+fn token_end(at: &str) -> Option<usize> {
+    let mut modifier = false;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, ch) in at.char_indices().skip(1) {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' if modifier => quoted = !quoted,
+            '|' if !quoted => modifier = modifier || is_ident(&at[1..index]),
+            '{' if !quoted => return None,
+            '}' if !quoted => return Some(index),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The field and modifier of `{field|modifier}`, when the field looks like a variable.
+fn modifier_parts(inner: &str) -> Option<(&str, &str)> {
+    inner.split_once('|').filter(|(field, _)| is_ident(field))
+}
+
+/// `{key:N}` for a key with a value, so a `|` inside that key does not read as a modifier.
+fn truncates_key(inner: &str, ctx: &NotificationContext) -> bool {
+    inner.split_once(':').is_some_and(|(name, len)| {
+        !name.is_empty() && len.parse::<usize>().is_ok() && var_value(name, ctx).is_some()
+    })
+}
+
+/// A `map` with no pair keeps the raw value; any other modifier that cannot render gives None.
+fn modifier_value(field: &str, function: &str, ctx: &NotificationContext) -> Option<String> {
+    let value = var_value(field, ctx)?;
+    // A blank value, such as another kind's variable, stays blank unless the modifier is malformed.
+    if value.is_empty() {
+        return is_well_formed(function).then_some(value);
+    }
+    match apply_modifier(&value, function) {
+        Applied::Formatted(output) => Some(output),
+        Applied::NoEntry => Some(value),
+        Applied::Failed => None,
+    }
 }
 
 /// Whether `input` names a variable of some kind's group, such as `{anomaly_explore_url}`.
@@ -1526,5 +1578,112 @@ mod tests {
             "View logs Open alert: https://o2.example/web/alerts/detail/a1"
         );
         assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn modifiers_render_or_mark_by_rule() {
+        let mut ctx = fixture_ctx();
+        ctx.alert_count = "1200".into();
+        ctx.context_attributes
+            .push(("a|humanize".into(), "literal".into()));
+        ctx.context_attributes.push(("t".into(), "0".into()));
+        for (input, expected, unknown) in [
+            (
+                r#"[{alert_status|map(firing="fired, with a comma", resolved="recovered, with a comma")}]"#,
+                "[fired, with a comma]",
+                vec![],
+            ),
+            ("{alert_count|humanize}", "1.2k", vec![]),
+            ("{a|humanize}", "literal", vec![]),
+            ("{a|humanize:3}", "lit", vec![]),
+            (
+                "{recovery_reason|nope}",
+                UNMATCHED_MARKER,
+                vec!["recovery_reason|nope"],
+            ),
+            (
+                "{alert_status|mapp(firing=x)}",
+                UNMATCHED_MARKER,
+                vec!["alert_status|mapp(firing=x)"],
+            ),
+            (
+                "{alert_statsu|map(firing=x)}",
+                UNMATCHED_MARKER,
+                vec!["alert_statsu|map(firing=x)"],
+            ),
+            (
+                "{alert_status|map(firing)}",
+                UNMATCHED_MARKER,
+                vec!["alert_status|map(firing)"],
+            ),
+            (
+                "{alert_name|humanize}",
+                UNMATCHED_MARKER,
+                vec!["alert_name|humanize"],
+            ),
+            ("{alert_status|map(resolved=ok)}", "firing", vec![]),
+            ("{anomaly_name|humanize}", "", vec![]),
+            ("{recovery_reason|humanize}", "", vec![]),
+            (
+                "{anomaly_name|nope}",
+                UNMATCHED_MARKER,
+                vec!["anomaly_name|nope"],
+            ),
+            (
+                r#"{recovery_reason|map(""=none)}"#,
+                UNMATCHED_MARKER,
+                vec![r#"recovery_reason|map(""=none)"#],
+            ),
+            (r#"{alert_status|map(firing="a}b")}"#, "a}b", vec![]),
+            (r#"{alert_status|map(firing="{x}")}"#, "{x}", vec![]),
+            (
+                r#"{t|formatTimestamp("{alert_count} %Y", "UTC")}"#,
+                "{alert_count} 1970",
+                vec![],
+            ),
+            ("{a|b {alert_name}", r#"{a|b CPU "high""#, vec![]),
+            (
+                r#"{a b|"x} {alert_name} "}"#,
+                r#"{a b|"x} CPU "high" "}"#,
+                vec![],
+            ),
+            (
+                r#"{alert_status|map(firing="x)} {alert_count}"#,
+                r#"{alert_status|map(firing="x)} 1200"#,
+                vec![],
+            ),
+            ("{a b|map(x=y)}", "{a b|map(x=y)}", vec![]),
+        ] {
+            let (out, unk) = substitute_raw(input, &ctx);
+            assert_eq!(out, expected, "{input}");
+            assert_eq!(unk, unknown, "{input}");
+        }
+    }
+
+    #[test]
+    fn modifiers_apply_on_every_content_surface() {
+        use config::meta::alerts::content_spec::{ContentField, ContentSpec};
+        let token = "{alert_status|map(firing=*hot*)}";
+        let spec = ContentSpec {
+            title: token.into(),
+            body: token.into(),
+            fields: vec![ContentField {
+                label: token.into(),
+                value: token.into(),
+                show_when: None,
+            }],
+            links: vec![ContentLink {
+                label: token.into(),
+                url: "https://example/x".into(),
+                show_when: None,
+            }],
+            ..Default::default()
+        };
+        let r = resolve_content(&spec, &fixture_ctx(), "slack");
+        assert_eq!(r.title, "*hot*");
+        assert_eq!(r.body_markdown, r"\*hot\*");
+        assert_eq!(r.fields, vec![("*hot*".to_string(), "*hot*".to_string())]);
+        assert_eq!(r.links[0].label, "*hot*");
+        assert!(r.unknown_variables.is_empty());
     }
 }

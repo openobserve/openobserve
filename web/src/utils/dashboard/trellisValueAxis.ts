@@ -56,6 +56,7 @@ export interface TrellisValueAxis {
   axisLabel?: Record<string, unknown>;
   axisTick?: { length?: number };
   splitLine?: Record<string, unknown>;
+  zlevel?: number;
 }
 
 // Room for one row of value labels under an h-bar cell: font size plus label margin.
@@ -190,14 +191,6 @@ export const trellisAxisTickStep = (
   const hi =
     toFiniteNumber(config?.y_axis_hard_max) ?? toFiniteNumber(axis.max) ?? Math.max(0, extent.max);
   return niceStep(lo, hi, splitNumber);
-};
-
-/** The text ECharts draws for a value tick when the axis has no formatter. */
-export const echartsDefaultAxisLabel = (value: number): string => {
-  const [integer, fraction] = String(value).split(".");
-  return (
-    integer.replace(/(\d{1,3})(?=(?:\d{3})+(?!\d))/g, "$1,") + (fraction ? `.${fraction}` : "")
-  );
 };
 
 /** A tick label for cells too narrow for full ones: the printed number steps through K, M and B, keeping the unit's

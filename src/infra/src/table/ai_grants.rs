@@ -16,8 +16,9 @@
 //! Service layer for `ai_grants`, standing approvals a member gave the assistant.
 
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
-    sea_query::{Expr, Func},
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set,
+    sea_query::{Expr, Func, LockType},
 };
 
 pub use super::entity::ai_grants::Model;
@@ -29,6 +30,10 @@ use crate::{
 
 pub const SCOPE_ALWAYS: &str = "always";
 pub const SCOPE_CHAT: &str = "chat";
+/// A saved AutoResolve's standing approval; `operation` is `<saved id>:<step id>`.
+pub const SCOPE_AUTORESOLVE: &str = "autoresolve";
+/// The super-cluster org_user key carrying a saved AutoResolve's whole set of standing approvals.
+pub const REPLICATED_STANDING_KEY: &str = "/org_users/ar_standing";
 
 /// A grant to store; the id and time are filled in.
 #[derive(Debug, Clone, Copy)]
@@ -112,7 +117,22 @@ pub async fn get_with<C: ConnectionTrait>(
         .map_err(db_err)
 }
 
-/// Every grant of the org, or of one member when `user_email` is set; newest first.
+/// Reads the grant under a row lock, except on SQLite, which serializes writers.
+pub async fn locked(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<Model>, errors::Error> {
+    let mut query = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id));
+    if txn.get_database_backend() != DatabaseBackend::Sqlite {
+        query = query.lock(LockType::Update);
+    }
+    query.one(txn).await.map_err(db_err)
+}
+
+/// Every assistant grant of the org, or of one member when `user_email` is set; newest first.
 pub async fn list(org_id: &str, user_email: Option<&str>) -> Result<Vec<Model>, errors::Error> {
     list_with(get_orm_client_ro().await, org_id, user_email).await
 }
@@ -122,7 +142,9 @@ pub async fn list_with<C: ConnectionTrait>(
     org_id: &str,
     user_email: Option<&str>,
 ) -> Result<Vec<Model>, errors::Error> {
-    let mut query = Entity::find().filter(Column::OrgId.eq(org_id));
+    let mut query = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Scope.is_in([SCOPE_ALWAYS, SCOPE_CHAT]));
     if let Some(user_email) = user_email {
         query = query.filter(Column::UserEmail.eq(user_email));
     }
@@ -132,6 +154,171 @@ pub async fn list_with<C: ConnectionTrait>(
         .all(conn)
         .await
         .map_err(db_err)
+}
+
+/// The grants of `scope` under `prefix` newer than its stop mark, newest first; never the mark.
+pub async fn list_scoped_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    scope: &str,
+    prefix: &str,
+) -> Result<Vec<Model>, errors::Error> {
+    let mut query = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Scope.eq(scope))
+        .filter(Column::Operation.starts_with(prefix))
+        .filter(Column::Operation.ne(prefix));
+    if let Some(mark) = stop_mark_with(conn, org_id, scope, prefix).await? {
+        query = query.filter(Column::GrantedAt.gt(mark));
+    }
+    query
+        .order_by_desc(Column::GrantedAt)
+        .order_by_desc(Column::Id)
+        .all(conn)
+        .await
+        .map_err(db_err)
+}
+
+/// When the grants under `prefix` were last stopped, if ever.
+pub async fn stop_mark_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    scope: &str,
+    prefix: &str,
+) -> Result<Option<i64>, errors::Error> {
+    let marks = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Scope.eq(scope))
+        .filter(Column::Operation.eq(prefix))
+        .all(conn)
+        .await
+        .map_err(db_err)?;
+    Ok(marks.iter().map(|m| m.granted_at).max())
+}
+
+/// Removes every row under `prefix`, the stop mark too; returns how many.
+pub async fn delete_scoped_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    scope: &str,
+    prefix: &str,
+) -> Result<u64, errors::Error> {
+    let result = Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Scope.eq(scope))
+        .filter(Column::Operation.starts_with(prefix))
+        .exec(conn)
+        .await
+        .map_err(db_err)?;
+    Ok(result.rows_affected)
+}
+
+/// The grants under `prefix` and their stop mark, as the other regions get them.
+pub async fn replicated_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    scope: &str,
+    prefix: &str,
+) -> Result<Vec<Model>, errors::Error> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Scope.eq(scope))
+        .filter(Column::Operation.starts_with(prefix))
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await
+        .map_err(db_err)
+}
+
+/// Stops the grants under `prefix`, leaving a stop mark (operation `prefix`, no step) at `at` or
+/// the newest grant's time if later; returns how many grants stopped.
+pub async fn stop_scoped_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    scope: &str,
+    prefix: &str,
+    by: &str,
+    at: i64,
+) -> Result<u64, errors::Error> {
+    let held = replicated_with(conn, org_id, scope, prefix).await?;
+    let at = held.iter().map(|g| g.granted_at).fold(at, i64::max);
+    let stopped = held.iter().filter(|g| g.operation != prefix).count();
+    delete_scoped_with(conn, org_id, scope, prefix).await?;
+    let mark = Model {
+        id: config::ider::ksuid(),
+        org_id: fit(org_id, 256),
+        user_email: String::new(),
+        tool: String::new(),
+        operation: fit(prefix, 128),
+        scope: fit(scope, 16),
+        chat_id: None,
+        granted_by: fit(by, 256),
+        granted_at: at,
+    };
+    insert_rows(conn, vec![mark]).await?;
+    Ok(u64::try_from(stopped).unwrap_or_default())
+}
+
+/// A grant as the super-cluster queue carries it to the other regions.
+pub fn to_json(grant: &Model) -> serde_json::Value {
+    serde_json::json!({
+        "id": grant.id,
+        "org_id": grant.org_id,
+        "user_email": grant.user_email,
+        "tool": grant.tool,
+        "operation": grant.operation,
+        "scope": grant.scope,
+        "chat_id": grant.chat_id,
+        "granted_by": grant.granted_by,
+        "granted_at": grant.granted_at,
+    })
+}
+
+/// [to_json]'s grant back; `None` for anything else.
+pub fn from_json(v: &serde_json::Value) -> Option<Model> {
+    let text = |key: &str| v.get(key)?.as_str().map(str::to_string);
+    Some(Model {
+        id: text("id")?,
+        org_id: text("org_id")?,
+        user_email: text("user_email")?,
+        tool: text("tool")?,
+        operation: text("operation")?,
+        scope: text("scope")?,
+        chat_id: text("chat_id"),
+        granted_by: text("granted_by")?,
+        granted_at: v.get("granted_at")?.as_i64()?,
+    })
+}
+
+/// Merges another region's grants under `prefix` into this region's: the later stop mark of the
+/// two stays, and a grant from either side stays only when it is newer than that mark.
+pub async fn merge_scoped_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    scope: &str,
+    prefix: &str,
+    incoming: &[Model],
+) -> Result<(), errors::Error> {
+    let held = replicated_with(conn, org_id, scope, prefix).await?;
+    let incoming = incoming
+        .iter()
+        .filter(|g| g.org_id == org_id && g.scope == scope && g.operation.starts_with(prefix));
+    let mut rows: Vec<Model> = Vec::new();
+    for row in held.iter().chain(incoming) {
+        if !rows.iter().any(|r| r.id == row.id) {
+            rows.push(row.clone());
+        }
+    }
+    let mark = rows
+        .iter()
+        .filter(|g| g.operation == prefix)
+        .max_by_key(|g| (g.granted_at, g.id.clone()))
+        .cloned();
+    let cut = mark.as_ref().map(|m| m.granted_at);
+    rows.retain(|g| g.operation != prefix && cut.is_none_or(|at| g.granted_at > at));
+    rows.extend(mark);
+    delete_scoped_with(conn, org_id, scope, prefix).await?;
+    insert_rows(conn, rows).await
 }
 
 /// The caller's grants that apply in `chat_id`: every `always` one and that chat's own.
@@ -228,6 +415,28 @@ pub async fn delete_by_org_with<C: ConnectionTrait>(
     Ok(result.rows_affected)
 }
 
+async fn insert_rows<C: ConnectionTrait>(conn: &C, rows: Vec<Model>) -> Result<(), errors::Error> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<ActiveModel> = rows
+        .into_iter()
+        .map(|g| ActiveModel {
+            id: Set(g.id),
+            org_id: Set(g.org_id),
+            user_email: Set(g.user_email),
+            tool: Set(g.tool),
+            operation: Set(g.operation),
+            scope: Set(g.scope),
+            chat_id: Set(g.chat_id),
+            granted_by: Set(g.granted_by),
+            granted_at: Set(g.granted_at),
+        })
+        .collect();
+    Entity::insert_many(rows).exec(conn).await.map_err(db_err)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use sea_orm::{Database, DatabaseConnection, Schema};
@@ -282,6 +491,11 @@ mod tests {
         insert_with(&db, &grant("b@x", SCOPE_ALWAYS, None), 4)
             .await
             .unwrap();
+        let standing = NewGrant {
+            operation: "f1:s1",
+            ..grant("a@x", SCOPE_AUTORESOLVE, None)
+        };
+        insert_with(&db, &standing, 5).await.unwrap();
         let ids = |grants: Vec<Model>| grants.into_iter().map(|g| g.id).collect::<Vec<_>>();
         let active = active_for_turn_with(&db, "o", "a@x", Some("c1"))
             .await
@@ -290,6 +504,80 @@ mod tests {
         let no_chat = active_for_turn_with(&db, "o", "a@x", None).await.unwrap();
         assert_eq!(ids(no_chat), vec![always.id]);
         assert_eq!(list_with(&db, "o", Some("b@x")).await.unwrap().len(), 1);
+        assert_eq!(list_with(&db, "o", Some("a@x")).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_stop_mark_keeps_a_late_copy_from_bringing_back_a_stopped_grant() {
+        let db = db().await;
+        let standing = |operation| NewGrant {
+            operation,
+            ..grant("a@x", SCOPE_AUTORESOLVE, None)
+        };
+        let stopped = insert_with(&db, &standing("f1:s1"), 6).await.unwrap();
+        let other = insert_with(&db, &standing("f2:s1"), 2).await.unwrap();
+        // A clock behind the grant's still stops it: the mark takes the grant's time.
+        let count = stop_scoped_with(&db, "o", SCOPE_AUTORESOLVE, "f1:", "b@x", 5).await;
+        assert_eq!(count.unwrap(), 1);
+        let at = |id: &str, operation: &str, granted_at| Model {
+            id: id.into(),
+            operation: operation.into(),
+            granted_at,
+            ..stopped.clone()
+        };
+        // (what another region sends, the grants held after it)
+        let steps: [(&str, Vec<Model>, Vec<&str>); 4] = [
+            (
+                "a late copy of the stopped grant",
+                vec![stopped.clone()],
+                vec![],
+            ),
+            (
+                "a grant made elsewhere after the Stop",
+                vec![stopped.clone(), at("g7", "f1:s7", 7)],
+                vec!["g7"],
+            ),
+            (
+                "a later Stop from elsewhere",
+                vec![at("m8", "f1:", 8)],
+                vec![],
+            ),
+            (
+                "an older Stop and a newer grant",
+                vec![at("m3", "f1:", 3), at("g9", "f1:s9", 9)],
+                vec!["g9"],
+            ),
+        ];
+        for (name, set, want) in steps {
+            merge_scoped_with(&db, "o", SCOPE_AUTORESOLVE, "f1:", &set)
+                .await
+                .unwrap();
+            let held = list_scoped_with(&db, "o", SCOPE_AUTORESOLVE, "f1:")
+                .await
+                .unwrap();
+            let held: Vec<&str> = held.iter().map(|g| g.id.as_str()).collect();
+            assert_eq!(held, want, "{name}");
+        }
+        // An approval that waited on the Stop commits a grant older than its mark; it is not used.
+        insert_with(&db, &standing("f1:s4"), 4).await.unwrap();
+        let held = list_scoped_with(&db, "o", SCOPE_AUTORESOLVE, "f1:").await;
+        assert_eq!(
+            held.unwrap()
+                .iter()
+                .map(|g| g.id.as_str())
+                .collect::<Vec<_>>(),
+            ["g9"]
+        );
+        let marks = replicated_with(&db, "o", SCOPE_AUTORESOLVE, "f1:")
+            .await
+            .unwrap();
+        let marks: Vec<i64> = marks
+            .iter()
+            .filter(|g| g.operation == "f1:")
+            .map(|g| g.granted_at)
+            .collect();
+        assert_eq!(marks, [8]);
+        assert!(get_with(&db, "o", &other.id).await.unwrap().is_some());
     }
 
     #[tokio::test]

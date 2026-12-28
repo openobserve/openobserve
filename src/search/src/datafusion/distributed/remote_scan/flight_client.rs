@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use arrow_flight::{Ticket, flight_service_client::FlightServiceClient};
-use config::{datafusion::request::FlightSearchRequest, meta::cluster::NodeInfo};
+use config::meta::cluster::NodeInfo;
 use datafusion::common::Result;
 use infra::client::grpc::{GrpcChannel, MetadataMap, get_cached_channel};
 use prost::Message;
@@ -26,6 +26,8 @@ use tonic::{
     metadata::{MetadataKey, MetadataValue},
     service::interceptor::InterceptedService,
 };
+
+use crate::datafusion::request::FlightSearchRequest;
 
 pub async fn make_flight_client(
     trace_id: String,

@@ -26,6 +26,7 @@ import {
   intervalToMicros,
   histogramKeyToMicros,
   formatRelativeTime,
+  formatCompactAge,
 } from "./errorIssueUtils";
 
 afterEach(() => {
@@ -676,5 +677,20 @@ describe("formatRelativeTime", () => {
     const result = formatRelativeTime(thirtySecondsAgoMicros);
 
     expect(result).toBe("30 seconds ago");
+  });
+
+  it.each([
+    ["7h 31m", (7 * 60 + 31) * 60_000, "7 hours ago", "7h"],
+    ["7h 10m", (7 * 60 + 10) * 60_000, "7 hours ago", "7h"],
+    ["1d 23h 59m", (47 * 60 + 59) * 60_000, "1 day ago", "1d"],
+    ["2m 45s", (2 * 60 + 45) * 1000, "2 minutes ago", "2m"],
+  ])("agrees with the compact age tile at %s", (_label, agoMs, sentence, tile) => {
+    const nowMs = Date.UTC(2026, 0, 1, 12, 0, 0);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(nowMs));
+    const micros = (nowMs - agoMs) * 1000;
+
+    expect(formatRelativeTime(micros)).toBe(sentence);
+    expect(formatCompactAge(micros)).toBe(tile);
   });
 });

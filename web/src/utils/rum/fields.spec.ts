@@ -18,7 +18,6 @@ import {
   normalizeTraceId,
   traceIdLookupVariants,
   rumFieldEqualsAnySql,
-  rumFieldEqualsSql,
   TRACE_ID_HEX_LENGTH,
 } from "@/utils/rum/fields";
 
@@ -104,12 +103,6 @@ describe("rumFieldEqualsAnySql", () => {
   it("uses only the spelling the stream has", () => {
     expect(rumFieldEqualsAnySql([{ name: "_oo_trace_id" }], "trace_id", ["a"])).toBe(
       "(_oo_trace_id = 'a')",
-    );
-  });
-
-  it("matches rumFieldEqualsSql for a single value", () => {
-    expect(rumFieldEqualsAnySql(schema, "trace_id", ["a"])).toBe(
-      rumFieldEqualsSql(schema, "trace_id", "a"),
     );
   });
 

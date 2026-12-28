@@ -488,7 +488,6 @@ export default defineComponent({
       variableRows.value.findLastIndex((v) => !isLibraryAttribute(v?.key)),
     );
     const templateValue = form.useStore((s: any) => (s.values?.template ?? "") as string);
-    const descriptionValue = form.useStore((s: any) => (s.values?.description ?? "") as string);
     const rowTemplateValue = form.useStore((s: any) => (s.values?.row_template ?? "") as string);
     const isForecastMode = form.useStore((s: any) => !!s.values?._ui?.forecast);
     const isComposite = form.useStore(
@@ -645,7 +644,6 @@ export default defineComponent({
       lastVariableIndex,
       isLibraryAttribute,
       templateValue,
-      descriptionValue,
       rowTemplateValue,
       isForecastMode,
       isComposite,

@@ -86,9 +86,28 @@ export async function ingestSpansAndWait(request, stream, spansByService) {
   return total;
 }
 
+/** Seeds one single-span trace per entry of `durationsMs`, named `${prefix}-<ms>ms`, a second apart so the default newest-first order is the entry order. */
+export async function seedRootSpans(request, stream, prefix, durationsMs) {
+  const lastEndMs = Date.now() - 60000;
+  const spans = durationsMs.map((ms, i) => {
+    const endNs = BigInt(lastEndMs - i * 1000) * 1000000n;
+    return {
+      traceId: hexId(16),
+      spanId: hexId(8),
+      name: `${prefix}-${ms}ms`,
+      kind: 2,
+      startTimeUnixNano: String(endNs - BigInt(ms) * 1000000n),
+      endTimeUnixNano: String(endNs),
+      attributes: [],
+      status: {},
+    };
+  });
+  await ingestSpansAndWait(request, stream, { [`${prefix}-svc`]: spans });
+}
+
 /** Posts JSON rows to the logs stream `stream` and waits until all of them are searchable over the last 6 hours. */
-export async function ingestLogsAndWait(request, stream, rows) {
-  await ingestRows(request, orgId(), stream, rows);
+export async function ingestLogsAndWait(request, stream, rows, { resendDropped = false } = {}) {
+  await ingestRows(request, orgId(), stream, rows, { resendDropped });
   const endUs = Date.now() * 1000 + 60e6;
   await waitForSearch(request, `SELECT count(*) AS n FROM "${stream}"`, {
     type: "logs",
@@ -158,6 +177,32 @@ export function oneSpanPerServicePayload(services) {
         ],
       };
     }),
+  };
+}
+
+/** One single-span trace per service and operation, each a 20 ms span a second older than the one before. */
+export function operationsPerServicePayload(services, operations, scopeName) {
+  const nowNs = BigInt(Date.now()) * 1000000n;
+  return {
+    resourceSpans: services.map((service) => ({
+      resource: { attributes: [stringAttr("service.name", service)] },
+      scopeSpans: [{
+        scope: { name: scopeName },
+        spans: operations.map((name, j) => {
+          const start = nowNs - BigInt(j + 1) * 1000000000n;
+          return {
+            traceId: hexId(16),
+            spanId: hexId(8),
+            name,
+            kind: 2,
+            startTimeUnixNano: String(start),
+            endTimeUnixNano: String(start + 20000000n),
+            attributes: [],
+            status: { code: 1 },
+          };
+        }),
+      }],
+    })),
   };
 }
 

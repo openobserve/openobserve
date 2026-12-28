@@ -20,8 +20,11 @@ import genAiAgentMappingService, {
   type GenAiAgentListItem,
 } from "@/services/gen-ai-agent-mapping.service";
 import { agentsApiAvailable, isTraceAgent, useLlmTraceStreams } from "./useLlmTraceStreams";
-import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
-import { ALL_AGENTS_VALUE, buildEnvTraceFilter } from "@/plugins/traces/llmAgentFilter";
+import {
+  ALL_AGENTS_VALUE,
+  buildAgentIdentityFilter,
+  buildEnvTraceFilter,
+} from "@/plugins/traces/llmAgentFilter";
 import { envOf, UNSET } from "./aiScopeOptions";
 
 export function useLlmPageScope(t: TranslateFn) {
@@ -79,7 +82,15 @@ export function useLlmPageScope(t: TranslateFn) {
   });
   const scope = computed(() =>
     [
-      agentName.value ? `gen_ai_agent_name = ${sqlLiteral(agentName.value)}` : "",
+      // The picked agent's subagents count toward it, as on the Insights dashboard.
+      agentName.value
+        ? buildAgentIdentityFilter(
+            agentName.value,
+            agents.value.find(
+              (a) => a.source_stream === stream.value && a.name === agentName.value,
+            ),
+          )
+        : "",
       env.value !== ALL_AGENTS_VALUE ? buildEnvTraceFilter(env.value, UNSET) : "",
     ]
       .filter(Boolean)

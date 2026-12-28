@@ -44,3 +44,12 @@ body:
       label: Alternatives considered
     validations:
       required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      description: A maintainer adds the `confirmed` label when the feature is accepted. Then you can open a PR with `Fixes #<this issue>` in the description.
+      options:
+        - label: I would like to work on this.
+          required: false

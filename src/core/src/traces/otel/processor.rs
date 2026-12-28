@@ -26,6 +26,7 @@ use config::{
         model_pricing::{
             COST_STATUS_COLUMN, CostStatus, MatchKind, ModelPricingDefinition, PricingContext,
         },
+        traces::GenAiSpanRole,
     },
     utils::{json, time::parse_timestamp_micro_from_value},
 };
@@ -35,15 +36,67 @@ use super::{
     attributes::{
         GenAiAttributes, GenAiExtensions, LangfuseAttributes, O2Attributes, OtelAttributes,
     },
+    emitter::{self, SpanView},
     extractors::{
         AgentExtractor, AgentIdentity, Evaluation, EvaluationExtractor, InputOutputExtractor,
         MetadataExtractor, ModelExtractor, ParametersExtractor, PromptExtractor, ProviderExtractor,
-        ScopeInfo, ServiceNameExtractor, ToolExtractor, UsageExtractor, is_generation_or_embedding,
-        map_to_gen_ai_operation_name,
+        ScopeInfo, ServiceNameExtractor, ToolExtractor, map_to_gen_ai_operation_name, usage::Usage,
     },
     pricing,
 };
 use crate::common::meta::traces::Event;
+
+/// Cost map keys and the span attribute each is stored under.
+const COST_ATTRIBUTES: &[(&str, &str)] = &[
+    ("input", GenAiExtensions::USAGE_COST_INPUT),
+    ("output", GenAiExtensions::USAGE_COST_OUTPUT),
+    (
+        "cache_read_input_tokens",
+        GenAiExtensions::USAGE_COST_CACHE_READ_INPUT,
+    ),
+    (
+        "cache_creation_input_tokens",
+        GenAiExtensions::USAGE_COST_CACHE_CREATION_INPUT,
+    ),
+    (
+        "estimated_without_cache",
+        GenAiExtensions::USAGE_COST_ESTIMATED_WITHOUT_CACHE,
+    ),
+    (
+        "cache_read_savings",
+        GenAiExtensions::USAGE_COST_CACHE_READ_SAVINGS,
+    ),
+    (
+        "net_cache_impact",
+        GenAiExtensions::USAGE_COST_NET_CACHE_IMPACT,
+    ),
+    ("total", GenAiAttributes::USAGE_COST),
+];
+
+/// Derived columns besides the cost components, by their dotted key.
+const DERIVED_KEYS: &[&str] = &[
+    GenAiAttributes::USAGE_INPUT_TOKENS,
+    GenAiAttributes::USAGE_OUTPUT_TOKENS,
+    GenAiAttributes::USAGE_TOTAL_TOKENS,
+    GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS,
+    GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS,
+    GenAiAttributes::USAGE_REASONING_OUTPUT_TOKENS,
+    GenAiExtensions::SPAN_ROLE,
+    GenAiExtensions::ROOT_AGENT_NAME,
+    GenAiExtensions::ROOT_AGENT_ID,
+    GenAiExtensions::USAGE_COST_STATUS,
+];
+
+/// The stored columns of [`DERIVED_KEYS`] and [`COST_ATTRIBUTES`].
+static DERIVED_COLUMNS: std::sync::LazyLock<std::collections::HashSet<String>> =
+    std::sync::LazyLock::new(|| {
+        DERIVED_KEYS
+            .iter()
+            .copied()
+            .chain(COST_ATTRIBUTES.iter().map(|(_, attribute)| *attribute))
+            .map(|key| config::utils::flatten::format_label_name_cow(key).into_owned())
+            .collect()
+    });
 
 /// OTLP span fields the processor needs besides the attributes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -60,6 +113,8 @@ pub struct SpanContext<'a> {
 /// Captures all information needed before I/O attribute cleanup.
 struct SpanExtractions {
     op_name: &'static str,
+    /// How the span's usage counts in totals; only `call` spans are estimated and priced.
+    role: GenAiSpanRole,
     /// Response model, else request model: pricing, tokenization, stored response model.
     model_name: Option<String>,
     /// Model named by response attributes only.
@@ -68,8 +123,9 @@ struct SpanExtractions {
     input: Option<json::Value>,
     output: Option<json::Value>,
     model_params: HashMap<String, String>,
-    usage: HashMap<String, i64>,
-    input_includes_cache: bool,
+    /// Reported usage, normalised to the stored convention.
+    usage: Usage,
+    /// Emitter-reported USD cost.
     cost: HashMap<String, f64>,
     user_id: Option<String>,
     session_id: Option<String>,
@@ -92,7 +148,6 @@ pub struct OtelIngestionProcessor {
     provider_extractor: ProviderExtractor,
     input_output_extractor: InputOutputExtractor,
     parameters_extractor: ParametersExtractor,
-    usage_extractor: UsageExtractor,
     metadata_extractor: MetadataExtractor,
     prompt_extractor: PromptExtractor,
     tool_extractor: ToolExtractor,
@@ -138,7 +193,6 @@ impl OtelIngestionProcessor {
             provider_extractor: ProviderExtractor,
             input_output_extractor: InputOutputExtractor,
             parameters_extractor: ParametersExtractor,
-            usage_extractor: UsageExtractor,
             metadata_extractor: MetadataExtractor,
             prompt_extractor: PromptExtractor,
             tool_extractor: ToolExtractor,
@@ -245,32 +299,44 @@ impl OtelIngestionProcessor {
             span_name: (!span.name.is_empty()).then_some(span.name),
         };
         let scope_name_default = scope_name.unwrap_or("");
+        let view = SpanView {
+            attributes: span_attributes,
+            scope: scope_name_default,
+            name: span.name,
+        };
+        let profile = emitter::detect(&view).profile();
 
         let op_name =
             map_to_gen_ai_operation_name(span_attributes, resource_attributes, Some(&scope_info));
-        let model_name = self.model_extractor.extract(span_attributes);
-        let provider_name = self.provider_extractor.extract(span_attributes);
+        let model_name = profile
+            .first_str(&view, profile.model_keys)
+            .or_else(|| self.model_extractor.extract(span_attributes));
+        let provider_name = profile
+            .first_str(&view, profile.provider_keys)
+            .or_else(|| self.provider_extractor.extract(span_attributes));
         let (input, output) =
             self.input_output_extractor
                 .extract(events, span_attributes, scope_name_default);
         let model_params = self
             .parameters_extractor
             .extract(span_attributes, scope_name_default);
-        let usage_details = self
-            .usage_extractor
-            .extract_usage_details(span_attributes, scope_name_default);
-        let cost = self.usage_extractor.extract_cost(span_attributes);
+        let usage = profile.usage(&view);
+        let cost = profile.cost(&view);
+        let role = profile.role(&view, op_name, &usage, !cost.is_empty());
         let user_id = self
             .metadata_extractor
             .extract_user_id(span_attributes, resource_attributes);
-        let session_id = self
-            .metadata_extractor
-            .extract_session_id(span_attributes, resource_attributes);
+        let session_id = profile.first_str(&view, profile.session_keys).or_else(|| {
+            self.metadata_extractor
+                .extract_session_id(span_attributes, resource_attributes)
+        });
         let prompt = self.prompt_extractor.extract(span_attributes);
         let completion_start_time = span_attributes
             .get(LangfuseAttributes::COMPLETION_START_TIME)
             .and_then(|v| parse_timestamp_micro_from_value(v).ok().map(|(ts, _)| ts));
-        let tool_name = self.tool_extractor.extract_tool_name(span_attributes);
+        let tool_name = profile
+            .first_str(&view, profile.tool_name_keys)
+            .or_else(|| self.tool_extractor.extract_tool_name(span_attributes));
         let tool_call_id = self.tool_extractor.extract_tool_call_id(span_attributes);
         let tool_call_arguments = self
             .tool_extractor
@@ -278,28 +344,26 @@ impl OtelIngestionProcessor {
         let tool_call_result = self
             .tool_extractor
             .extract_tool_call_result(span_attributes);
-        let agent = self.agent_extractor.extract(
-            span_attributes,
-            resource_attributes,
-            agent_mapping_config,
-        );
+        let agent = self
+            .agent_extractor
+            .extract(span_attributes, resource_attributes, agent_mapping_config)
+            .with_emitter_agent(profile.agent(&view, resource_attributes));
         let evaluation = self.evaluation_extractor.extract(span_attributes);
-        let failed_without_usage =
-            span.is_error && usage_details.usage.is_empty() && cost.is_empty();
+        let failed_without_usage = span.is_error && usage.is_empty() && cost.is_empty();
         let response_model = failed_without_usage
             .then(|| self.model_extractor.extract_response_model(span_attributes))
             .flatten();
 
         SpanExtractions {
             op_name,
+            role,
             model_name,
             response_model,
             provider_name,
             input,
             output,
             model_params,
-            usage: usage_details.usage,
-            input_includes_cache: usage_details.input_includes_cache,
+            usage,
             cost,
             user_id,
             session_id,
@@ -319,10 +383,8 @@ impl OtelIngestionProcessor {
 
     // ── Phase 2: Compute usage, cost, and defaults ─────────────────────────
 
-    /// Returns token usage, cost components and, for a model not priced exactly at a non-zero
-    /// cost, its [`CostStatus`]. An unpriced span gets no cost entries, not a zero total.
-    /// `org_pricing_entries` is `None` when model pricing is disabled: nothing is priced and
-    /// no span is marked.
+    /// Usage, cost components and, unless priced exactly at a non-zero cost, a [`CostStatus`].
+    /// Only `call` spans are estimated and priced; an unpriced span gets no cost entries.
     fn compute_usage_and_cost(
         &self,
         extracted: &SpanExtractions,
@@ -330,51 +392,59 @@ impl OtelIngestionProcessor {
         resource_attributes: &HashMap<String, json::Value>,
         org_pricing_entries: Option<&[CachedModelPricing]>,
         span_start_nanos: u64,
-    ) -> (
-        HashMap<String, i64>,
-        HashMap<String, f64>,
-        Option<CostStatus>,
-    ) {
-        let mut usage = extracted.usage.clone();
+    ) -> (Usage, HashMap<String, f64>, Option<CostStatus>) {
+        let mut usage = extracted.usage;
+        match extracted.role {
+            GenAiSpanRole::Call => {}
+            // A copy of a call's usage, often in an undecidable cache convention (a Vercel
+            // root sums steps whose provider metadata only the steps carry): store none.
+            GenAiSpanRole::Wrapper | GenAiSpanRole::Duplicate => {
+                return (Usage::default(), HashMap::new(), None);
+            }
+            // Readers fall back to an agent span's own reported cost when a trace has no call.
+            GenAiSpanRole::Aggregate | GenAiSpanRole::Other => {
+                let mut cost = extracted.cost.clone();
+                if !cost.is_empty() && !cost.contains_key("total") {
+                    cost.insert("total".to_string(), actual_cost_total(&cost));
+                }
+                return (usage.with_lower_bounds(), cost, None);
+            }
+        }
         let mut cost = extracted.cost.clone();
-        let mut input_includes_cache = extracted.input_includes_cache;
         let mut cost_status = None;
         let mut zero_priced = false;
 
         // Estimating tokens for a failed call with no usage would invent a cost.
-        if is_generation_or_embedding(extracted.op_name) && !extracted.failed_without_usage {
+        if !extracted.failed_without_usage {
             // Zero means the payload carried no start time; treat it as unknown rather
             // than as 1970-01-01, which would land every such span in a time-of-day tier.
             let span_ts_micros = (span_start_nanos != 0)
                 .then(|| i64::try_from(span_start_nanos / 1_000).unwrap_or(i64::MAX));
             let tokenizer_key: &str = extracted.model_name.as_deref().unwrap_or("");
 
-            if let Some(v) = &extracted.input
-                && !usage.contains_key("input")
+            if usage.input.is_none()
+                && let Some(v) = &extracted.input
             {
                 let prompt = message_text(v);
-                let prompt_tokens = pricing::calculate_token_count(tokenizer_key, &prompt);
-                usage.insert("input".to_string(), prompt_tokens);
-                input_includes_cache = true;
+                usage.input = Some(pricing::calculate_token_count(tokenizer_key, &prompt));
             }
             // An embedding's output is a vector, not generated tokens.
             if extracted.op_name != "embeddings"
+                && usage.output.is_none()
                 && let Some(v) = &extracted.output
-                && !usage.contains_key("output")
             {
                 let output_text = message_text(v);
-                let output_tokens = pricing::calculate_token_count(tokenizer_key, &output_text);
-                usage.insert("output".to_string(), output_tokens);
+                // Reasoning and audio tokens are not in the visible text.
+                usage.output = Some(
+                    pricing::calculate_token_count(tokenizer_key, &output_text)
+                        .saturating_add(usage.hidden_output()),
+                );
             }
+            usage = usage.with_lower_bounds();
+            fill_call_defaults(&mut usage);
+            let has_tokens = usage.total.is_some_and(|tokens| tokens > 0);
 
-            if !usage.contains_key("input") {
-                usage.insert("input".to_string(), 0);
-            }
-            if !usage.contains_key("output") {
-                usage.insert("output".to_string(), 0);
-            }
-
-            let (billable_usage, tier_usage) = build_pricing_usage(&usage, input_includes_cache);
+            let (billable_usage, tier_usage) = build_pricing_usage(&usage);
 
             // Resolve only for spans without a client-reported cost; the lookup runs regexes.
             // A span with tokens but no model name has nothing to price: it is unpriced, not
@@ -383,7 +453,7 @@ impl OtelIngestionProcessor {
             if cost.is_empty()
                 && org_pricing_entries.is_some()
                 && extracted.model_name.is_none()
-                && usage.values().any(|&v| v > 0)
+                && has_tokens
             {
                 cost_status = Some(CostStatus::Unpriced);
             } else if cost.is_empty()
@@ -438,32 +508,15 @@ impl OtelIngestionProcessor {
                         cost.values_mut().for_each(|v| *v = round_cost(*v));
                     }
                 }
-                if !priced && usage.values().any(|&tokens| tokens > 0) {
+                if !priced && has_tokens {
                     cost_status = Some(CostStatus::Unpriced);
                 }
             }
         }
+        fill_call_defaults(&mut usage);
 
-        // Ensure usage defaults (input, output, total).
-        if !usage.contains_key("input") {
-            usage.insert("input".to_string(), 0);
-        }
-        if !usage.contains_key("output") {
-            usage.insert("output".to_string(), 0);
-        }
-        if !usage.contains_key("total") {
-            let input = usage.get("input").copied().unwrap_or(0);
-            let output = usage.get("output").copied().unwrap_or(0);
-            let cache_input = if input_includes_cache {
-                0
-            } else {
-                cache_input_tokens(&usage)
-            };
-            usage.insert("total".to_string(), input + cache_input + output);
-        }
-
-        // Ensure cost total (sum all components, not just input+output). An unpriced span keeps
-        // no cost at all so readers can tell "no price" from "free".
+        // The total sums every component. An unpriced span keeps no cost at all, so readers
+        // can tell "no price" from "free".
         if cost_status != Some(CostStatus::Unpriced) && !cost.contains_key("total") {
             let total = actual_cost_total(&cost);
             cost.insert("total".to_string(), total);
@@ -484,7 +537,7 @@ impl OtelIngestionProcessor {
         &self,
         span_attributes: &mut HashMap<String, json::Value>,
         extracted: &SpanExtractions,
-        usage: &HashMap<String, i64>,
+        usage: &Usage,
         cost: &HashMap<String, f64>,
         cost_status: Option<CostStatus>,
     ) {
@@ -535,105 +588,69 @@ impl OtelIngestionProcessor {
             span_attributes.insert(format!("gen_ai.request.{key}"), json::json!(value));
         }
 
-        // Token usage as individual scalar attributes.
-        if let Some(&v) = usage.get("input") {
-            insert_if_absent(
-                span_attributes,
-                GenAiAttributes::USAGE_INPUT_TOKENS,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = usage.get("output") {
-            insert_if_absent(
-                span_attributes,
-                GenAiAttributes::USAGE_OUTPUT_TOKENS,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = usage.get("total") {
-            insert_if_absent(
-                span_attributes,
-                GenAiAttributes::USAGE_TOTAL_TOKENS,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = usage.get("cache_read_input_tokens") {
-            insert_if_absent(
-                span_attributes,
-                GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = usage.get("cache_creation_input_tokens") {
-            insert_if_absent(
-                span_attributes,
-                GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS,
-                json::json!(v),
-            );
+        // Any client attribute that flattens to a derived column would collide with the value
+        // ingest writes, or leave a value where ingest derived none.
+        span_attributes.retain(|key, _| {
+            !DERIVED_COLUMNS.contains(config::utils::flatten::format_label_name_cow(key).as_ref())
+        });
+        // A nested attribute flattens to `<key>_<subkey>`, which can be a derived column too.
+        for (key, value) in span_attributes.iter_mut() {
+            if let json::Value::Object(map) = value {
+                scrub_derived_objects(&config::utils::flatten::format_label_name_cow(key), map);
+            }
         }
 
-        // Cost: per-direction breakdown + total.
-        if let Some(&v) = cost.get("input") {
-            insert_if_absent(
-                span_attributes,
-                GenAiExtensions::USAGE_COST_INPUT,
-                json::json!(v),
-            );
+        span_attributes.insert(
+            GenAiExtensions::SPAN_ROLE.to_string(),
+            json::json!(extracted.role.as_str()),
+        );
+
+        // Stored usage is exactly the normalised usage: it overwrites the emitter's own value
+        // under the same key, and a span with none of its own (wrapper, duplicate) keeps none.
+        for (key, value) in [
+            (GenAiAttributes::USAGE_INPUT_TOKENS, usage.input),
+            (GenAiAttributes::USAGE_OUTPUT_TOKENS, usage.output),
+            (GenAiAttributes::USAGE_TOTAL_TOKENS, usage.total),
+            (
+                GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS,
+                usage.cache_read,
+            ),
+            (
+                GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS,
+                usage.cache_write,
+            ),
+            (
+                GenAiAttributes::USAGE_REASONING_OUTPUT_TOKENS,
+                usage.reasoning,
+            ),
+        ] {
+            match value {
+                Some(v) => span_attributes.insert(key.to_string(), json::json!(v)),
+                None => span_attributes.remove(key),
+            };
         }
-        if let Some(&v) = cost.get("output") {
-            insert_if_absent(
-                span_attributes,
-                GenAiExtensions::USAGE_COST_OUTPUT,
-                json::json!(v),
-            );
+        // Spellings that flatten to the same stored column; left in place, flattening would
+        // pick one of the two values at random.
+        for alias in [
+            "gen_ai.usage.cache_read_input_tokens",
+            "gen_ai.usage.cache_creation_input_tokens",
+        ] {
+            span_attributes.remove(alias);
         }
-        if let Some(&v) = cost.get("cache_read_input_tokens") {
-            insert_if_absent(
-                span_attributes,
-                GenAiExtensions::USAGE_COST_CACHE_READ_INPUT,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = cost.get("cache_creation_input_tokens") {
-            insert_if_absent(
-                span_attributes,
-                GenAiExtensions::USAGE_COST_CACHE_CREATION_INPUT,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = cost.get("estimated_without_cache") {
-            insert_if_absent(
-                span_attributes,
-                GenAiExtensions::USAGE_COST_ESTIMATED_WITHOUT_CACHE,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = cost.get("cache_read_savings") {
-            insert_if_absent(
-                span_attributes,
-                GenAiExtensions::USAGE_COST_CACHE_READ_SAVINGS,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = cost.get("net_cache_impact") {
-            insert_if_absent(
-                span_attributes,
-                GenAiExtensions::USAGE_COST_NET_CACHE_IMPACT,
-                json::json!(v),
-            );
-        }
-        if let Some(&v) = cost.get("total") {
-            insert_if_absent(span_attributes, GenAiAttributes::USAGE_COST, json::json!(v));
+
+        // Stored cost is what ingest priced or the emitter reported. Any other component is
+        // removed, so a client-sent zero or a wrapper's copy is not stored as a price.
+        for (key, attribute) in COST_ATTRIBUTES {
+            match cost.get(*key) {
+                Some(v) => span_attributes.insert(attribute.to_string(), json::json!(v)),
+                None => span_attributes.remove(*attribute),
+            };
         }
         // Only ingest sets the marker; a client-sent value in either spelling (both flatten to
         // the same column) would fake one or collide with the ingest value.
         span_attributes.remove(GenAiExtensions::USAGE_COST_STATUS);
         span_attributes.remove(COST_STATUS_COLUMN);
         if let Some(status) = cost_status {
-            if status == CostStatus::Unpriced {
-                // A client-sent zero is not a price; leave the cost null.
-                span_attributes.remove(GenAiAttributes::USAGE_COST);
-            }
             span_attributes.insert(
                 GenAiExtensions::USAGE_COST_STATUS.to_string(),
                 json::json!(status.as_str()),
@@ -712,6 +729,20 @@ impl OtelIngestionProcessor {
 
         if let Some(ref agent_id) = extracted.agent.id {
             span_attributes.insert(GenAiAttributes::AGENT_ID.to_string(), json::json!(agent_id));
+        }
+
+        if let Some(root) = &extracted.agent.root {
+            span_attributes.insert(
+                GenAiExtensions::ROOT_AGENT_NAME.to_string(),
+                json::json!(root),
+            );
+        }
+
+        if let Some(root_id) = &extracted.agent.root_id {
+            span_attributes.insert(
+                GenAiExtensions::ROOT_AGENT_ID.to_string(),
+                json::json!(root_id),
+            );
         }
 
         // Environment and version, normalized to their canonical span keys so
@@ -871,51 +902,54 @@ fn is_reserved_resource_key(raw: &str) -> bool {
         .contains(&config::utils::flatten::format_label_name_cow(&stored).as_ref())
 }
 
-fn build_pricing_usage(
-    usage: &HashMap<String, i64>,
-    input_includes_cache: bool,
-) -> (HashMap<String, i64>, HashMap<String, i64>) {
-    let cache_input = cache_input_tokens(usage);
-    let input = usage.get("input").copied().unwrap_or_default();
-    let output = usage.get("output").copied().unwrap_or_default();
-    let context_input = if input_includes_cache {
-        input
-    } else {
-        input.saturating_add(cache_input)
-    };
-
-    let mut billable_usage = usage.clone();
-    let billable_input = if input_includes_cache {
-        input.saturating_sub(cache_input)
-    } else {
-        input
-    };
-    billable_usage.insert("input".to_string(), billable_input);
-    billable_usage
-        .entry("total".to_string())
-        .or_insert_with(|| billable_input.saturating_add(output));
-
-    let mut tier_usage = usage.clone();
-    tier_usage.insert("input".to_string(), context_input);
-    let context_total = context_input.saturating_add(output);
-    let tier_total = tier_usage.get("total").copied().unwrap_or_default();
-    if context_total > tier_total {
-        tier_usage.insert("total".to_string(), context_total);
-    }
-
-    (billable_usage, tier_usage)
+fn scrub_derived_objects(prefix: &str, map: &mut json::Map<String, json::Value>) {
+    map.retain(|key, value| {
+        let name = format!(
+            "{prefix}_{}",
+            config::utils::flatten::format_label_name_cow(key)
+        );
+        if DERIVED_COLUMNS.contains(&name) {
+            return false;
+        }
+        if let json::Value::Object(inner) = value {
+            scrub_derived_objects(&name, inner);
+        }
+        true
+    });
 }
 
-fn cache_input_tokens(usage: &HashMap<String, i64>) -> i64 {
-    let cache_read = usage
-        .get("cache_read_input_tokens")
-        .copied()
-        .unwrap_or_default();
-    let cache_creation = usage
-        .get("cache_creation_input_tokens")
-        .copied()
-        .unwrap_or_default();
-    cache_read.saturating_add(cache_creation)
+/// A call always stores input, output and total, estimated or zero.
+fn fill_call_defaults(usage: &mut Usage) {
+    let input = *usage.input.get_or_insert(0);
+    let output = *usage.output.get_or_insert(0);
+    usage.total = usage.total.max(Some(input.saturating_add(output)));
+}
+
+/// Usage keyed by price: billable input excludes the cache, priced at its own rates; the tier
+/// (context-length) input is the whole prompt.
+fn build_pricing_usage(usage: &Usage) -> (HashMap<String, i64>, HashMap<String, i64>) {
+    let input = usage.input.unwrap_or_default();
+    let output = usage.output.unwrap_or_default();
+    let total = usage
+        .total
+        .unwrap_or_default()
+        .max(input.saturating_add(output));
+    let mut base = HashMap::from([("output".to_string(), output), ("total".to_string(), total)]);
+    if let Some(v) = usage.cache_read {
+        base.insert("cache_read_input_tokens".to_string(), v);
+    }
+    if let Some(v) = usage.cache_write {
+        base.insert("cache_creation_input_tokens".to_string(), v);
+    }
+
+    let mut billable_usage = base.clone();
+    billable_usage.insert(
+        "input".to_string(),
+        input.saturating_sub(usage.cache()).max(0),
+    );
+    let mut tier_usage = base;
+    tier_usage.insert("input".to_string(), input);
+    (billable_usage, tier_usage)
 }
 
 /// Text a tokenizer should count: message `content`/`text` parts and tool-call arguments only.
@@ -1006,14 +1040,6 @@ fn push_text(out: &mut String, text: &str) {
     out.push_str(text);
 }
 
-fn insert_if_absent(
-    span_attributes: &mut HashMap<String, json::Value>,
-    key: &str,
-    value: json::Value,
-) {
-    span_attributes.entry(key.to_string()).or_insert(value);
-}
-
 fn add_cache_derived_costs(
     cost: &mut HashMap<String, f64>,
     usage: &HashMap<String, i64>,
@@ -1072,6 +1098,7 @@ fn round_cost(value: f64) -> f64 {
 }
 
 fn actual_cost_total(cost: &HashMap<String, f64>) -> f64 {
+    // `Iterator::sum` of f64 starts at -0.0, which an empty cost would store as its total.
     cost.iter()
         .filter(|(key, _)| {
             !matches!(
@@ -1079,8 +1106,7 @@ fn actual_cost_total(cost: &HashMap<String, f64>) -> f64 {
                 "total" | "estimated_without_cache" | "cache_read_savings" | "net_cache_impact"
             )
         })
-        .map(|(_, value)| *value)
-        .sum()
+        .fold(0.0, |total, (_, value)| total + value)
 }
 
 #[cfg(test)]
@@ -2066,6 +2092,9 @@ mod tests {
             0,
         );
         assert_eq!(cost_status(&no_tokens), None);
+        let total = get_f64(&no_tokens, GenAiAttributes::USAGE_COST).expect("cost stored");
+        assert_eq!(total, 0.0);
+        assert!(total.is_sign_positive(), "stored cost is -0.0");
     }
 
     #[test]
@@ -2459,11 +2488,12 @@ mod tests {
             0,
         );
 
+        // Stored input includes the cache: 300 misses + 700 hits.
         assert_eq!(
             span_attrs
                 .get(GenAiAttributes::USAGE_INPUT_TOKENS)
                 .and_then(|v| v.as_i64()),
-            Some(300)
+            Some(1000)
         );
         assert_eq!(
             span_attrs
@@ -2551,11 +2581,12 @@ mod tests {
             .and_then(|v| v.as_f64())
             .unwrap();
 
+        // Stored input includes the cache: 13 890 uncached + 49 920 cached.
         assert_eq!(
             span_attrs
                 .get(GenAiAttributes::USAGE_INPUT_TOKENS)
                 .and_then(|v| v.as_i64()),
-            Some(13_890)
+            Some(63_810)
         );
         assert_eq!(
             span_attrs
@@ -2877,20 +2908,21 @@ mod tests {
             pricing,
         );
 
-        // Wrapper: an aggregate, keeps the real usage, is not priced.
+        // Wrapper: a copy of the call's usage, so it stores none and is never counted or priced.
         assert_eq!(
             get_str(&wrapper, GenAiAttributes::OPERATION_NAME),
             Some("invoke_workflow")
         );
-        assert_eq!(
-            get_i64(&wrapper, GenAiAttributes::USAGE_INPUT_TOKENS),
-            Some(30)
-        );
+        assert_eq!(get_i64(&wrapper, GenAiAttributes::USAGE_INPUT_TOKENS), None);
         assert_eq!(
             get_i64(&wrapper, GenAiAttributes::USAGE_OUTPUT_TOKENS),
-            Some(12)
+            None
         );
-        assert_eq!(get_f64(&wrapper, GenAiAttributes::USAGE_COST), Some(0.0));
+        assert_eq!(
+            get_str(&wrapper, GenAiExtensions::SPAN_ROLE),
+            Some("wrapper")
+        );
+        assert_eq!(get_f64(&wrapper, GenAiAttributes::USAGE_COST), None);
         assert!(!wrapper.contains_key(GenAiExtensions::USAGE_COST_INPUT));
 
         // Provider call: priced from the provider usage (gpt-4o $2.50/$10.00 per 1M).
@@ -2933,16 +2965,13 @@ mod tests {
             get_str(&wrapper, GenAiAttributes::OPERATION_NAME),
             Some("invoke_workflow")
         );
-        // No estimation on an aggregate span.
-        assert_eq!(
-            get_i64(&wrapper, GenAiAttributes::USAGE_INPUT_TOKENS),
-            Some(0)
-        );
+        // A wrapper is never estimated: it reported no usage, so it stores none.
+        assert_eq!(get_i64(&wrapper, GenAiAttributes::USAGE_INPUT_TOKENS), None);
         assert_eq!(
             get_i64(&wrapper, GenAiAttributes::USAGE_OUTPUT_TOKENS),
-            Some(0)
+            None
         );
-        assert_eq!(get_f64(&wrapper, GenAiAttributes::USAGE_COST), Some(0.0));
+        assert_eq!(get_f64(&wrapper, GenAiAttributes::USAGE_COST), None);
     }
 
     /// Anthropic-like per-1M prices: input $3, output $15, cache read $0.30, cache write $3.75.
@@ -3296,5 +3325,1798 @@ mod tests {
             get_i64(&span_attrs, GenAiAttributes::USAGE_OUTPUT_TOKENS),
             Some(pricing::calculate_token_count("gpt-4o", arguments))
         );
+    }
+
+    /// One fixture per emitter bug fixed by the profiles; attributes as the cited SDK writes them.
+    mod emitter_profiles {
+        use super::*;
+
+        fn run(
+            pairs: &[(&str, json::Value)],
+            scope: &str,
+            name: &str,
+            pricing: &[CachedModelPricing],
+        ) -> HashMap<String, json::Value> {
+            let mut span = attrs(pairs);
+            process_ctx(
+                &mut span,
+                Some(scope),
+                SpanContext {
+                    name,
+                    ..Default::default()
+                },
+                pricing,
+            );
+            span
+        }
+
+        /// Span attributes as a fixture lists them.
+        type Pairs = Vec<(&'static str, json::Value)>;
+
+        fn role(span: &HashMap<String, json::Value>) -> Option<&str> {
+            get_str(span, GenAiExtensions::SPAN_ROLE)
+        }
+
+        fn cost(span: &HashMap<String, json::Value>) -> Option<f64> {
+            get_f64(span, GenAiAttributes::USAGE_COST)
+        }
+
+        fn assert_close(actual: Option<f64>, expected: f64) {
+            let actual = actual.expect("cost stored");
+            assert!((actual - expected).abs() < 1e-12, "{actual} != {expected}");
+        }
+
+        /// Stored input includes cache; cache read 700 / write 100 priced at cache rates.
+        fn assert_cache_split(span: &HashMap<String, json::Value>, input: i64) {
+            assert_eq!(
+                get_i64(span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(input)
+            );
+            assert_eq!(
+                get_i64(span, GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS),
+                Some(700)
+            );
+            assert_eq!(
+                get_i64(span, GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS),
+                Some(100)
+            );
+        }
+
+        /// Price of `uncached` input + 100 output + 700 cache read + 100 cache write.
+        fn cache_cost(uncached: f64) -> f64 {
+            uncached * 3e-6 + 100.0 * 1.5e-5 + 700.0 * 3e-7 + 100.0 * 3.75e-6
+        }
+
+        /// A Claude Code span as its exporter writes it, under the default service name.
+        fn claude_code(name: &str, pairs: &[(&str, json::Value)]) -> HashMap<String, json::Value> {
+            claude_code_span(
+                SpanContext {
+                    name,
+                    ..Default::default()
+                },
+                pairs,
+            )
+        }
+
+        fn claude_code_span(
+            context: SpanContext<'_>,
+            pairs: &[(&str, json::Value)],
+        ) -> HashMap<String, json::Value> {
+            let mut span = attrs(pairs);
+            OtelIngestionProcessor::new().process_span_with_pricing_and_agent_mapping(
+                &mut span,
+                &attrs(&[("service.name", json::json!("claude-code"))]),
+                Some("com.anthropic.claude_code"),
+                &[],
+                Some(&cache_pricing()),
+                context,
+                &GenAiAgentMappingConfig::default(),
+            );
+            span
+        }
+
+        #[test]
+        fn claude_code_model_call_is_priced_from_its_bare_string_counts() {
+            // A v2.1 `claude_code.llm_request` span: counts are strings, input leaves cache out.
+            let span = claude_code(
+                "claude_code.llm_request",
+                &[
+                    ("span.type", json::json!("llm_request")),
+                    ("model", json::json!("claude-cache[1m]")),
+                    ("gen_ai.request.model", json::json!("claude-cache[1m]")),
+                    ("query_source_safe", json::json!("sdk")),
+                    ("input_tokens", json::json!("200")),
+                    ("output_tokens", json::json!("100")),
+                    ("cache_read_tokens", json::json!("700")),
+                    ("cache_creation_tokens", json::json!("100")),
+                    ("session.id", json::json!("sess-1")),
+                ],
+            );
+            assert_eq!(
+                get_str(&span, GenAiAttributes::OPERATION_NAME),
+                Some("chat")
+            );
+            assert_eq!(role(&span), Some("call"));
+            assert_cache_split(&span, 1000);
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_TOTAL_TOKENS),
+                Some(1100)
+            );
+            assert_close(cost(&span), cache_cost(200.0));
+            // `[1m]` is not part of the model id, so the price is not an approximate one.
+            assert_eq!(get_str(&span, GenAiExtensions::USAGE_COST_STATUS), None);
+            // The main session names no agent: it is the service.
+            assert_eq!(
+                get_str(&span, GenAiAttributes::AGENT_NAME),
+                Some("claude-code")
+            );
+            assert_eq!(
+                get_str(&span, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+        }
+
+        #[test]
+        fn claude_code_subagent_spans_roll_up_to_the_main_agent() {
+            let run_id = ("agent_id", json::json!("a3f2c1b4d5e6f7a80"));
+            let call = claude_code(
+                "claude_code.llm_request",
+                &[
+                    run_id.clone(),
+                    ("model", json::json!("claude-cache")),
+                    (
+                        "query_source_safe",
+                        json::json!("agent.builtin.general-purpose"),
+                    ),
+                    ("input_tokens", json::json!("5")),
+                    ("output_tokens", json::json!("7")),
+                ],
+            );
+            assert_eq!(
+                get_str(&call, GenAiAttributes::AGENT_NAME),
+                Some("general-purpose")
+            );
+            assert_eq!(
+                get_str(&call, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+            // The per-run id is not an agent id; it stays on the span under its own name.
+            assert_eq!(get_str(&call, GenAiAttributes::AGENT_ID), None);
+            assert_eq!(get_str(&call, GenAiExtensions::ROOT_AGENT_ID), None);
+            assert_eq!(get_str(&call, "agent_id"), Some("a3f2c1b4d5e6f7a80"));
+
+            let tool = claude_code(
+                "claude_code.tool",
+                &[
+                    run_id,
+                    ("tool_name", json::json!("Bash")),
+                    ("gen_ai.tool.call.id", json::json!("toolu_01")),
+                ],
+            );
+            assert_eq!(
+                get_str(&tool, GenAiAttributes::OPERATION_NAME),
+                Some("execute_tool")
+            );
+            assert_eq!(role(&tool), Some("other"));
+            assert_eq!(get_str(&tool, GenAiAttributes::TOOL_NAME), Some("Bash"));
+            // A subagent's tool span does not say which type of subagent ran it.
+            assert_eq!(get_str(&tool, GenAiAttributes::AGENT_NAME), None);
+            assert_eq!(get_str(&tool, GenAiAttributes::AGENT_ID), None);
+            assert_eq!(
+                get_str(&tool, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+            assert_eq!(cost(&tool), None);
+
+            let turn = claude_code("claude_code.interaction", &[]);
+            assert_eq!(
+                get_str(&turn, GenAiAttributes::OPERATION_NAME),
+                Some("invoke_agent")
+            );
+            assert_eq!(role(&turn), Some("aggregate"));
+            let wait = claude_code("claude_code.tool.blocked_on_user", &[]);
+            assert_eq!(
+                get_str(&wait, GenAiAttributes::OPERATION_NAME),
+                Some("span")
+            );
+            assert_eq!(get_str(&wait, GenAiAttributes::AGENT_NAME), None);
+        }
+
+        #[test]
+        fn claude_code_spec_counts_are_read_only_without_the_bare_counts() {
+            // A span that reached us with the spec's counts only: their input includes cache.
+            let mut pairs = vec![
+                ("model", json::json!("claude-cache")),
+                ("gen_ai.usage.input_tokens", json::json!(1000)),
+                ("gen_ai.usage.output_tokens", json::json!(100)),
+                ("gen_ai.usage.cache_read.input_tokens", json::json!(700)),
+                ("gen_ai.usage.cache_write.input_tokens", json::json!(100)),
+            ];
+            let spec_only = claude_code("claude_code.llm_request", &pairs);
+            assert_eq!(role(&spec_only), Some("call"));
+            assert_cache_split(&spec_only, 1000);
+            assert_close(cost(&spec_only), cache_cost(200.0));
+
+            // v2.1.331+ sends both sets; the bare counts, Claude Code's own, give the same split.
+            pairs.extend([
+                ("input_tokens", json::json!("200")),
+                ("output_tokens", json::json!("100")),
+                ("cache_read_tokens", json::json!("700")),
+                ("cache_creation_tokens", json::json!("100")),
+            ]);
+            let both = claude_code("claude_code.llm_request", &pairs);
+            assert_cache_split(&both, 1000);
+            assert_close(cost(&both), cache_cost(200.0));
+        }
+
+        #[test]
+        fn claude_code_nested_custom_subagent_call_is_named_custom() {
+            // v2.1.310+: a subagent spawned by another subagent also names its spawner's run.
+            let call = claude_code(
+                "claude_code.llm_request",
+                &[
+                    ("agent_id", json::json!("b7c1d2e3f4a5b6c70")),
+                    ("parent_agent_id", json::json!("a3f2c1b4d5e6f7a80")),
+                    ("model", json::json!("claude-cache")),
+                    ("query_source_safe", json::json!("agent.custom")),
+                    ("input_tokens", json::json!("5")),
+                    ("output_tokens", json::json!("7")),
+                ],
+            );
+            assert_eq!(role(&call), Some("call"));
+            assert_eq!(get_str(&call, GenAiAttributes::AGENT_NAME), Some("custom"));
+            assert_eq!(
+                get_str(&call, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+            assert_eq!(get_str(&call, GenAiAttributes::AGENT_ID), None);
+            assert_eq!(get_str(&call, "agent_id"), Some("b7c1d2e3f4a5b6c70"));
+            assert_eq!(get_str(&call, "parent_agent_id"), Some("a3f2c1b4d5e6f7a80"));
+        }
+
+        #[test]
+        fn claude_code_hook_span_is_a_plain_span_under_the_root_agent() {
+            let hook = claude_code(
+                "claude_code.hook",
+                &[
+                    ("span.type", json::json!("hook")),
+                    ("hook_event", json::json!("PreToolUse")),
+                    ("hook_name", json::json!("PreToolUse:Write")),
+                    ("num_hooks", json::json!("1")),
+                ],
+            );
+            assert_eq!(
+                get_str(&hook, GenAiAttributes::OPERATION_NAME),
+                Some("span")
+            );
+            assert_eq!(role(&hook), Some("other"));
+            assert_eq!(get_str(&hook, GenAiAttributes::AGENT_NAME), None);
+            assert_eq!(get_str(&hook, GenAiAttributes::TOOL_NAME), None);
+            assert_eq!(
+                get_str(&hook, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+            assert_eq!(get_i64(&hook, GenAiAttributes::USAGE_INPUT_TOKENS), None);
+            assert_eq!(cost(&hook), None);
+        }
+
+        #[test]
+        fn claude_code_agent_tool_span_belongs_to_the_agent_that_spawned() {
+            // The Agent tool (legacy name Task) runs in the spawner; `subagent_type` names the
+            // subagent it starts, not the span's owner.
+            for tool_name in ["Agent", "Task"] {
+                let pairs = [
+                    ("tool_name", json::json!(tool_name)),
+                    ("tool_use_id", json::json!("toolu_01")),
+                    ("gen_ai.tool.call.id", json::json!("toolu_01")),
+                    ("subagent_type", json::json!("Explore")),
+                ];
+                let tool = claude_code("claude_code.tool", &pairs);
+                assert_eq!(
+                    get_str(&tool, GenAiAttributes::OPERATION_NAME),
+                    Some("execute_tool")
+                );
+                assert_eq!(role(&tool), Some("other"));
+                assert_eq!(get_str(&tool, GenAiAttributes::TOOL_NAME), Some(tool_name));
+                assert_eq!(
+                    get_str(&tool, GenAiAttributes::AGENT_NAME),
+                    Some("claude-code")
+                );
+                assert_eq!(
+                    get_str(&tool, GenAiExtensions::ROOT_AGENT_NAME),
+                    Some("claude-code")
+                );
+                assert_eq!(cost(&tool), None);
+
+                // Spawned by a subagent: the span does not say which type of subagent.
+                let mut nested = pairs.to_vec();
+                nested.push(("agent_id", json::json!("a3f2c1b4d5e6f7a80")));
+                let tool = claude_code("claude_code.tool", &nested);
+                assert_eq!(get_str(&tool, GenAiAttributes::TOOL_NAME), Some(tool_name));
+                assert_eq!(get_str(&tool, GenAiAttributes::AGENT_NAME), None);
+                assert_eq!(get_str(&tool, GenAiAttributes::AGENT_ID), None);
+            }
+        }
+
+        #[test]
+        fn claude_code_failed_spans_store_no_invented_usage_or_price() {
+            let failed = |name, pairs: &[(&str, json::Value)]| {
+                claude_code_span(
+                    SpanContext {
+                        name,
+                        is_error: true,
+                        ..Default::default()
+                    },
+                    pairs,
+                )
+            };
+            // The failure is on the tool's execution child, which carries no tool name.
+            let execution = failed(
+                "claude_code.tool.execution",
+                &[
+                    ("span.type", json::json!("tool.execution")),
+                    ("tool_use_id", json::json!("toolu_01")),
+                    ("gen_ai.tool.call.id", json::json!("toolu_01")),
+                    ("success", json::json!("false")),
+                    ("error", json::json!("ShellError")),
+                    ("error_class", json::json!("ShellError")),
+                ],
+            );
+            assert_eq!(
+                get_str(&execution, GenAiAttributes::OPERATION_NAME),
+                Some("span")
+            );
+            assert_eq!(role(&execution), Some("other"));
+            assert_eq!(get_str(&execution, GenAiAttributes::TOOL_NAME), None);
+            assert_eq!(get_str(&execution, GenAiAttributes::AGENT_NAME), None);
+            assert_eq!(
+                get_str(&execution, GenAiExtensions::ROOT_AGENT_NAME),
+                Some("claude-code")
+            );
+            assert_eq!(
+                get_i64(&execution, GenAiAttributes::USAGE_INPUT_TOKENS),
+                None
+            );
+            assert_eq!(cost(&execution), None);
+            assert_eq!(
+                get_str(&execution, GenAiExtensions::USAGE_COST_STATUS),
+                None
+            );
+
+            // A failed request reports no counts: a call with zero tokens and a zero cost.
+            let request = failed(
+                "claude_code.llm_request",
+                &[
+                    ("model", json::json!("claude-cache")),
+                    ("gen_ai.request.model", json::json!("claude-cache")),
+                    ("success", json::json!("false")),
+                    ("error", json::json!("Overloaded")),
+                    ("error_class", json::json!("server_overload")),
+                    ("attempt", json::json!("3")),
+                ],
+            );
+            assert_eq!(role(&request), Some("call"));
+            assert_eq!(
+                get_i64(&request, GenAiAttributes::USAGE_TOTAL_TOKENS),
+                Some(0)
+            );
+            let total = cost(&request).expect("cost stored");
+            assert_eq!(total, 0.0);
+            assert!(total.is_sign_positive(), "stored cost is -0.0");
+            assert_eq!(get_str(&request, GenAiExtensions::USAGE_COST_STATUS), None);
+        }
+
+        #[test]
+        fn usage_is_a_lower_bound_of_its_cache_and_reasoning_and_never_overflows() {
+            // A fully cached call: the explicit zero input is not a report, the cache is.
+            let cached = claude_code(
+                "claude_code.llm_request",
+                &[
+                    ("model", json::json!("claude-cache")),
+                    ("input_tokens", json::json!("0")),
+                    ("cache_read_tokens", json::json!("1000")),
+                    ("output_tokens", json::json!("10")),
+                ],
+            );
+            assert_eq!(
+                get_i64(&cached, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(1000)
+            );
+            assert_eq!(
+                get_i64(&cached, GenAiAttributes::USAGE_TOTAL_TOKENS),
+                Some(1010)
+            );
+            // Output reported only as reasoning tokens.
+            let reasoning = run(
+                &[
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.usage.input_tokens", json::json!(5)),
+                    ("gen_ai.usage.reasoning.output_tokens", json::json!(7)),
+                ],
+                "",
+                "chat gpt-4o",
+                built_in_pricing(),
+            );
+            assert_eq!(
+                get_i64(&reasoning, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(7)
+            );
+            // Counts past the Int64 range saturate instead of wrapping or panicking.
+            let huge = run(
+                &[
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.usage.input_tokens", json::json!(i64::MAX)),
+                    ("gen_ai.usage.output_tokens", json::json!(i64::MAX)),
+                    (
+                        "gen_ai.usage.cache_read.input_tokens",
+                        json::json!(i64::MAX),
+                    ),
+                    ("gen_ai.usage.cache_creation.input_tokens", json::json!(5)),
+                ],
+                "",
+                "chat gpt-4o",
+                built_in_pricing(),
+            );
+            assert_eq!(
+                get_i64(&huge, GenAiAttributes::USAGE_TOTAL_TOKENS),
+                Some(i64::MAX)
+            );
+        }
+
+        #[test]
+        fn a_client_attribute_cannot_shadow_a_derived_column() {
+            // Flattened spellings of derived keys collide with ingest's value in the stored column.
+            let wrapper = run(
+                &[
+                    ("ai.operationId", json::json!("ai.generateText")),
+                    ("gen_ai_usage_cost", json::json!(9.0)),
+                    ("gen_ai_usage_input_tokens", json::json!(99)),
+                    ("gen_ai_span_role", json::json!("call")),
+                    ("gen_ai_root_agent_name", json::json!("spoofed")),
+                    ("gen_ai_root_agent_id", json::json!("spoofed")),
+                ],
+                "ai",
+                "ai.generateText",
+                built_in_pricing(),
+            );
+            assert_eq!(role(&wrapper), Some("wrapper"));
+            for column in [
+                "gen_ai_usage_cost",
+                "gen_ai_usage_input_tokens",
+                "gen_ai_span_role",
+                "gen_ai_root_agent_name",
+                "gen_ai_root_agent_id",
+            ] {
+                assert!(!wrapper.contains_key(column), "{column}");
+            }
+            // A nested attribute that flattens to a derived column, checked on the stored record.
+            let nested = run(
+                &[
+                    ("ai.operationId", json::json!("ai.generateText")),
+                    (
+                        "gen_ai.usage",
+                        json::json!({ "cost": 9.0, "Input_Tokens": 99, "note": "kept" }),
+                    ),
+                ],
+                "ai",
+                "ai.generateText",
+                built_in_pricing(),
+            );
+            let record =
+                config::utils::flatten::flatten(json::Value::Object(nested.into_iter().collect()))
+                    .unwrap();
+            assert!(record.get("gen_ai_usage_cost").is_none());
+            assert!(record.get("gen_ai_usage_input_tokens").is_none());
+            assert_eq!(record.get("gen_ai_usage_note"), Some(&json::json!("kept")));
+            // Other spellings of the same columns, and a root nobody derived.
+            let plain = run(
+                &[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    ("gen_ai.root_agent.name", json::json!("spoofed")),
+                    ("Gen_AI.Usage.Input_Tokens", json::json!(99)),
+                ],
+                "",
+                "chat gpt-4o",
+                built_in_pricing(),
+            );
+            assert!(!plain.contains_key("gen_ai.root_agent.name"));
+            assert!(!plain.contains_key("Gen_AI.Usage.Input_Tokens"));
+            assert_eq!(
+                get_i64(&plain, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(0)
+            );
+        }
+
+        #[test]
+        fn a_span_stores_the_stable_id_of_its_root_agent() {
+            let stored = |resource: &[(&str, json::Value)], agent_id: &str| {
+                let mut span = attrs(&[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    ("gen_ai.agent.name", json::json!("researcher")),
+                    ("gen_ai.agent.id", json::json!(agent_id)),
+                ]);
+                OtelIngestionProcessor::new().process_span_with_pricing_and_agent_mapping(
+                    &mut span,
+                    &attrs(resource),
+                    None,
+                    &[],
+                    Some(built_in_pricing()),
+                    SpanContext::default(),
+                    &GenAiAgentMappingConfig::default(),
+                );
+                let field = |key: &str| get_str(&span, key).map(str::to_string);
+                (
+                    field(GenAiAttributes::AGENT_ID),
+                    field(GenAiExtensions::ROOT_AGENT_NAME),
+                    field(GenAiExtensions::ROOT_AGENT_ID),
+                )
+            };
+            let named = |value: &str| Some(value.to_string());
+
+            // A flat agent is its own root: two agents sharing a name stay apart by id.
+            assert_eq!(
+                stored(&[], "asst_1"),
+                (named("asst_1"), named("researcher"), named("asst_1"))
+            );
+            assert_eq!(
+                stored(&[], "asst_2"),
+                (named("asst_2"), named("researcher"), named("asst_2"))
+            );
+            // A subagent's span carries its main agent's id beside its own.
+            let main_agent = [
+                ("gen_ai.main_agent.name", json::json!("orchestrator")),
+                ("gen_ai.main_agent.id", json::json!("asst_main")),
+            ];
+            assert_eq!(
+                stored(&main_agent, "asst_1"),
+                (named("asst_1"), named("orchestrator"), named("asst_main"))
+            );
+        }
+
+        #[test]
+        fn a_fully_cached_call_is_not_charged_for_an_estimated_prompt() {
+            let prompt = "word ".repeat(3000);
+            let span = claude_code(
+                "claude_code.llm_request",
+                &[
+                    ("model", json::json!("claude-cache")),
+                    ("gen_ai.input.messages", json::json!(prompt)),
+                    ("input_tokens", json::json!("0")),
+                    ("cache_read_tokens", json::json!("1000")),
+                    ("output_tokens", json::json!("10")),
+                ],
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(1000)
+            );
+            assert_close(cost(&span), 1000.0 * 3e-7 + 10.0 * 1.5e-5);
+        }
+
+        #[test]
+        fn langfuse_details_supplement_native_counts_without_overwriting_them() {
+            let span = run(
+                &[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    ("gen_ai.usage.total_tokens", json::json!(15)),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::json!({ "input": 10, "output": 5 }),
+                    ),
+                ],
+                "",
+                "chat gpt-4o",
+                built_in_pricing(),
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(10)
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(5)
+            );
+            assert_close(cost(&span), 10.0 * 2.5e-6 + 5.0 * 1e-5);
+        }
+
+        #[test]
+        fn native_and_langfuse_counts_merge_field_by_field_in_the_inputs_convention() {
+            let details = json::json!({
+                "input": 200, "output": 100, "input_cache_read": 700, "input_cache_creation": 100
+            });
+            // A native cache miss alone; a native count that includes its cache; a native
+            // miss and write with Langfuse supplying only the read.
+            let natives: [Pairs; 3] = [
+                vec![("gen_ai.usage.input_tokens", json::json!(200))],
+                vec![
+                    ("gen_ai.usage.input_tokens", json::json!(1000)),
+                    ("gen_ai.usage.cache_read.input_tokens", json::json!(700)),
+                ],
+                vec![
+                    ("gen_ai.usage.input_tokens", json::json!(200)),
+                    ("gen_ai.usage.cache_creation.input_tokens", json::json!(100)),
+                ],
+            ];
+            for native in natives {
+                let mut pairs = vec![
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("claude-cache-x")),
+                    ("gen_ai.usage.output_tokens", json::json!(100)),
+                    ("langfuse.observation.usage_details", details.clone()),
+                ];
+                pairs.extend(native);
+                let span = run(&pairs, "", "chat claude-cache-x", &cache_pricing());
+                assert_cache_split(&span, 1000);
+                assert_close(cost(&span), cache_cost(200.0));
+            }
+        }
+
+        #[test]
+        fn claude_code_counts_are_authoritative_over_conflicting_langfuse_details() {
+            let span = claude_code(
+                "claude_code.llm_request",
+                &[
+                    ("model", json::json!("claude-cache")),
+                    ("input_tokens", json::json!("200")),
+                    ("cache_read_tokens", json::json!("700")),
+                    ("cache_creation_tokens", json::json!("100")),
+                    ("output_tokens", json::json!("100")),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::json!({
+                            "input": 400, "output": 160,
+                            "input_cache_read": 700, "input_cache_creation": 100
+                        }),
+                    ),
+                ],
+            );
+            assert_cache_split(&span, 1000);
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(100)
+            );
+            assert_close(cost(&span), cache_cost(200.0));
+        }
+
+        #[test]
+        fn a_zero_input_total_does_not_hide_the_reported_cache_miss() {
+            for input_total in [None, Some(0)] {
+                let mut pairs = vec![
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("claude-cache-x")),
+                    ("gen_ai.usage.output_tokens", json::json!(100)),
+                    ("gen_ai.usage.prompt_cache_hit_tokens", json::json!(700)),
+                    ("gen_ai.usage.prompt_cache_miss_tokens", json::json!(300)),
+                ];
+                if let Some(total) = input_total {
+                    pairs.push(("gen_ai.usage.input_tokens", json::json!(total)));
+                }
+                let span = run(&pairs, "", "chat claude-cache-x", &cache_pricing());
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                    Some(1000),
+                    "{input_total:?}"
+                );
+                assert_close(cost(&span), 300.0 * 3e-6 + 100.0 * 1.5e-5 + 700.0 * 3e-7);
+            }
+        }
+
+        #[test]
+        fn a_total_that_needs_the_rebuilt_langfuse_output_settles_the_input_convention() {
+            let span = run(
+                &[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("claude-cache-x")),
+                    ("gen_ai.usage.input_tokens", json::json!(300)),
+                    ("gen_ai.usage.cache_creation.input_tokens", json::json!(100)),
+                    ("gen_ai.usage.total_tokens", json::json!(450)),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::json!({
+                            "input": 300, "input_cache_creation": 100,
+                            "output": 20, "output_audio": 30
+                        }),
+                    ),
+                ],
+                "",
+                "chat claude-cache-x",
+                &cache_pricing(),
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(400)
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(50)
+            );
+            assert_close(cost(&span), 300.0 * 3e-6 + 50.0 * 1.5e-5 + 100.0 * 3.75e-6);
+        }
+
+        #[test]
+        fn a_fully_cached_call_is_all_cache_read_for_every_profile() {
+            let langfuse = |details: json::Value| -> Pairs {
+                vec![
+                    ("langfuse.observation.type", json::json!("generation")),
+                    (
+                        "langfuse.observation.model.name",
+                        json::json!("claude-cache-x"),
+                    ),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::Value::String(details.to_string()),
+                    ),
+                ]
+            };
+            let cases: Vec<(&str, &str, &str, Pairs)> = vec![
+                (
+                    "semconv",
+                    "",
+                    "chat claude-cache-x",
+                    vec![
+                        ("gen_ai.operation.name", json::json!("chat")),
+                        ("gen_ai.request.model", json::json!("claude-cache-x")),
+                        ("gen_ai.usage.input_tokens", json::json!(700)),
+                        ("gen_ai.usage.output_tokens", json::json!(100)),
+                        ("gen_ai.usage.cache_read.input_tokens", json::json!(700)),
+                    ],
+                ),
+                // Anthropic's raw input excludes the cache, so a fully cached prompt reports 0.
+                (
+                    "pipecat",
+                    "pipecat",
+                    "llm",
+                    vec![
+                        ("gen_ai.operation.name", json::json!("chat")),
+                        ("gen_ai.provider.name", json::json!("anthropic")),
+                        ("gen_ai.request.model", json::json!("claude-cache-sonnet")),
+                        ("gen_ai.usage.input_tokens", json::json!(0)),
+                        ("gen_ai.usage.output_tokens", json::json!(100)),
+                        ("gen_ai.usage.cache_read.input_tokens", json::json!(700)),
+                    ],
+                ),
+                (
+                    "openinference raw counts",
+                    "openinference.instrumentation.agno",
+                    "Claude.invoke",
+                    vec![
+                        ("openinference.span.kind", json::json!("LLM")),
+                        ("llm.provider", json::json!("anthropic")),
+                        ("llm.model_name", json::json!("claude-cache-sonnet-4")),
+                        ("llm.token_count.prompt", json::json!(0)),
+                        ("llm.token_count.completion", json::json!(100)),
+                        (
+                            "llm.token_count.prompt_details.cache_read",
+                            json::json!(700),
+                        ),
+                    ],
+                ),
+                (
+                    "openinference",
+                    "openinference.instrumentation.anthropic",
+                    "Messages",
+                    vec![
+                        ("openinference.span.kind", json::json!("LLM")),
+                        ("llm.provider", json::json!("anthropic")),
+                        ("llm.model_name", json::json!("claude-cache-sonnet-4")),
+                        ("llm.token_count.prompt", json::json!(700)),
+                        ("llm.token_count.completion", json::json!(100)),
+                        (
+                            "llm.token_count.prompt_details.cache_read",
+                            json::json!(700),
+                        ),
+                    ],
+                ),
+                (
+                    "vercel v7 input details",
+                    "ai",
+                    "ai.generateText.doGenerate",
+                    vec![
+                        ("ai.operationId", json::json!("ai.generateText.doGenerate")),
+                        ("ai.model.id", json::json!("claude-cache")),
+                        ("ai.model.provider", json::json!("anthropic.messages")),
+                        ("ai.usage.inputTokens", json::json!(700)),
+                        ("ai.usage.outputTokens", json::json!(100)),
+                        (
+                            "ai.usage.inputTokenDetails.cacheReadTokens",
+                            json::json!(700),
+                        ),
+                    ],
+                ),
+                (
+                    "vercel v5 anthropic",
+                    "ai",
+                    "ai.streamText.doStream",
+                    vec![
+                        ("ai.operationId", json::json!("ai.streamText.doStream")),
+                        ("ai.model.id", json::json!("claude-cache")),
+                        ("ai.model.provider", json::json!("anthropic.messages")),
+                        ("ai.usage.inputTokens", json::json!(0)),
+                        ("ai.usage.outputTokens", json::json!(100)),
+                        ("ai.usage.cachedInputTokens", json::json!(700)),
+                    ],
+                ),
+                (
+                    "vercel v5 openai",
+                    "ai",
+                    "ai.streamText.doStream",
+                    vec![
+                        ("ai.operationId", json::json!("ai.streamText.doStream")),
+                        ("ai.model.id", json::json!("claude-cache")),
+                        ("ai.model.provider", json::json!("openai.chat")),
+                        ("ai.usage.inputTokens", json::json!(700)),
+                        ("ai.usage.outputTokens", json::json!(100)),
+                        ("ai.usage.cachedInputTokens", json::json!(700)),
+                    ],
+                ),
+                (
+                    "voltagent",
+                    emitter::VOLTAGENT_SCOPE,
+                    "llm:streamText",
+                    vec![
+                        ("span.type", json::json!("llm")),
+                        ("entity.type", json::json!("agent")),
+                        ("llm.operation", json::json!("streamText")),
+                        ("llm.model", json::json!("claude-cache-x")),
+                        ("llm.provider", json::json!("anthropic")),
+                        ("llm.usage.prompt_tokens", json::json!(0)),
+                        ("llm.usage.completion_tokens", json::json!(100)),
+                        ("llm.usage.cached_tokens", json::json!(700)),
+                    ],
+                ),
+                (
+                    "langfuse openai shape",
+                    "langfuse-sdk",
+                    "generation",
+                    langfuse(json::json!({
+                        "prompt_tokens": 700, "completion_tokens": 100,
+                        "prompt_tokens_details": {"cached_tokens": 700}
+                    })),
+                ),
+                (
+                    "langfuse langchain shape",
+                    "langfuse-sdk",
+                    "generation",
+                    langfuse(json::json!({
+                        "input": 0, "output": 100, "input_cache_read": 700
+                    })),
+                ),
+                (
+                    "langfuse anthropic shape",
+                    "langfuse-sdk",
+                    "generation",
+                    langfuse(json::json!({
+                        "input_tokens": 0, "output_tokens": 100, "cache_read_input_tokens": 700
+                    })),
+                ),
+            ];
+            for (label, scope, name, pairs) in cases {
+                let span = run(&pairs, scope, name, &cache_pricing());
+                assert_eq!(role(&span), Some("call"), "{label}");
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                    Some(700),
+                    "{label}"
+                );
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS),
+                    Some(700),
+                    "{label}"
+                );
+                assert_close(cost(&span), 100.0 * 1.5e-5 + 700.0 * 3e-7);
+            }
+        }
+
+        #[test]
+        fn a_native_zero_is_not_replaced_by_langfuse_details() {
+            let span = claude_code(
+                "claude_code.llm_request",
+                &[
+                    ("model", json::json!("claude-cache")),
+                    ("input_tokens", json::json!("200")),
+                    ("cache_read_tokens", json::json!("700")),
+                    ("cache_creation_tokens", json::json!("0")),
+                    ("output_tokens", json::json!("100")),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::json!({
+                            "input": 400, "output": 160,
+                            "input_cache_read": 700, "input_cache_creation": 100
+                        }),
+                    ),
+                ],
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(900)
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS),
+                None
+            );
+            assert_close(cost(&span), 200.0 * 3e-6 + 100.0 * 1.5e-5 + 700.0 * 3e-7);
+        }
+
+        #[test]
+        fn input_borrowed_from_langfuse_keeps_its_own_cache_convention() {
+            // The native cache count is outside an input it did not report; Langfuse's OpenAI
+            // input includes the cache.
+            let span = run(
+                &[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("claude-cache-x")),
+                    ("gen_ai.usage.cached_tokens", json::json!(700)),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::json!({ "prompt_tokens": 1000, "completion_tokens": 100 }),
+                    ),
+                ],
+                "",
+                "chat claude-cache-x",
+                &cache_pricing(),
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(1000)
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS),
+                Some(700)
+            );
+            assert_close(cost(&span), 300.0 * 3e-6 + 100.0 * 1.5e-5 + 700.0 * 3e-7);
+        }
+
+        #[test]
+        fn langfuse_output_parts_survive_the_merge_with_native_counts() {
+            let details = json::json!({
+                "input": 10, "output": 20, "output_audio": 40, "output_reasoning": 5
+            });
+            let span_with = |native: (&'static str, json::Value)| {
+                run(
+                    &[
+                        ("gen_ai.operation.name", json::json!("chat")),
+                        ("gen_ai.request.model", json::json!("gpt-4o")),
+                        native,
+                        ("langfuse.observation.usage_details", details.clone()),
+                    ],
+                    "",
+                    "chat gpt-4o",
+                    built_in_pricing(),
+                )
+            };
+            // Native reasoning 7 replaces Langfuse's 5; base 20 and audio 40 are kept.
+            let rebuilt = span_with(("gen_ai.usage.reasoning.output_tokens", json::json!(7)));
+            assert_eq!(
+                get_i64(&rebuilt, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(67)
+            );
+            assert_close(cost(&rebuilt), 10.0 * 2.5e-6 + 67.0 * 1e-5);
+            // A native output total wins; the audio it lacks stays a lower bound.
+            let bounded = span_with(("gen_ai.usage.output_tokens", json::json!(30)));
+            assert_eq!(
+                get_i64(&bounded, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(45)
+            );
+        }
+
+        #[test]
+        fn disjoint_reasoning_and_audio_counts_add_up_to_the_output() {
+            let mut pairs = vec![
+                ("gen_ai.operation.name", json::json!("chat")),
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                ("gen_ai.usage.reasoning.output_tokens", json::json!(7)),
+                (
+                    "langfuse.observation.usage_details",
+                    json::json!({ "input": 10, "output_audio": 40 }),
+                ),
+            ];
+            let silent = run(&pairs, "", "chat gpt-4o", built_in_pricing());
+            assert_eq!(
+                get_i64(&silent, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(47)
+            );
+            assert_close(cost(&silent), 10.0 * 2.5e-6 + 47.0 * 1e-5);
+            // A visible answer is estimated, with both hidden parts on top.
+            pairs.push((
+                "gen_ai.input.messages",
+                json::json!("What is the quick fox?"),
+            ));
+            pairs.push((
+                "gen_ai.output.messages",
+                json::json!("The quick brown fox jumps over the lazy dog again and again"),
+            ));
+            let spoken = run(&pairs, "", "chat gpt-4o", built_in_pricing());
+            assert!(get_i64(&spoken, GenAiAttributes::USAGE_OUTPUT_TOKENS).unwrap() > 47 + 5);
+        }
+
+        #[test]
+        fn langfuse_output_details_without_an_output_count_bound_the_output() {
+            for typed in [false, true] {
+                let mut pairs = vec![
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::json!({ "input": 10, "output_audio": 40 }),
+                    ),
+                ];
+                if typed {
+                    pairs.push(("langfuse.observation.type", json::json!("generation")));
+                }
+                // No output text: the audio tokens are the whole output, and are priced.
+                let silent = run(&pairs, "", "chat gpt-4o", built_in_pricing());
+                assert_eq!(
+                    get_i64(&silent, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                    Some(40),
+                    "typed={typed}"
+                );
+                assert_close(cost(&silent), 10.0 * 2.5e-6 + 40.0 * 1e-5);
+                // A visible answer is still estimated, on top of the audio.
+                pairs.push((
+                    "gen_ai.input.messages",
+                    json::json!("What is the quick fox?"),
+                ));
+                pairs.push((
+                    "gen_ai.output.messages",
+                    json::json!("The quick brown fox jumps over the lazy dog again and again"),
+                ));
+                let spoken = run(&pairs, "", "chat gpt-4o", built_in_pricing());
+                assert!(
+                    get_i64(&spoken, GenAiAttributes::USAGE_OUTPUT_TOKENS).unwrap() > 40 + 5,
+                    "typed={typed}"
+                );
+            }
+        }
+
+        #[test]
+        fn langfuse_reasoning_details_are_not_an_output_total() {
+            for typed in [false, true] {
+                let mut pairs = vec![
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    (
+                        "gen_ai.input.messages",
+                        json::json!("What is the quick fox?"),
+                    ),
+                    (
+                        "gen_ai.output.messages",
+                        json::json!("The quick brown fox jumps over the lazy dog again and again"),
+                    ),
+                    (
+                        "langfuse.observation.usage_details",
+                        json::json!({ "input": 10, "output_reasoning": 7 }),
+                    ),
+                ];
+                if typed {
+                    pairs.push(("langfuse.observation.type", json::json!("generation")));
+                }
+                let span = run(&pairs, "", "chat gpt-4o", built_in_pricing());
+                // The visible answer is estimated, then the reasoning added.
+                assert!(
+                    get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS).unwrap() > 7 + 5,
+                    "typed={typed}"
+                );
+            }
+        }
+
+        #[test]
+        fn partial_counts_do_not_stand_in_for_missing_totals() {
+            let span = run(
+                &[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    (
+                        "gen_ai.input.messages",
+                        json::json!("The quick brown fox jumps over the lazy dog again and again"),
+                    ),
+                    (
+                        "gen_ai.output.messages",
+                        json::json!("The quick brown fox jumps over the lazy dog again and again"),
+                    ),
+                    ("gen_ai.usage.reasoning.output_tokens", json::json!(7)),
+                    ("gen_ai.usage.cache_read.input_tokens", json::json!(5)),
+                ],
+                "",
+                "chat gpt-4o",
+                built_in_pricing(),
+            );
+            // The visible answer is estimated and the reasoning added to it.
+            assert!(get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS).unwrap() > 7 + 5);
+            // The prompt is estimated; the cache only bounds it from below.
+            assert!(get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS).unwrap() > 5);
+        }
+
+        #[test]
+        fn untyped_langfuse_details_do_not_replace_a_native_profile() {
+            let span = run(
+                &[
+                    ("openinference.span.kind", json::json!("LLM")),
+                    ("llm.model_name", json::json!("gpt-4o")),
+                    ("llm.token_count.prompt", json::json!(10)),
+                    ("llm.token_count.completion", json::json!(5)),
+                    (
+                        "langfuse.observation.cost_details",
+                        json::json!({ "input": 0.001, "output": 0.002 }),
+                    ),
+                ],
+                "openinference.instrumentation.openai",
+                "ChatCompletion",
+                built_in_pricing(),
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(10)
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(5)
+            );
+            assert_close(cost(&span), 0.003);
+        }
+
+        #[test]
+        fn a_llama_index_chat_span_is_a_call_and_only_its_wrapper_methods_are_not() {
+            let scalar = [
+                ("openinference.span.kind", json::json!("LLM")),
+                ("llm.model_name", json::json!("gpt-4o")),
+                ("input.value", json::json!("What is the capital of France?")),
+                ("output.value", json::json!("Paris.")),
+            ];
+            let chat = run(
+                &scalar,
+                "openinference.instrumentation.llama_index",
+                "OpenAI.chat",
+                built_in_pricing(),
+            );
+            assert_eq!(role(&chat), Some("call"));
+            assert!(cost(&chat).is_some_and(|c| c > 0.0));
+        }
+
+        #[test]
+        fn claude_code_span_name_wins_over_a_vercel_operation_id() {
+            let request = claude_code(
+                "claude_code.llm_request",
+                &[("ai.operationId", json::json!("ai.generateText"))],
+            );
+            assert_eq!(
+                get_str(&request, GenAiAttributes::OPERATION_NAME),
+                Some("chat")
+            );
+            assert_eq!(role(&request), Some("call"));
+        }
+
+        #[test]
+        fn a_standalone_openinference_llm_span_is_still_a_call() {
+            let span = run(
+                &[
+                    ("openinference.span.kind", json::json!("LLM")),
+                    ("llm.model_name", json::json!("gpt-4o")),
+                    ("input.value", json::json!("What is the capital of France?")),
+                    ("output.value", json::json!("Paris.")),
+                ],
+                "openinference.instrumentation.openai",
+                "ChatCompletion",
+                built_in_pricing(),
+            );
+            assert_eq!(role(&span), Some("call"));
+            assert!(cost(&span).is_some_and(|c| c > 0.0));
+        }
+
+        #[test]
+        fn a_conflicting_operation_attribute_does_not_override_a_claude_code_span_name() {
+            let hook = claude_code(
+                "claude_code.hook",
+                &[("gen_ai.operation.name", json::json!("chat"))],
+            );
+            assert_eq!(role(&hook), Some("other"));
+            assert_eq!(cost(&hook), None);
+            let request = claude_code(
+                "claude_code.llm_request",
+                &[("gen_ai.operation.name", json::json!("execute_tool"))],
+            );
+            assert_eq!(role(&request), Some("call"));
+        }
+
+        #[test]
+        fn aggregate_span_keeps_a_reported_cost_and_totals_its_parts() {
+            let agent = |extra: &[(&'static str, json::Value)]| {
+                let mut pairs = vec![("gen_ai.operation.name", json::json!("invoke_agent"))];
+                pairs.extend_from_slice(extra);
+                run(
+                    &pairs,
+                    "litellm",
+                    "invoke_agent support",
+                    built_in_pricing(),
+                )
+            };
+            let parts = agent(&[
+                ("gen_ai.cost.input_cost", json::json!(0.00007)),
+                ("gen_ai.cost.output_cost", json::json!(0.0002)),
+            ]);
+            assert_eq!(role(&parts), Some("aggregate"));
+            assert_close(cost(&parts), 0.00027);
+            assert_eq!(
+                get_f64(&parts, GenAiExtensions::USAGE_COST_INPUT),
+                Some(0.00007)
+            );
+            assert_eq!(get_str(&parts, GenAiExtensions::USAGE_COST_STATUS), None);
+
+            let total = agent(&[("gen_ai.cost.total_cost", json::json!(0.0004))]);
+            assert_close(cost(&total), 0.0004);
+            // No report, no cost: ingest prices call spans only.
+            assert_eq!(cost(&agent(&[])), None);
+        }
+
+        #[test]
+        fn openllmetry_pre_0_53_4_underscore_cache_keys_are_read() {
+            // openllmetry v0.40-v0.53.3 anthropic/__init__.py: prompt normalised to include
+            // cache, cache keys `gen_ai.usage.cache_{read,creation}_input_tokens`.
+            let span = run(
+                &[
+                    ("llm.request.type", json::json!("chat")),
+                    ("gen_ai.system", json::json!("Anthropic")),
+                    (
+                        "gen_ai.request.model",
+                        json::json!("claude-cache-3-5-sonnet"),
+                    ),
+                    (
+                        "gen_ai.response.model",
+                        json::json!("claude-cache-3-5-sonnet"),
+                    ),
+                    ("gen_ai.usage.prompt_tokens", json::json!(1000)),
+                    ("gen_ai.usage.completion_tokens", json::json!(100)),
+                    ("llm.usage.total_tokens", json::json!(1100)),
+                    ("gen_ai.usage.cache_read_input_tokens", json::json!(700)),
+                    ("gen_ai.usage.cache_creation_input_tokens", json::json!(100)),
+                ],
+                "opentelemetry.instrumentation.anthropic",
+                "anthropic.chat",
+                &cache_pricing(),
+            );
+            assert_cache_split(&span, 1000);
+            assert!(!span.contains_key("gen_ai.usage.cache_read_input_tokens"));
+            assert_close(cost(&span), cache_cost(200.0));
+        }
+
+        #[test]
+        fn flattened_semconv_usage_keys_are_read_and_dotted_ones_win() {
+            // A client may send the stored column names; the derived-column scrub then drops
+            // them, so they must be read first.
+            let flattened = |input_key: &'static str, input: i64| -> Pairs {
+                vec![
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.provider.name", json::json!("anthropic")),
+                    ("gen_ai.request.model", json::json!("claude-cache-haiku")),
+                    (input_key, json::json!(input)),
+                    ("gen_ai_usage_output_tokens", json::json!(100)),
+                    ("gen_ai_usage_total_tokens", json::json!(1100)),
+                    ("gen_ai_usage_cache_read_input_tokens", json::json!(700)),
+                    ("gen_ai_usage_cache_creation_input_tokens", json::json!(100)),
+                ]
+            };
+            let span = run(
+                &flattened("gen_ai_usage_input_tokens", 1000),
+                "livekit-agents",
+                "llm_request",
+                &cache_pricing(),
+            );
+            assert_cache_split(&span, 1000);
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                Some(100)
+            );
+            assert_eq!(
+                get_i64(&span, GenAiAttributes::USAGE_TOTAL_TOKENS),
+                Some(1100)
+            );
+            assert_close(cost(&span), cache_cost(200.0));
+
+            let mut both = flattened("gen_ai_usage_input_tokens", 5);
+            both.push(("gen_ai.usage.input_tokens", json::json!(1000)));
+            let span = run(&both, "livekit-agents", "llm_request", &cache_pricing());
+            assert_cache_split(&span, 1000);
+            assert_close(cost(&span), cache_cost(200.0));
+        }
+
+        #[test]
+        fn semconv_cache_write_key_is_read() {
+            // semantic-conventions-genai changelog.d/440: cache_creation renamed cache_write;
+            // LiveKit and Codex already send the new key.
+            let span = run(
+                &[
+                    ("gen_ai.operation.name", json::json!("chat")),
+                    ("gen_ai.provider.name", json::json!("anthropic")),
+                    ("gen_ai.request.model", json::json!("claude-cache-haiku")),
+                    ("gen_ai.usage.input_tokens", json::json!(1000)),
+                    ("gen_ai.usage.output_tokens", json::json!(100)),
+                    ("gen_ai.usage.cache_read.input_tokens", json::json!(700)),
+                    ("gen_ai.usage.cache_write.input_tokens", json::json!(100)),
+                ],
+                "livekit-agents",
+                "llm_request",
+                &cache_pricing(),
+            );
+            assert_cache_split(&span, 1000);
+            assert_close(cost(&span), cache_cost(200.0));
+        }
+
+        #[test]
+        fn raw_count_emitters_add_cache_instead_of_subtracting_it() {
+            // Each passes Anthropic's raw `input_tokens` (900, excluding cache) as its input.
+            let counts = |input_key: &'static str, rest: &[(&'static str, json::Value)]| {
+                let mut pairs = vec![(input_key, json::json!(900))];
+                pairs.extend_from_slice(rest);
+                pairs
+            };
+            let cases: Vec<(&str, &str, Pairs)> = vec![
+                // pipecat services/anthropic/llm.py: prompt_tokens = usage.input_tokens.
+                (
+                    "pipecat",
+                    "llm",
+                    counts(
+                        "gen_ai.usage.input_tokens",
+                        &[
+                            ("gen_ai.operation.name", json::json!("chat")),
+                            ("gen_ai.provider.name", json::json!("anthropic")),
+                            ("gen_ai.request.model", json::json!("claude-cache-sonnet")),
+                            ("gen_ai.usage.output_tokens", json::json!(100)),
+                            ("gen_ai.usage.cache_read.input_tokens", json::json!(700)),
+                            ("gen_ai.usage.cache_creation.input_tokens", json::json!(100)),
+                        ],
+                    ),
+                ),
+                // openinference JS bedrock invoke-model-response-attributes.ts:163-185.
+                (
+                    "@arizeai/openinference-instrumentation-bedrock",
+                    "bedrock.invoke_model",
+                    counts(
+                        "llm.token_count.prompt",
+                        &[
+                            ("openinference.span.kind", json::json!("LLM")),
+                            ("llm.provider", json::json!("aws")),
+                            ("llm.system", json::json!("anthropic")),
+                            ("llm.model_name", json::json!("claude-cache-3-sonnet")),
+                            ("llm.token_count.completion", json::json!(100)),
+                            (
+                                "llm.token_count.prompt_details.cache_read",
+                                json::json!(700),
+                            ),
+                            (
+                                "llm.token_count.prompt_details.cache_write",
+                                json::json!(100),
+                            ),
+                        ],
+                    ),
+                ),
+                // agno models/anthropic/claude.py passes usage through.
+                (
+                    "openinference.instrumentation.agno",
+                    "Claude.invoke",
+                    counts(
+                        "llm.token_count.prompt",
+                        &[
+                            ("openinference.span.kind", json::json!("LLM")),
+                            ("llm.provider", json::json!("anthropic")),
+                            ("llm.model_name", json::json!("claude-cache-sonnet-4")),
+                            ("llm.token_count.completion", json::json!(100)),
+                            (
+                                "llm.token_count.prompt_details.cache_read",
+                                json::json!(700),
+                            ),
+                            (
+                                "llm.token_count.prompt_details.cache_write",
+                                json::json!(100),
+                            ),
+                        ],
+                    ),
+                ),
+            ];
+            for (scope, name, pairs) in cases {
+                let span = run(&pairs, scope, name, &cache_pricing());
+                assert_cache_split(&span, 1700);
+                assert_close(cost(&span), cache_cost(900.0));
+            }
+
+            // The normalising OpenInference anthropic instrumentor keeps its count.
+            let span = run(
+                &[
+                    ("openinference.span.kind", json::json!("LLM")),
+                    ("llm.provider", json::json!("anthropic")),
+                    ("llm.model_name", json::json!("claude-cache-sonnet-4")),
+                    ("llm.token_count.prompt", json::json!(1000)),
+                    ("llm.token_count.completion", json::json!(100)),
+                    (
+                        "llm.token_count.prompt_details.cache_read",
+                        json::json!(700),
+                    ),
+                    (
+                        "llm.token_count.prompt_details.cache_write",
+                        json::json!(100),
+                    ),
+                ],
+                "openinference.instrumentation.anthropic",
+                "Messages",
+                &cache_pricing(),
+            );
+            assert_cache_split(&span, 1000);
+        }
+
+        fn anthropic_provider_metadata(input_tokens: i64) -> json::Value {
+            json::json!(
+                json::json!({"anthropic": {
+                    "usage": {
+                        "input_tokens": input_tokens, "output_tokens": 100,
+                        "cache_creation_input_tokens": 100, "cache_read_input_tokens": 700
+                    },
+                    "cacheCreationInputTokens": 100,
+                    "stopSequence": null
+                }})
+                .to_string()
+            )
+        }
+
+        #[test]
+        fn vercel_v6_anthropic_bills_cache_once_and_reads_cache_write() {
+            // ai@6.0.99 stream-text.ts:1929-1947 (doStream) and generate-text.ts:812-849
+            // (doGenerate); @ai-sdk/anthropic v3 folds cache into inputTokens.
+            let common = [
+                ("ai.model.provider", json::json!("anthropic.messages")),
+                ("ai.model.id", json::json!("claude-cache-sonnet-4-5")),
+                ("gen_ai.system", json::json!("anthropic.messages")),
+                (
+                    "gen_ai.request.model",
+                    json::json!("claude-cache-sonnet-4-5"),
+                ),
+                (
+                    "ai.response.providerMetadata",
+                    anthropic_provider_metadata(200),
+                ),
+            ];
+            let mut stream = common.to_vec();
+            stream.extend([
+                ("ai.operationId", json::json!("ai.streamText.doStream")),
+                ("ai.usage.inputTokens", json::json!(1000)),
+                ("ai.usage.outputTokens", json::json!(100)),
+                ("ai.usage.totalTokens", json::json!(1100)),
+                ("ai.usage.cachedInputTokens", json::json!(700)),
+                ("gen_ai.usage.input_tokens", json::json!(1000)),
+                ("gen_ai.usage.output_tokens", json::json!(100)),
+            ]);
+            let mut generate = common.to_vec();
+            generate.extend([
+                ("ai.operationId", json::json!("ai.generateText.doGenerate")),
+                ("ai.usage.promptTokens", json::json!(1000)),
+                ("ai.usage.completionTokens", json::json!(100)),
+                ("gen_ai.usage.input_tokens", json::json!(1000)),
+                ("gen_ai.usage.output_tokens", json::json!(100)),
+            ]);
+            for (pairs, name) in [
+                (stream, "ai.streamText.doStream"),
+                (generate, "ai.generateText.doGenerate"),
+            ] {
+                let span = run(&pairs, "ai", name, &cache_pricing());
+                assert_eq!(role(&span), Some("call"), "{name}");
+                assert_cache_split(&span, 1000);
+                assert_close(cost(&span), cache_cost(200.0));
+            }
+
+            // ai@5: inputTokens is Anthropic's raw count; the provider metadata says so.
+            let span = run(
+                &[
+                    ("ai.operationId", json::json!("ai.streamText.doStream")),
+                    ("ai.model.provider", json::json!("anthropic.messages")),
+                    ("ai.model.id", json::json!("claude-cache-sonnet-4")),
+                    ("ai.usage.inputTokens", json::json!(200)),
+                    ("ai.usage.outputTokens", json::json!(100)),
+                    ("ai.usage.totalTokens", json::json!(300)),
+                    ("ai.usage.cachedInputTokens", json::json!(700)),
+                    (
+                        "ai.response.providerMetadata",
+                        anthropic_provider_metadata(200),
+                    ),
+                ],
+                "ai",
+                "ai.streamText.doStream",
+                &cache_pricing(),
+            );
+            assert_cache_split(&span, 1000);
+            assert_close(cost(&span), cache_cost(200.0));
+
+            // The multi-step root carries the summed usage and is never counted or priced.
+            let span = run(
+                &[
+                    ("ai.operationId", json::json!("ai.streamText")),
+                    ("ai.model.provider", json::json!("anthropic.messages")),
+                    ("ai.model.id", json::json!("claude-cache-sonnet-4-5")),
+                    ("ai.usage.inputTokens", json::json!(2000)),
+                    ("ai.usage.outputTokens", json::json!(200)),
+                    ("ai.usage.cachedInputTokens", json::json!(1400)),
+                ],
+                "ai",
+                "ai.streamText",
+                &cache_pricing(),
+            );
+            assert_eq!(role(&span), Some("wrapper"));
+            assert_eq!(cost(&span), None);
+        }
+
+        #[test]
+        fn llama_index_outer_predict_span_is_not_estimated_or_priced() {
+            // llama-index-core llms/llm.py: `predict` is a dispatcher span on the LLM instance
+            // around the inner `chat` span, which alone gets messages and token counts.
+            let outer = run(
+                &[
+                    ("openinference.span.kind", json::json!("LLM")),
+                    ("llm.model_name", json::json!("gpt-4o")),
+                    (
+                        "input.value",
+                        json::json!(r#"{"prompt": "What is the capital of France?"}"#),
+                    ),
+                    (
+                        "output.value",
+                        json::json!("Paris is the capital of France."),
+                    ),
+                ],
+                "openinference.instrumentation.llama_index",
+                "OpenAI.predict",
+                built_in_pricing(),
+            );
+            assert_eq!(role(&outer), Some("wrapper"));
+            assert_eq!(get_i64(&outer, GenAiAttributes::USAGE_INPUT_TOKENS), None);
+            assert_eq!(cost(&outer), None);
+
+            let inner = run(
+                &[
+                    ("openinference.span.kind", json::json!("LLM")),
+                    ("llm.model_name", json::json!("gpt-4o")),
+                    ("llm.input_messages.0.message.role", json::json!("user")),
+                    (
+                        "llm.input_messages.0.message.content",
+                        json::json!("What is the capital of France?"),
+                    ),
+                    ("llm.token_count.prompt", json::json!(30)),
+                    ("llm.token_count.completion", json::json!(12)),
+                ],
+                "openinference.instrumentation.llama_index",
+                "OpenAI.chat",
+                built_in_pricing(),
+            );
+            assert_eq!(role(&inner), Some("call"));
+            assert_close(cost(&inner), 30.0 * 2.5e-6 + 12.0 * 1e-5);
+        }
+
+        #[test]
+        fn emitter_reported_cost_replaces_our_price() {
+            let gpt = [
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                ("gen_ai.usage.input_tokens", json::json!(30)),
+                ("gen_ai.usage.output_tokens", json::json!(12)),
+            ];
+            let with = |extra: &[(&'static str, json::Value)]| {
+                let mut pairs = gpt.to_vec();
+                pairs.extend_from_slice(extra);
+                pairs
+            };
+            let cases: Vec<(&str, &str, Pairs, f64)> = vec![
+                // openinference litellm/__init__.py:866-888.
+                (
+                    "openinference.instrumentation.litellm",
+                    "completion",
+                    vec![
+                        ("openinference.span.kind", json::json!("LLM")),
+                        ("llm.model_name", json::json!("gpt-4o")),
+                        ("llm.token_count.prompt", json::json!(30)),
+                        ("llm.token_count.completion", json::json!(12)),
+                        ("llm.cost.total", json::json!(0.00042)),
+                    ],
+                    0.00042,
+                ),
+                // pydantic-ai _instrumentation.py:815 (genai-prices).
+                (
+                    "pydantic-ai",
+                    "chat gpt-4o",
+                    with(&[
+                        ("gen_ai.operation.name", json::json!("chat")),
+                        ("operation.cost", json::json!(0.00031)),
+                    ]),
+                    0.00031,
+                ),
+                // litellm integrations/opentelemetry.py:2732-2757, 2938-2949: a proxy call.
+                (
+                    "litellm",
+                    "litellm_request",
+                    with(&[
+                        ("gen_ai.operation.name", json::json!("acompletion")),
+                        ("llm.request.type", json::json!("acompletion")),
+                        ("gen_ai.cost.total_cost", json::json!(0.00027)),
+                        ("gen_ai.cost.input_cost", json::json!(0.00007)),
+                        ("gen_ai.cost.output_cost", json::json!(0.0002)),
+                    ]),
+                    0.00027,
+                ),
+                // quarkus-langchain4j SpanChatModelListener:91, Cost.toString().
+                (
+                    "io.quarkus.opentelemetry",
+                    "completion gpt-4o",
+                    with(&[
+                        ("gen_ai.operation.name", json::json!("chat")),
+                        ("gen_ai.client.estimated_cost", json::json!("0.00123USD")),
+                    ]),
+                    0.00123,
+                ),
+                // voltagent agent.ts:4663-4688, OpenRouter usage accounting.
+                (
+                    emitter::VOLTAGENT_SCOPE,
+                    "llm:generateText",
+                    vec![
+                        ("span.type", json::json!("llm")),
+                        ("entity.type", json::json!("agent")),
+                        ("llm.model", json::json!("openai/gpt-4o")),
+                        ("llm.provider", json::json!("openai")),
+                        ("llm.usage.prompt_tokens", json::json!(30)),
+                        ("llm.usage.completion_tokens", json::json!(12)),
+                        ("usage.cost", json::json!(0.00019)),
+                    ],
+                    0.00019,
+                ),
+            ];
+            for (scope, name, pairs, expected) in cases {
+                let span = run(&pairs, scope, name, built_in_pricing());
+                assert_eq!(role(&span), Some("call"), "{scope}");
+                assert_close(cost(&span), expected);
+            }
+        }
+
+        #[test]
+        fn langfuse_usage_details_dialects_are_mapped() {
+            // langfuse/openai.py:710-740, Responses API usage.
+            let responses = json::json!({
+                "input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100,
+                "input_tokens_details": {"cached_tokens": 700},
+                "output_tokens_details": {"reasoning_tokens": 40}
+            });
+            // langfuse/langchain/CallbackHandler.py:1585-1700: details subtracted from base.
+            let langchain = json::json!({
+                "input": 200, "output": 60, "total": 1060,
+                "input_cache_read": 700, "input_cache_creation": 100, "output_reasoning": 40
+            });
+            for (details, input, read, write) in [
+                (responses, 1000, 700, None),
+                (langchain, 1000, 700, Some(100)),
+            ] {
+                let span = run(
+                    &[
+                        ("langfuse.observation.type", json::json!("generation")),
+                        (
+                            "langfuse.observation.model.name",
+                            json::json!("claude-cache-x"),
+                        ),
+                        (
+                            LangfuseAttributes::USAGE_DETAILS,
+                            json::Value::String(details.to_string()),
+                        ),
+                    ],
+                    "langfuse-sdk",
+                    "generation",
+                    &cache_pricing(),
+                );
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_INPUT_TOKENS),
+                    Some(input)
+                );
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_OUTPUT_TOKENS),
+                    Some(100)
+                );
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_CACHE_READ_INPUT_TOKENS),
+                    Some(read)
+                );
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_CACHE_CREATION_INPUT_TOKENS),
+                    write
+                );
+                assert_eq!(
+                    get_i64(&span, GenAiAttributes::USAGE_REASONING_OUTPUT_TOKENS),
+                    Some(40)
+                );
+            }
+        }
+
+        #[test]
+        fn voltagent_prompt_completion_keys_are_read_and_root_is_aggregate() {
+            // voltagent packages/core agent.ts:4551-4656 (llm span), trace-context.ts:351-364.
+            let llm = run(
+                &[
+                    ("span.type", json::json!("llm")),
+                    ("entity.type", json::json!("agent")),
+                    ("llm.operation", json::json!("streamText")),
+                    ("llm.model", json::json!("gpt-4o-mini")),
+                    ("llm.usage.prompt_tokens", json::json!(1000)),
+                    ("llm.usage.completion_tokens", json::json!(100)),
+                    ("llm.usage.total_tokens", json::json!(1100)),
+                    ("conversation.id", json::json!("conv-7")),
+                ],
+                emitter::VOLTAGENT_SCOPE,
+                "llm:streamText",
+                built_in_pricing(),
+            );
+            assert_eq!(get_str(&llm, GenAiAttributes::OPERATION_NAME), Some("chat"));
+            assert_eq!(role(&llm), Some("call"));
+            assert_eq!(
+                get_i64(&llm, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(1000)
+            );
+            assert_eq!(
+                get_str(&llm, GenAiAttributes::CONVERSATION_ID),
+                Some("conv-7")
+            );
+            assert_close(cost(&llm), 1000.0 * 1.5e-7 + 100.0 * 6e-7);
+
+            let root = run(
+                &[
+                    ("entity.type", json::json!("agent")),
+                    ("ai.model.name", json::json!("gpt-4o-mini")),
+                    ("usage.prompt_tokens", json::json!(1000)),
+                    ("usage.completion_tokens", json::json!(100)),
+                ],
+                emitter::VOLTAGENT_SCOPE,
+                "support-agent",
+                built_in_pricing(),
+            );
+            assert_eq!(role(&root), Some("aggregate"));
+            assert_eq!(cost(&root), None);
+        }
+
+        #[test]
+        fn strands_orchestration_spans_are_aggregates() {
+            // strands harness-sdk python/v1.59.0 telemetry/tracer.py:668-681, 902-908, 846-877.
+            for (op, stored) in [
+                ("execute_event_loop_cycle", "task"),
+                ("invoke_swarm", "invoke_workflow"),
+                ("invoke_graph", "invoke_workflow"),
+            ] {
+                let span = run(
+                    &[
+                        ("gen_ai.operation.name", json::json!(op)),
+                        ("gen_ai.system", json::json!("strands-agents")),
+                    ],
+                    "strands.telemetry.tracer",
+                    op,
+                    built_in_pricing(),
+                );
+                assert_eq!(
+                    get_str(&span, GenAiAttributes::OPERATION_NAME),
+                    Some(stored)
+                );
+                assert_eq!(role(&span), Some("aggregate"));
+            }
+
+            // The agent span accumulates usage across turns: kept for display, never priced.
+            let agent = run(
+                &[
+                    ("gen_ai.operation.name", json::json!("invoke_agent")),
+                    ("gen_ai.system", json::json!("strands-agents")),
+                    ("gen_ai.request.model", json::json!("gpt-4o")),
+                    ("gen_ai.usage.input_tokens", json::json!(3000)),
+                    ("gen_ai.usage.output_tokens", json::json!(300)),
+                    ("gen_ai.usage.total_tokens", json::json!(3300)),
+                ],
+                "strands.telemetry.tracer",
+                "invoke_agent weather",
+                built_in_pricing(),
+            );
+            assert_eq!(role(&agent), Some("aggregate"));
+            assert_eq!(
+                get_i64(&agent, GenAiAttributes::USAGE_INPUT_TOKENS),
+                Some(3000)
+            );
+            assert_eq!(cost(&agent), None);
+        }
     }
 }

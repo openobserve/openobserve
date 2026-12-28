@@ -6,8 +6,8 @@ export const LOADER_FILES = new Set(["agents.md", "claude.md", "context.md", "op
 export const LOADER_DIRS = new Set([".opencode", ".claude", ".agents"]);
 export const CONTEXT_DIR = ".o2-review-context";
 export const CONTEXT_SOURCES = [
-  { from: ".claude/skills/ui-architect/references", to: "skills/ui-architect/references" },
-  { from: ".claude/skills/eslint-error-handling/SKILL.md", to: "skills/eslint-error-handling/SKILL.md" },
+  { from: ".agents/skills/ui-architect/references", to: "skills/ui-architect/references" },
+  { from: ".agents/skills/eslint-error-handling/SKILL.md", to: "skills/eslint-error-handling/SKILL.md" },
 ];
 
 export function sanitizePrTree(prDir, contextSourceDir) {

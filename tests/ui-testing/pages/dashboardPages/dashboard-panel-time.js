@@ -520,7 +520,8 @@ export default class DashboardPanelTime {
     // The header renders before the dashboard GET resolves, so gate on the global
     // date-time picker — it sits behind the same v-if as the content subtree.
     await this.globalDateTimePicker.waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
-    await this.globalRefreshBtn.waitFor({ state: "visible", timeout: 20000 });
+    // Enterprise shows Cancel in place of Refresh until every panel has loaded.
+    await this.globalRefreshBtn.waitFor({ state: "visible", timeout: 90000 });
     await this.globalRefreshBtn.click();
     await this.page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
   }

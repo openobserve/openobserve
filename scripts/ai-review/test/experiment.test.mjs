@@ -1131,18 +1131,18 @@ test("the engine identity is its commit, and an engine with any uncommitted or u
   assert.throws(() => engineIdentity(dir), /opencode\.jsonc/);
   git(dir, "checkout", "--", "opencode.jsonc");
   // The skill references sanitize copies into the review's tree are engine input as well.
-  const reference = join(dir, ".claude", "skills", "ui-architect", "references", "a.md");
-  mkdirSync(join(dir, ".claude", "skills", "ui-architect", "references"), { recursive: true });
+  const reference = join(dir, ".agents", "skills", "ui-architect", "references", "a.md");
+  mkdirSync(join(dir, ".agents", "skills", "ui-architect", "references"), { recursive: true });
   writeFileSync(reference, "one\n");
-  assert.throws(() => engineIdentity(dir), /uncommitted changes \(\.claude\/skills\/ui-architect\/references\/a\.md\)/);
+  assert.throws(() => engineIdentity(dir), /uncommitted changes \(\.agents\/skills\/ui-architect\/references\/a\.md\)/);
   git(dir, "add", ".");
   git(dir, "-c", "commit.gpgsign=false", "commit", "-qm", "reference");
   assert.equal(engineIdentity(dir).commit, git(dir, "rev-parse", "HEAD"));
   writeFileSync(reference, "two\n");
   assert.throws(() => engineIdentity(dir), /references\/a\.md/);
-  git(dir, "checkout", "--", ".claude");
-  mkdirSync(join(dir, ".claude", "skills", "eslint-error-handling"), { recursive: true });
-  writeFileSync(join(dir, ".claude", "skills", "eslint-error-handling", "SKILL.md"), "x\n");
+  git(dir, "checkout", "--", ".agents");
+  mkdirSync(join(dir, ".agents", "skills", "eslint-error-handling"), { recursive: true });
+  writeFileSync(join(dir, ".agents", "skills", "eslint-error-handling", "SKILL.md"), "x\n");
   assert.throws(() => engineIdentity(dir), /eslint-error-handling\/SKILL\.md/);
   // Ignored files in the copied context trees are engine input too; ignored files elsewhere under the engine are not.
   git(dir, "add", ".");
@@ -1154,20 +1154,20 @@ test("the engine identity is its commit, and an engine with any uncommitted or u
   mkdirSync(join(dir, "scripts", "ai-review", "node_modules", "x"), { recursive: true });
   writeFileSync(join(dir, "scripts", "ai-review", "node_modules", "x", "i.js"), "x\n");
   assert.equal(engineIdentity(dir).commit, git(dir, "rev-parse", "HEAD"), "node_modules under the engine stays allowed");
-  writeFileSync(join(dir, ".claude", "skills", "ui-architect", "references", "a.md.bak"), "backup\n");
-  assert.throws(() => engineIdentity(dir), /ignored files in the review's context \(\.claude\/skills\/ui-architect\/references\/a\.md\.bak\)/);
-  rmSync(join(dir, ".claude", "skills", "ui-architect", "references", "a.md.bak"));
+  writeFileSync(join(dir, ".agents", "skills", "ui-architect", "references", "a.md.bak"), "backup\n");
+  assert.throws(() => engineIdentity(dir), /ignored files in the review's context \(\.agents\/skills\/ui-architect\/references\/a\.md\.bak\)/);
+  rmSync(join(dir, ".agents", "skills", "ui-architect", "references", "a.md.bak"));
   // That source is the single file SKILL.md, so a backup beside it is never copied into the review.
-  writeFileSync(join(dir, ".claude", "skills", "eslint-error-handling", "SKILL.md.bak"), "backup\n");
+  writeFileSync(join(dir, ".agents", "skills", "eslint-error-handling", "SKILL.md.bak"), "backup\n");
   assert.equal(engineIdentity(dir).commit, git(dir, "rev-parse", "HEAD"));
   // A tracked file marked assume-unchanged or skip-worktree can be edited with a clean status; the identity refuses the mark.
-  const trackedReference = join(dir, ".claude", "skills", "ui-architect", "references", "a.md");
-  git(dir, "update-index", "--assume-unchanged", ".claude/skills/ui-architect/references/a.md");
+  const trackedReference = join(dir, ".agents", "skills", "ui-architect", "references", "a.md");
+  git(dir, "update-index", "--assume-unchanged", ".agents/skills/ui-architect/references/a.md");
   writeFileSync(trackedReference, "edited behind git's back\n");
-  assert.equal(git(dir, "status", "--porcelain", "--", ".claude").includes("a.md"), false, "status is clean, which is the gap");
-  assert.throws(() => engineIdentity(dir), /assume-unchanged or skip-worktree files \(\.claude\/skills\/ui-architect\/references\/a\.md\)/);
-  git(dir, "update-index", "--no-assume-unchanged", ".claude/skills/ui-architect/references/a.md");
-  git(dir, "checkout", "--", ".claude");
+  assert.equal(git(dir, "status", "--porcelain", "--", ".agents").includes("a.md"), false, "status is clean, which is the gap");
+  assert.throws(() => engineIdentity(dir), /assume-unchanged or skip-worktree files \(\.agents\/skills\/ui-architect\/references\/a\.md\)/);
+  git(dir, "update-index", "--no-assume-unchanged", ".agents/skills/ui-architect/references/a.md");
+  git(dir, "checkout", "--", ".agents");
   git(dir, "update-index", "--skip-worktree", "scripts/ai-review/run-review.mjs");
   assert.throws(() => engineIdentity(dir), /skip-worktree files \(scripts\/ai-review\/run-review\.mjs\)/);
   git(dir, "update-index", "--no-skip-worktree", "scripts/ai-review/run-review.mjs");

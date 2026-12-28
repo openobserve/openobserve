@@ -122,22 +122,20 @@ export const COLLECTOR_CONFIG = `receivers:
               regex: 'DCGM_.*'
               action: keep
 
-processors:
-  batch:
-    timeout: 10s
-    send_batch_size: 1024
-
 exporters:
   otlphttp/openobserve:
     endpoint: {url}/api/{org}
     headers:
       Authorization: Basic {token}
+    sending_queue:
+      batch:
+        flush_timeout: 10s
+        min_size: 1024
 
 service:
   pipelines:
     metrics:
       receivers: [prometheus]
-      processors: [batch]
       exporters: [otlphttp/openobserve]`;
 
 const DOCKER_COLLECTOR = `cat > otel-collector-config.yaml <<'EOF'

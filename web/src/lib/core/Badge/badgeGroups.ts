@@ -669,6 +669,61 @@ export const BADGE_GROUPS = {
     fallback: { variant: "default-soft" },
   },
 
+  // A security case's one header chip; failures red, a wait amber, work neutral.
+  caseState: {
+    mode: "icon",
+    shape: "pill",
+    values: {
+      analyzing: {
+        variant: "default-soft",
+        icon: "progress-activity",
+        labelKey: "siem.cases.response.analyzing",
+      },
+      analysisfailed: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.analysisFailed",
+      },
+      needsapproval: {
+        variant: "warning-soft",
+        icon: "hourglass-empty",
+        labelKey: "siem.cases.response.needsApproval",
+      },
+      responserunning: {
+        variant: "default-soft",
+        icon: "sync",
+        labelKey: "siem.cases.response.responseRunning",
+      },
+      responsefailed: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.responseFailed",
+      },
+      responseunavailable: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.responseUnavailable",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // A firing's case response in the alert drawer; a wait amber, work neutral, a failed read red.
+  caseResponse: {
+    mode: "icon",
+    shape: "pill",
+    values: {
+      waiting: { variant: "warning-soft", icon: "hourglass-empty" },
+      running: { variant: "default-soft", icon: "sync" },
+      unavailable: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.alerts.response.unavailable",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
   autoresolvePersonVerdict: {
     mode: "dot",
     shape: "pill",
@@ -2256,19 +2311,6 @@ export const BADGE_GROUPS = {
       },
       pending: { variant: "blue-soft", labelKey: "components.badge.slackInstallStatus.pending" },
       revoked: { variant: "error-soft", labelKey: "components.badge.slackInstallStatus.revoked" },
-    },
-    fallback: { variant: "default-soft" },
-  },
-  // Workflow run status as the history API stores it; rendered as given, never derived from `error`.
-  hookRunStatus: {
-    mode: "dot",
-    shape: "pill",
-    values: {
-      queued: { variant: "warning-soft", labelKey: "workflow.history.statusQueued" },
-      running: { variant: "blue-soft", labelKey: "workflow.history.statusRunning" },
-      succeeded: { variant: "success-soft", labelKey: "workflow.history.success" },
-      failed: { variant: "error-soft", labelKey: "workflow.history.failed" },
-      expired: { variant: "default-soft", labelKey: "workflow.history.statusExpired" },
     },
     fallback: { variant: "default-soft" },
   },

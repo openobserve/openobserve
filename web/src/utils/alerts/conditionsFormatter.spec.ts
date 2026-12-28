@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildConditionsString, isUnaryOperator } from "./conditionsFormatter";
 import type { StreamFieldsMap } from "./alertQueryBuilder";
+import { raw } from "@/types/i18n";
 
 describe("conditionsFormatter", () => {
   const streamFieldsMap: StreamFieldsMap = {
@@ -547,6 +548,40 @@ describe("conditionsFormatter", () => {
       expect(sql([leaf("city", "=", "x"), leaf("name", "Contains", "a", "OR")])).toBe(
         "WHERE city = 'x' OR name LIKE '%a%'",
       );
+    });
+  });
+
+  describe("numericLiterals", () => {
+    const typed = {
+      latency: { label: raw("latency"), value: "latency", type: "Int64" },
+      load: { label: raw("load"), value: "load", type: "Float64" },
+      name: { label: raw("name"), value: "name", type: "Utf8" },
+    };
+    const sql = (column: string, operator: string, value: unknown, numericLiterals = true) =>
+      buildConditionsString(
+        { filterType: "condition", column, operator, value },
+        { sqlMode: true, formatValues: true, streamFieldsMap: typed, numericLiterals },
+      );
+
+    it("writes numbers unquoted on every numeric type, and only numbers", () => {
+      expect(sql("latency", ">", "140")).toBe("latency > 140");
+      expect(sql("load", "<=", "1.5")).toBe("load <= 1.5");
+      expect(sql("latency", "in", ["95", "180"])).toBe("latency IN (95, 180)");
+      expect(sql("latency", "=", "1 OR 1=1")).toBe("latency = '1 OR 1=1'");
+      expect(sql("latency", ">", "$min")).toBe("latency > '$min'");
+      expect(sql("name", "=", "140")).toBe("name = '140'");
+      expect(sql("name", "contains", "1")).toBe("name LIKE '%1%'");
+    });
+
+    it("writes a text operator on a numeric column instead of dropping the condition", () => {
+      expect(sql("latency", "starts_with", "1")).toBe("latency LIKE '1%'");
+      expect(sql("latency", "re_match", "^1")).toBe("regexp_like(latency, '^1')");
+    });
+
+    it("changes nothing for callers that leave it out", () => {
+      expect(sql("load", "<=", "1.5", false)).toBe("load <= '1.5'");
+      expect(sql("latency", ">", "$min", false)).toBe("latency > $min");
+      expect(sql("latency", "starts_with", "1", false)).toBe("");
     });
   });
 

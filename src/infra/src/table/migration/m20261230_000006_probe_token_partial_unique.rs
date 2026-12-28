@@ -140,17 +140,14 @@ async fn rebuild_sqlite(txn: &DatabaseTransaction, restore_unique: bool) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{Database, DatabaseConnection, EntityTrait, SqlErr};
+    use sea_orm::{Database, DatabaseConnection, SqlErr};
 
     use super::*;
-    use crate::table::{
-        entity::synthetics_probe_tokens::Entity,
-        migration::{
-            m20241227_000001_create_organizations_table as organizations,
-            m20260707_000004_create_synthetics_probe_tokens as probe_tokens,
-            m20260724_000001_add_name_is_default_to_synthetics_probe_tokens as named_tokens,
-            m20261230_000003_add_secret_store_columns as secret_columns,
-        },
+    use crate::table::migration::{
+        m20241227_000001_create_organizations_table as organizations,
+        m20260707_000004_create_synthetics_probe_tokens as probe_tokens,
+        m20260724_000001_add_name_is_default_to_synthetics_probe_tokens as named_tokens,
+        m20261230_000003_add_secret_store_columns as secret_columns,
     };
 
     async fn seeded_db() -> DatabaseConnection {
@@ -196,6 +193,21 @@ mod tests {
         Ok(())
     }
 
+    type SeedRow = (String, String, String, String, bool, bool, i64, i64);
+
+    /// The seed row by this migration's own columns: the entity also holds later ones.
+    async fn seed_row(db: &DatabaseConnection) -> Option<SeedRow> {
+        let row = db
+            .query_one(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT id, org_id, name, token, enabled, is_default, created_at, updated_at \
+                 FROM synthetics_probe_tokens WHERE id = 'seed'",
+            ))
+            .await
+            .unwrap()?;
+        Some(row.try_get_many_by_index().unwrap())
+    }
+
     fn assert_unique_violation(error: DbErr) {
         assert!(matches!(
             error.sql_err(),
@@ -207,7 +219,7 @@ mod tests {
     async fn sqlite_up_down_up_preserves_rows_and_indexes() {
         let db = seeded_db().await;
         let manager = SchemaManager::new(&db);
-        let seed = Entity::find_by_id("seed").one(&db).await.unwrap().unwrap();
+        let seed = seed_row(&db).await.unwrap();
         Migration.up(&manager).await.unwrap();
         Migration.down(&manager).await.unwrap();
         for (name, _) in PARTIAL_INDEXES {
@@ -257,10 +269,7 @@ mod tests {
                     .unwrap()
             );
         }
-        assert_eq!(
-            Entity::find_by_id("seed").one(&db).await.unwrap(),
-            Some(seed)
-        );
+        assert_eq!(seed_row(&db).await, Some(seed));
     }
 
     #[tokio::test]

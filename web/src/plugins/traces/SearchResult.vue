@@ -23,12 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-if="showHeader"
         data-test="traces-section-header"
-        class="border-border-default relative flex h-9 shrink-0 items-center border-b px-[0.4rem]! max-md:h-auto max-md:min-h-9 max-md:flex-wrap max-md:gap-y-1 max-md:py-0.5"
-        :class="
-          spanControlsShown
-            ? '@max-[64rem]/results:h-auto @max-[64rem]/results:min-h-9 @max-[64rem]/results:flex-wrap @max-[64rem]/results:gap-y-1 @max-[64rem]/results:py-0.5'
-            : '@max-[58rem]/results:h-auto @max-[58rem]/results:min-h-9 @max-[58rem]/results:flex-wrap @max-[58rem]/results:gap-y-1 @max-[58rem]/results:py-0.5'
-        "
+        class="border-border-default relative flex min-h-9 shrink-0 flex-wrap items-center gap-y-1 border-b px-[0.4rem]! py-0.5"
       >
         <!-- Field panel toggle — same style as logs page -->
         <OButton
@@ -177,7 +172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div
-          class="hidden basis-full"
+          class="hidden basis-full max-md:hidden!"
           :class="spanControlsShown ? '@max-[64rem]/results:block' : '@max-[58rem]/results:block'"
           aria-hidden="true"
           data-test="traces-search-result-header-break"
@@ -196,7 +191,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div
-          class="me-1 flex min-w-0 items-center justify-end"
+          class="me-1 flex min-w-0 items-center justify-end max-md:min-w-20"
           :class="
             spanControlsShown
               ? '@max-[64rem]/results:flex-1 @min-[64rem]/results:min-w-33'
@@ -233,7 +228,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <div
           v-if="pagerShown && !groupsShown"
-          class="flex items-center transition-opacity"
+          class="ms-auto flex shrink-0 items-center transition-opacity"
           :class="{ 'opacity-60': pagerInert }"
           :aria-disabled="regionBusy ? 'true' : undefined"
           data-test="traces-search-result-pager-group"
@@ -245,6 +240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
             :searchable="false"
             data-test="traces-search-result-records-per-page"
+            :aria-label="t('search.recordsPerPage')"
             @update:model-value="changeRowsPerPage"
           />
           <OPagination
@@ -375,6 +371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @open-group="(term: string) => $emit('open-group', term)"
           @update:count="(count: number | null) => (groupsCount = count)"
           @update:loading="(busy: boolean) => (groupsLoading = busy)"
+          @update:fetching="$emit('groups-fetching', $event)"
         />
         <TracesSearchResultList
           v-else
@@ -453,6 +450,7 @@ import {
   openEndedPageCount,
   resultKeys,
   resultShape,
+  sqlSpanStream,
   type TracesSqlShape,
 } from "@/utils/traces/tracesSql";
 import { formatLargeNumber } from "../../utils/zincutils";
@@ -478,6 +476,7 @@ import { formatRefreshFailed } from "@/utils/formatters";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import { allNullColumns } from "@/utils/traces/tracesSqlErrors";
+import { isGroupableField } from "@/utils/traces/tracesGroups";
 import { useExemplarTraceLookup } from "@/composables/dashboard/useExemplarTraceLookup";
 import type { TraceVerdict } from "@/ts/interfaces/exemplars";
 import { traceQueryWindow } from "@/utils/rum/traceWindow";
@@ -576,6 +575,7 @@ export default defineComponent({
     "metrics:show-spans",
     "metrics:group-by",
     "request:stream-change",
+    "groups-fetching",
   ],
   methods: {
     toggleErrorOnly() {
@@ -672,10 +672,18 @@ export default defineComponent({
       return { from: props.trace_start_time, to: props.trace_end_time };
     };
 
+    // SQL can read another stream than the stream box, so its trace lives there.
+    const sqlStream = computed(() => {
+      const sql = searchObj.data.queryResults?.sql;
+      if (searchObj.meta.searchMode !== "spans" || typeof sql !== "string") return null;
+      return sqlSpanStream(sql, tracesParser.value);
+    });
+    const traceStream = () => sqlStream.value ?? router.currentRoute.value.query.stream;
+
     const traceDetailsLocation = (props: any, from: number, to: number) => ({
       name: "traceDetails",
       query: {
-        stream: router.currentRoute.value.query.stream,
+        stream: traceStream(),
         trace_id: props.trace_id,
         ...(searchObj.meta.searchMode === "spans" ? { span_id: props.span_id } : {}),
         from,
@@ -693,7 +701,7 @@ export default defineComponent({
       return {
         name: "traceDetails",
         query: {
-          stream: router.currentRoute.value.query.stream,
+          stream: traceStream(),
           trace_id: row.trace_id,
           from,
           to,
@@ -708,11 +716,7 @@ export default defineComponent({
     // A trace can run past the page range, so a located trace opens where it ran; anything else opens the page range.
     const windowFromVerdict = (verdict: TraceVerdict | undefined) => {
       const page = pageTimeRange();
-      if (
-        verdict?.state !== "found" ||
-        verdict.stream !== searchObj.data.stream.selectedStream?.value
-      )
-        return page;
+      if (verdict?.state !== "found" || verdict.stream !== traceStream()) return page;
       const window = traceQueryWindow(
         { start_time: verdict.startUs, end_time: verdict.endUs },
         page.from,
@@ -784,7 +788,7 @@ export default defineComponent({
     };
 
     const getDashboardData = () => {
-      metricsDashboardRef?.value?.loadDashboard();
+      metricsDashboardRef?.value?.loadDashboard?.();
     };
 
     // -----------------------------------------------------------------------
@@ -904,7 +908,8 @@ export default defineComponent({
       ...new Set(
         (searchObj.data.stream.selectedStreamFields ?? [])
           .filter((field: any) => !field.label && field.name)
-          .map((field: any) => String(field.name)),
+          .map((field: any) => String(field.name))
+          .filter((name: string) => isGroupableField(name, store.state.zoConfig)),
       ),
     ]);
 
@@ -1066,15 +1071,15 @@ export default defineComponent({
     }
 
     function openDrillDown() {
-      metricsDashboardRef.value?.openDrillDown();
+      metricsDashboardRef.value?.openDrillDown?.();
     }
 
     function cancelDrillDown() {
-      metricsDashboardRef.value?.cancelDrillDown();
+      metricsDashboardRef.value?.cancelDrillDown?.();
     }
 
     function closeDrillDown() {
-      metricsDashboardRef.value?.closeDrillDown();
+      metricsDashboardRef.value?.closeDrillDown?.();
     }
 
     const toggleFieldList = () => {
@@ -1088,7 +1093,6 @@ export default defineComponent({
     return {
       t,
       store,
-      resultTotal,
       isMobile,
       searchObj,
       updatedLocalLogFilterField,

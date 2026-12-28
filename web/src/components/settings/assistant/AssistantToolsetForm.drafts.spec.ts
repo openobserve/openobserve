@@ -73,7 +73,10 @@ const DATADOG = {
   revision: 3,
   url_template: "https://mcp.{site}/api/mcp",
   params: [{ name: "site", label: "Site", options: ["datadoghq.com"], default: "datadoghq.com" }],
-  headers: [{ name: "DD-API-KEY" }],
+  auth_options: [
+    { type: "headers", headers: [{ name: "DD-API-KEY" }] },
+    { type: "oauth_client_credentials", token_url: "https://sso.example/token" },
+  ],
   allowed_tools: ["search_logs"],
   write_tools: [],
 };
@@ -126,28 +129,47 @@ afterEach(() => {
 });
 
 describe("AssistantToolsetForm drafts", () => {
-  it("never writes a header value, the client secret or a URL carrying a token to storage", async () => {
+  it("never writes a header value or a URL carrying a token to storage", async () => {
     const { w } = await mountForm({ action: "add", preset: "datadog" });
     await fillField("ai-toolset-header-0-input", "dd-s3cr3t");
     await fillField("ai-toolset-mcp-url", "https://mcp.example/api/mcp?api_key=k3y");
-    await fillField("ai-toolset-client-id", "client-1");
-    await fillField("ai-toolset-client-secret", "oauth-s3cr3t");
     await fillField("ai-toolset-description-input", "Kept in the draft");
     window.dispatchEvent(new Event("pagehide"));
 
     const stored = localStorage.getItem(editorDraftKey(newScope)) ?? "";
     expect(stored).toContain("Kept in the draft");
     expect(stored).toContain("DD-API-KEY");
-    expect(stored).toContain("client-1");
-    for (const secret of ["dd-s3cr3t", "oauth-s3cr3t", "k3y"]) expect(stored).not.toContain(secret);
+    for (const secret of ["dd-s3cr3t", "k3y"]) expect(stored).not.toContain(secret);
     expect(w.exists()).toBe(true);
 
     unmount();
     await mountForm({ action: "add" });
     const note = byTest("editor-draft-credentials-not-saved")?.textContent ?? "";
     expect(note).toContain("DD-API-KEY header");
-    expect(note).toContain("Client secret");
     expect(note).toContain("Endpoint URL");
+  });
+
+  it("never writes the client secret to storage, and drafts the chosen method", async () => {
+    await mountForm({ action: "add", preset: "datadog" });
+    click("ai-toolset-auth-method-oauth_client_credentials");
+    await settle();
+    await fillField("ai-toolset-client-id", "client-1");
+    await fillField("ai-toolset-client-secret", "oauth-s3cr3t");
+    window.dispatchEvent(new Event("pagehide"));
+
+    const stored = localStorage.getItem(editorDraftKey(newScope)) ?? "";
+    expect(stored).toContain("client-1");
+    expect(stored).toContain('"method":"oauth_client_credentials"');
+    expect(stored).not.toContain("oauth-s3cr3t");
+
+    unmount();
+    await mountForm({ action: "add" });
+    expect(byTest("editor-draft-credentials-not-saved")?.textContent ?? "").toContain(
+      "Client secret",
+    );
+    click("editor-draft-continue");
+    await settle();
+    expect(byTest("ai-toolset-client-id")?.querySelector("input")?.value).toBe("client-1");
   });
 
   it("continues a new toolset's draft on its own type, and names that type in the URL", async () => {

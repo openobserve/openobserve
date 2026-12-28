@@ -144,23 +144,16 @@ impl From<AlertError> for Response {
             | AlertError::AlertNotFound
             | AlertError::AlertDestinationNotFound { .. }
             | AlertError::AlertTemplateNotFound { .. }
-            | AlertError::StreamNotFound { .. }
-            | AlertError::AlertWorkflowNotFound { .. } => MetaHttpResponse::not_found(value),
+            | AlertError::StreamNotFound { .. } => MetaHttpResponse::not_found(value),
             AlertError::DecodeVrl(err) => MetaHttpResponse::bad_request(err),
             AlertError::ParseCron(err) => MetaHttpResponse::bad_request(err),
+            AlertError::InvalidCronFieldCount => MetaHttpResponse::bad_request(value),
             AlertError::SendNotificationError { .. } | AlertError::ResolveStreamNameError(_) => {
                 MetaHttpResponse::internal_error(value)
             }
             AlertError::GetDestinationWithTemplateError(err) => {
                 MetaHttpResponse::internal_error(err)
             }
-            AlertError::FeatureNotLicensed(feature) => (
-                StatusCode::FORBIDDEN,
-                Json(MetaHttpResponse::error_code(
-                    infra::errors::ErrorCodes::LicenseFeatureNotEntitled(feature.clone()),
-                )),
-            )
-                .into_response(),
             AlertError::PermittedAlertsMissingUser => MetaHttpResponse::forbidden(""),
             AlertError::PermittedAlertsValidator(err) => MetaHttpResponse::forbidden(err),
             AlertError::NotSupportedAlertDestinationType(err) => MetaHttpResponse::forbidden(err),
@@ -189,7 +182,9 @@ pub fn destination_error_response(value: DestinationError) -> Response {
         DestinationError::InUse(_) => MetaHttpResponse::conflict(value),
         DestinationError::InfraError(err) => MetaHttpResponse::internal_error(err),
         DestinationError::NotFound => MetaHttpResponse::not_found(value),
+        DestinationError::Stale => MetaHttpResponse::precondition_failed(value),
         DestinationError::SlackAppNeedsEnterprise => MetaHttpResponse::forbidden(value),
+        DestinationError::SecretRef(code) => secret_ref_response(code, &value.to_string()),
         DestinationError::SlackApp(refusal) => {
             use axum::response::IntoResponse;
             let status = axum::http::StatusCode::from_u16(refusal.status)
@@ -198,6 +193,29 @@ pub fn destination_error_response(value: DestinationError) -> Response {
         }
         other_err => MetaHttpResponse::bad_request(other_err),
     }
+}
+
+/// A refused `{{secrets.NAME}}` ref: 403 when the caller may not use it or the store is off, 502
+/// when the provider could not be read, 503 on an outage, else 400; `secret_error` is the code.
+pub fn secret_ref_response(code: &str, message: &str) -> Response {
+    if code == "authz_unavailable" {
+        let mut extra = serde_json::Map::new();
+        extra.insert("secret_error".to_string(), code.into());
+        let outage =
+            unavailable::AuthzUnavailable::from(unavailable::UnavailableReason::MissingAnswer);
+        return unavailable::authz_unavailable_response_with(outage, extra);
+    }
+    let status = match code {
+        "use_denied" | "store_disabled" => StatusCode::FORBIDDEN,
+        code if code.starts_with("fetch_failed") => StatusCode::BAD_GATEWAY,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    let body = serde_json::json!({
+        "code": status.as_u16(),
+        "message": message,
+        "secret_error": code,
+    });
+    (status, Json(body)).into_response()
 }
 
 pub fn template_error_response(value: TemplateError) -> Response {
@@ -214,6 +232,9 @@ pub fn template_error_response(value: TemplateError) -> Response {
         }
         TemplateError::PrebuiltReadOnly(name) => {
             MetaHttpResponse::forbidden(TemplateError::PrebuiltReadOnly(name))
+        }
+        TemplateError::SecretRef(code) => {
+            secret_ref_response(code, &TemplateError::SecretRef(code).to_string())
         }
         other_err => MetaHttpResponse::bad_request(other_err),
     }
@@ -366,6 +387,7 @@ impl From<ProviderError> for Response {
             ProviderError::ProviderInUse(scorers) => MetaHttpResponse::conflict(format!(
                 "Provider is used by active scorers: {scorers}. Unlink or replace the provider before deleting it."
             )),
+            ProviderError::SecretRef(code) => secret_ref_response(code, &value.to_string()),
         }
     }
 }
@@ -464,5 +486,33 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
         let resp: Response = DashboardError::PermissionDenied.into();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_secret_ref_outage_is_a_retryable_503_not_a_400() {
+        let code = "authz_unavailable";
+        let resp = secret_ref_response(code, "try again");
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[axum::http::header::RETRY_AFTER], "3");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], code);
+        assert_eq!(body["code"], 503);
+        let resp = secret_ref_response("authz_unavailable", "x");
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        assert_eq!(
+            secret_ref_response("ref_typo", "x").status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            secret_ref_response("use_denied", "x").status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            secret_ref_response("fetch_failed:unavailable", "x").status(),
+            StatusCode::BAD_GATEWAY
+        );
     }
 }

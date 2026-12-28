@@ -16,12 +16,20 @@
 //! Telemetry Advisor I/O: the writer token, its rows, its streams' retention and their reads.
 
 #[cfg(feature = "enterprise")]
+pub mod aggregation;
+#[cfg(feature = "enterprise")]
+pub mod label_merge;
+#[cfg(feature = "enterprise")]
+mod merge_drops;
+#[cfg(feature = "enterprise")]
 pub mod port;
 pub mod read;
 #[cfg(feature = "enterprise")]
 pub mod rule_apply;
 #[cfg(feature = "enterprise")]
 pub mod rule_service;
+#[cfg(feature = "enterprise")]
+mod rule_undo;
 pub mod rules;
 pub mod sample_io;
 pub mod sensitive_patterns;
@@ -75,18 +83,23 @@ pub async fn read_rows(
     if schema.schema().fields().is_empty() || columns.iter().any(|c| !schema.contains_field(c)) {
         return Ok(Vec::new());
     }
-    let request = read_request(sql, start_time, end_time);
-    let trace_id = ider::generate_trace_id();
-    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
-    let response = if LOCAL_NODE.is_querier() {
-        search_service::search(input).await?
-    } else {
-        grpc_search(input).await?.into_response()?
-    };
-    if response.is_partial {
-        anyhow::bail!("partial result: {}", response.function_error.join(", "));
+    search(org_id, StreamType::Logs, sql, start_time, end_time).await
+}
+
+/// Searches a metric stream as the Advisor; the caller checks the user may read it.
+#[cfg(feature = "enterprise")]
+pub async fn read_metric_rows(
+    org_id: &str,
+    stream: &str,
+    sql: String,
+    start_time: i64,
+    end_time: i64,
+) -> Result<Vec<Value>, anyhow::Error> {
+    let schema = infra::schema::get_cache(org_id, stream, StreamType::Metrics).await?;
+    if schema.schema().fields().is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(response.hits)
+    search(org_id, StreamType::Metrics, sql, start_time, end_time).await
 }
 
 /// Best effort: a stream is created by its first write, so one not written yet is seeded later.
@@ -116,6 +129,28 @@ async fn seed_stream_retention(org_id: &str, stream: &str) -> Result<(), anyhow:
     settings.data_retention = RETENTION_DAYS;
     schema::save_stream_settings(org_id, stream, StreamType::Logs, settings).await?;
     Ok(())
+}
+
+/// A querier leads the search itself; any other node hands it to a Background querier.
+async fn search(
+    org_id: &str,
+    stream_type: StreamType,
+    sql: String,
+    start_time: i64,
+    end_time: i64,
+) -> Result<Vec<Value>, anyhow::Error> {
+    let request = read_request(sql, start_time, end_time);
+    let trace_id = ider::generate_trace_id();
+    let input = SearchInput::internal(&trace_id, org_id, stream_type, request);
+    let response = if LOCAL_NODE.is_querier() {
+        search_service::search(input).await?
+    } else {
+        grpc_search(input).await?.into_response()?
+    };
+    if response.is_partial {
+        anyhow::bail!("partial result: {}", response.function_error.join(", "));
+    }
+    Ok(response.hits)
 }
 
 /// Tagged `telemetry_advisor`, so the history read's `SELF_SEARCH_FILTER` skips the Advisor's

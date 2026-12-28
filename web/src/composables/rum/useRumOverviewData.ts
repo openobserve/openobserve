@@ -33,6 +33,7 @@ import {
   previousWindow,
   releaseNewErrorsSql,
   releaseRowsFromKpi,
+  releaseRowsFromSessions,
   releaseSessionsSql,
   releaseVitalsSql,
   segmentColumns,
@@ -124,7 +125,17 @@ export default function useRumOverviewData(
   const releaseViaKpi = () => !filters.value.version.length;
   const releaseSource = () => (releaseViaKpi() ? ID.kpi : ID.relSessions);
   const releaseRows = (): Row[] =>
-    releaseViaKpi() ? releaseRowsFromKpi(rows(ID.kpi).rows) : rows(ID.relSessions).rows;
+    releaseViaKpi()
+      ? releaseRowsFromKpi(rows(ID.kpi).rows)
+      : releaseRowsFromSessions(rows(ID.relSessions).rows);
+  // Release details read only the service whose versions were compared.
+  const releaseCtx = (): QueryCtx => {
+    const service = String(releaseRows()[0]?.service ?? "");
+    const base = ctx();
+    return service && schema.value?.has("service")
+      ? { ...base, filters: { ...base.filters, service: [service] } }
+      : base;
+  };
 
   const track = (id: string, p: PanelState<Row>) => {
     if (p.status === "ok") answered.add(id);
@@ -172,15 +183,15 @@ export default function useRumOverviewData(
     if (!w) return;
     const [cur, prev] = releaseRows().map((r) => String(r.version));
     await Promise.all([
-      exec(ID.relVitals, releaseVitalsSql(ctx(), [cur, prev].filter(Boolean)), w, 2),
-      exec(ID.relNew, cur && prev ? releaseNewErrorsSql(ctx(), cur, prev) : null, w, 1),
+      exec(ID.relVitals, releaseVitalsSql(releaseCtx(), [cur, prev].filter(Boolean)), w, 2),
+      exec(ID.relNew, cur && prev ? releaseNewErrorsSql(releaseCtx(), cur, prev) : null, w, 1),
     ]);
   };
   const loadReleaseSessions = async () => {
     const w = range.value;
     if (!w) return;
     const run = ++releaseRun;
-    await exec(ID.relSessions, releaseSessionsSql(ctx()), w, 2);
+    await exec(ID.relSessions, releaseSessionsSql(ctx()), w, 500);
     if (run === releaseRun) await loadReleaseDetails();
   };
 
@@ -392,6 +403,7 @@ export default function useRumOverviewData(
     });
     const newRow = rows(ID.relNew).rows[0];
     return {
+      service: String(cur.service ?? ""),
       cur: shape(cur),
       prev: shape(prev),
       newErrors: newRow ? toNum(newRow.new_errors) : null,

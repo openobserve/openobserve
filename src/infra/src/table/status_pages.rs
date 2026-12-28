@@ -26,8 +26,8 @@ use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DbErr, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, Statement, TransactionTrait,
-    UpdateMany,
+    Iterable, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, Statement,
+    TransactionTrait, UpdateMany,
     prelude::Expr,
     sea_query::{Func, LockType, NullOrdering, Query, SimpleExpr},
 };
@@ -257,6 +257,26 @@ pub async fn get_check_states<C: ConnectionTrait>(
     check_ids: &[String],
     since: Option<i64>,
 ) -> Result<(Vec<CheckStateRow>, i64), errors::Error> {
+    // Thirteen columns: more than a tuple read takes.
+    #[derive(sea_orm::FromQueryResult)]
+    struct Row {
+        id: String,
+        org_id: String,
+        last_check_status: i32,
+        status_down_runs: i32,
+        status_up_runs: i32,
+        last_triggered_at: i64,
+        updated_at: i64,
+        status_run_ts: i64,
+        last_run_class: i32,
+        last_run_class_at: i64,
+        last_tested_at: i64,
+        status_recovered_at: i64,
+        status_streak_sig: i64,
+        frequency: serde_json::Value,
+        created_at: i64,
+    }
+
     let mut q = synthetics_checks::Entity::find()
         .select_only()
         .column(synthetics_checks::Column::Id)
@@ -277,25 +297,6 @@ pub async fn get_check_states<C: ConnectionTrait>(
         .filter(synthetics_checks::Column::Id.is_in(check_ids.iter().cloned()));
     if let Some(watermark) = since {
         q = q.filter(synthetics_checks::Column::UpdatedAt.gt(watermark));
-    }
-    // Thirteen columns: more than a tuple read takes.
-    #[derive(sea_orm::FromQueryResult)]
-    struct Row {
-        id: String,
-        org_id: String,
-        last_check_status: i32,
-        status_down_runs: i32,
-        status_up_runs: i32,
-        last_triggered_at: i64,
-        updated_at: i64,
-        status_run_ts: i64,
-        last_run_class: i32,
-        last_run_class_at: i64,
-        last_tested_at: i64,
-        status_recovered_at: i64,
-        status_streak_sig: i64,
-        frequency: serde_json::Value,
-        created_at: i64,
     }
     let rows = q.into_model::<Row>().all(conn).await?;
     let mut max_updated = since.unwrap_or(0);
@@ -1009,13 +1010,7 @@ pub async fn apply_upsert(org_id: &str, tbl: &str, json: &str) -> Result<(), err
                 .await?;
         }};
     }
-    use sea_orm::Iterable;
 
-    use super::entity::{
-        status_page_check_snoozes, status_page_component_checks, status_page_components,
-        status_page_notice_components, status_page_notice_updates, status_page_notices,
-        status_pages,
-    };
     let _ = org_id; // org is embedded in the row; kept for symmetry/logging
     match tbl {
         "status_pages" => upsert!(status_pages::Entity, status_pages::Model),
@@ -1085,6 +1080,12 @@ pub async fn get_snapshot_overall(
     org_id: &str,
     page_id: &str,
 ) -> Result<Option<config::meta::status_pages::ComponentStatus>, errors::Error> {
+    // `current` is the serialized SnapshotCurrent; pull just `overall`.
+    #[derive(serde::Deserialize)]
+    struct OverallOnly {
+        overall: config::meta::status_pages::ComponentStatus,
+    }
+
     let conn = get_orm_client_ro().await;
     let Some(row) = status_page_snapshots::Entity::find_by_id(page_id)
         .filter(status_page_snapshots::Column::OrgId.eq(org_id))
@@ -1093,11 +1094,6 @@ pub async fn get_snapshot_overall(
     else {
         return Ok(None);
     };
-    // `current` is the serialized SnapshotCurrent; pull just `overall`.
-    #[derive(serde::Deserialize)]
-    struct OverallOnly {
-        overall: config::meta::status_pages::ComponentStatus,
-    }
     Ok(serde_json::from_str::<OverallOnly>(&row.current)
         .ok()
         .map(|o| o.overall))
@@ -3935,8 +3931,9 @@ mod tests {
 
     #[test]
     fn a_reason_belongs_to_one_proof_or_to_both() {
-        let proofs: Vec<_> = (0..=8).map(FailureProof::of).collect();
         use FailureProof::{Cname, Txt};
+
+        let proofs: Vec<_> = (0..=8).map(FailureProof::of).collect();
         assert_eq!(
             proofs,
             [

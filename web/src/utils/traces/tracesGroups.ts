@@ -24,6 +24,7 @@ const SPARK_BUCKETS = 24;
 // histogram() bins from date_bin's origin, 2001-01-01T00:00:00Z (config/src/meta/histogram_origin.rs).
 const HISTOGRAM_ORIGIN_US = 978_307_200_000_000;
 
+const SERVER_COLUMNS = new Set(["_timestamp", "_all", "_all_values", "_original"]);
 const TEXT_TYPES = new Set(["Utf8", "LargeUtf8", "Utf8View"]);
 
 export type GroupsSortKey = "value" | "spans" | "errors" | "error_pct" | "p50" | "p95" | "p99";
@@ -77,6 +78,19 @@ export function isTextType(dataType: unknown): boolean {
   return TEXT_TYPES.has(String(dataType));
 }
 
+/** Only the server's own columns are left out; IDs and times are the user's data, so they stay. */
+export function isGroupableField(
+  name: string,
+  config: { timestamp_column?: string; all_fields_name?: string } | undefined,
+): boolean {
+  return (
+    name !== config?.timestamp_column &&
+    name !== config?.all_fields_name &&
+    !name.startsWith("_o2_") &&
+    !SERVER_COLUMNS.has(name)
+  );
+}
+
 export function isGroupsSortKey(value: unknown): value is GroupsSortKey {
   return GROUPS_SORT_KEYS.includes(value as GroupsSortKey);
 }
@@ -113,9 +127,9 @@ function orderBy(sort: GroupsSort): string {
   const dir = sort.order.toUpperCase();
   if (sort.by === "value") return `value ${dir}`;
   if (sort.by === "spans") return `spans ${dir}`;
-  const expr = sort.by === "error_pct" ? "errors * 1.0 / spans" : sort.by;
+  // Server-side re-sorts look ORDER BY keys up by column name, so Error % sorts by its named column.
   // Many keys tie on errors (often zero), so the busier one wins the top 50.
-  return `${expr} ${dir}, spans DESC`;
+  return `${sort.by} ${dir}, spans DESC`;
 }
 
 /** RED per value of one field: the Groups table's rows. */
@@ -125,6 +139,7 @@ export function buildGroupsSql(input: GroupsQueryInput & { sort: GroupsSort }): 
   return (
     `SELECT ${key} AS value, count(*) AS spans, ` +
     "count(*) FILTER (WHERE span_status = 'ERROR') AS errors, " +
+    "count(*) FILTER (WHERE span_status = 'ERROR') * 1.0 / count(*) AS error_pct, " +
     "approx_percentile_cont(duration, 0.5) AS p50, " +
     "approx_percentile_cont(duration, 0.95) AS p95, " +
     "approx_percentile_cont(duration, 0.99) AS p99 " +

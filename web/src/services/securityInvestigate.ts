@@ -201,10 +201,12 @@ export interface HuntRow {
   source: string;
   user: string;
   ip: string;
+  dstIp: string;
   host: string;
   action: string;
   outcome: string;
   message: string;
+  url: string;
   _key: string;
 }
 
@@ -236,6 +238,8 @@ const wire = (plans: StreamPlan[]) =>
     failure: p.failure,
     actionColumn: p.actionColumn ?? null,
     messageColumn: p.messageColumn ?? null,
+    dstIpColumns: p.dstIpColumns ?? [],
+    urlColumns: p.urlColumns ?? [],
     volume: p.volume ?? null,
   }));
 

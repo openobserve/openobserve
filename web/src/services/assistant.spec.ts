@@ -25,7 +25,7 @@ import http from "./http";
 
 vi.mock("./http", () => ({ default: vi.fn() }));
 
-const managed = { silentForbidden: true, assistantManaged: true };
+const managed = { silentForbidden: true, silentAuthzUnavailable: true, assistantManaged: true };
 
 const httpError = (status?: number) =>
   Object.assign(new Error("request failed"), status ? { response: { status } } : {});
@@ -156,6 +156,19 @@ describe("assistant service", () => {
     api.post.mockRejectedValueOnce(Object.assign(new Error("timeout"), { code: "ECONNABORTED" }));
     await expect(assistant.probeChatAccess("org1")).resolves.toBe("unknown");
     api.post.mockRejectedValueOnce(httpError(401));
+    await expect(assistant.probeChatAccess("org1")).resolves.toBe("unknown");
+  });
+
+  it("stays unknown on a 503 from an unavailable authorization service", async () => {
+    api.post.mockRejectedValueOnce(
+      Object.assign(new Error("request failed"), {
+        response: {
+          status: 503,
+          headers: { "x-o2-authz": "unavailable" },
+          data: { error_code: "authz_unavailable" },
+        },
+      }),
+    );
     await expect(assistant.probeChatAccess("org1")).resolves.toBe("unknown");
   });
 

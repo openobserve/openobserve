@@ -15,13 +15,17 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  analysisSource,
   caseLinksOf,
   caseOptionsOf,
   collapseRuns,
+  decisionsFirst,
   DEFAULT_SPAN_MINUTES,
   entitySummary,
   MAX_LISTED_ENTITIES,
   isQuiet,
+  openedFromCase,
+  previewSize,
   spanField,
   spanMinutes,
 } from "./caseGrouping";
@@ -30,6 +34,25 @@ import { toTimeline, type CaseEntityKind } from "./cases";
 const HOUR_MS = 3_600_000;
 const NOW = Date.UTC(2026, 11, 1, 12);
 const us = (ms: number) => ms * 1000;
+
+describe("decisionsFirst", () => {
+  it("puts the entities waiting for a decision first, each group in its order", () => {
+    const entities = ["a", "b", "c", "d", "e", "f", "g"].map((value) => ({ value }));
+    const shown = decisionsFirst(entities, new Set(["g", "c"])).map((e) => e.value);
+    expect(shown).toEqual(["c", "g", "a", "b", "d", "e", "f"]);
+  });
+
+  it.each([
+    ["two waiting of seven", 2, 7, 5],
+    ["seven waiting of nine", 7, 9, 7],
+    ["one leftover is named", 0, 6, 6],
+    ["fewer than the preview", 0, 3, 3],
+  ])("names every entity waiting for a decision: %s", (_name, waiting, total, size) => {
+    const entities = Array.from({ length: total }, (_, i) => ({ value: `v${i}` }));
+    const marked = new Set(entities.slice(0, waiting).map((e) => e.value));
+    expect(previewSize(entities, marked, 5)).toBe(size);
+  });
+});
 
 describe("isQuiet", () => {
   it.each([
@@ -102,6 +125,35 @@ describe("entitySummary", () => {
   it("marks only the searched entity", () => {
     const shown = entitySummary(ips("1.1.1.1", "3.3.3.3"), "3.3.3.3").shown;
     expect(shown.map((e) => e.match)).toEqual([true, false]);
+  });
+});
+
+describe("openedFromCase", () => {
+  const escalated = (announced?: string[]) => ({
+    timestamp: 1,
+    type: "EscalatedFrom",
+    data: { case_id: "case-1", ...(announced ? { announced } : {}) },
+  });
+  it.each([
+    ["the escalation opened the incident", [escalated([])], "case-1"],
+    ["the case was linked into an existing incident", [escalated()], null],
+    ["no escalation", [{ timestamp: 1, type: "Comment", data: {} }], null],
+    ["events not loaded", null, null],
+  ])("%s", (_name, events, expected) => {
+    expect(openedFromCase(events)).toBe(expected);
+  });
+});
+
+describe("analysisSource", () => {
+  const opened = [{ timestamp: 1, type: "EscalatedFrom", data: { case_id: "c1", announced: [] } }];
+  it.each([
+    ["opened by a case", opened, false, true, { caseId: "c1" }],
+    ["linked, its events name no opening case", [], false, true, "own"],
+    ["linked, events still loading", undefined, false, true, "loading"],
+    ["linked, events failed: never its own analysis", undefined, true, true, "failed"],
+    ["never linked, events failed", undefined, true, false, "own"],
+  ])("%s", (_name, events, failed, linked, expected) => {
+    expect(analysisSource(events, failed, linked)).toEqual(expected);
   });
 });
 

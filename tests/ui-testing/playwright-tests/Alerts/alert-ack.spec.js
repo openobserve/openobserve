@@ -7,12 +7,15 @@ const PageManager = require('../../pages/page-manager.js');
 const { seedAlertFixtures, deleteAlerts, getAlertGroups, isFiringOutcome } = require('../utils/alerts-api-helpers.js');
 const {
   createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, listItem, acks, history,
-  pollUntil, createUser, deleteUser, ackAs, endMutes, downtime, incidentsEnabled, shoot,
+  pollUntil, createUser, deleteUser, ackAs, endMutes, deleteCreatedStreams, downtime, incidentsEnabled, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 
-const ROOT = process.env.ZO_ROOT_USER_EMAIL;
+const ROOT = getUserEmail();
 
-test.describe.configure({ mode: 'serial' });
+// Each test seeds its own alert and stream, so the scheduler waits overlap across workers.
+test.describe.configure({ mode: 'parallel' });
 
 test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts', '@alerts-ack', '@P1'] }, () => {
   let pm;
@@ -32,11 +35,13 @@ test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts',
   test.afterEach(async ({ page }) => {
     await endMutes(page, names);
     await deleteAlerts(page, created);
+    await deleteCreatedStreams(page);
     created.length = 0;
     names.length = 0;
   });
 
   test('detail: acknowledge, take over and unacknowledge a firing alert, and the history shows each step', async ({ page }) => {
+    test.skip(isCloudEnvironment(), 'Take over needs a second admin, and cloud refuses POST /users (members join by invite)');
     const alert = await createFiringSingle(page, 'ack_detail', created);
     names.push(alert.name);
     const other = await createUser(page, 'admin');

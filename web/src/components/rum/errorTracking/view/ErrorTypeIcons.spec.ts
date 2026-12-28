@@ -48,13 +48,6 @@ describe("ErrorTypeIcons Component", () => {
     vi.restoreAllMocks();
   });
 
-  it("mounts successfully", () => {
-    // Arrange + Act handled in beforeEach
-
-    // Assert
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders exactly one image element", () => {
     // Arrange + Act handled in beforeEach
 

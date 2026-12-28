@@ -28,8 +28,11 @@ test.describe("Drill down layout (#17737)", () => {
   let pm;
 
   test.beforeAll(async ({ playwright }) => {
+    // A resend after a stored write would make 80 rows, which the searchable-count precondition catches.
     await withApiRequest(playwright, (request) =>
-      ingestLogsAndWait(request, stream, drillDownLogRows(40)),
+      ingestLogsAndWait(request, stream, drillDownLogRows(40), {
+        resendDropped: true,
+      }),
     );
   });
 

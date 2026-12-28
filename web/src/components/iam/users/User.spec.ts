@@ -1575,3 +1575,83 @@ describe("User Component", () => {
     });
   });
 });
+
+describe("User load failure and subtitle", () => {
+  let wrapper: any;
+  const mockUsers = vi.mocked(usersService);
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sharedUsersState.users = [];
+    mockUsers.getRoles.mockResolvedValue({ data: [] } as any);
+    mockUsers.invitedUsers.mockResolvedValue({ status: 200, data: [] } as any);
+    mockUsers.getAllUserRoles.mockResolvedValue({ data: {} } as any);
+    vi.mocked(getRoles).mockResolvedValue({ data: [] } as any);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    resetListViewState();
+    dismissAll();
+  });
+
+  const presets = () =>
+    wrapper.findAllComponents({ name: "OEmptyState" }).map((e: any) => e.props("preset"));
+
+  it("renders load-error, not no-users, when org members fail with 500", async () => {
+    mockUsers.orgUsers.mockRejectedValue({
+      response: { status: 500, data: { message: "boom" } },
+    } as any);
+    wrapper = mountUser();
+    await flushPromises();
+    expect(presets()).toContain("load-error");
+    expect(presets()).not.toContain("no-users");
+  });
+
+  it("shows the filtered empty state, not load-error, when a refresh fails with rows on screen", async () => {
+    mockUsers.orgUsers.mockResolvedValue({
+      data: { data: [{ email: "a@example.com", role: "admin", is_external: false }] },
+    } as any);
+    wrapper = mountUser();
+    await flushPromises();
+    mockUsers.orgUsers.mockRejectedValue({ response: { status: 500 } } as any);
+    await wrapper.vm.refreshUsers().catch(() => {});
+    wrapper.vm.filterQuery = "no-such-user";
+    await flushPromises();
+    expect(presets()).not.toContain("load-error");
+    expect(presets()).toContain("no-users");
+  });
+
+  it("still loads role options when the first member load fails", async () => {
+    mockUsers.orgUsers.mockRejectedValue({ response: { status: 500 } } as any);
+    wrapper = mountUser();
+    await flushPromises();
+    expect(mockUsers.getRoles).toHaveBeenCalled();
+  });
+
+  it("does not render load-error on 403", async () => {
+    mockUsers.orgUsers.mockRejectedValue({
+      response: { status: 403, data: { message: "no" } },
+    } as any);
+    wrapper = mountUser();
+    await flushPromises();
+    expect(presets()).not.toContain("load-error");
+    expect(wrapper.find('[data-test="o2-table-forbidden"]').exists()).toBe(true);
+  });
+
+  it.each([
+    ["empty label", { label: "", identifier: "acme" }],
+    ["no label", { identifier: "acme" }],
+  ])("subtitle falls back to the identifier with %s", async (_n, org) => {
+    mockUsers.orgUsers.mockResolvedValue({ data: { data: [] } } as any);
+    const prev = store.state.selectedOrganization;
+    store.state.selectedOrganization = org as any;
+    try {
+      wrapper = mountUser();
+      await flushPromises();
+      expect(wrapper.text()).toContain("acme");
+      expect(wrapper.text()).not.toContain(" to .");
+    } finally {
+      store.state.selectedOrganization = prev;
+    }
+  });
+});

@@ -54,10 +54,8 @@ use crate::datafusion::physical_optimizer::{
 ///     CoalesceBatchesExec: target_batch_size=8192
 ///       RepartitionExec: partitioning=Hash([histogram(default._timestamp)@0], 12), input_partitions=12
 ///         AggregateExec: mode=Partial, gby=[date_bin(IntervalMonthDayNano { months: 0, days: 0, nanoseconds: 86400000000000 }, to_timestamp_micros(_timestamp@0), 978307200000000000) as histogram(default._timestamp)], aggr=[count(Int64(1))]
-///           CoalesceBatchesExec: target_batch_size=8192
-///             FilterExec: _timestamp@0 >= 17296550822151 AND _timestamp@0 < 172965508891538700
-///               CooperativeExec
-///                 NewEmptyExec: name="default", projection=["_timestamp"],
+///           CooperativeExec
+///             NewEmptyExec: name="default", projection=["_timestamp"],
 pub fn is_simple_histogram(plan: Arc<dyn ExecutionPlan>, time_range: (i64, i64)) -> Option<IndexOptimizeMode> {
     let mut visitor = SimpleHistogramVisitor::new(time_range);
     let _ = plan.visit(&mut visitor);

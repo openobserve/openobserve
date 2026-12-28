@@ -33,18 +33,16 @@ export function agentOptionKey(agent: GenAiAgentListItem): string {
  * it where appropriate, or an empty string when no agent is selected.
  *
  *   (gen_ai_agent_name = '<name>' OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = '<name>'))
+ *
+ * An agent whose stream tracks subagents also selects their spans, which name it in
+ * gen_ai_root_agent_name; spans stored before that column existed match by name.
  */
 export function buildAgentTraceFilter(
   agent: GenAiAgentListItem | null | undefined,
   streamName: string,
 ): string {
   if (!agent || !streamName || !agent.name) return "";
-  // The picker shows names, and one id can carry several (a renamed agent): scoping by id would mix them under one name.
-  const name = sqlLiteral(agent.name);
-  // An id-only agent is listed under its id as the name, and ingest writes no name onto its spans.
-  const clauses = [
-    `(gen_ai_agent_name = ${name} OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = ${name}))`,
-  ];
+  const clauses = [buildAgentIdentityFilter(agent.name, agent)];
   // env/version filter on the CANONICAL columns the registry writes back onto
   // every discovered span (gen_ai_agent_env / gen_ai_agent_version) — stable
   // regardless of which source attribute the value came from, mirroring how the
@@ -53,13 +51,33 @@ export function buildAgentTraceFilter(
     clauses.push(`gen_ai_agent_version = ${sqlLiteral(agent.version)}`);
   }
   // An env-less registry row is its own variant, separate from the same version's env'd rows; "All" envs adds no env clause.
-  if (agent.env !== ALL_AGENTS_VALUE)
-    clauses.push(
-      agent.env
-        ? `gen_ai_agent_env = ${sqlLiteral(agent.env)}`
-        : "(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')",
-    );
+  if (agent.env !== ALL_AGENTS_VALUE) {
+    if (agent.env) {
+      clauses.push(`gen_ai_agent_env = ${sqlLiteral(agent.env)}`);
+    } else if (agent.has_env_column !== false) {
+      clauses.push("(gen_ai_agent_env IS NULL OR gen_ai_agent_env = '')");
+    }
+  }
   return clauses.join(" AND ");
+}
+
+/**
+ * The agent-name part of buildAgentTraceFilter: the agent's own spans, plus its subagents'
+ * when `agent` (the listed agent, when known) says its stream stores the root agent.
+ */
+export function buildAgentIdentityFilter(
+  agentName: string,
+  agent?: Pick<GenAiAgentListItem, "tracks_subagents" | "has_owner_column"> | null,
+): string {
+  // The picker shows names, and one id can carry several (a renamed agent): scoping by id would mix them under one name.
+  const name = sqlLiteral(agentName);
+  // An id-only agent is listed under its id as the name, and ingest writes no name onto its spans.
+  const byName = `(gen_ai_agent_name = ${name} OR ((gen_ai_agent_name IS NULL OR gen_ai_agent_name = '') AND gen_ai_agent_id = ${name}))`;
+  if (!agent || agent.tracks_subagents !== true) return byName;
+  // A destination holding only subagent spans may have no owner column to name.
+  return agent.has_owner_column === false
+    ? `gen_ai_root_agent_name = ${name}`
+    : `(gen_ai_root_agent_name = ${name} OR (gen_ai_root_agent_name IS NULL AND ${byName}))`;
 }
 
 /**

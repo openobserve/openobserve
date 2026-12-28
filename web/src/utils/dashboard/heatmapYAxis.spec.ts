@@ -20,6 +20,7 @@ import {
   heatmapYBucketCount,
   heatmapYBucketError,
   heatmapYBucketInRange,
+  heatmapYBucketCondition,
   heatmapYBucketLabel,
   heatmapYBucketSql,
   heatmapYBucketing,
@@ -182,6 +183,18 @@ describe("heatmapYBucketSql / heatmapYRangeSql", () => {
     );
     expect(heatmapYRangeSql("latency", { min: 1 })).toBe("latency >= 1");
     expect(heatmapYRangeSql("latency", null)).toBe("");
+  });
+});
+
+describe("heatmapYBucketCondition", () => {
+  it.each([
+    [20, { mode: "size", size: 10 }, "code >= 20 AND code < 30"],
+    [100, { mode: "log", base: 10 }, "code >= 100 AND code < 1000"],
+    [0, { mode: "log", base: 10 }, "code <= 0"],
+    [0, { mode: "size", size: 10 }, "code >= 0 AND code < 10"],
+    [0.05, { mode: "size", size: 0.01 }, "floor(CAST(code AS DOUBLE) / 0.01) * 0.01 = 0.05"],
+  ] as const)("bucket %s of %j", (lower, bucket, expected) => {
+    expect(heatmapYBucketCondition("code", lower, bucket)).toBe(expected);
   });
 });
 

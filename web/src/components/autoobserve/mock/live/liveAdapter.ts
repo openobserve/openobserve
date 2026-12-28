@@ -109,19 +109,6 @@ export interface Zone {
 /** `covers` counts the suggestions one card stands for: one, or every gap a group card folds. */
 export type LiveRequest = Request & { insight: InsightParts; covers?: number };
 
-export interface SuggestionRow {
-  id: string;
-  insight: InsightParts;
-  headline: I18nText;
-  where: I18nText;
-  kind: I18nText;
-  kindVariant: BadgeVariant;
-  // Why and next, shown under the headline only for kinds that say what to do.
-  note: I18nText | null;
-  severity: { label: I18nText; variant: BadgeVariant } | null;
-  detail: Msg;
-}
-
 type GapState = Exclude<AutoObserveCellState, "covered">;
 
 // Only these three design signals have an engine class; the rest render as not checked.
@@ -696,17 +683,6 @@ const whyAndNext = (t: TranslateFn, parts: Parts): I18nText | null => {
     : parts.next;
 };
 
-// The drawer's Next step column: the kind's own next step when it has one, else the list's why-and-next.
-const nextLine = (t: TranslateFn, insight: InsightParts, parts: Parts): I18nText | null => {
-  // A card with nothing left to do keeps its one line, such as the just-added note, in the list too.
-  if (!insight.cta && insight.note) return insight.note;
-  if (insight.next)
-    return insight.why
-      ? t("autoobserveLive.suggestions.whyNext", { why: insight.why, next: insight.next })
-      : insight.next;
-  return parts.next ? whyAndNext(t, parts) : null;
-};
-
 const kindOf = (t: TranslateFn, s: AutoObserveSuggestion): I18nText => {
   const kind = SUGGESTION_KIND[s.kind];
   return kind ? t(kind.label) : t("autoobserveLive.suggestions.kinds.other");
@@ -753,20 +729,6 @@ const todayOf = (t: TranslateFn, s: AutoObserveSuggestion, parts: Parts): Insigh
   body: say(t, parts.body),
   tags: tagsFor(t, s),
 });
-
-// Null for a kind this page doesn't know, so a stale link never filters to an empty list.
-export const suggestionKindLabel = (t: TranslateFn, kind: string): I18nText | null => {
-  const known = Object.hasOwn(SUGGESTION_KIND, kind) ? SUGGESTION_KIND[kind] : undefined;
-  return known ? t(known.label) : null;
-};
-
-export const insightOf = (
-  t: TranslateFn,
-  zone: Zone,
-  s: AutoObserveSuggestion,
-  nowMs = Date.now(),
-  ctx: CtaContext = {},
-): InsightParts => insightCopy(t, zone, s, todayOf(t, s, partsFor(t, zone, s, nowMs)), nowMs, ctx);
 
 const requestOf = (
   t: TranslateFn,
@@ -851,38 +813,3 @@ export const toRequests = (
     return s === paged[0] ? [gapGroupRequest(t, zone, gaps, ctx, total)] : [];
   });
 };
-
-// An alert finding lives in a folder, not a cluster; the server names it when it knows it.
-const whereOf = (t: TranslateFn, s: AutoObserveSuggestion): I18nText => {
-  if (isAlertFindingKind(s.kind)) {
-    const folder = str(s.evidence.folder);
-    return folder ? t("autoobserveLive.suggestions.folder", { folder: raw(folder) }) : raw("—");
-  }
-  return (
-    whereText(t, s.subject.key_dims.k8s_cluster_name, s.subject.key_dims.k8s_namespace_name) ??
-    raw("—")
-  );
-};
-
-export const toSuggestionRows = (
-  t: TranslateFn,
-  zone: Zone,
-  suggestions: AutoObserveSuggestion[],
-  nowMs = Date.now(),
-  ctx: CtaContext = {},
-): SuggestionRow[] =>
-  firstOfEachId(suggestions).map((s) => {
-    const parts = partsFor(t, zone, s);
-    const insight = insightCopy(t, zone, s, todayOf(t, s, parts), nowMs, ctx);
-    return {
-      id: s.id,
-      insight,
-      headline: insight.headline,
-      where: whereOf(t, s),
-      kind: insight.chip.label,
-      kindVariant: insight.chip.variant,
-      note: nextLine(t, insight, parts),
-      severity: isAlertFindingKind(s.kind) ? null : severityTag(t, s),
-      detail: parts.body,
-    };
-  });

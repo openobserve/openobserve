@@ -28,7 +28,7 @@ use proto::cluster_rpc;
 use crate::datafusion::physical_plan::{
     aggregate_topk_exec::AggregateTopkExec, broadcast_join::tmp_exec::TmpExec,
     deduplication_exec::DeduplicationExec, empty_exec::NewEmptyExec,
-    enrichment_exec::EnrichmentExec, streaming_aggs_exec::exec::StreamingAggsExec,
+    enrichment_exec::EnrichmentExec,
 };
 
 /// A PhysicalExtensionCodec that can serialize and deserialize ChildExec
@@ -41,7 +41,7 @@ impl PhysicalExtensionCodec for PhysicalPlanNodePhysicalExtensionCodec {
         buf: &[u8],
         inputs: &[Arc<dyn ExecutionPlan>],
         ctx: &TaskContext,
-        proto_converter: &dyn PhysicalProtoConverterExtension,
+        _proto_converter: &dyn PhysicalProtoConverterExtension,
     ) -> Result<Arc<dyn ExecutionPlan>> {
         let proto = cluster_rpc::PhysicalPlanNode::decode(buf).map_err(|e| {
             DataFusionError::Internal(format!(
@@ -57,9 +57,6 @@ impl PhysicalExtensionCodec for PhysicalPlanNodePhysicalExtensionCodec {
             }
             Some(cluster_rpc::physical_plan_node::Plan::AggregateTopk(node)) => {
                 super::aggregate_topk_exec::try_decode(node, inputs, ctx)
-            }
-            Some(cluster_rpc::physical_plan_node::Plan::StreamingAggs(node)) => {
-                super::streaming_aggs_exec::try_decode(node, inputs, ctx, proto_converter)
             }
             Some(cluster_rpc::physical_plan_node::Plan::TmpExec(node)) => {
                 super::tmp_exec::try_decode(node, inputs, ctx)
@@ -77,7 +74,7 @@ impl PhysicalExtensionCodec for PhysicalPlanNodePhysicalExtensionCodec {
         &self,
         node: Arc<dyn ExecutionPlan>,
         buf: &mut Vec<u8>,
-        proto_converter: &dyn PhysicalProtoConverterExtension,
+        _proto_converter: &dyn PhysicalProtoConverterExtension,
     ) -> Result<()> {
         if node.downcast_ref::<NewEmptyExec>().is_some() {
             super::empty_exec::try_encode(node, buf)
@@ -85,8 +82,6 @@ impl PhysicalExtensionCodec for PhysicalPlanNodePhysicalExtensionCodec {
             super::deduplication_exec::try_encode(node, buf)
         } else if node.downcast_ref::<AggregateTopkExec>().is_some() {
             super::aggregate_topk_exec::try_encode(node, buf)
-        } else if node.downcast_ref::<StreamingAggsExec>().is_some() {
-            super::streaming_aggs_exec::try_encode(node, buf, proto_converter)
         } else if node.downcast_ref::<TmpExec>().is_some() {
             super::tmp_exec::try_encode(node, buf)
         } else if node.downcast_ref::<EnrichmentExec>().is_some() {

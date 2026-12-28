@@ -52,14 +52,10 @@ export const updateGroup = (group: {
 
 // ----------- Roles -------------
 
-export const getRoles = (org_identifier: string) => {
-  const url = `/api/${org_identifier}/roles`;
-  return http().get(url);
-};
-
-export const getRole = (role_id: string, org_identifier: string) => {
-  const url = `/api/${org_identifier}/roles/${role_id}`;
-  return http().get(url);
+export const getRoles = (org_identifier: string, options?: { targetOrg?: string }) => {
+  const query = options?.targetOrg ? `?target_org=${encodeURIComponent(options.targetOrg)}` : "";
+  const url = `/api/${org_identifier}/roles${query}`;
+  return http().get<string[]>(url);
 };
 
 export const deleteRole = (role_id: string, org_identifier: string) => {
@@ -95,19 +91,6 @@ export const getRoleUsers = (role_name: string, org_identifier: string) => {
 };
 
 // ----------- Permissions -------------
-
-export const getResourcePermission = ({
-  role_name,
-  org_identifier,
-  resource,
-}: {
-  role_name: string;
-  org_identifier: string;
-  resource: string;
-}) => {
-  const url = `/api/${org_identifier}/roles/${role_name}/permissions/${resource}`;
-  return http().get(url);
-};
 
 export const getAllRolePermissions = ({
   role_name,

@@ -319,6 +319,21 @@ describe("where-scoped evidence links", () => {
     );
     expect(wrapper.find('[data-test="svcver-evidence-allErrors-one-GET /a"]').exists()).toBe(true);
   });
+  // The router base already adds /web, so a pushed path that starts with /web opens /web/web/... (404).
+  it("pushes router paths without the /web base for every evidence link", async () => {
+    const wrapper = render(linked());
+    await wrapper.find('[data-test="svcver-evidence-sessions-gone"]').trigger("click");
+    await wrapper.find('[data-test="svcver-evidence-errorDetails-new"]').trigger("click");
+    await wrapper.find('[data-test="svcver-evidence-allErrors-one-GET /a"]').trigger("click");
+    await wrapper.find('[data-test="svcver-evidence-allErrors-service"]').trigger("click");
+    const paths = push.mock.calls.map(([url]) => new URL(url, "http://localhost").pathname);
+    expect(paths).toHaveLength(4);
+    expect(paths[0]).toBe("/rum/sessions");
+    expect(paths[1]).toMatch(/^\/rum\/errors\/view\//);
+    expect(paths[2]).toBe("/traces");
+    expect(paths[3]).toBe("/traces");
+    for (const [url] of push.mock.calls) expect(url).not.toMatch(/^\/web\//);
+  });
 });
 describe("an arm read in whole hours", () => {
   function hourly() {

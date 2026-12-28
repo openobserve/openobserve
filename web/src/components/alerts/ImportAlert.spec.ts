@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { shallowMount } from "@vue/test-utils";
+import { flushPromises, mount, shallowMount } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
 import { ref } from "vue";
@@ -863,6 +863,36 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
       expect(classesOf(1)).toContain("text-status-negative");
       // Same colour as the branch that does have an inline control.
       expect(classesOf(1)).toEqual(classesOf(0));
+    });
+  });
+
+  // The real BaseImport and OFile: a refused file never reaches the editor, so Import sees no JSON.
+  describe("a file the picker refused", () => {
+    it("asks for a valid file on Import, rather than calling the refused file empty", async () => {
+      const page = mount(ImportAlert, {
+        props: { destinations: [], templates: [], alerts: [] },
+        attachTo: document.body,
+        global: {
+          plugins: [mockStore, mockI18n],
+          stubs: { QueryEditor: true, SelectFolderDropDown: true },
+        },
+      });
+      const input = page.find('[data-test="alert-import-json-file-input-field"]');
+      const file = new File(["{ name: 'r5_ent4122' }"], "bad.json", { type: "application/json" });
+      Object.defineProperty(input.element, "files", { value: [file] });
+      await input.trigger("change");
+      await vi.waitFor(() =>
+        expect(page.find('[data-test="o-file-chip-0"]').attributes("data-state")).toBe("error"),
+      );
+
+      await page.find('[data-test="alert-import-json-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "alerts.import.nothingToImport",
+      });
+      page.unmount();
     });
   });
 });

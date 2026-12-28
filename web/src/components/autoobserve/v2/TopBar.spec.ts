@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import { raw } from "@/types/i18n";
@@ -22,7 +22,14 @@ import TopBarStatus from "./TopBarStatus.vue";
 import ViewSwitch from "./ViewSwitch.vue";
 import router from "@/test/unit/helpers/router";
 
-const mountBar = () => mount(TopBar, { global: { plugins: [i18n], stubs: { ViewSwitch: true } } });
+const narrow = vi.hoisted(() => ({ value: false }));
+vi.mock("@/composables/useNarrowPage", async () => {
+  const { computed } = await import("vue");
+  return { default: () => computed(() => narrow.value) };
+});
+
+const mountBar = (stubs: Record<string, unknown> = {}) =>
+  mount(TopBar, { global: { plugins: [i18n], stubs: { ViewSwitch: true, ...stubs } } });
 
 const mountStatus = (props: Record<string, unknown> = {}) =>
   mount(TopBarStatus, { props, global: { plugins: [i18n] } });
@@ -43,14 +50,31 @@ describe("TopBar", () => {
 
   it("keeps search, History, Settings and How it works", () => {
     const wrapper = mountBar();
-    for (const name of [
-      "nav-search",
-      "nav-search-open",
-      "nav-history",
-      "nav-settings",
-      "nav-how-it-works",
-    ])
+    for (const name of ["nav-search", "nav-history", "nav-settings", "nav-how-it-works"])
       expect(has(wrapper, name), name).toBe(true);
+    expect(has(wrapper, "nav-search-open")).toBe(false);
+  });
+
+  it("on a narrow page one menu holds History, Settings and How it works", async () => {
+    narrow.value = true;
+    try {
+      const wrapper = mountBar({
+        ODropdown: { template: "<div><slot name='trigger' /><slot /></div>" },
+        ODropdownItem: {
+          emits: ["select"],
+          template: "<button type='button' @click=\"$emit('select')\"><slot /></button>",
+        },
+      });
+      expect(wrapper.get('[data-test="autoobserve2-nav-more"]').attributes("aria-label")).toBe(
+        "More",
+      );
+      for (const name of ["nav-history", "nav-settings", "nav-how-it-works"])
+        await wrapper.get(`[data-test="autoobserve2-${name}"]`).trigger("click");
+      expect(wrapper.emitted("open")).toEqual([["history"], ["settings"], ["howItWorks"]]);
+      expect(has(wrapper, "nav-search-open")).toBe(true);
+    } finally {
+      narrow.value = false;
+    }
   });
 
   it("the check slot follows the coverage pass", () => {

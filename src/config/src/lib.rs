@@ -19,7 +19,6 @@ pub mod axum;
 pub mod cluster;
 pub mod config;
 pub mod config_path_manager;
-pub mod datafusion;
 pub mod ider;
 pub mod meta;
 pub mod metrics;

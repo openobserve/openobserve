@@ -144,7 +144,6 @@ export interface LifecycleDeps {
 }
 
 export {
-  GUARD_RELEASE_MS,
   askLeaveGuard,
   askLifecycle,
   registerLifecycleDialogs,
@@ -153,7 +152,6 @@ export {
   useAssistantLeaveGuard,
   useLifecycleQuestion,
   type LeaveGuard,
-  type LifecycleChoice,
   type LifecycleQuestion,
   type OpenQuestion,
 } from "./lifecycleQuestions";

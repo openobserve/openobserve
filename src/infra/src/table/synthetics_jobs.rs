@@ -324,7 +324,8 @@ pub async fn get_by_id<C: ConnectionTrait>(
                 run_id: row.try_get("", "run_id")?,
                 browser_devices: row.try_get("", "browser_devices")?,
                 steps_configured: row.try_get("", "steps_configured")?,
-                metadata: row.try_get("", "metadata").unwrap_or_default(),
+                // Ack reads the ref lease from here; a silent "" would upload unredacted.
+                metadata: row.try_get("", "metadata")?,
             })
         })
         .transpose()
@@ -645,6 +646,37 @@ pub async fn requeue_expired<C: ConnectionTrait>(
     Ok(res.rows_affected())
 }
 
+/// Hands back a job this claim (`claimed_by` at `claimed_at`) took but must not run, with its
+/// attempt unspent, so another agent leases it.
+pub async fn release_unrun<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+    claimed_by: &str,
+    claimed_at: i64,
+) -> Result<(), errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::Status, Expr::value(0i32))
+        .col_expr(Column::ClaimedBy, Expr::value(Option::<String>::None))
+        .col_expr(Column::ClaimedAt, Expr::value(Option::<i64>::None))
+        .col_expr(Column::LeaseExpiresAt, Expr::value(Option::<i64>::None))
+        .col_expr(
+            Column::LeaseTokenSha256,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(Column::LeaseIssuer, Expr::value(Option::<String>::None))
+        .col_expr(
+            Column::DispatchAttempts,
+            Expr::col(Column::DispatchAttempts).sub(1i32),
+        )
+        .filter(Column::Id.eq(id))
+        .filter(Column::Status.eq(1i32))
+        .filter(Column::ClaimedBy.eq(claimed_by))
+        .filter(Column::ClaimedAt.eq(claimed_at))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
 /// Marks every job that can no longer produce a probe result as Dead (status=2)
 /// and returns the rows the caller must now account for.
 ///
@@ -756,11 +788,12 @@ pub async fn dead_letter_expired<C: ConnectionTrait>(
     Ok(dead)
 }
 
-/// A hash binds completion to one lease. Tokenless matches only attempts claimed without a lease.
+/// A hash binds completion to one lease. Tokenless matches only the given attempt claimed
+/// without a lease, so a late ack of an earlier attempt cannot settle a requeued one.
 #[derive(Clone, Copy, Debug)]
 pub enum CompletionProof<'a> {
     Lease(&'a str),
-    Tokenless,
+    Tokenless(i32),
 }
 
 /// Outcome of `fail_dispatch` — whether the job gets another dispatch attempt
@@ -881,7 +914,9 @@ pub async fn complete_attempt<C: ConnectionTrait>(
         CompletionProof::Lease(hash) => update
             .filter(Column::LeaseTokenSha256.eq(hash))
             .filter(Column::LeaseExpiresAt.gt(now_us)),
-        CompletionProof::Tokenless => update.filter(Column::LeaseTokenSha256.is_null()),
+        CompletionProof::Tokenless(attempt) => update
+            .filter(Column::LeaseTokenSha256.is_null())
+            .filter(Column::DispatchAttempts.eq(attempt)),
     };
     if update.exec(conn).await?.rows_affected == 0 {
         return Ok(None);
@@ -1248,6 +1283,62 @@ mod tests {
         .unwrap();
         assert_eq!(leased.len(), 1);
         leased.pop().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_tokenless_ack_settles_only_the_attempt_it_ran() {
+        let db = jobs_db().await;
+        enqueue(&db, browser_params(1)).await.unwrap();
+        let lease = lease_one(&db, "legacy", SCHEDULED_TS, None).await;
+        assert!(lease.lease_token.is_none());
+        let first = lease.row.dispatch_attempts;
+        Entity::update_many()
+            .col_expr(Column::DispatchAttempts, Expr::value(first + 1))
+            .filter(Column::Id.eq(lease.row.id.as_str()))
+            .exec(&db)
+            .await
+            .unwrap();
+        let complete = |attempt| {
+            complete_attempt(
+                &db,
+                &lease.row.id,
+                4,
+                None,
+                SCHEDULED_TS,
+                None,
+                CompletionProof::Tokenless(attempt),
+            )
+        };
+        assert_eq!(complete(first).await.unwrap(), None);
+        let held = Entity::find_by_id(lease.row.id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.status, 1, "the earlier attempt's ack settles nothing");
+        assert!(complete(first + 1).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_released_job_is_leasable_again_with_its_attempt_unspent() {
+        let db = jobs_db().await;
+        enqueue(&db, browser_params(1)).await.unwrap();
+        let lease = lease_one(&db, "legacy", SCHEDULED_TS, None).await;
+        release_unrun(&db, &lease.row.id, "other", SCHEDULED_TS)
+            .await
+            .unwrap();
+        let held = Entity::find_by_id(lease.row.id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.status, 1, "another claim's release changes nothing");
+        release_unrun(&db, &lease.row.id, "legacy", SCHEDULED_TS)
+            .await
+            .unwrap();
+        let again = lease_one(&db, "bound", SCHEDULED_TS + 1, None).await;
+        assert_eq!(again.row.id, lease.row.id);
+        assert_eq!(again.row.dispatch_attempts, 1);
     }
 
     /// A claimer without `runner_contract=1` gets no token and keeps today's ack.
@@ -1741,6 +1832,8 @@ mod tests {
     /// run that never had them. Uses the real `DueCheck::try_from`.
     #[tokio::test]
     async fn a_journey_edited_mid_flight_does_not_move_the_frozen_ceiling() {
+        const RETRIES: i32 = 1;
+
         use crate::table::synthetics_checks::{
             DueCheck,
             tests::{make_model, with_steps},
@@ -1766,7 +1859,6 @@ mod tests {
             "the in-flight job must keep the count it was enqueued with"
         );
 
-        const RETRIES: i32 = 1;
         assert_eq!(
             row.steps_configured * (RETRIES + 1),
             28,

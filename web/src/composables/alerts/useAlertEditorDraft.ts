@@ -18,6 +18,7 @@ import type { RouteLocationNormalized } from "vue-router";
 import { useEditorDraft, type EditorDraftController } from "@/composables/useEditorDraft";
 import { hasEditorDraft } from "@/utils/drafts/editorDraftStore";
 import type { useAlertForm } from "@/composables/useAlertForm";
+import type { AlertAutoResolvePending } from "@/components/alerts/useAlertAutoResolvePicks";
 import {
   ALERT_DRAFT_KIND,
   ANOMALY_DRAFT_VARIANT,
@@ -36,6 +37,8 @@ export interface AlertDraftData {
   folderId: string;
   aggregationEnabled: boolean;
   anomaly: Record<string, unknown>;
+  /** Missing in drafts from before AutoResolves could be picked in Destinations. */
+  autoResolves?: AlertAutoResolvePending;
 }
 
 export interface UseAlertEditorDraftOptions {
@@ -102,6 +105,7 @@ export const useAlertEditorDraft = ({
       folderId: String(form.activeFolderId.value ?? "default"),
       aggregationEnabled: form.isAggregationEnabled.value,
       anomaly: anomalyDraftConfig(form.anomalyConfig.value),
+      autoResolves: form.autoResolvePicks.pending,
     };
   };
 
@@ -128,6 +132,7 @@ export const useAlertEditorDraft = ({
       ...form.anomalyConfig.value,
       ...(data.anomaly as Partial<AnomalyConfig>),
     };
+    form.autoResolvePicks.restore(data.autoResolves ?? { adds: [], removes: [] });
     // The alert-type watcher picks a tab for the restored type first; the draft's tab wins after it.
     await nextTick();
     // Drafts from older builds may hold tabs that no longer exist; those open the first tab.
@@ -156,8 +161,13 @@ export const useAlertEditorDraft = ({
     kind: ALERT_DRAFT_KIND,
     entityLabel: () => form.t("common.editorDraft.entities.alert"),
     entityId,
-    newVariant: () =>
-      form.router.currentRoute.value.name === "addAnomalyDetection" ? ANOMALY_DRAFT_VARIANT : null,
+    newVariant: () => {
+      const route = form.router.currentRoute.value;
+      if (route.name === "addAnomalyDetection") return ANOMALY_DRAFT_VARIANT;
+      // Continuing another source's draft would replace the alert this source prefilled.
+      const source = route.query.prefill;
+      return typeof source === "string" && source ? `prefill:${source}` : null;
+    },
     snapshot: () => ({ ...content(), tab: tab.get() }),
     // The open tab alone is not an unsaved change.
     contentOf: ({ tab: _tab, ...rest }) => rest,

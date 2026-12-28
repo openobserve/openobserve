@@ -74,4 +74,6 @@ export interface SQLContext {
   getPieChartRadius: (seriesData?: any[]) => number;
   /** Applies trellis grid layout to options (only for trellis chart types). */
   updateTrellisConfig: () => void;
+  /** Keeps trellis time labels inside their cells; runs after the time conversion. */
+  fitTrellisTimeLabels: () => void;
 }

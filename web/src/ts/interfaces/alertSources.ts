@@ -19,31 +19,3 @@ export interface AlertSourceIntegration {
   /** Carries the token, so absent along with it. */
   url?: string;
 }
-
-export interface AlertSourceSender {
-  integration_id: string;
-  detected_source: string;
-  display_name: string;
-  first_received_at: number;
-  last_received_at: number;
-  accepted_count: number;
-  rejected_count: number;
-  resolved_seen: boolean;
-  resolve_wiring_hint: boolean;
-}
-
-export interface ListIntegrationsResponse {
-  integrations: AlertSourceIntegration[];
-}
-
-export interface ListSendersResponse {
-  senders: AlertSourceSender[];
-}
-
-export interface CreateAlertSourcePayload {
-  name: string;
-  source_type?: string;
-  config?: Record<string, any>;
-  destinations?: string[];
-  oncall_team?: string;
-}

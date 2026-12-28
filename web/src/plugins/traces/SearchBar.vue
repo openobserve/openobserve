@@ -21,11 +21,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     id="searchBarComponent"
   >
     <div
-      class="border-border-default lg:h-toolbar-row m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1"
+      class="border-border-default lg:h-toolbar-row m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1 max-md:gap-x-2"
+      :class="tightToolbar ? 'h-auto! flex-wrap gap-y-1' : ''"
     >
       <div
         ref="toolbarLeftRef"
-        class="flex min-w-0 flex-1 flex-row items-center gap-2 max-lg:w-full max-lg:flex-none max-lg:flex-wrap max-lg:gap-y-1"
+        class="flex min-w-0 flex-1 flex-row items-center gap-2 max-lg:flex-wrap max-lg:gap-y-1 max-md:-order-1 md:max-lg:w-full md:max-lg:flex-none"
+        :class="[
+          tightToolbar ? 'w-full flex-none' : '',
+          searchObj.meta.searchMode === 'service-graph'
+            ? 'max-md:min-w-[calc(100%-5.25rem)]'
+            : 'max-md:min-w-[calc(100%-2.75rem)]',
+        ]"
       >
         <!-- Clips its overflow so More, a shrink-0 sibling, is never clipped. -->
         <div
@@ -147,7 +154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="md"
               @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
             />
-            <OIcon name="code" size="sm" class="shrink-0" />
+            <SqlIcon class="size-4 shrink-0" />
             <OTooltip :content="t('search.sqlModeLabel')" />
           </OButton>
 
@@ -283,7 +290,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span
                 class="rounded-default bg-section-header-bg text-text-secondary inline-flex h-7 w-7 shrink-0 items-center justify-center"
               >
-                <OIcon name="code" size="sm" />
+                <SqlIcon class="size-4" />
               </span>
             </template>
             {{ t("search.sqlModeLabel") }}
@@ -354,6 +361,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <SyntaxGuide
             :sqlmode="searchObj.meta.sqlMode"
             :menuItem="true"
+            :stream="searchObj.data.stream.selectedStream.value"
             data-test="traces-search-bar-syntax-guide-btn"
           />
         </ODropdown>
@@ -361,14 +369,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Right toolbar — persistent wrapper so toolbarRightRef is always observable -->
       <div
         ref="toolbarRightRef"
-        class="flex flex-shrink-0 items-center max-lg:w-full max-lg:justify-end"
+        class="ms-auto flex flex-shrink-0 items-center max-lg:w-full max-lg:justify-end"
+        :class="searchObj.meta.searchMode !== 'services-catalog' ? 'max-md:contents' : ''"
       >
         <div
           v-if="
             searchObj.meta.searchMode !== 'service-graph' &&
             searchObj.meta.searchMode !== 'services-catalog'
           "
-          class="flex items-center gap-2 max-lg:w-full max-lg:flex-wrap max-lg:justify-end max-lg:gap-y-1"
+          class="flex items-center gap-2 max-lg:w-full max-lg:flex-wrap max-lg:justify-end max-lg:gap-y-1 max-md:contents"
         >
           <OPageHeaderStatus />
           <OTag
@@ -530,7 +539,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template #trigger>
               <OButton
                 data-test="traces-search-bar-more-actions-btn"
-                class="hover:bg-interactive-hover-bg! size-[2.125rem]!"
+                class="hover:bg-interactive-hover-bg! size-[2.125rem]! max-md:-order-1"
                 variant="outline"
                 size="icon-toolbar"
               >
@@ -608,8 +617,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <!-- Service Graph right toolbar: DateTime, Refresh, Tree/Graph tabs, Layout -->
-        <div v-if="searchObj.meta.searchMode === 'service-graph'" class="ms-auto max-lg:ms-0">
-          <div class="flex items-center gap-2 max-lg:w-full max-lg:justify-end max-lg:gap-1.5">
+        <div
+          v-if="searchObj.meta.searchMode === 'service-graph'"
+          class="ms-auto max-lg:ms-0 max-md:contents"
+        >
+          <div
+            class="flex items-center gap-2 max-lg:w-full max-lg:justify-end max-lg:gap-1.5 max-md:contents"
+          >
             <OPageHeaderStatus />
             <DateTime
               ref="dateTimeRef"
@@ -632,28 +646,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="header"
               :loading="refreshLoading"
               :last-run-at="refreshLastRunAt"
+              :disabled="noStreamsInOrg"
+              :tooltip="noStreamsInOrg ? t('search.sendDataFirst') : undefined"
               @click="$emit('service-graph-refresh')"
             />
             <OToggleGroup
+              class="max-md:-order-1"
               :model-value="searchObj.meta.serviceGraphVisualizationType"
               @update:model-value="onServiceGraphVisualizationChange($event)"
             >
-              <OToggleGroupItem data-test="service-graph-tree-view-btn" value="tree" size="sm">
+              <OToggleGroupItem
+                data-test="service-graph-graph-view-btn"
+                value="graph"
+                size="sm"
+                :aria-label="t('traces.graphView')"
+                :tooltip="narrowPage ? t('traces.graphView') : undefined"
+              >
+                <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
+                <span v-if="!narrowPage">{{ t("traces.graphView") }}</span>
+              </OToggleGroupItem>
+              <OToggleGroupItem
+                data-test="service-graph-tree-view-btn"
+                value="tree"
+                size="sm"
+                :aria-label="t('traces.treeView')"
+                :tooltip="narrowPage ? t('traces.treeView') : undefined"
+              >
                 <template #icon-left>
                   <OIcon name="git-branch" size="sm" />
                 </template>
-                <span class="max-lg:hidden">{{ t("traces.treeView") }}</span>
-              </OToggleGroupItem>
-              <OToggleGroupItem data-test="service-graph-graph-view-btn" value="graph" size="sm">
-                <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
-                <span class="max-lg:hidden">{{ t("traces.graphView") }}</span>
+                <span v-if="!narrowPage">{{ t("traces.treeView") }}</span>
               </OToggleGroupItem>
             </OToggleGroup>
             <OSelect
               v-model="searchObj.meta.serviceGraphLayoutType"
               :options="serviceGraphLayoutOptions"
+              :aria-label="t('traces.serviceGraph.layout')"
               :searchable="false"
-              class="h-[2.125rem]! min-h-[2.125rem]! w-[7.5rem] max-lg:w-24!"
+              class="h-[2.125rem]! min-h-[2.125rem]! w-[7.5rem] max-lg:w-24! max-md:min-w-0 max-md:flex-1"
               :disabled="searchObj.meta.serviceGraphVisualizationType === 'graph'"
               @update:model-value="onServiceGraphLayoutChange"
             />
@@ -701,6 +731,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       "
       class="border-border-default flex min-h-0 flex-1 border-b"
     >
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
       <div
         ref="queryEditorBoxRef"
         class="relative flex h-full w-full flex-col overflow-hidden"
@@ -852,6 +883,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import SqlIcon from "@/components/icons/SqlIcon.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
@@ -877,6 +909,8 @@ import config from "@/aws-exports";
 import { useToolbarResponsive } from "@/composables/useToolbarResponsive";
 import { useToolbarPins } from "@/composables/useToolbarPins";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
+import useNarrowPage from "@/composables/useNarrowPage";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
 import { applyFilterTerm, removeFieldCondition } from "@/utils/traces/filterUtils";
@@ -931,6 +965,7 @@ interface StoredSql {
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
+    SqlIcon,
     OPageHeaderStatus,
     OTag,
     OSeparator,
@@ -1060,11 +1095,16 @@ export default defineComponent({
     const isAiEnabled = computed(
       () => config.isEnterprise === "true" && Boolean(store.state.zoConfig.ai_enabled),
     );
-    const toTracesFilter = (sql: string): string | null => {
+    const toTracesFilter = (sql: string): string => {
       if (searchObj.meta.sqlMode) return sql;
       const filter = nlSqlToTracesFilter(sql, tracesParser.value);
-      if (filter === null) toast({ message: t("traces.nlNeedsSql"), variant: "warning" });
-      return filter;
+      if (filter !== null) return filter;
+      // The assistant wrote this statement, so the checks that tell typed SQL from prose do not apply.
+      if (searchObj.meta.searchMode === "spans") {
+        noteFilterText(searchObj.data.editorValue);
+        takeTypedSql(sql);
+      }
+      return sql;
     };
 
     const {
@@ -1318,6 +1358,7 @@ export default defineComponent({
           ? t("traces.sqlMode.putConditionInWhere")
           : t("traces.sqlMode.editWhereToRemove", { field });
         toast({ message, variant: "info" });
+        searchObj.data.stream.refusedSqlPicks += 1;
         return;
       }
       if (next) owned[field] = { text: next, values: [...values], exclude };
@@ -1741,24 +1782,6 @@ export default defineComponent({
       emit("error-only-toggled", value);
     };
 
-    /**
-     * Update the date time in the date time component
-     * @param value - object containing start time and end time
-     * @param value.startTime - start time in microseconds
-     * @param value.endTime - end time in microseconds
-     */
-    const updateNewDateTime = (value: object) => {
-      if (!value.startTime || !value.endTime) return;
-      dateTimeRef.value?.setAbsoluteTime(value.startTime, value.endTime);
-      dateTimeRef.value?.setDateType("absolute");
-    };
-
-    // Service Graph toolbar controls
-    const serviceGraphVisualizationTabs = [
-      { label: t("traces.treeView"), value: "tree" },
-      { label: t("traces.graphView"), value: "graph" },
-    ];
-
     const serviceGraphLayoutOptions = computed(() => {
       if (searchObj.meta.serviceGraphVisualizationType === "graph") {
         return [{ label: t("traces.layoutForce"), value: "force" }];
@@ -1859,11 +1882,16 @@ export default defineComponent({
 
     const buildSavedViewData = () => {
       const { datetime, stream } = searchObj.data;
+      const sqlMode = !!searchObj.meta.sqlMode;
+      // Only the Spans view uses Scope and Group by; the other views keep them unused.
+      const isSpans = searchObj.meta.searchMode === "spans";
+      const scope = isSpans && isTracesScope(searchObj.meta.scope) ? searchObj.meta.scope : "all";
+      const groupBy = (isSpans && searchObj.meta.groupBy) || "";
+      // Released loaders open only version 1, so a view using no v2 field stays version 1.
+      const v2Fields =
+        sqlMode || scope !== "all" || groupBy ? { version: 2, sqlMode, scope, groupBy } : null;
       return {
-        version: 2,
-        sqlMode: !!searchObj.meta.sqlMode,
-        scope: isTracesScope(searchObj.meta.scope) ? searchObj.meta.scope : "all",
-        groupBy: searchObj.meta.groupBy ?? "",
+        ...(v2Fields ?? { version: 1 }),
         stream: { label: stream.selectedStream.label, value: stream.selectedStream.value },
         editorValue: searchObj.data.editorValue,
         datetime: {
@@ -2004,6 +2032,13 @@ export default defineComponent({
       { flush: "pre" },
     );
     const { lgUp } = useBreakpoint();
+    // Under this width a laptop's one-row toolbar cuts the view switch, so it wraps as it does below lg.
+    const TIGHT_TOOLBAR_PX = 760;
+    const mainWidthPx = useMainWidth();
+    const narrowPage = useNarrowPage();
+    const tightToolbar = computed(
+      () => lgUp.value && mainWidthPx.value > 0 && mainWidthPx.value < TIGHT_TOOLBAR_PX,
+    );
     const { isPinned, togglePin } = useToolbarPins("traces");
 
     const isSearchMode = computed(
@@ -2149,12 +2184,10 @@ export default defineComponent({
       dateTimeRef,
       resetFilters,
       onErrorOnlyToggle,
-      updateNewDateTime,
       tracesShareURL,
       shareReason,
       config,
       applyFilters,
-      serviceGraphVisualizationTabs,
       serviceGraphLayoutOptions,
       onServiceGraphVisualizationChange,
       onServiceGraphLayoutChange,
@@ -2171,6 +2204,8 @@ export default defineComponent({
       drillDownBlockedReason,
       activeView,
       isSearchMode,
+      tightToolbar,
+      narrowPage,
       isPinned,
       togglePin,
       showPinnedMetrics,
@@ -2178,7 +2213,6 @@ export default defineComponent({
       sqlSwitchKey,
       showPinnedSavedViews,
       setSqlMode,
-      writeEditor,
       insertSqlCondition,
       setSqlFieldValues,
       tracesSavedViews,
@@ -2187,7 +2221,6 @@ export default defineComponent({
       newViewName,
       openSaveViewDialog,
       saveAsNewView,
-      updateSavedViewFromCurrent,
       deleteTracesSavedView,
       applySavedView,
       savedViewsLoading,

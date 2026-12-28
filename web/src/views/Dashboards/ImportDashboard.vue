@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <OPageLayout
-    class="h-[calc(100vh-var(--navbar-height))]! overflow-hidden"
+    class="overflow-hidden"
     :title="t('dashboard.importDashboard')"
     :back="{ label: t('dashboard.header'), onClick: goBack }"
     bleed
@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         type="submit"
         form="import-dashboard-form"
         :loading="!!isLoading"
+        :disabled="foldersLoading"
         data-test="dashboard-import-submit-btn"
         >{{ t("dashboard.import") }}</OButton
       >
@@ -88,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @folder-selected="selectedFolder = $event"
                       :activeFolderId="selectedFolder.value"
                       :disabled="!!isLoading"
+                      :loading="foldersLoading"
                     />
                   </div>
                 </div>
@@ -312,6 +314,8 @@ export default defineComponent({
         : { label: "default", value: "default" };
     };
     const selectedFolder = ref(folderFromRoute());
+    // The URL's folder resolves only once the folder list arrives, so the picker and Import wait for it.
+    const foldersLoading = ref(true);
 
     // Monaco editor content (a non-OForm* code editor, bridged at @submit).
     // url + jsonFiles are form-owned and read below via form.useStore.
@@ -380,8 +384,12 @@ export default defineComponent({
 
     onMounted(async () => {
       filesImportResults.value = [];
-      await getFoldersList(store);
-      selectedFolder.value = folderFromRoute();
+      try {
+        await getFoldersList(store);
+        selectedFolder.value = folderFromRoute();
+      } finally {
+        foldersLoading.value = false;
+      }
     });
 
     watch(jsonFiles, (newVal) => {
@@ -891,15 +899,11 @@ export default defineComponent({
       }
       jsonStr.value = JSON.stringify(jsonObj, null, 2);
     };
-    const onSubmit = () => {
-      // do nothing here
-    };
 
     return {
       validateJsonFile,
       t,
       goBack,
-      onSubmit,
       importFiles,
       jsonFiles,
       importFromUrl,
@@ -907,10 +911,10 @@ export default defineComponent({
       jsonStr,
       importFromJsonStr,
       isLoading,
-      ImportType,
       filesImportResults,
       route,
       selectedFolder,
+      foldersLoading,
       tabs,
       activeTab,
       dashboardErrorsToDisplay,
@@ -961,9 +965,5 @@ export default defineComponent({
   height: calc(100vh - 17.625rem) !important;
   overflow: hidden;
   resize: none;
-}
-.import-folder-dropdown-container :deep(.add-folder-btn) {
-  margin-bottom: 0 !important;
-  margin-top: 0.75rem !important;
 }
 </style>

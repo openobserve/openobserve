@@ -27,8 +27,6 @@ use config::{
     },
     utils::time::now_micros,
 };
-#[cfg(feature = "enterprise")]
-use infra::table::workflows::WorkflowTriggerEntity;
 use infra::{
     db::{get_orm_client_ro, get_orm_client_rw},
     table::alerts as table,
@@ -36,8 +34,6 @@ use infra::{
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use svix_ksuid::Ksuid;
 
-#[cfg(feature = "enterprise")]
-use crate::workflows::{AssociationDeleteEvent, WorkflowTriggerType};
 use crate::{self as db};
 
 /// Gets the alert and its parent folder.
@@ -242,21 +238,6 @@ pub async fn create_stamped<C: TransactionTrait>(
         e
     });
 
-    #[cfg(feature = "enterprise")]
-    if let Some(ref id) = alert.id {
-        let alert_id = id.to_string();
-        for w in &alert.workflows {
-            db::workflows::associate_workflow(
-                org_id,
-                w,
-                &alert_id,
-                WorkflowTriggerEntity::Alert.to_string(),
-                WorkflowTriggerType::AlertFired.to_string(),
-            )
-            .await?;
-        }
-    }
-
     Ok(alert)
 }
 
@@ -305,20 +286,11 @@ pub async fn delete_by_id_where<C: ConnectionTrait>(
         return Ok(false);
     };
     let alert_id_str = alert_id.to_string();
-    // The guarded row goes first, so a refused delete leaves its workflow links in place.
     if let Some(us) = written_us
         && !table::delete_by_id_where(conn, org_id, alert_id, us).await?
     {
         return Ok(false);
     }
-
-    #[cfg(feature = "enterprise")]
-    db::workflows::delete_workflow_association(AssociationDeleteEvent::Entity {
-        org_id: org_id.to_string(),
-        entity_id: alert_id_str.clone(),
-    })
-    .await?;
-
     if written_us.is_none() {
         table::delete_by_id(conn, org_id, alert_id).await?;
     }
@@ -348,12 +320,6 @@ pub async fn delete_by_id_where<C: ConnectionTrait>(
 /// The by-id effects of a delete, for a row already gone: a retry after a crash finishes them.
 pub async fn forget_deleted(org_id: &str, alert_id: Ksuid) -> Result<(), infra::errors::Error> {
     let alert_id_str = alert_id.to_string();
-    #[cfg(feature = "enterprise")]
-    db::workflows::delete_workflow_association(AssociationDeleteEvent::Entity {
-        org_id: org_id.to_string(),
-        entity_id: alert_id_str.clone(),
-    })
-    .await?;
     infra::coordinator::alerts::emit_delete_event(org_id, &alert_id_str).await?;
     db::scheduler::delete(org_id, db::scheduler::TriggerModule::Alert, &alert_id_str).await
 }
@@ -880,7 +846,6 @@ mod tests {
             dedup_time_window_minutes: None,
             dedup_config: None,
             creates_incident: false,
-            workflows: serde_json::json!([]),
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,

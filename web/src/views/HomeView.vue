@@ -191,7 +191,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OverviewTab @send-to-ai-chat="onSendToAiChat" />
           </div>
           <div v-else class="-mx-2.5 min-h-0 flex-1 overflow-hidden">
-            <UsageTab />
+            <OEmptyState
+              v-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="retryTab"
+            />
+            <UsageTab v-else />
           </div>
         </FirstDataPanel>
 
@@ -217,12 +224,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <!-- Usage tab -->
           <div v-if="activeHomeTab === 'usage'" class="-mx-2.5 min-h-0 flex-1 overflow-hidden">
-            <UsageTab />
+            <OEmptyState
+              v-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="retryTab"
+            />
+            <UsageTab v-else />
           </div>
 
           <!-- Pinned dashboard tab -->
           <div v-else-if="activeHomeTab.startsWith('dash:')" class="min-h-0 flex-1 overflow-hidden">
             <HomeViewSkeleton v-if="pinnedTabPending" />
+            <OEmptyState
+              v-else-if="tabLoadFailed"
+              size="block"
+              preset="load-error"
+              data-test="home-tab-load-error"
+              @action="retryTab"
+            />
             <PinnedDashboardTab
               v-else
               :key="activeHomeTab"
@@ -252,6 +273,7 @@ import {
   onMounted,
   onUnmounted,
   shallowRef,
+  onErrorCaptured,
   type PropType,
 } from "vue";
 import { useI18nTyped } from "@/types/i18n";
@@ -259,7 +281,6 @@ import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
 import config from "../aws-exports";
 import OverviewTab from "@/views/OverviewTab.vue";
-import UsageTab from "@/views/UsageTab.vue";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { menuState } from "@/utils/featureGate";
 import type { AiChatHandoff } from "@/plugins/traces/utils/traceAiPayload";
@@ -269,7 +290,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
-import PinnedDashboardTab from "@/views/PinnedDashboardTab.vue";
 import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -282,6 +302,20 @@ import { useOrgHasUserData } from "@/composables/useOrgHasUserData";
 import HomeNoDataState from "@/views/HomeNoDataState.vue";
 import SampleDataHomeBanner from "@/components/sampleData/SampleDataHomeBanner.vue";
 import HomeViewSkeleton from "@/components/shared/HomeViewSkeleton.vue";
+import { warmSharedPanelCode } from "@/views/home/useWarmSharedPanelCode";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
+
+// Only the Usage and pinned tabs draw charts, so their chart code loads when one of them opens.
+const UsageTab = defineAsyncComponent({
+  loader: () => import("@/views/UsageTab.vue"),
+  loadingComponent: HomeViewSkeleton,
+  delay: 0,
+});
+const PinnedDashboardTab = defineAsyncComponent({
+  loader: () => import("@/views/PinnedDashboardTab.vue"),
+  loadingComponent: HomeViewSkeleton,
+  delay: 0,
+});
 import TrialPeriod from "@/enterprise/components/billings/TrialPeriod.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import analytics from "@/services/product_analytics";
@@ -655,6 +689,21 @@ export default defineComponent({
     // The saved tab a link held back, applied if the link turns out to name a tab this Home never gets.
     let heldPrefActive: string | null = null;
 
+    // A tab chunk that failed to load (offline, or removed by a deploy) shows the load error, not a skeleton that never ends.
+    const tabLoadFailed = ref(false);
+    const tabRetry = lazyPartRetry();
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type !== UsageTab && type !== PinnedDashboardTab) return;
+      tabLoadFailed.value = true;
+      tabRetry.failed(type);
+    });
+    watch(activeHomeTab, () => (tabLoadFailed.value = false));
+    const retryTab = () => {
+      tabRetry.retry(activeHomeTab.value === "usage" ? UsageTab : PinnedDashboardTab);
+      tabLoadFailed.value = false;
+    };
+
     watch(activeHomeTab, (val) => {
       const auto = autoTab === val;
       autoTab = null;
@@ -895,6 +944,7 @@ export default defineComponent({
       syncAssistantFocus();
       document.addEventListener("focusin", syncAssistantFocus);
       document.addEventListener("focusout", syncAssistantFocus);
+      warmSharedPanelCode();
     });
     onUnmounted(() => {
       document.removeEventListener("focusin", syncAssistantFocus);
@@ -926,6 +976,8 @@ export default defineComponent({
     };
 
     return {
+      tabLoadFailed,
+      retryTab,
       threadId,
       threadAskedOnHome,
       threadHandoff,
@@ -942,7 +994,6 @@ export default defineComponent({
       pinnedTabPending,
       tabOrder,
       onTabReorder,
-      isEnterpriseOrCloud,
       packsEnabled,
       homePacks,
       hideOverviewPanel,
@@ -989,92 +1040,3 @@ export default defineComponent({
   },
 });
 </script>
-
-<style scoped>
-/*
- * HomeView Styles — Tab bar and page layout only.
- * Usage-tab-specific styles live in UsageTab.vue.
- */
-
-/* Home tab bar now uses the shared OTabs component (see template). */
-
-/* keep(lib-override): every selector below reaches into the AI chat component's own DOM
-   (.chat-container / .chat-content / .messages-container / .chat-header /
-   .unified-input-box), so none of it is addressable from this template's utilities.
-   The brand ribbon gradient + accent glow use the --color-gradient-brand-ribbon and
-   --color-ai-accent tokens. */
-
-/* Chat fills remaining width and height */
-.home-ai-panel :deep(.chat-container) {
-  flex: 1;
-  height: 100%;
-  box-shadow: none;
-  border-radius: 0;
-  min-width: 0;
-  overflow: visible;
-}
-
-/* Allow the input's gradient glow + shadow to spill outside the container.
-   messages-container has its own overflow-y, so the page itself won't grow. */
-.home-ai-panel :deep(.chat-content-wrapper),
-.home-ai-panel :deep(.chat-content) {
-  overflow: visible;
-}
-
-/* The home tab sets chat-content to overflow:visible (above) so the input's
-   glow can spill — but that removes the clip that normally bounds the message
-   list. Without min-height:0, the flex:1 chat-content + messages-container grow
-   to their content height and push the input bar off the bottom. min-height:0
-   lets them shrink within their flex columns so the message list scrolls and
-   the input stays pinned at the bottom. */
-.home-ai-panel :deep(.chat-content),
-.home-ai-panel :deep(.messages-container) {
-  min-height: 0;
-}
-
-/* Hide the entire chat header + its separator — sidebar owns this UI */
-.home-ai-panel :deep(.chat-header),
-.home-ai-panel :deep(.chat-content-wrapper > [role="separator"]) {
-  display: none;
-}
-
-/* Gradient border on the prompt input — home tab only.
-   Uses the dual-background trick: bg color for padding-box, gradient for border-box.
-   Heavier border for stronger presence + layered shadows for depth. */
-.home-ai-panel :deep(.unified-input-box) {
-  --color-ai-input-bg: var(--color-white);
-  position: relative;
-  border: 0.125rem solid transparent !important;
-  background:
-    linear-gradient(var(--color-ai-input-bg), var(--color-ai-input-bg)) padding-box,
-    var(--color-gradient-brand-ribbon) border-box !important;
-  box-shadow: var(--shadow-ai-composer) !important;
-}
-
-.dark .home-ai-panel :deep(.unified-input-box) {
-  /* Only the fill flips here — --shadow-ai-composer carries its own dark values. */
-  --color-ai-input-bg: var(--color-surface-panel);
-}
-
-/* Soft ambient glow behind the input */
-.home-ai-panel :deep(.unified-input-box::before) {
-  content: "";
-  position: absolute;
-  inset: -0.625rem;
-  border-radius: inherit;
-  background: var(--color-gradient-brand-ribbon);
-  opacity: 0.22;
-  filter: blur(1.375rem);
-  z-index: -1;
-  pointer-events: none;
-}
-
-/* Stronger glow + shadow on focus, no harsh ring */
-.home-ai-panel :deep(.unified-input-box:focus-within) {
-  box-shadow: var(--shadow-ai-focus) !important;
-}
-
-.home-ai-panel :deep(.unified-input-box:focus-within::before) {
-  opacity: 0.4;
-}
-</style>

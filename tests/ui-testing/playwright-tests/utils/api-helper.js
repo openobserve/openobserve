@@ -7,6 +7,8 @@
 
 const testLogger = require('./test-logger.js');
 const { ingestBase } = require('./ingest-url.js');
+const { getAuthHeaders } = require('./cloud-auth.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 /**
  * Make an authenticated API call using the page's evaluate context
@@ -21,18 +23,14 @@ async function apiCall(page, method, path, body = null, baseUrlOverride = null) 
   // Ingestion can live on a different host from the UI (INGESTION_URL), so the
   // caller may override the base rather than assume ZO_BASE_URL serves both.
   const baseUrl = baseUrlOverride || process.env.ZO_BASE_URL;
-  const email = process.env.ZO_ROOT_USER_EMAIL;
-  const password = process.env.ZO_ROOT_USER_PASSWORD;
-
-  if (!baseUrl || !email || !password) {
-    throw new Error('Required environment variables missing: ZO_BASE_URL, ZO_ROOT_USER_EMAIL, ZO_ROOT_USER_PASSWORD');
+  if (!baseUrl) {
+    throw new Error('Required environment variable missing: ZO_BASE_URL');
   }
-
-  const authToken = Buffer.from(`${email}:${password}`).toString('base64');
-  const headers = {
-    'Authorization': `Basic ${authToken}`,
-    'Content-Type': 'application/json'
-  };
+  // On cloud ZO_ROOT_USER_* is a Dex login, not API credentials; getAuthHeaders carries the user's passcode.
+  if (!isCloudEnvironment() && (!process.env.ZO_ROOT_USER_EMAIL || !process.env.ZO_ROOT_USER_PASSWORD)) {
+    throw new Error('Required environment variables missing: ZO_ROOT_USER_EMAIL, ZO_ROOT_USER_PASSWORD');
+  }
+  const headers = getAuthHeaders();
 
   return page.evaluate(async ({ url, method, headers, body }) => {
     const opts = { method, headers };

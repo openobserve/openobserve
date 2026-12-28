@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          its clip, and it is only as tall as the bar — the label would lose half
          its line box. Clipping at the row keeps the same left and right edges,
          since both boxes are the same width. -->
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/mouse-events-have-key-events -- mouse shortcut; the select button in the row's name column is the keyboard control -->
     <div
       class="span-block relative-position bg-surface-base flex w-full cursor-pointer items-end justify-between overflow-hidden pb-1.5"
       :style="{
@@ -52,7 +53,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            the bar itself — that would rebase them onto the span. -->
       <div
         class="relative flex w-full cursor-pointer flex-nowrap items-center"
-        @click="selectSpan(span.spanId)"
         data-test="span-block-select-trigger"
       >
         <div
@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { defineComponent, computed, ref, onMounted, onBeforeUnmount, watch } from "vue";
 import useTraces from "@/composables/useTraces";
-import { getImageURL, formatTimeWithSuffix } from "@/utils/zincutils";
+import { formatTimeWithSuffix } from "@/utils/zincutils";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -248,7 +248,6 @@ export default defineComponent({
     const spanBlockWidth = ref(0);
     let _resizeObserver: ResizeObserver | null = null;
     let _debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const onePixelPercent = ref(0);
     const defocusSpan = computed(() => {
       if (!searchObj.data.traceDetails.selectedSpanId) return false;
       return searchObj.data.traceDetails.selectedSpanId !== props.span.spanId;
@@ -533,16 +532,13 @@ export default defineComponent({
       formatTimeWithSuffix,
       selectSpan,
       selectSpanEvent,
-      getImageURL,
       leftPosition,
       spanWidth,
       startsInWindow,
       getDurationStyle,
       spanBlock,
       onResize,
-      onePixelPercent,
       spanMarkerRef,
-      defocusSpan,
       dimmed,
       criticalSegments,
       store,

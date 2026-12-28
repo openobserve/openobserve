@@ -341,11 +341,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </KpiCardRow>
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="panel.id"
-            :class="panel.layout.colSpan === 2 ? 'xl:col-span-2' : ''"
+            :class="panel.layout.colSpan === 2 ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1' : ''"
             class="bg-card-glass-bg rounded-default border-border-default flex h-60 flex-col border px-3.5 py-2.5"
           >
             <OTruncatedText class="text-text-heading text-sm font-medium">{{
@@ -390,6 +390,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <LLMInsightsSkeleton v-if="kpiLoading || !hasLoadedOnce" kpi-only class="mb-2.5" />
         <!-- KPI Cards Row -->
         <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the stretched button inside is the keyboard control and its click bubbles here -->
           <div
             v-for="card in kpiCards"
             :key="card.id"
@@ -499,12 +500,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            re-querying. Same selection + window → instant cache hit; a new one →
            a clean miss that fetches. -->
         <!-- One column below xl: at 1024 px a half-width panel leaves its table too narrow. -->
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="`${panel.id}::${panelCacheDashboardId}`"
             class="flex min-w-0 flex-col *:flex-1"
-            :class="panel.layout.colSpan === 2 || tableSpansRow(panel.id) ? 'xl:col-span-2' : ''"
+            :class="
+              panel.layout.colSpan === 2 || tableSpansRow(panel.id)
+                ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1'
+                : ''
+            "
           >
             <!-- Table panels use OTable (interactive, app-navigation) — matches
                the other AI Observability tables; every chart panel renders
@@ -635,7 +640,11 @@ import {
   aiIntegrationByRoute,
   referredAiIntegration,
 } from "./llmInsightsEmptyState";
-import { LLM_INSIGHTS_PANELS, autoHistogramBucketMicros } from "./config/llmInsightsPanels";
+import {
+  LLM_INSIGHTS_PANELS,
+  LLM_SPAN_FILTER,
+  autoHistogramBucketMicros,
+} from "./config/llmInsightsPanels";
 import { kpiCache, selectionKey } from "./llmInsightsCache";
 import {
   largeStreamThreshold,
@@ -1403,6 +1412,7 @@ function onDrill(d: LLMPanelDrill) {
       seriesValue: bySeries ? (d.series ?? undefined) : undefined,
       errored: measure?.errored ?? drill.errored,
       ...(agentOnly ? { agentOnly: true } : {}),
+      llmSpans: drill.llmSpans,
     },
     t("llmInsightsDrill.title", { panel: t(d.panel.titleKey), series }),
   );
@@ -1416,13 +1426,17 @@ function onFilterToModel(model: string) {
 function openTraceListInTraces() {
   const sel = traceListSelection.value;
   if (!sel) return;
-  const where = [
-    scopeClause.value,
+  const series =
     sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
-      : "",
-    // A span filter cannot say "no errored span in the trace", so OK traces open unfiltered.
+      : "";
+  const where = [
+    scopeClause.value,
+    series,
+    // A span filter cannot say "no errored span in the trace", so an OK bar opens its errored traces too.
     sel.errored ? "span_status = 'ERROR'" : "",
+    // The panel counted LLM spans only, so the series or errored span must be one.
+    sel.llmSpans ? LLM_SPAN_FILTER : "",
     // Nor "usage only on the agent span": the agent spans are where that usage is.
     sel.agentOnly ? "gen_ai_operation_name = 'invoke_agent'" : "",
   ]

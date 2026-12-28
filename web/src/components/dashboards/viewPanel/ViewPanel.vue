@@ -241,6 +241,7 @@
                     @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                     @boxplot-notice-update="handleBoxplotNoticeUpdate"
                     @hostmap-notice-update="handleHostmapNoticeUpdate"
+                    @heatmap-notice-update="handleHeatmapNoticeUpdate"
                     @limit-number-of-series-warning-message-update="
                       handleLimitNumberOfSeriesWarningMessage
                     "
@@ -281,7 +282,6 @@
 import {
   defineComponent,
   ref,
-  toRaw,
   nextTick,
   watch,
   reactive,
@@ -330,7 +330,7 @@ import {
   DASHBOARD_FRESH_PANEL_TIME,
   freshTimeFromAppliedRange,
 } from "@/composables/dashboard/dashboardFreshPanelTime";
-import { panelRefreshTargets } from "@/utils/dashboard/convertCustomChartData";
+import { panelRefreshTargets } from "@/utils/dashboard/customChartRun";
 import { pickerValueToTimeObj, toPickerSavedDate } from "@/utils/dashboard/panelTimeUtils";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
@@ -523,6 +523,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
     const limitNumberOfSeriesWarningMessage = ref("");
     const sparklineWarning = ref("");
@@ -775,8 +776,6 @@ export default defineComponent({
       isVariablesChanged.value = false;
     });
     onUnmounted(stopAutoCommit);
-
-    const currentDashboard = toRaw(store.state.currentSelectedDashboard);
 
     const loadDashboard = async () => {
       let data = JSON.parse(
@@ -1059,11 +1058,8 @@ export default defineComponent({
       isCancelShown,
       refreshVariant,
       refreshOptionsVariant,
-      setTimeForVariables,
       dateTimeForVariables,
-      updateDateTime,
       goBack,
-      currentDashboard,
       dashboardPanelData,
       panelTitle,
       chartData,
@@ -1114,6 +1110,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
       canEditFromNotice,
       onNoticeEditPanel,
       limitNumberOfSeriesWarningMessage,

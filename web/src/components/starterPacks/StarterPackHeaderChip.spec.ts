@@ -148,6 +148,8 @@ vi.mock("@/composables/starterPacks/useStarterPackMatcher", async () => {
 vi.mock("./StarterPackDrawer.vue", async () => {
   const { defineComponent, h } = await import("vue");
   return {
+    // Marks the mock as a module, so the chip's async component reads its default export.
+    __esModule: true,
     default: defineComponent({
       props: { flow: { type: Object, required: true }, showBack: Boolean },
       emits: ["close", "back"],
@@ -214,6 +216,13 @@ const render = (state: Record<string, unknown> = {}) =>
   });
 
 const find = (wrapper: VueWrapper, id: string) => wrapper.find(`[data-test="${id}"]`);
+// The drawer is an async component, so it shows a few ticks after its screen opens.
+const pane = (wrapper: VueWrapper, id: string) =>
+  vi.waitFor(() => {
+    const el = wrapper.find(`[data-test="${id}"]`);
+    if (!el.exists()) throw new Error(`${id} not shown`);
+    return el;
+  });
 const chip = (wrapper: VueWrapper) => wrapper.get('[data-test="header-starter-packs-btn"]');
 const open = async (wrapper: VueWrapper) => {
   await chip(wrapper).trigger("click");
@@ -450,7 +459,7 @@ describe("StarterPackHeaderChip", () => {
     expect(find(wrapper, "starter-pack-list-primary-btn").attributes("disabled")).toBeDefined();
     fake.flows.hosts.previewState.value = "ready";
     await flushPromises();
-    expect(find(wrapper, "pane-hosts").attributes("data-back")).toBe("true");
+    expect((await pane(wrapper, "pane-hosts")).attributes("data-back")).toBe("true");
     await find(wrapper, "pane-back").trigger("click");
     expect(find(wrapper, "starter-pack-list").exists()).toBe(true);
     expect(find(wrapper, "starter-pack-list-hero").text()).toContain("Hosts");
@@ -463,7 +472,7 @@ describe("StarterPackHeaderChip", () => {
     await find(wrapper, "starter-pack-list-row-kubernetes").trigger("click");
     expect(find(wrapper, "starter-pack-list-primary-btn").text()).toBe("View Pack");
     await find(wrapper, "starter-pack-list-primary-btn").trigger("click");
-    expect(find(wrapper, "pane-kubernetes").exists()).toBe(true);
+    expect((await pane(wrapper, "pane-kubernetes")).exists()).toBe(true);
   });
 
   it("offers Finish on a stopped setup wherever the list offers Set up, and View Pack while it runs", async () => {
@@ -505,7 +514,7 @@ describe("StarterPackHeaderChip", () => {
     const wrapper = render();
     useStarterPackPopup(ORG).openPack("hosts");
     await flushPromises();
-    expect(find(wrapper, "pane-hosts").exists()).toBe(true);
+    expect((await pane(wrapper, "pane-hosts")).exists()).toBe(true);
   });
 
   it("shows progress on the chip while a setup runs, and reopens on Setting up after a close", async () => {
@@ -519,11 +528,11 @@ describe("StarterPackHeaderChip", () => {
     flow.running.value = true;
     flow.made.value = [{}, {}];
     flow.toCreate.value = [{}, {}, {}, {}];
-    await find(wrapper, "pane-close").trigger("click");
+    await (await pane(wrapper, "pane-close")).trigger("click");
     expect(find(wrapper, "stub-popup").exists()).toBe(false);
     expect(find(wrapper, "header-starter-packs-progress").text()).toContain("2 of 4");
     await open(wrapper);
-    expect(find(wrapper, "pane-kubernetes").exists()).toBe(true);
+    expect((await pane(wrapper, "pane-kubernetes")).exists()).toBe(true);
   });
 
   it("says when nothing matches, keeping Check Again (M7)", async () => {

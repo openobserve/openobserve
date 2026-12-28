@@ -1307,22 +1307,6 @@ pub struct GetLicenseUsageResponse {
     #[prost(string, tag = "9")]
     pub license_status_json: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct GetWorkflowInputsRequest {
-    #[prost(string, tag = "1")]
-    pub org_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub workflow_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "3")]
-    pub run_id: ::prost::alloc::string::String,
-    #[prost(bool, tag = "4")]
-    pub is_error_data: bool,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct GetWorkflowInputsResponse {
-    #[prost(string, tag = "1")]
-    pub data: ::prost::alloc::string::String,
-}
 /// Generated client implementations.
 pub mod search_client {
     #![allow(
@@ -1710,31 +1694,6 @@ pub mod search_client {
                 .insert(GrpcMethod::new("cluster.Search", "GetLicenseUsageInfo"));
             self.inner.unary(req, path, codec).await
         }
-        /// generic get file call
-        pub async fn get_workflow_inputs(
-            &mut self,
-            request: impl tonic::IntoRequest<super::GetWorkflowInputsRequest>,
-        ) -> std::result::Result<
-            tonic::Response<super::GetWorkflowInputsResponse>,
-            tonic::Status,
-        > {
-            self.inner
-                .ready()
-                .await
-                .map_err(|e| {
-                    tonic::Status::unknown(
-                        format!("Service was not ready: {}", e.into()),
-                    )
-                })?;
-            let codec = tonic_prost::ProstCodec::default();
-            let path = http::uri::PathAndQuery::from_static(
-                "/cluster.Search/GetWorkflowInputs",
-            );
-            let mut req = request.into_request();
-            req.extensions_mut()
-                .insert(GrpcMethod::new("cluster.Search", "GetWorkflowInputs"));
-            self.inner.unary(req, path, codec).await
-        }
     }
 }
 /// Generated server implementations.
@@ -1834,14 +1793,6 @@ pub mod search_server {
             request: tonic::Request<super::GetLicenseUsageRequest>,
         ) -> std::result::Result<
             tonic::Response<super::GetLicenseUsageResponse>,
-            tonic::Status,
-        >;
-        /// generic get file call
-        async fn get_workflow_inputs(
-            &self,
-            request: tonic::Request<super::GetWorkflowInputsRequest>,
-        ) -> std::result::Result<
-            tonic::Response<super::GetWorkflowInputsResponse>,
             tonic::Status,
         >;
     }
@@ -2479,51 +2430,6 @@ pub mod search_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = GetLicenseUsageInfoSvc(inner);
-                        let codec = tonic_prost::ProstCodec::default();
-                        let mut grpc = tonic::server::Grpc::new(codec)
-                            .apply_compression_config(
-                                accept_compression_encodings,
-                                send_compression_encodings,
-                            )
-                            .apply_max_message_size_config(
-                                max_decoding_message_size,
-                                max_encoding_message_size,
-                            );
-                        let res = grpc.unary(method, req).await;
-                        Ok(res)
-                    };
-                    Box::pin(fut)
-                }
-                "/cluster.Search/GetWorkflowInputs" => {
-                    #[allow(non_camel_case_types)]
-                    struct GetWorkflowInputsSvc<T: Search>(pub Arc<T>);
-                    impl<
-                        T: Search,
-                    > tonic::server::UnaryService<super::GetWorkflowInputsRequest>
-                    for GetWorkflowInputsSvc<T> {
-                        type Response = super::GetWorkflowInputsResponse;
-                        type Future = BoxFuture<
-                            tonic::Response<Self::Response>,
-                            tonic::Status,
-                        >;
-                        fn call(
-                            &mut self,
-                            request: tonic::Request<super::GetWorkflowInputsRequest>,
-                        ) -> Self::Future {
-                            let inner = Arc::clone(&self.0);
-                            let fut = async move {
-                                <T as Search>::get_workflow_inputs(&inner, request).await
-                            };
-                            Box::pin(fut)
-                        }
-                    }
-                    let accept_compression_encodings = self.accept_compression_encodings;
-                    let send_compression_encodings = self.send_compression_encodings;
-                    let max_decoding_message_size = self.max_decoding_message_size;
-                    let max_encoding_message_size = self.max_encoding_message_size;
-                    let inner = self.inner.clone();
-                    let fut = async move {
-                        let method = GetWorkflowInputsSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(
@@ -3354,7 +3260,7 @@ pub mod query_cache_server {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhysicalPlanNode {
-    #[prost(oneof = "physical_plan_node::Plan", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "physical_plan_node::Plan", tags = "1, 2, 4, 5, 6")]
     pub plan: ::core::option::Option<physical_plan_node::Plan>,
 }
 /// Nested message and enum types in `PhysicalPlanNode`.
@@ -3366,8 +3272,6 @@ pub mod physical_plan_node {
         EmptyExec(super::NewEmptyExecNode),
         #[prost(message, tag = "2")]
         AggregateTopk(super::AggregateTopkExecNode),
-        #[prost(message, tag = "3")]
-        StreamingAggs(super::StreamingAggsExecNode),
         #[prost(message, tag = "4")]
         TmpExec(super::TmpExecNode),
         #[prost(message, tag = "5")]
@@ -3442,29 +3346,6 @@ pub struct AggregateTopkExecNode {
     /// Inverted so a node without this field keeps NULLS FIRST, the old heap order.
     #[prost(bool, tag = "4")]
     pub nulls_last: bool,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct StreamingAggsExecNode {
-    #[prost(string, tag = "1")]
-    pub id: ::prost::alloc::string::String,
-    #[prost(int64, tag = "2")]
-    pub start_time: i64,
-    #[prost(int64, tag = "3")]
-    pub end_time: i64,
-    #[prost(uint64, tag = "4")]
-    pub target_partitions: u64,
-    #[prost(bool, tag = "5")]
-    pub is_complete_cache_hit: bool,
-    #[prost(string, repeated, tag = "6")]
-    pub cached_files: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    #[prost(message, optional, tag = "7")]
-    pub aggregate_plan: ::core::option::Option<
-        ::datafusion_proto::protobuf::PhysicalPlanNode,
-    >,
-    #[prost(bool, tag = "8")]
-    pub overwrite_cache: bool,
-    #[prost(bool, tag = "9")]
-    pub slice_only: bool,
 }
 /// Search request
 #[derive(Clone, PartialEq, ::prost::Message)]

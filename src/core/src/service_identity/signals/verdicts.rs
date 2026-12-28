@@ -40,7 +40,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use super::{
     api::{self, Aggregate, Selection},
     deploys::{self, Ring},
-    processor::Ownership,
+    processor::{Ownership, SignalStep, measured},
 };
 
 const DAY: i64 = 86_400_000_000;
@@ -1058,9 +1058,12 @@ async fn arms_many(org: &str, specs: &[ArmSpec], now: i64) -> anyhow::Result<Vec
         .iter()
         .flat_map(|spec| [spec.selection("traces"), spec.selection("rum")])
         .collect();
-    let mut aggregates = api::aggregate_grouped(org, &selections, now)
-        .await?
-        .into_iter();
+    let mut aggregates = measured(
+        SignalStep::VerdictRead,
+        api::aggregate_grouped(org, &selections, now),
+    )
+    .await?
+    .into_iter();
     Ok(specs
         .iter()
         .map(|spec| Arms {
@@ -1592,9 +1595,12 @@ async fn fallback_for(
     }
     let selections: Vec<_> = specs.iter().flat_map(FallbackSpec::selections).collect();
     let now = config::utils::time::now_micros();
-    let mut aggregates = api::aggregate_grouped(org, &selections, now)
-        .await?
-        .into_iter();
+    let mut aggregates = measured(
+        SignalStep::VerdictRead,
+        api::aggregate_grouped(org, &selections, now),
+    )
+    .await?
+    .into_iter();
     Ok(wanted
         .iter()
         .zip(&specs)

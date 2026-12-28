@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // Guards the field-name trap that made JS functions leak into the pipeline
-// picker and left the workflow picker empty: the list API returns camelCase
+// picker: the list API returns camelCase
 // `transType`, while the request body / IFunction use snake_case `trans_type`.
 
 import { describe, it, expect } from "vitest";

@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
     <div class="flex min-h-0 flex-1 flex-col gap-2 py-2">
       <div class="px-page-edge flex items-center gap-2">
-        <div class="w-56 shrink-0">
+        <div class="w-56 min-w-0">
           <OSelect
             v-model="stream"
             :options="availableStreams.map((s) => ({ value: s, label: raw(s) }))"
@@ -143,7 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div v-else class="flex flex-col gap-1">
               <span class="text-compact">{{ spentLabel(row) }}</span>
               <OProgressBar
-                :value="Math.min(100, (row.shown / Math.max(row.limitUsd, 0.0001)) * 100)"
+                :value="Math.min(1, row.shown / Math.max(row.limitUsd, 0.0001))"
                 :variant="
                   row.state === 'over' ? 'danger' : row.state === 'warning' ? 'warning' : 'default'
                 "

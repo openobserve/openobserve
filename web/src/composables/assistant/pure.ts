@@ -161,6 +161,7 @@ export type {
   ProposalProvenance,
 } from "./useEditorProposal";
 export {
+  MAX_CHART_POINTS,
   MAX_HIT_ROWS,
   answerDataAt,
   answerQueriesAllEmpty,

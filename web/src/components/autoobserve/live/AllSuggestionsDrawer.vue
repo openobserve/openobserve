@@ -103,11 +103,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @pagination-change="(p) => (page = p.page)"
       >
         <template #cell-headline="{ row }">
-          <div class="py-1.5" :data-test="`autoobserve2-suggestions-row-${row.id}`">
-            <span class="text-text-heading block text-pretty">{{ row.headline }}</span>
+          <div class="py-1.5 max-md:min-w-46" :data-test="`autoobserve2-suggestions-row-${row.id}`">
+            <span class="text-text-heading block text-pretty wrap-anywhere">{{
+              row.headline
+            }}</span>
             <span
               v-if="row.note"
-              class="text-text-secondary mt-0.5 block text-xs leading-snug text-pretty"
+              class="text-text-secondary mt-0.5 block text-xs leading-snug text-pretty wrap-anywhere"
               :data-test="`autoobserve2-suggestions-note-${row.id}`"
               >{{ row.note }}</span
             >
@@ -126,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="row.insight.cta"
             variant="outline"
             size="xs"
-            class="max-w-full"
+            class="h-auto max-w-full py-1 text-left whitespace-normal"
             :title="row.insight.cta.label"
             :loading="pendingId === row.id"
             :data-test="`autoobserve2-suggestions-next-${row.id}`"
@@ -401,6 +403,6 @@ const columns = computed<OTableColumnDef<SuggestionRow>[]>(() => [
     size: 150,
   },
   { id: "kind", header: t("autoobserveLive.suggestions.columns.kind"), size: 150 },
-  { id: "next", header: t("insight.labels.nextStep"), size: 190 },
+  { id: "next", header: t("insight.labels.nextStep"), size: 220 },
 ]);
 </script>

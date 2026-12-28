@@ -443,10 +443,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useStore } from "vuex";
 
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { OEmptyState } from "@/lib/core/EmptyState";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
@@ -548,6 +549,7 @@ const changeCount = computed(() =>
 );
 
 const metaOrg = computed(() => store.state.zoConfig?.meta_org);
+const { isMetaOrg } = useIsMetaOrg();
 
 const loadPolicy = async () => {
   forbidden.value = false;
@@ -614,5 +616,6 @@ useLeaveGuard(() => changeCount.value > 0, {
   onDiscard: () => discardFormChanges(form, formDefaults.value),
 });
 
-onMounted(loadPolicy);
+// A cold load has no org config yet, so the read waits for the meta org instead of hitting another org.
+watch(isMetaOrg, (isMeta) => isMeta && loadPolicy(), { immediate: true });
 </script>

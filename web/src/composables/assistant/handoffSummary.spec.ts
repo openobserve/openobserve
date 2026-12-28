@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import aiChatHandoff from "@/services/ai_chat_handoff";
 
-import { cachedHandoffSummary, clearHandoffSummaries, handoffSummary } from "./handoffSummary";
+import { clearHandoffSummaries, handoffSummary } from "./handoffSummary";
 
 vi.mock("@/services/ai_chat_handoff", () => ({ default: { summary: vi.fn() } }));
 
@@ -51,7 +51,6 @@ describe("handoffSummary", () => {
       turnsTotal: 5,
       truncated: false,
     });
-    expect(cachedHandoffSummary("org", "s1", "t1")).toBe(true);
     await expect(handoffSummary("org", "s1", "t1")).resolves.toBe(first);
     expect(summary).toHaveBeenCalledTimes(1);
     expect(summary).toHaveBeenCalledWith("org", "s1", "t1");
@@ -73,7 +72,6 @@ describe("handoffSummary", () => {
   it("forgets a failed request so Retry asks again", async () => {
     summary.mockReturnValueOnce(Promise.reject(new Error("402")) as never);
     await expect(handoffSummary("org", "s1", "t1")).rejects.toThrow("402");
-    expect(cachedHandoffSummary("org", "s1", "t1")).toBe(false);
     summary.mockReturnValue(answer("ok"));
     await expect(handoffSummary("org", "s1", "t1")).resolves.toMatchObject({ text: "ok" });
   });
@@ -81,7 +79,6 @@ describe("handoffSummary", () => {
   it("treats an empty summary as a failure, never cached", async () => {
     summary.mockReturnValueOnce(answer(" \n "));
     await expect(handoffSummary("org", "s1", "t1")).rejects.toThrow();
-    expect(cachedHandoffSummary("org", "s1", "t1")).toBe(false);
     summary.mockReturnValue(answer("ok"));
     await expect(handoffSummary("org", "s1", "t1")).resolves.toMatchObject({ text: "ok" });
     expect(summary).toHaveBeenCalledTimes(2);

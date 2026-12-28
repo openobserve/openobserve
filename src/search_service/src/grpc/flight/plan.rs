@@ -25,7 +25,6 @@ use arrow_schema::{DataType, Field, FieldRef, Schema, SchemaRef};
 use config::{
     ALL_VALUES_COL_NAME,
     cluster::LOCAL_NODE,
-    datafusion::request::FlightSearchRequest,
     get_config,
     meta::{search::ScanStats, sql::TableReferenceExt, stream::StreamType},
 };
@@ -53,6 +52,7 @@ use crate::{
             sdr_redact::{LiftRedaction, scan_filters, wrap_with_redaction},
         },
         physical_plan::empty_exec::{NewEmptyExec, NewEmptyExecVisitor, ReplaceTableScanExec},
+        request::FlightSearchRequest,
         sort_order::FileSortOrder,
     },
     grpc::QueryParams,

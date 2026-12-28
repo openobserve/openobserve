@@ -21,7 +21,7 @@ use datafusion::{
         Result,
         tree_node::{TreeNode, TreeNodeRecursion, TreeNodeVisitor},
     },
-    physical_expr::{ScalarFunctionExpr, expressions::Column, split_conjunction},
+    physical_expr::{ScalarFunctionExpr, expressions::Column},
     physical_plan::{
         ExecutionPlan, PhysicalExpr, aggregates::AggregateExec, filter::FilterExec,
         projection::ProjectionExec, sorts::sort_preserving_merge::SortPreservingMergeExec,
@@ -31,14 +31,14 @@ use hashbrown::HashSet;
 
 use crate::datafusion::physical_optimizer::{
     index_optimizer::utils::{aggregate_input_drops_rows, is_complex_plan},
-    utils::{get_column_name, is_column, is_only_timestamp_filter},
+    utils::{get_column_name, is_column},
 };
 
 #[rustfmt::skip]
 /// SimpleDistinct(String, usize, bool):
 /// the sql can like: select name from table where str_match(name, 'a') group by name order by name asc limit 10;
 ///                   or select name as key from table where str_match(name, 'a') group by key order by key desc limit 10;
-/// condition：name is index field, group by name (or alias), order by name (or alias), have limit, and where only the str_match()(expect _timestamp)
+/// condition：name is index field, group by name (or alias), order by name (or alias), have limit, and where only the str_match() on that field
 /// example plan:
 ///   SortPreservingMergeExec: [kubernetes_namespace_name@0 ASC NULLS LAST], fetch=10
 ///     SortExec: TopK(fetch=10), expr=[kubernetes_namespace_name@0 ASC NULLS LAST], preserve_partitioning=[true]
@@ -47,9 +47,9 @@ use crate::datafusion::physical_optimizer::{
 ///           RepartitionExec: partitioning=Hash([kubernetes_namespace_name@0], 12), input_partitions=12
 ///             AggregateExec: mode=Partial, gby=[kubernetes_namespace_name@0 as kubernetes_namespace_name], aggr=[]
 ///               CoalesceBatchesExec: target_batch_size=8192
-///                 FilterExec: _timestamp@0 >= 17296550822151 AND _timestamp@0 < 172965508891538700, projection=[kubernetes_namespace_name@1]
+///                 FilterExec: str_match(kubernetes_namespace_name@0, a)
 ///                   CooperativeExec
-///                     NewEmptyExec: name="default", projection=["_timestamp", "kubernetes_namespace_name"]
+///                     NewEmptyExec: name="default", projection=["kubernetes_namespace_name"]
 pub fn is_simple_distinct(plan: Arc<dyn ExecutionPlan>, index_fields: HashSet<String>) -> Option<IndexOptimizeMode> {
     let mut visitor = SimpleDistinctVisitor::new(index_fields);
     let _ = plan.visit(&mut visitor);
@@ -147,22 +147,12 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
             self.simple_distinct = None;
             return Ok(TreeNodeRecursion::Stop);
         } else if let Some(filter) = node.downcast_ref::<FilterExec>() {
-            let predicate = filter.predicate();
-            let exprs = split_conjunction(predicate);
-            // DataFusion may reorder predicates, so identify timestamp bounds independently.
-            let (timestamp_filters, other_filters): (Vec<_>, Vec<_>) = exprs
-                .into_iter()
-                .partition(|expr| is_only_timestamp_filter(&[*expr]));
-            if timestamp_filters.len() == 2
-                && (other_filters.is_empty()
-                    || (other_filters.len() == 1
-                        // the needle is matched against the distinct field's own terms
-                        && is_simple_str_match(other_filters[0]).is_some_and(|column| {
-                            self.simple_distinct
-                                .as_ref()
-                                .is_some_and(|(field, ..)| *field == column)
-                        })))
-            {
+            // the needle is matched against the distinct field's own terms
+            if is_simple_str_match(filter.predicate()).is_some_and(|column| {
+                self.simple_distinct
+                    .as_ref()
+                    .is_some_and(|(field, ..)| *field == column)
+            }) {
                 return Ok(TreeNodeRecursion::Continue);
             }
             // If projection doesn't have exactly 2 expressions, stop visiting
@@ -231,7 +221,7 @@ mod tests {
         // sql, can_optimizer, except_condition
         let cases = vec![
             (
-                "select name from t where str_match(name, 'a') and _timestamp >= 175256100000000 and _timestamp < 17525610000000000 group by name order by name asc limit 10",
+                "select name from t where str_match(name, 'a') group by name order by name asc limit 10",
                 Some(IndexOptimizeMode::SimpleDistinct(
                     "name".to_string(),
                     10,
@@ -239,7 +229,7 @@ mod tests {
                 )),
             ),
             (
-                "select name from t where str_match(name, 'a') and _timestamp >= 175256100000000 and _timestamp < 17525610000000000 group by name order by name desc limit 10",
+                "select name from t where str_match(name, 'a') group by name order by name desc limit 10",
                 Some(IndexOptimizeMode::SimpleDistinct(
                     "name".to_string(),
                     10,
@@ -247,7 +237,7 @@ mod tests {
                 )),
             ),
             (
-                "select name as key from t where str_match(name, 'a') and _timestamp >= 175256100000000 and _timestamp < 17525610000000000 group by key order by key desc limit 10",
+                "select name as key from t where str_match(name, 'a') group by key order by key desc limit 10",
                 Some(IndexOptimizeMode::SimpleDistinct(
                     "name".to_string(),
                     10,
@@ -256,25 +246,25 @@ mod tests {
             ),
             // a subquery alias makes the group by field another column than the filter's
             (
-                "select name from (select id as name from t where str_match(name, 'a') and _timestamp >= 175256100000000 and _timestamp < 17525610000000000) s group by name order by name asc limit 10",
+                "select name from (select id as name from t where str_match(name, 'a')) s group by name order by name asc limit 10",
                 None,
             ),
             (
-                "select name from (select id as name from t where _timestamp >= 175256100000000 and _timestamp < 17525610000000000) s group by name order by name asc limit 10",
+                "select name from (select id as name from t) s group by name order by name asc limit 10",
                 None,
             ),
             // a cast below the aggregate changes the values the query groups and orders by
             (
-                "select name from (select cast(name as bigint) as name from t where _timestamp >= 175256100000000 and _timestamp < 17525610000000000) s group by name order by name asc limit 10",
+                "select name from (select cast(name as bigint) as name from t) s group by name order by name asc limit 10",
                 None,
             ),
             // str_match on another index field filters rows, not the distinct field's terms
             (
-                "select name from t where str_match(id, 'a') and _timestamp >= 175256100000000 and _timestamp < 17525610000000000 group by name order by name asc limit 10",
+                "select name from t where str_match(id, 'a') group by name order by name asc limit 10",
                 None,
             ),
             (
-                "select id from t where _timestamp >= 175256100000000 and _timestamp < 17525610000000000 group by id order by id asc limit 10",
+                "select id from t group by id order by id asc limit 10",
                 Some(IndexOptimizeMode::SimpleDistinct(
                     "id".to_string(),
                     10,
@@ -282,15 +272,20 @@ mod tests {
                 )),
             ),
             (
-                "select name from t where _timestamp >= 175256100000000 and str_match(name, 'a') and _timestamp < 17525610000000000 and status = 'success' group by name order by name asc limit 10",
+                "select name from t where str_match(name, 'a') and status = 'success' group by name order by name asc limit 10",
                 None,
             ),
             (
-                "select name from (select * from t where _timestamp >= 175256100000000 and _timestamp < 17525610000000000 limit 100) group by name order by name asc limit 10",
+                "select name from (select * from t limit 100) group by name order by name asc limit 10",
                 None,
             ),
             (
-                "select name from (select * from t where _timestamp >= 175256100000000 and _timestamp < 17525610000000000 order by _timestamp desc limit 100) group by name order by name asc limit 10",
+                "select name from (select * from t order by _timestamp desc limit 100) group by name order by name asc limit 10",
+                None,
+            ),
+            // a _timestamp bound in the SQL narrows rows the index would return
+            (
+                "select name from t where str_match(name, 'a') and _timestamp >= 175256100000000 group by name order by name asc limit 10",
                 None,
             ),
             ("SELECT count(*) from t", None),

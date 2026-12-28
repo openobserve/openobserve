@@ -225,6 +225,7 @@
           "label": "Default Priority",
           "type": "select",
           "required": false,
+          "defaultValue": "P3",
           "hint": "Select the default priority for Opsgenie alerts"
         }
       ],
@@ -276,7 +277,7 @@
           "label": "Password",
           "type": "password",
           "required": true,
-          "hint": "ServiceNow password or API token"
+          "hint": "ServiceNow password"
         },
         {
           "key": "assignmentGroup",

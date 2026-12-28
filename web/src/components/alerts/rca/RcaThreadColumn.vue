@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :class="
       variant === 'inline'
         ? 'flex-none'
-        : 'border-border-default bg-surface-panel min-h-0 flex-none border-t max-lg:h-144 lg:h-full lg:border-s lg:border-t-0'
+        : 'border-border-default bg-surface-panel min-h-0 flex-none border-t max-lg:h-144 lg:h-full lg:border-s lg:border-t-0 lg:@max-2xl/page:h-144 lg:@max-2xl/page:border-s-0 lg:@max-2xl/page:border-t'
     "
     :aria-label="t('alerts.incidents.rcaThread.title')"
   >
@@ -45,6 +45,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           dot
         >
           {{ t("alerts.incidents.rcaThread.live") }}
+        </OBadge>
+        <OBadge
+          v-else-if="thread && fromCase"
+          data-test="rca-thread-from-case-pill"
+          variant="default-soft"
+          size="xs"
+        >
+          {{ t("alerts.incidents.rcaThread.fromCase") }}
         </OBadge>
         <OBadge
           v-else-if="thread"
@@ -443,13 +451,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="rounded-default bg-surface-subtle text-text-secondary flex flex-none flex-wrap items-center gap-2 px-3 py-2 text-xs"
       :class="variant === 'column' ? 'border-border-default m-3 border' : ''"
     >
-      <OIcon :name="canResume ? 'info' : 'lock'" size="sm" class="shrink-0" />
+      <OIcon :name="canResume && !fromCase ? 'info' : 'lock'" size="sm" class="shrink-0" />
       <span data-test="rca-thread-final-text" class="min-w-0 flex-1">{{
-        canResume
-          ? t("alerts.incidents.rcaThread.resumableNote")
-          : t("alerts.incidents.rcaSteer.error.runNotSteerable")
+        fromCase
+          ? t("alerts.incidents.rcaThread.fromCaseNote")
+          : canResume
+            ? t("alerts.incidents.rcaThread.resumableNote")
+            : t("alerts.incidents.rcaSteer.error.runNotSteerable")
       }}</span>
-      <OTooltip :content="startLockedReason" :disabled="!startLockedReason" side="top">
+      <OButton
+        v-if="fromCase"
+        data-test="rca-thread-open-case"
+        variant="outline"
+        size="sm"
+        icon-left="open-in-new"
+        class="shrink-0"
+        @click="emit('open-case')"
+      >
+        {{ t("alerts.incidents.rcaRun.fromCase.open") }}
+      </OButton>
+      <OTooltip v-else :content="startLockedReason" :disabled="!startLockedReason" side="top">
         <span class="inline-flex shrink-0">
           <OButton
             data-test="rca-thread-reanalyze"
@@ -512,6 +533,8 @@ const props = withDefaults(
   defineProps<{
     thread: RcaThread | null;
     status: RcaReadStatus;
+    /** The thread is the analysis of the case whose escalation opened this incident. */
+    fromCase?: boolean;
     /** The thread's run is running or waiting for input. */
     runLive: boolean;
     /** State of the thread's run; a run that is not live gets the closing note. */
@@ -576,6 +599,8 @@ const emit = defineEmits<{
   "open-evidence": [number: number];
   /** Open the guidance dialog with this text. */
   "reanalyze-with": [text: string];
+  /** The thread is a case's: open that case, where its analysis takes messages. */
+  "open-case": [];
 }>();
 
 const { t } = useI18nTyped();

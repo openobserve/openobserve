@@ -73,24 +73,3 @@ export function clearAllIdentityConfigCache(): void {
       isServiceStreamKey(query.queryKey, "correlation"),
   });
 }
-
-/**
- * Get cache status for debugging purposes
- * Returns information about cached entries and their ages
- */
-export function getCacheStatus(): Record<string, { age_seconds: number; expired: boolean }> {
-  const status: Record<string, { age_seconds: number; expired: boolean }> = {};
-  const now = Date.now();
-
-  for (const query of queryClient.getQueryCache().getAll()) {
-    if (!isServiceStreamKey(query.queryKey, "identityConfig")) continue;
-    if (query.state.data === undefined) continue;
-    const age = now - query.state.dataUpdatedAt;
-    status[String(query.queryKey[1])] = {
-      age_seconds: Math.round(age / 1000),
-      expired: age >= CACHE_TTL_MS,
-    };
-  }
-
-  return status;
-}

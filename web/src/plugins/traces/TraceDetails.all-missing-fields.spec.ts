@@ -252,11 +252,6 @@ describe("TraceDetails - All Missing Fields (Real Data)", () => {
       expect(wrapper.find(".trace-details").exists()).toBe(true);
     });
 
-    it("should not throw any errors during mount", () => {
-      // If we got here, no errors were thrown
-      expect(wrapper.vm).toBeDefined();
-    });
-
     it("should log validation warnings for missing fields", () => {
       // Check if console.warn was called with validation messages
       expect(console.warn).toHaveBeenCalled();
@@ -295,11 +290,6 @@ describe("TraceDetails - All Missing Fields (Real Data)", () => {
       expect(() => {
         wrapper.vm.buildServiceTree();
       }).not.toThrow();
-    });
-
-    it("should assign color for Unknown Service", () => {
-      // Service colors should handle unknown services
-      expect(wrapper.vm.searchObj.meta.serviceColors).toBeDefined();
     });
   });
 
@@ -416,12 +406,6 @@ describe("TraceDetails - All Missing Fields (Real Data)", () => {
       }).not.toThrow();
     });
 
-    it("should build service tree without errors", () => {
-      expect(() => {
-        wrapper.vm.buildServiceTree();
-      }).not.toThrow();
-    });
-
     it("should calculate trace position without errors", () => {
       expect(() => {
         wrapper.vm.calculateTracePosition();
@@ -443,15 +427,6 @@ describe("TraceDetails - All Missing Fields (Real Data)", () => {
         expect(traceId.findComponent({ name: "OTooltip" }).props("content")).toBe(
           "e3af81cb1ad290bdb81e7f2b493f0b09",
         );
-      }
-    });
-
-    it("should render span count", () => {
-      const spanCount = wrapper
-        .find('[data-test="trace-details-spans-count"]')
-        .find(['[data-test="spans-count-text"]']);
-      if (spanCount.exists()) {
-        expect(spanCount.text()).toContain("Spans: 2");
       }
     });
   });

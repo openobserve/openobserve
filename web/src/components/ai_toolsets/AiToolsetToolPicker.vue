@@ -86,7 +86,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="bg-text-secondary size-2 shrink-0 rounded-full" />
           <span class="font-semibold">{{ t("aiToolset.notConnected") }}</span>
         </div>
-        <ol class="text-text-secondary mt-1 list-decimal ps-6 text-sm">
+        <p v-if="sharedApp" class="text-text-secondary mt-1 text-sm">
+          {{ t("aiToolset.stepRefresh") }}
+        </p>
+        <ol v-else class="text-text-secondary mt-1 list-decimal ps-6 text-sm">
           <li>
             <i18n-t
               :keypath="
@@ -459,6 +462,8 @@ const props = withDefaults(
     /** Set when a preset chose the tools; names the count line before a refresh. */
     presetTools?: number;
     presetName?: string;
+    /** On the installation's app there are no credentials to enter, so only the Connect step shows. */
+    sharedApp?: boolean;
     /** The agent's name for the toolset, which every tool's full name starts with. */
     toolsetName?: string;
   }>(),
@@ -658,6 +663,13 @@ const savedRows = computed<Row[]>(() => {
 
 const allRows = computed(() => [...toolRows.value, ...savedRows.value]);
 
+// Before a listing nothing was checked, so the text claims neither a save nor an unreachable server.
+const savedHelp = computed(() => {
+  if (props.tools) return t("aiToolset.groupSavedHelpListed");
+  if (props.status === "failed") return t("aiToolset.groupSavedHelp");
+  return t("aiToolset.groupSavedHelpUnlisted");
+});
+
 const matches = (row: Row) => {
   const needle = filter.value.trim().toLowerCase();
   const text = `${row.name}\n${row.description ?? ""}\n${row.note ?? ""}`.toLowerCase();
@@ -707,7 +719,7 @@ const groups = computed<Group[]>(() => {
       toolRows.value.filter((row) => row.writes),
       [cell("off"), cell("chat"), noEverywhere()],
     ),
-    make("saved", t("aiToolset.groupSaved"), t("aiToolset.groupSavedHelp"), savedRows.value, [
+    make("saved", t("aiToolset.groupSaved"), savedHelp.value, savedRows.value, [
       cell("off"),
       savedAll("chat"),
       savedAll("everywhere"),

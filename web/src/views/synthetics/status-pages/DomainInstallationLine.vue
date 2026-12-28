@@ -14,8 +14,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The installation status line for root users. The request itself decides who is root: a 403
-     renders nothing. The body has one shape, so `enabled` and `tls` alone choose the line. -->
+<!-- The installation status line. The request decides who sees it: a 403 renders nothing, and
+     `can_act: false` (not root or a `_meta` admin) hides the check and blanks server details. -->
 <template>
   <div
     v-if="installation"
@@ -46,6 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="status-page-domain-installation-not-ready"
       >
         {{ t("statusPages.domains.installation.notReady") }}: {{ notReady }}
+        <template v-if="!canAct"> {{ delayedText }}</template>
       </OBanner>
       <OCollapsible
         v-model="detailsOpen"
@@ -66,6 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
           </dl>
           <OButton
+            v-if="canAct"
             variant="outline"
             size="sm"
             class="self-start"
@@ -90,6 +92,7 @@ import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import statusPagesService, { type DomainInstallation } from "@/services/status_pages";
+import config from "@/aws-exports";
 import { formatDomainTime } from "./domainMessages";
 
 const props = defineProps<{ orgIdentifier: string }>();
@@ -118,6 +121,16 @@ const KEY_CHECK_KEYS: Record<string, I18nKey> = {
 const fmt = (us: number) => formatDomainTime(us, store.state.timezone);
 const yesNo = (value: boolean | null) =>
   t(value == null ? "common.unknown" : value ? "common.yes" : "common.no");
+
+// A server from before `can_act` answered admins only.
+const canAct = computed(() => installation.value?.can_act !== false);
+const delayedText = computed(() =>
+  t(
+    config.isCloud === "true"
+      ? "statusPages.domains.reason.delayedCloud"
+      : "statusPages.domains.reason.delayedSelfHosted",
+  ),
+);
 
 const notReady = computed<I18nText | null>(() => {
   const reason = installation.value?.not_ready_reason;
@@ -183,7 +196,7 @@ const rows = computed<Row[]>(() => {
     {
       id: "last-ca-error",
       label: "statusPages.domains.installation.lastCaError",
-      value: i.last_ca_error ? raw(`${fmt(i.last_ca_error.at)}: ${i.last_ca_error.message}`) : none,
+      value: caErrorText(i),
     },
     {
       id: "visitor-addresses",
@@ -192,6 +205,13 @@ const rows = computed<Row[]>(() => {
     },
   ];
 });
+
+// The message is blank for a caller who cannot act: raw CA text can name other orgs' hostnames.
+function caErrorText(i: DomainInstallation): I18nText {
+  if (!i.last_ca_error) return t("common.none");
+  const at = fmt(i.last_ca_error.at);
+  return raw(i.last_ca_error.message ? `${at}: ${i.last_ca_error.message}` : at);
+}
 
 function listenersText(i: DomainInstallation): I18nText {
   if (!i.listeners.length) return t("statusPages.domains.installation.listenersNone");
@@ -212,7 +232,7 @@ onMounted(async () => {
     const res = await statusPagesService.getDomainInstallation(props.orgIdentifier);
     installation.value = res.data;
   } catch (err: any) {
-    // A 403 means the user is not root: the line is not for them, and that is not an error.
+    // A 403 means the user may not create status pages here: the line is not for them, not an error.
     if (err?.response?.status !== 403) {
       console.error("[status-pages] failed to load the domain installation", err);
     }

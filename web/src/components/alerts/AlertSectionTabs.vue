@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-for="section in orderedSections"
         :key="section.key"
         :name="section.key"
+        :aria-label="section.label"
         :data-test="`alert-section-tab-${section.key}`"
       >
         <OIcon :name="section.icon" size="sm" class="shrink-0" />

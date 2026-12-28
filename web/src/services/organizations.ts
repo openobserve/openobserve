@@ -176,8 +176,9 @@ const organizations = {
       { reason },
     );
   },
-  get_admin_org: (orgIdentifier: string) => {
-    return http().get(`/api/${orgIdentifier}/organizations?page_size=1000000`);
+  get_admin_org: (orgIdentifier: string, options?: { simple: boolean }) => {
+    const query = options?.simple ? "&simple=true" : "";
+    return http().get(`/api/${orgIdentifier}/organizations?page_size=1000000${query}`);
   },
   extend_trial_period: (orgIdentifier: string, data: any) => {
     return http().put(`/api/${orgIdentifier}/extend_trial_period`, data);

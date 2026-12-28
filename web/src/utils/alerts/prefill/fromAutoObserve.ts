@@ -392,10 +392,19 @@ const levelSql = (s: ServiceScope, scope: Scope, b: BaselineInputs): string | nu
   return `SELECT count(*) AS errors FROM ${sqlStream(s.stream?.name)}${whereOf([...scope.where, errorPredicate(pick)])}`;
 };
 
+const blockedScope = (scope: Scope): boolean =>
+  scope.blocked || scope.warnings.some((w) => w.level === "blocking");
+
+/** The filter the baseline and its alert put on the stream; null when it can't be scoped. */
+export const baselineWhere = (s: ServiceScope): string | null => {
+  const scope = serviceScope(s);
+  return blockedScope(scope) ? null : scope.where.join(" AND ");
+};
+
 /** The query that measures the usual level over a past window, scoped like the alert; null when it can't be scoped. */
 export const baselineSql = (s: ServiceScope, b: BaselineInputs): string | null => {
   const scope = serviceScope(s);
-  if (scope.blocked || scope.warnings.some((w) => w.level === "blocking")) return null;
+  if (blockedScope(scope)) return null;
   if (b.kind === "latency") return levelSql(s, scope, b);
   const pick = errorPick(s, b.errorField);
   if (!pick) return null;

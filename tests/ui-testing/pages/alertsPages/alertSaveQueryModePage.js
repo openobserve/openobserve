@@ -124,8 +124,13 @@ export class AlertSaveQueryModePage {
     await expect(this.page.locator(this.locators.dialog)).toHaveCount(0);
   }
 
+  /** A saved alert can open on its sentence, which hides the threshold row; showing the rows leaves the query as is. */
   async setThreshold(value) {
-    await this.page.locator(this.locators.threshold).fill(value);
+    const input = this.page.locator(this.locators.threshold);
+    if (!(await input.isVisible())) await showAlertQueryRows(this.page);
+    await settleIntoView(this.page, input);
+    await input.fill(value);
+    await expect(input).toHaveValue(value);
   }
 
   async selectQueryMode(mode) {
@@ -163,7 +168,7 @@ export class AlertSaveQueryModePage {
     });
   }
 
-  /** Counts rendered windows on either tab: a set window shows in Alert Rules once the mode leaves SQL. */
+  /** Counts rendered windows; they render only while the query mode is SQL. */
   async expectCompareWithPastWindowCount(count) {
     await expect(this.page.locator(this.locators.multiWindowDelete)).toHaveCount(count, {
       timeout: 20000,

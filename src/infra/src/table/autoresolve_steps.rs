@@ -77,6 +77,18 @@ pub struct ConsumePins {
     pub connection_fingerprint: String,
 }
 
+/// One step by id.
+pub async fn get_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    id: &str,
+) -> Result<Option<Model>, Error> {
+    Ok(Entity::find_by_id(id.to_string())
+        .filter(Column::Org.eq(org))
+        .one(conn)
+        .await?)
+}
+
 pub async fn list_for_run(org: &str, run_id: &str) -> Result<Vec<Model>, Error> {
     list_for_run_with(get_orm_client_ro().await, org, run_id).await
 }

@@ -20,7 +20,6 @@ import {
   authoredFromStyle,
   bannerStatus,
   draftFromAuthored,
-  draftsFromConfig,
   emptyDraft,
   isHiddenByCritical,
   newBannerId,
@@ -142,22 +141,6 @@ describe("draftFromAuthored", () => {
   });
 });
 
-describe("draftsFromConfig", () => {
-  it("survives anything that is not a banner list", () => {
-    expect(draftsFromConfig(null)).toEqual([]);
-    expect(draftsFromConfig({})).toEqual([]);
-    expect(draftsFromConfig({ banners: "nope" })).toEqual([]);
-  });
-
-  it("drops entries with no message, which could not be saved anyway", () => {
-    const drafts = draftsFromConfig({
-      banners: [{ message: "keep" }, { message: "  " }, null, { variant: "info" }],
-    });
-
-    expect(drafts.map((d) => d.message)).toEqual(["keep"]);
-  });
-});
-
 describe("authoredFromDraft", () => {
   it("writes only what differs from the defaults", () => {
     const draft = { ...emptyDraft(), message: "Just this" };
@@ -217,7 +200,7 @@ describe("authoredFromDraft", () => {
 });
 
 const roundTrip = (config: { banners: Record<string, unknown>[] }) => ({
-  banners: draftsFromConfig(config).map((draft, i) => authoredFromDraft(draft, config.banners[i])),
+  banners: config.banners.map((banner) => authoredFromDraft(draftFromAuthored(banner), banner)),
 });
 
 describe("the form/JSON round trip", () => {

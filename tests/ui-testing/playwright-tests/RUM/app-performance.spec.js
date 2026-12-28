@@ -1,6 +1,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { readConfig } = require('../utils/auto-run-helpers.js');
 
 test.describe('RUM App Performance toolbar & toggle group', () => {
   test.describe.configure({ mode: 'parallel' });
@@ -76,10 +77,12 @@ test.describe('RUM App Performance toolbar & toggle group', () => {
     testLogger.info('Manual refresh fired a new search and the Overview re-rendered');
   });
 
-  test.fixme('Auto-Run / Live-Mode toggle needs ZO_AUTO_QUERY_ENABLED=true, which no CI shard sets, so useAutoRunToggle never renders the refresh-options dropdown', {
+  test('should flip the stored Auto-Run flag from the refresh-options toggle', {
     tag: ['@rum', '@rum-app-performance-toolbar', '@ui', '@all', '@P1'],
-  }, async ({ page }) => {
-    testLogger.info('Testing Auto-Run toggle (requires ZO_AUTO_QUERY_ENABLED=true)');
+  }, async ({ page, request }) => {
+    const config = await readConfig(request);
+    test.skip(config.auto_query_enabled !== true, 'auto_query_enabled is off on this server, so useAutoRunToggle never renders the refresh-options dropdown');
+    testLogger.info('Testing Auto-Run toggle (auto_query_enabled is on)');
     await pm.rumPerformancePage.gotoPerformance();
     const before = await pm.rumPerformancePage.getAutoRunStorageValue();
     await pm.rumPerformancePage.openRefreshOptions();

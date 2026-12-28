@@ -938,6 +938,7 @@ import {
   isSnoozed,
   reachedStepOf,
   nextHandover,
+  shownChannels,
   winningRule,
   apiErrorText,
 } from "@/utils/oncall";
@@ -1503,10 +1504,11 @@ function isImpactedRow(record: OnCallResponse): boolean {
 
 /// The channels this record's priority pages on, per its team's policy.
 function channelsFor(record: OnCallResponse): Channel[] {
-  return (
+  return shownChannels(
     (record.team_id ? policyByTeam.value[record.team_id] : undefined)?.rungs.find(
       (rung) => rung.priority === record.priority,
-    )?.channels ?? []
+    )?.channels ?? [],
+    store.state.zoConfig?.oncall_push_on === true,
   );
 }
 

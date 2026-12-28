@@ -423,6 +423,12 @@ const FIT_BOTTOM_GAP_PX = 8;
 // Drops the pickers' stacking margins so they sit in the one kiosk row.
 const KIOSK_VARIABLES_CLASS = "mt-0! [&_.mt-1]:mt-0!";
 
+/** A dashboard copy its caller saves before putting it on the page, as the JSON editor does. */
+interface DashboardEdit {
+  dashboard: any;
+  onRejected: (error: unknown) => void;
+}
+
 export default defineComponent({
   name: "RenderDashboardCharts",
   emits: [
@@ -660,20 +666,6 @@ export default defineComponent({
     // Provide to child components (VariablesValueSelector, etc.)
     provide("variablesManager", variablesManager);
 
-    const { getStream } = useStreams(t);
-    const annotationSources = useDashboardAnnotationSources({
-      dashboardData: () => props.dashboardData,
-      timeRange: () => props.currentTimeObj?.__global,
-      variables: () => variablesManager.committedVariablesData.global,
-      store,
-      folderId: () => props.folderId,
-      schemaFields: async (stream: string, streamType: string) =>
-        ((await getStream(stream, streamType, true))?.schema ?? []).map(
-          (field: { name: string }) => field.name,
-        ),
-    });
-    provide(DASHBOARD_ANNOTATION_SOURCES_KEY, annotationSources);
-
     const dashboardAutoRun = inject<Ref<boolean>>("dashboardAutoRun", ref(false));
     watch(dashboardAutoRun, (on) => variablesManager.setLiveMode(on === true), {
       immediate: true,
@@ -774,6 +766,19 @@ export default defineComponent({
             [])
         : [];
     });
+
+    const { getStream } = useStreams(t);
+    const annotationSources = useDashboardAnnotationSources({
+      dashboardData: () => props.dashboardData,
+      panels: () => panels.value,
+      timeRange: () => props.currentTimeObj?.__global,
+      variables: () => variablesManager.committedVariablesData.global,
+      store,
+      folderId: () => props.folderId,
+      schemaFields: async (stream: string, streamType: string) =>
+        (await getStream(stream, streamType, true))?.schema ?? [],
+    });
+    provide(DASHBOARD_ANNOTATION_SOURCES_KEY, annotationSources);
 
     // Print/forceLoad: mount remaining panels a batch per tick. Print capture
     // waits on the all-panels-loaded flag, so this never truncates a report.
@@ -975,15 +980,16 @@ export default defineComponent({
     // it is currently used in panelschemarendered, chartrenderer, convertpromqldata(via panelschemarenderer), and convertsqldata
     provide("hoveredSeriesState", hoveredSeriesState);
 
-    // save the dashboard value
     // `change` names the edit in the conflict dialog when the caller is not a layout move.
-    const saveDashboardData = useLoading(async (change?: I18nText) => {
+    // `edit` is a copy not yet on the page, so a rejection goes back to its caller with no toast or reload.
+    const saveDashboardData = useLoading(async (change?: I18nText, edit?: DashboardEdit) => {
+      const dashboard = edit?.dashboard ?? props.dashboardData;
       try {
         await updateDashboard(
           store,
           store.state.selectedOrganization.identifier,
-          props.dashboardData.dashboardId,
-          props.dashboardData,
+          dashboard.dashboardId,
+          dashboard,
           route.query.folder ?? "default",
         );
 
@@ -993,11 +999,15 @@ export default defineComponent({
         if (saveConflict.isConflict(error)) {
           // No refresh, in any layout mode: the layout I just made stays on screen (and edit mode keeps its draft) while the dialog is open.
           void saveConflict.openConflict({
-            dashboardId: props.dashboardData.dashboardId,
+            dashboardId: dashboard.dashboardId,
             folderId: (route.query.folder as string) ?? "default",
-            mine: props.dashboardData,
+            mine: dashboard,
             change: change ?? t("dashboard.saveConflict.change.movedPanels"),
           });
+          return false;
+        }
+        if (edit) {
+          edit.onRejected(error);
           return false;
         }
         showErrorNotification(
@@ -1266,20 +1276,6 @@ export default defineComponent({
       applyFitToScreen();
     };
     watch(() => props.fitToScreen, observeFit, { flush: "post" });
-
-    // Add a method to reset grid layout
-    const resetGridLayout = async () => {
-      if (!gridStackInstance) return;
-
-      // Remove all widgets
-      gridStackInstance.removeAll(false);
-
-      // Wait for cleanup
-      await nextTick();
-
-      // Refresh with current panels
-      await refreshGridStack();
-    };
 
     const getPanelLayout = (panelData, position) => {
       if (position == "x") {
@@ -2026,11 +2022,9 @@ export default defineComponent({
       updateRunId,
       updateInitialVariableValues,
       isDashboardVariablesAndPanelsDataLoadedDebouncedValue,
-      currentQueryTraceIds,
       openEditLayout,
       saveDashboardData,
       currentVariablesDataRef,
-      resetGridLayout,
       refreshGridStack,
       syncGridToLayout,
       isGridInteracting,

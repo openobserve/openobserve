@@ -16,16 +16,19 @@
 //! The server's side of the incident membership check: agent credentials, AI quota, service graph,
 //! semantic groups.
 
-use config::meta::correlation::FieldAlias;
+use config::meta::{correlation::FieldAlias, promql::value::InstantValue};
 use o2_enterprise::enterprise::{
     ai::client::AiCaller,
-    alerts::incident_membership::{MembershipProvider, evidence::GraphEdge},
+    alerts::{
+        incident_map::nodes::TypedEdge,
+        incident_membership::{MembershipProvider, evidence::GraphEdge},
+    },
 };
 use promql_service::search::CallerKind;
 
 use crate::traces::service_graph::v4::read::{
-    Fetched, count, edge_pairs_from, instant, instant_fetched, q_edge_failures, q_edge_pairs,
-    scalar_sum,
+    Fetched, count, edge_kinds_from, edge_pairs_from, instant, instant_fetched, q_edge_failures,
+    q_edge_kinds, q_edge_pairs, scalar_sum,
 };
 
 const GRAPH_RANGE_SECS: i64 = 86_400;
@@ -114,4 +117,98 @@ pub async fn graph_edges_fetched(
         value,
         warnings: rows.warnings,
     })
+}
+
+/// The linker's read of [graph_edges_fetched]: v4 series only, each with its end types.
+pub async fn typed_edges_fetched(
+    org_id: &str,
+    (at, kind): (i64, CallerKind),
+    timeout_secs: i64,
+) -> anyhow::Result<Fetched<Vec<TypedEdge>>> {
+    let query = q_edge_kinds(GRAPH_RANGE_SECS);
+    let rows = instant_fetched(org_id, &query, (at, kind), timeout_secs).await?;
+    Ok(Fetched {
+        value: typed_edges_of(&rows.value),
+        warnings: rows.warnings,
+    })
+}
+
+fn typed_edges_of(rows: &[InstantValue]) -> Vec<TypedEdge> {
+    edge_kinds_from(rows)
+        .into_iter()
+        .map(
+            |[env, stream, client, client_type, server, connection_type]| TypedEdge {
+                edge: GraphEdge {
+                    env,
+                    stream,
+                    client,
+                    server,
+                },
+                client_type,
+                connection_type,
+            },
+        )
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use config::meta::promql::value::{Label, Sample};
+
+    use super::*;
+
+    fn row(client: &str, connection_type: &str, value: f64) -> InstantValue {
+        let labels = [
+            ("agent_env", "prod"),
+            ("trace_stream", "traces"),
+            ("client", client),
+            ("client_type", "queue"),
+            ("server", "orders"),
+            ("connection_type", connection_type),
+        ];
+        InstantValue {
+            labels: labels
+                .iter()
+                .map(|(k, v)| Arc::new(Label::new(*k, *v)))
+                .collect(),
+            sample: Sample {
+                timestamp: 0,
+                value,
+            },
+        }
+    }
+
+    #[test]
+    fn typed_rows_keep_their_types_and_the_membership_rows_are_unchanged() {
+        let rows = [
+            row("checkout", "database", 3.0),
+            row("checkout", "", 2.0),
+            row("billing", "database", 1.0),
+            row("idle", "database", 0.0),
+        ];
+        let typed = typed_edges_of(&rows);
+        assert_eq!(typed.len(), 3);
+        assert_eq!(typed[0].client_type, "queue");
+        assert_eq!(typed[0].connection_type, "database");
+        let clients: Vec<&str> = typed.iter().map(|t| t.edge.client.as_str()).collect();
+        assert_eq!(clients, ["checkout", "checkout", "billing"]);
+        let edge = &typed[0].edge;
+        let want = ("prod", "traces", "orders");
+        assert_eq!(
+            (
+                edge.env.as_str(),
+                edge.stream.as_str(),
+                edge.server.as_str()
+            ),
+            want
+        );
+        let four = edge_pairs_from(&rows);
+        assert_eq!(four.len(), 3);
+        assert_eq!(
+            four[0],
+            ["prod", "traces", "checkout", "orders"].map(str::to_string)
+        );
+    }
 }

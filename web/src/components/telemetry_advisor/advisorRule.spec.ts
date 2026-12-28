@@ -23,6 +23,8 @@ import {
   effectOf,
   fromCondition,
   isComplete,
+  lastHour,
+  regexErrorOf,
   toCondition,
   valueTarget,
   type Measured,
@@ -79,6 +81,23 @@ describe("rule conditions", () => {
     expect(isComplete({ column: "level", operator: "=", value: "" })).toBe(false);
     expect(isComplete({ column: "level", operator: "is_null", value: "" })).toBe(true);
     expect(isComplete({ column: " ", operator: "is_null", value: "" })).toBe(false);
+  });
+
+  it("needs at least one value in a list", () => {
+    expect(isComplete({ column: "level", operator: "in", value: " , ," })).toBe(false);
+    expect(isComplete({ column: "level", operator: "in", value: "debug," })).toBe(true);
+  });
+
+  it("finds the term a regex refusal is about, with the engine's last line", () => {
+    const message =
+      "Condition on 'message': invalid regex: regex parse error:\n    ([\n     ^\nerror: unclosed character class";
+    const bad = { column: "message", operator: "re_match" as const, value: "([" };
+    const good = { ...bad, value: "ok.*" };
+    const detail = "unclosed character class";
+    expect(regexErrorOf(message, [good, bad])).toEqual({ index: 1, detail });
+    expect(regexErrorOf(message, [{ ...bad, column: "other" }])).toBeNull();
+    expect(regexErrorOf("no such stream", [bad])).toBeNull();
+    expect(regexErrorOf(undefined, [bad])).toBeNull();
   });
 
   it("drops a value, or the rows without the field for the empty value", () => {
@@ -190,6 +209,80 @@ describe("effect state", () => {
   it("is not in effect while the quantity is still there", () => {
     const effect = effectOf("rows", week(7000, 700), day(1000, 90), unit);
     expect(effect.state).toBe("not_in_effect");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("judges a merge by the merged labels and saves the fall of all rows", () => {
+    const effect = effectOf("aggregation", week(7000, 7000), day(100, 0), unit);
+    expect(effect.state).toBe("in_effect");
+    expect(effect.beforePerDay).toBe(1000);
+    expect(effect.afterPerDay).toBe(100);
+    expect(effect.savedBytesPerDay).toBe(900 * unit);
+    expect(effect.others).toBeNull();
+  });
+
+  it("does not call a merge in effect while the merged labels still arrive", () => {
+    const effect = effectOf("aggregation", week(7000, 7000), day(500, 400), unit);
+    expect(effect.state).toBe("not_in_effect");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("tells a merge that leaves very few rows from a metric that stopped", () => {
+    const deep = effectOf("aggregation", week(700000, 700000), day(100, 0), unit);
+    expect(deep.state).toBe("in_effect");
+    expect(deep.savedBytesPerDay).toBe(99900 * unit);
+    expect(effectOf("aggregation", week(7000, 7000), day(0, 0), unit).state).toBe("unknown");
+  });
+
+  it("does not take a traffic drop for a merge while every row still has the labels", () => {
+    const effect = effectOf("aggregation", week(700000, 700000), day(100, 100), unit);
+    expect(effect.state).toBe("not_in_effect");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  const recent = (total: number, quantity: number): Measured => ({
+    total,
+    quantity,
+    startTime: 11 * DAY - HOUR,
+    endTime: 11 * DAY,
+  });
+
+  it("does not hold rows from before the Collector restarted against a merge", () => {
+    const evidence = { recent: recent(400, 0) };
+    const effect = effectOf("aggregation", week(70000, 70000), day(436, 24), unit, evidence);
+    expect(effect.state).toBe("in_effect");
+    expect(effect.afterPerDay).toBe(436);
+    expect(effect.savedBytesPerDay).toBe((10000 - 436) * unit);
+  });
+
+  it("reports a merge that one of two Collectors does not run", () => {
+    const evidence = { recent: recent(220, 200) };
+    const effect = effectOf("aggregation", week(70000, 70000), day(5300, 4800), unit, evidence);
+    expect(effect.state).toBe("not_in_effect");
+  });
+
+  it("does not call a merge in effect once the metric went silent", () => {
+    const evidence = { recent: recent(0, 0) };
+    const effect = effectOf("aggregation", week(7000, 7000), day(100, 0), unit, evidence);
+    expect(effect.state).toBe("unknown");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("does not take an hour without a rare row for a working drop rule", () => {
+    const evidence = { recent: recent(40, 0) };
+    const effect = effectOf("rows", week(7000, 70), day(1000, 10), unit, evidence);
+    expect(effect.state).toBe("not_in_effect");
+  });
+
+  it("starts the last hour no earlier than the change", () => {
+    const query = { sql: "s", start_time: 0, end_time: 3 * HOUR };
+    expect(lastHour(query)).toEqual({ ...query, start_time: 2 * HOUR });
+    expect(lastHour({ ...query, end_time: HOUR / 2 }).start_time).toBe(0);
+  });
+
+  it("claims no saving for a merge that left as many rows", () => {
+    const effect = effectOf("aggregation", week(7000, 7000), day(1000, 0), unit);
+    expect(effect.state).toBe("in_effect");
     expect(effect.savedBytesPerDay).toBeNull();
   });
 

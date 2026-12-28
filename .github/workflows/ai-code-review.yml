@@ -150,8 +150,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ai-review
-            .claude/skills/ui-architect
-            .claude/skills/eslint-error-handling
+            .agents/skills/ui-architect
+            .agents/skills/eslint-error-handling
 
       # Bills nothing and posts nothing; a hand-started run, a failed listing or a failed check always reviews.
       - name: Skip PRs with nothing to review

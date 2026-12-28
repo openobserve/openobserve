@@ -340,6 +340,80 @@ describe("K8sListView", () => {
       expect((table().vm as any).getRows()).toHaveLength(1);
     });
 
+    describe("empty states (#18223)", () => {
+      const empty = { cluster: "cluster-a", stream: "team_a_k8s_events" };
+      const text = (id: string) => wrapper.find(`[data-test="${id}"]`).text();
+
+      it("names the cluster and the stream searched, with an Open in Logs action", async () => {
+        await mountList({ view: "events", rows: [], eventsEmpty: empty });
+        const state = wrapper.find('[data-test="k8s2-events-empty-stream"]');
+        expect(state.exists()).toBe(true);
+        expect(state.text()).toContain("No events for cluster-a in team_a_k8s_events");
+        expect(state.text()).toContain(
+          "Try a wider time range, or check that the collector sends events to team_a_k8s_events.",
+        );
+        expect(wrapper.find('[data-test="k8s2-empty"]').exists()).toBe(false);
+        const open = wrapper.find('[data-test="o2-empty-state-action-primary"]');
+        expect(open.text()).toBe("Open in Logs");
+        await open.trigger("click");
+        expect(wrapper.emitted("openLogs")).toHaveLength(1);
+      });
+
+      it.each([
+        ["a search", { search: "zzz" }],
+        ["a namespace", { namespace: "default" }],
+        ["a status chip", { status: "warnings" }],
+      ])("keeps the filtered No Events found while %s is active", async (_n, query) => {
+        await mountList({ view: "events", rows: [], eventsEmpty: empty }, query);
+        expect(wrapper.find('[data-test="k8s2-events-empty-stream"]').exists()).toBe(false);
+        expect(text("k8s2-empty")).toContain("No Events found");
+        expect(wrapper.findComponent({ name: "OEmptyState" }).props("filtered")).toBe(true);
+      });
+
+      it("keeps the plain empty state when no lookup came back empty", async () => {
+        await mountList({ view: "events", rows: [], eventsEmpty: null });
+        expect(wrapper.find('[data-test="k8s2-events-empty-stream"]').exists()).toBe(false);
+        expect(text("k8s2-empty")).toContain("No Events found");
+      });
+
+      it("never shows the searched state beside rows", async () => {
+        await mountList({ view: "events", rows: events(), eventsEmpty: empty });
+        expect(wrapper.find('[data-test="k8s2-events-empty-stream"]').exists()).toBe(false);
+      });
+
+      it("shows No events stream found naming both patterns, with the setup guide action", async () => {
+        await mountList({
+          view: "events",
+          rows: [],
+          hasEvents: false,
+          anchorMissing: "k8s_events",
+        });
+        const state = wrapper.find('[data-test="k8s2-events-no-stream"]');
+        expect(state.text()).toContain("No events stream found");
+        expect(state.text()).toContain("No readable stream is named k8s_events or *_k8s_events");
+        expect(wrapper.find('[data-test="k8s2-empty-anchor"]').exists()).toBe(false);
+        const guide = wrapper.find('[data-test="o2-empty-state-action-primary"]');
+        expect(guide.text()).toBe("Collector setup guide");
+        await guide.trigger("click");
+        expect(wrapper.emitted("setupGuide")).toHaveLength(1);
+      });
+
+      it("shows the no-stream state only on the events view", async () => {
+        await mountList({ view: "pods", rows: [], hasEvents: false });
+        expect(wrapper.find('[data-test="k8s2-events-no-stream"]').exists()).toBe(false);
+      });
+
+      it("passes the source chip and its tooltip to the header", async () => {
+        await mountList({
+          view: "events",
+          rows: events(),
+          source: "Source: team_a_k8s_events",
+          sourceTip: "Events for cluster-a are read from team_a_k8s_events.",
+        });
+        expect(text("k8s2-list-source")).toBe("Source: team_a_k8s_events");
+      });
+    });
+
     it("reads 1000 items (limit) with a tooltip when E hit its cap", async () => {
       await mountList({ view: "events", rows: events(), capped: true });
       expect(wrapper.find('[data-test="k8s2-list-capped"]').text()).toContain("items (limit)");

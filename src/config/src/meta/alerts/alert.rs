@@ -102,8 +102,6 @@ pub struct Alert {
     /// to any incident.
     #[serde(default)]
     pub creates_incident: bool,
-    #[serde(default)]
-    pub workflows: Vec<String>,
     /// How much humans care about this alert (PT-1). `None` = unset, which is
     /// every pre-Feature-2 alert.
     ///
@@ -236,7 +234,6 @@ impl MemorySize for Alert {
             + self.description.mem_size()
             + self.owner.mem_size()
             + self.last_edited_by.mem_size()
-            + self.workflows.mem_size()
             + self.tags.mem_size()
             + std::mem::size_of::<Option<AlertPriority>>()
     }
@@ -278,7 +275,6 @@ impl Default for Alert {
             last_edited_by: None,
             last_satisfied_at: None,
             creates_incident: false,
-            workflows: vec![],
             priority: None,
             tags: vec![],
             pending_period_sec: 0,
@@ -372,6 +368,12 @@ impl Alert {
     /// If it is not present, then it uses the last_triggered_at time from the alert table.
     /// Use this function instead of `get_last_triggered_at_from_table` to get the actual timestamp.
     pub fn get_last_triggered_at(&self, trigger: Option<&Trigger>) -> Option<i64> {
+        // The scheduler only wakes a real-time row, so its `start_time` is never a firing.
+        if self.is_real_time {
+            return self
+                .get_last_satisfied_at(trigger)
+                .or(self.last_triggered_at);
+        }
         if let Some(trigger) = trigger {
             // `last_triggered_at` is now supposed to be part of the trigger data
             // but it was previously stored in the alert table. So, in case the trigger
@@ -815,6 +817,28 @@ mod tests {
 
         let result = alert.get_last_triggered_at(Some(&trigger));
         assert_eq!(result, Some(1234567890));
+    }
+
+    #[test]
+    fn test_get_last_triggered_at_of_a_realtime_alert_is_its_last_firing() {
+        let alert = Alert {
+            is_real_time: true,
+            ..Default::default()
+        };
+        // The scheduler stamps `start_time` when it wakes the row, not when the alert fires.
+        for start_time in [None, Some(0), Some(2_000)] {
+            let trigger = Trigger {
+                start_time,
+                data: r#"{"tolerance":0,"last_satisfied_at":1000}"#.to_string(),
+                ..Default::default()
+            };
+            assert_eq!(alert.get_last_triggered_at(Some(&trigger)), Some(1_000));
+        }
+        let never_fired = Trigger {
+            start_time: Some(2_000),
+            ..Default::default()
+        };
+        assert_eq!(alert.get_last_triggered_at(Some(&never_fired)), None);
     }
 
     #[test]

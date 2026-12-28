@@ -26,8 +26,6 @@ describe("useRateLimiter", () => {
 
     mockStore = {
       state: {
-        allApiLimitsByOrgId: {},
-        allRoleLimitsByOrgIdByRole: {},
         modulesToDisplay: {},
       },
       dispatch: vi.fn(),
@@ -35,6 +33,25 @@ describe("useRateLimiter", () => {
 
     (useStore as any).mockReturnValue(mockStore);
     rateLimiterInstance = useRateLimiter();
+  });
+
+  it("ignores late access denials from the previous organization", async () => {
+    const api = Promise.withResolvers();
+    const role = Promise.withResolvers();
+    vi.mocked(rateLimiterService.getApiLimits)
+      .mockReturnValueOnce(api.promise as any)
+      .mockResolvedValueOnce({ data: {} } as any);
+    vi.mocked(rateLimiterService.getRoleLimits)
+      .mockReturnValueOnce(role.promise as any)
+      .mockResolvedValueOnce({ data: {} } as any);
+    const first = rateLimiterInstance.getApiLimitsByOrganization("first");
+    const previousRole = rateLimiterInstance.getRoleLimitsByOrganization("first", "reader");
+    await rateLimiterInstance.getApiLimitsByOrganization("OrgX");
+    await rateLimiterInstance.getRoleLimitsByOrganization("OrgX", "reader");
+    api.reject({ response: { status: 403 } });
+    role.reject({ response: { status: 403 } });
+    await Promise.all([first, previousRole]);
+    expect(rateLimiterInstance.apiLimitsForbidden.value).toBe(false);
   });
 
   describe("getApiLimitsByOrganization", () => {
@@ -156,34 +173,6 @@ describe("useRateLimiter", () => {
         create: "-",
         update: "-",
         delete: "-",
-      });
-    });
-
-    it("should dispatch to store correctly", async () => {
-      const mockApiResponse = {
-        data: {
-          test_module: { list: 100 },
-        },
-      };
-
-      (rateLimiterService.getApiLimits as any).mockResolvedValue(mockApiResponse);
-
-      await rateLimiterInstance.getApiLimitsByOrganization("test-org");
-
-      expect(mockStore.dispatch).toHaveBeenCalledTimes(2);
-
-      // Check first dispatch for API limits
-      expect(mockStore.dispatch).toHaveBeenNthCalledWith(1, "setApiLimitsByOrgId", {
-        "test-org_second": expect.arrayContaining([
-          expect.objectContaining({
-            module_name: "test_module",
-          }),
-        ]),
-      });
-
-      // Check second dispatch for role limits reset
-      expect(mockStore.dispatch).toHaveBeenNthCalledWith(2, "setRoleLimitsByOrgIdByRole", {
-        "test-org": [],
       });
     });
 
@@ -310,35 +299,6 @@ describe("useRateLimiter", () => {
       expect(result[2].module_name).toBe("zzz_module");
     });
 
-    it("should dispatch role limits to store correctly", async () => {
-      const mockRoleResponse = {
-        data: {
-          test_module: { list: 25 },
-        },
-      };
-
-      mockStore.state.allRoleLimitsByOrgIdByRole = {
-        "test-org": {
-          "existing-role": [{ module_name: "existing" }],
-        },
-      };
-
-      (rateLimiterService.getRoleLimits as any).mockResolvedValue(mockRoleResponse);
-
-      await rateLimiterInstance.getRoleLimitsByOrganization("test-org", "admin");
-
-      expect(mockStore.dispatch).toHaveBeenCalledWith("setRoleLimitsByOrgIdByRole", {
-        "test-org": {
-          "existing-role": [{ module_name: "existing" }],
-          admin_second: expect.arrayContaining([
-            expect.objectContaining({
-              module_name: "test_module",
-            }),
-          ]),
-        },
-      });
-    });
-
     it("should handle different role names", async () => {
       const mockRoleResponse = { data: { test: { list: 10 } } };
       (rateLimiterService.getRoleLimits as any).mockResolvedValue(mockRoleResponse);
@@ -372,39 +332,6 @@ describe("useRateLimiter", () => {
 
       expect(result).toEqual([]);
       expect(Array.isArray(result)).toBe(true);
-    });
-
-    it("should preserve existing role data in store", async () => {
-      mockStore.state.allRoleLimitsByOrgIdByRole = {
-        "test-org": {
-          role1: [{ module_name: "module1" }],
-          role2: [{ module_name: "module2" }],
-        },
-        "other-org": {
-          role3: [{ module_name: "module3" }],
-        },
-      };
-
-      const mockRoleResponse = {
-        data: {
-          new_module: { list: 50 },
-        },
-      };
-
-      (rateLimiterService.getRoleLimits as any).mockResolvedValue(mockRoleResponse);
-
-      await rateLimiterInstance.getRoleLimitsByOrganization("test-org", "new-role");
-
-      expect(mockStore.dispatch).toHaveBeenCalledWith("setRoleLimitsByOrgIdByRole", {
-        "test-org": {
-          role1: [{ module_name: "module1" }],
-          role2: [{ module_name: "module2" }],
-          "new-role_second": expect.any(Array),
-        },
-        "other-org": {
-          role3: [{ module_name: "module3" }],
-        },
-      });
     });
   });
 
@@ -546,7 +473,7 @@ describe("useRateLimiter", () => {
       expect(rateLimiterService.getModules).toHaveBeenCalledWith(orgId);
 
       // Verify store dispatches
-      expect(mockStore.dispatch).toHaveBeenCalledTimes(4); // 2 for API limits, 1 for role limits, 1 for modules
+      expect(mockStore.dispatch).toHaveBeenCalledTimes(1);
     });
 
     it("should handle error scenarios gracefully", async () => {

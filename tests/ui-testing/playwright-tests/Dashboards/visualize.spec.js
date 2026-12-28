@@ -348,10 +348,11 @@ test.describe("logs testcases", () => {
 
     await pm.logsVisualise.logsApplyQueryButton();
 
-    await pm.logsVisualise.openVisualiseTab();
+    await pm.logsVisualise.clickVisualiseTab();
 
     // Wait for error message to appear in toast
     await pm.logsVisualise.verifyToastMessage("Fields using aggregation functions must have aliases");
+    await expect(pm.logsVisualise.getPanelEditorContainer()).toBeHidden();
     testLogger.info("Alias error message displayed as expected");
   });
 

@@ -60,4 +60,26 @@ describe("OnCallChannelChips", () => {
   it("names no command on another person's row", () => {
     expect(tip(unlinkedSlack({ slack_command: "/staging-o2" }), false)).toBe("not linked");
   });
+
+  /// Mobile app shows in a person's reach only while this deployment sends push.
+  it.each([
+    [{ oncall_push_on: true }, ["email", "push"]],
+    [{ oncall_push_on: false }, ["email"]],
+    [{}, ["email"]],
+  ])("with zoConfig %j draws %j", (zoConfig, shown) => {
+    const ready = (channel: ChannelReadiness["channel"]): ChannelReadiness => ({
+      channel,
+      deliverable: true,
+      configured_but_unverified: false,
+    });
+    const wrapper = mount(OnCallChannelChips, {
+      props: { email: "ana@acme.example", channels: [ready("email"), ready("push")] },
+      global: { plugins: [i18n, makeSlackStore(zoConfig)], stubs: { OTooltip: TooltipStub } },
+    });
+    expect(
+      wrapper
+        .findAll('[data-test^="oncall-channel-ana@acme.example-"]')
+        .map((chip) => chip.attributes("data-test")),
+    ).toEqual(shown.map((c) => `oncall-channel-ana@acme.example-${c}`));
+  });
 });

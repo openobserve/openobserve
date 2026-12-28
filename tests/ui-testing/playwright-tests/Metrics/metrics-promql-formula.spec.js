@@ -2,7 +2,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { DETAIL_METRIC, RELATED_METRIC, seedDetailMetrics } = require('../utils/metrics-explore-seed.js');
-const { getDashboardJson, deleteDashboard } = require('../utils/exemplar-fixtures.js');
+const { createExemplarDashboard, getDashboardJson, listPanelTitles, listDashboardIds, deleteDashboard } = require('../utils/exemplar-fixtures.js');
 const { waitForDashboardPage } = require('../Dashboards/utils/dashCreation.js');
 
 const QUERY_EDITOR = '[data-test="dashboard-panel-query-editor"]';
@@ -69,7 +69,7 @@ test.describe('Metrics PromQL formulas', () => {
 
     await builder.switchToCustomMode();
     await typeIntoCurrentTab(page, A);
-    await page.locator('[data-test="dashboard-panel-query-tab-add-formula"]').click();
+    await builder.addQueryTab({ formula: true });
     await typeIntoCurrentTab(page, 'A / C');
 
     const error = page.locator('[data-test="dashboard-panel-formula-error"]');
@@ -95,11 +95,11 @@ test.describe('Metrics PromQL formulas', () => {
     await builder.switchToCustomMode();
     await typeIntoCurrentTab(page, A);
 
-    await page.locator('[data-test="dashboard-panel-query-tab-add"]').click();
+    await builder.addQueryTab();
     await builder.switchToCustomMode();
     await typeIntoCurrentTab(page, B);
 
-    await page.locator('[data-test="dashboard-panel-query-tab-add-formula"]').click();
+    await builder.addQueryTab({ formula: true });
     await typeIntoCurrentTab(page, FORMULA);
 
     for (const index of [0, 1]) {
@@ -116,16 +116,22 @@ test.describe('Metrics PromQL formulas', () => {
     expect(sent.filter((q) => q === A || q === B)).toEqual([]);
 
     const panelTitle = `Error ratio ${Date.now().toString(36)}`;
+    // A dashboard made in the dialog can be missing from the list read right after it (read replica), and the dropdown then falls back to the newest one, so it is made and listed first.
+    const dashboardTitle = `e2e_formula_${Date.now().toString(36)}`;
+    dashboardId = await createExemplarDashboard(dashboardTitle, []);
+    await expect.poll(() => listDashboardIds(dashboardTitle), { timeout: 60000, message: 'new dashboard must be listed before the dialog loads the list' }).toContain(dashboardId);
     expect(await builder.clickAddToDashboard()).toBe(true);
     await builder.selectDashboardFolder('default');
-    await builder.createNewDashboardInDialog(`e2e_formula_${Date.now().toString(36)}`);
+    expect(await builder.selectDashboardInDialog(dashboardId, dashboardTitle)).toBe(true);
+    await expect(builder.dashboardSelectionTrigger).toHaveAttribute('data-test-selected-value', dashboardId);
     await builder.selectDashboardTab('Default');
     expect(await builder.fillPanelTitle(panelTitle)).toBe(true);
     expect(await builder.clickDashboardAdd()).toBe(true);
     await waitForDashboardPage(page);
-    await expect.poll(() => new URL(page.url()).searchParams.get('dashboard'), { timeout: 15000 }).toBeTruthy();
-    dashboardId = new URL(page.url()).searchParams.get('dashboard');
+    await expect.poll(() => new URL(page.url()).searchParams.get('dashboard'), { timeout: 15000 }).toBe(dashboardId);
 
+    // Alpha can answer "Dashboard not found" to a read right after the save, so the reload waits until the API returns the panel.
+    await expect.poll(() => listPanelTitles(dashboardId), { timeout: 60000, message: 'saved dashboard must list the new panel before the reload' }).toContain(panelTitle);
     // A reload may draw the panel from the browser's result cache, so it is checked by what it draws.
     await page.reload();
     const savedChart = builder.getPanelContainerByTitle(panelTitle);

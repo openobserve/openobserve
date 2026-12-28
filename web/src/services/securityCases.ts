@@ -100,6 +100,8 @@ export interface CaseSearchFilters {
   /** Assignee email, or `none` for unassigned cases. */
   assignee?: string;
   q?: string;
+  /** Only cases whose AutoResolve response waits for a person. */
+  response?: "needs_approval";
 }
 
 export interface CaseSearchParams extends CaseSearchFilters {
@@ -125,6 +127,8 @@ export interface CaseRow extends Incident {
   detections?: number;
   /** When another detection last joined the case while someone worked it, in microseconds. */
   last_detection_at?: number | null;
+  /** Its AutoResolve response waits for approval, runs, or its newest run failed; absent without one. */
+  response?: "needs_approval" | "running" | "failed" | null;
 }
 
 /** A detection with cases matching the current filters, and how many. */
@@ -174,6 +178,13 @@ export interface BulkCaseResult {
   results?: { id: string; outcome: BulkOutcome; priority?: CasePriority; error?: string }[];
 }
 
+/** A person a case can be assigned to. */
+export interface CaseAssignee {
+  email: string;
+  first_name: string;
+  last_name: string;
+}
+
 export interface CaseMerge {
   target_id: string;
   source_ids: string[];
@@ -207,7 +218,7 @@ export function searchQueryOf(params: CaseSearchParams): Record<string, string |
   if (params.status?.length) out.status = params.status.join(",");
   if (params.priority?.length) out.priority = params.priority.join(",");
   if (params.alert_id?.length) out.alert_id = params.alert_id.join(",");
-  for (const key of ["entity", "assignee", "q"] as const) {
+  for (const key of ["entity", "assignee", "q", "response"] as const) {
     const value = params[key]?.trim();
     if (value) out[key] = value;
   }
@@ -256,6 +267,7 @@ const securityCases = {
       ...body,
       ids: body.ids.slice(0, MAX_BULK_IDS),
     }),
+  listAssignees: (org: string) => http().get<CaseAssignee[]>(`/api/${org}/security/assignees`),
   mergeCases: (org: string, body: CaseMerge) =>
     http().post<Incident>(`/api/${org}/security/cases/merge`, body),
   suppress: (org: string, body: SuppressFromCase) =>

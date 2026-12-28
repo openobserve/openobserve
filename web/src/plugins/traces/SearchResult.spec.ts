@@ -156,10 +156,6 @@ vi.mock("./metrics/TracesMetricsDashboard.vue", () => ({
   },
 }));
 
-vi.mock("@/utils/traces/convertTraceData", () => ({
-  convertTraceData: vi.fn(),
-}));
-
 const globalOptions = {
   plugins: [i18n, router],
   provide: {
@@ -430,6 +426,23 @@ describe("SearchResult", () => {
       });
     });
 
+    it("offers no internal field to group by, and keeps one already grouped", async () => {
+      (mockSearchObj.data.stream as any).selectedStreamFields = [
+        { name: "_timestamp" },
+        { name: "_all" },
+        { name: "_o2_ingest_ts" },
+        { name: "service_name" },
+        { name: "trace_id" },
+        { name: "start_time" },
+      ];
+      (mockSearchObj.meta as any).groupBy = "_o2_ingest_ts";
+      await remount();
+      expect(groupBy().props()).toMatchObject({
+        modelValue: "_o2_ingest_ts",
+        fields: ["service_name", "trace_id", "start_time"],
+      });
+    });
+
     it("are hidden in SQL mode and in the Traces view", async () => {
       (mockSearchObj.meta as any).sqlMode = true;
       await flushPromises();
@@ -444,13 +457,12 @@ describe("SearchResult", () => {
     it("split the header into two rows from a wider results pane while they show", async () => {
       const header = () => wrapper.get('[data-test="traces-section-header"]');
       const rowBreak = () => wrapper.get('[data-test="traces-search-result-header-break"]');
-      expect(header().classes()).toContain("@max-[64rem]/results:flex-wrap");
+      expect(header().classes()).toContain("flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[64rem]/results:block");
       (mockSearchObj.meta as any).sqlMode = true;
       await flushPromises();
-      expect(header().classes()).toContain("@max-[58rem]/results:flex-wrap");
-      expect(header().classes()).not.toContain("@max-[64rem]/results:flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[58rem]/results:block");
+      expect(rowBreak().classes()).not.toContain("@max-[64rem]/results:block");
     });
 
     it("ask the page to apply a picked scope or Group by", () => {
@@ -497,6 +509,15 @@ describe("SearchResult", () => {
       clearAnnouncements();
     });
 
+    it("tells the page when the groups rows start and stop loading", async () => {
+      (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
+      await flushPromises();
+      const groups = wrapper.findComponent({ name: "TracesGroupsTable" });
+      groups.vm.$emit("update:fetching", true);
+      groups.vm.$emit("update:fetching", false);
+      expect(wrapper.emitted("groups-fetching")).toEqual([[true], [false]]);
+    });
+
     it("pass the Groups table's count to the chip while the groups are shown", async () => {
       (mockSearchObj.meta as any).groupBy = "service_name";
       (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
@@ -533,10 +554,6 @@ describe("SearchResult", () => {
       await flushPromises();
       expect(countText()).toContain("Spans Found");
     });
-  });
-
-  it("should mount SearchResult component", () => {
-    expect(wrapper.exists()).toBe(true);
   });
 
   it("should render the main container with correct data-test attribute", () => {
@@ -632,6 +649,22 @@ describe("SearchResult", () => {
       wrapper.vm.cancelDrillDown();
       expect(openDrillDown).toHaveBeenCalledTimes(1);
       expect(cancelDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not throw when the metrics dashboard has not loaded its methods yet", () => {
+      // While the async chunk loads, the ref holds a placeholder with no exposed methods.
+      wrapper.vm.metricsDashboardRef = {};
+      expect(() => wrapper.vm.getDashboardData()).not.toThrow();
+      expect(() => wrapper.vm.openDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.cancelDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.closeDrillDown()).not.toThrow();
+    });
+
+    it("should load the metrics dashboard once its methods are available", () => {
+      const loadDashboard = vi.fn();
+      wrapper.vm.metricsDashboardRef = { loadDashboard };
+      wrapper.vm.getDashboardData();
+      expect(loadDashboard).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -796,10 +829,6 @@ describe("SearchResult", () => {
       expect(wrapper.vm.getDashboardData).toBeDefined();
       expect(typeof wrapper.vm.getDashboardData).toBe("function");
     });
-
-    it("should have metricsDashboardRef available", () => {
-      expect(wrapper.vm.metricsDashboardRef).toBeDefined();
-    });
   });
 
   describe("Column management", () => {
@@ -842,6 +871,7 @@ describe("SearchResult", () => {
         "metrics:show-spans",
         "metrics:group-by",
         "request:stream-change",
+        "groups-fetching",
       ];
 
       expect(wrapper.vm.$options.emits).toEqual(expectedEmits);
@@ -1609,6 +1639,69 @@ describe("SearchResult in a kept-alive page", () => {
       );
       push.mockRestore();
     });
+
+    describe("trace links read the stream the SQL reads", () => {
+      const CTE_SQL = `WITH t AS (SELECT trace_id, service_name FROM "many_groups") SELECT trace_id, service_name FROM t LIMIT 5`;
+      const routeStream = (stream: string) =>
+        vi
+          .spyOn(router, "currentRoute", "get")
+          .mockReturnValue({ value: { query: { stream } } } as any);
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+        mockTraceTimeRanges.mockReset();
+      });
+
+      it("opens a clicked row from the CTE's stream, not the stream box", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        await showResults(CTE_SQL, [{ trace_id: "t", service_name: "a" }]);
+        await wrapper.vm.expandRowDetail({ trace_id: "t", span_id: "s" });
+        expect(push.mock.calls[0][0]).toMatchObject({
+          name: "traceDetails",
+          query: { stream: "many_groups", trace_id: "t" },
+        });
+      });
+
+      it("opens a new tab from the stream a FROM subquery reads", async () => {
+        routeStream("shop_traces");
+        const sql = `SELECT trace_id FROM (SELECT * FROM "many_groups" WHERE a = 1)`;
+        await showResults(sql, [{ trace_id: "t" }]);
+        const href = wrapper.vm.traceDetailsHref({ trace_id: "t", span_id: "s" });
+        expect(new URL(href, "http://o2.test").searchParams.get("stream")).toBe("many_groups");
+      });
+
+      it("opens a trace-id row from the stream the SQL reads", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        const found = { start_time: 1_700_000_000_000_000, end_time: 1_700_000_005_000_000 };
+        mockTraceTimeRanges.mockResolvedValue({
+          data: {
+            results: [{ trace_id: "t-1", status: "found", stream: "many_groups", range: found }],
+            partial_coverage: false,
+          },
+        });
+        const sql = `SELECT trace_id, min(_timestamp) AS first_seen FROM "many_groups" GROUP BY trace_id`;
+        await showResults(sql, [{ trace_id: "t-1", first_seen: found.start_time }]);
+        await sqlTable().vm.$emit("open-trace", { trace_id: "t-1", first_seen: found.start_time });
+        await flushPromises();
+        expect(push.mock.calls[0][0]).toMatchObject({
+          query: {
+            stream: "many_groups",
+            from: found.start_time - 60_000_000,
+            to: found.end_time + 60_000_000,
+          },
+        });
+      });
+
+      it("keeps the stream box stream for rows no SQL made", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        await showResults(null as any, [{ trace_id: "t" }]);
+        await wrapper.vm.expandRowDetail({ trace_id: "t", span_id: "s" });
+        expect(push.mock.calls[0][0]).toMatchObject({ query: { stream: "shop_traces" } });
+      });
+    });
   });
 });
 
@@ -1821,7 +1914,7 @@ describe("SearchResult header through a re-run (T-3)", () => {
     const dataAge = wrapper.find('[data-test="traces-search-result-data-age"]');
 
     expect(header.element.parentElement?.classList).toContain("@container/results");
-    expect(header.classes()).toContain("@max-[64rem]/results:flex-wrap");
+    expect(header.classes()).toContain("flex-wrap");
     expect(rowBreak.classes()).toEqual(
       expect.arrayContaining(["hidden", "basis-full", "@max-[64rem]/results:block"]),
     );

@@ -353,6 +353,18 @@ describe("AssistantHomeTab", () => {
     }
   });
 
+  it("holds the Ask box in a scroller in both modes, so an @ menu the launcher opens below stays reachable", async () => {
+    for (const props of [{}, { investigate: true }]) {
+      const wrapper = mount(AssistantHomeTab, { props, global: { plugins: [i18n, store] } });
+      await flushPromises();
+      const scroller = wrapper
+        .get('[data-test="launcher-stub"]')
+        .element.closest('[data-test="assistant-home-tab"], [data-test="auto-investigate"]');
+      expect(scroller?.classList.contains("overflow-y-auto")).toBe(true);
+      wrapper.unmount();
+    }
+  });
+
   it("with credits used up, swaps the Ask box for the reason", async () => {
     set(mocks.state, "budget");
     set(mocks.offReason, "budget");

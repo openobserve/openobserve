@@ -46,7 +46,8 @@ pub struct SuggestionsQuery {
     /// `scheduled` (default) or `anomaly_detection`.
     #[serde(default)]
     pub alert_type: Option<String>,
-    /// Library matches returned, default 4, at most 50; `counts` always covers all.
+    /// Library matches returned, default 4, at most 50, plus every one already set up;
+    /// `counts` always covers all.
     #[serde(default)]
     pub limit: Option<usize>,
 }

@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { useTracesHistoryRestore } from "./useTracesHistoryRestore";
+import { ranSearchEntry, useTracesHistoryRestore } from "./useTracesHistoryRestore";
 
 const Stub = { template: "<div />" };
 
@@ -73,7 +73,7 @@ describe("useTracesHistoryRestore", () => {
     expect(onRestore).not.toHaveBeenCalled();
   });
 
-  it("restores when Back changes the scope, Group by, SQL mode or time range", async () => {
+  it("restores when Back changes the scope, Group by, SQL mode, time range or sort", async () => {
     const router = await makeRouter();
     const onRestore = vi.fn();
     stop = useTracesHistoryRestore(router, onRestore);
@@ -82,6 +82,8 @@ describe("useTracesHistoryRestore", () => {
       { group_by: "service_name" },
       { sql_mode: "true" },
       { period: "1h" },
+      { sort_by: "duration" },
+      { sort_order: "asc" },
     ];
     for (const extra of steps) {
       await router.push({ name: "traces", query: { stream: "app", query: "A", ...extra } });
@@ -109,5 +111,39 @@ describe("useTracesHistoryRestore", () => {
     router.back();
     await settle();
     expect(onRestore).not.toHaveBeenCalled();
+  });
+});
+
+describe("ranSearchEntry", () => {
+  const ran = { stream: "default", tab: "spans", query: "A", period: "15m" };
+
+  it("needs no write when the entry still holds the search that ran", () => {
+    expect(ranSearchEntry({ ...ran, page: "3", columns: "a,b" }, ran)).toBeNull();
+  });
+
+  it("puts the filter that ran back over a draft, and keeps the page and columns", () => {
+    expect(
+      ranSearchEntry({ ...ran, query: "draft", page: "3", columns: "a,b", trace_id: "t" }, ran),
+    ).toMatchObject({ ...ran, page: "3", columns: "a,b", trace_id: "t" });
+  });
+
+  it("puts SQL that ran back with its mode", () => {
+    const sql = { ...ran, query: "SQL", sql_mode: "true" };
+    expect(ranSearchEntry({ ...ran, query: "draft" }, sql)).toMatchObject(sql);
+  });
+
+  it("puts a grouping back whole, since a link needs its view to group", () => {
+    const grouped = { ...ran, view: "groups", group_by: "service_name", group_sort: "p95:asc" };
+    expect(ranSearchEntry({ ...ran, query: "draft" }, grouped)).toMatchObject(grouped);
+  });
+
+  it("drops a mode that the search did not run in", () => {
+    const entry = ranSearchEntry({ ...ran, query: "draft", sql_mode: "true" }, ran);
+    expect(entry).toMatchObject({ query: "A" });
+    expect(entry?.sql_mode).toBeUndefined();
+  });
+
+  it("restores the whole view after a tab switch, whose columns belong to the other tab", () => {
+    expect(ranSearchEntry({ ...ran, tab: "traces", columns: "x" }, ran)).toEqual(ran);
   });
 });

@@ -14,12 +14,18 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
-import type { AutoObserveFindingKind } from "@/services/autoobserve";
+import type { AutoObserveFindingKind, AutoObserveServiceFindingKind } from "@/services/autoobserve";
 
 // Mirrors `src/core/src/alerts/incidents.rs:45-47`.
 export const FINDING_KIND_DIMENSION = "autoobserve_finding";
 export const FINDING_STREAM_TYPE_DIMENSION = "stream_type";
 export const FINDING_STREAM_NAME_DIMENSION = "stream_name";
+// Mirrors `SERVICE_DIMENSION` (`src/config/src/meta/oncall/routing.rs`); only service findings carry it.
+export const FINDING_SERVICE_DIMENSION = "service";
+// Mirrors `FINDING_ENTITY_DIMENSION`: the engine's lookup id of a service finding, never shown.
+export const FINDING_ENTITY_DIMENSION = "autoobserve_entity";
+// The engine judges a service's error rate over fixed 15-minute buckets (`width_secs` 900).
+const SERVICE_WINDOW_MINUTES = 15;
 
 // Mirrors `AlertKind::AutoObserve` (`src/config/src/meta/alerts/incidents.rs:483`).
 export const AUTOOBSERVE_TRIGGER_KIND = "autoobserve";
@@ -41,19 +47,25 @@ export interface FindingFacts {
   what: I18nText;
   streamType: string;
   streamName: string;
+  /** The traced service of a service finding, null for a stream finding. */
+  service: string | null;
+  /** The minutes a service finding's error rate is judged over, null for a stream finding. */
+  windowMinutes: number | null;
   /** The earliest finding trigger's `alert_fired_at` (microseconds), null when there is none. */
   startedAt: number | null;
 }
 
-// Display order of a finding's labels: what happened, then the stream, its name before its type.
+// Display order of a finding's labels: what happened, its service, then the stream, name before type.
 const FINDING_DIMENSIONS = [
   FINDING_KIND_DIMENSION,
+  FINDING_SERVICE_DIMENSION,
   FINDING_STREAM_NAME_DIMENSION,
   FINDING_STREAM_TYPE_DIMENSION,
 ] as const;
 
 const LABEL_KEY: Record<(typeof FINDING_DIMENSIONS)[number], I18nKey> = {
   autoobserve_finding: "alerts.incidents.findingDimension",
+  service: "alerts.incidents.findingService",
   stream_type: "alerts.incidents.findingStreamType",
   stream_name: "alerts.incidents.findingStreamName",
 };
@@ -64,10 +76,13 @@ const STREAM_TYPE_KEY: Record<string, I18nKey> = {
   traces: "common.traces",
 };
 
-const KIND_KEY: Record<AutoObserveFindingKind, I18nKey> = {
+type FindingKind = AutoObserveFindingKind | AutoObserveServiceFindingKind;
+
+const KIND_KEY: Record<FindingKind, I18nKey> = {
   stream_silence: "alerts.incidents.findingKind.stream_silence",
   stream_drop: "alerts.incidents.findingKind.stream_drop",
   stream_rise: "alerts.incidents.findingKind.stream_rise",
+  service_errors: "alerts.incidents.findingKind.service_errors",
 };
 
 const has = (record: object, key: string): boolean =>
@@ -78,11 +93,7 @@ const isFindingDimension = (key: string): key is (typeof FINDING_DIMENSIONS)[num
 
 /** A kind this build does not know reads as a generic finding, never as its raw id. */
 const kindWord = (t: TranslateFn, kind: string): I18nText =>
-  t(
-    has(KIND_KEY, kind)
-      ? KIND_KEY[kind as AutoObserveFindingKind]
-      : "alerts.incidents.findingKind.other",
-  );
+  t(has(KIND_KEY, kind) ? KIND_KEY[kind as FindingKind] : "alerts.incidents.findingKind.other");
 
 const dimensionValue = (t: TranslateFn, key: string, value: string): I18nText => {
   if (key === FINDING_KIND_DIMENSION) return kindWord(t, value);
@@ -125,7 +136,7 @@ export const orderedDimensionKeys = (
   if (!isFindingIncident(groupValues, triggers)) return keys;
   return [
     ...FINDING_DIMENSIONS.filter((key) => keys.includes(key)),
-    ...keys.filter((key) => !isFindingDimension(key)),
+    ...keys.filter((key) => !isFindingDimension(key) && key !== FINDING_ENTITY_DIMENSION),
   ];
 };
 
@@ -144,6 +155,7 @@ export const findingFacts = (
   const kind = groupValues?.[FINDING_KIND_DIMENSION];
   const streamType = groupValues?.[FINDING_STREAM_TYPE_DIMENSION];
   const streamName = groupValues?.[FINDING_STREAM_NAME_DIMENSION];
+  const service = groupValues?.[FINDING_SERVICE_DIMENSION] || null;
   if (!kind || !streamType || !streamName) return null;
   const fired = (triggers ?? [])
     .filter((trigger) => trigger.alert_kind === AUTOOBSERVE_TRIGGER_KIND && trigger.alert_fired_at)
@@ -152,6 +164,8 @@ export const findingFacts = (
     what: kindWord(t, kind),
     streamType,
     streamName,
+    service,
+    windowMinutes: service ? SERVICE_WINDOW_MINUTES : null,
     startedAt: fired.length ? Math.min(...fired) : null,
   };
 };

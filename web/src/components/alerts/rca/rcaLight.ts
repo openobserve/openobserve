@@ -25,6 +25,13 @@ import type { RcaImpact, RcaRunItem, RcaSummaryHypothesis } from "@/services/inc
 /** The live state of this incident's alerts: `incidentLiveSummary`, as the header reads it. */
 export type RcaAlertsNow = IncidentLive;
 
+/** The case whose analysis an incident its escalation opened shows, and whether it loaded. */
+export interface RcaFromCase {
+  id: string;
+  title: string | null;
+  state: "loading" | "ready" | "failed";
+}
+
 const OPEN_STATUSES = new Set(["likely", "untested"]);
 
 /** Hypotheses beside the root cause that are still open: Likely or not yet tested. */

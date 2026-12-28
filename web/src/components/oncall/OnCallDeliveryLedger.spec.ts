@@ -159,4 +159,22 @@ describe("OnCallDeliveryLedger", () => {
   it("has an empty state that says nothing was sent", () => {
     expect(render([]).text()).toContain("Nothing has been sent yet");
   });
+
+  /// A6-R11, C6: a push row names each phone and whether it was sent, never its registration id.
+  it("lists each phone of a push row by name and status", () => {
+    const wrapper = render([
+      row({
+        channel: "push",
+        devices: [
+          { registration_id: "reg_secret_1", device_name: "Pixel 8", status: "accepted" },
+          { registration_id: "reg_secret_2", device_name: "iPad", status: "unavailable" },
+        ],
+      }),
+    ]);
+    const lines = wrapper
+      .findAll('[data-test="oncall-delivery-device"]')
+      .map((line) => line.text());
+    expect(lines).toEqual(["Pixel 8: sent", "iPad: not sent"]);
+    expect(wrapper.html()).not.toContain("reg_secret");
+  });
 });

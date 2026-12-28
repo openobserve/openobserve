@@ -182,7 +182,6 @@
       "addSource": "新增串流作為來源",
       "removeSource": "從來源移除",
       "autoSource": "已自動選取：{label}，{n}% 相符",
-      "nameSource": "因其名稱看似安全來源而選取",
       "autoTag": "自動",
       "suggested": "建議",
       "suggestedSource": "看起來像 {label}（{n}% 相符）",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "時間軸與嚴重性分佈會套用建構器的篩選條件。切回建構器即可查看此搜尋的結果。",
       "noStreamTitle": "沒有可搜尋的串流",
       "noStreamHint": "擷取安全日誌以開始追查。資料送達後，串流就會顯示在這裡。",
-      "showingOf": "顯示最新 {shown} 筆，共 {total} 筆事件",
       "count": "{n} 筆事件 | {n} 筆事件",
       "hideTimeline": "隱藏時間軸",
       "showTimeline": "顯示時間軸",
@@ -233,7 +231,6 @@
       "searchFailed": "搜尋失敗",
       "cancel": "取消",
       "cancelled": "搜尋已取消",
-      "latestCount": "最新 {n} 筆符合的事件 | 最新 {n} 筆符合的事件",
       "sql": "SQL",
       "invertFilter": "切換包含與排除",
       "timeColumnAlwaysShown": "一律顯示為時間欄",
@@ -246,7 +243,7 @@
       "excludeFailed": "無法從安全移除 {name}",
       "hunt": {
         "title": "一次搜尋所有安全資料來源",
-        "hint": "輸入 IP 位址、使用者或主機。每個資料來源會以其自身的欄位搜尋，每一列都會標明來自哪個資料來源。",
+        "hint": "輸入 IP 位址或網路、使用者或主機。IP 會以來源、目標以及訊息或路徑文字進行比對。每一列都會標示其來自哪個來源。",
         "noMatches": "此時間範圍內沒有符合項目",
         "noMatchesHint": "請擴大時間範圍，或搜尋任意欄位而不限定某一類。",
         "noFields": "欄位因資料來源而異。請選擇一個資料來源以瀏覽其欄位。",
@@ -263,7 +260,7 @@
         "placeholder": {
           "any": "IP 位址、使用者、主機或文字",
           "user": "dave, ACME\\dave 或 dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 或 185.220.101.0/24",
           "host": "主機名稱"
         },
         "column": {
@@ -271,10 +268,12 @@
           "source": "來源",
           "user": "使用者",
           "ip": "來源 IP",
+          "dstIp": "目標 IP",
           "host": "主機",
           "action": "動作",
           "outcome": "結果",
-          "message": "訊息"
+          "message": "訊息",
+          "url": "URL 或路徑"
         }
       }
     },
@@ -383,7 +382,6 @@
         "evaluation": "評估耗時",
         "windowRange": "評估視窗",
         "group": "群組",
-        "error": "錯誤",
         "evaluatedAt": "評估於"
       },
       "tab": {
@@ -456,13 +454,19 @@
         "action": "動作",
         "object": "物件",
         "host": "主機"
+      },
+      "response": {
+        "inCase": "案件內",
+        "waiting": "回應等待核准 | {n} 個回應等待核准",
+        "running": "回應執行中",
+        "unavailable": "回應未載入",
+        "open": "開啟"
       }
     },
     "cases": {
       "title": "案件",
       "subtitle": "相關聯的觸發中警示，經分診後得出判定",
       "eyebrow": "案件",
-      "search": "依標題、ID、指派對象或實體篩選此頁面",
       "refresh": "重新整理",
       "loadError": "無法載入案件",
       "openError": "無法開啟案件",
@@ -480,7 +484,6 @@
       "column": {
         "priority": "優先級",
         "title": "案件",
-        "entity": "實體",
         "status": "狀態",
         "alerts": "警示",
         "assignee": "負責人",
@@ -499,7 +502,8 @@
         "overview": "概觀",
         "alerts": "警示",
         "timeline": "時間軸",
-        "analysis": "分析"
+        "analysis": "分析",
+        "response": "回應"
       },
       "detections": "此案件中的偵測",
       "noDetections": "尚未記錄任何偵測",
@@ -629,7 +633,6 @@
         "loadFailed": "無法載入案件設定",
         "saveFailed": "無法儲存案件設定",
         "wholeNumber": "請輸入整數",
-        "range": "請輸入 0 到 {max} 之間的值",
         "quietAfterHours": "超過此時間後顯示「無新警示」",
         "quietAfterHoursHint": "上次出現會顯示「無新警示 · N 天」，只要案件已有這麼久沒有警示。其狀態不會改變；下一次警示會將其清除。",
         "autoCloseLowPriorityDays": "超過此時間後關閉沉寂的 P3/P4 案件",
@@ -726,7 +729,6 @@
         "error": "無法抑制類似警示",
         "noEntity": "無法抑制類似項：此案件未指明主機、使用者或位址"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "以良性關閉並抑制",
       "moreActions": "更多動作",
       "noEvidence": "找不到與此次觸發相符的事件。",
@@ -739,7 +741,8 @@
         "showingAll": "顯示所有列，包括 {n} 列關於其他實體的資料 | 顯示所有列，包括 {n} 列關於其他實體的資料",
         "showAll": "顯示所有列",
         "onlyEntity": "僅此案件的實體",
-        "noneForEntity": "此次觸發中沒有列指明此案件的實體"
+        "noneForEntity": "此次觸發中沒有列指明此案件的實體",
+        "noneInCase": "此案件的時間範圍內沒有事件"
       },
       "entityCount": {
         "ip": "{n} 個來源 IP | {n} 個來源 IP",
@@ -868,7 +871,40 @@
       "showAllEntities": "顯示全部 {label}",
       "moreEntitiesHidden": "以及另外 {n} 個",
       "showFewerEntities": "顯示較少",
-      "linkedIncidentTip": "已升級至 {n} 個事件"
+      "linkedIncidentTip": "已升級至 {n} 個事件",
+      "response": {
+        "analyzing": "分析中",
+        "analyzingFor": "分析中 · {elapsed}",
+        "analysisFailed": "分析失敗",
+        "needsApproval": "需要核准",
+        "responseRunning": "回應執行中",
+        "responseFailed": "回應失敗",
+        "responseUnavailable": "回應未載入",
+        "countFailed": "無法載入「需要核准」的數量。",
+        "statusFailed": "無法載入回應狀態。",
+        "waitingTip": "需要核准：{n}",
+        "closeWaiting": "等待核准的回應將被拒絕。",
+        "closePlanning": "規劃中的回應會在計畫就緒時被拒絕。",
+        "closeRunning": "執行中的回應會完成。"
+      },
+      "analysis": {
+        "off": "此處無法使用分析：{reason}",
+        "running": "分析進行中 · {elapsed}",
+        "runningNote": "您可以繼續作業；結果會顯示在這裡。",
+        "stage": "第 {n} 步，共 {total} 步：{stage}",
+        "stop": "停止",
+        "failed": "分析已中止，未產生結果。",
+        "earlier": "先前的分析",
+        "report": "報表",
+        "state": {
+          "running": "執行中",
+          "waiting_input": "等待回答",
+          "completed": "已完成",
+          "failed": "失敗",
+          "cancelled": "已取消"
+        },
+        "stepRunning": "執行中"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1067,7 +1103,6 @@
         "hours": "{n} 小時前",
         "days": "{n} 天前"
       },
-      "firingsError": "無法載入觸發歷史",
       "firingsErrorBanner": "觸發次數無法取得：{reason}",
       "validation": {
         "positive": "必須至少 1 分鐘",
@@ -1080,6 +1115,10 @@
       "notifyFailingHint": "此規則已觸發，但其最近一次通知未能送達。請在「歷程記錄」中檢查其通知目標。",
       "correlationWindow": "由關聯規則的時間跨度決定",
       "createForbidden": "建立偵測需要安全權限",
+      "columnsForbidden": "新增此規則讀取的欄位需要對你可讀取的安全資料來源擁有安全作者權限",
+      "columnsFailed": "無法新增此規則讀取的欄位",
+      "columnsRefused": "無法新增此規則讀取的欄位：{reason}",
+      "unseenNotSource": "{stream} 不是安全資料來源，因此無法新增此規則讀取的欄位（{fields}）。請先將該串流納入安全資料來源。",
       "preview": {
         "run": "以歷史資料預覽",
         "hint": "依排程器的方式在所選範圍內執行規則，並說明會觸發哪些項目",
@@ -1568,8 +1607,7 @@
       "stat": {
         "critical": "重大風險",
         "high": "高風險",
-        "medium": "中風險",
-        "all": "已分析使用者"
+        "medium": "中風險"
       },
       "signal": {
         "volume": "事件量暴增",
@@ -1625,7 +1663,6 @@
       "currentPartial": "目前時間範圍傳回部分資料；計數可能偏低。",
       "limited": "{stream}：在 {window} 及其 {baseline} 基準中約有 {rows} 列資料。僅讀取最後 {slice} 以及時間範圍之前的 {slice}，因此不會評估首次出現、新 IP 與異常時段訊號，其使用者的流量與失敗率訊號亦然。",
       "limitedMany": "{n} 個大型來源僅讀取 {window} 的最後 {slice} 及其之前的 {slice}，而非完整的 {baseline} 基準，因此不會為它們評估首次出現、新 IP 與異常時段訊號，其使用者的流量與失敗率訊號亦然：{streams}",
-      "provisional": "仍在讀取來源：所有來源回應後才會顯示首次出現、新 IP 與異常時段訊號。",
       "limitedTag": "最近 {slice}",
       "limitedTagHint": "此使用者的部分事件來自一個對完整時間範圍而言過大的來源；這些事件僅計入最近 {slice}。",
       "excluded": "已排除（其資料無法在兩個時間範圍中都讀取）：{streams}。",
@@ -1727,12 +1764,12 @@
       "remove": {
         "action": "移除",
         "title": "移除指標",
-        "message": "要從 {table} 移除 {indicator} 嗎？系統會讀取清單後在缺少該項的情況下寫回，其餘每一列都保持原樣。此操作並非原子性：執行期間其他人新增至 {table} 的指標將會遺失。",
+        "message": "要從 {table} 移除 {indicator} 嗎？伺服器會移除含有該項目的每一列，並保留其他所有列與欄。對 {table} 的編輯會逐一執行，若移除失敗會還原清單。",
         "confirm": "移除",
         "done": "已移除 {indicator} | 已移除 {n} 列含 {indicator} 的資料",
         "failed": "無法移除該指標",
-        "tooLarge": "{table} 有 {n} 列，超過此頁面可讀取的數量，因此無法安全地重寫。請在「擴充資料表」頁面編輯。",
         "feedHint": "此清單會從情報來源更新；請在情報來源端移除該指標。",
+        "feedUnknown": "無法檢查此清單是否由 URL 提供。請重新載入頁面以移除指標。",
         "notFound": "{indicator} 已不在 {table} 中；可能已被移除。"
       },
       "form": {
@@ -1771,6 +1808,7 @@
         "defaultSeverity": "未指定嚴重度之資料列的嚴重度",
         "append": "新增至清單而非取代清單",
         "noIndicatorColumn": "檔案中沒有指標欄位",
+        "notVerified": "{table} 無法完整檢查，因此目前無法新增任何內容。請重新載入頁面並再試一次。",
         "noValidRows": "檔案中沒有任何一列是可辨識的指標",
         "feedTitle": "訂閱情報來源",
         "feedSubtitle": "伺服器會在背景擷取 CSV，並讓清單與其保持同步。",
@@ -1782,7 +1820,6 @@
         "allPresent": "所有入侵指標都已在 {table} 中",
         "addedSkippedDupes": "已將 {n} 個入侵指標新增至 {table}；{dupes} 個已存在 | 已將 {n} 個入侵指標新增至 {table}；{dupes} 個已存在",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} 沒有 indicator、ioc 或 value 欄位，因此無法將入侵指標新增至其中。請選擇其他清單。",
         "replaceTitle": "取代清單",
         "replaceMessage": "關閉附加後匯入會完全取代 {table}：所有現有資料列、其欄位與設定都會被移除，只保留此檔案的入侵指標。",
         "replaceConfirm": "取代",
@@ -1792,6 +1829,8 @@
       },
       "importCsv": "匯入 CSV",
       "unreadTables": "無法讀取 {lists}；其入侵指標不會顯示，也不會被掃描。 | 無法讀取 {lists}；其入侵指標不會顯示，也不會被掃描。",
+      "listsNotLoaded": "清單尚未載入，因此目前無法新增或匯入任何內容。請重新載入頁面並再試一次。",
+      "incompleteTables": "{lists} 僅被部分讀取；其部分指標可能在此處及掃描中遺漏。 | {lists} 僅被部分讀取；其部分指標可能在此處及掃描中遺漏。",
       "noIndicatorColumn": "{lists} 沒有入侵指標欄位，因此不會使用其中任何資料列。 | {lists} 沒有入侵指標欄位，因此不會使用其中任何資料列。",
       "skippedRows": "無法辨識為入侵指標的資料列已略過：{detail}。",
       "unreadStreams": "無法讀取 {streams} 的結構描述，因此未進行搜尋。 | 無法讀取 {streams} 的結構描述，因此未進行搜尋。",
@@ -1810,7 +1849,6 @@
     },
     "sources": {
       "title": "資料來源",
-      "comingSoon": "搭配 OCSF 正規化範本的引導式上線流程即將推出。在此之前，請像一般串流一樣擷取安全日誌；事件頁面會自動識別並正規化它們。",
       "subtitle": "附加 OCSF 套件以在擷取時正規化串流，或直接將其納為安全來源。",
       "colStream": "串流",
       "colSourceType": "來源類型",

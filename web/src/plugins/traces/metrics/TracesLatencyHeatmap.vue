@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="border-border-default bg-surface-base rounded-default flex h-full min-h-0 flex-col overflow-hidden border"
   >
     <PanelBar
-      class="w-full flex-wrap justify-between gap-2"
+      class="w-full flex-wrap justify-between gap-2 max-md:py-0"
       data-test="traces-latency-heatmap-title"
     >
       <span class="flex min-w-0 items-center">

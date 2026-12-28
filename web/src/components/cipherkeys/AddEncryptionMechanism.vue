@@ -73,7 +73,6 @@ export default defineComponent({
     const plainAlgorithmOptions = [{ value: "aes-256-siv", label: raw("AES 256 SIV") }];
 
     return {
-      raw,
       t,
       mechanismType,
       providerTypeOptions,

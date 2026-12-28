@@ -27,10 +27,14 @@ const timeKey = (startUs: number, endUs: number, relative: boolean) =>
   relative ? quantizeRange(startUs, endUs) : { start: startUs, end: endUs };
 
 // The stream reports errors as { content }; callers read status and message off the error itself.
-const streamError = (res: any) =>
-  Object.assign(new Error(res?.content?.message || res?.content?.error || "search stream failed"), {
-    status: res?.content?.status ?? res?.content?.code ?? null,
-  });
+// `response` mirrors an axios rejection so the query client's retry check sees an outage.
+const streamError = (res: any) => {
+  const status = res?.content?.status ?? res?.content?.code ?? null;
+  return Object.assign(
+    new Error(res?.content?.message || res?.content?.error || "search stream failed"),
+    { status, response: { status, data: res?.content } },
+  );
+};
 
 // Every k8s query is complex, so the server runs it as one partition and its hits are appended.
 function streamSqlHits(org: string, query: Record<string, unknown>) {

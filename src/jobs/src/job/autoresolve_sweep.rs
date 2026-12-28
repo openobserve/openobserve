@@ -17,7 +17,7 @@
 // runs whose wait for an incident's analysis is over.
 
 use config::{cluster::LOCAL_NODE, spawn_pausable_job, utils::time::now_micros};
-use openobserve_core::autoresolve::sweep::sweep;
+use openobserve_core::autoresolve::{siem_followup, sweep::sweep};
 
 const SWEEP_INTERVAL_SECS: u64 = 30;
 
@@ -39,6 +39,10 @@ pub fn run() {
                 counts.check_retried,
                 counts.started_after_analysis
             );
+        }
+        let dispatched = siem_followup::sweep(now_micros()).await;
+        if dispatched > 0 {
+            log::info!("[AUTORESOLVE_SWEEP] dispatched {dispatched} SIEM follow-up AutoResolves");
         }
     });
 }

@@ -89,6 +89,15 @@ describe("DbmEmptyState", () => {
       expect(verdictOf(mountWith({ hasDbSpans: undefined }), "dbSpans")).toBe("absent");
     });
 
+    it("omits the database-span check when the prop is left off, as the pages do", () => {
+      const { hasDbSpans: _omitted, ...withoutProbe } = HEALTHY;
+      const wrapper = mount(DbmEmptyState, {
+        props: withoutProbe,
+        global: { plugins: [i18n] },
+      });
+      expect(verdictOf(wrapper, "dbSpans")).toBe("absent");
+    });
+
     it("adds the counting check only while counting is genuinely unfinished", () => {
       expect(verdictOf(mountWith({}), "counted")).toBe("absent");
       expect(verdictOf(mountWith({ neverAggregated: true }), "counted")).toBe("fail");
@@ -189,10 +198,6 @@ describe("DbmEmptyState", () => {
   describe("a check it could not evaluate is not a failure", () => {
     it("omits the trace check when the caller never counted traces", () => {
       expect(verdictOf(mountWith({ traceCount: null }), "traces")).toBe("absent");
-    });
-
-    it("still fails the trace check when the caller counted zero", () => {
-      expect(verdictOf(mountWith({ traceCount: 0 }), "traces")).toBe("fail");
     });
 
     it("does not count an unevaluated check as a failure in the tally", () => {

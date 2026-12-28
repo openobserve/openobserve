@@ -52,8 +52,16 @@ import { dismissAll, pauseTimer, toastRecords } from "@/lib/feedback/Toast/useTo
 
 enableAutoUnmount(afterEach);
 
-const NOW_US = Date.now() * 1000;
+// Midday UTC keeps rows stamped at NOW_US on today's date. The clock must still tick:
+// Vue skips a bubbled event stamped in the same ms its parent handler was attached.
+const NOW_MS = Date.UTC(2026, 9, 27, 12, 0);
+const NOW_US = NOW_MS * 1000;
 const DAY_US = 86_400_000_000;
+
+beforeEach(() =>
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW_MS, shouldAdvanceTime: true, advanceTimeDelta: 1 }),
+);
+afterEach(() => vi.useRealTimers());
 
 const row = (id: string, overrides: Partial<QueryHistoryEntry> = {}): QueryHistoryEntry => ({
   id,

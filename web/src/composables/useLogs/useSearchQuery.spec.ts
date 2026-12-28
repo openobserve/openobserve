@@ -137,7 +137,7 @@ vi.mock("./logsUtils", () => ({
     isDistinctQuery: vi.fn(() => false),
     isWithQuery: vi.fn(() => false),
     isLimitQuery: vi.fn(() => false),
-    getOuterLimit: vi.fn(() => null),
+    getSqlPageSize: vi.fn(() => -1),
     extractTimestamps: vi.fn(),
     addTransformToQuery: vi.fn(),
     updateUrlQueryParams: vi.fn(),
@@ -1367,7 +1367,7 @@ describe("useSearchQuery › free text (item 1)", () => {
     expect(getSql(getQueryReq(false))).toBe(`SELECT * FROM "fts_a" WHERE status=500 --404`);
   });
 
-  describe("SQL OFFSET without a LIMIT", () => {
+  describe("SQL with its own LIMIT or OFFSET", () => {
     const sqlReq = async (sql: string) => {
       select(ftsStream("fts_a"));
       mockState.searchObj.meta.sqlMode = true;
@@ -1376,21 +1376,30 @@ describe("useSearchQuery › free text (item 1)", () => {
       const real = await vi.importActual<typeof import("./logsUtils")>("./logsUtils");
       const { logsUtils } = await import("./logsUtils");
       vi.mocked(logsUtils).mockImplementationOnce(() => real.logsUtils() as any);
-      return useSearchQuery(gt).getQueryReq(false) as any;
+      const search = useSearchQuery(gt);
+      return { req: search.getQueryReq(false) as any, search };
     };
 
-    it("keeps the page size and paging instead of taking the offset as the size", async () => {
-      const req = await sqlReq('SELECT * FROM "fts_a" ORDER BY _timestamp DESC OFFSET 5');
+    it("leaves the size of an OFFSET without a LIMIT to the server, without paging", async () => {
+      const sql = `SELECT * FROM "fts_a" WHERE msg = 'a\`b' OFFSET 5`;
+      const { req } = await sqlReq(sql);
 
-      expect(req.query.size).toBe(mockState.searchObj.meta.resultGrid.rowsPerPage);
-      expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(true);
+      expect(getSql(req)).toBe(sql);
+
+      expect(req.query.size).toBe(-1);
+      expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
     });
 
-    it("still uses the LIMIT as the size, without paging", async () => {
-      const req = await sqlReq('SELECT * FROM "fts_a" LIMIT 10 OFFSET 5');
+    it("uses the LIMIT as the size, without paging", async () => {
+      const { req, search } = await sqlReq('SELECT * FROM "fts_a" LIMIT 10 OFFSET 5');
 
       expect(req.query.size).toBe(10);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
+
+      // Building a payload that no search runs, as for a search job, keeps the shown rows.
+      mockState.searchObj.data.queryResults = { hits: [{ a: 1 }] };
+      search.buildSearch();
+      expect(mockState.searchObj.data.queryResults.hits).toEqual([{ a: 1 }]);
     });
   });
 

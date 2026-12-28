@@ -20,8 +20,8 @@
 // interface use snake_case `trans_type`. Reading only `trans_type` off a listed
 // function silently yields `undefined`, so `trans_type !== 1` matches EVERY
 // function and `trans_type === 1` matches NONE — which is exactly how JS
-// functions leaked into the pipeline picker and the workflow picker came up
-// empty. Both spellings are accepted here so call sites can't get it wrong.
+// functions leaked into the pipeline picker. Both spellings are accepted here
+// so call sites can't get it wrong.
 //
 // The value may also arrive as a number (1) or a string ("1") depending on
 // whether it came straight off the API or through a form, hence the Number().

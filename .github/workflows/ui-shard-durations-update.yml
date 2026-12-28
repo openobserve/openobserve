@@ -1,0 +1,104 @@
+name: Update UI shard durations
+
+# Refreshes web/scripts/ui-shard-durations.json from the last green full UI run on main and opens a PR
+# when the busiest of the 4 UI unit shards carries at least MIN_GAIN more spec time under the old times than the new.
+on:
+  schedule:
+    # Nightly: the ui-unit-blob-* artifacts this reads are kept for 1 day only.
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  BRANCH: automated/ui-shard-durations
+  MIN_GAIN: '0.1'
+
+jobs:
+  update:
+    name: Refresh shard durations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download blobs of the last green full UI run on main
+        id: blobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Backend-only merges skip the UI shards, so take the newest run that still has all 4 blobs.
+          for id in $(gh run list --workflow unit-tests.yml --branch main --event push --status success --limit 30 --json databaseId --jq '.[].databaseId'); do
+            n=$(gh api "repos/${{ github.repository }}/actions/runs/$id/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select((.name | startswith("ui-unit-blob-")) and (.expired | not))] | length')
+            if [ "$n" -eq 4 ]; then
+              gh run download "$id" --pattern 'ui-unit-blob-*' --dir "$RUNNER_TEMP/blobs"
+              echo "run_id=$id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::notice::No green main run in the last day has all 4 UI blobs; nothing to refresh."
+
+      - uses: actions/setup-node@v7
+        if: steps.blobs.outputs.run_id
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        if: steps.blobs.outputs.run_id
+        working-directory: web
+        run: npm ci
+
+      - name: Regenerate durations
+        if: steps.blobs.outputs.run_id
+        id: gen
+        working-directory: web
+        run: |
+          node scripts/ui-shard-durations.mjs "$RUNNER_TEMP/blobs" --min-gain="$MIN_GAIN" | tee "$RUNNER_TEMP/summary.txt"
+          if git diff --quiet -- scripts/ui-shard-durations.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update the PR
+        if: steps.gen.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.blobs.outputs.run_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add web/scripts/ui-shard-durations.json
+          git commit -m "ci: refresh UI unit shard durations ($(date -u +%Y-%m-%d))"
+          # The bot owns this branch; each night replaces the last refresh.
+          git push --force origin "$BRANCH"
+
+          {
+            echo "Refreshes \`web/scripts/ui-shard-durations.json\` from the UI unit blobs of [run $RUN_ID](${{ github.server_url }}/${{ github.repository }}/actions/runs/$RUN_ID)."
+            echo
+            echo "The shard balancer splits specs by these times. Stale times put the slowest specs in one shard, which then runs longest and holds up the UI unit check."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/summary.txt"
+            echo '```'
+            echo
+            echo "Add \`ready-for-ci\` to run CI. Created by the Update UI shard durations workflow."
+          } > "$RUNNER_TEMP/body.md"
+
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" --label auto-generated \
+              --title "ci: refresh UI unit shard durations" --body-file "$RUNNER_TEMP/body.md"
+          fi

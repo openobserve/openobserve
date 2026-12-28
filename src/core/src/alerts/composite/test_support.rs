@@ -97,7 +97,6 @@ pub struct CompositeSpec {
     stale_policy: StalePolicy,
     enabled: bool,
     destinations: Vec<String>,
-    workflows: Vec<String>,
     delivery_silenced_until: Option<i64>,
     creates_incident: bool,
     priority: Option<i32>,
@@ -116,7 +115,6 @@ impl CompositeSpec {
             stale_policy: StalePolicy::UseLastState,
             enabled: false,
             destinations: Vec::new(),
-            workflows: Vec::new(),
             delivery_silenced_until: None,
             creates_incident: false,
             priority: None,
@@ -144,14 +142,6 @@ impl CompositeSpec {
         S: Into<String>,
     {
         self.destinations = values.into_iter().map(Into::into).collect();
-        self
-    }
-    pub fn workflows<I, S>(mut self, values: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.workflows = values.into_iter().map(Into::into).collect();
         self
     }
     pub fn delivery_silenced_until(mut self, value: i64) -> Self {
@@ -351,7 +341,6 @@ pub struct CompositeDefinition {
     pub description: String,
     pub expression: String,
     pub destinations: Vec<String>,
-    pub workflows: Vec<String>,
     spec: CompositeSpec,
     generation: u64,
 }
@@ -466,12 +455,6 @@ pub struct IncidentTrigger {
 }
 
 #[derive(Clone, Debug)]
-pub struct WorkflowRun {
-    pub entity_type: String,
-    pub trigger_type: String,
-}
-
-#[derive(Clone, Debug)]
 pub struct HistoryRow {
     pub alert_type: String,
     pub threshold: Option<f64>,
@@ -562,10 +545,8 @@ pub struct CompositeHarness {
     failed_destination_once: HashSet<String>,
     payloads: HashMap<String, Value>,
     contexts: HashMap<String, NotificationContext>,
-    workflow_invocations: HashMap<String, usize>,
     incidents: HashMap<u64, IncidentRecord>,
     incident_by_composite: HashMap<String, u64>,
-    workflows_by_composite: HashMap<String, WorkflowRun>,
     histories: HashMap<String, Vec<HistoryRow>>,
     transitions: HashMap<String, Vec<StateRow>>,
     metrics: Vec<Metric>,
@@ -630,10 +611,8 @@ impl CompositeHarness {
             failed_destination_once: HashSet::new(),
             payloads: HashMap::new(),
             contexts: HashMap::new(),
-            workflow_invocations: HashMap::new(),
             incidents: HashMap::new(),
             incident_by_composite: HashMap::new(),
-            workflows_by_composite: HashMap::new(),
             histories: HashMap::new(),
             transitions: HashMap::new(),
             metrics: default_metrics(),
@@ -730,7 +709,6 @@ impl CompositeHarness {
             description: spec.description.clone(),
             expression: spec.expression.clone(),
             destinations: spec.destinations.clone(),
-            workflows: spec.workflows.clone(),
             spec,
             generation: 0,
         };
@@ -770,7 +748,6 @@ impl CompositeHarness {
                     description: spec.description.clone(),
                     expression: spec.expression.clone(),
                     destinations: spec.destinations.clone(),
-                    workflows: spec.workflows.clone(),
                     spec,
                     generation: 0,
                 },
@@ -1112,18 +1089,6 @@ impl CompositeHarness {
                 },
             );
         }
-        if !definition.workflows.is_empty() {
-            self.workflows_by_composite.insert(
-                id.to_string(),
-                WorkflowRun {
-                    entity_type: "alert".to_string(),
-                    trigger_type: "alert_fired".to_string(),
-                },
-            );
-        }
-        for workflow in definition.workflows {
-            *self.workflow_invocations.entry(workflow).or_default() += 1;
-        }
     }
 
     fn nudge_parents_of(&mut self, child_id: &str) {
@@ -1402,7 +1367,6 @@ impl CompositeHarness {
         self.child_index.remove(id);
         self.states.retain(|(alert_id, _), _| alert_id != id);
         self.transitions.remove(id);
-        self.workflows_by_composite.remove(id);
         self.jobs.remove(id);
         if let Some(incident_id) = self.incident_by_composite.get(id).copied()
             && let Some(incident) = self.incidents.get_mut(&incident_id)
@@ -1507,21 +1471,15 @@ impl CompositeHarness {
     pub async fn history_snapshot_as_user(&self, id: &str) -> UserSnapshot {
         self.user_snapshot(id)
     }
-    pub async fn workflow_run_snapshot_as_user(&self, id: &str) -> UserSnapshot {
-        self.user_snapshot(id)
-    }
 
-    pub async fn change_targets<I, S, J, T>(
+    pub async fn change_targets<I, S>(
         &mut self,
         id: &str,
         destinations: I,
-        workflows: J,
     ) -> Result<(), ServiceError>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
-        J: IntoIterator<Item = T>,
-        T: Into<String>,
     {
         let inaccessible = self
             .child_index
@@ -1534,7 +1492,6 @@ impl CompositeHarness {
         }
         if let Some(definition) = self.composites.get_mut(id) {
             definition.destinations = destinations.into_iter().map(Into::into).collect();
-            definition.workflows = workflows.into_iter().map(Into::into).collect();
         }
         Ok(())
     }
@@ -1746,20 +1703,8 @@ impl CompositeHarness {
         self.incidents.get(&id).cloned()
     }
 
-    pub async fn workflow_run_for(&self, id: &str) -> Option<WorkflowRun> {
-        self.workflows_by_composite.get(id).cloned()
-    }
-
     pub async fn history_for(&self, id: &str) -> Vec<HistoryRow> {
         self.histories.get(id).cloned().unwrap_or_default()
-    }
-
-    pub async fn workflow_associations(&self, id: &str) -> Vec<WorkflowRun> {
-        self.workflows_by_composite
-            .get(id)
-            .cloned()
-            .into_iter()
-            .collect()
     }
 
     pub async fn transition_rows(&self, id: &str) -> Vec<StateRow> {
@@ -1780,12 +1725,6 @@ impl CompositeHarness {
     pub fn destination_attempts(&self, destination: &str) -> usize {
         self.destination_attempts
             .get(destination)
-            .copied()
-            .unwrap_or(0)
-    }
-    pub fn workflow_invocations(&self, workflow: &str) -> usize {
-        self.workflow_invocations
-            .get(workflow)
             .copied()
             .unwrap_or(0)
     }

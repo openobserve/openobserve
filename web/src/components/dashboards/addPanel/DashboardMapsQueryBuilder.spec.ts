@@ -62,6 +62,7 @@ const mockUseDashboardPanelData = {
   addFilteredItem: vi.fn(),
   promqlMode: false,
   cleanupDraggingFields: vi.fn(),
+  getCustomQueryFieldErrorByKey: vi.fn((_key?: string) => ""),
 };
 
 const mockShowErrorNotification = vi.fn();
@@ -171,15 +172,6 @@ describe("DashboardMapsQueryBuilder", () => {
     });
 
     it("should have name layout data attributes defined", () => {
-      mockDashboardPanelData.data.type = "maps";
-      mockUseDashboardPanelData.promqlMode = false;
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData.data.type).toBe("maps");
-    });
-
-    it("should have value_for_maps layout data attributes defined", () => {
       mockDashboardPanelData.data.type = "maps";
       mockUseDashboardPanelData.promqlMode = false;
       wrapper = createWrapper();
@@ -835,16 +827,6 @@ describe("DashboardMapsQueryBuilder", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle missing query fields", () => {
-      mockDashboardPanelData.data.queries[0].fields = {
-        name: null,
-        value_for_maps: null,
-      };
-      wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle null drag element gracefully", () => {
       mockDashboardPanelData.meta.dragAndDrop.dragElement = null;
       wrapper = createWrapper();
@@ -886,6 +868,51 @@ describe("DashboardMapsQueryBuilder", () => {
 
       expect(wrapper.vm.dashboardPanelData.data.queries[0].fields.name).toBe(null);
       expect(wrapper.vm.dashboardPanelData.data.queries[0].fields.value_for_maps).toBe(null);
+    });
+  });
+
+  describe("a custom query field whose column is not in the query result", () => {
+    const MISSING = "'name_col' is not a column in the query result.";
+    const customField = (alias: string) => ({ type: "custom", alias, column: alias, label: alias });
+
+    beforeEach(() => {
+      mockUseDashboardPanelData.getCustomQueryFieldErrorByKey.mockImplementation((key?: string) =>
+        key === "name" ? MISSING : "",
+      );
+      mockDashboardPanelData.data.queries[0].customQuery = true;
+      mockDashboardPanelData.data.queries[0].fields = {
+        stream: "default",
+        name: customField("name_col"),
+        value_for_maps: customField("value_for_maps_col"),
+      } as any;
+      wrapper = createWrapper();
+    });
+
+    afterEach(() => {
+      mockUseDashboardPanelData.getCustomQueryFieldErrorByKey.mockImplementation(() => "");
+      mockDashboardPanelData.data.queries[0].customQuery = false;
+    });
+
+    const chipGroup = (dataTest: string) =>
+      wrapper.find(`[data-test="${dataTest}"]`).element.closest(".axis-field") as HTMLElement;
+
+    it("gives only that chip the error border", () => {
+      expect(chipGroup("dashboard-name-item-name_col").className).toContain(
+        "!border-input-border-error",
+      );
+      expect(chipGroup("dashboard-value_for_maps-item-value_for_maps_col").className).not.toContain(
+        "!border-input-border-error",
+      );
+    });
+
+    it("explains the error in a tooltip on that chip only", () => {
+      const errorTooltips = (dataTest: string) =>
+        wrapper
+          .find(`[data-test="${dataTest}"]`)
+          .findAllComponents({ name: "OTooltip" })
+          .filter((tooltip: any) => tooltip.props("content") === MISSING);
+      expect(errorTooltips("dashboard-name-item-name_col")).toHaveLength(1);
+      expect(errorTooltips("dashboard-value_for_maps-item-value_for_maps_col")).toHaveLength(0);
     });
   });
 

@@ -182,6 +182,9 @@ def confirm_reply(pending: dict[str, Any], approved: bool, confirmations: dict[s
 def rca_run_events(events: list[dict[str, Any]], session_id: str, answer: dict[str, Any]) -> list[dict[str, Any]]:
     """The fixture run under this turn's opencode session, with the scripted report in its ``submit_report``."""
     out = json.loads(json.dumps(events))
+    tools = [p for p in ((e.get("data") or {}).get("part") or {} for e in out) if p.get("type") == "tool"]
+    submits = [p["state"]["input"] for p in tools if p.get("tool") == "submit_report"]
+    fixture_cause = next((s.get("verdict", {}).get("probable_cause") for s in submits), None)
     for event in out:
         event["aggregateID"] = session_id
         data = event.get("data") or {}
@@ -189,6 +192,11 @@ def rca_run_events(events: list[dict[str, Any]], session_id: str, answer: dict[s
             if "sessionID" in holder:
                 holder["sessionID"] = session_id
         part = data.get("part") or {}
+        # The delivered cause is built from graded hypothesis statements, not the verdict's own text.
+        if part.get("type") == "tool" and part.get("tool") == "record_hypothesis" and "probable_cause" in answer:
+            hypothesis = part["state"]["input"]
+            if fixture_cause is not None and hypothesis.get("statement") == fixture_cause:
+                hypothesis["statement"] = answer["probable_cause"]
         if part.get("type") == "tool" and part.get("tool") == "submit_report":
             submitted = part["state"]["input"]
             if "report" in answer:

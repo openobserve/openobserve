@@ -206,6 +206,8 @@ fn starter(shape: StarterShape, slots: Vec<Slot>, stream_type: &str, stream_name
 
 #[cfg(test)]
 mod tests {
+    use StarterShape::*;
+
     use super::*;
 
     #[test]
@@ -226,7 +228,6 @@ mod tests {
                 .map(|s| s.shape)
                 .collect()
         };
-        use StarterShape::*;
         assert_eq!(
             shapes(&mixed),
             vec![RareValue, MoreThanUsual, Percentile, PerGroup]

@@ -11,12 +11,21 @@
 
 const { test, expect, navigateToBase } = require("../utils/enhanced-baseFixtures.js");
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 import { ingestion } from "./utils/dashIngestion.js";
 import PageManager from "../../pages/page-manager.js";
 import {
   createLoadedDashboardWithPanel,
   cleanupTestDashboard,
 } from "./utils/dashCreation.js";
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("Labelled Refresh & Cancel Query Buttons testcases", () => {
   test.describe.configure({ mode: "parallel" });
@@ -35,7 +44,8 @@ test.describe("Labelled Refresh & Cancel Query Buttons testcases", () => {
     { tag: ['@refresh-cancel-buttons', '@all', '@dashboards', '@P0'] },
     async ({ page }) => {
       testLogger.info("Creating a dashboard with one loaded panel");
-      const dashboardName = await createLoadedDashboardWithPanel(page, pm, "Header");
+      dashboardName = `RefreshCancel_Header_${Date.now()}`;
+      await createLoadedDashboardWithPanel(page, pm, dashboardName);
 
       await pm.dashboardVariablesScoped.expectDashboardRefreshLabel();
 
@@ -49,7 +59,8 @@ test.describe("Labelled Refresh & Cancel Query Buttons testcases", () => {
     { tag: ['@refresh-cancel-buttons', '@all', '@dashboards', '@P0'] },
     async ({ page }) => {
       testLogger.info("Creating a dashboard with one loaded panel");
-      const dashboardName = await createLoadedDashboardWithPanel(page, pm, "ViewPanel");
+      dashboardName = `RefreshCancel_ViewPanel_${Date.now()}`;
+      await createLoadedDashboardWithPanel(page, pm, dashboardName);
 
       await pm.dashboardAutoRun.openFirstPanelFullscreen();
       await pm.dashboardAutoRun.expectViewPanelOpen();
@@ -66,7 +77,8 @@ test.describe("Labelled Refresh & Cancel Query Buttons testcases", () => {
     { tag: ['@refresh-cancel-buttons', '@all', '@dashboards', '@P1'] },
     async ({ page }) => {
       testLogger.info("Creating a dashboard with one loaded panel");
-      const dashboardName = await createLoadedDashboardWithPanel(page, pm, "Refresh");
+      dashboardName = `RefreshCancel_Refresh_${Date.now()}`;
+      await createLoadedDashboardWithPanel(page, pm, dashboardName);
 
       const requestUrl =
         await pm.dashboardVariablesScoped.clickDashboardRefreshAndWaitForSearch();
@@ -88,7 +100,8 @@ test.describe("Labelled Refresh & Cancel Query Buttons testcases", () => {
     { tag: ['@refresh-cancel-buttons', '@all', '@dashboards', '@P1'] },
     async ({ page }) => {
       testLogger.info("Creating a dashboard with one loaded panel");
-      const dashboardName = await createLoadedDashboardWithPanel(page, pm, "Options");
+      dashboardName = `RefreshCancel_Options_${Date.now()}`;
+      await createLoadedDashboardWithPanel(page, pm, dashboardName);
 
       await pm.dashboardVariablesScoped.expectDashboardRefreshLabel();
 
@@ -110,7 +123,8 @@ test.describe("Labelled Refresh & Cancel Query Buttons testcases", () => {
     { tag: ['@refresh-cancel-buttons', '@all', '@dashboards'] },
     async ({ page }) => {
       testLogger.info("Creating a dashboard with one loaded panel");
-      const dashboardName = await createLoadedDashboardWithPanel(page, pm, "Cancel");
+      dashboardName = `RefreshCancel_Cancel_${Date.now()}`;
+      await createLoadedDashboardWithPanel(page, pm, dashboardName);
 
       await pm.dashboardAutoRun.expectDashboardCancelLabel();
 
@@ -123,7 +137,8 @@ test.describe("Labelled Refresh & Cancel Query Buttons testcases", () => {
     { tag: ['@refresh-cancel-buttons', '@all', '@dashboards'] },
     async ({ page }) => {
       testLogger.info("Creating a dashboard with one loaded panel");
-      const dashboardName = await createLoadedDashboardWithPanel(page, pm, "ViewCancel");
+      dashboardName = `RefreshCancel_ViewCancel_${Date.now()}`;
+      await createLoadedDashboardWithPanel(page, pm, dashboardName);
 
       await pm.dashboardAutoRun.openFirstPanelFullscreen();
       await pm.dashboardAutoRun.expectViewPanelCancelLabel();

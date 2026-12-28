@@ -551,10 +551,8 @@ import {
   ref,
   reactive,
   onMounted,
-  onActivated,
   onBeforeUnmount,
   watch,
-  toRef,
   computed,
   nextTick,
 } from "vue";
@@ -563,7 +561,6 @@ import {
   DATE_VARIABLE_FORMATS,
   DEFAULT_DATE_VARIABLE_FORMAT,
 } from "@/utils/dashboard/variables/variablesUtils";
-import { useSelectAutoComplete } from "../../../composables/useSelectAutocomplete";
 import { useStore } from "vuex";
 import { addVariable, getDashboard, updateVariable } from "../../../utils/commons";
 import { useRoute } from "vue-router";
@@ -1586,12 +1583,6 @@ export default defineComponent({
       });
     };
 
-    // select filters
-    const { filterFn: streamsFilterFn, filteredOptions: streamsFilteredOptions } =
-      useSelectAutoComplete(toRef(data, "streams"), "name");
-    const { filterFn: fieldsFilterFn, filteredOptions: fieldsFilteredOptions } =
-      useSelectAutoComplete(toRef(data, "currentFieldsList"), "name");
-
     const streamTypeUpdated = async (newStreamType?: string) => {
       // The form projection can still hold the previous type while the select's event fires.
       const streamType = newStreamType ?? variableData.query_data.stream_type;
@@ -1886,10 +1877,6 @@ export default defineComponent({
       t,
       raw,
       data,
-      streamsFilterFn,
-      fieldsFilterFn,
-      streamsFilteredOptions,
-      fieldsFilteredOptions,
       variableTypes,
       selectedTypeDescription,
       isCustomQuery,
@@ -1901,11 +1888,9 @@ export default defineComponent({
       dateFormatOptions,
       streamTypeUpdated,
       streamUpdated,
-      onActivated,
       removeField,
       addField,
       saveData,
-      saveVariableApiCall,
       buildVariablePayload,
       close,
       title,
@@ -1935,7 +1920,6 @@ export default defineComponent({
       groupedPanelsOptions,
       scopeOptions,
       streamTypeOptions,
-      editMode,
     };
   },
 });

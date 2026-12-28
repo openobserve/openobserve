@@ -255,6 +255,8 @@ pub async fn range(
     let _ = local;
     let key = (org.to_string(), query.to_string(), grid, is_super_cluster);
     settled_read(key, config::utils::time::now_micros(), || async {
+        #[cfg(feature = "enterprise")]
+        super::processor::record_search();
         let trace_id = config::ider::generate_trace_id();
         let resp =
             promql_service::search::search(&trace_id, org, &req, "", 0, is_super_cluster).await?;

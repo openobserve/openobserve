@@ -14,11 +14,18 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 pub(super) fn format(input: &str, args: &str) -> Option<String> {
-    let pairs = parse_pairs(args.strip_prefix('(')?.strip_suffix(')')?)?;
-    pairs
+    pairs(args)?
         .into_iter()
         .find(|(key, _)| key == input)
         .map(|(_, value)| value)
+}
+
+pub(super) fn is_well_formed(args: &str) -> bool {
+    pairs(args).is_some()
+}
+
+fn pairs(args: &str) -> Option<Vec<(String, String)>> {
+    parse_pairs(args.strip_prefix('(')?.strip_suffix(')')?)
 }
 
 fn parse_pairs(mut args: &str) -> Option<Vec<(String, String)>> {

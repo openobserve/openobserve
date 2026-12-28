@@ -27,6 +27,16 @@ pub const GEN_AI_OPERATION_NAME_COLUMN: &str = "gen_ai_operation_name";
 pub const GENERATION_GEN_AI_OPERATIONS: &[&str] =
     &["chat", "text_completion", "generate_content", "embeddings"];
 
+/// Stored column holding a span's [`GenAiSpanRole`], written once at trace ingest.
+pub const GEN_AI_SPAN_ROLE_COLUMN: &str = "gen_ai_span_role";
+
+/// Stored column naming the top-level agent a span's usage rolls up to. A subagent's spans
+/// name their main agent here and their own agent in `gen_ai_agent_name`.
+pub const GEN_AI_ROOT_AGENT_NAME_COLUMN: &str = "gen_ai_root_agent_name";
+
+/// Stored column holding the root agent's stable id, on spans whose producer reports one.
+pub const GEN_AI_ROOT_AGENT_ID_COLUMN: &str = "gen_ai_root_agent_id";
+
 /// Required fields for the new (gen_ai_*) schema. If any are missing, the
 /// query is rejected with a clear error.
 pub const REQUIRED_GEN_AI_FIELDS: &[&str] = &[
@@ -66,10 +76,13 @@ pub const OPTIONAL_LLM_FIELDS: &[&str] = &["llm_input", "llm_output", "llm_usage
 pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
     crate::meta::model_pricing::COST_STATUS_COLUMN,
     "gen_ai_operation_name",
+    GEN_AI_SPAN_ROLE_COLUMN,
     "gen_ai_response_model",
     "gen_ai_provider_name",
     "gen_ai_agent_name",
     "gen_ai_agent_id",
+    GEN_AI_ROOT_AGENT_NAME_COLUMN,
+    GEN_AI_ROOT_AGENT_ID_COLUMN,
     "gen_ai_agent_env",
     "gen_ai_agent_version",
     "gen_ai_input_messages",
@@ -91,6 +104,7 @@ pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
     "gen_ai_usage_total_tokens",
     "gen_ai_usage_cache_read_input_tokens",
     "gen_ai_usage_cache_creation_input_tokens",
+    "gen_ai_usage_reasoning_output_tokens",
     "gen_ai_response_time_to_first_chunk",
     "gen_ai_usage_cost",
     "gen_ai_usage_cost_usd",
@@ -142,10 +156,13 @@ pub const GEN_AI_UDS_KEEP_FIELDS: &[&str] = &[
 pub static GEN_AI_SCHEMA_FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
     vec![
         Field::new("gen_ai_operation_name", DataType::Utf8, true),
+        Field::new(GEN_AI_SPAN_ROLE_COLUMN, DataType::Utf8, true),
         Field::new("gen_ai_response_model", DataType::Utf8, true),
         Field::new("gen_ai_provider_name", DataType::Utf8, true),
         Field::new("gen_ai_agent_name", DataType::Utf8, true),
         Field::new("gen_ai_agent_id", DataType::Utf8, true),
+        Field::new(GEN_AI_ROOT_AGENT_NAME_COLUMN, DataType::Utf8, true),
+        Field::new(GEN_AI_ROOT_AGENT_ID_COLUMN, DataType::Utf8, true),
         // Registry write-back columns; provisioned so version-scoped queries never hit "No field
         // named".
         Field::new("gen_ai_agent_env", DataType::Utf8, true),
@@ -178,6 +195,11 @@ pub static GEN_AI_SCHEMA_FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
         ),
         Field::new(
             "gen_ai_usage_cache_creation_input_tokens",
+            DataType::Int64,
+            true,
+        ),
+        Field::new(
+            "gen_ai_usage_reasoning_output_tokens",
             DataType::Int64,
             true,
         ),
@@ -230,6 +252,12 @@ pub const INFER_SELF_KEY: &str = "infer_self_key";
 pub const INFER_SELF_PORT: &str = "infer_self_port";
 pub const INFER_SELF_IP: &str = "infer_self_ip";
 
+/// `infer_service_type` values.
+pub const INFER_TYPE_DATABASE: &str = "database";
+pub const INFER_TYPE_QUEUE: &str = "queue";
+pub const INFER_TYPE_RPC: &str = "rpc";
+pub const INFER_TYPE_EXTERNAL: &str = "external";
+
 /// Every derived identity column; they are keys, so a user-defined schema always keeps them.
 pub const ALL_INFER_FIELDS: [&str; 9] = [
     INFER_SERVICE_NAME,
@@ -242,6 +270,33 @@ pub const ALL_INFER_FIELDS: [&str; 9] = [
     INFER_SELF_PORT,
     INFER_SELF_IP,
 ];
+
+/// How a span's usage and cost take part in totals. Ingest decides it from the span's emitter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenAiSpanRole {
+    /// One model call; its usage and cost are its own.
+    Call,
+    /// Rolls up its descendants' usage (agent, workflow, chain).
+    Aggregate,
+    /// Encloses one call and carries at most a copy of its usage.
+    Wrapper,
+    /// The same call is reported by another span.
+    Duplicate,
+    /// Not a model call: tool, retrieval, guardrail, unclassified.
+    Other,
+}
+
+impl GenAiSpanRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Call => "call",
+            Self::Aggregate => "aggregate",
+            Self::Wrapper => "wrapper",
+            Self::Duplicate => "duplicate",
+            Self::Other => "other",
+        }
+    }
+}
 
 pub mod session {
     use std::collections::HashSet;

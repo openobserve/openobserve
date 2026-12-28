@@ -77,6 +77,14 @@ impl ArgQuote {
     }
 }
 
+/// What a modifier made of one value.
+pub(crate) enum Applied {
+    Formatted(String),
+    /// A well-formed `map` with no pair for the value.
+    NoEntry,
+    Failed,
+}
+
 pub(crate) fn prepare_modifiers(
     tpl: &str,
     mut lookup: impl FnMut(&str) -> Option<String>,
@@ -118,6 +126,26 @@ pub(crate) fn prepare_modifiers(
     }
     prepared.template.push_str(&tpl[cursor..]);
     prepared
+}
+
+/// Runs `function` on `input`, telling a `map` miss from a failure. [pure]
+pub(crate) fn apply_modifier(input: &str, function: &str) -> Applied {
+    if let Some(output) = format_modifier(input, function) {
+        return Applied::Formatted(output);
+    }
+    if function.starts_with("map") && is_well_formed(function) {
+        Applied::NoEntry
+    } else {
+        Applied::Failed
+    }
+}
+
+/// Whether `function` is valid: a `map` that parses, or a modifier that formats `0`. [pure]
+pub(crate) fn is_well_formed(function: &str) -> bool {
+    match function.strip_prefix("map") {
+        Some(args) => map::is_well_formed(args),
+        None => format_modifier("0", function).is_some(),
+    }
 }
 
 fn next_placeholder(tpl: &str, mut cursor: usize) -> Option<(usize, usize, bool)> {

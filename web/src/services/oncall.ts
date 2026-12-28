@@ -44,6 +44,11 @@ import type {
   ConfigRisks,
   Contact,
   EscalationPreview,
+  PairingCreated,
+  PairingStatus,
+  DeviceList,
+  DeviceTestSent,
+  RelayStatus,
   CauseGroup,
   ResolutionCause,
   SubjectType,
@@ -882,6 +887,79 @@ const oncall = {
     org_identifier: string;
     data: { event_ids?: string[]; all?: boolean; read?: boolean };
   }) => http().post<MyDeliveriesRead>(`/api/${org_identifier}/oncall/my/deliveries/read`, data),
+
+  /// 409 `too_many_codes` once three of the caller's codes are open.
+  createPairing: ({ org_identifier }: { org_identifier: string }) =>
+    http().post<PairingCreated>(`/api/${org_identifier}/oncall/my/devices/pairing`),
+
+  getPairing: ({ org_identifier, code_id }: { org_identifier: string; code_id: string }) =>
+    http().get<PairingStatus>(
+      `/api/${org_identifier}/oncall/my/devices/pairing/${encodeURIComponent(code_id)}`,
+    ),
+
+  /// 204; a refusal carries a `PairingRefusalBody`, and `wrong_number` burns the code.
+  approvePairing: ({
+    org_identifier,
+    code_id,
+    match_number,
+  }: {
+    org_identifier: string;
+    code_id: string;
+    match_number: number;
+  }) =>
+    http().post<void>(
+      `/api/${org_identifier}/oncall/my/devices/pairing/${encodeURIComponent(code_id)}/approve`,
+      { match_number },
+    ),
+
+  listMyDevices: ({ org_identifier }: { org_identifier: string }) =>
+    http().get<DeviceList>(`/api/${org_identifier}/oncall/my/devices`),
+
+  deleteMyDevice: ({
+    org_identifier,
+    install_id,
+  }: {
+    org_identifier: string;
+    install_id: string;
+  }) =>
+    http().delete<{ deleted: boolean }>(
+      `/api/${org_identifier}/oncall/my/devices/${encodeURIComponent(install_id)}`,
+    ),
+
+  /// 409 `device_disabled` and 403 `push_off` carry a `PairingRefusalBody`.
+  testMyDevice: ({ org_identifier, install_id }: { org_identifier: string; install_id: string }) =>
+    http().post<DeviceTestSent>(
+      `/api/${org_identifier}/oncall/my/devices/${encodeURIComponent(install_id)}/test`,
+    ),
+
+  /// Org admins only; anybody else gets 403.
+  getRelayStatus: ({ org_identifier }: { org_identifier: string }) =>
+    http().get<RelayStatus>(`/api/${org_identifier}/oncall/push/relay`),
+
+  /// Org admins only; anybody else gets 403.
+  listMemberDevices: ({
+    org_identifier,
+    user_email,
+  }: {
+    org_identifier: string;
+    user_email: string;
+  }) =>
+    http().get<DeviceList>(
+      `/api/${org_identifier}/oncall/members/${encodeURIComponent(user_email)}/devices`,
+    ),
+
+  deleteMemberDevice: ({
+    org_identifier,
+    user_email,
+    install_id,
+  }: {
+    org_identifier: string;
+    user_email: string;
+    install_id: string;
+  }) =>
+    http().delete<{ deleted: boolean }>(
+      `/api/${org_identifier}/oncall/members/${encodeURIComponent(user_email)}/devices/${encodeURIComponent(install_id)}`,
+    ),
 
   /// The server refuses any email but the caller's own (403), so only the signed-in user's is passed.
   getContact: ({ org_identifier, user_email }: { org_identifier: string; user_email: string }) =>

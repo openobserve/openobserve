@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn an_ack_with_a_newer_source_decodes_as_unknown() {
         let mut wire = serde_json::to_value(AlertAckMessage::Put { ack: ack() }).unwrap();
-        wire["Put"]["ack"]["ack_source"] = "mobile".into();
+        wire["Put"]["ack"]["ack_source"] = "a_source_from_a_newer_release".into();
         let msg = Message::new(
             "/alert_acks/acme/a1/g".to_string(),
             Some(wire.to_string().into_bytes().into()),

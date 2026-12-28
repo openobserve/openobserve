@@ -136,6 +136,32 @@ describe("AlertStarter", () => {
     w.unmount();
   });
 
+  it("offers no form row where the form is already open, and no button with nothing else to offer", async () => {
+    const onForm = (zoConfig: Record<string, unknown>) =>
+      mount(AlertStarter, {
+        attachTo: document.body,
+        props: { trigger: "another-way" },
+        global: {
+          plugins: [
+            createStore({ state: { selectedOrganization: { identifier: "org1" }, zoConfig } }),
+          ],
+          provide: { [routerKey as symbol]: { currentRoute: { value: { query: {} } } } },
+        },
+      });
+    const button = "[data-test=alert-starter-another-way]";
+    const w = onForm({ ai_enabled: true });
+    await w.find(button).trigger("click");
+    await flushPromises();
+    expect(q("create-starter-pane-library")).not.toBeNull();
+    expect(q("create-starter-use-form")).toBeNull();
+    w.unmount();
+
+    const bare = onForm({ ai_enabled: false, custom_hide_menus: "alertLibrary" });
+    expect(bare.find(button).exists()).toBe(false);
+    expect(bare.find("[data-test=alert-list-add-alert-btn]").exists()).toBe(false);
+    bare.unmount();
+  });
+
   it.each([
     { name: "opens", result: { ok: true }, lockedPanel: 0 },
     { name: "is refused by", result: { ok: false, reason: "no_permission" }, lockedPanel: 1 },

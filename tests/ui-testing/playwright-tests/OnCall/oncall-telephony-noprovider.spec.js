@@ -3,7 +3,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
-const { orgId } = require('../utils/oncall-seed.js');
+const { api, baseUrl, orgId } = require('../utils/oncall-seed.js');
 const { newAccount, readTelephony, requireNoProvider } = require('../../pages/oncallPages/telephonyMock.js');
 
 const HERO = { title: 'No phone provider connected', action: 'Connect Twilio' };
@@ -19,13 +19,28 @@ test.describe(
   () => {
     let pm;
     let ORG;
+    let saveAttempted = false;
 
     test.beforeEach(async ({ page }, testInfo) => {
+      saveAttempted = false;
       testLogger.testStart(testInfo.title, testInfo.file);
       await navigateToBase(page);
       pm = new PageManager(page);
       ORG = orgId();
       await requireNoProvider(page);
+    });
+
+    // beforeEach proved the org had no account, so one present now was stored by this test and is org-wide.
+    test.afterEach(async ({ page }) => {
+      if (!saveAttempted) return;
+      try {
+        const view = await readTelephony(page);
+        if (!view.org) return;
+        const res = await api(page, 'delete', `${baseUrl()}/api/${orgId()}/telephony`);
+        if (!res.ok()) testLogger.warn('Telephony canary cleanup failed', { status: res.status() });
+      } catch (error) {
+        testLogger.warn('Telephony canary cleanup failed', { error: error.message });
+      }
     });
 
     test(
@@ -57,6 +72,7 @@ test.describe(
         await pm.telephonySettingsPage.goto(ORG);
         await pm.telephonySettingsPage.openConnectDialog();
         await pm.telephonySettingsPage.fillAccount(newAccount());
+        saveAttempted = true;
         await pm.telephonySettingsPage.clickPrimary();
 
         testLogger.info('Expect the master-key sentence (P14)');

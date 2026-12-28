@@ -80,6 +80,16 @@
             {{ t("oncall.deliveryTemplate", { templates: sentTemplatesText(row.templates, t) }) }}
           </span>
           <OTimeCell :value="row.at" unit="us" class="ms-auto" />
+          <ul v-if="row.devices?.length" class="flex w-full flex-col gap-0.5 ps-2">
+            <li
+              v-for="device in row.devices"
+              :key="device.registration_id"
+              class="text-text-secondary text-xs"
+              data-test="oncall-delivery-device"
+            >
+              {{ pushedDeviceLine(device, t) }}
+            </li>
+          </ul>
         </div>
 
         <!-- B10: a room post is a broadcast, not a fallback for reaching a
@@ -146,6 +156,7 @@ import type { Channel, DeliveryRecord } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatMicrosDuration } from "@/utils/formatters";
 import { sentTemplatesText } from "@/utils/alerts/notificationKinds";
+import { pushedDeviceLine } from "@/utils/oncall";
 
 const props = withDefaults(
   defineProps<{

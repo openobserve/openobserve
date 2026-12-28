@@ -630,6 +630,25 @@ describe("AlertList — SLO alert rows", () => {
         expect(target.query).toEqual({ folder: "default", org_identifier: "default" });
       });
 
+      it("diverts a link without a folder to the SLO page and opens no folder behind it", async () => {
+        const w = await mountBare([]);
+        alertsSvc.get_by_alert_id = vi.fn().mockResolvedValue({
+          data: {
+            ...fetchedAlert({ type: "slo", slo_condition: { slo_id: "slo-123" } }),
+            folder_id: "team-b",
+          },
+        });
+        (w.vm as any).router.currentRoute.value.query = {
+          action: "update",
+          alert_id: "slo-alert-1",
+        };
+        await (w.vm as any).handleActionQuery("update");
+        await settle();
+        wrapper = w;
+
+        expect(push.mock.calls.map(([to]: any[]) => to.name)).toEqual(["sloDetail"]);
+      });
+
       it("still opens the editor for an ordinary alert", async () => {
         wrapper = await deepLink({
           id: "plain-1",

@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, vi } from "vitest";
-import { buildRawSampleSql, fetchRawSample } from "./rawSample";
+import { buildRawSampleSql, buildTraceCostSampleSql, fetchRawSample } from "./rawSample";
 
 describe("buildRawSampleSql", () => {
   it("contains ORDER BY rand() and the requested LIMIT", () => {
@@ -45,14 +45,15 @@ describe("buildRawSampleSql", () => {
     expect(precedingText.endsWith("ORDER BY rand() ")).toBe(true);
   });
 
-  it("uses gen_ai_usage_cost aliased as cost — matching useLLMInsights' KPI cost column", () => {
-    // useLLMInsights.fetchSummary computes totalCost via
-    // `COALESCE(SUM(gen_ai_usage_cost), 0) as total_cost` — the per-span
-    // column feeding that sum is `gen_ai_usage_cost`. The raw sample must
-    // select the same column (unaggregated) so bootstrap cost samples are
-    // consistent with the KPI card.
-    const sql = buildRawSampleSql("default", "", 1000, 2000, 2000);
-    expect(sql).toContain("gen_ai_usage_cost as cost");
+  it("samples cost per trace by the KPI's rule, not per span", () => {
+    // Per-span costs would make a release with more tool or hook spans look cheaper.
+    const sql = buildTraceCostSampleSql("default", "agent_filter", 1000, 2000, 2000);
+    expect(sql).toContain("GROUP BY trace_id");
+    expect(sql).toContain("gen_ai_operation_name = 'invoke_agent'");
+    expect(sql).toContain("(agent_filter)");
+    expect(sql).not.toContain("gen_ai_operation_name IS NOT NULL");
+    expect(sql).toContain("ORDER BY rand() LIMIT 2000");
+    expect(buildRawSampleSql("default", "", 1000, 2000, 2000)).not.toContain("gen_ai_usage_cost");
   });
 
   it("filters to LLM spans via gen_ai_operation_name IS NOT NULL", () => {
@@ -70,18 +71,19 @@ describe("buildRawSampleSql", () => {
 
 describe("fetchRawSample", () => {
   it("builds the SQL, runs it via the injected runner, and maps hits to parallel arrays", async () => {
-    const runner = vi.fn().mockResolvedValue([
-      { duration: 100, cost: 0.5 },
-      { duration: "200", cost: "1.25" },
-      { duration: null, cost: undefined },
-    ]);
+    const runner = vi.fn(async (sql: string) =>
+      sql.includes("GROUP BY trace_id")
+        ? [{ cost: 0.5 }, { cost: "1.25" }, { cost: undefined }]
+        : [{ duration: 100 }, { duration: "200" }, { duration: null }],
+    );
 
     const result = await fetchRawSample("default", "", 1000, 2000, runner, 2000);
 
-    expect(runner).toHaveBeenCalledTimes(1);
-    const [sqlArg] = runner.mock.calls[0];
-    expect(sqlArg).toContain("ORDER BY rand()");
-    expect(sqlArg).toContain("LIMIT 2000");
+    expect(runner).toHaveBeenCalledTimes(2);
+    for (const [sqlArg] of runner.mock.calls) {
+      expect(sqlArg).toContain("ORDER BY rand()");
+      expect(sqlArg).toContain("LIMIT 2000");
+    }
 
     expect(result.durations).toEqual([100, 200, 0]);
     expect(result.costs).toEqual([0.5, 1.25, 0]);

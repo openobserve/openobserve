@@ -14,13 +14,16 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{LazyLock, Mutex},
 };
 
-use config::meta::{
-    service_identity::{ServiceKey, VersionImage},
-    stream::StreamType,
+use config::{
+    memory::{MemoryConsumer, memory_budget},
+    meta::{
+        service_identity::{ServiceKey, VersionImage},
+        stream::StreamType,
+    },
 };
 use infra::table::{entity::service_version_deploys::Model, service_version_deploys as table};
 use o2_enterprise::enterprise::service_identity::{
@@ -29,7 +32,7 @@ use o2_enterprise::enterprise::service_identity::{
     signals::{
         mappers::{self, K1Observation, PodRow, SignalRow, WindowCtx},
         series::{
-            Kind, L_ENV, L_IMAGE, L_SERVICE, L_SOURCE, L_STATUS, L_VERSION, L_WHERE, M_POD_SPANS,
+            L_ENV, L_IMAGE, L_SERVICE, L_SOURCE, L_STATUS, L_VERSION, L_WHERE, M_POD_SPANS,
             M_REQUESTS, M_RUM_VIEWS, STATUS_ERROR,
         },
         sql,
@@ -42,18 +45,15 @@ use serde_json::json;
 use super::{
     aggregator,
     metrics::{self, ArmGrid},
-    processor::{self, Ownership},
+    processor::{self, Ownership, SignalStep, measured},
 };
 
 // Detection reads this many closed windows, so a new transition never starts earlier.
 pub(super) const RING_WINDOWS: i64 = 8;
 // The day the K8s entry anchor and the verdict-event dedupe look back over.
 const HISTORY_US: i64 = 86_400_000_000;
-// Past its derived bounds an org keeps no history and reads its day from storage every window.
-const MAX_HISTORY_IMAGES: usize = 25_000;
-const HISTORY_EVENTS_PER_SERVICE: usize = 2;
-const HISTORY_EVENTS_FLOOR: usize = 1_000;
-const HISTORY_EVENTS_CAP: usize = 5_000;
+// A day's byte estimate counts each map entry's inline size twice, for B-tree node slack.
+const BTREE_SLACK: usize = 2;
 // K1 samples land up to a scrape interval plus the collector's export retries late.
 const K1_LATENESS_US: i64 = 600_000_000;
 // A sample later than the lateness margin reaches the kept day only at a rebuild.
@@ -64,6 +64,8 @@ const K1_STREAMS: [&str; 2] = ["kube_pod_container_info", "k8s_container_ready"]
 static HISTORY: LazyLock<Mutex<HashMap<String, OrgHistory>>> = LazyLock::new(Default::default);
 // The producer's own rows of the last RING_WINDOWS windows per org, under their service key.
 static RINGS: LazyLock<Mutex<HashMap<String, WindowRows>>> = LazyLock::new(Default::default);
+// Orgs whose day did not fit at their last keep, so the quota warning logs once per overflow.
+static OVER_QUOTA: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 type WindowRows = BTreeMap<i64, Vec<SignalRow>>;
 
@@ -238,8 +240,11 @@ pub(super) struct OrgHistory {
     built: i64,
     interval: i64,
     pods: BTreeMap<PodKey, (i64, i64, PodRow)>,
-    images: BTreeMap<(usize, i64), Vec<K1Observation>>,
+    /// Each K1 identity once with its sorted buckets, a bucket once per read row that saw it.
+    images: BTreeMap<(usize, K1Key), Vec<i64>>,
     events: BTreeMap<(String, String), (EventRank, serde_json::Value)>,
+    /// [`Self::bytes`] as of when the day was kept.
+    held: usize,
 }
 
 impl OrgHistory {
@@ -273,11 +278,12 @@ impl OrgHistory {
         }
     }
 
-    /// Keeps the newest row per (deploy, event), as the events read's ROW_NUMBER does.
-    fn merge_event(&mut self, row: serde_json::Value) {
+    /// Keeps the newest row per (deploy, event), as the events read's ROW_NUMBER does; returns
+    /// the change in [`Self::bytes`].
+    fn merge_event(&mut self, row: serde_json::Value) -> isize {
         let (Some(deploy), Some(event)) = (row["deploy_key"].as_str(), row["event"].as_str())
         else {
-            return;
+            return 0;
         };
         let key = (deploy.to_string(), event.to_string());
         let rank = (
@@ -285,53 +291,84 @@ impl OrgHistory {
             row["generation"].as_i64().unwrap_or_default(),
             row["written_at"].as_i64().unwrap_or_default(),
         );
-        if self
-            .events
-            .get(&key)
-            .is_none_or(|(stored, _)| *stored <= rank)
-        {
-            self.events.insert(key, (rank, row));
+        let stored = self.events.get(&key);
+        if !stored.is_none_or(|(stored, _)| *stored <= rank) {
+            return 0;
         }
+        let grown = event_bytes(&key, &row) as isize
+            - stored.map_or(0, |(_, old)| event_bytes(&key, old)) as isize;
+        self.events.insert(key, (rank, row));
+        grown
     }
 
     /// Replaces one stream's buckets in `[start, end)` with a fresh read of them.
-    fn put_images(&mut self, stream: usize, start: i64, end: i64, images: Vec<K1Observation>) {
-        self.images
-            .retain(|(index, bucket), _| *index != stream || *bucket < start || *bucket >= end);
-        for image in images {
-            self.images
-                .entry((stream, image.window_start))
-                .or_default()
-                .push(image);
+    fn put_images(&mut self, stream: usize, start: i64, end: i64, images: Vec<(K1Key, Vec<i64>)>) {
+        for ((index, _), buckets) in &mut self.images {
+            if *index == stream {
+                buckets.retain(|bucket| *bucket < start || *bucket >= end);
+            }
         }
+        for (key, buckets) in images {
+            self.images
+                .entry((stream, key))
+                .or_default()
+                .extend(buckets);
+        }
+        self.images.retain(|_, buckets| {
+            buckets.sort_unstable();
+            !buckets.is_empty()
+        });
     }
 
     fn prune(&mut self) {
         let from = self.end - HISTORY_US;
         self.pods.retain(|key, _| key.0 >= from);
-        self.images.retain(|(_, bucket), _| *bucket >= from);
+        self.images.retain(|_, buckets| {
+            buckets.retain(|bucket| *bucket >= from);
+            buckets.shrink_to_fit();
+            !buckets.is_empty()
+        });
         self.events.retain(|_, (rank, _)| rank.0 >= from);
     }
 
-    /// Entries past the bounds derived from the org's service count (D229).
-    fn overflow(&self) -> u64 {
-        let services: BTreeSet<&str> = self
-            .pods
-            .values()
-            .map(|(_, _, row)| row.service.as_str())
-            .chain(
-                self.events
-                    .values()
-                    .filter_map(|(_, row)| row["service"].as_str()),
-            )
-            .collect();
-        let pods = Kind::Pod.bound(services.len(), 0);
-        let events = (HISTORY_EVENTS_PER_SERVICE * services.len())
-            .clamp(HISTORY_EVENTS_FLOOR, HISTORY_EVENTS_CAP);
-        let images: usize = self.images.values().map(Vec::len).sum();
-        (self.pods.len().saturating_sub(pods)
-            + images.saturating_sub(MAX_HISTORY_IMAGES)
-            + self.events.len().saturating_sub(events)) as u64
+    /// Estimated bytes: each entry's inline size times [`BTREE_SLACK`], plus its heap by capacity.
+    fn bytes(&self) -> usize {
+        let pods = self.pods.iter().map(|(key, (_, _, row))| {
+            BTREE_SLACK * size_of::<(PodKey, (i64, i64, PodRow))>()
+                + heap(&[&key.1, &key.2, &key.3, &key.4, &key.5, &key.6, &key.7])
+                + heap(&[
+                    &row.cluster,
+                    &row.source_stream,
+                    &row.k8s_cluster,
+                    &row.k8s_namespace,
+                    &row.k8s_pod,
+                    &row.k8s_workload,
+                    &row.k8s_workload_kind,
+                    &row.k8s_container,
+                    &row.service,
+                    &row.where_key,
+                    &row.env,
+                    &row.version,
+                ])
+        });
+        let images = self.images.iter().map(|((_, key), buckets)| {
+            BTREE_SLACK * size_of::<((usize, K1Key), Vec<i64>)>()
+                + heap(&[&key.0, &key.1, &key.2, &key.3, &key.4, &key.5])
+                + key.6.as_ref().map_or(0, String::capacity)
+                + key.7.as_ref().map_or(0, String::capacity)
+                + buckets.capacity() * size_of::<i64>()
+        });
+        let events = self
+            .events
+            .iter()
+            .map(|(key, (_, row))| event_bytes(key, row));
+        pods.chain(images).chain(events).sum()
+    }
+
+    /// Pods, K1 observations as the per-bucket read returned them, and events.
+    fn entries(&self) -> u64 {
+        (self.pods.len() + self.images.values().map(Vec::len).sum::<usize>() + self.events.len())
+            as u64
     }
 
     fn pods(&self) -> Vec<PodRow> {
@@ -342,16 +379,30 @@ impl OrgHistory {
     fn presence(&self) -> [Vec<K1Observation>; 2] {
         std::array::from_fn(|index| {
             let bucket = self.end - (2 - index as i64) * self.interval;
-            (0..K1_STREAMS.len())
-                .filter_map(|stream| self.images.get(&(stream, bucket)))
-                .flatten()
-                .cloned()
+            self.images
+                .iter()
+                .flat_map(|((_, key), buckets)| {
+                    let seen = buckets.partition_point(|at| *at <= bucket)
+                        - buckets.partition_point(|at| *at < bucket);
+                    std::iter::repeat_n(key, seen).map(move |key| k1_observation(key, bucket))
+                })
                 .collect()
         })
     }
 
+    /// One observation per identity per bucket, ordered by stream and bucket.
     fn images(&self) -> Vec<K1Observation> {
-        self.images.values().flatten().cloned().collect()
+        let mut seen: Vec<(usize, i64, &K1Key)> = self
+            .images
+            .iter()
+            .flat_map(|((stream, key), buckets)| {
+                buckets.iter().map(move |bucket| (*stream, *bucket, key))
+            })
+            .collect();
+        seen.sort_by_key(|(stream, bucket, _)| (*stream, *bucket));
+        seen.into_iter()
+            .map(|(_, bucket, key)| k1_observation(key, bucket))
+            .collect()
     }
 
     fn events(&self) -> Vec<serde_json::Value> {
@@ -363,6 +414,8 @@ impl OrgHistory {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Kept {
     pub ring: BTreeMap<i64, Vec<SignalRow>>,
+    // Keyed apart from the per-bucket `history` of older snapshots, which so restores as no day.
+    #[serde(rename = "day")]
     pub history: Option<KeptHistory>,
 }
 
@@ -373,7 +426,7 @@ pub(super) struct KeptHistory {
     built: i64,
     interval: i64,
     pods: Vec<(PodKey, (i64, i64, PodRow))>,
-    images: Vec<((usize, i64), Vec<K1Observation>)>,
+    images: Vec<((usize, K1Key), Vec<i64>)>,
     events: Vec<((String, String), (EventRank, serde_json::Value))>,
 }
 
@@ -392,14 +445,17 @@ impl From<&OrgHistory> for KeptHistory {
 
 impl From<KeptHistory> for OrgHistory {
     fn from(kept: KeptHistory) -> Self {
-        Self {
+        let mut history = Self {
             end: kept.end,
             built: kept.built,
             interval: kept.interval,
             pods: kept.pods.into_iter().collect(),
             images: kept.images.into_iter().collect(),
             events: kept.events.into_iter().collect(),
-        }
+            held: 0,
+        };
+        history.held = history.bytes();
+        history
     }
 }
 
@@ -414,6 +470,18 @@ pub(super) type Day = (
 type PodKey = (i64, String, String, String, String, String, String, String);
 /// `_timestamp, generation, written_at`, the order the events read ranks rows by.
 type EventRank = (i64, i64, i64);
+/// A K1 observation without its window:
+/// `source_stream, namespace, pod, container, k8s_cluster, version, image, image_ref`.
+type K1Key = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
 
 pub(super) async fn detect(
     org: &str,
@@ -423,29 +491,47 @@ pub(super) async fn detect(
     current_pods: &[PodRow],
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<Ring> {
-    let conn = infra::db::get_orm_client_rw().await;
-    ownership.check().await?;
-    let epoch = if current_rows.is_empty() {
-        infra::db::get_db()
-            .await
-            .get_with_revision(&format!("/service_signals/epoch/{org}"))
-            .await?
-            .map(|(value, _)| Ok::<_, anyhow::Error>(std::str::from_utf8(&value)?.parse::<i64>()?))
-            .transpose()?
-            .unwrap_or(end - interval)
-    } else {
-        epoch(org, end - interval).await?
-    };
+    let (conn, epoch) = measured(SignalStep::DetectMeta, async {
+        let conn = infra::db::get_orm_client_rw().await;
+        ownership.check().await?;
+        let epoch = if current_rows.is_empty() {
+            infra::db::get_db()
+                .await
+                .get_with_revision(&format!("/service_signals/epoch/{org}"))
+                .await?
+                .map(|(value, _)| {
+                    Ok::<_, anyhow::Error>(std::str::from_utf8(&value)?.parse::<i64>()?)
+                })
+                .transpose()?
+                .unwrap_or(end - interval)
+        } else {
+            epoch(org, end - interval).await?
+        };
+        Ok::<_, anyhow::Error>((conn, epoch))
+    })
+    .await?;
     let live = Live::of(current_rows, current_pods);
-    let rows = ring_rows(org, end, interval, &live.rows).await?;
-    let day = day_history(org, end, interval, &live.pods, ownership).await?;
+    let rows = measured(
+        SignalStep::DetectRead,
+        ring_rows(org, end, interval, &live.rows),
+    )
+    .await?;
+    let day = measured(
+        SignalStep::DetectRead,
+        day_history(org, end, interval, &live.pods, ownership),
+    )
+    .await?;
     let ring = Ring::new(rows, epoch, end, interval, day);
     for (key, place) in &ring.scopes() {
         let scope = key.scope_key(org, place);
-        let stored =
-            table::history(conn, org, &scope, Some(&config::get_cluster_name()), 1000).await?;
+        let (stored, current) = measured(SignalStep::DetectRead, async {
+            let cluster = config::get_cluster_name();
+            let stored = table::history(conn, org, &scope, Some(&cluster), 1000).await?;
+            let current = table::current(conn, org, &scope, &cluster).await?;
+            Ok::<_, anyhow::Error>((stored, current))
+        })
+        .await?;
         let history: Vec<Transition> = stored.iter().map(transition).collect::<Result<_, _>>()?;
-        let current = table::current(conn, org, &scope, &config::get_cluster_name()).await?;
         let serving: Vec<ServingVersion> = current
             .as_ref()
             .map(|r| serde_json::from_str(&r.full_serving))
@@ -472,7 +558,7 @@ pub(super) async fn detect(
             serving: serving.clone(),
             current: current.as_ref().map(transition).transpose()?,
             history,
-            first_seen: first_seen(org, &display, place).await?,
+            first_seen: measured(SignalStep::DetectMeta, first_seen(org, &display, place)).await?,
             pod_entries: pod_entries(&ring, key, place, &anchors),
         };
         let result = deploys::detect(&input);
@@ -498,30 +584,33 @@ pub(super) async fn detect(
                 .collect();
             updates.push(model(&entry, &full)?);
         }
-        put_scope_updates(updates, |updates| async move {
-            ownership.check().await?;
-            let updates = table::put_fenced_batch(
-                conn,
-                org,
-                &config::get_cluster_name(),
-                ownership.generation,
-                updates,
-            )
-            .await?;
-            db::service_identity_sync::publish_chunked(
-                updates
-                    .iter()
-                    .map(serde_json::to_value)
-                    .collect::<Result<Vec<_>, _>>()?,
-                524_288,
-                |rows| config::meta::service_identity::ServiceIdentityMessage::DeployPut {
-                    org_id: org.into(),
-                    rows,
-                },
-            )
-            .await;
-            Ok(())
-        })
+        measured(
+            SignalStep::DetectMeta,
+            put_scope_updates(updates, |updates| async move {
+                ownership.check().await?;
+                let updates = table::put_fenced_batch(
+                    conn,
+                    org,
+                    &config::get_cluster_name(),
+                    ownership.generation,
+                    updates,
+                )
+                .await?;
+                db::service_identity_sync::publish_chunked(
+                    updates
+                        .iter()
+                        .map(serde_json::to_value)
+                        .collect::<Result<Vec<_>, _>>()?,
+                    524_288,
+                    |rows| config::meta::service_identity::ServiceIdentityMessage::DeployPut {
+                        org_id: org.into(),
+                        rows,
+                    },
+                )
+                .await;
+                Ok(())
+            }),
+        )
         .await?;
     }
     Ok(ring)
@@ -595,7 +684,7 @@ where
             written_at: end,
             cluster: config::get_cluster_name(),
         };
-        history.put_images(index, from, end, k1_buckets(&ctx, hits)?);
+        history.put_images(index, from, end, k1_identities(&ctx, hits)?);
     }
     for pod in pods {
         history.merge_pod(generation, pod.clone());
@@ -608,16 +697,26 @@ where
 /// Adds an event this node wrote for window `end` to the org's history, as a later read would.
 pub(super) fn remember_event(org: &str, end: i64, row: &serde_json::Value) {
     let mut histories = HISTORY.lock().expect("service signals history");
-    if let Some(history) = histories.get_mut(org)
-        && history.end == end
+    if histories.get(org).is_some_and(|history| history.end == end)
+        && let Some(mut history) = histories.remove(org)
     {
-        history.merge_event(row.clone());
-        let overflow = history.overflow();
-        if overflow > 0 {
-            histories.remove(org);
-            super::writer::count_dropped(org, super::writer::KIND_HISTORY, overflow);
-        }
+        let bytes = history
+            .held
+            .saturating_add_signed(history.merge_event(row.clone()));
+        let quota = memory_budget().quota(MemoryConsumer::ServiceVersionsDetect);
+        let dropped = keep(&mut histories, org, history, bytes, quota);
+        super::writer::count_dropped(org, super::writer::KIND_HISTORY, dropped);
     }
+}
+
+/// Bytes the kept days of this node hold, each by its estimate when it was kept.
+pub fn history_bytes() -> usize {
+    HISTORY
+        .lock()
+        .expect("service signals history")
+        .values()
+        .map(|history| history.held)
+        .sum()
 }
 
 /// Drops the history of every org `keep` rejects.
@@ -626,6 +725,10 @@ pub(super) fn forget_history(keep: impl Fn(&str) -> bool) {
         .lock()
         .expect("service signals history")
         .retain(|org, _| keep(org));
+    OVER_QUOTA
+        .lock()
+        .expect("service signals over quota")
+        .retain(|org| keep(org));
 }
 
 pub(super) fn kept(org: &str) -> Kept {
@@ -644,7 +747,8 @@ pub(super) fn kept(org: &str) -> Kept {
     }
 }
 
-pub(super) fn restore(org: &str, kept: Kept) {
+/// Restores the org's ring, and its day only when [`keep`] admits it under `quota`.
+pub(super) fn restore(org: &str, kept: Kept, quota: usize) {
     if !kept.ring.is_empty() {
         RINGS
             .lock()
@@ -652,10 +756,16 @@ pub(super) fn restore(org: &str, kept: Kept) {
             .insert(org.to_string(), kept.ring);
     }
     if let Some(history) = kept.history {
-        HISTORY
-            .lock()
-            .expect("service signals history")
-            .insert(org.to_string(), history.into());
+        let history = OrgHistory::from(history);
+        let bytes = history.held;
+        let dropped = keep(
+            &mut HISTORY.lock().expect("service signals history"),
+            org,
+            history,
+            bytes,
+            quota,
+        );
+        super::writer::count_dropped(org, super::writer::KIND_HISTORY, dropped);
     }
 }
 
@@ -965,20 +1075,13 @@ async fn presence_stream(
             ownership.check().await?;
         }
         let to = if index == 2 { end } else { from + interval };
-        let hits = processor::query(
-            org,
-            StreamType::Metrics,
-            sql::build_k1_sql(stream, from, to, &cols).map(|sql| {
-                if index == 2 {
-                    bucketed_k1_sql(&sql, interval)
-                } else {
-                    sql
-                }
-            }),
-            from,
-            to,
-        )
-        .await?;
+        let k1 = sql::build_k1_sql(stream, from, to, &cols);
+        let sql = if index == 2 {
+            k1.map(|sql| compact_k1_sql(&sql, interval)).transpose()?
+        } else {
+            k1
+        };
+        let hits = processor::query(org, StreamType::Metrics, sql, from, to).await?;
         let ctx = WindowCtx {
             org_id: org.into(),
             source_stream: stream.into(),
@@ -988,7 +1091,15 @@ async fn presence_stream(
             cluster: config::get_cluster_name(),
         };
         if index == 2 {
-            images.extend(k1_buckets(&ctx, hits)?);
+            images.extend(
+                k1_identities(&ctx, hits)?
+                    .into_iter()
+                    .flat_map(|(key, buckets)| {
+                        buckets
+                            .into_iter()
+                            .map(move |bucket| k1_observation(&key, bucket))
+                    }),
+            );
         } else {
             windows[index] = mappers::map_k1(&ctx, &hits);
         }
@@ -1082,15 +1193,53 @@ async fn day_history(
         history.images(),
         history.events(),
     );
-    let overflow = history.overflow();
-    if overflow == 0 {
-        HISTORY
-            .lock()
-            .expect("service signals history")
-            .insert(org.to_string(), history);
-    }
-    super::writer::count_dropped(org, super::writer::KIND_HISTORY, overflow);
+    let bytes = history.bytes();
+    let dropped = keep(
+        &mut HISTORY.lock().expect("service signals history"),
+        org,
+        history,
+        bytes,
+        memory_budget().quota(MemoryConsumer::ServiceVersionsDetect),
+    );
+    super::writer::count_dropped(org, super::writer::KIND_HISTORY, dropped);
     Ok(day)
+}
+
+/// Keeps the org's whole day of `bytes` when it fits `quota` beside the other kept days, else
+/// none of it; returns the entries not kept.
+fn keep(
+    histories: &mut HashMap<String, OrgHistory>,
+    org: &str,
+    mut history: OrgHistory,
+    bytes: usize,
+    quota: usize,
+) -> u64 {
+    let others: usize = histories
+        .iter()
+        .filter(|(other, _)| other.as_str() != org)
+        .map(|(_, kept)| kept.held)
+        .sum();
+    if quota == 0 || others.saturating_add(bytes) > quota {
+        histories.remove(org);
+        if quota > 0
+            && OVER_QUOTA
+                .lock()
+                .expect("service signals over quota")
+                .insert(org.to_string())
+        {
+            log::warn!(
+                "[ServiceVersions] org {org}: day of {bytes} bytes does not fit the {quota} byte quota beside {others} bytes of other orgs; it is read from storage every window, raise ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT"
+            );
+        }
+        return history.entries();
+    }
+    OVER_QUOTA
+        .lock()
+        .expect("service signals over quota")
+        .remove(org);
+    history.held = bytes;
+    histories.insert(org.to_string(), history);
+    0
 }
 
 /// One history read against storage; a stream not written yet reads as empty.
@@ -1116,7 +1265,8 @@ async fn read_history(
                 .map(|field| field.name().clone())
                 .collect();
             let sql = sql::build_k1_sql(stream, start, end, &cols)
-                .map(|sql| bucketed_k1_sql(&sql, interval));
+                .map(|sql| compact_k1_sql(&sql, interval))
+                .transpose()?;
             processor::query(org, StreamType::Metrics, sql, start, end).await
         }
     }
@@ -1327,33 +1477,107 @@ pub(super) fn forget_rings(keep: impl Fn(&str) -> bool) {
         .retain(|org, _| keep(org));
 }
 
-/// Tags each K1 row with its window, so one read covers many windows.
-fn bucketed_k1_sql(sql: &str, interval: i64) -> String {
-    sql.replacen(
-        "SELECT DISTINCT ",
-        &format!(
-            "SELECT DISTINCT CAST(FLOOR(_timestamp / {interval}) AS BIGINT) * {interval} AS presence_window, "
-        ),
-        1,
+/// Groups the K1 read by identity, with the windows each identity was seen in as one array.
+fn compact_k1_sql(sql: &str, interval: i64) -> anyhow::Result<String> {
+    let (columns, from) = sql
+        .strip_prefix("SELECT DISTINCT ")
+        .and_then(|rest| rest.split_once(" FROM "))
+        .ok_or_else(|| anyhow::anyhow!("K1 read without a DISTINCT column list: {sql}"))?;
+    let groups: Vec<&str> = columns
+        .split(", ")
+        .map(|column| column.rsplit_once(" AS ").map_or(column, |(expr, _)| expr))
+        .collect();
+    Ok(format!(
+        "SELECT {columns}, array_agg(DISTINCT CAST(FLOOR(_timestamp / {interval}) AS BIGINT) * {interval}) AS presence_windows FROM {from} GROUP BY {}",
+        groups.join(", ")
+    ))
+}
+
+/// K1 hits of a grouped read, each identity mapped once with the buckets it was seen in.
+fn k1_identities(
+    ctx: &WindowCtx,
+    hits: Vec<serde_json::Value>,
+) -> anyhow::Result<Vec<(K1Key, Vec<i64>)>> {
+    let mut identities = Vec::new();
+    for hit in hits {
+        let buckets = hit["presence_windows"]
+            .as_array()
+            .and_then(|buckets| buckets.iter().map(serde_json::Value::as_i64).collect())
+            .ok_or_else(|| anyhow::anyhow!("K1 history missing windows"))?;
+        if let Some(image) = mappers::map_k1(ctx, &[hit]).pop() {
+            identities.push((k1_key(image), buckets));
+        }
+    }
+    Ok(identities)
+}
+
+fn k1_key(image: K1Observation) -> K1Key {
+    let K1Observation {
+        source_stream,
+        window_start: _,
+        namespace,
+        pod,
+        container,
+        k8s_cluster,
+        version,
+        image,
+        image_ref,
+    } = image;
+    (
+        source_stream,
+        namespace,
+        pod,
+        container,
+        k8s_cluster,
+        version,
+        image,
+        image_ref,
     )
 }
 
-/// K1 hits of a bucketed read, each an observation of its own window.
-fn k1_buckets(ctx: &WindowCtx, hits: Vec<serde_json::Value>) -> anyhow::Result<Vec<K1Observation>> {
-    let mut images = Vec::new();
-    for hit in hits {
-        let window_start = hit["presence_window"]
-            .as_i64()
-            .ok_or_else(|| anyhow::anyhow!("K1 history missing window"))?;
-        images.extend(mappers::map_k1(
-            &WindowCtx {
-                window_start,
-                ..ctx.clone()
-            },
-            &[hit],
-        ));
+fn k1_observation(key: &K1Key, window_start: i64) -> K1Observation {
+    let (source_stream, namespace, pod, container, k8s_cluster, version, image, image_ref) =
+        key.clone();
+    K1Observation {
+        source_stream,
+        window_start,
+        namespace,
+        pod,
+        container,
+        k8s_cluster,
+        version,
+        image,
+        image_ref,
     }
-    Ok(images)
+}
+
+fn event_bytes((deploy, event): &(String, String), row: &serde_json::Value) -> usize {
+    BTREE_SLACK * size_of::<((String, String), (EventRank, serde_json::Value))>()
+        + heap(&[deploy, event])
+        + value_heap(row)
+}
+
+fn heap(texts: &[&String]) -> usize {
+    texts.iter().map(|text| text.capacity()).sum()
+}
+
+fn value_heap(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::String(text) => text.capacity(),
+        serde_json::Value::Array(items) => {
+            items.capacity() * size_of::<serde_json::Value>()
+                + items.iter().map(value_heap).sum::<usize>()
+        }
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .map(|(name, field)| {
+                BTREE_SLACK * size_of::<(String, serde_json::Value)>()
+                    + name.len()
+                    + value_heap(field)
+            })
+            .sum(),
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
@@ -1591,6 +1815,44 @@ mod tests {
             }
             kept.into_values().collect()
         }
+        // Distinct hits of `stream` in `[start, end)`, as the per-bucket read returned them.
+        fn distinct(
+            images: &[(&str, serde_json::Value)],
+            stream: &str,
+            start: i64,
+            end: i64,
+        ) -> Vec<serde_json::Value> {
+            let mut hits: Vec<serde_json::Value> = Vec::new();
+            for (name, hit) in images {
+                let bucket = hit["presence_window"].as_i64().unwrap();
+                if *name == stream && (start..end).contains(&bucket) && !hits.contains(hit) {
+                    hits.push(hit.clone());
+                }
+            }
+            hits
+        }
+        // The compact read: one row per identity with the windows it was seen in.
+        fn grouped(hits: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+            let mut groups: Vec<(serde_json::Value, Vec<serde_json::Value>)> = Vec::new();
+            for mut hit in hits {
+                let bucket = hit
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("presence_window")
+                    .unwrap();
+                match groups.iter_mut().find(|(identity, _)| *identity == hit) {
+                    Some((_, buckets)) => buckets.push(bucket),
+                    None => groups.push((hit, vec![bucket])),
+                }
+            }
+            groups
+                .into_iter()
+                .map(|(mut identity, buckets)| {
+                    identity["presence_windows"] = json!(buckets);
+                    identity
+                })
+                .collect()
+        }
         let read = |request: HistoryRead| {
             let at = |row: &serde_json::Value, field: &str| row[field].as_i64().unwrap();
             let rows = match request {
@@ -1636,16 +1898,7 @@ mod tests {
                     },
                 ),
                 HistoryRead::Images { stream, start, end } => {
-                    let mut hits: Vec<serde_json::Value> = Vec::new();
-                    for (name, hit) in images.lock().unwrap().iter() {
-                        if *name == stream
-                            && (start..end).contains(&at(hit, "presence_window"))
-                            && !hits.contains(hit)
-                        {
-                            hits.push(hit.clone());
-                        }
-                    }
-                    hits
+                    grouped(distinct(&images.lock().unwrap(), stream, start, end))
                 }
             };
             async move { Ok(rows) }
@@ -1715,6 +1968,14 @@ mod tests {
                         hit(end - 3 * interval, format!("later-{window}")),
                     ));
                 }
+                // Two read rows that map to one observation, which is then seen twice.
+                if window % 11 == 0 {
+                    for pod in [json!(null), json!("")] {
+                        let mut twin = hit(end - interval, String::new());
+                        twin["pod"] = pod;
+                        images.lock().unwrap().push((K1_STREAMS[0], twin));
+                    }
+                }
                 let mut history = load_history(
                     "org",
                     kept.take(),
@@ -1753,6 +2014,45 @@ mod tests {
             assert_eq!(debug(kept), debug(restarted));
         }
         assert_eq!(kept.events(), restarted.events());
+        // Today's per-bucket read of the same hits, each hit mapped in its own window.
+        let per_bucket: Vec<K1Observation> = K1_STREAMS
+            .iter()
+            .flat_map(|stream| {
+                let hits = distinct(
+                    &images.lock().unwrap(),
+                    stream,
+                    last_end - HISTORY_US,
+                    last_end,
+                );
+                hits.into_iter().flat_map(move |hit| {
+                    let ctx = WindowCtx {
+                        org_id: "org".into(),
+                        source_stream: stream.to_string(),
+                        window_start: hit["presence_window"].as_i64().unwrap(),
+                        window_secs: interval / 1_000_000,
+                        written_at: last_end,
+                        cluster: String::new(),
+                    };
+                    mappers::map_k1(&ctx, &[hit])
+                })
+            })
+            .collect();
+        assert_eq!(debug(restarted.images()), debug(per_bucket.clone()));
+        for (index, presence) in restarted.presence().into_iter().enumerate() {
+            let bucket = last_end - (2 - index as i64) * interval;
+            let expected = per_bucket
+                .iter()
+                .filter(|image| image.window_start == bucket)
+                .cloned()
+                .collect();
+            assert_eq!(debug(presence), debug(expected));
+        }
+        assert!(
+            restarted
+                .images()
+                .windows(2)
+                .any(|pair| pair[0] == pair[1] && pair[0].pod.is_empty())
+        );
         assert_eq!(kept.pods().len(), 288 * 3);
         assert!(!kept.images().is_empty() && !kept.presence()[1].is_empty());
         assert!(
@@ -1774,7 +2074,9 @@ mod tests {
                     .lock()
                     .unwrap()
                     .iter()
-                    .filter(|hit| (start..end).contains(&hit["presence_window"].as_i64().unwrap()))
+                    .filter(|hit| {
+                        (start..end).contains(&hit["presence_windows"][0].as_i64().unwrap())
+                    })
                     .cloned()
                     .collect(),
                 HistoryRead::Pods { .. } => {
@@ -1787,7 +2089,7 @@ mod tests {
         };
         let hit = |bucket: i64, pod: &str| {
             json!({
-                "presence_window": bucket,
+                "presence_windows": [bucket],
                 "image": "registry/svc:v1",
                 "namespace": "ns",
                 "pod": pod,
@@ -1851,37 +2153,127 @@ mod tests {
         );
     }
 
-    #[test]
-    fn history_bounds_follow_the_service_count_and_count_what_is_dropped() {
-        let event = |deploy: usize, service: usize| json!({"deploy_key": deploy.to_string(), "event": "frozen", "service": format!("s{service}")});
-        let mut few = OrgHistory::default();
-        for deploy in 0..=1_000 {
-            few.merge_event(event(deploy, 0));
-        }
-        // One service: the floor of 1,000 events applies.
-        assert!(few.overflow() > 0);
-        let mut many = OrgHistory::default();
-        for deploy in 0..1_200 {
-            many.merge_event(event(deploy, deploy % 600));
-        }
-        assert_eq!(many.overflow(), 0);
-        many.merge_event(event(1_200, 0));
-        assert_eq!(many.overflow(), 1);
-        let org = "history-bound-org";
-        let mut kept = OrgHistory {
-            end: 10,
-            ..OrgHistory::default()
+    #[tokio::test]
+    async fn a_day_is_kept_whole_while_it_fits_the_quota_and_counted_dropped_otherwise() {
+        let interval = 300_000_000;
+        let end = 1_000 * interval;
+        let windows: Vec<i64> = (end - HISTORY_US..end).step_by(interval as usize).collect();
+        let reads = std::sync::Mutex::new(Vec::new());
+        // 21 pods a window and 100 containers all day: 6,048 pods and 28,800 K1 observations.
+        let read = |request: HistoryRead| {
+            reads.lock().unwrap().push(request);
+            let seen = |start: i64, end: i64| {
+                windows
+                    .iter()
+                    .copied()
+                    .filter(move |at| (start..end).contains(at))
+            };
+            let rows: Vec<serde_json::Value> = match request {
+                HistoryRead::Pods { start, end } => seen(start, end)
+                    .flat_map(|at| {
+                        (0..21).map(move |pod| {
+                            let mut row = PodRow {
+                                timestamp: at,
+                                service: "svc".into(),
+                                k8s_pod: format!("pod-{pod}"),
+                                ..Default::default()
+                            }
+                            .to_json();
+                            row["generation"] = json!(1);
+                            row
+                        })
+                    })
+                    .collect(),
+                HistoryRead::Images { stream, start, end } if stream == K1_STREAMS[0] => (0..100)
+                    .map(|pod| {
+                        json!({
+                            "namespace": "ns",
+                            "pod": format!("pod-{pod}"),
+                            "container": "app",
+                            "image": "registry/svc:v1",
+                            "k8s_cluster": "k1",
+                            "presence_windows": seen(start, end).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            async move { Ok(rows) }
         };
-        for deploy in 0..1_000 {
-            kept.merge_event(event(deploy, 0));
+        let day = load_history("org", None, end, interval, &[], 1, &read)
+            .await
+            .unwrap();
+        assert!(day.pods().len() > 5_000 && day.images().len() > 25_000);
+        let (bytes, entries) = (day.bytes(), day.entries());
+        for (others, quota, kept) in [
+            (0, bytes, true),
+            (0, bytes - 1, false),
+            (bytes, 2 * bytes, true),
+            (bytes, 2 * bytes - 1, false),
+        ] {
+            let other = OrgHistory {
+                held: others,
+                ..Default::default()
+            };
+            let mut histories = HashMap::from([("other".to_string(), other)]);
+            let dropped = keep(&mut histories, "org", day.clone(), bytes, quota);
+            assert_eq!(dropped, if kept { 0 } else { entries }, "{others} {quota}");
+            assert_eq!(
+                histories.get("org").map(OrgHistory::images),
+                kept.then(|| day.images()),
+                "{others} {quota}"
+            );
         }
-        HISTORY.lock().unwrap().insert(org.to_string(), kept);
-        let before = super::super::writer::dropped(org, super::super::writer::KIND_HISTORY);
-        remember_event(org, 10, &event(1_000, 0));
-        assert!(!HISTORY.lock().unwrap().contains_key(org));
+        let mut none = HashMap::new();
+        assert_eq!(keep(&mut none, "org", OrgHistory::default(), 0, 0), 0);
+        assert!(none.is_empty(), "a zero quota keeps no empty day either");
+        // Expired buckets release their slots, and the estimate charges what is allocated.
+        let mut expired = day.clone();
+        expired.end += HISTORY_US - interval;
+        expired.prune();
+        assert_eq!(expired.images().len(), 100);
+        assert_eq!(expired.bytes(), expired.clone().bytes());
+        let mut reserved = expired.clone();
+        reserved
+            .images
+            .values_mut()
+            .for_each(|buckets| buckets.reserve_exact(287));
+        assert!(reserved.bytes() >= expired.bytes() + 100 * 287 * size_of::<i64>());
+        // remember_event's estimate: an added or replacing event grows it by what merge returns.
+        for written_at in [1, 2] {
+            let before = expired.bytes();
+            let grown = expired.merge_event(json!({
+                "deploy_key": "d",
+                "event": "started",
+                "_timestamp": end,
+                "written_at": written_at,
+                "detail": "x".repeat(10 * written_at),
+            }));
+            assert_ne!(grown, 0);
+            assert_eq!(before.checked_add_signed(grown), Some(expired.bytes()));
+        }
+        let mut histories = HashMap::new();
+        keep(&mut histories, "org", day, bytes, bytes);
+        reads.lock().unwrap().clear();
+        let next = end + interval;
+        load_history(
+            "org",
+            histories.remove("org"),
+            next,
+            interval,
+            &[],
+            1,
+            &read,
+        )
+        .await
+        .unwrap();
         assert_eq!(
-            super::super::writer::dropped(org, super::super::writer::KIND_HISTORY) - before,
-            1
+            *reads.lock().unwrap(),
+            K1_STREAMS.map(|stream| HistoryRead::Images {
+                stream,
+                start: reread_from(next, interval),
+                end: next,
+            })
         );
     }
 
@@ -1921,6 +2313,7 @@ mod tests {
                 ring,
                 history: Some((&history).into()),
             },
+            usize::MAX,
         );
         writer::state(org).lock().await.last_end = Some(end);
         let taken = snapshot::capture(org, end, "previous-run", end).await;
@@ -1940,7 +2333,7 @@ mod tests {
             snapshot::accepts(&loaded.header, &expect, Some(end)),
             snapshot::Restore::All
         );
-        snapshot::install(loaded, snapshot::Restore::All);
+        snapshot::install(loaded, snapshot::Restore::All, usize::MAX);
         reads.lock().unwrap().clear();
         let previous = HISTORY.lock().unwrap().remove(org);
         load_history(org, previous, end + interval, interval, &[], 1, read)
@@ -1955,7 +2348,56 @@ mod tests {
             .await;
         assert_eq!(ring_reads, 0, "a restored ring is not read back");
         assert_eq!(writer::state(org).lock().await.last_end, Some(end));
+        // A snapshot holding an older node's per-bucket day restores its ring and no day.
+        let mut older = serde_json::to_value(&taken).unwrap();
+        let mut per_bucket = older["kept"]
+            .as_object_mut()
+            .unwrap()
+            .remove("day")
+            .unwrap();
+        per_bucket["images"] = json!([[[0, end - interval], [{
+            "source_stream": "metrics/kube_pod_container_info",
+            "window_start": end - interval,
+            "namespace": "ns",
+            "pod": "p",
+            "container": "app",
+            "k8s_cluster": "k1",
+            "version": "v1",
+        }]]]);
+        older["kept"]["history"] = per_bucket;
+        let bytes = zstd::encode_all(serde_json::to_vec(&older).unwrap().as_slice(), 3).unwrap();
+        std::fs::write(dir.join(format!("{org}.json.zst")), bytes).unwrap();
         forget_history(|o| o != org);
+        forget_rings(|o| o != org);
+        let loaded = snapshot::load_dir(&dir).pop().unwrap();
+        snapshot::install(loaded, snapshot::Restore::All, usize::MAX);
+        assert!(!HISTORY.lock().unwrap().contains_key(org));
+        assert!(RINGS.lock().unwrap().contains_key(org));
+        let orgs = [org, "snapshot-restart-other-org"];
+        let dropped = orgs.map(|o| writer::dropped(o, writer::KIND_HISTORY));
+        let day = || KeptHistory {
+            end,
+            interval,
+            images: vec![((0, K1Key::default()), vec![end - interval, end])],
+            ..Default::default()
+        };
+        let held = OrgHistory::from(day()).held;
+        for o in orgs {
+            let kept = Kept {
+                ring: BTreeMap::new(),
+                history: Some(day()),
+            };
+            restore(o, kept, 2 * held - 1);
+        }
+        assert_eq!(
+            orgs.map(|o| HISTORY.lock().unwrap().contains_key(o)),
+            [true, false]
+        );
+        assert_eq!(
+            orgs.map(|o| writer::dropped(o, writer::KIND_HISTORY)),
+            [dropped[0], dropped[1] + 2]
+        );
+        forget_history(|o| !orgs.contains(&o));
         forget_rings(|o| o != org);
         writer::forget(|o| o != org);
         std::fs::remove_file(dir.join(format!("{org}.json.zst"))).unwrap();
@@ -1982,6 +2424,7 @@ mod tests {
                 ring: BTreeMap::new(),
                 history: Some((&history).into()),
             },
+            usize::MAX,
         );
         writer::state(org).lock().await.last_end = Some(end);
         let taken = snapshot::capture(org, end, "previous-run", end).await;
@@ -2001,7 +2444,7 @@ mod tests {
         let loaded = snapshot::load_dir(&dir).pop().unwrap();
         let kind = snapshot::accepts(&loaded.header, &expect, Some(cursor));
         assert_eq!(kind, snapshot::Restore::History);
-        snapshot::install(loaded, kind);
+        snapshot::install(loaded, kind, usize::MAX);
         assert_eq!(
             writer::state(org).lock().await.last_end,
             None,
@@ -2210,6 +2653,7 @@ mod tests {
         snapshot::install(
             snapshot::load_dir(&dir).pop().unwrap(),
             snapshot::Restore::All,
+            usize::MAX,
         );
         let cold = |start: i64, last: i64| {
             let ring: BTreeMap<i64, Vec<SignalRow>> = (1..RING_WINDOWS)
@@ -2397,5 +2841,48 @@ mod tests {
         input.current = Some(transition(&stored).unwrap());
         input.history = detection.transitions;
         assert!(deploys::detect(&input).transitions.is_empty());
+    }
+
+    #[test]
+    fn compact_k1_sql_groups_the_real_k1_read_of_both_streams() {
+        let null = "CAST(NULL AS VARCHAR)";
+        let cases = [
+            (
+                "kube_pod_container_info",
+                &["namespace", "pod", "container", "image"][..],
+                &["image_id", "k8s_cluster"][..],
+            ),
+            (
+                "k8s_container_ready",
+                &[
+                    "k8s_namespace_name",
+                    "k8s_pod_name",
+                    "k8s_container_name",
+                    "container_image_tag",
+                ][..],
+                &["image_id", "k8s_cluster"][..],
+            ),
+        ];
+        for (stream, identity, optional) in cases {
+            for with_optional in [true, false] {
+                let mut cols: HashSet<String> = identity.iter().map(|c| c.to_string()).collect();
+                if with_optional {
+                    cols.extend(optional.iter().map(|c| c.to_string()));
+                }
+                let k1 = sql::build_k1_sql(stream, 0, 600, &cols).unwrap();
+                let compact = compact_k1_sql(&k1, 300).unwrap();
+                let mut groups = identity.to_vec();
+                if with_optional {
+                    groups.extend(optional);
+                } else {
+                    groups.extend([null, null]);
+                }
+                let (select, group_by) = compact.split_once(" GROUP BY ").unwrap();
+                assert_eq!(group_by, groups.join(", "), "{stream} {with_optional}");
+                assert!(select.ends_with(&format!(
+                    r#"AS presence_windows FROM "{stream}" WHERE _timestamp >= 0 AND _timestamp < 600"#
+                )));
+            }
+        }
     }
 }

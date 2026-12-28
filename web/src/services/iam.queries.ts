@@ -47,6 +47,13 @@ export const rolesQuery = (org: string) =>
     staleTime: NORMAL_STALE_TIME,
   });
 
+export const quotaRolesQuery = (target: string) =>
+  queryOptions({
+    queryKey: iamKeys.quotaRoles(target),
+    queryFn: async () => (await getRoles("_meta", { targetOrg: target })).data,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
 export const resourcesQuery = (org: string) =>
   queryOptions({
     queryKey: iamKeys.resources(org),

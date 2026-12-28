@@ -392,6 +392,7 @@ const clear = () => {
       data-test="o-stat-strip-chip-row"
     >
       <!-- The padding keeps the chips' focus outline inside the scroll box, which clips both axes. -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only handles Escape and the arrow keys from the chips inside, which hold the focus -->
       <div
         ref="scrollRef"
         :role="roving ? 'toolbar' : 'group'"
@@ -421,6 +422,7 @@ const clear = () => {
           :description="item.description"
           :hide-value="hideValues"
           :dense="dense"
+          :clearable="item.clearable"
           :tabindex="chipTabindex(item)"
           :data-test="item.dataTest"
           @click="onChipClick(item)"

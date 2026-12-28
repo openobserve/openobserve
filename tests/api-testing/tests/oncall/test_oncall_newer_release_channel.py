@@ -22,7 +22,7 @@ def test_policy_with_a_newer_release_channel_is_refused_and_the_ladder_kept(onca
     rungs = before.json()["rungs"]
     assert rungs, "a new team starts with a generated ladder"
     edited = copy.deepcopy(rungs)
-    edited[0]["channels"] = [*edited[0]["channels"], "push"]
+    edited[0]["channels"] = [*edited[0]["channels"], "carrier_pigeon"]
 
     refused = oncall.set_policy(team, edited)
 

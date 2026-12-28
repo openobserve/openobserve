@@ -245,4 +245,20 @@ export class IngestionPage {
     // Return stream names so test can use them for selection
     return { streamA, streamB, testRunId: runId, results };
   }
+
+  /** Delete the logs streams ingestionJoinUnion created; throws listing every stream whose delete did not return 200. */
+  async deleteJoinUnionStreams(streams, request = this.page.request) {
+    const orgId = getOrgIdentifier();
+    const baseUrl = (process.env.ZO_BASE_URL || "").replace(/\/+$/, "");
+    const failed = [];
+    for (const streamName of streams.filter(Boolean)) {
+      const response = await request.delete(`${baseUrl}/api/${orgId}/streams/${streamName}?type=logs`, {
+        headers: getAuthHeaders(),
+      });
+      if (response.status() !== 200) failed.push(`${streamName} (${response.status()})`);
+    }
+    if (failed.length > 0) {
+      throw new Error(`deleteJoinUnionStreams: failed to delete ${failed.join(", ")}`);
+    }
+  }
 }

@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :tenant="tenant"
     :show-freshness="false"
     @date-change="setRange"
-    @refresh="refresh"
+    @refresh="onRefresh"
   >
     <OInlineNotice
       v-if="dashboardQuery.error.value"
@@ -42,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OSpinner v-else-if="!definition" />
     <RenderDashboardCharts
       v-else
-      :key="dashboard"
+      :key="`${dashboard}:${missingStreams}`"
       :dashboardData="definition"
       :currentTimeObj="currentTimeObj"
       :viewOnly="true"
@@ -67,6 +67,7 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import type { AiFactoryDashboardName } from "@/services/ai_factory";
 import { aiFactoryDashboardQuery } from "@/services/ai_factory.queries";
+import { streamNameListQuery } from "@/services/stream.queries";
 import { useI18nTyped } from "@/types/i18n";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
 import RenderDashboardCharts from "@/views/Dashboards/RenderDashboardCharts.vue";
@@ -75,6 +76,7 @@ const props = defineProps<{ dashboard: AiFactoryDashboardName }>();
 
 defineOptions({ name: "AiFactoryDashboardPage" });
 
+type DashboardVariable = { query_data?: { stream?: string; field?: string } | null };
 type VariablesManager = ReturnType<typeof useVariablesManager>;
 
 const { t } = useI18nTyped();
@@ -87,12 +89,39 @@ const dashboardQuery = useQuery(() => ({
   enabled: !!orgId.value,
 }));
 
+const streamsQuery = useQuery(() => ({
+  ...streamNameListQuery(orgId.value, "metrics"),
+  enabled: !!orgId.value,
+}));
+
+// A joined string, so a re-read list with the same names does not rebuild the dashboard.
+const missingStreams = computed(() => {
+  const streams = streamsQuery.data.value;
+  if (!streams) return "";
+  const present = new Set(streams.map((stream) => stream.name));
+  const variables = dashboardQuery.data.value?.variables as
+    { list?: DashboardVariable[] } | undefined;
+  const names = new Set(variables?.list?.flatMap(({ query_data }) => query_data?.stream ?? []));
+  return [...names].filter((name) => !present.has(name)).join(",");
+});
+
+const onRefresh = () => {
+  refresh();
+  // The list covers every metric of the org, so it is read again only when a new stream would change the page.
+  if (missingStreams.value) void streamsQuery.refetch();
+};
+
 // The renderer mutates what it is given, and the query's data is a proxy, so JSON rather than structuredClone.
 // Without an id the renderer neither reads annotations nor caches panels of a dashboard that is not saved.
 const definition = computed(() => {
   const raw = dashboardQuery.data.value;
-  if (!raw) return null;
+  if (!raw || streamsQuery.isPending.value) return null;
   const copy = convertDashboardSchemaVersion(JSON.parse(JSON.stringify(raw)));
+  // The values API answers 400 for a stream that does not exist; a variable with no field asks for no values.
+  const missing = new Set(missingStreams.value.split(","));
+  copy.variables?.list?.forEach(({ query_data }: DashboardVariable) => {
+    if (query_data?.stream && missing.has(query_data.stream)) query_data.field = "";
+  });
   return { ...copy, dashboardId: "" } as any;
 });
 

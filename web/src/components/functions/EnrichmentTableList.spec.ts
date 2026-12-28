@@ -182,14 +182,6 @@ describe("EnrichmentTableList", () => {
   // ── rendering ──────────────────────────────────────────────────────────────
 
   describe("rendering", () => {
-    it("mounts without errors", async () => {
-      const wrapper = mountComponent();
-
-      await flushPromises();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders [data-test='enrichment-tables-list-page']", async () => {
       const wrapper = mountComponent();
 
@@ -517,6 +509,26 @@ describe("EnrichmentTableList", () => {
 
       expect(vm.showUrlJobsDialogState).toBe(true);
       expect(vm.selectedTableForUrlJobs).toEqual(row);
+    });
+  });
+
+  describe("explore", () => {
+    it("opens Logs with quick mode off so every column of the table is selected", async () => {
+      mockGetStream.mockResolvedValue({ stats: {} });
+      const wrapper = mountComponent();
+      await flushPromises();
+
+      await (wrapper.vm as any).exploreEnrichmentTable(makeTable({ name: "svc_owners" }));
+
+      expect(mockPush).toHaveBeenCalledTimes(1);
+      const { name, query } = mockPush.mock.calls[0][0];
+      expect(name).toBe("logs");
+      expect(query).toMatchObject({
+        stream: "svc_owners",
+        stream_type: "enrichment_tables",
+        type: "stream_explorer",
+        quick_mode: "false",
+      });
     });
   });
 

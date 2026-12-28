@@ -104,6 +104,18 @@ pub async fn list_with<C: ConnectionTrait>(conn: &C) -> Result<Vec<SlackInstalla
     open_all(live().order_by_asc(Column::Id).all(conn).await?).await
 }
 
+pub async fn list_for_org_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<Vec<SlackInstallation>, Error> {
+    let rows = live()
+        .filter(Column::InstalledOrgId.eq(org))
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await?;
+    open_all(rows).await
+}
+
 pub async fn revoke_with<C: ConnectionTrait>(conn: &C, id: &str, at: i64) -> Result<(), Error> {
     revoke_columns(conn, id, at, None).await
 }
@@ -549,6 +561,22 @@ mod tests {
         delete_with(&db, "i2").await.unwrap();
         assert!(get_with(&db, "i2").await.unwrap().is_none());
         assert_eq!(list_with(&db).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_org_list_reads_only_that_orgs_live_rows() {
+        let db = db().await;
+        let mut other = installation("i2", "T2");
+        other.installed_org_id = "other".to_string();
+        let mut gone = installation("i3", "T3");
+        gone.deleted_at = Some(10);
+        for row in [installation("i1", "T1"), other, gone] {
+            put_with(&db, &row).await.unwrap();
+        }
+        let ids = |rows: Vec<SlackInstallation>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(list_for_org_with(&db, "acme").await.unwrap()), ["i1"]);
+        assert_eq!(ids(list_for_org_with(&db, "other").await.unwrap()), ["i2"]);
+        assert!(list_for_org_with(&db, "none").await.unwrap().is_empty());
     }
 
     #[tokio::test]

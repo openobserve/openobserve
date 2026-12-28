@@ -158,7 +158,15 @@ const createStream = useMutation(() => createStreamMutation(orgId.value));
 
 const store = useStore();
 
-const addStreamSchema = makeAddStreamSchema(t);
+// The server bounds the whole `org/type/name` key, so the name's share depends on both.
+const nameMaxLen = (streamType: string) => {
+  const keyMax = Number(store.state.zoConfig?.stream_key_max_len ?? 0);
+  if (keyMax <= 0 || !streamType) return 0;
+  const org = [...String(store.state.selectedOrganization?.identifier ?? "")].length;
+  return Math.max(keyMax - org - streamType.length - 2, 1);
+};
+
+const addStreamSchema = makeAddStreamSchema(t, nameMaxLen);
 
 // This component owns <OForm> and reads form state (stream_type) to drive the
 // parent-side `v-if="showDataRetention"`, so the form is created here with

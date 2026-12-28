@@ -896,9 +896,6 @@ mod tests {
         .await
         .unwrap();
 
-        let bounded =
-            infra::file_list::stream_key_violation("test_org_id", StreamType::Logs, &long_name)
-                .is_some();
         let rejected: Vec<&BulkResponseItem> = resp
             .items
             .iter()
@@ -909,21 +906,14 @@ mod tests {
                     .is_some_and(|e| e.err_type == STREAM_NAME_TOO_LONG)
             })
             .collect();
-        if bounded {
-            assert_eq!(rejected.len(), 1);
-            assert_eq!(rejected[0]._id, "2");
-            assert_eq!(rejected[0]._index, long_name);
-        } else {
-            assert!(rejected.is_empty());
-        }
-        assert_eq!(resp.errors, bounded);
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0]._id, "2");
+        assert_eq!(rejected[0]._index, long_name);
+        assert!(resp.errors);
         assert!(
             infra::schema::exists("test_org_id", StreamType::Logs, "test_bulk_key_len_ok").await
         );
-        assert_eq!(
-            infra::schema::exists("test_org_id", StreamType::Logs, &long_name).await,
-            !bounded
-        );
+        assert!(!infra::schema::exists("test_org_id", StreamType::Logs, &long_name).await);
     }
 
     fn numbered_fields(prefix: &str, count: usize) -> json::Value {

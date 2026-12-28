@@ -1786,6 +1786,24 @@ describe("DomainsDialog", () => {
       expect(bodyOf("listeners")).toBe("None reporting");
     });
 
+    it("shows a caller who cannot act every row, the delay text, and no check", async () => {
+      mockConfig.isCloud = "true";
+      await mountAsRoot(
+        builtInInstallation({
+          can_act: false,
+          not_ready_reason: "no_listener",
+          last_ca_error: { at: 1700000400000000, message: "" },
+        }),
+      );
+
+      expect(find("status-page-domain-installation-not-ready").text()).toBe(
+        `Not ready: ${msg("statusPages.domains.installation.notReadyReason.noListener")} ${msg("statusPages.domains.reason.delayedCloud")}`,
+      );
+      expect(bodyOf("last-ca-error")).toBe("2023-11-14 22:20");
+      expect(bodyOf("listeners")).toBe("1 reporting, last sync 2023-11-14 22:15");
+      expect(exists("status-page-domain-installation-check")).toBe(false);
+    });
+
     it("calls checkDomainInstallation from its own button and shows the body it returns", async () => {
       await mountAsRoot(builtInInstallation({ target_resolves: false }));
       mockCheckInstallation.mockResolvedValue({

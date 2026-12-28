@@ -2,17 +2,18 @@
 /** REST seeding and cleanup for RegressionSet specs: metrics, PromQL dashboards, orgs, logs streams and saved views. */
 const { expect } = require('@playwright/test');
 const testLogger = require('./test-logger.js');
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('./cloud-auth.js');
 const { getHeaders, getIngestionUrl } = require('./data-ingestion.js');
 const { ingestBase } = require('./ingest-url.js');
 
 const ingestionBase = () => (process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/$/, '');
 const apiBase = () => process.env.ZO_BASE_URL_SC || process.env.ZO_BASE_URL;
 const orgId = () => getOrgIdentifier() || 'default';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Authenticated fetch against `<ingestion base>/api<path>`; throws on a non-2xx and returns parsed JSON (or text). */
-async function apiFetch(method, path, body) {
-  const res = await fetch(`${ingestionBase()}/api${path}`, {
+/** Throws on a non-2xx so a failed seed never reads as empty, and `ingest` writes keep the passcode header instead of the session. */
+async function apiFetch(method, path, body, { ingest = false } = {}) {
+  const res = await (ingest ? fetch : sessionFetch)(`${ingest ? ingestBase(ingestionBase()) : ingestionBase()}/api${path}`, {
     method,
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -32,7 +33,7 @@ async function ingestPromCounter(metric, job) {
     value: i * 10,
     _timestamp: (now - (20 - i) * 30_000) * 1000,
   }));
-  await apiFetch('POST', `/${orgId()}/ingest/metrics/_json`, rows);
+  await apiFetch('POST', `/${orgId()}/ingest/metrics/_json`, rows, { ingest: true });
 }
 
 /** Create a one-panel dashboard whose line panel runs `promql` over `metric`; resolves to its dashboard id. */
@@ -160,8 +161,27 @@ async function ensureOrg(name) {
   return created.identifier;
 }
 
+/** Mirrors the web's isTrialExpired: a trial with under a day left already paywalls; no expiry means no trial. */
+function trialPaywalls(expiryMicros) {
+  const expiry = Number(expiryMicros);
+  if (!expiryMicros || !Number.isFinite(expiry)) return false;
+  return Math.floor((expiry / 1000 - Date.now()) / DAY_MS) <= 0;
+}
+
+/** Identifier of another org the signed-in user belongs to whose pages open, since Cloud sends every page of a lapsed-trial org to Plans. */
+async function otherMemberOrg() {
+  const list = await apiFetch('GET', '/organizations');
+  const others = (list.data || []).filter((o) => o.identifier && o.identifier !== orgId());
+  if (!others.length) throw new Error(`The signed-in user belongs to no org other than ${orgId()}; add it to a second org to run the org-switch test`);
+  for (const org of others) {
+    const settings = await apiFetch('GET', `/${org.identifier}/settings`).catch((e) => testLogger.warn(`Settings read failed for ${org.identifier}: ${e.message}`));
+    if (settings && !trialPaywalls(settings.data?.free_trial_expiry)) return org.identifier;
+  }
+  throw new Error(`Every other org of the signed-in user (${others.map((o) => o.identifier).join(', ')}) is behind the trial paywall or unreadable; add it to an org on a plan`);
+}
+
 async function ingestLogRowsFetch(stream, rows) {
-  await apiFetch('POST', `/${orgId()}/${stream}/_json`, rows);
+  await apiFetch('POST', `/${orgId()}/${stream}/_json`, rows, { ingest: true });
 }
 
 /** Ingest `rows` into a logs stream through `request` and return the response. */
@@ -203,6 +223,7 @@ module.exports = {
   deleteDashboardQuietly,
   deleteStreamQuietly,
   ensureOrg,
+  otherMemberOrg,
   ingestLogRowsFetch,
   ingestLogRowsAndWaitForCount,
   treemapPanelQuery,

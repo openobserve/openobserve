@@ -54,6 +54,12 @@ vi.mock("@/composables/shared/router", () => ({
         component: { template: "<div>Slack OAuth callback</div>" },
         meta: { titleKey: "routeTitles.slackOAuthCallback" },
       },
+      {
+        path: "/ai/toolsets/oauth/callback",
+        name: "aiToolsetOAuthCallback",
+        component: { template: "<div>Toolset OAuth callback</div>" },
+        meta: { titleKey: "routeTitles.aiToolsetOAuthCallback" },
+      },
     ],
     homeChildRoutes: [
       {
@@ -270,6 +276,11 @@ describe("router/index (factory)", () => {
       expect(router.currentRoute.value.name).toBe("slackOAuthCallback");
     });
 
+    it("lets the AI toolset OAuth popup callback through without a session", async () => {
+      await router.push("/ai/toolsets/oauth/callback?code=c&state=s").catch(() => {});
+      expect(router.currentRoute.value.name).toBe("aiToolsetOAuthCallback");
+    });
+
     it("should redirect to /login when navigating to a protected route without a session", async () => {
       // Simulate unauthenticated access to /logs; the guard should redirect to /login
       await router.push("/logs").catch(() => {});
@@ -301,15 +312,6 @@ describe("router/index (factory)", () => {
       if (callArgs) {
         expect(callArgs[1]).toBe("https://short.example.com");
       }
-    });
-
-    it("should dispatch login action when sessionUserInfo exists but store is not logged in", async () => {
-      vi.spyOn(store, "dispatch");
-      vi.mocked(getDecodedUserInfo).mockReturnValue(JSON.stringify({ email: "test@example.com" }));
-      store = buildStore(false);
-      router = createAppRouter(store);
-
-      await router.push("/login").catch(() => {});
     });
   });
 

@@ -66,14 +66,14 @@ function trackSearches(page) {
   };
 }
 
-async function ingestRows(request, org, stream, rows) {
+async function ingestRows(request, org, stream, rows, { resendDropped = false } = {}) {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
   const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
   for (let i = 0; i < rows.length; i += 2000) {
     const response = await ingestWithRetry(() => request.post(`${ingestBase(apiBase())}/api/${org}/${stream}/_json`, {
       headers,
       data: rows.slice(i, i + 2000),
-    }), { label: `ingest ${stream}`, deadline: retryDeadline });
+    }), { label: `ingest ${stream}`, deadline: retryDeadline, resendDropped });
     if (!response.ok()) throw new Error(`ingest failed: ${response.status()} ${await response.text()}`);
   }
 }
@@ -114,7 +114,8 @@ function columnOfCsv(text, column) {
 // least `minRows` searchable. Search-based (not stats-based), so it does not wait
 // on the periodic stats-calculation job (ZO_CALCULATE_STATS_INTERVAL) the way
 // waitForStats does; the WAL -> index lag is typically a few seconds.
-async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 120000, type = 'logs') {
+// `sinceUs` widens the window back to the oldest ingested row when it predates the last hour.
+async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 120000, type = 'logs', { sinceUs } = {}) {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -124,7 +125,7 @@ async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 
       data: {
         query: {
           sql: `SELECT * FROM "${stream}"`,
-          start_time: now - 3600e6,
+          start_time: Math.min(now - 3600e6, sinceUs ?? Infinity),
           end_time: now,
           from: 0,
           size: 0,
@@ -199,6 +200,13 @@ async function deleteStreamOrFail(request, org, stream, type = "logs") {
       `deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`,
     );
   }
+}
+
+/** Like deleteStreamOrFail, but a 404 (the test never got as far as creating the stream) counts as already clean. */
+async function deleteStreamIfPresent(request, org, stream, type = "logs") {
+  const response = await request.delete(`${apiBase()}/api/${org}/streams/${stream}?type=${type}`, { headers: getAuthHeaders() });
+  if (response.status() === 200 || response.status() === 404) return;
+  throw new Error(`deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`);
 }
 
 async function deleteSavedViewOrFail(request, org, viewId) {
@@ -306,6 +314,7 @@ function chartTotal(hits) {
 module.exports = {
   MINUTE_US,
   deleteStreamOrFail,
+  deleteStreamIfPresent,
   deleteSavedViewOrFail,
   createShortUrl,
   yesterdayAtUs,

@@ -4,7 +4,7 @@ const PageManager = require('../../../pages/page-manager.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 const logData = require("../../../fixtures/log.json");
 const { ingestTestData } = require('../../utils/data-ingestion.js');
-const { ingestBase } = require('../../utils/ingest-url.js');
+const { urls, api, findAlertId } = require('../../utils/alerts-api-helpers.js');
 
 /**
  * Alerts Stream Switching Regression Tests
@@ -32,6 +32,8 @@ test.describe("Alerts Stream Switching Regression", () => {
   const DESTINATION_NAME = 'e2e_stream_sw_dest';
   const TEMPLATE_NAME = 'e2e_stream_sw_template';
   const ORG_ID = getOrgIdentifier() || 'default';
+  // Alerts the save flow may have created; afterEach removes any the test body did not reach.
+  const savedAlerts = [];
 
   // ============================================================================
   // beforeAll - Ingest metrics data + create template/destination for save flows
@@ -41,66 +43,37 @@ test.describe("Alerts Stream Switching Regression", () => {
     const context = await browser.newContext({ storageState: 'playwright-tests/utils/auth/user.json' });
     const page = await context.newPage();
     try {
-      const baseUrl = process.env.ZO_BASE_URL || 'http://localhost:5080';
-      await page.goto(`${baseUrl}?org_identifier=${ORG_ID}`);
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      // Without its own metrics stream the metrics legs pass only when another spec happened to create it.
+      const setupPm = new PageManager(page);
+      await setupPm.pipelinesPage.ingestMetricsData(METRICS_STREAM);
+      expect(await setupPm.logsPage.waitForStreamAvailable(METRICS_STREAM, 60000, 3000, 'metrics'), `metrics stream ${METRICS_STREAM} must be listed before the tests run`).toBe(true);
 
-      await ingestMetricsData(page, ORG_ID);
-
-      // Create template + destination via API for alert save flows
-      const org = ORG_ID;
-      const authToken = Buffer.from(`${process.env.ZO_ROOT_USER_EMAIL}:${process.env.ZO_ROOT_USER_PASSWORD}`).toString('base64');
-
-      const templatePayload = {
+      // Fixed names shared by every worker: an existing one answers 400, so only a still-absent one fails setup.
+      const { v1 } = urls();
+      const templateResponse = await api(page, 'post', `${v1}/alerts/templates`, {
         name: TEMPLATE_NAME,
         body: JSON.stringify({ text: "Alert: {alert_name}" }),
         isDefault: false
-      };
-
-      const templateResponse = await page.evaluate(async ({ baseUrl, org, authToken, templatePayload }) => {
-        const response = await fetch(`${baseUrl}/api/${org}/alerts/templates`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Basic ${authToken}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(templatePayload)
-        });
-        return { status: response.status, data: await response.json().catch(() => ({})) };
-      }, { baseUrl, org, authToken, templatePayload });
-
-      if (templateResponse.status === 200 || templateResponse.status === 409) {
-        testLogger.info('Template ready via API', { templateName: TEMPLATE_NAME, status: templateResponse.status });
-      } else {
-        testLogger.warn('Template creation response', { status: templateResponse.status, data: templateResponse.data });
+      });
+      if (!templateResponse.ok()) {
+        const existing = await api(page, 'get', `${v1}/alerts/templates/${TEMPLATE_NAME}`);
+        expect(existing.status(), `Template ${TEMPLATE_NAME} create -> ${templateResponse.status()}: ${await templateResponse.text()}`).toBe(200);
       }
+      testLogger.info('Template ready via API', { templateName: TEMPLATE_NAME, status: templateResponse.status() });
 
-      const destinationPayload = {
+      const destResponse = await api(page, 'post', `${v1}/alerts/destinations`, {
         name: DESTINATION_NAME,
         url: "https://httpbin.org/post",
         method: "post",
         skip_tls_verify: false,
         template: TEMPLATE_NAME,
         headers: {}
-      };
-
-      const destResponse = await page.evaluate(async ({ baseUrl, org, authToken, destinationPayload }) => {
-        const response = await fetch(`${baseUrl}/api/${org}/alerts/destinations`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Basic ${authToken}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(destinationPayload)
-        });
-        return { status: response.status, data: await response.json().catch(() => ({})) };
-      }, { baseUrl, org, authToken, destinationPayload });
-
-      if (destResponse.status === 200 || destResponse.status === 409) {
-        testLogger.info('Destination ready via API', { destinationName: DESTINATION_NAME, status: destResponse.status });
-      } else {
-        testLogger.warn('Destination creation response', { status: destResponse.status, data: destResponse.data });
+      });
+      if (!destResponse.ok()) {
+        const existing = await api(page, 'get', `${v1}/alerts/destinations/${DESTINATION_NAME}`);
+        expect(existing.status(), `Destination ${DESTINATION_NAME} create -> ${destResponse.status()}: ${await destResponse.text()}`).toBe(200);
       }
+      testLogger.info('Destination ready via API', { destinationName: DESTINATION_NAME, status: destResponse.status() });
 
       testLogger.info('Prerequisites setup completed');
     } finally {
@@ -444,6 +417,7 @@ test.describe("Alerts Stream Switching Regression", () => {
     // Reading inputValue() here times out because there is no input in the DOM,
     // so read the display value instead.
     const alertName = await pm.alertsPage.getAlertName();
+    savedAlerts.push(alertName);
     testLogger.info(`Saving alert: ${alertName}`);
 
     // The destination beforeAll created, by name: a "first available" pick could be another spec's, deleted mid-run.
@@ -479,55 +453,13 @@ test.describe("Alerts Stream Switching Regression", () => {
     testLogger.info('Bug #11577: Cleaned up test alert');
   });
 
-  test.afterEach(async () => {
+  test.afterEach(async ({ page }) => {
+    for (const name of savedAlerts.splice(0)) {
+      const id = await findAlertId(page, name);
+      if (!id) continue;
+      const response = await api(page, 'delete', `${urls().v2}/alerts/${id}?folder=default`);
+      if (!response.ok()) testLogger.warn('Saved alert cleanup refused', { name, status: response.status() });
+    }
     testLogger.info('Stream switching regression test completed');
   });
 });
-
-// ============================================================================
-// Helper: Ingest metrics data
-// ============================================================================
-async function ingestMetricsData(page, orgId) {
-  const streamName = 'e2e_test_cpu_usage';
-  const baseUrl = process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080';
-  const ingestionUrl = `${ingestBase(baseUrl)}/api/${orgId}/ingest/metrics/_json`;
-
-  const basicAuthCredentials = Buffer.from(
-    `${process.env["ZO_ROOT_USER_EMAIL"]}:${process.env["ZO_ROOT_USER_PASSWORD"]}`
-  ).toString('base64');
-
-  const nowMicros = Date.now() * 1000;
-  const metricsData = [];
-  for (let i = 0; i < 10; i++) {
-    metricsData.push({
-      "__name__": streamName,
-      "__type__": "gauge",
-      "host_name": `server-${i % 3 + 1}`,
-      "env": "test",
-      "region": ["us-east-1", "us-west-2", "eu-west-1"][i % 3],
-      "_timestamp": nowMicros - (i * 60 * 1_000_000),
-      "value": 20 + Math.random() * 60
-    });
-  }
-
-  try {
-    const response = await page.evaluate(async ({ url, authToken, data }) => {
-      const fetchResponse = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Basic ${authToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(data)
-      });
-      return {
-        status: fetchResponse.status,
-        data: await fetchResponse.json().catch(() => ({}))
-      };
-    }, { url: ingestionUrl, authToken: basicAuthCredentials, data: metricsData });
-    testLogger.info('Metrics data ingested', { response, streamName });
-  } catch (e) {
-    testLogger.warn('Metrics ingestion may have failed', { error: e.message });
-  }
-  await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-}

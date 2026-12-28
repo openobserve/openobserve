@@ -45,4 +45,5 @@ usage_reporting.workspace = true
 utoipa.workspace = true
 
 [dev-dependencies]
+o2_enterprise = { workspace = true, default-features = false, features = ["test-utils"] }
 sea-orm = { workspace = true, features = ["mock"] }

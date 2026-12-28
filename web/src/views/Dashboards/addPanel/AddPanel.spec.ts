@@ -1501,6 +1501,42 @@ describe("AddPanel.vue", () => {
       expect(lastErrorMessage()).toBe("dashboard.addPanel.fixErrors");
     });
 
+    it("lets a custom chart save after a failed Apply on the previous chart type", async () => {
+      const baseImpl = vi.mocked(useDashboardPanel).getMockImplementation()!;
+      vi.mocked(useDashboardPanel).mockImplementationOnce((...args: any[]) => {
+        const panel: any = (baseImpl as any)(...args);
+        return { ...panel, dashboardPanelData: reactive(panel.dashboardPanelData) };
+      });
+      wrapper = await mountForValidation();
+      wrapper.vm.panelEditorRef = {
+        reportValidationErrors: vi.fn(),
+        runQuery: vi.fn(),
+        initChartData: vi.fn(),
+      };
+      wrapper.vm.dashboardPanelData.data.title = "A panel";
+      validatePanelMock.mockImplementationOnce((errors: string[]) => {
+        errors.push("Add exactly one field on the X-Axis and breakdown");
+      });
+      wrapper.vm.runQuery();
+      expect(wrapper.vm.errorData.errors).toEqual([
+        "Add exactly one field on the X-Axis and breakdown",
+      ]);
+
+      wrapper.vm.dashboardPanelData.data.type = "custom_chart";
+      await nextTick();
+      expect(wrapper.vm.errorData.errors).toEqual([]);
+
+      notificationMocks.showErrorNotification.mockClear();
+      try {
+        await wrapper.vm.savePanelChangesToDashboard("dash-1");
+      } catch (e) {
+        /* ignore: the save deps are mocked and may reject */
+      }
+      expect(notificationMocks.showErrorNotification).not.toHaveBeenCalledWith(
+        "dashboard.addPanel.fixErrors",
+      );
+    });
+
     it("does not toast on Apply, where PanelEditor already reports the errors", async () => {
       wrapper = await mountForValidation();
       validatePanelMock.mockImplementationOnce((errors: string[]) => {

@@ -84,7 +84,7 @@ describe("budgets", () => {
       "SELECT trace_id, MAX(CASE WHEN gen_ai_agent_name = 'omp' THEN gen_ai_agent_name END) AS gen_ai_agent_name, COALESCE(",
     );
     expect(agent).toContain(
-      `FROM "default" WHERE trace_id IN (SELECT trace_id FROM "default" WHERE gen_ai_agent_name = 'omp') GROUP BY trace_id) WHERE gen_ai_agent_name = 'omp'`,
+      `FROM "default" WHERE (gen_ai_usage_cost IS NOT NULL OR gen_ai_agent_name = 'omp') AND trace_id IS NOT NULL GROUP BY trace_id) WHERE gen_ai_agent_name = 'omp'`,
     );
     // "Each user": a trace goes to the user its spans carry.
     expect(budgetSql({ ...feature, scope: "user", value: "" })).toContain(

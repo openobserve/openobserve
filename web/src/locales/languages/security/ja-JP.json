@@ -182,7 +182,6 @@
       "addSource": "ストリームをソースとして追加",
       "removeSource": "ソースから削除",
       "autoSource": "自動選択: {label}、{n}% 一致",
-      "nameSource": "名前がセキュリティソースに似ているため選択されました",
       "autoTag": "自動",
       "suggested": "候補",
       "suggestedSource": "{label} のようです ({n}% 一致)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "タイムラインと重大度の内訳はビルダーのフィルターに従います。この検索の結果を表示するにはビルダーに戻ってください。",
       "noStreamTitle": "検索するストリームがありません",
       "noStreamHint": "ハンティングを開始するにはセキュリティログを取り込んでください。データが届くとすぐにストリームがここに表示されます。",
-      "showingOf": "最新 {shown} / {total} 件のイベントを表示中",
       "count": "{n} 件のイベント | {n} 件のイベント",
       "hideTimeline": "タイムラインを非表示",
       "showTimeline": "タイムラインを表示",
@@ -233,7 +231,6 @@
       "searchFailed": "検索に失敗しました",
       "cancel": "キャンセル",
       "cancelled": "検索をキャンセルしました",
-      "latestCount": "最新の一致イベント {n} 件 | 最新の一致イベント {n} 件",
       "sql": "SQL",
       "invertFilter": "含める/除外を切り替え",
       "timeColumnAlwaysShown": "常に時刻列として表示されます",
@@ -246,7 +243,7 @@
       "excludeFailed": "{name} をセキュリティから削除できませんでした",
       "hunt": {
         "title": "すべてのセキュリティソースを一度に検索",
-        "hint": "IP アドレス、ユーザー、ホストを入力してください。各ソースはそれぞれの列で検索され、各行にはどのソースのものかが表示されます。",
+        "hint": "IP アドレスまたはネットワーク、ユーザー、またはホストを入力してください。IP は送信元、宛先、およびメッセージまたはパステキスト内で照合されます。各行には、どのソースからのものかが表示されます。",
         "noMatches": "この期間に一致するものはありません",
         "noMatchesHint": "時間範囲を広げるか、種類を限定せず任意のフィールドを検索してください。",
         "noFields": "フィールドはソースごとに異なります。ソースを 1 つ選ぶと、そのフィールドを参照できます。",
@@ -263,7 +260,7 @@
         "placeholder": {
           "any": "IP アドレス、ユーザー、ホスト、またはテキスト",
           "user": "dave, ACME\\dave または dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 または 185.220.101.0/24",
           "host": "ホスト名"
         },
         "column": {
@@ -271,10 +268,12 @@
           "source": "ソース",
           "user": "ユーザー",
           "ip": "送信元 IP",
+          "dstIp": "宛先 IP",
           "host": "ホスト",
           "action": "アクション",
           "outcome": "結果",
-          "message": "メッセージ"
+          "message": "メッセージ",
+          "url": "URL またはパス"
         }
       }
     },
@@ -383,7 +382,6 @@
         "evaluation": "評価所要時間",
         "windowRange": "評価ウィンドウ",
         "group": "グループ",
-        "error": "エラー",
         "evaluatedAt": "評価日時"
       },
       "tab": {
@@ -456,13 +454,19 @@
         "action": "アクション",
         "object": "オブジェクト",
         "host": "ホスト"
+      },
+      "response": {
+        "inCase": "ケース内",
+        "waiting": "承認待ちの対応 | 承認待ちの対応 {n} 件",
+        "running": "対応実行中",
+        "unavailable": "対応が読み込まれていません",
+        "open": "開く"
       }
     },
     "cases": {
       "title": "ケース",
       "subtitle": "相関する発火をトリアージして判定",
       "eyebrow": "ケース",
-      "search": "タイトル、ID、担当者、エンティティでこのページをフィルター",
       "refresh": "更新",
       "loadError": "ケースを読み込めませんでした",
       "openError": "ケースを開けませんでした",
@@ -480,7 +484,6 @@
       "column": {
         "priority": "優先度",
         "title": "ケース",
-        "entity": "エンティティ",
         "status": "ステータス",
         "alerts": "アラート",
         "assignee": "オーナー",
@@ -499,7 +502,8 @@
         "overview": "概要",
         "alerts": "アラート",
         "timeline": "タイムライン",
-        "analysis": "分析"
+        "analysis": "分析",
+        "response": "対応"
       },
       "detections": "このケースの検出",
       "noDetections": "検出はまだ記録されていません",
@@ -629,7 +633,6 @@
         "loadFailed": "ケース設定を読み込めませんでした",
         "saveFailed": "ケース設定を保存できませんでした",
         "wholeNumber": "整数を入力してください",
-        "range": "0 から {max} までの値を入力してください",
         "quietAfterHours": "「新しいアラートなし」を表示するまで",
         "quietAfterHoursHint": "ケースにこの時間アラートがないと、最終確認には「新しいアラートなし · N 日」と表示されます。ステータスは変わらず、次にアラートが届くと解除されます。",
         "autoCloseLowPriorityDays": "アラートのない P3/P4 ケースをクローズするまで",
@@ -726,7 +729,6 @@
         "error": "類似アラートを抑制できませんでした",
         "noEntity": "類似を抑制は使用できません: このケースにはホスト、ユーザー、アドレスがありません"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "無害としてクローズし抑制",
       "moreActions": "その他の操作",
       "noEvidence": "この発火に一致するイベントは見つかりませんでした。",
@@ -739,7 +741,8 @@
         "showingAll": "他のエンティティに関する {n} 行を含め、すべての行を表示しています | 他のエンティティに関する {n} 行を含め、すべての行を表示しています",
         "showAll": "すべての行を表示",
         "onlyEntity": "このケースのエンティティのみ",
-        "noneForEntity": "この発火には、このケースのエンティティを含む行がありません"
+        "noneForEntity": "この発火には、このケースのエンティティを含む行がありません",
+        "noneInCase": "このケースの期間内にイベントはありません"
       },
       "entityCount": {
         "ip": "{n} 送信元 IP | {n} 送信元 IP",
@@ -868,7 +871,40 @@
       "showAllEntities": "すべての{label}を表示",
       "moreEntitiesHidden": "他 {n} 件",
       "showFewerEntities": "表示を減らす",
-      "linkedIncidentTip": "{n} 件のインシデントにエスカレーション済み"
+      "linkedIncidentTip": "{n} 件のインシデントにエスカレーション済み",
+      "response": {
+        "analyzing": "分析中",
+        "analyzingFor": "分析中 · {elapsed}",
+        "analysisFailed": "分析に失敗しました",
+        "needsApproval": "承認が必要",
+        "responseRunning": "対応実行中",
+        "responseFailed": "対応に失敗しました",
+        "responseUnavailable": "対応が読み込まれていません",
+        "countFailed": "承認が必要の件数を読み込めませんでした。",
+        "statusFailed": "対応のステータスを読み込めませんでした。",
+        "waitingTip": "承認が必要: {n}",
+        "closeWaiting": "承認待ちの対応は却下されます。",
+        "closePlanning": "計画中の対応は、計画の準備ができた時点で却下されます。",
+        "closeRunning": "実行中の対応は完了まで続行されます。"
+      },
+      "analysis": {
+        "off": "ここでは分析を利用できません: {reason}",
+        "running": "分析実行中 · {elapsed}",
+        "runningNote": "作業を続けられます。結果はここに表示されます。",
+        "stage": "ステップ {n}/{total}: {stage}",
+        "stop": "停止",
+        "failed": "分析は結果なしで停止しました。",
+        "earlier": "以前の分析",
+        "report": "レポート",
+        "state": {
+          "running": "実行中",
+          "waiting_input": "回答待ち",
+          "completed": "完了",
+          "failed": "失敗",
+          "cancelled": "キャンセル済み"
+        },
+        "stepRunning": "実行中"
+      }
     },
     "mitrePage": {
       "title": "MITRE ATT&CK",
@@ -1067,7 +1103,6 @@
         "hours": "{n}時間前",
         "days": "{n}日前"
       },
-      "firingsError": "発火履歴を読み込めませんでした",
       "firingsErrorBanner": "発火回数を取得できません: {reason}",
       "validation": {
         "positive": "1 分以上である必要があります",
@@ -1080,6 +1115,10 @@
       "notifyFailingHint": "このルールは発火しましたが、最後の通知を配信できませんでした。履歴で通知先を確認してください。",
       "correlationWindow": "相関ルールの期間で決まります",
       "createForbidden": "検知を作成するには Security 権限が必要です",
+      "columnsForbidden": "このルールが読む列を追加するには、読み取り可能な Security ソースに対する Security 作成者権限が必要です",
+      "columnsFailed": "このルールが読む列を追加できませんでした",
+      "columnsRefused": "このルールが読む列を追加できませんでした: {reason}",
+      "unseenNotSource": "{stream} は Security ソースではないため、このルールが読む列 ({fields}) を追加できません。先にストリームを Security ソースに含めてください。",
       "preview": {
         "run": "履歴でプレビュー",
         "hint": "選択した範囲でスケジューラーと同じ方法でルールを実行し、何が発火したかを表示します",
@@ -1568,8 +1607,7 @@
       "stat": {
         "critical": "重大リスク",
         "high": "高リスク",
-        "medium": "中リスク",
-        "all": "分析済みユーザー"
+        "medium": "中リスク"
       },
       "signal": {
         "volume": "ボリューム急増",
@@ -1625,7 +1663,6 @@
       "currentPartial": "現在のウィンドウでは一部のデータのみ返されたため、件数が少ない可能性があります。",
       "limited": "{stream}: {window} とその {baseline} ベースラインに約 {rows} 行あります。最後の {slice} とウィンドウ前の {slice} のみを読み取るため、初回検出、新規 IP、異常な時間帯のシグナルは評価されず、そのユーザーのボリュームと失敗率のシグナルも評価されません。",
       "limitedMany": "大規模な {n} 件のソースは、{window} の最後の {slice} とその直前の {slice} のみを読み取り対象とし、{baseline} ベースライン全体は読み取りません。そのため、それらのソースでは初回検出、新規 IP、異常な時間帯のシグナルは評価されず、それらのユーザーのボリュームと失敗率のシグナルも評価されません：{streams}",
-      "provisional": "ソースを読み取り中です。初回検出、新規 IP、異常な時間帯のシグナルは、すべてのソースから応答があると表示されます。",
       "limitedTag": "直近 {slice}",
       "limitedTagHint": "このユーザーのイベントの一部は、ウィンドウ全体としては大きすぎるソースから取得されています。それらは最後の {slice} のみで集計されます。",
       "excluded": "除外（両方のウィンドウでデータを読み取れませんでした）：{streams}。",
@@ -1727,12 +1764,12 @@
       "remove": {
         "action": "削除",
         "title": "インジケーターを削除",
-        "message": "{indicator} を {table} から削除しますか？リストは読み取られ、このインジケーターを除いて書き戻されます。その他の行は保存されているとおりに保持されます。これはアトミックではありません。この処理中に他のユーザーが {table} に追加したインジケーターは失われます。",
+        "message": "{indicator} を {table} から削除しますか？サーバーはそれを含むすべての行を削除し、その他の行と列はすべて保持します。{table} への編集は一度に 1 つずつ実行され、削除に失敗した場合はリストが元に戻ります。",
         "confirm": "削除",
         "done": "{indicator} を削除しました | {indicator} を含む {n} 行を削除しました",
         "failed": "インジケーターを削除できませんでした",
-        "tooLarge": "{table} には {n} 行があり、このページで読み取れる上限を超えているため、安全に書き戻せません。エンリッチメントテーブルページで編集してください。",
         "feedHint": "このリストはフィードから更新されています。インジケーターはフィード側で削除してください。",
+        "feedUnknown": "このリストが URL から供給されているかどうかを確認できませんでした。インジケーターを削除するにはページを再読み込みしてください。",
         "notFound": "{indicator} は {table} に存在しません。すでに削除された可能性があります。"
       },
       "form": {
@@ -1771,6 +1808,7 @@
         "defaultSeverity": "重大度が未設定の行に適用する重大度",
         "append": "リストを置き換えずに追加する",
         "noIndicatorColumn": "ファイルにインジケーター列がありません",
+        "notVerified": "{table} を完全には確認できなかったため、まだ何も追加できません。ページを再読み込みしてもう一度お試しください。",
         "noValidRows": "ファイル内に認識されたインジケーター行がありません",
         "feedTitle": "フィードを購読",
         "feedSubtitle": "サーバーがバックグラウンドで CSV を取得し、リストをそれに合わせて最新の状態に保ちます。",
@@ -1782,7 +1820,6 @@
         "allPresent": "すべてのインジケーターはすでに {table} にあります",
         "addedSkippedDupes": "{table} に {n} 件のインジケーターを追加しました。{dupes} 件はすでに存在します | {table} に {n} 件のインジケーターを追加しました。{dupes} 件はすでに存在します",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} には indicator、ioc、value 列がないため、インジケーターを追加できません。別のリストを選択してください。",
         "replaceTitle": "リストを置き換える",
         "replaceMessage": "追加モードをオフにしてインポートすると、{table} は完全に置き換えられます。既存のすべての行、その列と設定が削除され、このファイルのインジケーターだけが残ります。",
         "replaceConfirm": "置き換える",
@@ -1792,6 +1829,8 @@
       },
       "importCsv": "CSV をインポート",
       "unreadTables": "{lists} を読み取れませんでした。そのインジケーターは表示もスイープもされません。 | {lists} を読み取れませんでした。それらのインジケーターは表示もスイープもされません。",
+      "listsNotLoaded": "リストが読み込まれていないため、まだ何も追加またはインポートできません。ページを再読み込みしてもう一度お試しください。",
+      "incompleteTables": "{lists} は一部しか読み取られませんでした。一部のインジケーターがここおよびスイープから欠落している可能性があります。 | {lists} は一部しか読み取られませんでした。一部のインジケーターがここおよびスイープから欠落している可能性があります。",
       "noIndicatorColumn": "{lists} にはインジケーター列がないため、その行は使用されません。 | {lists} にはインジケーター列がないため、それらの行は使用されません。",
       "skippedRows": "インジケーターとして認識できない行はスキップされました：{detail}。",
       "unreadStreams": "{streams} のスキーマを読み取れなかったため、検索されませんでした。 | {streams} のスキーマを読み取れなかったため、検索されませんでした。",
@@ -1810,7 +1849,6 @@
     },
     "sources": {
       "title": "データソース",
-      "comingSoon": "OCSF 正規化テンプレートによるガイド付きオンボーディングを準備中です。それまでは、セキュリティログを通常のストリームとして取り込んでください。イベントページが自動的に識別して正規化します。",
       "subtitle": "取り込み時にストリームを正規化するには OCSF パックをアタッチするか、そのままセキュリティソースとして含めてください。",
       "colStream": "ストリーム",
       "colSourceType": "ソースタイプ",

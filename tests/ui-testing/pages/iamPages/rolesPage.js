@@ -570,8 +570,9 @@ export class RolesPage {
         await this.openNode(type);
     }
 
-    /** Opens a folder or stream-type row, descending one level in the pane. */
-    async openNode(nodeName) {
+    /** Opens a folder or stream-type row, descending one level; `searchText` (the row's display name) first narrows a pane too long for one page. */
+    async openNode(nodeName, searchText) {
+        if (searchText) await this.paneSearch.fill(searchText);
         await this.openEntity(nodeName).click();
         await expect(this.paneBack).toBeVisible({ timeout: 15000 });
     }

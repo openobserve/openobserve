@@ -21,11 +21,12 @@ const {
   NAMESPACE_FIELD,
   deleteCreatedDashboards,
 } = require('../utils/dashboard-auto-run-fixtures.js');
+const { ingestLogRows, deleteLogStream } = require('../utils/dashboard-seed-api.js');
 import PageManager from '../../pages/page-manager.js';
 import { ingestion } from './utils/dashIngestion.js';
 
-// A second fixed stream, so a saved panel's stream differs from the one every test starts on.
-const OTHER_STREAM = 'e2e_live_preview';
+// A second per-run stream, so a saved panel's stream differs from the one every test starts on.
+const OTHER_STREAM = `e2e_live_preview_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
 const TOOLTIP = {
   refresh: 'Run the query again',
   pending: 'Changes not run yet',
@@ -168,27 +169,33 @@ test.describe('Dashboard panel editor live preview', { tag: ['@dashboards', '@pa
   });
 
   test('saving a panel remembers its stream for the next new panel', { tag: ['@P1'] }, async ({ page }) => {
-    await ingestion(page, OTHER_STREAM);
-    const dashboardId = await lp.openNewPanelOn(STREAM);
-    await lp.settledRunCount(STREAM, { atLeast: 1 });
+    const now = Date.now();
+    await ingestLogRows(page, OTHER_STREAM, Array.from({ length: 5 }, (_, i) => ({ _timestamp: (now - (i + 1) * 1000) * 1000, [NAMESPACE_FIELD]: 'live-preview' })));
+    try {
+      const dashboardId = await lp.openNewPanelOn(STREAM);
+      await lp.settledRunCount(STREAM, { atLeast: 1 });
 
-    await pm.chartTypeSelector.selectStream(OTHER_STREAM);
-    await lp.expectSelectedStream(OTHER_STREAM);
-    await lp.settledRunCount(OTHER_STREAM, { atLeast: 1 });
+      await pm.chartTypeSelector.selectStream(OTHER_STREAM);
+      await lp.expectSelectedStream(OTHER_STREAM);
+      await lp.settledRunCount(OTHER_STREAM, { atLeast: 1 });
 
-    await pm.dashboardPanelActions.addPanelName(`live_preview_${Date.now()}`);
-    await pm.dashboardPanelActions.savePanel();
-    await expect(page).not.toHaveURL(/add_panel/, { timeout: 30000 });
-    expect(await lp.getRememberedPanelStream()).toBe(OTHER_STREAM);
+      await pm.dashboardPanelActions.addPanelName(`live_preview_${Date.now()}`);
+      await pm.dashboardPanelActions.savePanel();
+      await expect(page).not.toHaveURL(/add_panel/, { timeout: 30000 });
+      expect(await lp.getRememberedPanelStream()).toBe(OTHER_STREAM);
 
-    const before = lp.runsFrom(OTHER_STREAM).length;
-    await lp.openNewPanel(dashboardId);
-    await lp.expectSelectedStream(OTHER_STREAM);
-    await expect.poll(() => lp.runsFrom(OTHER_STREAM).length, { timeout: 30000 }).toBeGreaterThan(before);
+      const before = lp.runsFrom(OTHER_STREAM).length;
+      await lp.openNewPanel(dashboardId);
+      await lp.expectSelectedStream(OTHER_STREAM);
+      await expect.poll(() => lp.runsFrom(OTHER_STREAM).length, { timeout: 30000 }).toBeGreaterThan(before);
+    } finally {
+      await deleteLogStream(page, OTHER_STREAM);
+    }
   });
 
   test('Auto Run off: the time picker has no Apply of its own and a new range waits for the panel Apply', { tag: ['@P2'] }, async ({ page }) => {
     await lp.openNewPanelOn(STREAM, { autoRun: 'false' });
+    await lp.expectBuilderQueryOn(STREAM);
     await lp.clickApply();
     await lp.waitForRuns(STREAM, 1);
     await lp.expectApplyIdle();

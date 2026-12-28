@@ -349,7 +349,6 @@ export default defineComponent({
     const alertCreators = ref<alertCreator>([]);
     const destinationCreators = ref<any>([]);
     const streamList = ref<any>([]);
-    const streams = ref<any>({});
     const userSelectedStreamName = ref<string[]>([]);
     const userSelectedStreamType = ref<string[]>([]);
     const filteredDestinations = ref<string[]>([]);
@@ -456,9 +455,9 @@ export default defineComponent({
       destinationCreators.value = [];
 
       try {
-        // Check if jsonStr is empty or null
+        // A refused file leaves the editor empty too, so "empty" would misname a file that has content.
         if (!jsonString || jsonString.trim() === "") {
-          throw new Error(t("alerts.import.jsonStringEmpty"));
+          throw new Error(t("alerts.import.nothingToImport"));
         }
 
         const parsedJson = JSON.parse(jsonString);
@@ -1177,12 +1176,10 @@ export default defineComponent({
       templateErrorsToDisplay,
       destinationErrorsToDisplay,
       alertCreators,
-      destinationCreators,
       userSelectedDestinations,
       getFormattedDestinations,
       jsonArrayOfObj,
       streamList,
-      streams,
       userSelectedStreamName,
       updateStreamFields,
       updateAlertName,

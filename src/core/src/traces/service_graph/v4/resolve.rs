@@ -17,6 +17,8 @@
 
 use std::collections::HashMap;
 
+pub use config::meta::service_graph::{CLIENT_TYPE_QUEUE, CLIENT_TYPE_USER};
+
 use super::{
     GRACE_LEARN_CYCLES, LEARN_INTERVAL_SECS,
     resolution::{Candidates, ResolutionTable, Tier, first_label, is_ip},
@@ -25,10 +27,6 @@ use super::{
 
 /// Emitted `client` label of entry edges; `client_type` keeps it apart from a service named `user`.
 pub const CLIENT_USER: &str = "user";
-/// Emitted `client_type` label value of entry edges.
-pub const CLIENT_TYPE_USER: &str = "user";
-/// Emitted `client_type` label value of consumer edges (Q3, topic → service).
-pub const CLIENT_TYPE_QUEUE: &str = "queue";
 /// Emitted `client_type` label value when the caller of a tool/model edge is an agent (Q5/Q6).
 pub const CLIENT_TYPE_AGENT: &str = "agent";
 /// Emitted `connection_type` label value of an explicit `peer.service` that is not a known service.

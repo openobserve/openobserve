@@ -103,7 +103,7 @@ describe("MariaDB Database Monitoring config", () => {
     // while the pipeline still reports healthy.
     expect(config).toContain('attributes["o2_maria_event"]');
     expect(config).toContain("stream-name: _o2_dbm_server");
-    expect(config).toContain("processors: [memory_limiter, filter/dbm, batch]");
+    expect(config).toContain("processors: [memory_limiter, filter/dbm]");
   });
 
   // MySQL's blocking query does not port: performance_schema.data_lock_waits

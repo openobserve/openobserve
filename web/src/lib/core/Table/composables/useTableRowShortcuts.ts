@@ -53,6 +53,9 @@ export function useTableRowShortcuts(containerRef: Ref<HTMLElement | null>) {
     if (isInputFocused()) return;
     const container = containerRef.value;
     if (!container) return;
+    // A menu item takes Enter and closes, so focus is on <body> by now; its target still marks it as not ours.
+    if (e.target instanceof Node && e.target !== document.body && !container.contains(e.target))
+      return;
     const row = activeRow(container);
     if (!row) return;
 

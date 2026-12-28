@@ -25,6 +25,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { settingKeys } from "@/services/settings.querykeys";
 import { readHome, resetPrefsForTests } from "@/composables/assistant/prefs";
 
+vi.mock("@/views/home/useWarmSharedPanelCode", () => ({ warmSharedPanelCode: () => {} }));
 vi.mock("../../aws-exports", () => ({
   default: {
     isCloud: "false",
@@ -148,11 +149,6 @@ describe("HomeView.vue", () => {
   // ── Component Initialization ─────────────────────────────────────────────
 
   describe("Component Initialization", () => {
-    it("should render the component successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("PageHome");

@@ -153,13 +153,21 @@ describe("vmwareCard", () => {
       expect(MANUAL_CONFIG).not.toContain("otlphttp");
       expect(MANUAL_CONFIG).toContain("exporters: [otlp_http/metrics]");
       expect(MANUAL_CONFIG).toContain('- delete_key(log.attributes, "message")');
-      expect(MANUAL_CONFIG).toContain("processors: [transform/syslog, batch]");
+      expect(MANUAL_CONFIG).toContain("processors: [transform/syslog]");
+      expect(MANUAL_CONFIG).toContain("receivers: [vcenter]\n      exporters:");
       expect(MANUAL_CONFIG).toContain(
         'set(log.body, log.attributes["message"]) where log.attributes["message"] != nil',
       );
       const written = step("configure").variants!.map((v) => (v as RichCardStepVariant).code.raw);
       expect(written).toHaveLength(5);
       for (const w of written) expect(w).toContain("Authorization: Basic acme-ingest-token-0001");
+    });
+
+    it("batches syslog in a queue limited in bytes", () => {
+      const exporter = MANUAL_CONFIG.split("  otlp_http/syslog:\n")[1].split("\nservice:")[0];
+      expect(exporter).toContain(
+        "    sending_queue:\n      sizer: bytes\n      queue_size: 33554432\n      batch:\n        sizer: items",
+      );
     });
 
     it("keeps the install, configure and run steps on one OS selection", () => {

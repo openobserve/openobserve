@@ -17,27 +17,8 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
 
-const mockServiceColors: Record<string, string> = {
-  frontend: "#4caf50",
-  backend: "#2196f3",
-  database: "#ff9800",
-};
-
-const mockSearchObj = {
-  meta: {
-    serviceColors: mockServiceColors,
-  },
-};
-
-const mockGetOrSetServiceColor = vi.fn(
-  (serviceName: string) => mockServiceColors[serviceName] ?? "#9e9e9e",
-);
-
-vi.mock("@/composables/useTraces", () => ({
-  default: () => ({
-    searchObj: mockSearchObj,
-    getOrSetServiceColor: mockGetOrSetServiceColor,
-  }),
+vi.mock("@/utils/traces/serviceColorRegistry", () => ({
+  getOrSetServiceColor: (name: string) => (name === "frontend" ? "#4caf50" : "#9e9e9e"),
 }));
 
 vi.mock("@/utils/traces/convertTraceData", () => ({
@@ -65,14 +46,6 @@ describe("TraceServiceCell", () => {
   });
 
   describe("rendering", () => {
-    it("mounts without errors", () => {
-      wrapper = mount(TraceServiceCell, {
-        props: { item: makeItem() },
-        global: { plugins: [store] },
-      });
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the service row container", () => {
       wrapper = mount(TraceServiceCell, {
         props: { item: makeItem() },
@@ -171,43 +144,6 @@ describe("TraceServiceCell", () => {
         "database",
       );
     });
-
-    it("should use fallback color #9e9e9e for unknown service", () => {
-      wrapper = mount(TraceServiceCell, {
-        props: { item: makeItem({ service_name: "unknown-svc" }) },
-        global: { plugins: [store] },
-      });
-      expect(vi.mocked(getServiceIconDataUrl)).toHaveBeenCalledWith(
-        "unknown-svc",
-        expect.any(Boolean),
-        "#9e9e9e",
-      );
-    });
-  });
-
-  describe("extra services badge", () => {
-    it("does not show the badge when there is only one service", () => {
-      wrapper = mount(TraceServiceCell, {
-        props: {
-          item: makeItem({ services: { frontend: { duration: 100 } } }),
-        },
-        global: { plugins: [store] },
-      });
-      expect(wrapper.find('[data-test="trace-row-extra-services"]').exists()).toBe(false);
-    });
-
-    it("does not count root service as an extra service", () => {
-      wrapper = mount(TraceServiceCell, {
-        props: {
-          item: makeItem({
-            service_name: "frontend",
-            services: { frontend: { duration: 100 } },
-          }),
-        },
-        global: { plugins: [store] },
-      });
-      expect(wrapper.find('[data-test="trace-row-extra-services"]').exists()).toBe(false);
-    });
   });
 
   describe("edge cases", () => {
@@ -217,14 +153,6 @@ describe("TraceServiceCell", () => {
         global: { plugins: [store] },
       });
       expect(wrapper.find('[data-test="trace-row-service-name"]').text()).toBe("frontend");
-      expect(wrapper.find('[data-test="trace-row-extra-services"]').exists()).toBe(false);
-    });
-
-    it("handles empty services object", () => {
-      wrapper = mount(TraceServiceCell, {
-        props: { item: makeItem({ services: {} }) },
-        global: { plugins: [store] },
-      });
       expect(wrapper.find('[data-test="trace-row-extra-services"]').exists()).toBe(false);
     });
   });

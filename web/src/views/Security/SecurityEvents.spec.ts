@@ -243,10 +243,12 @@ beforeEach(() => {
           source: "okta_auth",
           user: "carol@acme.io",
           ip: ATTACKER_IP,
+          dstIp: "",
           host: "",
           action: "",
           outcome: "failure",
           message: "",
+          url: "",
           _key: "okta_auth:1:0",
         },
         {
@@ -255,10 +257,12 @@ beforeEach(() => {
           source: "aws_cloudtrail",
           user: "svc-deploy",
           ip: ATTACKER_IP,
+          dstIp: "",
           host: "",
           action: "StopLogging",
           outcome: "",
           message: "",
+          url: "",
           _key: "aws_cloudtrail:2:1",
         },
       ],
@@ -358,6 +362,72 @@ describe("SecurityEvents", () => {
         .findComponent({ name: "OTable" })
         .props("totalCount"),
     ).toBe(40);
+  });
+
+  it("shows the destination IP a hunt row matched on", async () => {
+    vi.mocked(securityInvestigate.searchEvents).mockResolvedValue({
+      data: {
+        rows: [
+          {
+            time: Date.now(),
+            ts: Date.now() * 1000,
+            source: "vpc_flow",
+            user: "",
+            ip: "10.0.2.21",
+            dstIp: "45.137.21.9",
+            host: "",
+            action: "",
+            outcome: "",
+            message: "",
+            url: "",
+            _key: "vpc_flow:1:0",
+          },
+        ],
+        total: 1,
+        perSource: [{ stream: "vpc_flow", n: 1 }],
+        uncounted: [],
+        searchable: true,
+      },
+    } as never);
+    const w = await mountView(`?stream=__all__&period=1h&hunt_kind=ip&hunt=45.137.21.9`);
+    const table = w.find('[data-test="security-events-hunt-table"]').text();
+    expect(table).toContain("Destination IP");
+    expect(table).toContain("45.137.21.9");
+    expect(table).toContain("10.0.2.21");
+  });
+
+  it("falls back to newest first when a hunt column's sort is cleared", async () => {
+    const w = await mountView(`?stream=__all__&period=1h&hunt_kind=ip&hunt=${ATTACKER_IP}`);
+    const table = w.findComponent({ name: "SecurityEventsHunt" }).findComponent({ name: "OTable" });
+    table.vm.$emit("sort-change", { column: "dstIp", order: "asc" });
+    await settle();
+    expect(vi.mocked(securityInvestigate.searchEvents).mock.calls.at(-1)![1].sort).toEqual({
+      column: "dstIp",
+      order: "asc",
+    });
+    table.vm.$emit("sort-change", { column: "", order: "desc" });
+    await settle();
+    expect(vi.mocked(securityInvestigate.searchEvents).mock.calls.at(-1)![1].sort).toEqual({
+      column: "time",
+      order: "desc",
+    });
+  });
+
+  it("cycles Time to oldest first when its newest-first sort is cleared", async () => {
+    const w = await mountView(`?stream=__all__&period=1h&hunt_kind=ip&hunt=${ATTACKER_IP}`);
+    const table = w.findComponent({ name: "SecurityEventsHunt" }).findComponent({ name: "OTable" });
+    table.vm.$emit("sort-change", { column: "", order: "desc" });
+    await settle();
+    expect(vi.mocked(securityInvestigate.searchEvents).mock.calls.at(-1)![1].sort).toEqual({
+      column: "time",
+      order: "asc",
+    });
+    table.vm.$emit("sort-change", { column: "", order: "desc" });
+    await settle();
+    expect(vi.mocked(securityInvestigate.searchEvents).mock.calls.at(-1)![1].sort).toEqual({
+      column: "time",
+      order: "desc",
+    });
   });
 
   it("opens a hunt row in its own stream", async () => {

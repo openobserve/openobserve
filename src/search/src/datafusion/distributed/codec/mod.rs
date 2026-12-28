@@ -25,7 +25,6 @@ mod deduplication_exec;
 mod empty_exec;
 mod enrichment_exec;
 mod physical_plan_node;
-mod streaming_aggs_exec;
 mod tmp_exec;
 
 pub use tmp_exec::is_join_result_path;

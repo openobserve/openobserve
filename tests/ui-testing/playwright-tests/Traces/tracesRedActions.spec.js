@@ -58,6 +58,8 @@ test.describe('Traces RED actions', () => {
   test('Errors ⋮ → Create alert opens the alert form with a traces HAVING query and a ≥ 1 row trigger', {
     tag: ['@tracesRedActions', '@traces', '@alertsForm', '@P0', '@all'],
   }, async ({ page }) => {
+    // The alert form loads its destination list once on mount, so DEST must exist before it opens.
+    await seedAlertFixturesOnce(page);
     await searchAndShowCharts();
 
     await pm.tracesPage.createAlertFromChartMenu('Errors');
@@ -72,7 +74,6 @@ test.describe('Traces RED actions', () => {
     await pm.tracesPage.expectAlertFormPrefilledFromTraces();
 
     // The prefilled form must also save what it showed: the traces HAVING query and the >= 1 trigger.
-    await seedAlertFixturesOnce(page);
     const name = fx.afsName('from_traces');
     await pm.alertFormSections.nameAlert(name);
     await pm.alertFormSections.pickDestination(DEST);

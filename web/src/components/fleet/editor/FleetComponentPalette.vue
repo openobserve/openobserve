@@ -125,7 +125,7 @@ const sections = computed(() => {
   const q = search.value.trim().toLowerCase();
   const match = (i: CatalogItem) =>
     !q || i.name.toLowerCase().includes(q) || typeKey(i.kind, i.type).includes(typeKey(i.kind, q));
-  const of = (kind: EditorKind) => CATALOG.filter((i) => i.kind === kind && match(i));
+  const of = (kind: EditorKind) => CATALOG.filter((i) => i.kind === kind && !i.hidden && match(i));
   return [
     { kind: "receiver", label: t("fleet.editor.receivers"), items: of("receiver") },
     { kind: "processor", label: t("fleet.editor.processors"), items: of("processor") },

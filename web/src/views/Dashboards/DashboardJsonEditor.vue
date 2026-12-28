@@ -141,6 +141,11 @@ export default defineComponent({
         }
 
         await props.saveJsonDashboard.execute(updatedJson);
+        // A rejected save keeps the drawer open on the server's reason; the editor stays mounted, so a later save clears it.
+        const rejection = props.saveJsonDashboard.error?.value;
+        validationErrors.value = rejection
+          ? [t("dashboard.dashboardJsonEditor.failedDuringJsonSave", { error: rejection.message })]
+          : [];
       } catch (error) {
         console.error("Failed during JSON save:", error);
         validationErrors.value = [

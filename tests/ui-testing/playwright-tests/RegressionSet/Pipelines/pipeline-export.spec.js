@@ -24,6 +24,7 @@ test.describe("Pipeline bulk export", () => {
   test.describe.configure({ mode: 'serial' });
   let pm;
   const created = [];
+  const sourceStreams = [];
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
@@ -42,6 +43,9 @@ test.describe("Pipeline bulk export", () => {
         testLogger.warn(`Pipeline cleanup failed: ${e.message}`)
       );
     }
+    for (const stream of sourceStreams.splice(0)) {
+      await pm.apiCleanup.deleteStream(stream);
+    }
   });
   test("selecting pipelines should offer a bulk export carrying their full definition", {
     tag: ['@bug-7030', '@P2', '@regression', '@pipelinesRegression', '@pipelinesRegressionExport']
@@ -54,6 +58,7 @@ test.describe("Pipeline bulk export", () => {
       // A realtime pipeline is the only one OpenObserve allows per source stream, so
       // each pipeline needs its own stream — they can't share one, even with each other.
       const sourceStream = `${name}_src`;
+      sourceStreams.push(sourceStream);
       await ingestTestData(page, sourceStream);
       const result = await pm.pipelinesPage.createPipeline(name, sourceStream, `${name}_dest`, condition());
       expect(result.status, `Pipeline creation must succeed for ${name}: ${JSON.stringify(result.data)}`).toBe(200);

@@ -221,7 +221,7 @@ describe("AutoResolveRunsTable", () => {
       await vi.waitFor(() =>
         expect(rows()[0].text()).toContain(i18n.global.t("autoresolve.state.declined")),
       );
-      expect(service.declineRun.mock.calls).toEqual([["default", "r-wait", null]]);
+      expect(service.declineRun.mock.calls).toEqual([["default", "r-wait", null, undefined]]);
       expect(cancel("r-wait").exists()).toBe(false);
     });
 

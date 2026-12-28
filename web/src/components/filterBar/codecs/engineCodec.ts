@@ -41,7 +41,7 @@ import {
   type FilterCodec,
 } from "./types";
 
-/** The alerts V2 engine tree shared by alerts, pipelines, workflows, online evals and annotation sources. */
+/** The alerts V2 engine tree shared by alerts, pipelines, online evals and annotation sources. */
 export interface EngineCondition {
   filterType: "condition";
   column: string;

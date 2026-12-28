@@ -28,6 +28,8 @@ import tracesMockData from "@/test/unit/mockData/traces";
 import SpanBlock from "@/plugins/traces/SpanBlock.vue";
 import searchService from "@/services/search";
 import { b64DecodeUnicode } from "@/utils/zincutils";
+import { getServiceColorHex } from "@/utils/traces/traceColors";
+import { invalidateChartTheme } from "@/utils/chartTheme";
 
 const node = document.createElement("div");
 node.setAttribute("id", "app");
@@ -422,6 +424,56 @@ describe("TraceDetails", () => {
       expect(wrapper.find('[data-test="trace-details-search-next-btn"]').exists()).toBe(false);
     });
 
+    describe("Enter in the search field", () => {
+      const pressEnter = (init: KeyboardEventInit = {}) =>
+        wrapper
+          .get('[data-test="trace-details-search-input"] input')
+          .trigger("keydown", { key: "Enter", ...init });
+
+      const treeMethods = () => mountOptions.global.stubs["trace-tree"].methods;
+
+      const showMatches = async (count: number, tab = "waterfall") => {
+        wrapper.vm.activeTab = tab;
+        wrapper.vm.searchResults = count;
+        await flushPromises();
+      };
+
+      it("moves to the next match once", async () => {
+        await showMatches(5);
+        await pressEnter();
+        expect(treeMethods().nextMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("moves to the previous match once with Shift", async () => {
+        await showMatches(5);
+        await pressEnter({ shiftKey: true });
+        expect(treeMethods().prevMatch).toHaveBeenCalledTimes(1);
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["there are no matches", 0, {}],
+        ["the key is held down", 5, { repeat: true }],
+        ["an IME composition is being confirmed", 5, { isComposing: true }],
+        ["the key event belongs to an IME", 5, { keyCode: 229 }],
+      ])("does not move when %s", async (_case, count, init) => {
+        await showMatches(count);
+        await pressEnter(init);
+        await pressEnter({ ...init, shiftKey: true });
+        expect(treeMethods().nextMatch).not.toHaveBeenCalled();
+        expect(treeMethods().prevMatch).not.toHaveBeenCalled();
+      });
+
+      it("stays silent on a tab without the span tree", async () => {
+        await showMatches(5, "dag");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        await pressEnter();
+        await pressEnter({ shiftKey: true });
+        expect(warn).not.toHaveBeenCalled();
+      });
+    });
+
     it("should show search navigation buttons when there are results", async () => {
       // Search is a waterfall-view affordance — it is hidden on the flame-graph,
       // map and thread tabs.
@@ -702,6 +754,86 @@ describe("TraceDetails", () => {
     });
   });
 
+  describe("Spans whose parents form a loop", () => {
+    const template = tracesMockData.tracesDetails.traceSpans.hits[0];
+    const base = template.start_time;
+    const span = (spanId: string, parentId: string, offsetMs: number) => ({
+      ...template,
+      span_id: spanId,
+      reference_parent_span_id: parentId,
+      start_time: base + offsetMs * 1_000_000,
+      end_time: base + (offsetMs + 50) * 1_000_000,
+      _start_time_ns: String(base + offsetMs * 1_000_000),
+      _end_time_ns: String(base + (offsetMs + 50) * 1_000_000),
+    });
+
+    async function rowsOf(spanListProp: Record<string, unknown>[]) {
+      wrapper.unmount();
+      wrapper = mount(TraceDetails, {
+        ...mountOptions,
+        props: {
+          mode: "embedded",
+          traceIdProp: "loop-trace-id",
+          streamNameProp: "test-stream",
+          spanListProp,
+        },
+      });
+      await flushPromises();
+      return wrapper.vm.spanPositionList.map((row: any) => [row.spanId, row.depth]);
+    }
+
+    it("shows the loop's earliest span as a root beside the trace's own root", async () => {
+      expect(await rowsOf([span("A", "B", 2), span("B", "A", 1), span("C", "gone", 0)])).toEqual([
+        ["C", 0],
+        ["B", 0],
+        ["A", 1],
+      ]);
+    });
+
+    it("opens a trace whose spans are all in one loop", async () => {
+      expect(await rowsOf([span("A", "C", 0), span("B", "A", 1), span("C", "B", 2)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["C", 2],
+      ]);
+    });
+
+    it("shows a span that names itself as its parent once", async () => {
+      expect(await rowsOf([span("A", "A", 0), span("B", "A", 1)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+      ]);
+    });
+
+    it("keeps an earlier child of a loop span under its parent", async () => {
+      expect(await rowsOf([span("child", "B", 0), span("A", "B", 1), span("B", "A", 2)])).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["child", 2],
+      ]);
+    });
+
+    it("gives each of two loops its own root", async () => {
+      expect(
+        await rowsOf([span("A", "B", 0), span("B", "A", 1), span("X", "Y", 2), span("Y", "X", 3)]),
+      ).toEqual([
+        ["A", 0],
+        ["B", 1],
+        ["X", 0],
+        ["Y", 1],
+      ]);
+    });
+
+    it("opens a loop thousands of spans long", async () => {
+      const size = 3000;
+      const rows = await rowsOf(
+        Array.from({ length: size }, (_, i) => span(`s${i}`, `s${(i + size - 1) % size}`, i)),
+      );
+      expect(rows).toHaveLength(size);
+      expect(rows[0]).toEqual(["s0", 0]);
+    });
+  });
+
   describe("Critical path", () => {
     const toggle = () => wrapper.find('[data-test="trace-details-critical-path-toggle-btn"]');
     const treeShowsCriticalPath = () =>
@@ -847,6 +979,31 @@ describe("TraceDetails", () => {
       wrapper.vm.activeTab = "waterfall";
       await flushPromises();
     }
+
+    it("gives each service the color of the trace list, and follows a theme change", async () => {
+      await mountSpans([
+        span("root", "", 0, 12, { service_name: "frontend" }),
+        span("pay", "root", 1, 2, { service_name: "payment" }),
+        span("cart", "root", 2, 3, { service_name: "cart" }),
+      ]);
+      const shown = () =>
+        wrapper.vm.spanPositionList.map((s: any) => [s.serviceName, s.style.color]);
+      const expected = () =>
+        ["frontend", "payment", "cart"].map((name) => [name, getServiceColorHex(name)]);
+      const light = expected();
+      expect(shown()).toEqual(light);
+
+      const root = document.documentElement.style;
+      const slots = Array.from({ length: 16 }, (_, i) => `--color-trace-span-${i + 1}`);
+      slots.forEach((slot, i) => root.setProperty(slot, `#0000${(i + 16).toString(16)}`));
+      invalidateChartTheme();
+      window.dispatchEvent(new CustomEvent("themeColorChanged"));
+      expect(expected()).not.toEqual(light);
+      expect(shown()).toEqual(expected());
+
+      slots.forEach((slot) => root.removeProperty(slot));
+      invalidateChartTheme();
+    });
 
     it("names where a slow tool call's time went above the waterfall", async () => {
       await mountSpans(supportBot);
@@ -1457,6 +1614,62 @@ describe("TraceDetails", () => {
       expect(header().props("isSidebarOpen")).toBe(false);
       view.unmount();
     });
+
+    it.each([
+      { width: 360, covered: true },
+      { width: 1200, covered: false },
+    ])(
+      "an open span in a $width px pane keeps the trace reachable only when it does not cover it",
+      async ({ width, covered }) => {
+        const originalResizeObserver = globalThis.ResizeObserver;
+        vi.stubGlobal(
+          "ResizeObserver",
+          class {
+            constructor(private readonly notify: (entries: unknown[]) => void) {}
+            observe(target: Element) {
+              this.notify([{ target, contentRect: { width, height: 600 } }]);
+            }
+            unobserve() {}
+            disconnect() {}
+          },
+        );
+        const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
+          trace_id: string;
+          span_id: string;
+        }[];
+        const view = mount(TraceDetails, {
+          attachTo: "#app",
+          props: {
+            mode: "embedded",
+            traceIdProp: first.trace_id,
+            streamNameProp: "default",
+            spanListProp: tracesMockData.tracesDetails.traceSpans.hits,
+            startTimeProp: 1752490492843,
+            endTimeProp: 1752490493164,
+          },
+          global: { plugins: [i18n, router], provide: { store }, stubs: { ODrawer: ODrawerStub } },
+        });
+        const isInert = () =>
+          Boolean(
+            view.find('[data-test="trace-details-tree-container"]').element.closest("[inert]"),
+          );
+        try {
+          await flushPromises();
+          expect(isInert()).toBe(false);
+
+          view.vm.updateSelectedSpan(first.span_id);
+          await flushPromises();
+          expect(isInert()).toBe(covered);
+
+          view.vm.closeSidebar();
+          await flushPromises();
+          expect(isInert()).toBe(false);
+        } finally {
+          view.unmount();
+          vi.stubGlobal("ResizeObserver", originalResizeObserver);
+        }
+      },
+    );
 
     it("a single-span trace gets one full-width bar from its own trace window", async () => {
       const [first] = tracesMockData.tracesDetails.traceSpans.hits as {
@@ -2549,21 +2762,6 @@ describe("TraceDetails", () => {
     });
   });
 
-  describe("Coverage: Stream filtering integration", () => {
-    it("should filter streams when user types in search", async () => {
-      wrapper.vm.logStreams = ["app-logs", "system-logs", "error-logs", "debug-logs"];
-
-      const searchInput = wrapper.find('[data-test="trace-details-stream-search-input"]');
-      if (searchInput.exists()) {
-        await searchInput.setValue("error");
-        await wrapper.vm.$nextTick();
-
-        wrapper.vm.filterStreamFn("error");
-        expect(wrapper.vm.filteredStreamOptions).toEqual(["error-logs"]);
-      }
-    });
-  });
-
   describe("Priority 1: RUM Integration - formatRumEventsAsSpans", () => {
     // formatRumEventsAsSpans(tracedResources, viewEvents, actionEvents, allViewEvents)
     // tracedResources: RUM events with _oo_trace_id (the resource linked to a backend trace)
@@ -3067,6 +3265,48 @@ describe("TraceDetails", () => {
       localWrapper.unmount();
     });
 
+    const setHistoryBack = (back: string | null) =>
+      router.options.history.replace(router.options.history.location, { back });
+
+    it("returns to the Traces search entry, SQL and all, when the trace is not found", async () => {
+      vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
+      const search = router.resolve({
+        name: "traces",
+        query: { stream: "shop_traces", sql_mode: "true", query: "c2VsZWN0" },
+      }).fullPath;
+      setHistoryBack(search);
+      const backSpy = vi.spyOn(router, "back").mockImplementation(() => {});
+      const pushSpy = vi.spyOn(router, "push");
+      try {
+        const localWrapper = mountWithSpanQuery(undefined);
+        await flushPromises();
+        expect(mockShowErrorNotification).toHaveBeenCalled();
+        expect(backSpy).toHaveBeenCalledTimes(1);
+        expect(pushSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: "traces" }));
+        localWrapper.unmount();
+      } finally {
+        setHistoryBack(null);
+      }
+    });
+
+    it("goes to the Traces search when the trace is not found and the last page was not it", async () => {
+      vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
+      setHistoryBack("/logs");
+      const backSpy = vi.spyOn(router, "back").mockImplementation(() => {});
+      const pushSpy = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+      try {
+        const localWrapper = mountWithSpanQuery(undefined);
+        await flushPromises();
+        expect(backSpy).not.toHaveBeenCalled();
+        const pushed: any = pushSpy.mock.calls.find((c: any) => c[0]?.name === "traces")?.[0];
+        expect(pushed.query).toMatchObject({ stream: "test-stream", org_identifier: "default" });
+        expect(pushed.query.trace_id).toBeUndefined();
+        localWrapper.unmount();
+      } finally {
+        setHistoryBack(null);
+      }
+    });
+
     it("skips the details call while traces is locked and makes it while licensed", async () => {
       let detailCalls = 0;
       globalThis.server.use(
@@ -3401,15 +3641,6 @@ describe("TraceDetails", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.sidebarActiveTab).toBe("events");
-    });
-
-    it("should still apply the default tab for an ordinary span click", async () => {
-      const spanId = tracesMockData.tracesDetails.traceSpans.hits[0].span_id;
-
-      wrapper.vm.updateSelectedSpan(spanId);
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.sidebarActiveTab).toBe("attributes");
     });
 
     // Regression: the pending tab was only cleared inside the watcher's spanMap

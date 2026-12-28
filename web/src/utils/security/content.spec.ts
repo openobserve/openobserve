@@ -8,7 +8,6 @@ import {
   groupByLogsource,
   installedBySigmaId,
   rulesForSource,
-  sourcesForRule,
   streamsBySource,
   matchedRunnable,
   ruleCounts,
@@ -17,10 +16,7 @@ import {
   toMicros,
 } from "./content";
 import type { CatalogRule } from "@/services/securitySigma";
-import {
-  SOURCE_TYPES_FIXTURE,
-  SOURCE_TYPE_BY_ID,
-} from "@/views/Security/__fixtures__/securitySourceTypes";
+import { SOURCE_TYPE_BY_ID } from "@/views/Security/__fixtures__/securitySourceTypes";
 
 const meta = (over: Record<string, unknown>) =>
   ({
@@ -84,10 +80,6 @@ describe("source matching", () => {
   const cloudtrail = SOURCE_TYPE_BY_ID.get("aws_cloudtrail")!;
 
   it("links a rule to the source types it was written for, and back", () => {
-    expect(sourcesForRule(ctRule, SOURCE_TYPES_FIXTURE).map((s) => s.id)).toEqual([
-      "ocsf_native",
-      "aws_cloudtrail",
-    ]);
     expect(rulesForSource(cloudtrail, [ctRule, oktaRule, ct2])).toEqual([ctRule, ct2]);
   });
 

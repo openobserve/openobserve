@@ -6,13 +6,11 @@ import {
   createGroup,
   updateGroup,
   getRoles,
-  getRole,
   deleteRole,
   createRole,
   updateRole,
   getResources,
   getRoleUsers,
-  getResourcePermission,
 } from "./iam";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -361,29 +359,10 @@ describe("IAM Service", () => {
           expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`);
         }
       });
-    });
 
-    describe("getRole", () => {
-      it("should get specific role with correct URL", async () => {
-        await getRole("admin-role", "test-org");
-
-        expect(mockHttp.get).toHaveBeenCalledWith("/api/test-org/roles/admin-role");
-      });
-
-      it("should handle different role ID formats", async () => {
-        const roleIds = [
-          "admin",
-          "user-role",
-          "MANAGER_ROLE",
-          "role.with.dots",
-          "123456",
-          "special@role",
-        ];
-
-        for (const roleId of roleIds) {
-          await getRole(roleId, "test-org");
-          expect(mockHttp.get).toHaveBeenCalledWith(`/api/test-org/roles/${roleId}`);
-        }
+      it("queries target_org on _meta for cross-organization role discovery", async () => {
+        await getRoles("_meta", { targetOrg: "Org+X" });
+        expect(mockHttp.get).toHaveBeenCalledWith("/api/_meta/roles?target_org=Org%2BX");
       });
     });
 
@@ -571,118 +550,6 @@ describe("IAM Service", () => {
         }
       });
     });
-
-    describe("getResourcePermission", () => {
-      it("should get resource permission with correct URL", async () => {
-        await getResourcePermission({
-          role_name: "admin-role",
-          org_identifier: "test-org",
-          resource: "dashboards",
-        });
-
-        expect(mockHttp.get).toHaveBeenCalledWith(
-          "/api/test-org/roles/admin-role/permissions/dashboards",
-        );
-      });
-
-      it("should handle different resource types", async () => {
-        const resources = [
-          "dashboards",
-          "alerts",
-          "reports",
-          "users",
-          "logs",
-          "metrics",
-          "traces",
-          "settings",
-        ];
-
-        const baseParams = {
-          role_name: "admin",
-          org_identifier: "test-org",
-        };
-
-        for (const resource of resources) {
-          await getResourcePermission({
-            ...baseParams,
-            resource: resource,
-          });
-          expect(mockHttp.get).toHaveBeenCalledWith(
-            `/api/test-org/roles/admin/permissions/${resource}`,
-          );
-        }
-      });
-
-      it("should handle different role names", async () => {
-        const roleNames = ["admin", "user-role", "MANAGER_ROLE", "role.with.dots", "special@role"];
-
-        const baseParams = {
-          org_identifier: "test-org",
-          resource: "dashboards",
-        };
-
-        for (const roleName of roleNames) {
-          await getResourcePermission({
-            ...baseParams,
-            role_name: roleName,
-          });
-          expect(mockHttp.get).toHaveBeenCalledWith(
-            `/api/test-org/roles/${roleName}/permissions/dashboards`,
-          );
-        }
-      });
-
-      it("should handle different organizations", async () => {
-        const organizations = [
-          "company-a",
-          "organization_b",
-          "enterprise-client",
-          "test.environment",
-        ];
-
-        const baseParams = {
-          role_name: "admin",
-          resource: "dashboards",
-        };
-
-        for (const org of organizations) {
-          await getResourcePermission({
-            ...baseParams,
-            org_identifier: org,
-          });
-          expect(mockHttp.get).toHaveBeenCalledWith(
-            `/api/${org}/roles/admin/permissions/dashboards`,
-          );
-        }
-      });
-
-      it("should handle complex permission queries", async () => {
-        const complexQueries = [
-          {
-            role_name: "data-analyst",
-            org_identifier: "analytics-company",
-            resource: "custom-dashboards",
-          },
-          {
-            role_name: "security-officer",
-            org_identifier: "financial-org",
-            resource: "audit-logs",
-          },
-          {
-            role_name: "team-lead",
-            org_identifier: "software-company",
-            resource: "team-metrics",
-          },
-        ];
-
-        for (const query of complexQueries) {
-          await getResourcePermission(query);
-          expect(mockHttp.get).toHaveBeenCalledWith(
-            `/api/${query.org_identifier}/roles/${query.role_name}/permissions/${query.resource}`,
-          );
-        }
-      });
-    });
   });
 
   describe("Integration tests", () => {
@@ -741,9 +608,6 @@ describe("IAM Service", () => {
       // Get roles list
       await getRoles(org);
 
-      // Get specific role
-      await getRole(roleId, org);
-
       // Get role users
       await getRoleUsers(roleId, org);
 
@@ -759,7 +623,6 @@ describe("IAM Service", () => {
 
       expect(mockHttp.post).toHaveBeenCalledWith(`/api/${org}/roles`, { role: roleId });
       expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`);
-      expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles/${roleId}`);
       expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles/${roleId}/users`);
       expect(mockHttp.put).toHaveBeenCalledWith(`/api/${org}/roles/${roleId}`, {
         permissions: ["read", "write"],

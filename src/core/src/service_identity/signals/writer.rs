@@ -28,7 +28,7 @@ use o2_enterprise::enterprise::service_identity::signals::{
 };
 use tokio::sync::Mutex;
 
-use super::processor::Ownership;
+use super::processor::{Ownership, SignalStep, measured};
 use crate::{
     ingestion::feature_writer::{self, FeatureWriter, GrpcTransport, WriteError, WriterTransport},
     traces::service_graph::v4::writer::{chunk, max_request_bytes},
@@ -41,7 +41,7 @@ static SERIES: LazyLock<DashMap<String, Arc<Mutex<OrgSeries>>>> = LazyLock::new(
 static DROPPED: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
     prometheus::register_int_counter_vec!(
         "o2_service_signals_dropped_total",
-        "Service signal groups not admitted because their kind reached its derived bound",
+        "Service signal groups not kept because their kind reached its bound; for kind=history, every entry of an org day that did not fit the memory quota, once per window",
         &["org", "kind"]
     )
     .expect("service signals dropped metric")
@@ -113,17 +113,20 @@ pub(super) async fn write_window(
     pods: &[PodRow],
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
-    let written = before_backlog_edge(end, config::utils::time::now_micros(), async {
-        let state = state(org);
-        let mut series = state.lock().await;
-        let (_, records) = apply_window(org, &mut series, start, end, rows, pods);
-        ownership.check().await?;
-        let written = deliver(&GrpcTransport, org, &records).await?;
-        series.mark_written();
-        Ok(written)
+    measured(SignalStep::Write, async {
+        let written = before_backlog_edge(end, config::utils::time::now_micros(), async {
+            let state = state(org);
+            let mut series = state.lock().await;
+            let (_, records) = apply_window(org, &mut series, start, end, rows, pods);
+            ownership.check().await?;
+            let written = deliver(&GrpcTransport, org, &records).await?;
+            series.mark_written();
+            Ok(written)
+        })
+        .await?;
+        seed_retention(org, &written, ownership).await
     })
-    .await?;
-    seed_retention(org, &written, ownership).await
+    .await
 }
 
 /// Sends `records` with the org's own writer token, one request per metric stream it names.

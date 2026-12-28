@@ -64,6 +64,10 @@ export default class DashboardPromQLEditor {
       .catch(() => false);
   }
 
+  async expectPromqlAvailable(timeout = 15000) {
+    await expect(this.promqlQueryTypeBtn, "PromQL button must render on metrics panels").toBeVisible({ timeout });
+  }
+
   async switchToPromql() {
     await this.promqlQueryTypeBtn.waitFor({
       state: "visible",

@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          subtitle (structured ODrawer header). -->
     <template #header-right>
       <div
-        v-if="indexData.name"
+        v-if="indexData.name && statsLoaded"
         class="rounded-default bg-surface-panel border-border-default flex items-center gap-1.5 border px-2 py-1 max-md:hidden"
       >
         <img
@@ -38,15 +38,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="h-3.5 w-3.5 opacity-70"
         />
         <div class="flex items-center gap-1.5">
-          <span
-            class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium"
+          <template v-if="hasStats">
+            <span
+              class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium max-lg:hidden"
+            >
+              {{ displayTimezone }}
+            </span>
+            <div class="text-text-body text-xs font-semibold">
+              {{ indexData.stats.doc_time_min }}
+              <span class="text-base leading-none">→</span>
+              {{ indexData.stats.doc_time_max }}
+            </div>
+          </template>
+          <div
+            v-else
+            class="text-text-secondary text-xs font-semibold"
+            data-test="schema-stats-pending"
           >
-            {{ displayTimezone }}
-          </span>
-          <div class="text-text-body text-xs font-semibold">
-            {{ indexData.stats.doc_time_min }}
-            <span class="text-base leading-none">→</span>
-            {{ indexData.stats.doc_time_max }}
+            {{ t("logStream.noStatsYet") }}
           </div>
         </div>
       </div>
@@ -85,7 +94,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ parseInt(indexData.stats.doc_num).toLocaleString("en-US") }}
+                    {{
+                      hasStats ? parseInt(indexData.stats.doc_num).toLocaleString("en-US") : noValue
+                    }}
                   </div>
                 </div>
               </div>
@@ -107,7 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.storage_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.storage_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -129,7 +140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.compressed_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.compressed_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -151,12 +162,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.index_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.index_size) : noValue }}
                   </div>
                 </div>
               </div>
             </div>
-            <div class="flex min-h-0 w-full flex-1 gap-2">
+            <div class="flex min-h-0 w-full flex-1 gap-2 max-md:min-h-160">
               <!--  left section(includes tabs and schema settings) -->
               <div
                 class="rounded-default bg-surface-base border-border-default flex h-full min-h-0 w-full flex-col overflow-hidden border p-2"
@@ -216,17 +227,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="schema-log-stream-mapping-title-text"
                     >
                       <div v-if="indexData.defaultFts" class="mt-3 font-normal">
-                        <label
-                          class="bg-banner-warning-bg rounded-default border-banner-warning-border text-banner-warning-text border px-4 py-1 font-semibold max-md:inline-block max-md:max-w-full"
+                        <span
+                          class="text-compact bg-banner-warning-bg rounded-default border-banner-warning-border text-banner-warning-text border px-4 py-1 font-semibold max-md:inline-block max-md:max-w-full"
                         >
                           {{ t("logStream.mapping") }}
-                          {{ t("logStream.defaultFtsKeysUsed") }}</label
+                          {{ t("logStream.defaultFtsKeysUsed") }}</span
                         >
                       </div>
                     </div>
-                    <div class="flex w-full items-center justify-between py-2">
-                      <div class="flex items-center">
-                        <div class="app-tabs-container">
+                    <div
+                      class="flex w-full items-center justify-between py-2 max-lg:flex-wrap max-lg:gap-2"
+                    >
+                      <div class="flex max-w-full items-center">
+                        <div class="app-tabs-container min-w-0">
                           <OToggleGroup
                             v-if="isSchemaUDSEnabled"
                             data-test="schema-fields-tabs"
@@ -271,12 +284,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </div>
                       </div>
 
-                      <div class="flex items-center gap-2">
+                      <div class="flex items-center gap-2 max-lg:min-w-40 max-lg:flex-1">
                         <OSearchInput
                           data-test="schema-field-search-input"
                           v-model="filterField"
                           data-cy="schema-index-field-search-input"
-                          class="no-border o2-search-input ms-auto"
+                          class="no-border o2-search-input ms-auto max-lg:min-w-0 max-lg:flex-1"
                           :placeholder="t('logStream.searchFieldOrIndexType')"
                         />
                         <OButton
@@ -438,9 +451,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               <OTooltip side="right" :content="sdrConflict(row)" />
                             </span>
                             <span
-                              class="text-brand-indigo cursor-pointer"
+                              class="focus-visible:ring-focus-ring-accent text-brand-indigo cursor-pointer focus-visible:ring-2 focus-visible:ring-inset"
                               :data-test="`schema-field-${row.name}-pattern-action`"
                               @click="openPatternAssociationDialog(row.name)"
+                              role="button"
+                              tabindex="0"
+                              @keydown.enter.stop.prevent="openPatternAssociationDialog(row.name)"
+                              @keydown.space.stop.prevent="openPatternAssociationDialog(row.name)"
                             >
                               {{
                                 patternAssociations[row.name]?.length
@@ -472,11 +489,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <!-- Data Retention -->
                         <div v-if="showDataRetention" class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-data-retention"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.dataRetentionDaysLabel") }}
                           </label>
                           <OInput
                             data-test="stream-details-data-retention-input"
+                            id="stream-details-data-retention"
                             v-model="dataRetentionDays"
                             type="number"
                             min="1"
@@ -494,11 +515,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                         <!-- Max Query Range -->
                         <div class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-max-query-range"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.maxQueryRangeHoursLabel") }}
                           </label>
                           <OInput
                             data-test="stream-details-max-query-range-input"
+                            id="stream-details-max-query-range"
                             v-model="maxQueryRange"
                             type="number"
                             min="0"
@@ -510,11 +535,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                         <!-- Flatten Level -->
                         <div class="flex flex-col gap-1 p-3">
-                          <label class="text-compact text-text-heading font-[500]">
+                          <label
+                            for="stream-details-flatten-level"
+                            class="text-compact text-text-heading font-[500]"
+                          >
                             {{ t("logStream.flattenLevel") }}
                           </label>
                           <OInput
                             data-test="stream-details-flatten-level-input"
+                            id="stream-details-flatten-level"
                             v-model="flattenLevel"
                             type="number"
                             min="0"
@@ -732,9 +761,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <div
                     v-if="indexData.schema.length > 0"
-                    class="flex items-center justify-between max-md:flex-wrap max-md:gap-y-1"
+                    class="flex items-center justify-between max-lg:flex-wrap max-lg:gap-y-1"
                   >
-                    <div class="flex items-center gap-2 max-md:flex-wrap">
+                    <div class="flex items-center gap-2 max-lg:flex-wrap">
                       <i18n-t
                         v-if="activeMainTab == 'schemaSettings'"
                         keypath="logStream.fieldsSelected"
@@ -881,7 +910,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import { computed, defineComponent, onBeforeMount, ref, watch } from "vue";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import {
@@ -961,6 +990,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    initialTab: {
+      type: String,
+      validator: (v: string) => ["schemaSettings", "configuration", "redButton"].includes(v),
+      default: undefined,
+    },
   },
   components: {
     OSeparator,
@@ -989,7 +1023,7 @@ export default defineComponent({
     OCardSection,
     OForm,
   },
-  setup({ modelValue }: { modelValue: Record<string, unknown> }) {
+  setup({ modelValue, initialTab }: { modelValue: Record<string, unknown>; initialTab?: string }) {
     type PatternAssociation = {
       field: string;
       pattern_name: string;
@@ -1026,6 +1060,7 @@ export default defineComponent({
     const sdrAccess = computed(() =>
       checkFeatureAccess("regexPatterns", buildFeatureGateContext(store.state.zoConfig)),
     );
+    const sdrSupported = modelValue.stream_type === "logs" || modelValue.stream_type === "traces";
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     // Timezone used for the stream-stats time range: the user's selected
     // timezone, falling back to the browser's zone (never a hardcoded "UTC").
@@ -1033,7 +1068,11 @@ export default defineComponent({
       () => store.state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
     );
     const indexData: any = ref(defaultValue());
-    const updateSettingsForm: any = ref(null);
+    // Stats come from a background job, so a just-created stream reports 0 for every figure.
+    // The header opens before the stream loads; until then, saying "no stats" would be wrong.
+    const statsLoaded = computed(() => indexData.value.stats?.original_doc_time_max !== undefined);
+    const hasStats = computed(() => Number(indexData.value.stats?.original_doc_time_max ?? 0) > 0);
+    const noValue = raw("—");
     const isCloud = config.isCloud;
     // Empty means the stream inherits; a default must never be saved as the stream's own value.
     const dataRetentionDays = ref<number | "">("");
@@ -1058,7 +1097,6 @@ export default defineComponent({
     const deleteStreamFields = useMutation(() => deleteStreamFieldsMutation(streamOrgId.value));
     const rowsPerPage = ref(20);
     const filterField = ref("");
-    const qTable = ref(null);
     const minDate = ref<string | null>(null);
     const selectedDateFields = ref<Array<RedBtnRow | ExtendedRetentionRange>>([]);
     const IsdeleteBtnVisible = ref(false);
@@ -1085,7 +1123,8 @@ export default defineComponent({
     );
     const route = useRoute();
     const activeMainTab = ref(
-      route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings",
+      initialTab ??
+        (route?.query.dialog_tab === "configuration" ? "configuration" : "schemaSettings"),
     );
     let previousSchemaVersion: any = null;
     const approxPartition = ref(false);
@@ -1118,19 +1157,8 @@ export default defineComponent({
     );
     const redDaysList = ref<ExtendedRetentionRange[]>([]);
     const resultTotal = ref<number>(0);
-    const perPageOptions: any = [
-      { label: raw("20"), value: 20 },
-      { label: raw("50"), value: 50 },
-      { label: raw("100"), value: 100 },
-      { label: raw("250"), value: 250 },
-      { label: raw("500"), value: 500 },
-    ];
 
     const perPageOptionsList = [20, 50, 100, 250, 500];
-
-    const changePagination = (val: { label: I18nText; value: any }) => {
-      selectedPerPage.value = val.value;
-    };
 
     const selectedPerPage = ref<number>(20);
     const pagination: any = ref({
@@ -1250,20 +1278,6 @@ export default defineComponent({
         hide: false,
       },
     ]);
-    const mainTabs = computed(() => [
-      {
-        value: "schemaSettings",
-        label: t("logStream.schemaSettingsTab"),
-        disabled: false,
-      },
-      {
-        value: "redButton",
-        label: t("logStream.extendedRetentionTab"),
-        disabled: false,
-      },
-    ]);
-    // here we are setting the schema field name always be "All Fields"
-    const computedSchemaFieldsName = t("logStream.allFields");
 
     const streamIndexType = [
       { label: t("logStream.indexTypeOptions.fullTextSearch"), value: "fullTextSearchKey" },
@@ -2022,7 +2036,7 @@ export default defineComponent({
         size: 220,
         meta: { align: "left" },
       },
-      ...(sdrAccess.value.visible
+      ...(sdrAccess.value.visible && sdrSupported
         ? [
             {
               id: "patterns",
@@ -2062,13 +2076,6 @@ export default defineComponent({
     // (StreamFieldInputs) via form.pushFieldValue / form.removeFieldValue. The
     // parent seeds the first row in openDialog and closes the dialog when the
     // rows drain to empty via the watch above.
-
-    const scrollToAddFields = () => {
-      const el = document.getElementById("schema-add-fields-section");
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth" });
-      }
-    };
 
     const updateActiveTab = (tab: boolean | AcceptableValue | AcceptableValue[]) => {
       if (typeof tab !== "string") return;
@@ -2624,6 +2631,9 @@ export default defineComponent({
       raw,
       store,
       displayTimezone,
+      statsLoaded,
+      hasStats,
+      noValue,
       config,
       dateChangeValue,
       isCloud,
@@ -2631,9 +2641,6 @@ export default defineComponent({
       isCrossLinkingEnabledForStream,
       getSchema,
       onSubmit,
-      updateSettingsForm,
-      showPartitionColumn,
-      showFullTextSearchColumn,
       getImageURL,
       dataRetentionDays,
       inheritedRetention,
@@ -2675,7 +2682,6 @@ export default defineComponent({
       newSchemaFields,
       newSchemaFieldsForm,
       onAddFieldsKeyup,
-      scrollToAddFields,
       tabs,
       activeTab,
       updateActiveTab,
@@ -2689,7 +2695,6 @@ export default defineComponent({
       isDialogOpen,
       closeDialog,
       resultTotal,
-      perPageOptions,
       perPageOptionsList,
       filteredSchemaData,
       selectedSchemaIds,
@@ -2698,14 +2703,11 @@ export default defineComponent({
       handleSchemaSelectionChange,
       selectedDateIds,
       handleDateSelectionChange,
-      changePagination,
       selectedPerPage,
       pagination,
-      qTable,
       openDialog,
       calculateDateRange,
       minDate,
-      mainTabs,
       activeMainTab,
       updateActiveMainTab,
       redBtnColumns,
@@ -2732,7 +2734,6 @@ export default defineComponent({
       setSchema,
       formatDate,
       convertUnixToDateFormat,
-      computedSchemaFieldsName,
       groupPatternAssociationsByField,
       ungroupPatternAssociations,
       computedIndexType,

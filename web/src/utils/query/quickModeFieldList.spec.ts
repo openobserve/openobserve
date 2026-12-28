@@ -18,7 +18,6 @@ import {
   armSelectList,
   fieldNamesOfStream,
   quickModeHiddenFieldCount,
-  hasSubquery,
   replaceSelectFieldList,
 } from "./quickModeFieldList";
 
@@ -63,7 +62,8 @@ limit 10`;
     });
 
     it("matches a nested SELECT regardless of case or inner spacing", () => {
-      expect(hasSubquery("select a from t where a in (  SeLeCt b from t2)")).toBe(true);
+      const sql = "select a from t where a in (  SeLeCt b from t2)";
+      expect(replaceSelectFieldList(sql, "x,y")).toBe(sql);
     });
   });
 
@@ -82,7 +82,6 @@ limit 10`;
   describe("doubled quotes in a quoted identifier are part of it", () => {
     it("masks the whole identifier and resolves its unescaped name", () => {
       const sql = 'select a from "x ""(""select"" y" where b = 1';
-      expect(hasSubquery(sql)).toBe(false);
       expect(replaceSelectFieldList(sql, (table) => `[${table}]`)).toBe(
         'SELECT [x "("select" y] FROM "x ""(""select"" y" where b = 1',
       );
@@ -98,7 +97,10 @@ limit 10`;
     });
 
     it("does not treat a parenthesised SELECT inside a literal as a subquery", () => {
-      expect(hasSubquery("select a from t where msg = 'x (select y from z)'")).toBe(false);
+      const sql = "select a from t where msg = 'x (select y from z)'";
+      expect(replaceSelectFieldList(sql, "x")).toBe(
+        "SELECT x FROM t where msg = 'x (select y from z)'",
+      );
     });
 
     it("handles an escaped quote inside the value", () => {

@@ -21,11 +21,18 @@ pub struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // SQLite emits a plain ADD COLUMN for add_column_if_not_exists, so guard explicitly.
+        if manager
+            .has_column("org_users", "allow_static_token")
+            .await?
+        {
+            return Ok(());
+        }
         manager
             .alter_table(
                 Table::alter()
                     .table(OrgUsers::Table)
-                    .add_column_if_not_exists(
+                    .add_column(
                         ColumnDef::new(OrgUsers::AllowStaticToken)
                             .boolean()
                             .not_null()
@@ -56,6 +63,7 @@ enum OrgUsers {
 
 #[cfg(test)]
 mod tests {
+    use sea_orm::{ConnectionTrait, Database};
     use sea_orm_migration::MigrationName;
 
     use super::*;
@@ -65,6 +73,24 @@ mod tests {
         assert_eq!(
             Migration.name(),
             "m20251230_000001_add_allow_static_token_to_org_users"
+        );
+    }
+
+    #[tokio::test]
+    async fn up_reruns_without_adding_the_column_twice() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE org_users (id integer PRIMARY KEY)")
+            .await
+            .unwrap();
+        let manager = SchemaManager::new(&db);
+
+        Migration.up(&manager).await.expect("first run");
+        Migration.up(&manager).await.expect("second run");
+        assert!(
+            manager
+                .has_column("org_users", "allow_static_token")
+                .await
+                .unwrap()
         );
     }
 }

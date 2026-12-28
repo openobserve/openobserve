@@ -22,9 +22,9 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use config::{SMTP_CLIENT, get_config, meta::user::UserRole, utils::time::now_micros};
+use config::{get_config, meta::user::UserRole, utils::time::now_micros};
 use lettre::{
-    AsyncTransport, Message,
+    Message,
     message::{Mailbox, SinglePart},
 };
 use openobserve_api_common::extractors::Headers;
@@ -193,10 +193,10 @@ fn admin_mailboxes(org_id: &str, admins: &[String]) -> Vec<Mailbox> {
 
 async fn email_admins(org_id: &str, user_id: &str, message: Option<&str>) -> anyhow::Result<()> {
     let cfg = get_config();
-    let Some(client) = SMTP_CLIENT.as_ref().filter(|_| cfg.smtp.smtp_enabled) else {
+    if !openobserve_core::mail::configured() {
         log::info!("[org_id:{org_id}] access request stored; email is not configured");
         return Ok(());
-    };
+    }
     let users = infra::table::org_users::list_users_by_org(org_id).await?;
     let admins = admin_mailboxes(org_id, &admin_emails(&users));
     if admins.is_empty() {
@@ -213,7 +213,7 @@ async fn email_admins(org_id: &str, user_id: &str, message: Option<&str>) -> any
         email = email.reply_to(cfg.smtp.smtp_reply_to.parse()?);
     }
     let email = email.singlepart(SinglePart::plain(email_text(org_id, user_id, message)))?;
-    client.send(email).await?;
+    openobserve_core::mail::send(email).await?;
     Ok(())
 }
 

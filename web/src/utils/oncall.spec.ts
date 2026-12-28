@@ -25,15 +25,26 @@ import type {
 } from "@/ts/interfaces/oncall";
 import { MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_WEEK } from "@/ts/interfaces/oncall";
 import {
+  deviceStatus,
+  isKnownEventKind,
+  kindLabelKey,
+  pushFlag,
+  pushHint,
+  pushedDeviceLine,
+  ringThroughLine,
+  signOutLine,
+  staleLine,
+  DEFAULT_ACTIVITY_KINDS,
+  addPhoneStep,
+  matchNumberOf,
+  pairingPolls,
+  pairingRefusalOf,
   apiErrorMessage,
   apiErrorStatus,
-  CHANNEL_WAKES,
   fieldLabel,
   literalDimensions,
   readableConditions,
   routingFieldIds,
-  PRIORITY_TONE,
-  colorIndexFor,
   ruleClaimsDimensions,
   describeRestrictions,
   describeTarget,
@@ -48,8 +59,6 @@ import {
   isEscalating,
   isOnCallUnavailable,
   speakTarget,
-  speakTargetsInSentence,
-  isRotationValid,
   isShiftRuleValid,
   isSnoozed,
   isDeletedTeam,
@@ -57,7 +66,6 @@ import {
   pagePhrase,
   reachedStepOf,
   pageState,
-  isStaffed,
   isUnresolved,
   coverageHoursSummary,
   effectiveRivals,
@@ -74,7 +82,6 @@ import {
   ownershipPath,
   priorityLabel,
   priorityTagVariant,
-  priorityTone,
   parseRoutingReason,
   phoneWithoutEmail,
   promoteSeverityFloor,
@@ -83,7 +90,6 @@ import {
   resolveHolder,
   resolveLadder,
   resolveNextHolder,
-  resolvePositions,
   ruleAppliesAt,
   routingReasonOf,
   rungProblem,
@@ -107,7 +113,6 @@ import {
   stopConsequence,
   offsetAnchor,
   rungStillRetrying,
-  stateTagVariant,
   upcomingShifts,
   windowContains,
 } from "@/utils/oncall";
@@ -253,13 +258,6 @@ describe("tag variants", () => {
     expect(priorityTagVariant(4)).toBe("blue-soft");
     expect(priorityTagVariant(5)).toBe("default-soft");
   });
-
-  it("maps every lifecycle state to a distinct variant", () => {
-    const variants = new Set(
-      (["triggered", "triaged", "acknowledged", "resolved"] as const).map(stateTagVariant),
-    );
-    expect(variants.size).toBe(4);
-  });
 });
 
 describe("isEscalating / isUnresolved", () => {
@@ -348,34 +346,6 @@ describe("groupBySubject", () => {
   });
 });
 
-describe("isStaffed", () => {
-  const rotation = (members: string[]): Rotation => ({
-    id: "rot_primary",
-    name: "Primary",
-    shift_rules: [{ name: "Base", members, shift_micros: 604_800_000_000, anchor_micros: 0 }],
-  });
-
-  /// The only coverage question left. There used to be six slots to leave
-  /// empty, so a correctly configured team warned about four of them forever.
-  it("asks only whether a page would reach anybody", () => {
-    expect(isStaffed([rotation(["ana@o2.ai"])], 0, "UTC")).toBe(true);
-    expect(isStaffed([rotation([])], 0, "UTC")).toBe(false);
-    expect(isStaffed([], 0, "UTC")).toBe(false);
-  });
-
-  /// A rotation with no shift rules is the one state that looks configured on a
-  /// calendar and pages nobody.
-  it("reports a rotation with no shift rules as unstaffed", () => {
-    expect(isStaffed([{ id: "rot_a", name: "Primary", shift_rules: [] }], 0, "UTC")).toBe(false);
-  });
-
-  /// Two rotations are two positions. One with a gap does not make the team
-  /// unreachable — the other still pages.
-  it("is true when any one rotation is staffed", () => {
-    expect(isStaffed([rotation([]), rotation(["ana@o2.ai"])], 0, "UTC")).toBe(true);
-  });
-});
-
 describe("describeTarget", () => {
   const t = ((k: string, params?: Record<string, unknown>) =>
     params?.rotation ? `${k}:${params.rotation}` : k) as any;
@@ -454,32 +424,6 @@ describe("speakTarget", () => {
     expect(speakTarget("ana@o2.ai", t)).toBe("ana@o2.ai");
     expect(speakTarget("the duty architect", t)).toBe("the duty architect");
     expect(speakTarget("whoever answers", t)).toBe("whoever answers");
-  });
-
-  /// `config-risks` quotes the term in backticks, so it renders as an
-  /// identifier the reader is expected to already know.
-  it("unquotes the term inside a sentence the engine wrote", () => {
-    expect(
-      speakTargetsInSentence("rotation `Primary` has one member, so `the whole team` resolves", t),
-    ).toBe("rotation `Primary` has one member, so oncall.target_whole_team resolves");
-  });
-});
-
-describe("colorIndexFor", () => {
-  /// A band that changes colour as you page through the calendar is
-  /// unreadable, so the colour comes from the person, not their position.
-  it("gives one person the same colour every time", () => {
-    expect(colorIndexFor("ana@o2.ai")).toBe(colorIndexFor("ana@o2.ai"));
-    expect(colorIndexFor("ana@o2.ai")).toBeGreaterThanOrEqual(0);
-    expect(colorIndexFor("ana@o2.ai")).toBeLessThan(8);
-  });
-
-  it("stays inside the bucket count", () => {
-    for (const email of ["a", "bob@o2.ai", "verylongaddress@example.com", ""]) {
-      const i = colorIndexFor(email, 5);
-      expect(i).toBeGreaterThanOrEqual(0);
-      expect(i).toBeLessThan(5);
-    }
   });
 });
 
@@ -1020,20 +964,6 @@ describe("isShiftRuleValid", () => {
   });
 });
 
-describe("isRotationValid", () => {
-  it("needs an id, a name and at least one rule", () => {
-    const rule = layer("Base", ["ana@o2.ai"], 0, []);
-    expect(isRotationValid(rota("Primary", [rule]))).toBe(true);
-    expect(isRotationValid({ id: "", name: "Primary", shift_rules: [rule] })).toBe(false);
-    expect(isRotationValid({ id: "rot_a", name: " ", shift_rules: [rule] })).toBe(false);
-  });
-
-  // The one state that looks configured on a calendar and pages nobody.
-  it("rejects a rotation with no shift rules", () => {
-    expect(isRotationValid({ id: "rot_a", name: "Primary", shift_rules: [] })).toBe(false);
-  });
-});
-
 describe("resolveHolder", () => {
   // Follow-the-sun: several rules in ONE rotation. A restricted rule covers its
   // hours, the unrestricted catch-all covers everything nobody claimed. Two
@@ -1124,45 +1054,6 @@ describe("resolveHolder", () => {
     ]);
     expect(resolveHolder(rotation, ANCHOR, IST).member).toBe("ana@o2.ai");
     expect(resolveHolder(rotation, ANCHOR + MICROS_PER_WEEK, IST).member).toBe("bob@o2.ai");
-  });
-});
-
-describe("resolvePositions", () => {
-  const roster = ["ana@o2.ai", "bob@o2.ai", "cara@o2.ai"];
-
-  /// The default that replaced the derived-secondary hack: two ordinary
-  /// rotations, same roster, the second anchored one shift behind. They cannot
-  /// resolve to the same person, and that is *data* rather than a hidden rule.
-  it("gives one entry per rotation, and the pair never collides", () => {
-    const primary = rota("Primary", [layer("Base", roster, 0, [])]);
-    const secondary: Rotation = {
-      id: "rot_secondary",
-      name: "Secondary",
-      shift_rules: [{ ...layer("Base", roster, 0, []), anchor_micros: ANCHOR - MICROS_PER_WEEK }],
-    };
-
-    const positions = resolvePositions([primary, secondary], ANCHOR, IST);
-    expect(positions).toHaveLength(2);
-    expect(positions[0]).toMatchObject({ rotation_name: "Primary", user_email: "ana@o2.ai" });
-    expect(positions[1]).toMatchObject({ rotation_name: "Secondary", user_email: "bob@o2.ai" });
-  });
-
-  /// A rotation that resolves to nobody is ABSENT, not present with a null
-  /// holder — which is what makes a coverage gap visible instead of rendering
-  /// as an empty row that reads like an unnamed person.
-  it("omits a rotation that resolves to nobody", () => {
-    const staffed = rota("Primary", [layer("Base", ["ana@o2.ai"], 0, [])]);
-    const empty = rota("Secondary", [
-      layer("Weekdays", ["office@o2.ai"], 0, [window([0, 1, 2, 3, 4], 9 * 60, 17 * 60)]),
-    ]);
-    const saturday = local(IST, 2026, 8, 15, 12, 0);
-
-    const positions = resolvePositions([staffed, empty], saturday, IST);
-    expect(positions.map((p) => p.rotation_name)).toEqual(["Primary"]);
-  });
-
-  it("answers nothing for a team with no rotations", () => {
-    expect(resolvePositions([], ANCHOR, IST)).toEqual([]);
   });
 });
 
@@ -1409,40 +1300,6 @@ describe("describeRestrictions", () => {
   });
 });
 
-describe("PRIORITY_TONE / priorityTone", () => {
-  // The rail and the chip must be the same colour for the same priority, which
-  // is only true while both come from one map.
-  it.each([
-    [1, "p1"],
-    [2, "p2"],
-    [3, "p3"],
-    [4, "p4"],
-    [5, "p5"],
-  ] as const)("P%i rails as %s", (priority, expected) => {
-    expect(PRIORITY_TONE[priority]).toBe(expected);
-    expect(priorityTone(priority)).toBe(expected);
-  });
-
-  // A priority the UI cannot read must not be shown as a plausible severity.
-  it.each([0, 6, Number.NaN])("rails an out-of-range priority (%s) as neutral", (priority) => {
-    expect(priorityTone(priority)).toBe("neutral");
-  });
-});
-
-describe("CHANNEL_WAKES", () => {
-  // The policy editor's "reaches a locked phone" column. Getting this wrong is
-  // how a team discovers at 3 a.m. that their P1 only ever sent an email.
-  it.each([
-    ["email", false],
-    ["slack", false],
-    ["sms", true],
-    ["voice", true],
-    ["webhook", false],
-  ] as const)("%s wakes a locked phone: %s", (channel, expected) => {
-    expect(CHANNEL_WAKES[channel]).toBe(expected);
-  });
-});
-
 describe("phoneWithoutEmail", () => {
   // D13: the server refuses the same rungs on save, and only when the rung has steps.
   const STEP = { after_micros: 0, targets: [] };
@@ -1453,6 +1310,9 @@ describe("phoneWithoutEmail", () => {
     [["email", "sms"], 1, false],
     [["email", "sms", "voice"], 1, false],
     [["webhook"], 1, false],
+    [["slack"], 1, true],
+    [["push"], 1, true],
+    [["email", "slack", "push"], 1, false],
     [[], 1, false],
     [["sms"], 0, false],
   ] as const)("%j with %i steps needs Email: %s", (channels, steps, expected) => {
@@ -2797,5 +2657,161 @@ describe("apiErrorMessage / apiErrorStatus", () => {
     expect(apiErrorStatus(new Error("offline"))).toBeUndefined();
     expect(apiErrorMessage(null)).toBeUndefined();
     expect(apiErrorStatus(undefined)).toBeUndefined();
+  });
+});
+
+describe("addPhoneStep", () => {
+  /// A2a-R3/R5: the dialog follows the server, and a refused approval outranks a stale poll.
+  it.each([
+    [null, null, false, "qr"],
+    ["waiting", null, false, "qr"],
+    ["waiting", null, true, "expired"],
+    ["pending_approval", null, false, "approve"],
+    ["pending_approval", "wrong_number", false, "wrongNumber"],
+    ["pending_approval", "burned", false, "burned"],
+    ["pending_approval", "expired", false, "expired"],
+    ["pending_approval", "already_approved", false, "added"],
+    ["approved", null, true, "added"],
+    ["burned", null, false, "burned"],
+    ["expired", null, false, "expired"],
+  ] as const)("%s with refusal %s, expired %s → %s", (status, refusal, expired, want) => {
+    expect(addPhoneStep(status, refusal, expired)).toBe(want);
+  });
+
+  it("polls only while the phone has not finished", () => {
+    expect([undefined, "waiting", "pending_approval"].every((s) => pairingPolls(s as never))).toBe(
+      true,
+    );
+    expect(["approved", "expired", "burned"].some((s) => pairingPolls(s as never))).toBe(false);
+  });
+
+  it("reads the refusal code, and nothing else, from a failed call", () => {
+    expect(pairingRefusalOf({ response: { data: { error: "wrong_number" } } })).toBe(
+      "wrong_number",
+    );
+    expect(pairingRefusalOf({ response: { data: { message: "boom" } } })).toBeNull();
+    expect(pairingRefusalOf(new Error("network"))).toBeNull();
+  });
+
+  it("accepts only a two-digit match number from 10 to 99", () => {
+    expect(matchNumberOf(" 42 ")).toBe(42);
+    for (const bad of ["", "7", "07", "100", "4a", "-1"]) expect(matchNumberOf(bad)).toBeNull();
+  });
+});
+
+describe("mobile app lines (A6)", () => {
+  const t = i18n.global.t as unknown as TranslateFn;
+  const NOW = 1_000 * MICROS_PER_DAY;
+  const view = (over = {}) => ({
+    enabled: true,
+    verified_at: 5 as number | null,
+    disabled_reason: null as string | null,
+    not_loud: false,
+    ...over,
+  });
+
+  /// A6-R8: the first true of disabled, unverified, not loud names the phone's status.
+  it.each([
+    [{ disabled_reason: "app_removed" }, "Not reachable: the app was removed", "error-soft"],
+    [
+      { disabled_reason: "app_removed", verified_at: null },
+      "Not reachable: the app was removed",
+      "error-soft",
+    ],
+    [{ disabled_reason: "replaced" }, "Not reachable: replaced by a newer phone", "error-soft"],
+    [{ disabled_reason: "a_newer_reason" }, "Not reachable", "error-soft"],
+    [{ verified_at: null }, "Not verified: send a test and tap It rang", "amber-soft"],
+    [{ not_loud: true }, "Reachable, not loud", "warning-soft"],
+    [{}, "Verified", "success-soft"],
+  ])("device status %o", (over, label, variant) => {
+    expect(deviceStatus(view(over), t)).toEqual({ label, variant });
+  });
+
+  it.each([
+    [1, "Rings for P1, P2"],
+    [2, "Rings for every page"],
+    [3, "Never rings out loud"],
+  ])("ring-through %i", (n, line) => {
+    expect(ringThroughLine(n, t)).toBe(line);
+  });
+
+  /// A6-R8: signed out, signing out within 14 days, or nothing to say.
+  it.each([
+    [null, "Signed out of the app: still rings; sign in again to act"],
+    [NOW + 3 * MICROS_PER_DAY, "Signs out in 3 days"],
+    [NOW + MICROS_PER_DAY / 2, "Signs out in 1 day"],
+    [NOW + 14 * MICROS_PER_DAY, "Signs out in 14 days"],
+    [NOW + 15 * MICROS_PER_DAY, null],
+  ])("sign-out line at %s", (at, line) => {
+    expect(signOutLine(at, NOW, t)).toBe(line);
+  });
+
+  /// A8-R1: a stale phone says how many whole days since it was last seen.
+  it.each([
+    [{ stale: true, last_seen_at: NOW - 34 * MICROS_PER_DAY - 1 }, "Not seen for 34 days"],
+    [{ stale: true, last_seen_at: NOW - 31 * MICROS_PER_DAY + 1 }, "Not seen for 30 days"],
+    [{ stale: false, last_seen_at: NOW - 40 * MICROS_PER_DAY }, null],
+    [{ stale: true, last_seen_at: null }, null],
+  ])("stale line %o", (device, line) => {
+    expect(staleLine(device, NOW, t)).toBe(line);
+  });
+
+  /// A6-R9, A8-R3: one flag per member: not loud, signed out, stale, then a near sign-out.
+  it.each([
+    [{ not_loud: 1, signed_out: 1 }, "Reachable, not loud"],
+    [{ signed_out: 1, stale: 1 }, "Signed out of the app"],
+    [{ stale: 1, signs_out_at: NOW + 2 * MICROS_PER_DAY }, "Not seen for 30+ days"],
+    [{ signs_out_at: NOW + 2 * MICROS_PER_DAY }, "Signs out in 2 days"],
+    [{ signs_out_at: NOW + 30 * MICROS_PER_DAY }, null],
+    [{}, null],
+  ])("member flag %o", (over, line) => {
+    const summary = {
+      devices: 1,
+      verified: 1,
+      not_loud: 0,
+      signed_out: 0,
+      stale: 0,
+      signs_out_at: null,
+      ...over,
+    };
+    expect(pushFlag(summary, NOW, t)).toBe(line);
+  });
+
+  it("has no member flag without a summary", () => {
+    expect(pushFlag(undefined, NOW, t)).toBeNull();
+  });
+
+  /// A6-R7: the hint counts members with the app only when the priority lacks Mobile app.
+  it("counts the members with the app set up", () => {
+    const member = (verified: number) =>
+      ({
+        push: { devices: verified, verified, not_loud: 0, signed_out: 0, signs_out_at: null },
+      }) as any;
+    const reach = { members: [member(1), member(0), member(2)] } as any;
+    expect(pushHint(reach, ["email"], t)).toBe("2 of 3 members have the OpenObserve app set up");
+    expect(pushHint(reach, ["email", "push"], t)).toBeNull();
+    expect(pushHint({ members: [member(0)] } as any, ["email"], t)).toBeNull();
+    expect(pushHint(null, ["email"], t)).toBeNull();
+  });
+
+  /// A6-R10: both new kinds are shown by default; an unknown kind is "Event", never a key.
+  it("labels kinds 14, 15 and an unknown kind", () => {
+    expect(DEFAULT_ACTIVITY_KINDS).toEqual(
+      expect.arrayContaining(["device_receipt", "push_stops_warning"]),
+    );
+    expect(t(kindLabelKey("device_receipt"))).toBe("Phone receipt");
+    expect(t(kindLabelKey("push_stops_warning"))).toBe("Mobile app licence");
+    expect(t(kindLabelKey("from_a_newer_release"))).toBe("Event");
+    expect(isKnownEventKind("flapped")).toBe(true);
+    expect(isKnownEventKind("from_a_newer_release")).toBe(false);
+  });
+
+  /// A6-R11: a device line names the phone and whether it was sent, never its id.
+  it.each([
+    ["accepted", "Pixel 8: sent"],
+    ["unavailable", "Pixel 8: not sent"],
+  ])("pushed device %s", (status, line) => {
+    const d = { registration_id: "reg_secret", device_name: "Pixel 8", status };
+    expect(pushedDeviceLine(d, t)).toBe(line);
   });
 });

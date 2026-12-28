@@ -136,20 +136,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       width="lg"
                       :disabled="isEditMode"
                     />
-                    <OFormInput
+                    <SecretValueFormInput
                       data-test="storage-settings-access-key-input"
                       name="access_key"
                       :label="t('settings.orgStorageEditor.accessKeyLabel')"
                       required
                       width="lg"
+                      :masked="false"
+                      :destination-url="storageUrl"
+                      :suggested-name="suggestSecretName('storage', 'access_key')"
+                      picker-data-test="storage-settings-access-key-picker"
                     />
-                    <OFormInput
+                    <SecretValueFormInput
                       data-test="storage-settings-secret-key-input"
                       name="secret_key"
                       :label="t('settings.orgStorageEditor.secretKeyLabel')"
                       required
                       width="lg"
-                      type="password"
+                      :destination-url="storageUrl"
+                      :suggested-name="suggestSecretName('storage', 'secret_key')"
+                      picker-data-test="storage-settings-secret-key-picker"
                     />
                   </div>
                 </template>
@@ -173,13 +179,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       width="lg"
                       :disabled="isEditMode"
                     />
-                    <OFormInput
+                    <SecretValueFormInput
                       data-test="storage-settings-secret-key-input"
                       name="secret_key"
                       :label="t('settings.orgStorageEditor.secretKeyLabel')"
                       required
                       width="lg"
-                      type="password"
+                      :destination-url="storageUrl"
+                      :suggested-name="suggestSecretName('storage', 'secret_key')"
+                      picker-data-test="storage-settings-secret-key-picker"
                     />
                     <OFormInput
                       v-if="!isCloud"
@@ -324,6 +332,9 @@ import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { refErrorText } from "@/components/secrets/secretRefs";
 import { makeOrgStorageEditorSchema, type OrgStorageEditorForm } from "./OrgStorageEditor.schema";
 
 const props = defineProps<{
@@ -350,6 +361,32 @@ const storageForm = ref<any>(null);
 const orgStorageEditorSchema = makeOrgStorageEditorSchema(t);
 
 const existingConfig = ref<any>(null);
+
+// The fields live in OForm's own form, so they are read through its store.
+const values = ref<Partial<OrgStorageEditorForm>>({});
+watch(storageForm, (instance, _old, onCleanup) => {
+  const form = instance?.form;
+  if (!form) return;
+  const read = () => {
+    values.value = { ...form.state.values };
+  };
+  read();
+  const subscription = form.store.subscribe(read);
+  onCleanup(() =>
+    typeof subscription === "function" ? subscription() : subscription.unsubscribe(),
+  );
+});
+
+// Where object_store sends the keys; the server resolves the exact endpoint at save.
+const storageUrl = computed(() => {
+  const v = values.value;
+  if (v.server_url?.trim()) return v.server_url.trim();
+  if (selectedProvider.value === "AzureCredentials" && v.storage_account?.trim())
+    return `https://${v.storage_account.trim()}.blob.core.windows.net`;
+  if (selectedProvider.value === "AwsCredentials" && v.region?.trim())
+    return `https://s3.${v.region.trim()}.amazonaws.com`;
+  return "";
+});
 
 const isEditMode = computed(() => props.action === "edit");
 const headerTitle = computed(() =>
@@ -505,6 +542,11 @@ async function submitStorage(value: OrgStorageEditorForm) {
     emit("saved");
   } catch (err: any) {
     dismiss();
+    const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+    if (refRefusal) {
+      toast({ variant: "error", message: refRefusal });
+      return;
+    }
     if (err.response?.status === 403) return;
     toast({
       variant: "error",

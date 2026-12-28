@@ -34,7 +34,9 @@
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 const PageManager = require('../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const {
   MICROS,
   isOnCallAvailable,
@@ -134,7 +136,7 @@ test.describe('On-call — my duty, my inbox, my history', {
   }, async ({ page }, testInfo) => {
     const name = uniqueName(`${workerPrefix(testInfo)}_duty`);
     const STAFFED_ROTATION = 'Primary';
-    const me = process.env.ZO_ROOT_USER_EMAIL;
+    const me = getUserEmail();
     expect(me, 'the suite runs as a real identity and the duty list is keyed on it').toBeTruthy();
 
     // One team that resolves and puts the caller on call.
@@ -232,7 +234,7 @@ test.describe('On-call — my duty, my inbox, my history', {
     // One real firing plus ingestion; the 180s default is not enough.
     test.setTimeout(420_000);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_inbox`);
-    const me = process.env.ZO_ROOT_USER_EMAIL;
+    const me = getUserEmail();
     const team = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC', members: [me] });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
@@ -299,6 +301,7 @@ test.describe('On-call — my duty, my inbox, my history', {
   test('TS-19.03b one responder\'s read markers are invisible to another', {
     tag: ['@P1'],
   }, async ({ page, browser }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     test.setTimeout(420_000);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_iso`);
     const [mine, theirs] = await createOrgUsers(page, prefix, 2);
@@ -403,6 +406,7 @@ test.describe('On-call — my duty, my inbox, my history', {
   test('TS-20.01 a prior cause surfaces on the next firing of the same rule, and only that rule', {
     tag: ['@P1', '@slow'],
   }, async ({ page }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     // Three real firings on two rules, plus a mandatory five-minute wait for
     // the flap-dampening window between the two firings of the first rule.
     // Measured, not padded.

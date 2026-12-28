@@ -5,28 +5,19 @@
        action buttons (#actions). The name + transType controls are form-owned
        (OForm*); the parent AddFunction.vue provides the <OForm> context they
        inject — which is what lets the title live in the #title slot. -->
-  <!-- Embedded (workflow NDV): the host panel owns the title, close (×) and
-       navigation, so drop this component's own back chevron + "Add Function"
-       subtitle — they read as a competing, mid-flow page header. -->
   <OPageHeader
-    :subtitle="embedded ? undefined : t('function.addFunction')"
+    :subtitle="t(disableName ? 'function.editFunction' : 'function.addFunction')"
     title-overflow="visible"
     :tabs-below="narrow"
-    :back="
-      embedded
-        ? undefined
-        : {
-            label: t('function.header'),
-            onClick: redirectToFunctions,
-            dataTest: 'add-function-back-btn',
-          }
-    "
+    :back="{
+      label: t('function.header'),
+      onClick: redirectToFunctions,
+      dataTest: 'add-function-back-btn',
+    }"
   >
     <template #title>
-      <!-- Embedded (workflow NDV) asks for the name at save time instead. Standalone, Enter saves like
-           the panel and alert titles: an unused function has no effect, so an early save is harmless. -->
+      <!-- Enter saves like the panel and alert titles: an unused function has no effect, so an early save is harmless. -->
       <OFormInlineEdit
-        v-if="!embedded"
         name="name"
         data-test="add-function-name-input"
         :placeholder="t('function.name')"
@@ -55,8 +46,8 @@
                switch. Each option carries its OWN info tip, so both languages can
                be understood WITHOUT selecting one first (the previous single tip
                only ever described the already-selected language).
-               Hidden entirely when a host forces a single language (e.g. workflow
-               function nodes are JS-only) — the locked language's tip moves to the
+               Hidden entirely when a host forces a single language (e.g. pipeline
+               function nodes are VRL-only) — the locked language's tip moves to the
                standalone icon below. -->
           <OFormToggleGroup
             v-if="!hideTransType"
@@ -163,7 +154,7 @@
     <template #actions>
       <div ref="actionsRef" data-test="function-toolbar-actions" class="flex items-center gap-2">
         <AiEntryButton
-          v-if="assistant && !hideChat"
+          v-if="assistant"
           :appearance="dockHost ? 'toggle' : 'button'"
           verb="ask"
           entry-kind="editor_toggle"
@@ -182,7 +173,6 @@
           @closed="assistant.dock.close"
         />
         <OButton
-          v-if="!embedded"
           data-test="add-function-fullscreen-btn"
           v-close-popup="true"
           variant="outline"
@@ -194,7 +184,6 @@
           {{ t("common.fullscreen") }}
         </OButton>
         <OButton
-          v-if="!hideTest"
           data-test="add-function-test-btn"
           variant="outline"
           size="sm-action"
@@ -205,7 +194,6 @@
           {{ t("function.testFunction") }}
         </OButton>
         <OButton
-          v-if="!embedded"
           data-test="add-function-cancel-btn"
           variant="outline"
           size="sm-action"
@@ -258,26 +246,8 @@ defineProps({
     default: () => [],
   },
   // Hides the VRL/JS language toggle entirely (used when a host forces a single
-  // language — e.g. workflow function nodes are JavaScript-only).
+  // language — e.g. pipeline function nodes are VRL-only).
   hideTransType: {
-    type: Boolean,
-    default: false,
-  },
-  // Hides the top "Ask AI" chat toggle (workflows keep only the inline editor AI).
-  hideChat: {
-    type: Boolean,
-    default: false,
-  },
-  // Hides the "Test Function" action (workflows test via the NDV's Replay instead of
-  // the embedded test panel, which is removed there).
-  hideTest: {
-    type: Boolean,
-    default: false,
-  },
-  // Embedded in a host panel (workflow NDV): drop this component's own page-header
-  // navigation — the back chevron, the "Add Function" subtitle, Go Full Screen and
-  // Cancel — since the host frame already provides title, close and navigation.
-  embedded: {
     type: Boolean,
     default: false,
   },

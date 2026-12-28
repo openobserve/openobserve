@@ -58,6 +58,8 @@ export interface AlertFormSectionsInput {
   /** The org's destinations, so a picked one can be named with its kind. */
   destinationObjects?: Readonly<Ref<AlertDestinationObjects | undefined>>;
   anomalyConfig: Ref<AlertSectionsAnomalyConfig>;
+  /** The names of the AutoResolves picked in Destinations, which are targets too. */
+  autoResolves?: Readonly<Ref<readonly I18nText[]>>;
   /** Builder/SQL threshold on an aggregate rather than on the event count. */
   isAggregationEnabled: Ref<boolean>;
   /** Problems a save found outside the form's field meta, counted per section. */
@@ -194,7 +196,6 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
     describeDestinations(input.destinationObjects?.value ?? [], t),
   );
 
-  // Names every target with its kind beside it; workflows are stored by id, so they are counted.
   const targetNames = (fd: AlertSectionsFormData): I18nText[] => {
     const named = (name: string, type: I18nText | null) =>
       type ? t("alerts.sections.review.destinationTyped", { name: raw(name), type }) : raw(name);
@@ -205,13 +206,20 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
       return ids.map((name) => named(name, typeOf(name)));
     }
     const names = (fd.destinations ?? []).map((name) => named(name, typeOf(name)));
-    const workflows = fd.workflows?.length ?? 0;
-    if (workflows) {
-      names.push(t("alert_dependencies.countWorkflow", { count: workflows }, workflows));
-    }
     const team = fd.oncall_team?.trim();
     if (team && hasDeliveryTarget({ oncall_team: team })) {
       names.push(named(team, t("alerts.tiers.names.oncall")));
+    }
+    const autoResolves = input.autoResolves?.value ?? [];
+    if (autoResolves.length === 1) names.push(autoResolves[0]);
+    else if (autoResolves.length > 1) {
+      names.push(
+        t(
+          "alerts.autoresolve.destinations.count",
+          { count: autoResolves.length },
+          autoResolves.length,
+        ),
+      );
     }
     return names;
   };

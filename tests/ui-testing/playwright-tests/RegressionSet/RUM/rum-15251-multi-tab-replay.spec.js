@@ -81,7 +81,8 @@ async function openPlayer(page) {
 }
 
 test.describe('RUM session replay across two browser tabs (#15251)', () => {
-  test.describe.configure({ mode: 'parallel' });
+  // One worker records once for every test; unlike serial, a failed test does not skip the rest.
+  test.describe.configure({ mode: 'default' });
 
   test.beforeAll(async ({ browser }) => {
     // Every recording step has its own wait, and together their worst case reaches the 5-minute CI test timeout.

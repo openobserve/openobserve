@@ -275,8 +275,12 @@ export const CAPABILITIES_NOT_ENTITLED: Readonly<AssistantCapabilitiesResponse> 
   can_chat: false,
 });
 
-// Assistant calls render their own 403 and handle 401 without the interceptor's logout-and-reload.
-const ASSISTANT_REQUEST: AxiosRequestConfig = { silentForbidden: true, assistantManaged: true };
+// Assistant calls render their own 403 and 503 and handle 401 without the interceptor's logout-and-reload.
+const ASSISTANT_REQUEST: AxiosRequestConfig = {
+  silentForbidden: true,
+  silentAuthzUnavailable: true,
+  assistantManaged: true,
+};
 
 // A cancel must outlive the page that sent it (sign-out, tab close), which only fetch's keepalive gives.
 const KEEPALIVE_REQUEST: AxiosRequestConfig = {
@@ -765,8 +769,8 @@ const assistant = {
     } catch (err) {
       const status = statusOf(err);
       if (status === 403) return "no";
-      // A 401 proves nothing about the role, and no status means the network or the timeout failed.
-      return status === undefined || status === 401 ? "unknown" : "yes";
+      // 401 and 503 (authorization service down) prove nothing about the role; no status means the network or timeout failed.
+      return status === undefined || status === 401 || status === 503 ? "unknown" : "yes";
     }
   },
 

@@ -32,11 +32,14 @@ const { t } = useI18nTyped();
     <div class="h-40 min-w-0 md:h-auto md:flex-2">
       <TracesRedPlaceholder />
     </div>
-    <div class="h-40 min-w-0 px-1 py-0.5 md:h-auto md:flex-1">
+    <div class="h-37 min-w-0 px-1 py-0.5 md:h-[9.5625rem] md:flex-1 md:pt-1.5 md:pb-0.5">
       <div
         class="border-border-default bg-surface-base rounded-default flex h-full min-h-0 flex-col overflow-hidden border"
       >
-        <PanelBar class="w-full justify-between gap-2" data-test="traces-metrics-placeholder-title">
+        <PanelBar
+          class="w-full justify-between gap-2 max-md:py-0"
+          data-test="traces-metrics-placeholder-title"
+        >
           <span class="truncate">{{ t("traces.latencyHeatmap.title") }}</span>
           <!-- Chrome only: the heatmap that replaces it owns the working toggle. -->
           <span inert class="contents">

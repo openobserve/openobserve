@@ -146,13 +146,18 @@ describe("AlertLibraryPane", () => {
     mount(
       defineComponent({
         setup: () => {
-          run = useLibraryDryRun(computed(() => "org1"));
+          run = useLibraryDryRun(
+            computed(() => "org1"),
+            () => "ops",
+          );
           return () => null;
         },
       }),
       { global: { plugins: [store] } },
     );
     run.request("k", async () => ({}) as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(evaluate.mock.calls.at(-1)?.[2]).toBe("ops");
     await vi.advanceTimersByTimeAsync(120_000);
     expect(run.verdicts.value.k).toEqual({ state: "failed", reason: null });
     vi.useRealTimers();
@@ -316,7 +321,7 @@ describe("AlertLibraryPane", () => {
     });
     await flushPromises();
     const show = async (index: number, on: boolean) => {
-      fake.setVisible(w.findAllComponents(LibraryPaneRow)[index].element, on);
+      fake.setVisible(w.findAll("[data-entry-id]")[index].element, on);
       await flushPromises();
     };
     for (const index of [0, 1, 2, 3, 4]) await show(index, true);

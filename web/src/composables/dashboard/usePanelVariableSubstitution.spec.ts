@@ -334,6 +334,44 @@ describe("replaceQueryValue", () => {
     expect(query).toContain("'plain'");
   });
 
+  it("keeps a backslash before a quote from ending the string literal", () => {
+    const inst = makeInstWithVar("tb", "\\' AND length(msg) > 20 --");
+    const { query } = inst.replaceQueryValue("SELECT * WHERE msg != '$tb'", 0, 300_000_000, "sql");
+    expect(query).toBe("SELECT * WHERE msg != '' || chr(92) || ''' AND length(msg) > 20 --'");
+  });
+
+  it("keeps a backslash before a quote inside each multi-select value", () => {
+    const inst = makeInstWithVar("tb", ["a\\'b", "C:\\temp\\"], true);
+    const { query } = inst.replaceQueryValue("SELECT * WHERE msg IN ($tb)", 0, 300_000_000, "sql");
+    expect(query).toBe(
+      "SELECT * WHERE msg IN ('a' || chr(92) || '''b','C:\\temp' || chr(92) || '')",
+    );
+  });
+
+  it("writes a value inside the author's LIKE pattern as the pattern had it", () => {
+    const inst = makeInstWithVar("tb", "C:\\temp\\", false);
+    const { query } = inst.replaceQueryValue(
+      "SELECT * WHERE msg LIKE '%$tb%'",
+      0,
+      300_000_000,
+      "sql",
+    );
+    expect(query).toBe("SELECT * WHERE msg LIKE '%C:\\temp\\%'");
+  });
+
+  it("puts the author's LIKE pattern in parentheses when its value is written in pieces", () => {
+    const inst = makeInstWithVar("tb", "C:\\logs\\", false);
+    const { query } = inst.replaceQueryValue(
+      "SELECT * WHERE path LIKE '%$tb' AND path != '$tb'",
+      0,
+      300_000_000,
+      "sql",
+    );
+    expect(query).toBe(
+      "SELECT * WHERE path LIKE ('%C:\\logs' || chr(92) || '') AND path != 'C:\\logs' || chr(92) || ''",
+    );
+  });
+
   // `=~"$host_name"` is a regex alternation, so a comma join would match nothing —
   // this is what keeps the host_metrics dashboard working for 2+ selected hosts.
   it("pipe-joins a multi-select variable for promql regex matching", () => {

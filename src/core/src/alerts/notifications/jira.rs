@@ -144,6 +144,10 @@ impl Jira {
         skip_tls_verify: bool,
         strict: bool,
     ) -> Result<Self> {
+        // Every API URL is derived from this base, so a ref in it could reach any of them.
+        if config::meta::secret_refs::mentions_secrets(url) {
+            bail!("A Jira URL takes no {{{{secrets.NAME}}}} reference.");
+        }
         let builder = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .danger_accept_invalid_certs(skip_tls_verify);
@@ -473,6 +477,12 @@ fn setup_authorization(
         .filter(|saved| same_account(saved, &req.url, &req.deployment, &req.email))
         .ok_or(DestinationError::JiraTokenChanged)?;
     let (_, value) = authorization(endpoint).ok_or(DestinationError::JiraTokenMissing)?;
+    // Lookups run from the form with no use check, so a stored ref is never resolved for them.
+    if config::meta::secret_refs::mentions_secrets(value) {
+        bail!(
+            "The saved token is a {{{{secrets.NAME}}}} reference. Enter the API token to look up Jira data."
+        );
+    }
     Ok(value.clone())
 }
 
@@ -1527,6 +1537,20 @@ mod tests {
     }
 
     #[test]
+    fn a_jira_url_that_holds_a_ref_builds_no_client() {
+        let err = Jira::new(
+            "https://acme.atlassian.net/{{secrets.T}}",
+            vec![],
+            false,
+            false,
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("takes no"), "{err}");
+        assert!(Jira::new("https://acme.atlassian.net", vec![], false, false).is_ok());
+    }
+
+    #[test]
     fn jira_errors_read_as_plain_messages() {
         assert_eq!(status_error(StatusCode::UNAUTHORIZED, ""), REJECTED_TOKEN);
         assert_eq!(status_error(StatusCode::FORBIDDEN, "{}"), REJECTED_TOKEN);
@@ -1740,6 +1764,19 @@ mod tests {
         let mut now_jira = jira_dest(SITE, "cloud", "ops@acme.com", "");
         let err = keep_saved_token(&mut now_jira, Some(&stored_webhook)).unwrap_err();
         assert_eq!(err.to_string(), MISSING);
+    }
+
+    #[test]
+    fn a_saved_token_ref_survives_an_update_but_never_feeds_a_lookup() {
+        let token_ref = "Basic {{secrets.JIRA_TOKEN}}";
+        let stored = jira_dest(SITE, "cloud", "ops@acme.com", token_ref);
+        let mut update = jira_dest(SITE, "cloud", "ops@acme.com", "");
+        keep_saved_token(&mut update, Some(&stored)).unwrap();
+        assert_eq!(sent_authorization(&update).as_deref(), Some(token_ref));
+
+        let lookup = setup_req("", Some("Jira OPS"), SITE, "ops@acme.com");
+        let refused = resolved(&lookup, Some(&stored)).unwrap_err();
+        assert!(refused.contains("Enter the API token"), "{refused}");
     }
 
     #[test]
