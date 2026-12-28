@@ -132,6 +132,13 @@ fn register_remote_metric_table(
     Ok(table_ref)
 }
 
+// PromQL includes the last microsecond, but WAL scans use a half-open interval.
+fn wal_scan_end(end: i64) -> Result<i64> {
+    end.checked_add(1).ok_or_else(|| {
+        DataFusionError::Plan(format!("PromQL end time {end} has no exclusive WAL bound"))
+    })
+}
+
 /// get file list from local cache, no need match_source, each file will be
 /// searched
 #[allow(clippy::too_many_arguments)]
@@ -213,8 +220,8 @@ async fn get_wal_batches(
         search_infos: SearchInfos {
             plan: vec![],         // set in RemoteScanNode
             file_id_list: vec![], // not needed for wal
-            start_time: time_range.0,
-            end_time: time_range.1,
+            start_time: start,
+            end_time: wal_scan_end(end)?,
             timeout: cfg.limit.query_timeout,
             use_cache: false,
             histogram_interval: 0, // not needed for wal
@@ -269,13 +276,60 @@ async fn get_wal_batches(
 
 #[cfg(test)]
 mod tests {
+    use arrow::array::Int64Array;
     use datafusion::{
         arrow::datatypes::{DataType, Field},
         common::tree_node::TreeNode,
     };
-    use search::datafusion::physical_plan::empty_exec::NewEmptyExecVisitor;
+    use search::datafusion::{
+        datasource::memtable::NewMemTable, physical_plan::empty_exec::NewEmptyExecVisitor,
+        sort_order::FileSortOrder,
+    };
 
     use super::*;
+
+    #[tokio::test]
+    async fn wal_scan_includes_the_last_evaluation_tick() -> Result<()> {
+        let ctx = SessionContext::new();
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            TIMESTAMP_COL_NAME,
+            DataType::Int64,
+            false,
+        )]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(Int64Array::from(vec![9, 10, 19, 20, 21]))],
+        )?;
+        let table = NewMemTable::try_new(
+            schema,
+            vec![vec![batch]],
+            Default::default(),
+            FileSortOrder::None,
+            None,
+            (10, wal_scan_end(20)?),
+        )?;
+        ctx.register_table("metric", Arc::new(table))?;
+        let batches = ctx
+            .table("metric")
+            .await?
+            .filter(col(TIMESTAMP_COL_NAME).lt_eq(lit(20_i64)))?
+            .collect()
+            .await?;
+        let times = arrow::compute::concat_batches(&batches[0].schema(), &batches)?;
+        let times = times
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        assert_eq!(times.values().as_ref(), &[10, 19, 20]);
+        Ok(())
+    }
+
+    #[test]
+    fn wal_scan_end_checks_for_overflow() {
+        assert_eq!(wal_scan_end(i64::MAX - 1).unwrap(), i64::MAX);
+        assert!(wal_scan_end(i64::MAX).is_err());
+    }
 
     #[tokio::test]
     async fn test_remote_metric_table_preserves_stream_name_in_physical_plan() -> Result<()> {
