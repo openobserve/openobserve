@@ -77,6 +77,7 @@ pub(crate) mod around;
 pub(crate) mod context;
 pub mod error_utils;
 pub mod multi_streams;
+#[cfg(feature = "enterprise")]
 pub mod patterns;
 pub mod query_functions;
 #[cfg(feature = "enterprise")]
