@@ -82,11 +82,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="logs-result-records-chip"
               >
                 {{ recordsChips.records }}
-                <OTooltip
-                  v-if="recordsChips.totalExact"
-                  :content="recordsChips.totalExact"
-                  side="bottom"
-                />
+                <OTooltip v-if="recordsChips.totalExact" :content="recordsChips.totalExact" />
                 <span v-if="recordsChips.totalExact" class="sr-only"
                   >({{ recordsChips.totalExact }})</span
                 >
@@ -99,7 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="logs-result-hidden-rows-chip"
               >
                 {{ hiddenRowsChip.label }}
-                <OTooltip side="bottom">
+                <OTooltip>
                   <template #content>
                     <div class="flex flex-col gap-2">
                       <span v-for="reason in hiddenRowsChip.reasons" :key="reason">{{
@@ -140,11 +136,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="logs-result-events-chip"
               >
                 {{ patternChips.events }} {{ t("logs.searchResult.events") }}
-                <OTooltip
-                  v-if="patternChips.eventsExact"
-                  :content="patternChips.eventsExact"
-                  side="bottom"
-                />
+                <OTooltip v-if="patternChips.eventsExact" :content="patternChips.eventsExact" />
                 <span v-if="patternChips.eventsExact" class="sr-only"
                   >({{ patternChips.eventsExact }})</span
                 >
@@ -174,11 +166,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="text-warning shrink-0 cursor-pointer"
           >
             <OIcon name="info-outline" size="sm"> </OIcon>
-            <OTooltip
-              :content="raw(searchObj.data.histogram.errorMsg)"
-              side="bottom"
-              align="center"
-            />
+            <OTooltip :content="raw(searchObj.data.histogram.errorMsg)" side="top" align="center" />
           </div>
         </div>
 
