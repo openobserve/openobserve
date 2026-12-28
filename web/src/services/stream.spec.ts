@@ -475,7 +475,6 @@ describe("stream service", () => {
         size: 50,
         start_time: 1640995200,
         end_time: 1641081600,
-        query_context: "SELECT * FROM table",
         query_fn: "test_fn",
         type: "logs",
         regions: "us-west-1",
@@ -488,7 +487,7 @@ describe("stream service", () => {
       await stream.fieldValues(params);
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
-        `/api/${params.org_identifier}/${params.stream_name}/_values?fields=field1&size=${params.size}&start_time=${params.start_time}&end_time=${params.end_time}&sql=${params.query_context}&no_count=${params.no_count}&query_fn=${params.query_fn}&type=${params.type}&regions=${params.regions}&clusters=${params.clusters}`,
+        `/api/${params.org_identifier}/${params.stream_name}/_values?fields=field1&size=${params.size}&start_time=${params.start_time}&end_time=${params.end_time}&no_count=${params.no_count}&query_fn=${params.query_fn}&type=${params.type}&regions=${params.regions}&clusters=${params.clusters}`,
       );
     });
 

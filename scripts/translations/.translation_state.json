@@ -16300,6 +16300,9 @@
       "partialBody": "109417679590e7a5",
       "partialChip": "a4d50fb854036548",
       "partialTitle": "6d3bf7e3460b84d4",
+      "queryFailedBody": "d887d0696160c0c8",
+      "queryFailedChip": "236d4b77808a9fe6",
+      "queryFailedTitle": "f65f0fb158dc1299",
       "refresh": "0e91610117029a62",
       "returnLinksBody": "4c86b7973e21bddf",
       "returnLinksChip": "ddbe58757fb6e188",
@@ -32804,6 +32807,7 @@
     "patternsLogsOnly": "cf022b467dc53819",
     "patternsNoReadPermission": "39ce48055386f4fd",
     "patternsPartialResult": "6b4b286a61cf3da1",
+    "patternsVrlIgnored": "54beca9477eef8d3",
     "pinToToolbar": "637e9e5bb5ffaf97",
     "queryActions": {
       "downloadsLastRun": "de1dede132d423f4",

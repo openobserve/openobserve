@@ -32,6 +32,7 @@ const HELD_RESULT_KEYS = [
   "resultMetaData",
   "annotations",
   "errorDetail",
+  "queryFailures",
   "sparklineData",
   "sparklineWarning",
   "lastTriggeredAt",
