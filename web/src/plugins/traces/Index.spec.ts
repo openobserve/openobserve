@@ -16,14 +16,17 @@
 import { describe, expect, it, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { defineComponent, h, KeepAlive, nextTick, reactive, ref, type Component } from "vue";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
-import { createMemoryHistory, createRouter, createWebHistory } from "vue-router";
+import { createMemoryHistory, createRouter, createWebHistory, RouterView } from "vue-router";
 import Index from "@/plugins/traces/Index.vue";
 import DateTime from "@/components/DateTime.vue";
+import MenuLink from "@/components/MenuLink.vue";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
+import useRoutes from "@/composables/shared/router";
+import { raw } from "@/types/i18n";
 import * as useDurationPercentilesModule from "@/composables/useDurationPercentiles";
 import { buildViewTracesFilter } from "@/plugins/traces/viewTracesHandoff";
 import { b64DecodeUnicode, b64EncodeUnicode } from "@/utils/zincutils";
@@ -270,11 +273,13 @@ vi.mock("@/composables/useBreakpoint", async () => {
 
 // Set by suites whose view follows the stream list, so the page sees its own writes as it does in the app.
 let reactiveSearchObj = false;
+// Set by suites that check what a search writes to the URL.
+let searchUrlQuery = (): Record<string, string> => ({});
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({
     searchObj: reactiveSearchObj ? reactive(mockSearchObj) : mockSearchObj,
     resetSearchObj: mockResetSearchObj,
-    getUrlQueryParams: vi.fn(() => ({})),
+    getUrlQueryParams: vi.fn(() => searchUrlQuery()),
     applyUrlListState: mockApplyUrlListState,
     syncUrlViewState: mockSyncUrlViewState,
     copyTracesUrl: mockCopyTracesUrl,
@@ -7376,6 +7381,238 @@ describe("Index.vue (Main Traces Page)", () => {
 
         await back(appRouter);
         expect(urlOf(appRouter).query).toBe("a = 1");
+      });
+    });
+
+    describe("arriving from another page", () => {
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+      // The real Traces guard over the browser history, with the page kept alive as in the app.
+      const openApp = async () => {
+        const { homeChildRoutes } = useRoutes();
+        const { beforeEnter } = homeChildRoutes.find((route: any) => route.name === "traces")!;
+        const Page = { template: "<div />" };
+        const appRouter = createRouter({
+          history: createWebHistory(),
+          routes: [
+            { path: "/start", component: Page },
+            { path: "/metrics", component: Page },
+            { path: "/traces", name: "traces", component: Index, beforeEnter },
+          ],
+        });
+        onTestFinished(() => appRouter.options.history.destroy());
+        await appRouter.push("/start");
+        await appRouter.push("/metrics");
+        const App = defineComponent({
+          render: () => [
+            h(MenuLink, { title: raw("Traces"), link: "/traces" }),
+            h(
+              RouterView,
+              { key: store.state.selectedOrganization.identifier },
+              {
+                default: ({ Component: page }: { Component: Component }) =>
+                  h(KeepAlive, null, { default: () => (page ? h(page) : null) }),
+              },
+            ),
+          ],
+        });
+        wrapper = mount(App, {
+          attachTo: node,
+          global: {
+            plugins: [i18n, appRouter],
+            provide: { store },
+            stubs: {
+              "search-bar": true,
+              StreamFieldPanel: true,
+              "search-result": true,
+              "service-graph": true,
+              "services-catalog": true,
+              SanitizedHtmlRenderer: true,
+            },
+          },
+        }) as any;
+        await flushPromises();
+        return appRouter;
+      };
+      const clickTraces = async () => {
+        await wrapper.find('[data-test="menu-link-/traces-item"]').trigger("click");
+        await settle();
+        await flushPromises();
+      };
+      const searched = (appRouter: ReturnType<typeof makeRouter>) =>
+        vi.waitFor(() => expect(appRouter.currentRoute.value.query.period).toBe("15m"));
+      const step = async (appRouter: ReturnType<typeof makeRouter>, delta: number) => {
+        await new Promise<void>((resolve) => {
+          const stop = appRouter.afterEach(() => {
+            stop();
+            resolve();
+          });
+          appRouter.go(delta);
+        });
+        await flushPromises();
+      };
+      const position = (appRouter: ReturnType<typeof makeRouter>) =>
+        appRouter.options.history.state.position as number;
+
+      beforeEach(() => {
+        store.state.zoConfig = { ...store.state.zoConfig, auto_query_enabled: true };
+        mockSearchObj.data.stream.selectedStream = { label: "default", value: "default" };
+        searchUrlQuery = () => ({
+          org_identifier: store.state.selectedOrganization.identifier,
+          stream: "default",
+          period: "15m",
+          tab: "spans",
+          query: btoa(mockSearchObj.data.editorValue ?? ""),
+        });
+      });
+      afterEach(() => {
+        delete store.state.zoConfig.auto_query_enabled;
+        searchUrlQuery = () => ({});
+      });
+
+      it("returns to that page with one Back after the menu item and its first search", async () => {
+        const appRouter = await openApp();
+        const from = position(appRouter);
+        await clickTraces();
+        await searched(appRouter);
+        expect(position(appRouter)).toBe(from + 1);
+
+        await step(appRouter, -1);
+        expect(appRouter.currentRoute.value.path).toBe("/metrics");
+        await step(appRouter, -1);
+        expect(appRouter.currentRoute.value.path).toBe("/start");
+      });
+
+      it("does the same on a second visit to the cached page", async () => {
+        const appRouter = await openApp();
+        await clickTraces();
+        await searched(appRouter);
+        await appRouter.push("/metrics");
+        await flushPromises();
+        const from = position(appRouter);
+        await clickTraces();
+        await searched(appRouter);
+        expect(position(appRouter)).toBe(from + 1);
+
+        await step(appRouter, -1);
+        expect(appRouter.currentRoute.value.path).toBe("/metrics");
+      });
+
+      it("keeps one entry when a search cut off by leaving runs again on return", async () => {
+        const appRouter = await openApp();
+        await clickTraces();
+        await searched(appRouter);
+        await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+        await flushPromises();
+        await appRouter.push("/metrics");
+        await flushPromises();
+        const from = position(appRouter);
+        mockFetchQueryDataWithHttpStream.mockClear();
+        await clickTraces();
+        await searched(appRouter);
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled();
+        expect(position(appRouter)).toBe(from + 1);
+      });
+
+      it.each([
+        ["a link with no tab", { stream: "default" }],
+        ["a handoff link with a filter", { stream: "default", filter: "a = 1" }],
+        ["a link with a full query", { stream: "default", tab: "spans", query: btoa("a = 1") }],
+      ])("keeps that page in history for %s", async (_case, query) => {
+        const appRouter = await openApp();
+        const from = position(appRouter);
+        await appRouter.push({ path: "/traces", query });
+        await settle();
+        await searched(appRouter);
+        expect(position(appRouter)).toBe(from + 1);
+
+        await step(appRouter, -1);
+        expect(appRouter.currentRoute.value.path).toBe("/metrics");
+      });
+
+      it.each([
+        ["before", false],
+        ["after", true],
+      ])(
+        "leaves one entry per org when its search runs %s the switch lands",
+        async (_when, late) => {
+          const appRouter = await openApp();
+          await clickTraces();
+          await searched(appRouter);
+          const orgA = store.state.selectedOrganization;
+          const searchA = position(appRouter);
+          // The mocked stream never ends, and a page that mounts over a running search does not load.
+          mockSearchObj.loading = false;
+          try {
+            let release = () => {};
+            if (late) {
+              mockGetStreams.mockImplementationOnce(
+                () => new Promise((resolve) => (release = () => resolve(mockStreamList))),
+              );
+            }
+            // As the header switch does: the store changes, and remounts the page, while the push is pending.
+            void appRouter.push({ path: "/traces", query: { org_identifier: "org-b" } });
+            store.state.selectedOrganization = { ...orgA, identifier: "org-b" };
+            await settle();
+            release();
+            await searched(appRouter);
+            expect(appRouter.currentRoute.value.query.org_identifier).toBe("org-b");
+            expect(position(appRouter)).toBe(searchA + 1);
+
+            await step(appRouter, -1);
+            expect(appRouter.currentRoute.value.query).toMatchObject({
+              org_identifier: "default",
+              period: "15m",
+            });
+          } finally {
+            store.state.selectedOrganization = orgA;
+          }
+        },
+      );
+
+      it("adds no entry for a history restore that overlaps the arrival's load", async () => {
+        const appRouter = await openApp();
+        const releases: (() => void)[] = [];
+        mockGetStreams.mockImplementation(
+          () => new Promise((resolve) => releases.push(() => resolve(mockStreamList))),
+        );
+        const from = position(appRouter);
+        await clickTraces();
+        historyRestore.onRestore!();
+        await flushPromises();
+        mockFetchQueryDataWithHttpStream.mockClear();
+        releases.forEach((release) => release());
+        await searched(appRouter);
+        await settle();
+        await flushPromises();
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(2);
+        expect(position(appRouter)).toBe(from + 1);
+      });
+
+      it("gives each later search its own entry", async () => {
+        const appRouter = await openApp();
+        await clickTraces();
+        await searched(appRouter);
+        const arrived = position(appRouter);
+        mockSearchObj.data.editorValue = "b = 2";
+        wrapper.findComponent(Index).vm.buildSearch();
+        await flushPromises();
+        expect(position(appRouter)).toBe(arrived + 1);
+        mockSearchObj.data.editorValue = "";
+      });
+
+      it("keeps Forward when Back returns to a Traces entry", async () => {
+        const appRouter = await openApp();
+        await clickTraces();
+        await searched(appRouter);
+        const traces = position(appRouter);
+        await appRouter.push("/metrics");
+        await step(appRouter, -1);
+        expect(appRouter.currentRoute.value.path).toBe("/traces");
+        expect(position(appRouter)).toBe(traces);
+
+        await step(appRouter, 1);
+        expect(appRouter.currentRoute.value.path).toBe("/metrics");
       });
     });
 

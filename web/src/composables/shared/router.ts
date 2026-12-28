@@ -550,7 +550,11 @@ const useRoutes = () => {
             name: "traces",
             query: canonicalTraceQuery(to.query, tab),
             hash: to.hash,
-            replace: true,
+            // Back and Forward already sit on the Traces entry, so it is rewritten in place. A link still
+            // sits on the page it was followed from, and replacing there would erase that page.
+            ...(String(window.history.state?.current ?? "").split(/[?#]/)[0] === to.path
+              ? { replace: true }
+              : {}),
           });
           return;
         }

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { createMemoryHistory, createRouter, type RouteRecordRaw } from "vue-router";
 import useRoutes from "./router";
 import { threadHost } from "@/composables/assistant/fullThreadRoute";
@@ -995,6 +995,7 @@ describe("useRoutes (router.ts)", () => {
 
       route.beforeEnter(
         {
+          path: "/traces",
           query: { org_identifier: "default", stream: "traces", tab: "service-graph" },
           hash: "",
         },
@@ -1002,23 +1003,26 @@ describe("useRoutes (router.ts)", () => {
         next,
       );
 
-      expect(next).toHaveBeenCalledWith({
+      expect(next.mock.calls[0][0]).toStrictEqual({
         name: "traces",
         query: { org_identifier: "default", stream: "traces", tab: "spans" },
         hash: "",
-        replace: true,
       });
       expect(routeGuard).not.toHaveBeenCalled();
     });
 
-    it("removes legacy search_mode from an otherwise valid Traces URL", async () => {
+    it("removes legacy search_mode from the entry Back or Forward opened", async () => {
       const { routeGuard } = await import("@/utils/zincutils");
       const { homeChildRoutes } = useRoutes();
       const route = findRoute(homeChildRoutes, "traces");
       const next = vi.fn();
+      const state = window.history.state;
+      window.history.replaceState({ current: "/traces?stream=traces" }, "");
+      onTestFinished(() => window.history.replaceState(state, ""));
 
       route.beforeEnter(
         {
+          path: "/traces",
           query: {
             org_identifier: "default",
             stream: "traces",
