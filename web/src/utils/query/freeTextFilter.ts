@@ -86,6 +86,8 @@ const AT_INGESTION_POLICY = "AtIngestion";
 
 const MATCH_ALL_CALL = /^match_all\(\s*'(?:[^']|'')*'\s*\)$/i;
 
+const MATCH_ALL_OPEN = /\bmatch_all\s*\(/iy;
+
 const NUMERIC_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
 const NO_FIELDS: ReadonlySet<string> = new Set();
@@ -342,6 +344,19 @@ export function quoteReservedFieldNames(filter: string, fieldNames: ReadonlySet<
 // A held filter must reach no consumer: its raw text reads the -term as subtraction.
 export function isHeldPlan(plan: FilterPlan): boolean {
   return plan.kind === "unclassified" && plan.held === true;
+}
+
+/** True when the filter already searches text through `match_all`, as a rewritten text search does. */
+export function hasMatchAllCall(filter: string): boolean {
+  for (let i = 0; i < filter.length;) {
+    const end = maskedSpanEnd(filter, i);
+    if (end === null) {
+      MATCH_ALL_OPEN.lastIndex = i;
+      if (MATCH_ALL_OPEN.test(filter)) return true;
+    }
+    i = end ?? i + 1;
+  }
+  return false;
 }
 
 export function preserveFilterComments(raw: string, rendered: string): string {
