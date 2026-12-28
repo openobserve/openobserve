@@ -167,7 +167,6 @@ pub async fn reconcile_row(job: &OnlineEvalJob) -> Result<(), InfraError> {
     }
 }
 
-/// Deletes the job's row, if it has one.
 pub async fn delete_row(job: &OnlineEvalJob) -> Result<(), InfraError> {
     infra::scheduler::delete(&job.org_id, TriggerModule::EvalJob, &job.id).await
 }
@@ -653,6 +652,14 @@ mod tests {
             ("name", "re_not_match", json!("^tool"), false),
             ("name", "is_null", Value::Null, false),
             ("name", "is_not_null", Value::Null, false),
+            ("name", "is_empty", Value::Null, false),
+            ("name", "is_not_empty", Value::Null, false),
+            ("name", "!=", json!("LLM CALL"), true),
+            ("name", "not_contains", json!("CALL"), true),
+            ("name", "not_in", json!(["TOOL"]), true),
+            ("name", "ends_with", json!("CALL"), true),
+            ("name", "re_match", json!("^llm"), true),
+            ("name", "re_not_match", json!("^TOOL"), true),
             ("tokens", ">", json!(100), false),
             ("tokens", ">=", json!(100), false),
             ("tokens", "<", json!(100), false),
@@ -704,11 +711,14 @@ mod tests {
         let org = "eval_row_lifecycle";
         let mut active = job("lifecycle-1", org, TargetScope::Trace, "active");
         delete_row(&active).await.unwrap();
+        let before = now_micros();
         reconcile_row(&active).await.unwrap();
+        let after = now_micros();
         let created = row(org, &active.id).await.unwrap();
         assert_eq!(created.status, TriggerStatus::Waiting);
         let started = data(&created);
-        assert!(started.cursor_us <= started.floor_us);
+        assert!((before..=after).contains(&started.floor_us));
+        assert_eq!(started.cursor_us, cursor::safe_end_us(started.floor_us));
 
         let mut paused = active.clone();
         paused.status = "paused".to_string();
@@ -729,11 +739,20 @@ mod tests {
         .unwrap();
         let counter = metrics::EVAL_JOB_SKIPPED_SECONDS_TOTAL.with_label_values(&[org]);
         let skipped_before = counter.get();
+        let before = now_micros();
         reconcile_row(&active).await.unwrap();
+        let after = now_micros();
         let resumed = row(org, &active.id).await.unwrap();
         assert_eq!(resumed.status, TriggerStatus::Waiting);
-        let skipped = data(&resumed).skipped.unwrap();
+        let resumed_data = data(&resumed);
+        assert!((before..=after).contains(&resumed_data.floor_us));
+        assert_eq!(
+            resumed_data.cursor_us,
+            cursor::safe_end_us(resumed_data.floor_us)
+        );
+        let skipped = resumed_data.skipped.unwrap();
         assert_eq!(skipped.from_us, two_hours_back.cursor_us);
+        assert_eq!(skipped.to_us, resumed_data.cursor_us);
         assert!(
             counter.get() - skipped_before >= 7_200,
             "the resume is counted as skipped"
@@ -764,6 +783,13 @@ mod tests {
 
         let ok = claimed.remove("settle-ok").unwrap();
         let next = EvalJobTriggerData::starting(now, now);
+        let range = SkippedRange {
+            from_us: now - HOUR,
+            to_us: now,
+            at_us: now,
+        };
+        let counter = metrics::EVAL_JOB_SKIPPED_SECONDS_TOTAL.with_label_values(&[org]);
+        let skipped_before = counter.get();
         let outcome = RunOutcome::Settled {
             settled: Settled {
                 data: next.clone(),
@@ -771,13 +797,19 @@ mod tests {
                 retries: 0,
             },
             published: 1,
-            skipped: None,
+            skipped: Some(range),
             error: None,
         };
         settle("t", ok, Ok(outcome), now, poll).await.unwrap();
         let ok = row(org, "settle-ok").await.unwrap();
         assert_eq!(data(&ok), next);
         assert_eq!(ok.status, TriggerStatus::Waiting);
+        assert_eq!((ok.next_run_at, ok.retries), (now + poll, 0));
+        assert_eq!(
+            counter.get() - skipped_before,
+            3_600,
+            "the run's skip is counted"
+        );
 
         let paused = claimed.remove("settle-paused").unwrap();
         settle("t", paused, Ok(RunOutcome::Inactive), now, poll)

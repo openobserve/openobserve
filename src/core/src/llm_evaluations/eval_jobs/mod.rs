@@ -302,13 +302,6 @@ pub async fn prepare_job_update(
         .map_err(EvalJobError::InvalidJob)?;
     validate_online_scorers(org_id, &job.scorers).await?;
     validate_source_stream(org_id, &job).await?;
-    if status == "active" {
-        job.validate_for_activation()
-            .map_err(|e| EvalJobError::InvalidJob(e.to_string()))?;
-        trigger::validate_conditions(&job)
-            .await
-            .map_err(EvalJobError::InvalidJob)?;
-    }
 
     // Preserve identity & lifecycle fields from the existing row.
     job.status = status.to_string();
@@ -318,6 +311,13 @@ pub async fn prepare_job_update(
     job.created_at = existing.created_at;
     job.version = existing.version + 1;
     job.updated_at = Utc::now().timestamp_millis();
+    if status == "active" {
+        job.validate_for_activation()
+            .map_err(|e| EvalJobError::InvalidJob(e.to_string()))?;
+        trigger::validate_conditions(&job)
+            .await
+            .map_err(EvalJobError::InvalidJob)?;
+    }
     Ok(job)
 }
 
@@ -766,5 +766,127 @@ mod tests {
                 .to_string()
                 .contains("use an Experiment target instead")
         );
+    }
+
+    /// The job's filter must compile against its own stream, on an edit of an active job too.
+    #[tokio::test]
+    async fn a_filter_naming_a_missing_column_is_refused_on_edit_and_activation() {
+        use arrow_schema::{DataType, Field, Schema};
+        use config::meta::pipeline::components::ScorerRef;
+        use infra::table::{
+            online_eval_jobs::{self as jobs, OnlineEvalJob, SamplingMode, TargetScope},
+            scorers::{self, Scorer, ScorerType},
+        };
+
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+        })
+        .await;
+        let org = "eval_filter_checks";
+        let stream = Schema::new(vec![
+            Field::new(config::TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("agent", DataType::Utf8, true),
+        ]);
+        infra::schema::merge(org, "spans", StreamType::Traces, &stream, None)
+            .await
+            .unwrap();
+        if scorers::get_by_entity_id(org, "filter-check")
+            .await
+            .unwrap()
+            .is_none()
+        {
+            scorers::add(&Scorer {
+                id: ider::generate(),
+                org_id: org.to_string(),
+                entity_id: "filter-check".to_string(),
+                name: "filter check".to_string(),
+                version: 1,
+                scorer_type: ScorerType::Code,
+                description: None,
+                produces_score_config_id: None,
+                produces_score_config_version: None,
+                template: "function score() { return 1; }".to_string(),
+                output_schema: None,
+                params: serde_json::json!({}),
+                is_active: true,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .await
+            .unwrap();
+        }
+        let filter = |column: &str| {
+            serde_json::json!({
+                "filterType": "group", "logicalOperator": "AND",
+                "conditions": [{"filterType": "condition", "column": column, "operator": "=",
+                                "value": "a", "logicalOperator": "AND"}]
+            })
+        };
+        let mut job = OnlineEvalJob {
+            id: "filter-check-job".to_string(),
+            org_id: org.to_string(),
+            name: "filter check".to_string(),
+            description: None,
+            stream: "spans".to_string(),
+            stream_type: "traces".to_string(),
+            target_scope: TargetScope::Trace,
+            filter_condition: filter("agent"),
+            scorers: vec![ScorerRef {
+                id: "filter-check".to_string(),
+                version: None,
+            }],
+            input_mapping: None,
+            span_selectors: Vec::new(),
+            span_selector_bindings: BTreeMap::new(),
+            trace_config: None,
+            session_config: None,
+            budget: None,
+            sampling_mode: SamplingMode::All,
+            sampling_value: serde_json::json!({}),
+            status: "active".to_string(),
+            version: 1,
+            pipeline_id: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        job.apply_target_scope_defaults();
+        jobs::delete(&job.id).await.unwrap();
+        jobs::add(&job).await.unwrap();
+
+        // A request body carries no org; the edit is checked against the stored job's.
+        let edit = |column: &str| OnlineEvalJob {
+            org_id: String::new(),
+            filter_condition: filter(column),
+            ..job.clone()
+        };
+        let keep = table::online_eval_jobs::BudgetPatch::Keep;
+        prepare_job_update(org, &job.id, edit("agent"), keep)
+            .await
+            .unwrap();
+        let refused = prepare_job_update(org, &job.id, edit("tier"), keep)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&refused, EvalJobError::InvalidJob(m) if m.contains("does not compile")),
+            "{refused}"
+        );
+
+        let draft = OnlineEvalJob {
+            status: "draft".to_string(),
+            filter_condition: filter("tier"),
+            ..job.clone()
+        };
+        let refused = check_transition(org, &draft, "active").await.unwrap_err();
+        assert!(
+            matches!(&refused, EvalJobError::InvalidJob(m) if m.contains("Column tier not found")),
+            "{refused}"
+        );
+        jobs::delete(&job.id).await.unwrap();
     }
 }

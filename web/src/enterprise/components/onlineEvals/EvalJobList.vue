@@ -165,6 +165,7 @@
             <OTooltip>
               <template #content>
                 <div v-if="healthDetail(row)">{{ healthDetail(row) }}</div>
+                <div v-if="healthCursor(row)">{{ healthCursor(row) }}</div>
                 <div v-if="healthSkipped(row)">{{ healthSkipped(row) }}</div>
                 <div v-if="healthOf(row)?.recentRuns">{{ healthSummary(row) }}</div>
                 <div>{{ healthSince(row) }}</div>
@@ -796,6 +797,12 @@ function healthDetail(row: EvalJob): I18nText | null {
     return raw(health.schedulerError);
   }
   return null;
+}
+
+function healthCursor(row: EvalJob): I18nText | null {
+  const health = healthOf(row);
+  if (!health?.cursorAt || health.state === "catching_up") return null;
+  return t("onlineEvals.job.health.scoredUpTo", { time: microsAgo(health.cursorAt) });
 }
 
 function healthSkipped(row: EvalJob): I18nText | null {

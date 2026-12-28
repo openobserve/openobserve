@@ -356,7 +356,7 @@ mod tests {
             "job-1",
             "org",
             None,
-            EvalJobHealthObservation::no_runs(),
+            EvalJobHealthObservation::default(),
             200,
         );
         persist_with(&db, std::slice::from_ref(&update))

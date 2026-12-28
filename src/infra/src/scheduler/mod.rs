@@ -314,11 +314,11 @@ pub async fn rearm_claim_in_transaction<C: ConnectionTrait>(
 /// [strong: one fenced update]
 pub async fn write_claim_data(claim: &Trigger, data: &str) -> Result<bool> {
     let conn = crate::db::get_orm_client_rw().await;
-    Ok(write_claim_data_in_transaction(conn, claim.id, claim.claim_epoch, data).await?)
+    Ok(write_claim_data_on(conn, claim.id, claim.claim_epoch, data).await?)
 }
 
-/// Writes `data` on a claimed job in the caller's transaction, only while `claim_epoch` owns it.
-pub async fn write_claim_data_in_transaction<C: ConnectionTrait>(
+/// The fenced update of [`write_claim_data`] on `conn`.
+async fn write_claim_data_on<C: ConnectionTrait>(
     conn: &C,
     job_id: i64,
     claim_epoch: i64,
@@ -964,22 +964,12 @@ mod tests {
             .unwrap()
         };
 
-        assert!(
-            !write_claim_data_in_transaction(&db, 1, 3, "stale")
-                .await
-                .unwrap()
-        );
+        assert!(!write_claim_data_on(&db, 1, 3, "stale").await.unwrap());
         assert_eq!(data(1).await, "old");
-        assert!(
-            write_claim_data_in_transaction(&db, 1, 4, "new")
-                .await
-                .unwrap()
-        );
+        assert!(write_claim_data_on(&db, 1, 4, "new").await.unwrap());
         assert_eq!(data(1).await, "new");
         assert!(
-            !write_claim_data_in_transaction(&db, 2, 4, "new")
-                .await
-                .unwrap(),
+            !write_claim_data_on(&db, 2, 4, "new").await.unwrap(),
             "not running"
         );
         assert_eq!(data(2).await, "old");

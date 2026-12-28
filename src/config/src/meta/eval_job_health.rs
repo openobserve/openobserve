@@ -18,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 
 /// How an online eval job is running, as of the last health pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvalJobHealth {
     Healthy,
@@ -28,6 +28,7 @@ pub enum EvalJobHealth {
     /// The newest scorer outcome is a `provider_auth` error.
     WaitingForCredentials,
     /// No scorer ran in the 24-hour lookback.
+    #[default]
     NoRecentRuns,
     /// The active job's cursor is more than one run's span behind the safe end of ingest time.
     CatchingUp,
@@ -84,7 +85,7 @@ pub struct EvalJobSchedulerFacts {
 }
 
 /// What one health pass measured for one job.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvalJobHealthObservation {
     pub health: EvalJobHealth,
     /// Scorer runs in the recent window.
@@ -97,21 +98,6 @@ pub struct EvalJobHealthObservation {
     pub last_success_at: Option<i64>,
     pub last_error: Option<EvalJobLastError>,
     pub scheduler: EvalJobSchedulerFacts,
-}
-
-impl EvalJobHealthObservation {
-    /// A job the pass found no scorer spans for.
-    pub fn no_runs() -> Self {
-        Self {
-            health: EvalJobHealth::NoRecentRuns,
-            recent_runs: 0,
-            recent_errors: 0,
-            scores_24h: 0,
-            last_success_at: None,
-            last_error: None,
-            scheduler: EvalJobSchedulerFacts::default(),
-        }
-    }
 }
 
 /// Current health of one job. No row means the job was never measured.
@@ -199,7 +185,7 @@ mod tests {
         EvalJobHealthObservation {
             health,
             recent_runs,
-            ..EvalJobHealthObservation::no_runs()
+            ..EvalJobHealthObservation::default()
         }
     }
 
