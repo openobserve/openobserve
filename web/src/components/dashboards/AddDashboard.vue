@@ -55,14 +55,12 @@ import dashboardService from "../../services/dashboards";
 import analytics from "@/services/product_analytics";
 import { useI18nTyped, raw } from "@/types/i18n";
 import { useStore } from "vuex";
-import { getImageURL } from "../../utils/zincutils";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
 import SelectFolderDropdown from "./SelectFolderDropdown.vue";
 import { getAllDashboards, getFoldersList } from "@/utils/commons";
 import useNotifications from "@/composables/useNotifications";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
-import { toast } from "@/lib/feedback/Toast/useToast";
 import {
   makeAddDashboardSchema,
   addDashboardDefaults,
@@ -87,8 +85,6 @@ export default defineComponent({
   setup(props, { emit }) {
     const store: any = useStore();
     const addDashboardForm: any = ref(null);
-    const disableColor: any = ref("");
-    const isValidIdentifier: any = ref(true);
     const { t } = useI18nTyped();
     const addDashboardSchema = makeAddDashboardSchema(t);
     const { showPositiveNotification, showErrorNotification } = useNotifications();
@@ -197,15 +193,11 @@ export default defineComponent({
     return {
       t,
       addDashboardSchema,
-      disableColor,
-      isPwd: ref(true),
       status,
       addDashboardDefaults,
       addDashboardForm,
       store,
       getRandInteger,
-      isValidIdentifier,
-      getImageURL,
       selectedFolder,
       foldersLoading,
       onSubmit,
@@ -213,16 +205,6 @@ export default defineComponent({
       // run a form-level schema). Used by external callers / tests.
       submit: () => addDashboardForm.value?.submit(),
     };
-  },
-  methods: {
-    onRejected(rejectedEntries: string | any[]) {
-      toast({
-        variant: "error",
-        message: this.t("dashboard.addDashboardPage.filesFailedValidation", {
-          count: rejectedEntries.length,
-        }),
-      });
-    },
   },
   components: { SelectFolderDropdown, OForm, OFormInput },
 });

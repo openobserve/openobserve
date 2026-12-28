@@ -1214,9 +1214,6 @@ export interface OwnershipStats {
   rules: OwnershipRuleStats[];
 }
 
-/** Did the transport take it. `failed` is a recorded fact, not an absence. */
-export type DeliveryStatus = "sent" | "delivered" | "failed";
-
 /**
  * One page, to one person, on one channel — the machine-readable half of the
  * ledger, and the reason a crash part-way through a rung does not re-page the
@@ -1267,24 +1264,6 @@ export interface CoverageGaps {
   at: number;
   total: number;
   teams: OnCallTeam[];
-}
-
-/**
- * Everything we already hold that touches this page. Every block is a fact we
- * stored — the rule, the ownership path, the dependency edges, the cause a
- * human recorded — never an inference.
- */
-export interface RelatedResponses {
-  same_alert: OnCallResponse[];
-  open_nearby: OnCallResponse[];
-  same_service: OnCallResponse[];
-  same_cause: OnCallResponse[];
-}
-
-/** Who the server would hand this page to, and the fact behind the suggestion. */
-export interface HandoffSuggestion {
-  team_id: string;
-  reason: string;
 }
 
 /** One shift the signed-in user is on. */
@@ -1491,20 +1470,6 @@ export interface MyDeliveriesRead {
   updated: number;
   /** Travels back so the badge is right without a second request. */
   unread: number;
-}
-
-/**
- * One node of the identity inventory the ownership tree renders. `path` is the
- * canonical `k=v/k=v` form, which is also what a rule matches on.
- */
-export interface InventoryNode {
-  path: string;
-  dimensions: Record<string, string>;
-  services: number;
-  pages_30d: number;
-  owner_team_id: string | null;
-  /** Set when the owner comes from an ancestor rather than this path. */
-  inherited_from: string | null;
 }
 
 /**

@@ -101,12 +101,6 @@ describe("AddFolder", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = createWrapper();
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render name input field", () => {
     const wrapper = createWrapper();
 
@@ -155,6 +149,28 @@ describe("AddFolder", () => {
       description: "Test description",
       icon: null,
     });
+  });
+
+  it("keeps a folder without an icon iconless when it is renamed", async () => {
+    const { updateFolder } = await import("@/utils/commons");
+    const wrapper = mount(AddFolder, {
+      props: { editMode: true, folderId: "folder1" },
+      attachTo: document.body,
+      global: { plugins: [i18n, store] },
+    });
+    await flushPromises();
+
+    // "production" maps to a suggested icon when creating a folder.
+    await wrapper.find('[data-test="dashboard-folder-add-name"] input').setValue("production");
+    await flushPromises();
+    await wrapper.find("form").trigger("submit");
+
+    await vi.waitFor(() => expect(updateFolder).toHaveBeenCalled());
+    expect((updateFolder as any).mock.calls[0][2]).toMatchObject({
+      name: "production",
+      icon: null,
+    });
+    wrapper.unmount();
   });
 
   it("falls back to blank default-values when the folder can't be found", () => {

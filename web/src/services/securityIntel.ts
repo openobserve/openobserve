@@ -55,6 +55,18 @@ export interface ValidateResponse {
   room: number;
 }
 
+/** What a list write did; `held` counts the list's indicators after it. */
+export interface ListWriteResponse {
+  added: number;
+  removed: number;
+  duplicates: number;
+  held: number;
+  max_indicators: number;
+}
+
+const listPath = (org: string, table: string) =>
+  `/api/${org}/security/intel/lists/${encodeURIComponent(table)}/indicators`;
+
 export interface SweepStreamTarget {
   name: string;
   /** Columns the stream's source maps to a type. */
@@ -131,6 +143,27 @@ const securityIntel = {
     ),
   sightings: (org: string, body: SightingsRequest) =>
     http().post<SightingsResponse>(`/api/${org}/security/intel/sightings`, body),
+  addIndicators: (org: string, table: string, indicators: Omit<Indicator, "table">[]) =>
+    http().post<ListWriteResponse>(listPath(org, table), {
+      indicators: indicators.map((i) => ({
+        indicator: i.indicator,
+        type: i.type,
+        severity: i.severity,
+        confidence: i.confidence,
+        source: i.source,
+        description: i.description,
+        added_at: i.addedAt,
+        expires_at: i.expiresAt,
+      })),
+    }),
+  removeIndicators: (
+    org: string,
+    table: string,
+    indicators: Pick<Indicator, "indicator" | "type">[],
+  ) =>
+    http().post<ListWriteResponse>(`${listPath(org, table)}/remove`, {
+      indicators: indicators.map((i) => ({ indicator: i.indicator, type: i.type })),
+    }),
 };
 
 /** Classifies cells one by one on the server; null where a cell is not an indicator. */

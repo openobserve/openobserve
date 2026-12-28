@@ -24,10 +24,6 @@ import aiChatShare, {
 import { aiChatShareKeys } from "./ai_chat_share.querykeys";
 import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 
-// A running turn is worth watching closely; a finished live share only moves when its owner chats again.
-const ACTIVE_TURN_POLL_MS = 5_000;
-const LIVE_SHARE_POLL_MS = 30_000;
-
 export const chatSharesQuery = (org: string, sessionId: string) =>
   queryOptions({
     queryKey: aiChatShareKeys.forChat(org, sessionId),
@@ -49,13 +45,6 @@ export const allSharesQuery = (org: string) =>
     queryFn: async (): Promise<ShareView[]> => (await aiChatShare.listAll(org)).data?.shares ?? [],
     staleTime: MEDIUM_STALE_TIME,
   });
-
-/** How often an open shared-chat page re-reads the share. */
-export const sharedChatPollInterval = (chat: SharedChat | undefined): number | false => {
-  if (!chat) return false;
-  if (chat.active_turn) return ACTIVE_TURN_POLL_MS;
-  return chat.mode === "live" ? LIVE_SHARE_POLL_MS : false;
-};
 
 // Sends what the cache already holds, so an unchanged share costs no turns; `not_modified` keeps the cached ones.
 const readShared = async (

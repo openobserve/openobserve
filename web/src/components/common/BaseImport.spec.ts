@@ -101,11 +101,6 @@ describe("BaseImport.vue", () => {
   // ─── Mounting ───────────────────────────────────────────────────────────────
 
   describe("Mounting", () => {
-    it("mounts without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("BaseImport");
@@ -196,6 +191,36 @@ describe("BaseImport.vue", () => {
         jsonStr: '{"key":"value"}',
         jsonArray: [{ key: "value" }],
       });
+    });
+
+    it("toasts why the file was refused instead of importing an empty document", async () => {
+      wrapper = createWrapper();
+      (wrapper.vm as any).onFileRejected([
+        { file: new File(["x"], "bad.txt"), reason: "Only .json files are accepted" },
+      ]);
+      await wrapper.find('[data-test="dashboard-import-json-btn"]').trigger("click");
+      expect(wrapper.emitted("import")).toBeFalsy();
+      expect(mockToast).toHaveBeenCalledWith({
+        message: "Only .json files are accepted",
+        variant: "error",
+      });
+    });
+
+    it("rejects a non-JSON file with a plain message, not the parser text", async () => {
+      wrapper = createWrapper();
+      const reason = await (wrapper.vm as any).validateJsonFile(new File(["not json"], "bad.json"));
+      expect(reason).toBe("toastMessages.common.invalidJsonFormat");
+      expect(await (wrapper.vm as any).validateJsonFile(new File(["{}"], "ok.json"))).toBeNull();
+    });
+
+    it("imports text typed after a rejected file", async () => {
+      wrapper = createWrapper();
+      (wrapper.vm as any).onFileRejected([
+        { file: new File(["x"], "bad.txt"), reason: "Only .json files are accepted" },
+      ]);
+      (wrapper.vm as any).jsonStr = '{"key":"value"}';
+      await wrapper.find('[data-test="dashboard-import-json-btn"]').trigger("click");
+      expect(wrapper.emitted("import")).toBeTruthy();
     });
 
     it("sets isImporting to true internally when import button clicked", async () => {
@@ -538,16 +563,6 @@ describe("BaseImport.vue", () => {
       expect(classes).toContain("flex");
       expect(classes).toContain("flex-col");
       expect(outputEditor.attributes("style") || "").not.toContain("calc(");
-    });
-  });
-
-  // ─── Lifecycle: onBeforeUnmount ──────────────────────────────────────────────
-
-  describe("Lifecycle", () => {
-    it("sets isImporting to true on unmount to prevent editor errors", () => {
-      wrapper = createWrapper();
-      wrapper.unmount();
-      // If it reaches here without throwing, the cleanup guard works
     });
   });
 

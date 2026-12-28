@@ -18,7 +18,6 @@ import { describe, expect, it } from "vitest";
 import {
   alertConditionIsQuery,
   alertConditionText,
-  alertPeriodMinutes,
   alertWarningConditionText,
   countCompleteConditions,
   modesWithContent,
@@ -204,19 +203,6 @@ describe("alertWarningConditionText", () => {
 
   it("is absent for an alert with only a critical threshold", () => {
     expect(alertWarningConditionText({ query_condition: { aggregation: {} } })).toBe("—");
-  });
-});
-
-describe("alertPeriodMinutes", () => {
-  it("returns the evaluation window", () => {
-    expect(alertPeriodMinutes({ trigger_condition: { period: 5 } })).toBe(5);
-  });
-
-  /// Zero is not a window, and rendering "over 0m" would be worse than
-  /// rendering the condition alone.
-  it("treats an unset or zero period as no window", () => {
-    expect(alertPeriodMinutes({ trigger_condition: { period: 0 } })).toBe(null);
-    expect(alertPeriodMinutes({})).toBe(null);
   });
 });
 

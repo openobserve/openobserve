@@ -16,7 +16,6 @@
 import { z } from "zod";
 
 import type { TranslateFn } from "@/types/i18n";
-import { MIN_VALUE_LENGTH } from "@/views/Secrets/SecretDrawer.schema";
 import { SECRET_NAME } from "@/views/Secrets/secretStore";
 
 /** A secret made from a form field in the picker. */
@@ -34,7 +33,6 @@ export const makeQuickSecretSchema = (t: TranslateFn) =>
       if (!name) add("name", t("common.nameRequired"));
       else if (!SECRET_NAME.test(name)) add("name", t("secrets.errors.nameInvalid"));
       if (!v.value) add("value", t("common.required"));
-      else if (v.value.length < MIN_VALUE_LENGTH) add("value", t("secrets.errors.valueTooShort"));
     });
 
 export type QuickSecretForm = z.infer<ReturnType<typeof makeQuickSecretSchema>>;

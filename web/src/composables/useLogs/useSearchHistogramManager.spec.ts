@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { b64DecodeUnicode, b64EncodeUnicode } from "@/utils/zincutils";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useSearchHistogramManager } from "./useSearchHistogramManager";
 import { gt } from "@/types/i18n";
@@ -23,6 +22,7 @@ import { logsUtils } from "./logsUtils";
 const createMockState = () => ({
   searchObj: {
     data: {
+      resultGrid: { currentPage: 1 },
       stream: { selectedStream: ["stream1"] },
       queryResults: { hits: [], aggs: [], histogram_interval: 0 },
       histogramQuery: { query: { sql: "SELECT * FROM stream1" } },
@@ -30,7 +30,7 @@ const createMockState = () => ({
     meta: {
       sqlMode: false,
       refreshHistogram: false,
-      resultGrid: { chartInterval: "1m" },
+      resultGrid: { chartInterval: "1m", showPagination: true },
       histogramDirtyFlag: false,
     },
     loading: false,
@@ -179,6 +179,14 @@ describe("useSearchHistogramManager", () => {
 
       const result = histogramManager.shouldGetPageCount(queryReq, parsedSQL);
       expect(result).toBe(false);
+
+      // Several streams have no histogram, so a paged search counts; a LIMIT that only the response
+      // revealed has no pager and does not.
+      vi.mocked(utils.isLimitQuery).mockReturnValue(false);
+      mockState.searchObj.data.stream.selectedStream = ["stream1", "stream2"];
+      expect(histogramManager.shouldGetPageCount(queryReq, {})).toBe(true);
+      mockState.searchObj.meta.resultGrid.showPagination = false;
+      expect(histogramManager.shouldGetPageCount(queryReq, {})).toBe(false);
     });
   });
 
@@ -199,6 +207,26 @@ describe("useSearchHistogramManager", () => {
 
       expect(buildWebSocketPayload).not.toHaveBeenCalled();
       expect(initializeSearchConnection).not.toHaveBeenCalled();
+
+      // The VRL may have dropped the page while later pages still have rows.
+      buildWebSocketPayload.mockReturnValue({ queryReq: { query: {} }, traceId: "t" });
+      mockState.searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+      await histogramManager.processHistogramRequest(
+        queryReq,
+        buildWebSocketPayload,
+        initializeSearchConnection,
+      );
+      expect(initializeSearchConnection).toHaveBeenCalledTimes(1);
+
+      // The empty page after a last page that was exactly full.
+      mockState.searchObj.data.queryResults = { hits: [], fetched_rows: 0 };
+      mockState.searchObj.data.resultGrid.currentPage = 3;
+      await histogramManager.processHistogramRequest(
+        queryReq,
+        buildWebSocketPayload,
+        initializeSearchConnection,
+      );
+      expect(initializeSearchConnection).toHaveBeenCalledTimes(2);
     });
 
     it("should show the unavailable notice for any multi-stream search", async () => {
@@ -339,6 +367,7 @@ describe("useSearchHistogramManager", () => {
           from: 0,
           size: 100,
           quick_mode: true,
+          query_fn: "LmEgPSAx",
           action_id: "action-123",
         },
       };
@@ -356,57 +385,11 @@ describe("useSearchHistogramManager", () => {
       expect(queryReq.query.track_total_hits).toBe(true);
       expect(queryReq.query.from).toBeUndefined();
       expect(queryReq.query.quick_mode).toBeUndefined();
+      expect(queryReq.query.query_fn).toBeUndefined();
       expect(queryReq.query.action_id).toBeUndefined();
       expect(buildWebSocketPayload).toHaveBeenCalled();
       expect(initializeSearchConnection).toHaveBeenCalled();
       expect(mockState.searchObj.loadingHistogram).toBe(true);
-    });
-
-    it("counts the rows without the SQL OFFSET and tells the handler to subtract it", async () => {
-      mockState.searchObj.data.queryResults = { total: 50 };
-      const queryReq: any = {
-        query: { from: 0, size: 50, sql: 'SELECT * FROM "s" ORDER BY _timestamp DESC OFFSET 5' },
-      };
-      const mockPayload: any = { traceId: "t" };
-      const buildWebSocketPayload = vi.fn(() => mockPayload);
-
-      await histogramManager.getPageCountThroughSocket(queryReq, buildWebSocketPayload, vi.fn());
-
-      expect(queryReq.query.sql).toBe('SELECT * FROM "s" ORDER BY _timestamp DESC');
-      expect(mockPayload.meta).toEqual({ rowOffset: 5 });
-    });
-
-    it("decodes and re-encodes a base64 SQL when it drops the OFFSET", async () => {
-      mockState.searchObj.data.queryResults = { total: 50 };
-      const queryReq: any = {
-        encoding: "base64",
-        query: { from: 0, size: 50, sql: b64EncodeUnicode('SELECT * FROM "s" OFFSET 5') },
-      };
-      const mockPayload: any = { traceId: "t" };
-
-      await histogramManager.getPageCountThroughSocket(
-        queryReq,
-        vi.fn(() => mockPayload),
-        vi.fn(),
-      );
-
-      expect(b64DecodeUnicode(queryReq.query.sql)).toBe('SELECT * FROM "s"');
-      expect(mockPayload.meta).toEqual({ rowOffset: 5 });
-    });
-
-    it("leaves the request alone when the SQL has no OFFSET", async () => {
-      mockState.searchObj.data.queryResults = { total: 50 };
-      const queryReq: any = { query: { from: 0, size: 50, sql: 'SELECT * FROM "s"' } };
-      const mockPayload: any = { traceId: "t" };
-
-      await histogramManager.getPageCountThroughSocket(
-        queryReq,
-        vi.fn(() => mockPayload),
-        vi.fn(),
-      );
-
-      expect(queryReq.query.sql).toBe('SELECT * FROM "s"');
-      expect(mockPayload.meta).toBeUndefined();
     });
 
     it("should use time_offset when available", async () => {

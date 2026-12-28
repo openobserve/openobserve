@@ -82,7 +82,10 @@ export function foldAnchors(
   return {
     anchors: new Set(overlay.incidents.flatMap((i) => incidentNodeIds(i, nodeFor))),
     pathNodes: ids([
-      ...overlay.links.flatMap((l) => l.path.flatMap((hop) => [hop.client, hop.server])),
+      // A cable hop's labels name devices and hosts, even when one matches a service's name.
+      ...overlay.links.flatMap((l) =>
+        l.path.flatMap((hop) => (hop.kind === "cable" ? [] : [hop.client, hop.server])),
+      ),
       ...(overlay.walk ?? []),
     ]),
   };

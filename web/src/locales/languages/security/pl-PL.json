@@ -182,7 +182,6 @@
       "addSource": "Dodaj strumień jako źródło",
       "removeSource": "Usuń ze źródeł",
       "autoSource": "Wybrano automatycznie: {label}, dopasowanie {n}%",
-      "nameSource": "Wybrano, ponieważ nazwa wskazuje na źródło bezpieczeństwa",
       "autoTag": "auto",
       "suggested": "Sugerowane",
       "suggestedSource": "Wygląda jak {label} (dopasowanie {n}%)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "Os czasu i podział według wagi podążają za filtrami kreatora. Przełącz z powrotem na Kreator, aby zobaczyć je dla tego wyszukiwania.",
       "noStreamTitle": "Brak strumieni do przeszukania",
       "noStreamHint": "Wprowadź logi bezpieczeństwa, aby rozpocząć polowanie. Strumienie pojawią się tutaj, gdy tylko dotrą dane.",
-      "showingOf": "Wyświetlanie najnowszych {shown} z {total} zdarzeń",
       "count": "{n} zdarzenie | {n} zdarzeń",
       "hideTimeline": "Ukryj oś czasu",
       "showTimeline": "Pokaż oś czasu",
@@ -233,7 +231,6 @@
       "searchFailed": "Wyszukiwanie nie powiodło się",
       "cancel": "Anuluj",
       "cancelled": "Anulowano wyszukiwanie",
-      "latestCount": "Najnowsze {n} pasujące zdarzenie | Najnowsze {n} pasujących zdarzeń",
       "sql": "SQL",
       "invertFilter": "Przełącz między uwzględnianiem a wykluczaniem",
       "timeColumnAlwaysShown": "Zawsze wyświetlane jako kolumna czasu",
@@ -385,7 +382,6 @@
         "evaluation": "Czas ewaluacji",
         "windowRange": "Okno ewaluacji",
         "group": "Grupa",
-        "error": "Błąd",
         "evaluatedAt": "Czas oceny"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Sprawy",
       "subtitle": "Skorelowane wyzwolenia, poddane ocenie aż do werdyktu",
       "eyebrow": "Sprawa",
-      "search": "Filtruj tę stronę według tytułu, id, osoby przypisanej lub encji",
       "refresh": "Odśwież",
       "loadError": "Nie udało się wczytać spraw",
       "openError": "Nie udało się otworzyć sprawy",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Priorytet",
         "title": "Sprawa",
-        "entity": "Encja",
         "status": "Status",
         "alerts": "Alerty",
         "assignee": "Właściciel",
@@ -639,7 +633,6 @@
         "loadFailed": "Nie udało się wczytać ustawień spraw",
         "saveFailed": "Nie udało się zapisać ustawień spraw",
         "wholeNumber": "Wpisz liczbę całkowitą",
-        "range": "Wpisz wartość od 0 do {max}",
         "quietAfterHours": "Pokaż „Brak nowych alertów” po",
         "quietAfterHoursHint": "Pole „Ostatnio widziano” wyświetla „Brak nowych alertów · N d”, gdy sprawa nie ma alertu przez tak długi czas. Jej status się nie zmienia; następny alert go wyczyści.",
         "autoCloseLowPriorityDays": "Zamknij nieaktywne sprawy P3/P4 po",
@@ -736,7 +729,6 @@
         "error": "Nie udało się wyciszyć podobnych alertów",
         "noEntity": "Wyciszanie podobnych jest niedostępne: ta sprawa nie wskazuje hosta, użytkownika ani adresu"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Zamknij jako nieszkodliwy i wycisz",
       "moreActions": "Więcej działań",
       "noEvidence": "Nie znaleziono pasujących zdarzeń dla tego wyzwolenia.",
@@ -1111,7 +1103,6 @@
         "hours": "{n} godz. temu",
         "days": "{n} dni temu"
       },
-      "firingsError": "Nie udało się wczytać historii wyzwoleni",
       "firingsErrorBanner": "Liczby wyzwoleni są niedostępne: {reason}",
       "validation": {
         "positive": "Musi wynosić co najmniej 1 minutę",
@@ -1124,6 +1115,10 @@
       "notifyFailingHint": "Ta reguła została wyzwolona, ale ostatniego powiadomienia nie udało się dostarczyć. Sprawdź jej miejsca docelowe w Historii.",
       "correlationWindow": "Ustalany przez przedział czasu korelacji",
       "createForbidden": "Utworzenie detekcji wymaga uprawnienia Security",
+      "columnsForbidden": "Dodanie kolumn odczytywanych przez tę regułę wymaga uprawnienia autora Security do źródła Security, które możesz odczytać",
+      "columnsFailed": "Nie udało się dodać kolumn odczytywanych przez tę regułę",
+      "columnsRefused": "Nie udało się dodać kolumn odczytywanych przez tę regułę: {reason}",
+      "unseenNotSource": "{stream} nie jest źródłem Security, więc nie można dodać kolumn odczytywanych przez tę regułę ({fields}). Najpierw dodaj strumień do źródeł Security.",
       "preview": {
         "run": "Podgląd na historii",
         "hint": "Uruchamia regułę w wybranym zakresie tak jak harmonogram i pokazuje, co by się wyzwoliło",
@@ -1612,8 +1607,7 @@
       "stat": {
         "critical": "Krytyczne ryzyko",
         "high": "Wysokie ryzyko",
-        "medium": "Średnie ryzyko",
-        "all": "Przeanalizowani użytkownicy"
+        "medium": "Średnie ryzyko"
       },
       "signal": {
         "volume": "Skok wolumenu",
@@ -1669,7 +1663,6 @@
       "currentPartial": "Bieżące okno zwróciło częściowe dane; liczby mogą być zaniżone.",
       "limited": "{stream}: ~{rows} wierszy w {window} i jego poziomie bazowym {baseline}. Odczyt tylko ostatniego {slice} i {slice} przed oknem oznacza, że sygnały pierwszego wystąpienia, nowego IP i nietypowych godzin nie są oceniane, podobnie jak sygnały wolumenu i współczynnika błędów dla jego użytkowników.",
       "limitedMany": "Duże źródła ({n}) są odczytywane tylko z ostatniego {slice} z {window} i {slice} przed nim, a nie z pełnego poziomu bazowego {baseline}, więc sygnały pierwszego wystąpienia, nowego IP i nietypowych godzin nie są dla nich oceniane, podobnie jak sygnały wolumenu i współczynnika błędów dla ich użytkowników: {streams}",
-      "provisional": "Nadal odczytywane są źródła: sygnały pierwszego wystąpienia, nowego IP i nietypowych godzin pojawią się, gdy odpowiedzą wszystkie źródła.",
       "limitedTag": "Ostatnie {slice}",
       "limitedTagHint": "Niektóre zdarzenia tego użytkownika pochodzą ze źródła zbyt dużego dla pełnego okna; są liczone tylko w ostatnim {slice}.",
       "excluded": "Pominięto (ich danych nie udało się odczytać w obu oknach): {streams}.",
@@ -1771,12 +1764,10 @@
       "remove": {
         "action": "Usuń",
         "title": "Usuń wskaźnik",
-        "message": "Usunąć {indicator} z {table}? Lista zostanie odczytana i zapisana ponownie bez niego, a każdy inny wiersz pozostanie w postaci zapisanej. Operacja nie jest atomowa: wskaźniki dodane do {table} przez kogokolwiek innego w czasie jej wykonywania zostaną utracone.",
+        "message": "Usunąć {indicator} z {table}? Serwer usuwa każdy wiersz, który go zawiera, i zachowuje wszystkie pozostałe wiersze i kolumny. Edycje tabeli {table} są wykonywane pojedynczo, a nieudane usunięcie przywraca listę.",
         "confirm": "Usuń",
         "done": "Usunięto {indicator} | Usunięto {n} wierszy zawierających {indicator}",
         "failed": "Nie udało się usunąć wskaźnika",
-        "tooLarge": "{table} ma {n} wierszy, więcej niż ta strona może odczytać, więc nie można bezpiecznie zapisać jej ponownie. Edytuj ją na stronie Tabele wzbogacania.",
-        "unverified": "Nie można w pełni odczytać tabeli {table}, więc nie można jej bezpiecznie nadpisać. Spróbuj ponownie lub edytuj ją na stronie Tabele wzbogacania.",
         "feedHint": "Ta lista jest odświeżana z kanału; usuń wskaźnik w źródle kanału.",
         "feedUnknown": "Nie można sprawdzić, czy ta lista jest zasilana z adresu URL. Odśwież stronę, aby usunąć wskaźniki.",
         "notFound": "{indicator} nie znajduje się już w {table}; być może został już usunięty."
@@ -1829,7 +1820,6 @@
         "allPresent": "Wszystkie wskaźniki znajdują się już w {table}",
         "addedSkippedDupes": "Dodano {n} wskaźnik do {table}; {dupes} już tam było | Dodano {n} wskaźników do {table}; {dupes} już tam było",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} nie ma kolumny indicator, ioc ani value, więc nie można do niej dodać wskaźników. Wybierz inną listę.",
         "replaceTitle": "Zastąp listę",
         "replaceMessage": "Import z wyłączonym dołączaniem zastępuje {table} w całości: wszystkie istniejące wiersze, ich kolumny i ustawienia zostaną usunięte, a pozostaną tylko wskaźniki z tego pliku.",
         "replaceConfirm": "Zastąp",
@@ -1859,7 +1849,6 @@
     },
     "sources": {
       "title": "Źródła danych",
-      "comingSoon": "Wkrótce pojawi się wdrażanie z przewodnikiem i szablonami normalizacji OCSF. Do tego czasu pozyskuj logi bezpieczeństwa jako dowolny strumień; strona Zdarzenia automatycznie je identyfikuje i normalizuje.",
       "subtitle": "Dołącz pakiet OCSF, aby normalizować strumień podczas pozyskiwania, lub uwzględnij go jako źródło bezpieczeństwa bez zmian.",
       "colStream": "Strumień",
       "colSourceType": "Typ źródła",

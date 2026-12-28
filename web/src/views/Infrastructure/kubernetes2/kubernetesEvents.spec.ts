@@ -17,8 +17,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   clusterFallbackSql,
   detailEventsSql,
+  eventClustersSql,
   eventCountsSql,
   eventsSql,
+  parseEventClusters,
   parseEventCounts,
   parseEvents,
   parseWarnings,
@@ -27,8 +29,15 @@ import {
 } from "./kubernetesEvents";
 import { buildInventory, type Series, type WarningEvent } from "./kubernetesModel";
 import type { QueryId } from "./kubernetesQueries";
-import { setStreamColumns } from "./kubernetesFlatten";
-import { SCHEMAS, missingColumns } from "./__fixtures__/flattenSchemas";
+import { registerStreamColumns, setStreamColumns } from "./kubernetesFlatten";
+import {
+  LEVEL2_COLUMNS,
+  LEVEL3_COLUMNS,
+  SCHEMAS,
+  missingColumns,
+} from "./__fixtures__/flattenSchemas";
+
+const STREAM = "k8s_events";
 
 const EK =
   "PARTITION BY COALESCE(json_get_str(body_object_metadata,'uid'), k8s_namespace_name || '/' || event_name)";
@@ -45,7 +54,7 @@ describe("kubernetesEvents SQL", () => {
   const scope = { cluster: "prod", namespaces: ["data", "o'brien"] };
 
   it("builds W: per involved object, Warning only, cluster and namespace scoped, no LIMIT", () => {
-    const sql = warningSql(scope, "Pod", true);
+    const sql = warningSql(scope, "Pod", true, STREAM);
     expect(sql).toContain(
       "FROM \"k8s_events\" WHERE body_object_kind = 'Event' AND body_object_type = 'Warning'",
     );
@@ -61,13 +70,13 @@ describe("kubernetesEvents SQL", () => {
   });
 
   it("omits the namespace term for cluster-scoped kinds and the kind term for the overview", () => {
-    const sql = warningSql(scope, null, false);
+    const sql = warningSql(scope, null, false, STREAM);
     expect(sql).not.toContain("IN (");
     expect(sql).not.toContain("body_object_regarding,'kind') =");
   });
 
   it("builds E: one row per Event identity, newest first, capped", () => {
-    const sql = eventsSql(scope, 1000);
+    const sql = eventsSql(scope, 1000, STREAM);
     expect(sql).toContain(EK);
     expect(sql).toContain("WHERE rn = 1 ORDER BY _timestamp DESC LIMIT 1000");
     expect(sql).toContain(
@@ -77,32 +86,74 @@ describe("kubernetesEvents SQL", () => {
   });
 
   it("drops the cluster term in the unscoped mode", () => {
-    expect(eventsSql({ cluster: null, namespaces: [] }, 1000)).not.toContain("k8s_cluster");
+    expect(eventsSql({ cluster: null, namespaces: [] }, 1000, STREAM)).not.toContain("k8s_cluster");
   });
 
   it("builds DE on kind and name, plus namespace for namespaced kinds and uid when known", () => {
-    const pod = detailEventsSql("prod", { kind: "pod", namespace: "data", name: "x", uid: "u1" });
+    const pod = detailEventsSql(
+      "prod",
+      { kind: "pod", namespace: "data", name: "x", uid: "u1" },
+      STREAM,
+    );
     expect(pod).toContain("json_get_str(body_object_regarding,'kind') = 'Pod'");
     expect(pod).toContain("json_get_str(body_object_regarding,'name') = 'x'");
     expect(pod).toContain("json_get_str(body_object_regarding,'namespace') = 'data'");
     expect(pod).toContain("json_get_str(body_object_regarding,'uid') = 'u1'");
     expect(pod).toContain("ORDER BY _timestamp DESC LIMIT 100");
-    const node = detailEventsSql("prod", { kind: "node", namespace: "", name: "n1", uid: null });
+    const node = detailEventsSql(
+      "prod",
+      { kind: "node", namespace: "", name: "n1", uid: null },
+      STREAM,
+    );
     expect(node).not.toContain("'namespace') =");
     expect(node).not.toContain("'uid') =");
   });
 
   it("precedes every LIMIT with ORDER BY … DESC", () => {
     for (const sql of [
-      eventsSql(scope, 10),
-      detailEventsSql("p", { kind: "pod", namespace: "a", name: "b", uid: null }),
+      eventsSql(scope, 10, STREAM),
+      detailEventsSql("p", { kind: "pod", namespace: "a", name: "b", uid: null }, STREAM),
     ]) {
       expect(sql).toMatch(/ORDER BY _timestamp DESC LIMIT \d+$/);
     }
   });
 
   it("lists clusters from the events stream as the last fallback", () => {
-    expect(clusterFallbackSql()).toBe('SELECT DISTINCT k8s_cluster AS c FROM "k8s_events"');
+    expect(clusterFallbackSql(STREAM)).toBe('SELECT DISTINCT k8s_cluster AS c FROM "k8s_events"');
+  });
+
+  it("reads the stream it is given and quotes it as an identifier", () => {
+    const stream = 'team "a"_k8s_events';
+    const quoted = '"team ""a""_k8s_events"';
+    expect(clusterFallbackSql(stream)).toBe(`SELECT DISTINCT k8s_cluster AS c FROM ${quoted}`);
+    expect(eventClustersSql(stream)).toContain(`FROM ${quoted} WHERE k8s_cluster IS NOT NULL`);
+    for (const sql of [
+      eventsSql(scope, 10, stream),
+      eventCountsSql("prod", stream),
+      warningSql(scope, null, false, stream),
+      detailEventsSql("p", { kind: "pod", namespace: "a", name: "b", uid: null }, stream),
+    ]) {
+      expect(sql).toContain(`FROM ${quoted} WHERE`);
+      expect(sql).not.toContain('"k8s_events"');
+    }
+  });
+
+  it("builds each stream's SQL from that stream's own columns", () => {
+    registerStreamColumns(STREAM, LEVEL3_COLUMNS);
+    registerStreamColumns("team_b_k8s_events", LEVEL2_COLUMNS);
+    expect(eventsSql(scope, 10, STREAM)).toContain("body_object_kind = 'Event'");
+    expect(eventsSql(scope, 10, "team_b_k8s_events")).toContain(
+      "json_get_str(body_object,'kind') = 'Event'",
+    );
+    expect(eventsSql(scope, 10, STREAM)).toContain("body_object_kind = 'Event'");
+  });
+
+  it("parses each cluster's newest row time", () => {
+    const hits = [
+      { c: "a", last_seen: 5 },
+      { c: "", last_seen: 9 },
+    ];
+    expect([...parseEventClusters(hits)]).toEqual([["a", 5]]);
   });
 });
 
@@ -485,7 +536,7 @@ describe("Cluster overview warnings", () => {
 
 describe("event counts", () => {
   it("counts the latest row per event for one cluster, warnings apart", () => {
-    const sql = eventCountsSql("it's");
+    const sql = eventCountsSql("it's", STREAM);
     expect(sql).toContain("k8s_cluster = 'it''s'");
     expect(sql).toContain("ROW_NUMBER() OVER (PARTITION BY");
     expect(sql).toContain("count(CASE WHEN type = 'Warning' THEN 1 END) AS warnings");
@@ -503,15 +554,15 @@ describe("event counts", () => {
 describe("flatten-level aware SQL", () => {
   afterEach(() => setStreamColumns(null));
   const build = () => ({
-    W: warningSql({ cluster: "prod", namespaces: ["data"] }, "Pod", true),
-    EC: eventCountsSql("prod"),
-    E: eventsSql({ cluster: "prod", namespaces: ["data"] }, 10),
-    DE: detailEventsSql("prod", { kind: "pod", namespace: "data", name: "x", uid: "u1" }),
+    W: warningSql({ cluster: "prod", namespaces: ["data"] }, "Pod", true, STREAM),
+    EC: eventCountsSql("prod", STREAM),
+    E: eventsSql({ cluster: "prod", namespaces: ["data"] }, 10, STREAM),
+    DE: detailEventsSql("prod", { kind: "pod", namespace: "data", name: "x", uid: "u1" }, STREAM),
   });
 
   for (const [level, schema] of Object.entries(SCHEMAS)) {
     it(`reads only columns that exist at ${level}`, () => {
-      setStreamColumns(schema);
+      registerStreamColumns(STREAM, schema);
       for (const [id, sql] of Object.entries(build())) {
         expect(missingColumns(sql, schema), id).toEqual([]);
       }
@@ -520,20 +571,20 @@ describe("flatten-level aware SQL", () => {
 
   it("leaves the level 3 SQL identical to the schema-less SQL", () => {
     const before = build();
-    setStreamColumns(SCHEMAS["level 3"]);
+    registerStreamColumns(STREAM, SCHEMAS["level 3"]);
     expect(build()).toEqual(before);
   });
 
   it("filters Events with COALESCE over existing columns on a mixed 3+2 schema", () => {
-    setStreamColumns(SCHEMAS["mixed 3+2"]);
-    const sql = eventsSql({ cluster: "prod", namespaces: [] }, 10);
+    registerStreamColumns(STREAM, SCHEMAS["mixed 3+2"]);
+    const sql = eventsSql({ cluster: "prod", namespaces: [] }, 10, STREAM);
     expect(sql).toContain("COALESCE(body_object_kind,json_get_str(body_object,'kind'))");
     expect(missingColumns(sql, SCHEMAS["mixed 3+2"])).toEqual([]);
   });
 
   it("selects the nested event fields from body_object at level 2", () => {
-    setStreamColumns(SCHEMAS["level 2"]);
-    const sql = eventsSql({ cluster: "prod", namespaces: [] }, 10);
+    registerStreamColumns(STREAM, SCHEMAS["level 2"]);
+    const sql = eventsSql({ cluster: "prod", namespaces: [] }, 10, STREAM);
     expect(sql).toContain("json_get_str(body_object,'type') AS body_object_type");
     expect(sql).toContain("json_get_json(body_object,'regarding') AS body_object_regarding");
   });

@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only tracks the caret of the input inside -->
   <div
     ref="rootEl"
     class="relative min-w-0"
@@ -85,6 +86,7 @@ import {
   refBlock,
   secretRef,
   splitRefs,
+  urlRefHelp,
   usesText,
   type SecretSlotKind,
   type Selection,
@@ -166,7 +168,11 @@ const block = computed(() =>
 );
 
 const knownSecrets = useKnownSecretNames(() => props.modelValue ?? "");
-const uses = computed(() => usesText(t, props.modelValue ?? "", knownSecrets.value));
+const uses = computed(() =>
+  props.kind === "url"
+    ? urlRefHelp(t, props.modelValue ?? "", knownSecrets.value)
+    : usesText(t, props.modelValue ?? "", knownSecrets.value),
+);
 
 const nativeInput = (): HTMLInputElement | null =>
   rootEl.value?.querySelector<HTMLInputElement>("input") ?? null;

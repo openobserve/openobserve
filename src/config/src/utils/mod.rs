@@ -50,5 +50,4 @@ pub mod ssrf_guard;
 pub mod str;
 pub mod sysinfo;
 pub mod time;
-pub mod took_watcher;
 pub mod util;

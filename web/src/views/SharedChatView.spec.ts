@@ -27,18 +27,6 @@ vi.mock("@/components/ai-assistant/shared/SharedChatPage.vue", () => ({
 }));
 
 import SharedChatView from "./SharedChatView.vue";
-import { sharedChatPollInterval } from "@/services/ai_chat_share.queries";
-
-const sharedChat = {
-  title: "Error spike",
-  mode: "snapshot",
-  seq: 3,
-  created_at: 1_700_000_000_000_000,
-  shared_at: 1_700_000_000_000_000,
-  owner_name: "Ada",
-  not_modified: false,
-  turns: [],
-};
 
 describe("SharedChatView", () => {
   it("hands an org link to the shared chat page", () => {
@@ -49,13 +37,5 @@ describe("SharedChatView", () => {
   it("hands a public link to the shared chat page", () => {
     const wrapper = mount(SharedChatView, { props: { token: "pub", isPublic: true } });
     expect(wrapper.find('[data-test="shared-chat-page-stub"]').text()).toBe("pub:true");
-  });
-
-  it("polls fast while a turn runs, slowly for a live share, never for a snapshot", () => {
-    const base = { ...sharedChat, mode: "snapshot" as const };
-    expect(sharedChatPollInterval(undefined)).toBe(false);
-    expect(sharedChatPollInterval(base)).toBe(false);
-    expect(sharedChatPollInterval({ ...base, mode: "live" })).toBe(30_000);
-    expect(sharedChatPollInterval({ ...base, mode: "live", active_turn: true })).toBe(5_000);
   });
 });

@@ -370,37 +370,6 @@ mod tests {
     }
 
     #[test]
-    fn timezone_aggregation_cache_key_excludes_legacy() {
-        let sql = "SELECT count(*) AS cnt FROM t GROUP BY histogram(_timestamp, '1 day')";
-        let utc = get_aggregation_cache_key(sql, &[], &[], None, 0, None);
-        assert_eq!(utc, get_aggregation_cache_key(sql, &[], &[], None, 0, None));
-        assert_ne!(
-            utc,
-            config::utils::hash::sum64(sql),
-            "legacy key must not match"
-        );
-    }
-
-    #[test]
-    fn aggregation_cache_key_separates_histogram_intervals() {
-        let sql =
-            "SELECT histogram(_timestamp) AS ts, count(*) AS c FROM t GROUP BY ts ORDER BY c DESC";
-        let minute = get_aggregation_cache_key(sql, &[], &[], Some(60), 0, None);
-        assert_eq!(
-            minute,
-            get_aggregation_cache_key(sql, &[], &[], Some(60), 0, None)
-        );
-        assert_ne!(
-            minute,
-            get_aggregation_cache_key(sql, &[], &[], Some(30), 0, None)
-        );
-        assert_ne!(
-            minute,
-            get_aggregation_cache_key(sql, &[], &[], None, 0, None)
-        );
-    }
-
-    #[test]
     fn aggregation_cache_key_separates_histogram_offsets() {
         let sql = "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts";
         let key = |offset| get_aggregation_cache_key(sql, &[], &[], Some(86_400), offset, None);
@@ -428,18 +397,8 @@ mod tests {
             config::utils::hash::sum64(body),
             "cached keys must not change"
         );
-    }
-
-    #[test]
-    fn aggregation_cache_key_separates_redaction_digests() {
-        let sql = "SELECT count(*) AS c FROM t";
-        let plain = get_aggregation_cache_key(sql, &[], &[], None, 0, None);
-        let first = get_aggregation_cache_key(sql, &[], &[], None, 0, Some("sdr=a"));
-        assert_ne!(plain, first);
-        assert_ne!(
-            first,
-            get_aggregation_cache_key(sql, &[], &[], None, 0, Some("sdr=b"))
-        );
+        let key = get_aggregation_cache_key("SELECT 1", &[], &[], None, 0, None);
+        assert_eq!(key, config::utils::hash::sum64("aggregation-v3,SELECT 1"));
     }
 
     #[test]

@@ -28,7 +28,7 @@ use super::{
     physical_optimizer::context::PhysicalOptimizerContext,
     sort_order::FileSortOrder,
 };
-use crate::{datafusion::request::Request, sql::Sql};
+use crate::{datafusion::request::PartitionRequest, sql::Sql};
 
 pub struct SearchContextBuilder {
     pub target_partitions: usize,
@@ -59,7 +59,7 @@ impl SearchContextBuilder {
         self
     }
 
-    pub async fn build(self, req: &Request, sql: &Arc<Sql>) -> Result<SessionContext> {
+    pub async fn build(self, req: &PartitionRequest, sql: &Arc<Sql>) -> Result<SessionContext> {
         let analyzer_rules = generate_analyzer_rules();
         let optimizer_rules = generate_optimizer_rules(req, sql);
         let physical_optimizer_rules = generate_physical_optimizer_rules(req, sql, self.contexts);

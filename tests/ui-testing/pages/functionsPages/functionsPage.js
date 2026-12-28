@@ -269,7 +269,7 @@ class FunctionsPage {
     await expect
       .poll(
         async () =>
-          await this.functionEditor.evaluate((el, text) => {
+          await this.functionEditor.evaluate(async (el, text) => {
             const editors = window.monaco?.editor?.getEditors?.() ?? [];
             let target = null;
             for (const ed of editors) {
@@ -279,13 +279,19 @@ class FunctionsPage {
             if (!target) return null;
             target.setValue(text);
             target.focus();
+            if (!target.hasWidgetFocus()) return null;
+            // Blur flushes the editor's debounced edit into the form; this listener runs after the app's own.
+            const committed = new Promise((resolve) => {
+              const listener = target.onDidBlurEditorWidget(() => { listener.dispose(); resolve(); });
+            });
+            el.ownerDocument.activeElement.blur();
+            await committed;
             return target.getValue();
           }, code),
         { timeout: 10000, intervals: [200, 500, 1000] },
       )
-      .toBe(code);
-    // Wait longer than the Monaco editor's 500ms debounce so formData syncs via v-model
-    await this.page.waitForTimeout(1000);
+      // The editor trims its content on blur.
+      .toBe(code.trim());
   }
 
   async clickSaveButton() {

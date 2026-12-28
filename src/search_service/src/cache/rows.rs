@@ -21,17 +21,12 @@ use std::cmp::Reverse;
 use bytes::Bytes;
 use config::{
     get_config,
-    meta::{
-        search::{RawStreams, Response},
-        sql::TableReferenceExt,
-        stream::StreamType,
-    },
+    meta::{search::Response, sql::TableReferenceExt, stream::StreamType},
     utils::hash::sum64,
 };
 use infra::cache::file_data::disk;
 
 use crate::{
-    datafusion::physical_optimizer::sdr_redact::redaction_digest,
     input::{CacheMode, SearchInput},
     sql::Sql,
 };
@@ -106,18 +101,12 @@ impl RowsCacheKey {
         sql: &Sql,
         is_descending: bool,
         planned: &SearchInput,
-        raw_streams: &RawStreams,
         step: i64,
     ) -> Option<(Self, Vec<[i64; 2]>)> {
         let stream = sql.stream_names.first()?;
         // A `"traces"."foo"` table names its own type, which can differ from the request's.
         let stream_type = stream.get_stream_type(sql.stream_type);
-        let digest = redaction_digest(
-            &sql.org_id,
-            sql.stream_type,
-            &sql.stream_names,
-            Some(raw_streams),
-        );
+        let digest = sql.redaction_digest();
         let key = Self::new(
             &sql.org_id,
             stream_type,
@@ -125,8 +114,8 @@ impl RowsCacheKey {
             planned,
             digest.as_deref(),
             is_descending,
-            // The context parses the SQL with no request size, so a limit here is the SQL's own.
-            sql.limit.max(0),
+            // The engine's `limit` carries the request size when the SQL has no LIMIT.
+            sql.limit_clause.unwrap_or(0),
         )?;
 
         let (start, end) = sql.time_range;
@@ -208,6 +197,7 @@ impl RowsCacheKey {
         res.scan_records = 0;
         res.result_cache_ratio = 100;
         res.peak_memory_usage = None;
+        res.work_group = None;
         Some(res)
     }
 
@@ -218,7 +208,6 @@ impl RowsCacheKey {
             res.hits.truncate(shown as usize);
         }
         res.total = res.hits.len();
-        res.size = shown;
     }
 
     /// Caches a cell's search result in the background so the next partition does not wait;
@@ -420,11 +409,11 @@ mod tests {
         .unwrap();
         let mut res = rows(100);
         key.fit(&mut res, 30);
-        assert_eq!((res.hits.len(), res.total, res.size), (30, 30, 30));
+        assert_eq!((res.hits.len(), res.total), (30, 30));
 
         let mut all = rows(40);
         key.fit(&mut all, -1);
-        assert_eq!((all.hits.len(), all.size), (40, -1));
+        assert_eq!(all.hits.len(), 40);
     }
 
     #[test]
@@ -441,7 +430,7 @@ mod tests {
         .unwrap();
         let mut res = rows(500);
         key.fit(&mut res, 30);
-        assert_eq!((res.hits.len(), res.size), (500, 500));
+        assert_eq!(res.hits.len(), 500);
     }
 
     #[tokio::test]
@@ -451,6 +440,7 @@ mod tests {
         key.write(older, &rows(40));
         let mut newest = rows(30);
         newest.cached_ratio = 40;
+        newest.work_group = Some("long".to_string());
         newest
             .hits
             .iter_mut()
@@ -459,11 +449,12 @@ mod tests {
         wait_for(&key, &[older, newer]).await;
 
         let res = key.read_cells(&[older, newer], 50).await.unwrap();
-        assert_eq!((res.hits.len(), res.total, res.size), (50, 50, 50));
+        assert_eq!((res.hits.len(), res.total), (50, 50));
         assert_eq!(res.hits[0]["new"], json!(true));
         assert!(res.hits[30].get("new").is_none());
         assert_eq!((res.scan_size, res.took_detail.total), (0, 0));
         assert_eq!((res.result_cache_ratio, res.cached_ratio), (100, 0));
+        assert_eq!(res.work_group, None);
         let all = key.read_cells(&[older, newer], -1).await.unwrap();
         assert_eq!(all.hits.len(), 70);
 

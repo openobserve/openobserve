@@ -161,14 +161,6 @@ export const hasPanelTime = (panel: any): boolean => {
 };
 
 /**
- * Check if panel should use its own time.
- * Panel has its own time when panel_time_range is explicitly set (not null/undefined)
- */
-export const shouldUsePanelTime = (panel: any): boolean => {
-  return !!(panel?.config?.panel_time_enabled && panel?.config?.panel_time_range);
-};
-
-/**
  * Resolve panel time value with priority:
  * 1. URL parameters (highest priority)
  * 2. Panel config

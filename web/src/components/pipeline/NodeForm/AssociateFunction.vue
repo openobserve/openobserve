@@ -170,9 +170,7 @@ const deleteFunction = () => {
 defineExpose({
   picker,
   creating,
-  saveFunction,
   openCancelDialog,
-  openDeleteDialog,
   deleteFunction,
   dialog,
   pipelineObj,

@@ -531,22 +531,16 @@ export const useRoleSummary = (deps: SummaryDeps) => {
   );
 
   return {
-    resourceParent,
     entityLabel,
     grantsByResource,
-    isWideEntity,
     summaryActions,
-    knownTotal,
     heldGrants,
     innerGrants,
     moduleInnerGrants,
-    actionsOf,
-    specificReach,
     moduleDescription,
     summaryModules,
     pendingChanges,
     pendingGroups,
     companionGaps,
-    moduleKeyOf,
   };
 };

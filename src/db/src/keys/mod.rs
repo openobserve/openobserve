@@ -105,6 +105,12 @@ pub async fn update(entry: CipherEntry) -> Result<(), errors::Error> {
 pub async fn remove(org: &str, kind: EntryKind, name: &str) -> Result<(), errors::Error> {
     infra::table::cipher::remove(org, kind, name).await?;
     if kind == EntryKind::CipherKey {
+        o2_enterprise::enterprise::secret_store::forget_deleted(
+            org,
+            o2_enterprise::enterprise::secret_store::Consumer::CipherAuth,
+            name,
+        )
+        .await;
         forget_cipher_key(org, name).await?;
     }
     Ok(())

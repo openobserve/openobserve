@@ -19,9 +19,28 @@ export type JsonKind = "str" | "json" | "bool";
 
 let known: ReadonlySet<string> | null = null;
 
+const byStream = new Map<string, ReadonlySet<string>>();
+
+/** Sets the columns col() reads outside withStreamColumns; null also clears every registered stream. */
 export const setStreamColumns = (names: Iterable<string> | null) => {
   known = names ? new Set(names) : null;
+  if (!names) byStream.clear();
 };
+
+export const registerStreamColumns = (stream: string, names: Iterable<string>) => {
+  byStream.set(stream, new Set(names));
+};
+
+/** Runs a synchronous SQL build against the columns of one stream, so streams of different levels never mix. */
+export function withStreamColumns<T>(stream: string, build: () => T): T {
+  const prior = known;
+  known = byStream.get(stream) ?? null;
+  try {
+    return build();
+  } finally {
+    known = prior;
+  }
+}
 
 const seg = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]/g, "_");
 

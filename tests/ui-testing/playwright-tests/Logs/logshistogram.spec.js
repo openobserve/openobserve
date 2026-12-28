@@ -274,7 +274,7 @@ test.describe("Logs histogram in a non-UTC browser", () => {
   test.beforeAll(async ({ request }) => {
     const rows = ROWS_MS.map((ms, i) => ({ _timestamp: ms * 1000, message: `lpf3 hist ${i}` }));
     await ingestRows(request, getOrgIdentifier(), STREAM, rows);
-    await waitForSearchable(request, getOrgIdentifier(), STREAM, rows.length);
+    await waitForSearchable(request, getOrgIdentifier(), STREAM, rows.length, 120000, 'logs', { sinceUs: ROWS_MS[0] * 1000 - 60e6 });
   });
 
   test.afterAll(async ({ request }) => {
@@ -324,7 +324,8 @@ test.describe("Logs histogram for a range under 10 seconds", () => {
     const rows = Object.entries(WINDOWS).flatMap(([key, start]) =>
       ROW_OFFSETS[key].map((off) => ({ _timestamp: (start + off) * 1000, message: `lpf3 hist1s ${key}` })));
     await ingestRows(request, getOrgIdentifier(), STREAM, rows);
-    await waitForSearchable(request, getOrgIdentifier(), STREAM, rows.length);
+    // Timestamps are fixed at module load; once the hour rolls over they fall outside the default last-hour poll.
+    await waitForSearchable(request, getOrgIdentifier(), STREAM, rows.length, 120000, 'logs', { sinceUs: Math.min(...rows.map((r) => r._timestamp)) - 60e6 });
   });
 
   test.afterAll(async ({ request }) => {

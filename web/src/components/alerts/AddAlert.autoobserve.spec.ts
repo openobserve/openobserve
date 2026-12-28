@@ -322,6 +322,16 @@ describe("AddAlert with an AutoObserve prefill", () => {
       );
     });
 
+    it("a real-time draft does not count its hidden incident: the destination stays required", async () => {
+      reach(true, true);
+      await openNoDataPrefill("enterprise", silent);
+      vm().form.setFieldValue("is_real_time", "true");
+      await flushPromises();
+      expect(wrapper!.findComponent({ name: "AlertSettings" }).props("destinationRequired")).toBe(
+        true,
+      );
+    });
+
     it("in an org with no on-call team, the incident pages no one: Save is blocked in red with a way to set up on-call (F1)", async () => {
       reach(true, true, false);
       await openNoDataPrefill("enterprise", silent);

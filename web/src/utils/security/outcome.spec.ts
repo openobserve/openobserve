@@ -2,21 +2,34 @@
 
 import { describe, expect, it } from "vitest";
 
-import { toOcsfStatus } from "./ocsf";
 import {
-  OUTCOME_FAILURE_WORDS,
   OUTCOME_FALLBACK_WINDOW_US,
   OUTCOME_SAMPLE_WINDOW_US,
   classifyOutcome,
-  failurePredicate,
   outcomeInterpretable,
   outcomeFallbackWindow,
   outcomeSampleWindow,
 } from "./outcome";
 
 describe("outcome vocabulary", () => {
-  it("stays in step with toOcsfStatus: every failure word is a failure there too", () => {
-    for (const word of OUTCOME_FAILURE_WORDS) expect(toOcsfStatus(word)).toBe(2);
+  it.each([
+    "failure",
+    "failed",
+    "fail",
+    "deny",
+    "denied",
+    "denied_by_policy",
+    "block",
+    "blocked",
+    "drop",
+    "dropped",
+    "error",
+    "reject",
+    "rejected",
+    "false",
+    "invalid",
+  ])("reads %s as a failure", (word) => {
+    expect(classifyOutcome(word)).toBe(2);
   });
 
   it("reads Windows keyword phrases and HTTP codes", () => {
@@ -37,14 +50,6 @@ describe("outcome vocabulary", () => {
         { value: "0x0", n: 7 },
       ]),
     ).toBe(true);
-  });
-
-  it("builds a predicate for words and 4xx/5xx codes", () => {
-    const sql = failurePredicate("status");
-    expect(sql).toContain(`LOWER(TRIM(CAST("status" AS VARCHAR))) IN ('failure'`);
-    expect(sql).toContain("'denied_by_policy'");
-    expect(sql).toContain("'audit failure'");
-    expect(sql).toContain(`TRY_CAST(CAST("status" AS VARCHAR) AS BIGINT) BETWEEN 400 AND 599`);
   });
 
   it("only trusts columns whose values it can read", () => {

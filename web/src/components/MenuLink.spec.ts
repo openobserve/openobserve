@@ -77,10 +77,6 @@ describe("MenuLink", async () => {
     document.body.innerHTML = "";
   });
 
-  it("should mount MenuLink component", async () => {
-    expect(wrapper).toBeTruthy();
-  });
-
   it("should render item title", async () => {
     expect(wrapper.find('[data-test="menu-link-#-item"]').text()).toBe("Logs");
   });

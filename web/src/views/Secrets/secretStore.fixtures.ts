@@ -37,6 +37,8 @@ export function secretItem(over: Partial<SecretItem> = {}): SecretItem {
     has_value: true,
     used_by: { names: [], others: 0 },
     can_use: true,
+    can_update: true,
+    can_delete: true,
     ...over,
   };
 }

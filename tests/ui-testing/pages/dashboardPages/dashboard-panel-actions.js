@@ -362,25 +362,34 @@ export default class DashboardactionPage {
 
   //Apply dashboard button
   async applyDashboardBtn() {
-    // Wait for the apply button to exist and be visible. If a stale picker
-    // overlay (e.g. still-closing date-time portal) intercepts the click,
-    // press Escape and retry — and fall back to a programmatic click that
-    // ignores overlay interception entirely.
-    await this.applyDashboard.waitFor({ state: "visible", timeout: 15000 });
-    try {
-      await this.applyDashboard.click({ timeout: 5000 });
-    } catch {
-      // Try to dismiss any lingering portal that's blocking the click.
-      await this.page.keyboard.press("Escape").catch(() => {});
-      await this.page.waitForTimeout(300);
+    // Enterprise swaps Apply for Cancel on the same button while a query runs, and Auto Run can start one just before the click.
+    await expect(async () => {
+      await this.waitForApplyIdle();
       try {
-        await this.applyDashboard.click({ timeout: 5000 });
+        await this.applyDashboard.click({ trial: true, timeout: 5000 });
       } catch {
-        // Last resort — fire the click via the DOM. The handler is bound on
-        // the button itself, so dispatching the event directly is safe.
-        await this.applyDashboard.evaluate((el) => el.click());
+        // A still-closing picker portal can cover the button; the DOM click below ignores it.
+        await this.page.keyboard.press("Escape").catch(() => {});
       }
-    }
+      // Focus first, as a mouse click would, so an open editor commits its text on blur.
+      await this.applyDashboard.focus({ timeout: 5000 });
+      const clicked = await this.applyDashboard.evaluate(
+        (el) => {
+          if (el.getAttribute("data-test") !== "dashboard-apply" || el.disabled) return false;
+          el.click();
+          return true;
+        },
+        undefined,
+        { timeout: 5000 }
+      );
+      expect(clicked, "Apply turned into Cancel before the click").toBe(true);
+    }).toPass({ timeout: 90000, intervals: [250, 500, 1000] });
+  }
+
+  async waitForApplyIdle() {
+    await this.page.locator('[data-test="dashboard-cancel"]').waitFor({ state: "hidden", timeout: 60000 });
+    await this.applyDashboard.waitFor({ state: "visible", timeout: 15000 });
+    await expect(this.applyDashboard).toBeEnabled({ timeout: 60000 });
   }
 
   // Wait for the apply button to be visible
@@ -413,9 +422,11 @@ export default class DashboardactionPage {
 
   // The apply button stays enabled for ~100ms after the click, so waitForChartToRender alone can pass before the query starts and the table later resets to empty.
   async applyAndWaitForPromQLQuery(isTarget = () => true) {
+    // A query still running would use up the listener's time before the click.
+    await this.waitForApplyIdle();
     const promqlResponse = this.page.waitForResponse(
       (res) => res.url().includes("/prometheus/api/v1/query_range") && isTarget(new URL(res.url())),
-      { timeout: 30000 }
+      { timeout: 90000 }
     );
     await this.applyDashboardBtn();
     const response = await promqlResponse;
@@ -430,6 +441,8 @@ export default class DashboardactionPage {
   // Apply, then wait for its _search_stream query: Apply stays enabled briefly after the click,
   // so waitForChartToRender alone can pass before the query even starts.
   async applyAndWaitForSqlQuery() {
+    // A query still running would use up the listener's time before the click.
+    await this.waitForApplyIdle();
     const searchRequest = this.page
       .waitForRequest((req) => new URL(req.url()).pathname.endsWith("/_search_stream"), { timeout: 5000 })
       .catch(() => null);
@@ -776,6 +789,27 @@ export default class DashboardactionPage {
     return [...new Set(names)];
   }
 
+  /** Selector of the chart inside the dashboard panel titled `title`. */
+  panelChartScope(title) {
+    return `[data-test="dashboard-panel-container"][data-test-panel-title="${title}"] [data-test="chart-renderer"]`;
+  }
+
+  /** Names of the series one dashboard panel draws. */
+  async getPanelSeriesNames(title) {
+    return this.getChartSeriesNames(this.panelChartScope(title));
+  }
+
+  /** Each named series of one dashboard panel with the sum of its points, sorted by name. */
+  async getPanelSeriesTotals(title) {
+    return (await this.getChartSeries(this.panelChartScope(title)))
+      .filter((s) => s.name)
+      .map((s) => ({
+        name: s.name,
+        total: s.values.filter((v) => typeof v === "number").reduce((a, b) => a + b, 0),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   async getChartSeries(scopeSelector = '[data-test="chart-renderer"]') {
     const charts = await this.getChartOptionSnapshots(scopeSelector);
     return charts.flatMap((chart) =>
@@ -934,7 +968,7 @@ export default class DashboardactionPage {
 
   // page.evaluate cannot share code, so the Vue-tree chart lookup lives in one page-side function handed to each reader.
   // Walks `_vnode` because `__vueParentComponent` is dev-only; returns [{ chart, host }] for charts inside the scope.
-  async _withLiveCharts(scopeSelector, reader) {
+  async _withLiveCharts(scopeSelector, reader, extra = {}) {
     const finder = await this.page.evaluateHandle(() => (scopeSel) => {
       const scopes = Array.from(document.querySelectorAll(scopeSel));
       const found = [];
@@ -969,7 +1003,7 @@ export default class DashboardactionPage {
       return found;
     });
     try {
-      return await finder.evaluate(reader, { scopeSel: scopeSelector });
+      return await finder.evaluate(reader, { scopeSel: scopeSelector, ...extra });
     } finally {
       await finder.dispose();
     }
@@ -1428,9 +1462,50 @@ export default class DashboardactionPage {
     return state;
   }
 
+  // A panel resize rebuilds the chart (new series model) at its root ~100 ms later, wiping a re-root clicked before it.
+  async waitForSettledSunburst(quietMs = 500, timeout = 20000) {
+    let lastKey = null;
+    let since = 0;
+    await expect
+      .poll(async () => {
+        const key = await this._withLiveCharts(this.chartRendererSelector, (findCharts, { scopeSel }) => {
+          const live = findCharts(scopeSel).find(({ chart }) => {
+            try {
+              return chart.getOption()?.series?.[0]?.type === "sunburst";
+            } catch {
+              return false;
+            }
+          });
+          if (!live) return null;
+          const { chart, host } = live;
+          if (chart.getWidth() !== host.clientWidth || chart.getHeight() !== host.clientHeight) return null;
+          const model = chart.getModel().getSeriesByIndex(0);
+          const data = model?.getData();
+          let drawn = false;
+          for (let i = 0; data && i < data.count() && !drawn; i++) drawn = !!data.getItemGraphicEl(i)?.parent;
+          if (!drawn) return null;
+          const ids = (window.__e2eSeriesModelIds ??= new WeakMap());
+          if (!ids.has(model)) ids.set(model, (window.__e2eSeriesModelSeq = (window.__e2eSeriesModelSeq ?? 0) + 1));
+          return `${ids.get(model)}@${host.clientWidth}x${host.clientHeight}`;
+        });
+        const now = Date.now();
+        if (key !== lastKey) {
+          lastKey = key;
+          since = now;
+        }
+        return key !== null && now - since >= quietMs;
+      }, {
+        timeout,
+        intervals: [100],
+        message: `sunburst never stayed drawn, at its box size and without a rebuild, for ${quietMs} ms`,
+      })
+      .toBe(true);
+    return this.getSunburstState();
+  }
+
   // The largest slice is the easiest real click target; ring 1 is the innermost ring.
   async clickLargestSunburstSlice(ringDepth = 1) {
-    const state = await this.waitForSunburst();
+    const state = await this.waitForSettledSunburst();
     const ring = state.slices.filter((slice) => slice.depth === ringDepth);
     if (!ring.length) throw new Error(`No sunburst slice drawn on ring ${ringDepth}`);
     const slice = ring.reduce((a, b) => (b.value > a.value ? b : a));

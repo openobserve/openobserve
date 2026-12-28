@@ -668,6 +668,7 @@ const memoryColumns: OTableColumnDef[] = [
     header: t("aiMemory.colMemory"),
     accessorKey: "name",
     size: COL.name,
+    minSize: 180,
     meta: { align: "left", flex: true },
   },
   {

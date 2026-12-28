@@ -230,6 +230,21 @@ export const histogramWidth = (
   savedSql: unknown,
 ): BucketWidth => sqlHistogramWidth(executedOrSaved(executedSql, savedSql), xAlias);
 
+/** Whether the SQL agrees that the x-axis histogram's buckets are `intervalMs` wide; the backend reports the interval of the query's first histogram, and an automatic one for widths it cannot parse. */
+export const hasHistogramInterval = (
+  xAlias: unknown,
+  executedSql: unknown,
+  savedSql: unknown,
+  intervalMs: number,
+): boolean => {
+  const args = xHistogramArgs(executedOrSaved(executedSql, savedSql), xAlias);
+  if (!args) return false;
+  if (args.length < 2) return true;
+  // The backend widens an interval too fine for the range, and never narrows one.
+  const width = literalWidth(args[1]);
+  return typeof width === "number" && width <= intervalMs;
+};
+
 /** The backend shifts every bucket by the zone's single offset at the query end, so the key is shifted back by that same offset. */
 export const histogramKeyToChartDate = (
   key: string,

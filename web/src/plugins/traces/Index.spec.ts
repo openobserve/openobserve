@@ -13,10 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { defineComponent, h, KeepAlive, nextTick, reactive, ref, type Component } from "vue";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
-import { createMemoryHistory, createRouter } from "vue-router";
+import { createMemoryHistory, createRouter, createWebHistory } from "vue-router";
 import Index from "@/plugins/traces/Index.vue";
 import DateTime from "@/components/DateTime.vue";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
@@ -304,7 +304,8 @@ const mockSqlTexts = () =>
 const mockSqlTextsParser: { value: any } = { value: null };
 
 const historyRestore = vi.hoisted(() => ({ onRestore: null as null | (() => void) }));
-vi.mock("@/composables/useTracesHistoryRestore", () => ({
+vi.mock("@/composables/useTracesHistoryRestore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/useTracesHistoryRestore")>()),
   useTracesHistoryRestore: (_router: unknown, onRestore: () => void) => {
     historyRestore.onRestore = onRestore;
     return () => {};
@@ -2368,6 +2369,29 @@ describe("Index.vue (Main Traces Page)", () => {
 
       expect(wrapper.findComponent(QueryErrorState).props("errorCode")).toBe(20003);
     });
+
+    it("explains a filter that ends early by the filter that ran, not by a later draft", async () => {
+      await mountForErrors();
+      mockSearchObj.data.editorValue = "duration >";
+      try {
+        await failSearch({
+          content: {
+            message: "Search SQL execute error",
+            code: 20001,
+            error_detail:
+              'Error# SQL error: ParserError("Expected: end of statement, found: BY at Line: 1, Column: 49")',
+          },
+        });
+        mockSearchObj.data.editorValue = "duration > 5 ORDER BY duration";
+        await rerender();
+
+        expect(wrapper.findComponent(QueryErrorState).props("filter")).toBe("duration >");
+        expect(wrapper.text()).toContain("The query ends before it is complete");
+      } finally {
+        mockSearchObj.data.editorValue = "";
+        mockSearchObj.data.appliedEditorValue = null;
+      }
+    });
   });
 
   describe("DateTime Handling", () => {
@@ -2440,6 +2464,152 @@ describe("Index.vue (Main Traces Page)", () => {
 
       expect(mockSearchObj.data.datetime.relativeTimePeriod).toBe("15m");
       expect(mockSearchObj.data.datetime.type).toBe("relative");
+    });
+
+    describe("a link's time range", () => {
+      const openLink = async (query: Record<string, unknown>) => {
+        mockSearchObj.data.datetime = {
+          startTime: 0,
+          endTime: 0,
+          relativeTimePeriod: "6h",
+          type: "relative",
+        };
+        routerCurrentRouteSpy.mockReturnValue({
+          value: { query, name: "traces", path: "/traces" },
+        } as any);
+        wrapper = mount(Index, {
+          attachTo: node,
+          global: {
+            plugins: [i18n, router],
+            provide: { store: store },
+            stubs: {
+              "search-bar": true,
+              StreamFieldPanel: true,
+              "search-result": true,
+              "service-graph": true,
+              "services-catalog": true,
+              SanitizedHtmlRenderer: true,
+            },
+          },
+        });
+        await flushPromises();
+        return mockSearchObj.data.datetime;
+      };
+
+      it.each([
+        ["a period that is not one", { period: "abc" }],
+        ["a period with trailing text", { period: "15mabc" }],
+        ["an empty period", { period: "" }],
+        ["a repeated period", { period: ["1h", "2h"] }],
+        ["a start after the end", { from: "1755853746725720", to: "1755853746625720" }],
+        ["only a start", { from: "1755853746625720" }],
+        ["only an end", { to: "1755853746725720" }],
+        ["times that are not numbers", { from: "yesterday", to: "today" }],
+        ["a repeated start", { from: ["1", "2"], to: "1755853746725720" }],
+      ])("falls back to the default range for %s", async (_name, query) => {
+        expect(await openLink(query)).toMatchObject({
+          type: "relative",
+          relativeTimePeriod: "15m",
+        });
+      });
+
+      it.each([["2h"], ["calendar:month:-1"]])("applies the period %s", async (period) => {
+        expect(await openLink({ period })).toMatchObject({
+          type: "relative",
+          relativeTimePeriod: period,
+        });
+      });
+
+      it("applies a start before the end", async () => {
+        expect(await openLink({ from: "1755853746625720", to: "1755853746725720" })).toMatchObject({
+          type: "absolute",
+          startTime: 1755853746625720,
+          endTime: 1755853746725720,
+        });
+      });
+
+      it("keeps the range in force when the link has no time", async () => {
+        expect(await openLink({ stream: "default" })).toMatchObject({
+          type: "relative",
+          relativeTimePeriod: "6h",
+        });
+      });
+    });
+  });
+
+  describe("Saved correlation filters", () => {
+    const savedKey = "oo_correlation_filters_traces_page_default_traces_default";
+
+    const openLink = async (query: Record<string, string | null>) => {
+      localStorage.setItem(savedKey, JSON.stringify([{ field: "service_name", value: "cart" }]));
+      mockSearchObj.data.editorValue = "";
+      routerCurrentRouteSpy.mockReturnValue({
+        value: { query, name: "traces", path: "/traces" },
+      } as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            StreamFieldPanel: true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+          },
+        },
+      });
+      await flushPromises();
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      return mockSearchObj.data.editorValue;
+    };
+
+    afterEach(() => {
+      localStorage.removeItem(savedKey);
+      mockSearchObj.data.editorValue = "";
+    });
+
+    it("stay out of a link with an explicit empty query", async () => {
+      expect(await openLink({ stream: "default", query: "" })).toBe("");
+    });
+
+    it.each([
+      ["has no value", null],
+      ["is only leftover padding", ".."],
+      ["is cut off", "c2VydmljZV9uYW1lID0gJ2VnL"],
+    ])("stay out of a link whose query %s", async (_name, query) => {
+      expect(await openLink({ stream: "default", query })).toBe("");
+    });
+
+    it("come back while the URL still belongs to the organization an org switch left", async () => {
+      expect(await openLink({ stream: "default", query: "", org_identifier: "old-org" })).toBe(
+        "service_name = 'cart'",
+      );
+    });
+
+    it("come back on a link with no query", async () => {
+      expect(await openLink({ stream: "default" })).toBe("service_name = 'cart'");
+    });
+
+    it("come back when the page adds an empty query to the URL while the streams load", async () => {
+      let listed = () => {};
+      mockGetStreams.mockReturnValueOnce(
+        new Promise((resolve) => (listed = () => resolve(mockStreamList))),
+      );
+      const opened = openLink({ stream: "default" });
+      await flushPromises();
+      routerCurrentRouteSpy.mockReturnValue({
+        value: { query: { stream: "default", query: "" }, name: "traces", path: "/traces" },
+      } as any);
+      listed();
+      expect(await opened).toBe("service_name = 'cart'");
+    });
+
+    it("leave a link's own query as it is", async () => {
+      expect(await openLink({ stream: "default", query: btoa("duration > 1") })).toBe(
+        "duration > 1",
+      );
     });
   });
 
@@ -3576,12 +3746,6 @@ describe("Index.vue (Main Traces Page)", () => {
       restore();
 
       expect(carried).toEqual({});
-    });
-
-    it("has no filters-updated handler: brushes write the editor through editor-filter-set", async () => {
-      wrapper = mountWithSearchBarStub();
-      await flushPromises();
-      expect(wrapper.vm.onMetricsFiltersUpdated).toBeUndefined();
     });
 
     describe("onMetricsEditorFilterSet", () => {
@@ -6069,6 +6233,33 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(fieldsAtRefresh[0]).toBeGreaterThan(0);
     });
 
+    it("refreshes open field values once when Back shows another stream, and not for the same one", async () => {
+      await mountPage();
+      const streamsAtRefresh: [string, boolean][] = [];
+      spyOnRefresh(() => {
+        const { selectedStream, selectedStreamFields } = mockSearchObj.data.stream;
+        streamsAtRefresh.push([selectedStream.value, selectedStreamFields.length > 0]);
+      });
+      const backTo = async (stream: string) => {
+        const query = { stream, period: "15m" };
+        routerCurrentRouteSpy.mockReturnValue({
+          value: { query, name: "traces", path: "/traces" },
+        } as any);
+        historyRestore.onRestore!();
+        await drain();
+      };
+
+      await backTo("test-stream");
+      expect(streamsAtRefresh).toEqual([["test-stream", true]]);
+      await backTo("test-stream");
+      expect(streamsAtRefresh).toHaveLength(1);
+
+      await wrapper.vm.applyStreamChange("default");
+      await drain();
+      await backTo("default");
+      expect(streamsAtRefresh.slice(1)).toEqual([["default", true]]);
+    });
+
     it("leaves open field values alone when the view keeps the stream", async () => {
       await mountPage();
       const refreshOpenFieldValues = spyOnRefresh(() => {});
@@ -6649,9 +6840,9 @@ describe("Index.vue (Main Traces Page)", () => {
   });
 
   describe("URL writes around leaving Traces", () => {
-    const makeRouter = () =>
+    const makeRouter = (history = createMemoryHistory()) =>
       createRouter({
-        history: createMemoryHistory(),
+        history,
         routes: [
           { path: "/traces", name: "traces", component: { template: "<div />" } },
           { path: "/logs", name: "logs", component: { template: "<div />" } },
@@ -6764,6 +6955,122 @@ describe("Index.vue (Main Traces Page)", () => {
       const pushSpy = vi.spyOn(appRouter, "push");
       expect(wrapper.vm.buildSearch()).toBeTruthy();
       expect(pushSpy).toHaveBeenCalledTimes(1);
+    });
+
+    describe("Back after runs", () => {
+      const urlOf = (appRouter: ReturnType<typeof makeRouter>) => {
+        const { query, tab } = appRouter.currentRoute.value.query;
+        return { query: atob(String(query)), tab };
+      };
+      const run = async (filter: string) => {
+        mockSearchObj.data.editorValue = filter;
+        wrapper.vm.buildSearch();
+        await flushPromises();
+      };
+      const type = async (appRouter: ReturnType<typeof makeRouter>, draft: string) => {
+        mockSearchObj.data.editorValue = draft;
+        const query = { ...appRouter.currentRoute.value.query, query: btoa(draft) };
+        await appRouter.replace({ query });
+      };
+      const back = async (appRouter: ReturnType<typeof makeRouter>) => {
+        appRouter.back();
+        await flushPromises();
+      };
+
+      const openSpans = async (history = createMemoryHistory()) => {
+        const appRouter = makeRouter(history);
+        await mountOn(appRouter);
+        wrapper.vm.getUrlQueryParams.mockImplementation(() => ({
+          stream: "default",
+          tab: mockSearchObj.meta.searchMode,
+          query: btoa(mockSearchObj.data.editorValue),
+        }));
+        await changeMode("spans");
+        return appRouter;
+      };
+
+      it("returns to the filter that ran before, not to the text typed over it", async () => {
+        const appRouter = await openSpans();
+        await run("a = 1");
+        await type(appRouter, "b = 2");
+        await run("b = 2");
+        expect(urlOf(appRouter).query).toBe("b = 2");
+
+        await back(appRouter);
+        expect(urlOf(appRouter).query).toBe("a = 1");
+      });
+
+      it("returns to the last filter in its own tab after a tab switch", async () => {
+        const appRouter = await openSpans();
+        await run("a = 1");
+        await run("b = 2");
+        await changeMode("traces");
+        await appRouter.replace({
+          query: { ...appRouter.currentRoute.value.query, tab: "traces" },
+        });
+        await run("b = 2");
+        expect(urlOf(appRouter)).toEqual({ query: "b = 2", tab: "traces" });
+
+        await back(appRouter);
+        expect(urlOf(appRouter)).toEqual({ query: "b = 2", tab: "spans" });
+      });
+
+      it("returns to the filter that ran when a tab click runs the text typed over it", async () => {
+        reactiveSearchObj = true;
+        try {
+          const appRouter = await openSpans();
+          await run("a = 1");
+          await type(appRouter, "b = 2");
+          wrapper.vm.onSearchModeChange("traces");
+          await flushPromises();
+          expect(urlOf(appRouter)).toEqual({ query: "b = 2", tab: "traces" });
+
+          // The mocked history restore lets the page run again after Back, so only the entry it opened counts.
+          const opened: unknown[] = [];
+          appRouter.afterEach(
+            (to) => void opened.push([atob(String(to.query.query)), to.query.tab]),
+          );
+          await back(appRouter);
+          expect(opened[0]).toEqual(["a = 1", "spans"]);
+        } finally {
+          reactiveSearchObj = false;
+        }
+      });
+
+      it("keeps the search before two runs that start together", async () => {
+        const appRouter = await openSpans();
+        await run("a = 1");
+        for (const filter of ["b = 2", "c = 3"]) {
+          mockSearchObj.data.editorValue = filter;
+          wrapper.vm.buildSearch();
+        }
+        await flushPromises();
+        expect(urlOf(appRouter).query).toBe("c = 3");
+
+        await back(appRouter);
+        expect(urlOf(appRouter).query).toBe("a = 1");
+      });
+
+      it("leaves an entry that another link opened as it is", async () => {
+        const appRouter = await openSpans(createWebHistory());
+        await run("a = 1");
+        await appRouter.push({ query: { stream: "default", tab: "spans", query: btoa("c = 3") } });
+        await run("b = 2");
+
+        appRouter.back();
+        await vi.waitFor(() => expect(urlOf(appRouter).query).toBe("c = 3"));
+      });
+
+      it("adds no step for a repeat of the same search", async () => {
+        const appRouter = await openSpans();
+        await run("a = 1");
+        await run("b = 2");
+        await type(appRouter, "b = 25");
+        await run("b = 2");
+
+        await back(appRouter);
+        expect(urlOf(appRouter).query).toBe("a = 1");
+      });
     });
 
     it("writes a catalog stream switch to the URL with auto-run off, and Back moves the shared stream with its query", async () => {
@@ -9074,6 +9381,52 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(b64DecodeUnicode(request.queryReq.query.sql)).toContain(`WHERE ${ROOT}`);
       });
 
+      it("records the picked scope's run for the field counts instead of fetching them", async () => {
+        await mountScoped("all");
+        const refresh = vi.spyOn(wrapper.vm.fieldSource, "refreshOpenFieldValues");
+        const marked: string[] = [];
+        vi.spyOn(wrapper.vm.fieldSource, "noteRun").mockImplementation(() =>
+          marked.push(mockSearchObj.meta.scope),
+        );
+        wrapper.findComponent(SearchResultStub).vm.$emit("update:scope", "root");
+        await flushPromises();
+        expect(refresh).not.toHaveBeenCalled();
+        expect(marked).toEqual(["root"]);
+      });
+
+      it("notes a run as manual only when the user asked for it", async () => {
+        await mountScoped("all");
+        const noteRun = vi.spyOn(wrapper.vm.fieldSource, "noteRun");
+        const bar = wrapper.findComponent('[data-test="logs-search-bar"]').vm;
+        bar.$emit("searchdata", "run");
+        await flushPromises();
+        expect(noteRun).toHaveBeenLastCalledWith({ manual: true });
+        bar.$emit("searchdata");
+        await flushPromises();
+        expect(noteRun).toHaveBeenLastCalledWith({ manual: false });
+        wrapper.findComponent(SearchResultStub).vm.$emit("run-query");
+        await flushPromises();
+        expect(noteRun).toHaveBeenLastCalledWith({ manual: true });
+        wrapper.findComponent(SearchResultStub).vm.$emit("update:sort");
+        await flushPromises();
+        expect(noteRun).toHaveBeenLastCalledWith({ manual: false });
+      });
+
+      it("lands a run for the field counts once it completes, never a failed or cancelled one", async () => {
+        await mountScoped("all");
+        const landRun = vi.spyOn(wrapper.vm.fieldSource, "landRun");
+        const failed = await runChips();
+        failed.handlers.error({}, { content: { message: "boom", code: 500 } });
+        failed.handlers.complete({});
+        await runChips();
+        wrapper.vm.cancelSearch();
+        await flushPromises();
+        expect(landRun).not.toHaveBeenCalled();
+        const { handlers } = await runChips();
+        await finish(handlers, [{ trace_id: "t", span_id: "s" }]);
+        expect(landRun).toHaveBeenCalledTimes(1);
+      });
+
       it("waits for the stream schema before a Root or Entry landing search", async () => {
         const base = mockStreamList.list.find((st: any) => st.name === "default")!;
         const expected = {
@@ -9182,6 +9535,59 @@ describe("Index.vue (Main Traces Page)", () => {
         await runGrouped();
         expect(mockSearchObj.data.groupsRequest?.textKey).toBe(false);
         mockSearchObj.data.stream.selectedStreamFields = fields;
+      });
+
+      it("marks the open duration field after a run, and lets its refresh finish through a later run", async () => {
+        // The page marks from its `loading` watcher, which only a reactive flag wakes.
+        const loading = ref(false);
+        Object.defineProperty(mockSearchObj, "loading", {
+          configurable: true,
+          enumerable: true,
+          get: () => loading.value,
+          set: (value: boolean) => {
+            loading.value = value;
+          },
+        });
+        onTestFinished(() => {
+          Object.defineProperty(mockSearchObj, "loading", { value: false, writable: true });
+        });
+        await mountSql();
+        mockSearchObj.meta.groupBy = "service_name";
+        const fields = mockSearchObj.data.stream.selectedStreamFields;
+        const duration = { name: "duration", isSchemaField: true, showValues: true };
+        mockSearchObj.data.stream.selectedStreamFields = [duration];
+        const { fieldSource } = wrapper.vm;
+        const status = () => fieldSource.valuesStatus(duration);
+        const { datetime } = mockSearchObj.data;
+        const before = { ...datetime };
+        const runFor = (relativeTimePeriod: string) => {
+          Object.assign(datetime, { type: "relative", relativeTimePeriod });
+          return runGrouped();
+        };
+        await runFor("15m");
+        fieldSource.openField(duration);
+        fieldSource.onExpansionLoad("duration", { isLoading: true, hasValues: false, errMsg: "" });
+        await flushPromises();
+        fieldSource.onExpansionLoad("duration", { isLoading: false, hasValues: true, errMsg: "" });
+        await flushPromises();
+        await runFor("1h");
+        expect(status()).toBe("stale");
+        fieldSource.refreshValues("duration");
+        expect(status()).toBe("refreshing");
+        await runFor("6h");
+        expect(status()).toBe("refreshing");
+        fieldSource.onExpansionLoad("duration", { isLoading: false, hasValues: true, errMsg: "" });
+        await flushPromises();
+        expect(status()).toBe("stale");
+        fieldSource.refreshValues("duration");
+        fieldSource.onExpansionLoad("duration", { isLoading: false, hasValues: true, errMsg: "" });
+        await flushPromises();
+        expect(status()).toBeNull();
+        await runFor("6h");
+        expect(status()).toBe("stale");
+        fieldSource.closeField("duration");
+        mockSearchObj.data.stream.selectedStreamFields = fields;
+        Object.assign(datetime, before);
       });
 
       it("dates a grouped run and clears an earlier failed-refresh notice", async () => {

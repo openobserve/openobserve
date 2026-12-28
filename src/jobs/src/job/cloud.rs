@@ -33,14 +33,17 @@ use db::{
 };
 use hashbrown::HashSet;
 use infra::table::org_users::get_admin;
-use o2_enterprise::enterprise::cloud::{
-    billings::{CustomerBilling, MeteringDetail, MeteringProvider},
-    contracts::{
-        self,
-        reconcile::{reconcile, reconcile_changed},
-        sync::{last_success, sync_cluster},
+use o2_enterprise::enterprise::{
+    cloud::{
+        billings::{CustomerBilling, MeteringDetail, MeteringProvider},
+        contracts::{
+            self,
+            reconcile::{reconcile, reconcile_changed},
+            sync::{last_success, sync_cluster},
+        },
+        org_contracts_synced,
     },
-    org_contracts_synced,
+    metering::billing_exempt::billing_exempt_filter,
 };
 use openobserve_core::org_domain_ownership;
 use stream::get_streams;
@@ -1002,7 +1005,7 @@ async fn send_budget_warning_emails(
         }
 
         let res = get_usage(
-            format!("select sum(size) as size, event from \"{USAGE_STREAM}\" where org_id='{}' group by event",child_config.org_id),
+            child_usage_sql(&child_config.org_id),
             cycle_start,
             cycle_end,
             false,
@@ -1062,6 +1065,14 @@ async fn send_budget_warning_emails(
     }
 
     Ok(())
+}
+
+/// Matches what the meter bills, so billing-exempt internal streams are left out.
+fn child_usage_sql(org_id: &str) -> String {
+    format!(
+        "select sum(size) as size, event from \"{USAGE_STREAM}\" where org_id='{org_id}' and {} group by event",
+        billing_exempt_filter()
+    )
 }
 
 fn calculate_total_cost(
@@ -1452,5 +1463,12 @@ mod tests {
             find_pending_expiry_stage(1, None),
             Some(ExpiryNotificationStage::ThirtyDay)
         );
+    }
+
+    #[test]
+    fn child_usage_sql_skips_billing_exempt_streams() {
+        let sql = child_usage_sql("child_org");
+        assert!(sql.contains("org_id='child_org'"));
+        assert!(sql.contains(&billing_exempt_filter()));
     }
 }

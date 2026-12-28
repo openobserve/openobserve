@@ -150,6 +150,7 @@ test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] },
   });
 
   test('QFC-03 public link cards count the org by status and filter the rows', { tag: ['@P1'] }, async () => {
+    test.skip(!(await pm.apiCleanup.publicDashboardsEnabled()), 'public dashboards are off on this server (public_dashboards_enabled=false, e.g. ZO_DISK_CACHE_ENABLED=false)');
     const seed = `e2e_qfc_links_${Date.now()}_${randomUUID().slice(0, 8)}`;
     created.dashboard = await pm.apiCleanup.createMinimalDashboard(`${seed}_dash`);
     const dash = created.dashboard.dashboardId;

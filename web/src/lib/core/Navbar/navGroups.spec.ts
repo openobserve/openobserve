@@ -1218,8 +1218,8 @@ describe("flyout children of an OSS build", () => {
       expect(names({})).toEqual(["incidentList", "incidentMap"]);
     });
 
-    it("is dropped while Traces is locked, since the map reads the service graph", () => {
-      expect(names({ traces: "locked" })).toEqual(["incidentList"]);
+    it("stays listed while Traces is locked, since the map draws devices and hosts with no traces", () => {
+      expect(names({ traces: "locked" })).toEqual(["incidentList", "incidentMap"]);
     });
 
     it("does not touch the Incidents entry when only Traces is locked", () => {

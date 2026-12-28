@@ -40,11 +40,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="dateTimeValue"
           class="flex flex-col items-start gap-1"
+          role="group"
+          aria-labelledby="dashboard-default-duration-label"
           data-test="dashboard-general-setting-datetime-picker"
         >
-          <label class="text-compact text-input-label-text leading-tight font-medium">{{
-            t("dashboard.defaultDuration")
-          }}</label>
+          <span
+            id="dashboard-default-duration-label"
+            class="text-compact text-input-label-text leading-tight font-medium"
+            >{{ t("dashboard.defaultDuration") }}</span
+          >
           <DateTimePickerDashboard
             v-show="store.state.printMode === false"
             ref="dateTimePicker"
@@ -59,10 +63,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
 
-        <div class="flex flex-col items-start gap-1">
-          <label class="text-compact text-input-label-text leading-tight font-medium">{{
-            t("dashboard.generalSettingsPage.defaultAutoRefresh")
-          }}</label>
+        <div
+          role="group"
+          aria-labelledby="dashboard-default-refresh-label"
+          class="flex flex-col items-start gap-1"
+        >
+          <span
+            id="dashboard-default-refresh-label"
+            class="text-compact text-input-label-text leading-tight font-medium"
+            >{{ t("dashboard.generalSettingsPage.defaultAutoRefresh") }}</span
+          >
           <AutoRefreshInterval
             :model-value="selectedRefresh"
             :min-refresh-interval="minRefreshSeconds"
@@ -133,16 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import {
-  computed,
-  defineComponent,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  nextTick,
-  watch,
-  type Ref,
-} from "vue";
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, nextTick, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { getDashboard, updateDashboard } from "@/utils/commons";
@@ -224,7 +225,6 @@ export default defineComponent({
     const showAbsoluteRangeHint = computed(
       () => selectedRefresh.value > 0 && dateTimeValue.value?.valueType === "absolute",
     );
-    const closeBtn: Ref<any> = ref(null);
     // initial timezone, which will come from the route query
     const initialTimezone: any = ref(store.state.timezone ?? null);
 
@@ -437,7 +437,6 @@ export default defineComponent({
       showAbsoluteRangeHint,
       store,
       onSubmit,
-      closeBtn,
       initialTimezone,
       dateTimeValue,
       dateTimePickerKey,

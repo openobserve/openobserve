@@ -50,8 +50,8 @@ use {
                 upstream_retry_after,
             },
             toolsets::push::{
-                AgentTools, load_agent_skills, load_agent_tools, load_turn_memory,
-                report_unavailable, unregistered,
+                AgentTools, GivenToolsets, given_toolsets, load_agent_skills, load_agent_tools,
+                load_turn_memory, refused_calls, report_refused, report_unavailable, unregistered,
             },
         },
         common::{
@@ -160,7 +160,7 @@ const MAX_TURN_CLIENT_ID_BYTES: usize = 128;
 
 /// The RCA agent's context contract (`RcaContext`, `is_reanalysis`); o2-ai routes on key presence.
 #[cfg(feature = "enterprise")]
-const RCA_CONTEXT_KEYS: [&str; 10] = [
+const RCA_CONTEXT_KEYS: [&str; 18] = [
     "subject_type",
     "subject_id",
     "incident_id",
@@ -171,6 +171,14 @@ const RCA_CONTEXT_KEYS: [&str; 10] = [
     "stream",
     "dimensions",
     "is_reanalysis",
+    "impact_start_at",
+    "first_alert_at_us",
+    "window_start_us",
+    "window_end_us",
+    "fired_at_us",
+    "affected_services",
+    "history_reads_allowed",
+    "capabilities",
 ];
 
 /// Client keys an RCA chat keeps: display fields, timezone, locale and the door; never RCA inputs.
@@ -801,6 +809,8 @@ struct TurnMeter {
     record: Option<(String, String)>,
     /// The agent the chat moves to once o2-ai starts this turn.
     handoff: Option<&'static str>,
+    /// The toolsets a direct turn was sent; a persisted turn marks its own.
+    given: GivenToolsets,
     first_event: bool,
     refused: bool,
 }
@@ -814,6 +824,7 @@ impl TurnMeter {
             charge,
             record,
             handoff: None,
+            given: GivenToolsets::new(),
             first_event: false,
             refused: false,
         }
@@ -875,6 +886,14 @@ impl TurnMeter {
             self.refused = true;
             return refusal.to_sse_frame();
         }
+        let refused = FINAL_FRAMES
+            .contains(&frame_type.as_str())
+            .then(|| frame.remove("toolsets_refused"))
+            .flatten();
+        if refused.is_some() {
+            let refused = refused_calls(refused.as_ref(), &self.given);
+            report_refused(&self.charge.org_id, refused);
+        }
         match frame_type.as_str() {
             "error" => error::normalize_error_frame(&mut frame),
             "usage" => openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame),
@@ -887,6 +906,7 @@ impl TurnMeter {
                 }
                 openobserve_core::ai_chat::projection::keep_usage_credits(&mut frame);
             }
+            "cancelled" if refused.is_some() => {}
             _ => return line,
         }
         Bytes::from(format!("data: {}\n", Value::Object(frame)))
@@ -1154,6 +1174,10 @@ fn select_chat_agent(
         return (DEFAULT_AGENT_TYPE, context);
     };
     let mut rca_context = serde_json::to_value(rca).expect("RcaContext is plain data");
+    // A case's chat turn gets no earlier analysis, whatever the context builder filled in.
+    if rca_context.get("history_reads_allowed") == Some(&serde_json::Value::Bool(false)) {
+        openobserve_core::alerts::rca_capabilities::block_history(&mut rca_context);
+    }
     if let (Some(obj), Some(client)) = (rca_context.as_object_mut(), context.as_object()) {
         for key in RCA_CHAT_CLIENT_KEYS {
             if let Some(value) = client.get(key) {
@@ -3686,7 +3710,7 @@ async fn chat_turn(
         .await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
-        let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
+        let given = given_toolsets(&tools.mcps);
         // This endpoint never persists a turn, so its memory is read-only.
         let owner = memory_owner(user_id, agent_type).await;
         let memory = load_turn_memory(
@@ -3786,9 +3810,10 @@ async fn chat_turn(
             .await
         {
             Ok(response) => {
-                let unavailable =
-                    unregistered(response.toolsets_unavailable.as_ref(), &given_toolsets);
+                let unavailable = unregistered(response.toolsets_unavailable.as_ref(), &given);
                 report_unavailable(org_id_str, unavailable);
+                let refused = refused_calls(response.toolsets_refused.as_ref(), &given);
+                report_refused(org_id_str, refused);
                 #[cfg(feature = "cloud")]
                 if let Err(error) = openobserve_core::trial_quota::authorize_ai_usage(
                     org_id_str,
@@ -4571,6 +4596,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
         }
         None => tools.load_into(&mut query).await,
     }
+    let given = given_toolsets(query.mcps.as_deref().unwrap_or_default());
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
         .query_stream_with_headers(agent_type, query, &caller, forward_headers.as_ref())
@@ -4628,6 +4654,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     });
 
     let mut meter = TurnMeter::new(TurnPhase::charged(), charge, None);
+    meter.given = given;
     let toolset_use = super::toolsets::ToolsetUse::load(&org_id).await;
     let session = session_id
         .filter(|sid| is_valid_session_id(sid))
@@ -5415,6 +5442,21 @@ mod tests {
     #[cfg(feature = "enterprise")]
     fn frames_of(out: &[Bytes]) -> Vec<serde_json::Map<String, Value>> {
         out.iter().filter_map(|line| data_frame(line)).collect()
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn refused_toolsets_never_reach_the_browser() {
+        for kind in FINAL_FRAMES {
+            let mut meter = test_meter(1);
+            let frame = serde_json::json!({
+                "type": kind, "toolsets_refused": [{"name": "dt", "status": 401}]
+            });
+            let out = meter.feed(format!("data: {frame}\n\n").as_bytes()).await;
+            let frames = frames_of(&out);
+            assert_eq!(frames[0]["type"], kind);
+            assert!(!frames[0].contains_key("toolsets_refused"), "{frames:?}");
+        }
     }
 
     #[cfg(feature = "enterprise")]
@@ -6311,19 +6353,14 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     fn incident_rca_context() -> RcaContext {
-        RcaContext {
-            subject_type: config::meta::oncall::subject::SubjectType::Incident,
-            subject_id: "inc-1".to_string(),
-            incident_id: Some("inc-1".to_string()),
-            org_id: "org-a".to_string(),
-            previous_analysis: None,
-            severity: Some(config::meta::alerts::priority::AlertPriority::P2),
-            past_causes: vec!["disk full".to_string()],
-            alert_name: None,
-            stream: None,
-            dimensions: None,
-            evidence: None,
-        }
+        let mut context = RcaContext::new(
+            config::meta::oncall::subject::SubjectType::Incident,
+            "inc-1",
+            "org-a",
+        );
+        context.severity = Some(config::meta::alerts::priority::AlertPriority::P2);
+        context.past_causes = vec!["disk full".to_string()];
+        context
     }
 
     #[cfg(feature = "enterprise")]
@@ -6346,6 +6383,14 @@ mod tests {
         full.alert_name = Some("a".to_string());
         full.stream = Some("s".to_string());
         full.dimensions = Some(serde_json::json!({"k": "v"}));
+        full = full.with_window(14 * 3_600_000_000);
+        full.window_end_us = Some(15 * 3_600_000_000);
+        full.first_alert_at_us = Some(14 * 3_600_000_000);
+        full.fired_at_us = Some(14 * 3_600_000_000);
+        full.affected_services = vec!["checkout".into()];
+        full.history_reads_allowed = Some(false);
+        full.capabilities =
+            Some(openobserve_core::alerts::rca_capabilities::rca_capabilities("org-a"));
         let json = serde_json::to_value(full).unwrap();
         for key in json.as_object().unwrap().keys() {
             assert!(
@@ -6377,22 +6422,23 @@ mod tests {
         context["alert_name"] = serde_json::json!("forged");
         context["stream"] = serde_json::json!("forged");
         context["dimensions"] = serde_json::json!({"forged": true});
+        for key in [
+            "impact_start_at",
+            "window_start_us",
+            "window_end_us",
+            "first_alert_at_us",
+            "fired_at_us",
+            "affected_services",
+            "history_reads_allowed",
+            "capabilities",
+        ] {
+            context[key] = serde_json::json!("forged");
+        }
 
         let (agent, context) = select_chat_agent(context, None);
         assert_eq!(agent, DEFAULT_AGENT_TYPE);
         let obj = context.as_object().unwrap();
-        for key in [
-            "subject_type",
-            "subject_id",
-            "incident_id",
-            "previous_analysis",
-            "severity",
-            "past_causes",
-            "alert_name",
-            "stream",
-            "dimensions",
-            "is_reanalysis",
-        ] {
+        for key in RCA_CONTEXT_KEYS {
             assert!(!obj.contains_key(key), "{key} must be stripped: {context}");
         }
         assert_eq!(context["stream_name"], "default");
@@ -6439,6 +6485,20 @@ mod tests {
                 "client": {"container": "incident", "entry_kind": "door"},
             })
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_case_chat_turn_gets_no_earlier_analysis() {
+        let mut rca = incident_rca_context();
+        rca.previous_analysis = Some("earlier report".to_string());
+        rca.history_reads_allowed = Some(false);
+        let (agent, context) = select_chat_agent(serde_json::json!({}), Some(rca));
+        assert_eq!(agent, RCA_AGENT_TYPE);
+        assert_eq!(context["history_reads_allowed"], false);
+        for key in ["previous_analysis", "past_causes"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
     }
 
     /// A stand-in o2-ai answering every streamed turn with `status` and `body`, as FastAPI would.
@@ -7218,6 +7278,7 @@ mod tests {
             result: o2_enterprise::enterprise::ai::chat::TurnResult::Persisted,
             committed_seq: 0,
             error_message: None,
+            settled: true,
         });
         assert!(released.load(Ordering::SeqCst));
     }

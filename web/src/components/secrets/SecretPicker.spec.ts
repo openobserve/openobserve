@@ -39,8 +39,12 @@ type FormLike = {
   handleSubmit: () => Promise<void>;
 };
 
-async function open(props: Record<string, unknown> = {}, list = [secretItem()]) {
-  api.list.mockResolvedValue({ data: { secrets: list } } as never);
+async function open(
+  props: Record<string, unknown> = {},
+  list = [secretItem()],
+  canCreate?: boolean,
+) {
+  api.list.mockResolvedValue({ data: { secrets: list, can_create: canCreate } } as never);
   const wrapper = mount(SecretPicker, {
     props: { dataTest: "p", destinationUrl: "https://ops:@hooks.example.com/v1", ...props },
     global: { plugins: [i18n, store, withQueryClient(createTestQueryClient())] },
@@ -112,6 +116,29 @@ describe("SecretPicker", () => {
   it("disables the key button with the slot's reason", async () => {
     await open({ block: "slotRefused" });
     expect(q("p-btn")?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("hides New secret when the list says the caller may not create", async () => {
+    await open({}, [secretItem()], false);
+    expect(q("p-row-pagerduty_routing_key")).not.toBeNull();
+    expect(q("p-new")).toBeNull();
+  });
+
+  it("shows New secret only once the list has answered", async () => {
+    let answer: (v: unknown) => void = () => {};
+    api.list.mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+    const wrapper = mount(SecretPicker, {
+      props: { dataTest: "p", destinationUrl: "https://ops:@hooks.example.com/v1" },
+      global: { plugins: [i18n, store, withQueryClient(createTestQueryClient())] },
+      attachTo: document.body,
+    });
+    mounted.push(wrapper);
+    (wrapper.vm as unknown as { open: boolean }).open = true;
+    await flushPromises();
+    expect(q("p-new")).toBeNull();
+    answer({ data: { secrets: [] } });
+    await flushPromises();
+    expect(q("p-new")).not.toBeNull();
   });
 
   it("creates a secret under an upper-cased name, then picks it", async () => {

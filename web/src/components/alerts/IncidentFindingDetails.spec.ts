@@ -24,6 +24,8 @@ const facts = (startedAt: number | null) => ({
   what: raw("Stopped sending data"),
   streamType: "logs",
   streamName: "checkout",
+  service: null as string | null,
+  windowMinutes: null as number | null,
   startedAt,
 });
 
@@ -44,12 +46,27 @@ describe("IncidentFindingDetails", () => {
     expect(text(wrapper, "incident-finding-stream-name")).toBe("checkout");
     expect(text(wrapper, "incident-finding-started")).toBe(formatToReadable(1762300000000000));
     expect(text(wrapper, "incident-finding-note")).toBe(
-      "AutoObserve opened this incident from a stream finding, so there is no alert rule to show.",
+      "AutoObserve opened this incident from a finding, so there is no alert rule to show.",
     );
     expect(wrapper.find('[data-test="incident-finding-note"]').classes()).toEqual([
       "text-text-secondary",
       "text-xs",
     ]);
+    expect(wrapper.find('[data-test="incident-finding-service"]').exists()).toBe(false);
+  });
+
+  it("a service finding also shows its service and the window it is judged over", () => {
+    const wrapper = mountWith({
+      ...facts(1),
+      what: raw("Error rate rose sharply"),
+      streamType: "traces",
+      streamName: "default",
+      service: "gateway",
+      windowMinutes: 15,
+    });
+    expect(text(wrapper, "incident-finding-service")).toBe("gateway");
+    expect(text(wrapper, "incident-finding-window")).toBe("15 min");
+    expect(text(wrapper, "incident-finding-stream-type")).toBe("Traces");
   });
 
   it("an unknown start reads as no value", () => {
@@ -59,7 +76,7 @@ describe("IncidentFindingDetails", () => {
   it("unreadable facts show only the note", () => {
     const wrapper = mountWith(null);
     expect(wrapper.text()).toBe(
-      "AutoObserve opened this incident from a stream finding. Its stream details are not available.",
+      "AutoObserve opened this incident from a finding. Its details are not available.",
     );
   });
 });

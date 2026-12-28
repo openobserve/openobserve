@@ -20,7 +20,6 @@
  *
  * rumReactNative.ts exports:
  *   - rumReactNativeCard(subs: RumReactNativeCardSubs): RichCardContent
- *   - RUM_RN_SDK_VERSION: string
  *   - rumBaseUrl(subs): string
  *   - replayUrl(subs): string
  */
@@ -33,7 +32,7 @@ vi.mock("@/utils/zincutils", () => ({
   getImageURL: vi.fn((p: string) => `/mocked-asset/${p}`),
 }));
 
-import rumReactNativeCard, { RUM_RN_SDK_VERSION, rumBaseUrl, replayUrl } from "./rumReactNative";
+import rumReactNativeCard, { rumBaseUrl, replayUrl } from "./rumReactNative";
 import type { RumReactNativeCardSubs } from "./rumReactNative";
 import type { RichCardContent } from "../types";
 import { gt } from "@/types/i18n";
@@ -117,12 +116,6 @@ describe("rumReactNativeCard builder", () => {
       const card = buildCard();
 
       expect(card.provider.tagline.length).toBeGreaterThan(0);
-    });
-
-    it("sets runtime to 'iOS / Android'", () => {
-      const card = buildCard();
-
-      expect(card.provider.runtime).toBe("iOS / Android");
     });
 
     it("includes Sessions, Views, Errors, Crashes and Session Replay in metaBadges", () => {
@@ -622,15 +615,6 @@ describe("rumReactNativeCard builder", () => {
       const init = card.steps.find((s) => s.id === "init")!;
 
       expect(init.code!.raw).toContain("'', // clientToken");
-    });
-  });
-
-  // ── RUM_RN_SDK_VERSION export ─────────────────────────────────────────────────
-
-  describe("RUM_RN_SDK_VERSION", () => {
-    it("is a non-empty string", () => {
-      expect(typeof RUM_RN_SDK_VERSION).toBe("string");
-      expect(RUM_RN_SDK_VERSION.length).toBeGreaterThan(0);
     });
   });
 });

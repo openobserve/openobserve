@@ -15,7 +15,6 @@
 
 import type { BrowserStep, StepAction } from "@/types/synthetics";
 import { RETIRED_ACTIONS } from "@/constants/synthetics";
-import { stepIsMissingTarget } from "./stepTarget";
 
 /**
  * The step as it goes on the wire.
@@ -86,20 +85,6 @@ export function isStorableAction(action: string): boolean {
   return !!ACTION_TO_V2[action as StepAction];
 }
 
-/**
- * Whether every step of this journey can be stored.
- *
- * All-or-nothing on purpose, and it is now the save gate rather than a version
- * question: a journey that fails this used to fall back to the version-1 payload
- * shape, which silently discarded every locator bundle the recorder captured.
- * With version 1 gone there is nothing to fall back to, so the answer has to
- * reach the author instead — see `makeBrowserCheckSaveSchema`.
- */
-export function isSaveableJourney(steps: BrowserStep[]): boolean {
-  if (steps.length === 0) return false;
-  return steps.every((step) => isStorableAction(step.action) && !stepIsMissingTarget(step));
-}
-
 /** The value field a v2 step uses for this action. The UI keeps only one. */
 function v2Value(step: BrowserStep): Pick<V2WireStep, "url" | "value" | "key" | "files"> {
   switch (step.action) {
@@ -131,7 +116,7 @@ export function buildV2Step(step: BrowserStep): V2WireStep {
   if (!action) {
     throw new Error(
       `step "${step.id}": "${step.action}" cannot be stored. ` +
-        `Check isSaveableJourney before building a payload.`,
+        `Check isStorableAction before building a payload.`,
     );
   }
 

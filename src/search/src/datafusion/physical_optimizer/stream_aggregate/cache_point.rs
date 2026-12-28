@@ -231,7 +231,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         datafusion::{
-            context::SearchContextBuilder, datasource::empty_table::NewEmptyTable, request::Request,
+            context::SearchContextBuilder, datasource::empty_table::NewEmptyTable,
+            request::PartitionRequest,
         },
         sql::Sql,
     };
@@ -321,8 +322,7 @@ pub(crate) mod tests {
             columns: Default::default(),
             aliases: vec![],
             schemas: Default::default(),
-            limit: 0,
-            offset: 0,
+            limit_clause: None,
             time_range: (0, 86_400_000_000),
             order_by: vec![],
             histogram_interval: None,
@@ -332,7 +332,7 @@ pub(crate) mod tests {
             raw_streams: Default::default(),
         });
         SearchContextBuilder::new()
-            .build(&Request::default(), &sql)
+            .build(&PartitionRequest::default(), &sql)
             .await
             .unwrap()
     }
@@ -637,7 +637,7 @@ pub(crate) mod tests {
         assert!(point.group_by_fields.is_empty());
     }
 
-    async fn segment_ctx(rows: &[(i64, &str, &str)]) -> SessionContext {
+    pub(crate) async fn segment_ctx(rows: &[(i64, &str, &str)]) -> SessionContext {
         let ctx = search_ctx().await;
         let batch = RecordBatch::try_from_iter([
             (
@@ -669,7 +669,7 @@ pub(crate) mod tests {
         ctx
     }
 
-    fn sorted_rows(batches: &[RecordBatch]) -> Vec<String> {
+    pub(crate) fn sorted_rows(batches: &[RecordBatch]) -> Vec<String> {
         let mut rows = pretty_format_batches(batches)
             .unwrap()
             .to_string()

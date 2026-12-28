@@ -15,12 +15,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- hover and focus only reveal the panel bar buttons, which carry the actions -->
   <div
     class="flex h-full flex-col overflow-hidden"
     :class="kioskFailed ? 'outline-status-error-text outline-2 -outline-offset-2' : undefined"
     :data-kiosk-failed="kiosk ? (kioskFailed ? 'true' : 'false') : undefined"
     @mouseover="() => (isCurrentlyHoveredPanel = true)"
     @mouseleave="() => (isCurrentlyHoveredPanel = false)"
+    @focusin="onPanelFocusIn"
+    @focusout="onPanelFocusOut"
     :data-test="`dashboard-panel-container`"
     :data-test-panel-id="props.data.id"
     :data-test-panel-title="props.data.title"
@@ -654,6 +657,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
         @boxplot-notice-update="handleBoxplotNoticeUpdate"
         @hostmap-notice-update="handleHostmapNoticeUpdate"
+        @heatmap-notice-update="handleHeatmapNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -1139,6 +1143,7 @@ export default defineComponent({
       flameGraphNotice,
       boxplotNotice,
       hostmapNotice,
+      heatmapNotice,
       maxQueryRangeWarning,
       noticeProps,
       handleResultMetadataUpdate,
@@ -1151,6 +1156,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1174,8 +1180,6 @@ export default defineComponent({
     const handleSparklineWarningUpdate = (message: string) => {
       sparklineWarning.value = message;
     };
-
-    const showText = ref(false);
 
     //check if dependent adhoc variable exists
     const dependentAdHocVariable = computed(() => {
@@ -1202,6 +1206,19 @@ export default defineComponent({
 
     // for full screen button
     const isCurrentlyHoveredPanel: any = ref(false);
+    // Separate from hover: the single-letter panel shortcuts must keep acting on the hovered panel only.
+    const isPanelKeyboardFocused = ref(false);
+    const onPanelFocusIn = (event: FocusEvent) => {
+      if ((event.target as HTMLElement).matches(":focus-visible"))
+        isPanelKeyboardFocused.value = true;
+    };
+    // Focus in an overlay opened from the bar returns to its button, which must still be visible to take it.
+    const onPanelFocusOut = (event: FocusEvent) => {
+      const to = event.relatedTarget as HTMLElement | null;
+      const panel = event.currentTarget as HTMLElement;
+      if (panel.contains(to) || to?.closest('[role="dialog"], [role="menu"]')) return;
+      isPanelKeyboardFocused.value = false;
+    };
     const isLayoutEditing = computed(() => props.layoutMode === "edit");
     // Layout editing hides the panel bar controls, which would leave the Data view with no way back.
     watch(isLayoutEditing, (editing) => {
@@ -1250,6 +1267,8 @@ export default defineComponent({
         (!!flameGraphNotice.value?.capped && flameGraphNotice.value.drawnRows > 0) ||
         (!!boxplotNotice.value?.capped && boxplotNotice.value.rawRows > 0) ||
         !!hostmapNotice.value?.unmappedText ||
+        !!heatmapNotice.value?.limits.length ||
+        !!heatmapNotice.value?.duplicateRows ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1259,7 +1278,8 @@ export default defineComponent({
     const hoverRevealClass = computed(() => {
       if (isLayoutEditing.value) return "hidden";
       const narrowHide = hasNoticeChips.value ? "@max-[28rem]/panelbar:hidden" : "";
-      if (isCurrentlyHoveredPanel.value || isMobile.value) return narrowHide;
+      if (isCurrentlyHoveredPanel.value || isPanelKeyboardFocused.value || isMobile.value)
+        return narrowHide;
       return `invisible pointer-events-none ${narrowHide}`.trim();
     });
     // Assistant items leave the view-only menu when the doors would hide.
@@ -1762,7 +1782,6 @@ export default defineComponent({
       failedAnnotationSourcesLabel,
       truncatedAnnotationSourcesLabel,
       curatedBadge,
-      curatedBadgeParams,
       curatedBadgeText,
       curatedBadgeTooltip,
       injectedNotice,
@@ -1785,6 +1804,8 @@ export default defineComponent({
       onDuplicatePanel,
       deletePanelDialog,
       isCurrentlyHoveredPanel,
+      onPanelFocusIn,
+      onPanelFocusOut,
       isLayoutEditing,
       hoverRevealClass,
       previewView,
@@ -1796,7 +1817,6 @@ export default defineComponent({
       showViewPanel,
       dependentAdHocVariable,
       confirmDeletePanelDialog,
-      showText,
       PanleSchemaRendererRef,
       confirmMovePanelDialog,
       movePanelDialog,
@@ -1822,10 +1842,6 @@ export default defineComponent({
       raw,
       showLegendsDialog,
       currentPanelData,
-      outlinedRunningWithErrors: "running-with-errors",
-      outlinedReportProblem: "report-problem",
-      outlinedDashboardCustomize: "dashboard-customize",
-      outlinedFileDownload: "file-download",
       store,
       metaDataValue,
       handleResultMetadataUpdate,
@@ -1838,7 +1854,6 @@ export default defineComponent({
       panelDiagnostics,
       handlePanelDiagnosticsUpdate,
       seriesLimit,
-      noticeProps,
       handleSeriesLimitUpdate,
       handleRegionJoinUpdate,
       handleSankeyNoticeUpdate,
@@ -1847,6 +1862,7 @@ export default defineComponent({
       handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       handleHostmapNoticeUpdate,
+      handleHeatmapNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

@@ -281,10 +281,10 @@
             @row-click="(row) => viewVersion(row.version)"
           >
             <template #toolbar>
-              <div class="flex min-w-0 flex-1 items-center gap-2">
+              <div class="flex min-w-0 flex-1 items-center gap-2 max-md:flex-wrap">
                 <OSearchInput
                   v-model="versionSearch"
-                  class="min-w-0 flex-1"
+                  class="min-w-0 flex-1 max-md:basis-full"
                   :placeholder="t('aiObservability.promptManagement.form.searchCommitMessage')"
                   clearable
                   :aria-label="t('aiObservability.promptManagement.form.searchCommitMessage')"

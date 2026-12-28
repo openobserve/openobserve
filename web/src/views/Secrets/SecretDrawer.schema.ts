@@ -20,8 +20,6 @@ import type { SecretItem, SecretSource, UpdateSecretRequest } from "@/services/s
 import type { TranslateFn } from "@/types/i18n";
 import { SECRET_NAME } from "./secretStore";
 
-export const MIN_VALUE_LENGTH = 4;
-
 export interface SecretFormContext {
   /** The secret being edited; absent on create. */
   secret?: SecretItem;
@@ -58,11 +56,9 @@ export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>
         const value = v.value ?? "";
         const asked = creating || ctx.valueState() !== "unchanged";
         if (asked && !value) add("value", t("common.required"));
-        else if (asked && value && value.length < MIN_VALUE_LENGTH)
-          add("value", t("secrets.errors.valueTooShort"));
       } else if (!pointerLocked) {
         if (creating && !v.backend_id) add("backend_id", t("secrets.errors.backendRequired"));
-        if (!v.locator.trim()) add("locator", t("common.required"));
+        if (!v.locator.trim()) add("locator", t("secrets.errors.locatorRequired"));
       }
     });
 

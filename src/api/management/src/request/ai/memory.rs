@@ -244,10 +244,10 @@ struct TurnWrite {
 }
 
 /// Who called `agent_edits`: the route's org, the authenticated user and the request's headers.
-struct TurnCaller<'a> {
-    org_id: &'a str,
-    user_email: &'a str,
-    headers: &'a HeaderMap,
+pub(super) struct TurnCaller<'a> {
+    pub(super) org_id: &'a str,
+    pub(super) user_email: &'a str,
+    pub(super) headers: &'a HeaderMap,
 }
 
 /// The caller as a memory author, and whether their shared-memory writes apply directly.
@@ -832,8 +832,7 @@ pub async fn agent_edits(
 async fn agent_edits_from(caller: TurnCaller<'_>, body: &[u8], secret: &str) -> Response {
     let org_id = caller.org_id;
     if !secret_ok_with(caller.headers, secret) {
-        let reply = json!({"code": "secret_refused", "message": SECRET_REFUSED});
-        return (StatusCode::FORBIDDEN, Json(reply)).into_response();
+        return secret_refused();
     }
     let request = match serde_json::from_slice::<AgentEditsRequest>(body) {
         Ok(request) => request,
@@ -842,7 +841,8 @@ async fn agent_edits_from(caller: TurnCaller<'_>, body: &[u8], secret: &str) -> 
     if request.edits.is_empty() {
         return MetaHttpResponse::bad_request("edits must not be empty");
     }
-    let (status, reply) = match turn_refusal(&caller, &request).await {
+    let refusal = turn_refusal(&caller, &request.session_id, &request.turn_id).await;
+    let (status, reply) = match refusal {
         Some(refusal) => refusal,
         None => {
             let grants = turn_grants(org_id, caller.user_email).await;
@@ -859,8 +859,13 @@ async fn agent_edits_from(caller: TurnCaller<'_>, body: &[u8], secret: &str) -> 
     (status, Json(reply)).into_response()
 }
 
+pub(super) fn secret_refused() -> Response {
+    let reply = json!({"code": "secret_refused", "message": SECRET_REFUSED});
+    (StatusCode::FORBIDDEN, Json(reply)).into_response()
+}
+
 /// True only for exactly one secret header that equals the configured, non-empty secret.
-fn secret_ok_with(headers: &HeaderMap, secret: &str) -> bool {
+pub(super) fn secret_ok_with(headers: &HeaderMap, secret: &str) -> bool {
     if secret.is_empty() {
         return false;
     }
@@ -871,21 +876,18 @@ fn secret_ok_with(headers: &HeaderMap, secret: &str) -> bool {
     }
 }
 
-/// The 403 unless the body's turn is running in its session and that chat is the caller's.
-async fn turn_refusal(
+/// The 403 unless turn `turn_id` is running in `session_id` and that chat is the caller's.
+pub(super) async fn turn_refusal(
     caller: &TurnCaller<'_>,
-    request: &AgentEditsRequest,
+    session_id: &str,
+    turn_id: &str,
 ) -> Option<(StatusCode, Value)> {
-    let not_owner = || {
-        let reply = json!({"code": "not_chat_owner", "message": NOT_CHAT_OWNER});
-        Some((StatusCode::FORBIDDEN, reply))
-    };
     let user_id = match resolve_owner(caller.user_email).await {
         Ok(user_id) => user_id,
-        Err(AdmitError::NotRegistered) => return not_owner(),
+        Err(AdmitError::NotRegistered) => return Some(not_chat_owner()),
         Err(_) => return Some(write_failed()),
     };
-    let owner = match running_turn_owner(caller.org_id, request).await {
+    let owner = match running_turn_owner(caller.org_id, session_id, turn_id).await {
         Ok(owner) => owner,
         Err(e) => {
             log::error!("[AI-MEMORY] cannot read the turn of an agent edit: {e}");
@@ -894,23 +896,24 @@ async fn turn_refusal(
     };
     match owner {
         None => Some(turn_not_running()),
-        Some(owner) if owner != user_id => not_owner(),
+        Some(owner) if owner != user_id => Some(not_chat_owner()),
         Some(_) => None,
     }
 }
 
-/// The user id owning the chat of the body's turn, if that turn is running in the body's session.
+/// The user id owning the chat of turn `turn_id`, if that turn is running in `session_id`.
 async fn running_turn_owner(
     org_id: &str,
-    request: &AgentEditsRequest,
+    session_id: &str,
+    turn_id: &str,
 ) -> Result<Option<String>, infra::errors::Error> {
     use infra::table::{ai_chat_sessions, ai_chat_turns};
-    let turn = ai_chat_turns::get_running(org_id, &request.turn_id).await?;
-    if !turn.is_some_and(|t| t.session_id == request.session_id) {
+    let turn = ai_chat_turns::get_running(org_id, turn_id).await?;
+    if !turn.is_some_and(|t| t.session_id == session_id) {
         return Ok(None);
     }
     let primary = infra::db::get_orm_client_rw().await;
-    let chat = ai_chat_sessions::get_with(primary, org_id, &request.session_id).await?;
+    let chat = ai_chat_sessions::get_with(primary, org_id, session_id).await?;
     Ok(chat.map(|c| c.user_id))
 }
 
@@ -919,6 +922,11 @@ fn turn_not_running() -> (StatusCode, Value) {
         StatusCode::FORBIDDEN,
         json!({"code": "turn_not_running", "message": "the turn is not running"}),
     )
+}
+
+pub(super) fn not_chat_owner() -> (StatusCode, Value) {
+    let reply = json!({"code": "not_chat_owner", "message": NOT_CHAT_OWNER});
+    (StatusCode::FORBIDDEN, reply)
 }
 
 fn write_failed() -> (StatusCode, Value) {

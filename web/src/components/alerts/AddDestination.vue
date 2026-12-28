@@ -68,8 +68,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OForm :form="form" id="add-destination-form" class="mt-2 mb-1 flex flex-col gap-2 px-3">
             <!-- Destination Type Selection for Alerts (only show in create mode, not edit) -->
             <div v-if="isAlerts && !destination" class="w-full pb-3">
-              <div class="mb-2 text-sm font-medium">
-                {{ t("alert_destinations.destination_type") }}
+              <div class="mb-2 text-sm font-medium" data-test="destination-type-label">
+                {{ t("alert_destinations.destination_type")
+                }}<span aria-hidden="true" class="select-none">*</span>
               </div>
               <PrebuiltDestinationSelector
                 :model-value="dtVal"
@@ -300,7 +301,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <!-- Name + Template row for custom alert destinations -->
             <div v-if="isAlerts && dtVal === 'custom'" class="flex w-full gap-3">
-              <div class="w-1/2 py-1">
+              <div v-if="!destination" class="w-1/2 py-1">
                 <OFormInput
                   data-test="add-destination-name-input"
                   name="name"
@@ -545,7 +546,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div class="flex flex-wrap items-center justify-end gap-2">
             <OButton
               data-test="add-destination-cancel-btn"
-              v-close-popup="true"
               variant="outline"
               size="sm-action"
               @click="closeEditor"
@@ -558,9 +558,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm-action"
               type="submit"
               form="add-destination-form"
-              :disabled="awaitingLoad"
+              :disabled="awaitingLoad || readOnly"
+              :focusable-unavailable="readOnly"
               @click="onSaveClick"
-              >{{ t("alerts.save") }}</OButton
+              >{{ t("alerts.save") }}
+              <OTooltip
+                v-if="readOnly"
+                align="end"
+                :content="t('alert_destinations.readOnlySave')"
+              />
+              <template v-if="readOnly" #unavailable-reason>{{
+                t("alert_destinations.readOnlySave")
+              }}</template></OButton
             >
           </div>
         </div>
@@ -604,6 +613,7 @@ import type { PropType } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
@@ -622,10 +632,20 @@ import {
   usePrebuiltDestinations,
   type SlackSetupMetadata,
 } from "@/composables/usePrebuiltDestinations";
-import { detectPrebuiltType, getPrebuiltConfig } from "@/utils/prebuilt-templates";
+import {
+  PREBUILT_DESTINATION_TYPES,
+  detectPrebuiltType,
+  getPrebuiltConfig,
+} from "@/utils/prebuilt-templates";
 import { isValidSlackWebhookUrl } from "@/utils/prebuilt-templates/slack";
 import { jiraCredentialsFromMetadata } from "@/utils/prebuilt-templates/jira";
 import { PAGERDUTY_EU_EVENTS_URL } from "@/utils/prebuilt-templates/pagerduty";
+import {
+  isServiceNowApiKeyHeader,
+  servicenowSavedCredentials,
+  servicenowSignIn,
+  servicenowUsesField,
+} from "@/utils/prebuilt-templates/servicenow";
 import { DEFAULT_SLACK_APP_NAME } from "@/utils/slackManifest";
 import PrebuiltDestinationForm from "./PrebuiltDestinationForm.vue";
 import { prebuiltDestinationDefaults } from "./PrebuiltDestinationForm.schema";
@@ -636,6 +656,7 @@ import SlackDestinationSetup from "./SlackDestinationSetup.vue";
 import SlackAppDestinationForm from "./SlackAppDestinationForm.vue";
 import SlackAppSwitchBanner from "./SlackAppSwitchBanner.vue";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
+import { clearPaletteIntent, watchPaletteOption } from "@/utils/paletteIntent";
 import { orgAdminFlag } from "@/components/ai-assistant/share/chatShare";
 import type { SlackDisabledReason } from "@/types/slack";
 import {
@@ -657,7 +678,7 @@ import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
 import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
-import { refErrorText } from "@/components/secrets/secretRefs";
+import { holdsOnlyRefs, refErrorText } from "@/components/secrets/secretRefs";
 
 const props = defineProps({
   templates: {
@@ -766,7 +787,11 @@ const { track } = useReo();
 
 // Single form for custom, pipeline and prebuilt destinations (credentials are
 // `credentials.*` fields); saveDestination dispatches by type.
-const addDestinationSchema = makeAddDestinationSchema(t, props.isAlerts);
+const addDestinationSchema = makeAddDestinationSchema(
+  t,
+  props.isAlerts,
+  isEnterpriseDeployment.value,
+);
 const form = useOForm({
   defaultValues: addDestinationDefaults(),
   schema: addDestinationSchema,
@@ -800,24 +825,31 @@ const headerNames = computed(() => apiHeaders.value.map((h) => h.key).filter(Boo
 
 const orgId = useOrgId();
 
+// The Slack app type is edited by its own form from the prop, so it needs no writer read.
+const readsSavedCopy = computed(
+  () => !!props.destination?.name && !isSlackAppDestination(props.destination),
+);
 // The form and the ETag its save sends both come from this one read, never from the list copy.
 const savedRead = useQuery(() =>
   Object.assign(destinationRevisionQuery(orgId.value, props.destination?.name ?? ""), {
-    enabled: !!props.destination?.name,
+    enabled: readsSavedCopy.value,
+    // The form keeps the copy it loaded, so a focus refetch would only cost a read.
+    refetchOnWindowFocus: false,
   }),
 );
 const loaded = ref<{ name: string; revision: string; destination: DestinationPayload } | null>(
   null,
 );
 const awaitingLoad = computed(
-  () => !!props.destination?.name && loaded.value?.name !== props.destination.name,
+  () => readsSavedCopy.value && loaded.value?.name !== props.destination?.name,
 );
 const loadFailed = computed(() => !!savedRead.error.value);
 
 /** The stored copy the form edits, or the prop when creating. */
 function savedCopy(): DestinationPayload | null {
-  if (!props.destination?.name) return props.destination;
-  return loaded.value?.name === props.destination.name ? loaded.value.destination : null;
+  if (!readsSavedCopy.value) return props.destination;
+  const name = props.destination?.name;
+  return name && loaded.value?.name === name ? loaded.value.destination : null;
 }
 
 // A refetch must not replace the copy the form shows, or a stale form would save with a fresh ETag.
@@ -834,6 +866,14 @@ function adoptRead(read: { destination: unknown; revision: string } | undefined,
 watch(
   () => savedRead.data.value,
   (read) => adoptRead(read),
+);
+
+// The server sends the ETag only to a caller who may PUT, so a loaded copy without one is read-only.
+const readOnly = computed(
+  () =>
+    !!props.destination?.name &&
+    loaded.value?.name === props.destination.name &&
+    !loaded.value.revision,
 );
 
 /** The ETag the save sends as If-Match. */
@@ -853,6 +893,8 @@ async function onStaleSave() {
     return;
   }
   adoptRead(read.data, true);
+  // The reloaded copy is the new baseline; the save click took one from the replaced edits.
+  if (draftsActive) destinationDraft.markSaved();
 }
 
 const slackSetupMethod = form.useStore(
@@ -1077,12 +1119,12 @@ watch(
 // When no destination-type card is chosen yet, `destination_type` is empty so the
 // schema rejects on name/url — but those fields aren't mounted until a card is
 // picked, so the errors have nowhere to render and the click looks dead. Toast a
-// fill-required message to cover that no-type-selected state.
+// choose-a-type message to cover that no-type-selected state.
 const onSaveClick = () => {
   if (props.isAlerts && !props.destination && !dtVal.value) {
     toast({
       variant: "error",
-      message: t("common.fillRequiredFields"),
+      message: t("alert_destinations.chooseTypeRequired"),
       timeout: 1500,
     });
   }
@@ -1142,8 +1184,9 @@ const getDestinationTypeIcon = (typeId: string) => {
 
 onActivated(() => setupDestinationData());
 onBeforeMount(async () => {
-  adoptRead(savedRead.data.value);
-  setupDestinationData();
+  // A cached read sets the form up itself.
+  if (savedRead.data.value) adoptRead(savedRead.data.value);
+  else setupDestinationData();
   await Promise.all([fetchOrgUsers(), fetchCreateUserRoles()]);
 });
 
@@ -1237,8 +1280,14 @@ const setupDestinationData = (dest = savedCopy()) => {
         props.isAlerts && destType && destType !== "custom"
           ? ["Content-Type", "Authorization", "X-Routing-Key"]
           : [];
+      // The API key method owns this header; one added by hand without it stays a row.
+      const ownsApiKeyHeader =
+        isEnterpriseDeployment.value &&
+        destType === "servicenow" &&
+        parsedMetadata?.servicenow_auth === "api_key";
       const customHeadersOnly = Object.entries(destHeaders).filter(
-        ([key]) => !systemHeaders.includes(key),
+        ([key]) =>
+          !systemHeaders.includes(key) && !(ownsApiKeyHeader && isServiceNowApiKeyHeader(key)),
       );
       if (customHeadersOnly.length > 0) {
         record.apiHeaders = customHeadersOnly.map(([key, value]) => ({
@@ -1277,9 +1326,11 @@ const extractPrebuiltCredentials = (
   // Step 1: Parse metadata and remove the credential_ prefix. `metadata` is not
   // on the DestinationPayload type but is present on saved records at runtime.
   const rawMetadata = dest.metadata;
+  let savedMetadata: Record<string, unknown> = {};
   if (rawMetadata) {
     try {
       const metadata = typeof rawMetadata === "string" ? JSON.parse(rawMetadata) : rawMetadata;
+      savedMetadata = metadata ?? {};
       Object.entries(metadata).forEach(([key, value]) => {
         if (key.startsWith("credential_")) {
           credentials[key.replace("credential_", "")] = value;
@@ -1345,6 +1396,9 @@ const extractPrebuiltCredentials = (
         // Can't decode — leave credential fields blank.
       }
     }
+  }
+  if (typeId === "servicenow" && isEnterpriseDeployment.value) {
+    Object.assign(credentials, servicenowSavedCredentials(savedMetadata, dest.headers ?? {}));
   }
   // Non-sensitive fields (severity, priority, assignmentGroup, username, …) are
   // restored from metadata via Step 1. Sensitive fields containing "password",
@@ -1461,13 +1515,20 @@ const handleTestDestination = async () => {
       headers: headersFromRows(apiHeaders.value),
       skipTlsVerify: skipTlsVerifyVal.value,
       template: templateVal.value,
+      name: props.destination?.name,
     });
     return;
   }
   if (!isPrebuiltDestination.value) return;
 
   try {
-    await testDestination(dtVal.value, prebuiltCredentials.value, pickedPrebuiltTemplate.value);
+    await testDestination(
+      dtVal.value,
+      prebuiltCredentials.value,
+      pickedPrebuiltTemplate.value,
+      props.destination?.name,
+      ...(dtVal.value === "servicenow" ? [headersFromRows(apiHeaders.value)] : []),
+    );
   } catch {
     // testDestination owns user-facing sanitized error state.
   }
@@ -1592,7 +1653,7 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
   } catch (err: any) {
     // The composable presents a sanitized error toast and rethrows so submission
     // state settles without exposing credential-bearing request details.
-    if (err?.response?.status === 412) onStaleSave();
+    if (err?.response?.status === 412) await onStaleSave();
   }
 }
 
@@ -1683,7 +1744,7 @@ function saveCustomDestination(value: AddDestinationForm) {
         message: t("alert_destinations.saved"),
       });
     })
-    .catch((err: any) => {
+    .catch(async (err: any) => {
       dismiss();
       const refRefusal = refErrorText(t, err.response?.data?.secret_error);
       if (refRefusal) {
@@ -1692,7 +1753,7 @@ function saveCustomDestination(value: AddDestinationForm) {
       }
       if (err.response?.status === 403 || isAuthzOutageError(err)) return;
       if (updating && err.response?.status === 412) {
-        onStaleSave();
+        await onStaleSave();
         return;
       }
       toast({
@@ -1728,11 +1789,13 @@ const urlCarriesSecret = (url: string, destinationType: string): boolean =>
   SECRET_URL_TYPES.has(destinationType) || urlCarriesCredential(url);
 
 // Header values carry auth, and a URL that can hold a token is one, so neither is drafted.
+// A value of only secret refs names secrets without holding one, so it is kept.
 const redactDestinationDraft = (data: AddDestinationForm) => {
   const copy = JSON.parse(JSON.stringify(data)) as AddDestinationForm;
   const paths: string[] = [];
   const blank = (holder: Record<string, unknown>, key: string, path: string) => {
-    if (typeof holder[key] !== "string" || holder[key] === "") return;
+    const value = holder[key];
+    if (typeof value !== "string" || value === "" || holdsOnlyRefs(value)) return;
     holder[key] = "";
     paths.push(path);
   };
@@ -1786,9 +1849,20 @@ const flagReentries = (paths: string[]) => {
   }
 };
 
+/** A field of the ServiceNow sign-in method not chosen is off screen, so it cannot be typed again. */
+const isUnusedServiceNowField = (path: string): boolean => {
+  const { destination_type, credentials } = form.state.values;
+  const field = /^\/credentials\/(\w+)$/.exec(path)?.[1];
+  if (destination_type !== "servicenow" || !field) return false;
+  const signIn = servicenowSignIn(credentials, isEnterpriseDeployment.value);
+  return !servicenowUsesField(signIn, field);
+};
+
 /** A changed secret the draft could not keep must be typed again before saving. */
 const blockOnPendingReentries = (): boolean => {
-  const pending = draftsActive ? destinationDraft.pendingReentries() : [];
+  const pending = (draftsActive ? destinationDraft.pendingReentries() : []).filter(
+    (path) => !isUnusedServiceNowField(path),
+  );
   if (!pending.length) return false;
   flagReentries(pending);
   toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });
@@ -1817,8 +1891,9 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
   entityLabel: () => t("common.editorDraft.entities.alert_destination"),
   entityId: () => props.destination?.name ?? null,
   snapshot: () => ({ ...formValues.value }),
-  apply: async (data, { notKeptPaths }) => {
+  apply: async (data, { notKeptPaths, revision }) => {
     form.reset({ ...data, name: props.destination ? form.state.values.name : data.name });
+    if (revision && loaded.value?.revision) loaded.value = { ...loaded.value, revision };
     notKeptHeaderKeys = new Map(
       notKeptPaths.flatMap((path) => {
         const header = /^\/apiHeaders\/(\d+)\/value$/.exec(path);
@@ -1831,6 +1906,7 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
     flagReentries(notKeptPaths);
   },
   base: serverDestination,
+  revision: revisionToSend,
   // The Slack app type is edited by its own form, which keeps no draft.
   hasChanges: () => !isSlackApp.value,
   // The saved destination keeps headers as a map and has no form fields, so the form's redaction cannot run on it.
@@ -1838,8 +1914,13 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
     const saved = base as NonNullable<ReturnType<typeof serverDestination>>;
     return {
       ...saved,
-      url: urlCarriesSecret(saved.url, "") ? "" : saved.url,
-      headers: Object.fromEntries(Object.keys(saved.headers).map((key) => [key, ""])),
+      url: urlCarriesSecret(saved.url, "") && !holdsOnlyRefs(saved.url) ? "" : saved.url,
+      headers: Object.fromEntries(
+        Object.entries(saved.headers).map(([key, value]) => [
+          key,
+          holdsOnlyRefs(String(value ?? "")) ? value : "",
+        ]),
+      ),
     };
   },
   save: async () => {
@@ -1873,10 +1954,32 @@ function whenLoaded(): Promise<void> {
   });
 }
 
+// A Command K type applies only while none is picked or the form still equals the last seed.
+const LINKABLE_TYPES = new Set([...PREBUILT_DESTINATION_TYPES.map((type) => type.id), "custom"]);
+let linkSeededValues: string | null = null;
+async function applyLinkedType() {
+  const type = router.currentRoute.value.query.type;
+  if (!props.isAlerts || props.destination || typeof type !== "string" || type === dtVal.value)
+    return;
+  if (dtVal.value && JSON.stringify(form.state.values) !== linkSeededValues) return;
+  if (LINKABLE_TYPES.has(type) || (type === "slack_app" && slackAppAvailable.value)) {
+    selectDestinationType(type);
+    // The type's own watchers normalise defaults on the next tick; the snapshot must include them.
+    await nextTick();
+    linkSeededValues = JSON.stringify(form.state.values);
+  }
+}
+watchPaletteOption(router, () => router.currentRoute.value.query, "type", applyLinkedType, {
+  routeName: () => router.currentRoute.value.name,
+});
+
 onMounted(async () => {
-  if (!draftsActive) return;
-  await whenLoaded();
-  await destinationDraft.start();
+  if (draftsActive) {
+    await whenLoaded();
+    await destinationDraft.start();
+  }
+  if (!dtVal.value) applyLinkedType();
+  clearPaletteIntent(router, () => router.currentRoute.value.query);
 });
 
 function finishSave() {

@@ -18,6 +18,7 @@ import { MEDIUM_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cacheP
 import telemetryAdvisor, {
   type AdvisorStreamType,
   type FieldParams,
+  type FindingView,
   type FindingParams,
   type IgnoreBody,
   type ApplyBody,
@@ -57,6 +58,28 @@ export const advisorFindingsQuery = (org: string, params: FindingParams) =>
   queryOptions({
     queryKey: telemetryAdvisorKeys.findings(org, { ...params }),
     queryFn: async ({ signal }) => (await telemetryAdvisor.findings(org, params, signal)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+const FINDINGS_PAGE = 500;
+export const MAX_FINDING_PAGES = 20;
+
+/** Every open finding, paged at the server's cap; a stream's findings are grouped client-side. */
+export const advisorAllFindingsQuery = (org: string) =>
+  queryOptions({
+    queryKey: telemetryAdvisorKeys.findings(org, { all: true }),
+    queryFn: async ({ signal }) => {
+      const items: FindingView[] = [];
+      let total = 0;
+      for (let page = 1; page <= MAX_FINDING_PAGES; page++) {
+        const params = { sort: "volume", order: "desc", page, page_size: FINDINGS_PAGE } as const;
+        const { data } = await telemetryAdvisor.findings(org, params, signal);
+        items.push(...data.items);
+        total = data.total;
+        if (!data.items.length || items.length >= total) break;
+      }
+      return { items, total };
+    },
     staleTime: MEDIUM_STALE_TIME,
   });
 
@@ -176,7 +199,7 @@ export const trackRuleMutation = (org: string) =>
 
 export const stopTrackingMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (id: string) => telemetryAdvisor.stopTracking(org, id),
+    mutationFn: async (id: string) => (await telemetryAdvisor.stopTracking(org, id)).data,
     meta: {
       invalidates: [telemetryAdvisorKeys.rules(org)],
       awaitInvalidation: true,

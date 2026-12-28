@@ -385,6 +385,7 @@ fn latest_traces_accepts_both_answers() {
         hits: vec![json!({"trace_id": "t"})],
         trace_id: "trace".to_string(),
         function_error: String::new(),
+        is_partial: Some(true),
     };
     assert_fits(
         "GET",
@@ -577,22 +578,4 @@ fn otlp_protobuf_answers_are_binary() {
         assert_eq!(schema["type"], "string", "{path}: {schema}");
         assert_eq!(schema["format"], "binary", "{path}: {schema}");
     }
-}
-
-#[test]
-fn search_multi_accepts_flat_and_per_query_hits() {
-    let row = json!({"message": "row"});
-    let mut flat = config::meta::search::Response::default();
-    flat.hits.push(row.clone());
-    let mut grouped = config::meta::search::Response::default();
-    grouped.hits.push(Value::Array(vec![row]));
-    grouped.hits.push(Value::Array(vec![]));
-    grouped
-        .hits
-        .push(Value::Array(vec![json!("text"), json!(7)]));
-    assert_fits(
-        "POST",
-        "/api/{org_id}/_search_multi",
-        &[to_json(flat), to_json(grouped)],
-    );
 }

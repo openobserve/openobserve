@@ -2,6 +2,7 @@
 
 /src/lib.rs @oasisk @hengfeiyang @haohuaijin
 
+/src/api/search/ @hengfeiyang @haohuaijin @uddhavdave @Loaki07
 /src/compaction/ @hengfeiyang @haohuaijin @uddhavdave
 /src/flight/ @hengfeiyang @haohuaijin
 /src/infra/src/bloom @hengfeiyang @haohuaijin

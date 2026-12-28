@@ -6,19 +6,14 @@ import analytics from "@/services/product_analytics";
 import jsTransformService from "@/services/jstransform";
 import { runSql } from "@/composables/security/useSecurityStreamPlans";
 import streamService from "@/services/stream";
-import { classifyValues } from "@/services/securityIntel";
+import securityIntel, { classifyValues, type ListWriteResponse } from "@/services/securityIntel";
 import {
-  INTEL_COLUMNS,
   indicatorCell,
-  indicatorToRow,
   indicatorsToCsv,
   isBlankRow,
   isIntelTable,
-  removalCells,
   rowColumns,
   rowToIndicator,
-  rowsToCsv,
-  rowsWithout,
   type Indicator,
 } from "@/utils/security/intel";
 
@@ -125,31 +120,26 @@ const threatIntel = {
     }
   },
 
-  /** Appends must reuse the table's existing columns: the backend refuses an append whose columns differ. */
-  upload(
+  /** Replaces the whole list with these indicators; only an import the user confirmed may do this. */
+  replaceList(orgId: string, table: string, indicators: Omit<Indicator, "table">[]) {
+    return uploadCsv(orgId, table, indicatorsToCsv(indicators), false).then((res) => {
+      analytics.track("security_intel_indicators_uploaded", {
+        count: indicators.length,
+        append: false,
+      });
+      return res;
+    });
+  },
+
+  /** The server appends to the stored list under its lock and skips indicators it already holds. */
+  async addIndicators(
     orgId: string,
     table: string,
     indicators: Omit<Indicator, "table">[],
-    append: boolean,
-    existingColumns: string[] = [],
-  ) {
-    if (!append || !existingColumns.length) {
-      return uploadCsv(orgId, table, indicatorsToCsv(indicators), append).then((res) => {
-        analytics.track("security_intel_indicators_uploaded", { count: indicators.length, append });
-        return res;
-      });
-    }
-    const rows = indicators.map((i) => indicatorToRow(i, existingColumns));
-    if (rows.some((r) => !r)) throw new RemoveRefused("noIndicatorColumn", 0);
-    return uploadCsv(
-      orgId,
-      table,
-      rowsToCsv(existingColumns, rows as Record<string, string>[]),
-      true,
-    ).then((res) => {
-      analytics.track("security_intel_indicators_uploaded", { count: indicators.length, append });
-      return res;
-    });
+  ): Promise<ListWriteResponse> {
+    const { data } = await securityIntel.addIndicators(orgId, table, indicators);
+    analytics.track("security_intel_indicators_uploaded", { count: data.added, append: true });
+    return data;
   },
 
   /** Registers a CSV feed; the server fetches it in the background. */
@@ -162,23 +152,20 @@ const threatIntel = {
       });
   },
 
-  /** An emptied list stays a header-only table: deleting it would also drop attached pipelines/alerts. */
+  /** The server drops the matching rows from the stored list, keeping its other rows and columns. */
   async removeIndicator(
     orgId: string,
     target: Pick<Indicator, "type" | "indicator" | "table">,
   ): Promise<{ removed: number }> {
-    const read = await this.readTable(orgId, target.table);
-    // The table is rewritten from this read, so any row it may have missed would be lost.
-    if (!read.complete) {
-      throw new RemoveRefused(read.truncated ? "partial" : "unverified", read.rowCount);
+    let data: ListWriteResponse;
+    try {
+      ({ data } = await securityIntel.removeIndicators(orgId, target.table, [target]));
+    } catch (e: any) {
+      if (e?.response?.status === 404) throw new RemoveRefused("notFound");
+      throw e;
     }
-    const classified = await classifyValues(orgId, removalCells(read.raw));
-    const { kept, removed } = rowsWithout(read.raw, target, classified);
-    if (!removed) throw new RemoveRefused("notFound", 0);
-    const columns = read.columns.length ? read.columns : [...INTEL_COLUMNS];
-    await uploadCsv(orgId, target.table, rowsToCsv(columns, kept), false);
-    analytics.track("security_intel_indicator_removed", { count: removed });
-    return { removed };
+    analytics.track("security_intel_indicator_removed", { count: data.removed });
+    return { removed: data.removed };
   },
 };
 
@@ -187,7 +174,7 @@ async function readTableWithin(
   table: string,
   signal: AbortSignal,
 ): Promise<IntelTableRead> {
-  // The window spans all time: removals rewrite the table from this read, so it must miss no row.
+  // The window spans all time, so the page's counts and the room left under the cap miss no row.
   const end = Date.now() * 1000 + 3_600_000_000;
   const name = `"${table.replace(/"/g, '""')}"`;
   const run = (sql: string, size: number) =>
@@ -276,10 +263,7 @@ function uploadCsv(orgId: string, table: string, csv: string, append: boolean) {
 }
 
 export class RemoveRefused extends Error {
-  constructor(
-    public readonly reason: "partial" | "unverified" | "notFound" | "noIndicatorColumn",
-    public readonly rowCount: number,
-  ) {
+  constructor(public readonly reason: "notFound") {
     super(reason);
   }
 }
@@ -290,7 +274,7 @@ export interface IntelTableRead {
   indicators: Indicator[];
   /** True row count of the table, from COUNT(*); the rows read when the count is unknown. */
   rowCount: number;
-  /** Both searches finished whole and the count matches the rows read, so a rewrite loses nothing. */
+  /** Both searches finished whole and the count matches the rows read, so the page saw every row. */
   complete: boolean;
   /** The read stopped at the row limit of a table known to hold more. */
   truncated: boolean;

@@ -34,7 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <li
         v-for="correction in shown"
         :key="correction.id"
-        class="flex min-w-0 items-start gap-3 px-4 py-3"
+        class="flex min-w-0 items-start gap-3 px-4 py-3 max-md:flex-wrap"
         data-test="autoresolve-saved-correction"
         :data-test-value="correction.id"
       >
@@ -44,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm"
           class="shrink-0"
         />
-        <span class="flex min-w-0 flex-1 flex-col gap-1">
+        <span class="flex min-w-0 flex-1 flex-col gap-1 max-md:order-last max-md:basis-full">
           <span class="text-text-body text-compact wrap-anywhere whitespace-pre-wrap">{{
             correction.note
           }}</span>
@@ -76,6 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="canRemove"
           variant="ghost"
           size="xs"
+          class="max-md:ms-auto"
           :loading="removing === correction.id"
           :disabled="!!removing"
           data-test="autoresolve-saved-correction-remove"

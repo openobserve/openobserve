@@ -17,9 +17,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPageLayout :title="t('iam.roles')" icon="shield" bleed>
     <template #subtitle>
-      <span data-test="iam-roles-subtitle">
-        {{ t("iam.rolesPage.subtitle") }}
-      </span>
+      <OTruncatedText data-test="iam-roles-subtitle" class="leading-normal">{{
+        t("iam.rolesPage.subtitle")
+      }}</OTruncatedText>
     </template>
     <template #actions>
       <OButton data-test="iam-roles-add-role-btn" variant="primary" size="sm" @click="addRole">
@@ -125,6 +125,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { computed, onBeforeMount, ref, watch } from "vue";
 import AddRole from "./AddRole.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";

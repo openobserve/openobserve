@@ -126,7 +126,3 @@ export function weekStartOf(c: Civil, firstDay: number): Civil {
   const back = (weekdayOf(c.y, c.mo, c.d) - firstDay + 7) % 7;
   return addDays(dayStart(c.y, c.mo, c.d), -back);
 }
-
-export function sameDate(a: Civil, b: Civil): boolean {
-  return a.y === b.y && a.mo === b.mo && a.d === b.d;
-}

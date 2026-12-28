@@ -150,25 +150,6 @@ export const formatMultiplier = (value: number | undefined | null): string => {
   return `${value >= 10 ? Math.round(value) : trim(value)}×`;
 };
 
-/**
- * What the Failed column prints: an all-clear, or a count.
- *
- * The split follows what each surface is good at: the COLUMN carries the
- * quantity, which is scannable down a column and comparable between rows, and
- * the CHIP carries the reason, which is not. A category word ("all") in the
- * column would restate the chip's claim in vaguer words while throwing the
- * count away — the every-call-failed row already has its chip and its red
- * rail.
- *
- * `"none"` survives for zero because that is the one value where the reader's
- * question really is yes/no — and a bare `0` in a column of counts reads as a
- * measurement, where "none" reads as an all-clear.
- */
-export const failedCellKind = (errors: number | undefined | null): "none" | "count" =>
-  errors === undefined || errors === null || !Number.isFinite(errors) || errors <= 0
-    ? "none"
-    : "count";
-
 /** A count, plus whether it is the whole number or only as much as we could read. */
 export interface DbmCountClaim {
   count: number;

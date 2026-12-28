@@ -58,6 +58,7 @@ pub mod self_reporting;
 pub mod service_graph;
 pub mod service_identity;
 pub mod service_streams;
+pub mod servicenow;
 pub mod session;
 pub mod short_url;
 pub mod slack;

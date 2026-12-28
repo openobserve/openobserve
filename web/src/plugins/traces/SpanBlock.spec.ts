@@ -189,10 +189,6 @@ describe("SpanBlock", () => {
     return wrapper.find('[data-test="span-marker"]');
   };
 
-  it("should mount SpanBlock component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render span block with correct span ID", () => {
     const spanBlock = wrapper.find(`[id="${mockSpan.spanId}"]`);
     expect(spanBlock.exists()).toBe(true);
@@ -630,19 +626,6 @@ describe("SpanBlock", () => {
     it("should expose durationStyle and be an object", () => {
       expect(wrapper.vm.durationStyle).toBeDefined();
       expect(typeof wrapper.vm.durationStyle).toBe("object");
-    });
-
-    it("should update durationStyle when spanBlockWidth changes via onResize", async () => {
-      const el = wrapper.find('[data-test="span-block"]').element;
-      Object.defineProperty(el, "clientWidth", {
-        configurable: true,
-        value: 2048,
-      });
-      await wrapper.vm.onResize();
-
-      const afterStyle = { ...wrapper.vm.durationStyle };
-      // Style object should still be a valid object (no crash)
-      expect(afterStyle).toBeDefined();
     });
   });
 

@@ -31,6 +31,15 @@ import type {
 export const REMOTE_TASK_AUTH_TYPES = ["none", "bearer", "basic", "api_key_header"] as const;
 export const REMOTE_TASK_METHODS = ["POST", "PUT", "PATCH"] as const;
 
+interface WriteOnlyFields {
+  authType: string;
+  token: string;
+  username: string;
+  password: string;
+  signingEnabled: boolean;
+  signingKey: string;
+}
+
 const filled = (message: string) =>
   z.string().refine((value) => value.trim().length > 0, { message });
 
@@ -40,6 +49,15 @@ const boundedNumber = (min: number, max: number, message: string) =>
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed >= min && parsed <= max;
   }, message);
+
+/** Write-only auth and signing fields holding ref text; they are sent verbatim, so the server refuses them. [pure] */
+export function refRefusedFields(values: WriteOnlyFields): (keyof WriteOnlyFields)[] {
+  const fields: (keyof WriteOnlyFields)[] = [];
+  if (values.authType === "bearer" || values.authType === "api_key_header") fields.push("token");
+  if (values.authType === "basic") fields.push("username", "password");
+  if (values.signingEnabled) fields.push("signingKey");
+  return fields.filter((field) => hasRef(String(values[field])));
+}
 
 export const makeRemoteTaskSchema = (
   t: (_key: string) => string,
@@ -145,20 +163,9 @@ export const makeRemoteTaskSchema = (
           t("aiObservability.remoteTasks.form.validation.tokenRequired"),
         );
       }
-      // This auth is stored as task material and sent verbatim, so a ref would go out as text.
-      const refuseRef = (value: string, path: string) => {
-        if (hasRef(value)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [path],
-            message: t(REFUSED_FIELD_KEY),
-          });
-        }
-      };
-      if (values.authType === "bearer" || values.authType === "api_key_header") {
-        refuseRef(values.token, "token");
+      for (const path of refRefusedFields(values)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message: t(REFUSED_FIELD_KEY) });
       }
-      if (values.authType === "basic") refuseRef(values.password, "password");
 
       // A row the user started and abandoned is a validation error rather than a
       // silent drop: a header meant to be sent that never is, is the kind of bug

@@ -40,8 +40,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- Collapsed field list bar -->
         <div
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          @keydown.enter.prevent="collapseFieldList"
+          @keydown.space.prevent="collapseFieldList"
           v-if="!dashboardPanelData.layout.showFieldList && !isMobile"
-          class="bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e"
+          class="focus-visible:ring-focus-ring-accent bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e focus-visible:ring-2 focus-visible:ring-inset"
           data-test="panel-editor-field-list-sidebar-collapsed"
           @click="collapseFieldList"
         >
@@ -362,6 +367,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                         @boxplot-notice-update="handleBoxplotNoticeUpdate"
                         @hostmap-notice-update="handleHostmapNoticeUpdate"
+                        @heatmap-notice-update="handleHeatmapNoticeUpdate"
                         @limit-number-of-series-warning-message-update="
                           handleLimitNumberOfSeriesWarningMessage
                         "
@@ -548,8 +554,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <!-- Collapsed field list bar for custom chart -->
         <div
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          @keydown.enter.prevent="collapseFieldList"
+          @keydown.space.prevent="collapseFieldList"
           v-if="!dashboardPanelData.layout.showFieldList && !isMobile"
-          class="bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e"
+          class="focus-visible:ring-focus-ring-accent bg-surface-panel! border-border-default flex h-full w-12.5 shrink-0 cursor-pointer flex-col items-center justify-start overflow-y-auto border-e focus-visible:ring-2 focus-visible:ring-inset"
           data-test="panel-editor-field-list-sidebar-collapsed"
           @click="collapseFieldList"
         >
@@ -607,7 +618,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="bg-card-glass-bg flex"
               :style="{ height: contentHeight, overflow: 'hidden' }"
             >
-              <div class="scroll flex h-full min-w-0 flex-1 flex-col">
+              <div
+                class="flex h-full min-w-0 flex-1 flex-col overflow-y-auto"
+                data-test="panel-editor-custom-chart-scroll"
+              >
                 <div
                   v-if="isMobile"
                   class="border-border-default flex items-center border-b px-2 py-1.5"
@@ -727,6 +741,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                           @boxplot-notice-update="handleBoxplotNoticeUpdate"
                           @hostmap-notice-update="handleHostmapNoticeUpdate"
+                          @heatmap-notice-update="handleHeatmapNoticeUpdate"
                           @limit-number-of-series-warning-message-update="
                             handleLimitNumberOfSeriesWarningMessage
                           "
@@ -758,7 +773,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- eslint-disable local/no-hardcoded-px -- mixed with vh/vw — vh tracks the window while rem tracks font-size; keep the expression unit-consistent -->
                 <div
                   v-if="resolvedConfig.showQueryEditor"
-                  class="flex flex-col"
+                  class="flex shrink-0 flex-col"
                   :style="{
                     height: 'calc(100vh - var(--navbar-height) - 144px)',
                   }"
@@ -826,6 +841,7 @@ import {
   provide,
   defineAsyncComponent,
   getCurrentInstance,
+  nextTick,
   shallowRef,
   toRef,
   watch,
@@ -843,6 +859,7 @@ import { resolveConfig } from "./types/panelEditor";
 import { withTimeRangeVariables } from "@/utils/dashboard/variables/variablesUtils";
 import { usePanelEditor } from "./composables/usePanelEditor";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { SERIES_OVERRIDE_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
@@ -1028,6 +1045,7 @@ const {
   handleFlameGraphNoticeUpdate,
   handleBoxplotNoticeUpdate,
   handleHostmapNoticeUpdate,
+  handleHeatmapNoticeUpdate,
   metaDataValue,
   seriesDataUpdate,
   collapseFieldList: baseCollapseFieldList,
@@ -1076,6 +1094,8 @@ const seriesOverridePreviewSource = computed(() => {
     metadata: renderer?.metadata,
     resultMetaData: lastResultMetaData.value,
     hiddenQueries: dashboardPanelData.layout.hiddenQueries ?? [],
+    loading: !!renderer?.loading,
+    failed: !!renderer?.errorDetail?.message,
   };
 });
 
@@ -1100,6 +1120,11 @@ const collapseFieldList = (): void => {
   if (isMobile.value && dashboardPanelData.layout.showFieldList) {
     dashboardPanelData.layout.splitter = MOBILE_FIELD_SPLITTER;
   }
+  // The control that had focus is gone after the toggle, so its counterpart takes over.
+  const next = dashboardPanelData.layout.showFieldList
+    ? "panel-field-list-collapse-btn"
+    : "panel-editor-field-list-sidebar-collapsed";
+  nextTick(() => document.querySelector<HTMLElement>(`[data-test="${next}"]`)?.focus());
 };
 // Page init reopens the pane after mount, so on phones only the user's toggle (MOBILE_FIELD_SPLITTER) may open it.
 watch(
@@ -1108,6 +1133,30 @@ watch(
     if (mobile && show && dashboardPanelData.layout.splitter !== MOBILE_FIELD_SPLITTER) {
       dashboardPanelData.layout.splitter = 0;
       dashboardPanelData.layout.showFieldList = false;
+    }
+  },
+  { immediate: true },
+);
+
+// On a narrow page 20% leaves field names a few letters, so the list opens at a third there.
+const narrowPage = useNarrowPage();
+const FIELD_SPLITTER = 20;
+const NARROW_FIELD_SPLITTER = 33;
+// Only a width set here goes back to 20%: a user can drag the list to a third on a wide page.
+let widenedForNarrowPage = false;
+watch(
+  [narrowPage, () => dashboardPanelData.layout.splitter],
+  ([narrow, splitter]) => {
+    if (isMobile.value) return;
+    if (narrow && splitter === FIELD_SPLITTER) {
+      widenedForNarrowPage = true;
+      dashboardPanelData.layout.splitter = NARROW_FIELD_SPLITTER;
+      return;
+    }
+    if (splitter !== NARROW_FIELD_SPLITTER) widenedForNarrowPage = false;
+    if (!narrow && widenedForNarrowPage) {
+      widenedForNarrowPage = false;
+      dashboardPanelData.layout.splitter = FIELD_SPLITTER;
     }
   },
   { immediate: true },
@@ -1263,7 +1312,7 @@ const mainContentContainerStyle = computed<CSSProperties>(() => {
 
 // Splitter limits - logs/build uses [0, 100], others use [0, 20]
 const splitterLimits = computed<[number, number]>(() => {
-  if (isMobile.value) {
+  if (narrowPage.value) {
     return [0, 60];
   }
   if (props.pageType === "logs" || props.pageType === "build") {

@@ -567,7 +567,7 @@ async fn parse_querier_payload(
         }
 
         // Multi stream Search endpoints
-        s if s.ends_with("/_search_multi") || s.ends_with("/_search_multi_stream") => {
+        s if s.ends_with("/_search_multi_stream") => {
             let body = read_payload_bytes(req, "multi search").await?;
             let query = json::from_slice::<MultiStreamRequest>(&body).map_err(|_| {
                 (

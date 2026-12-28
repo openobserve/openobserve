@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { normalizeVariablesForCache, panelKeyDigest } from "./panelKey";
+import { normalizeVariablesForCache } from "./panelKey";
 
 const svc = (overrides: Record<string, unknown>) => ({
   name: "svc",
@@ -26,10 +26,6 @@ const svc = (overrides: Record<string, unknown>) => ({
   isVariablePartialLoaded: true,
   ...overrides,
 });
-const keyWith = (variable: Record<string, unknown>) => ({
-  panelSchema: { id: "p1" },
-  variablesData: [variable],
-});
 
 describe("panel cache key for query variables", () => {
   it("keys 'All' on the values it stands for", () => {
@@ -38,11 +34,13 @@ describe("panel cache key for query variables", () => {
   });
 
   it("does not serve a result saved for an empty list once the list changes", () => {
-    const saved = panelKeyDigest(keyWith(svc({ options: [] })));
-    expect(panelKeyDigest(keyWith(svc({ options: [{ label: "a", value: "a" }] })))).not.toBe(saved);
-    expect(panelKeyDigest(keyWith(svc({ options: [], isVariablePartialLoaded: false })))).not.toBe(
-      saved,
-    );
+    const saved = normalizeVariablesForCache([svc({ options: [] })]);
+    expect(
+      normalizeVariablesForCache([svc({ options: [{ label: "a", value: "a" }] })]),
+    ).not.toEqual(saved);
+    expect(
+      normalizeVariablesForCache([svc({ options: [], isVariablePartialLoaded: false })]),
+    ).not.toEqual(saved);
   });
 
   it("leaves an auto query_values variable keyed on its raw value", () => {

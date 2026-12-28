@@ -140,9 +140,7 @@ const deleteRoute = () => {
 defineExpose({
   picker,
   creating,
-  saveDestination,
   handleCancel,
-  openDeleteDialog,
   deleteRoute,
   dialog,
   pipelineObj,

@@ -27,6 +27,7 @@ import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
 import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
+import type { HeatmapNotice } from "@/utils/dashboard/heatmapDefaults";
 
 /**
  * The notice state a PanelSchemaRenderer host keeps for PanelErrorButtons: server diagnostics,
@@ -43,6 +44,7 @@ export const usePanelNotices = (timezone: () => string) => {
   const flameGraphNotice = shallowRef<FlameGraphNotice | null>(null);
   const boxplotNotice = shallowRef<BoxplotNotice | null>(null);
   const hostmapNotice = shallowRef<HostmapNotice | null>(null);
+  const heatmapNotice = shallowRef<HeatmapNotice | null>(null);
   // Writable, so a host can still clear it with its other warnings.
   const maxQueryRangeWarning = ref("");
 
@@ -98,6 +100,10 @@ export const usePanelNotices = (timezone: () => string) => {
     hostmapNotice.value = notice;
   };
 
+  const handleHeatmapNoticeUpdate = (notice: HeatmapNotice | null) => {
+    heatmapNotice.value = notice;
+  };
+
   const resetNotices = () => {
     resultMetadata.value = null;
     panelDiagnostics.value = null;
@@ -109,6 +115,7 @@ export const usePanelNotices = (timezone: () => string) => {
     flameGraphNotice.value = null;
     boxplotNotice.value = null;
     hostmapNotice.value = null;
+    heatmapNotice.value = null;
     maxQueryRangeWarning.value = "";
   };
 
@@ -122,6 +129,7 @@ export const usePanelNotices = (timezone: () => string) => {
     flameGraphNotice: flameGraphNotice.value,
     boxplotNotice: boxplotNotice.value,
     hostmapNotice: hostmapNotice.value,
+    heatmapNotice: heatmapNotice.value,
     serverPartial: panelDiagnostics.value?.serverPartial ?? false,
     rowsCapped: panelDiagnostics.value?.rowsCapped ?? false,
     serverPartialReasons: panelDiagnostics.value?.partialReasons ?? [],
@@ -137,6 +145,7 @@ export const usePanelNotices = (timezone: () => string) => {
     flameGraphNotice,
     boxplotNotice,
     hostmapNotice,
+    heatmapNotice,
     maxQueryRangeWarning,
     noticeProps,
     handleResultMetadataUpdate,
@@ -149,6 +158,7 @@ export const usePanelNotices = (timezone: () => string) => {
     handleFlameGraphNoticeUpdate,
     handleBoxplotNoticeUpdate,
     handleHostmapNoticeUpdate,
+    handleHeatmapNoticeUpdate,
     resetNotices,
   };
 };

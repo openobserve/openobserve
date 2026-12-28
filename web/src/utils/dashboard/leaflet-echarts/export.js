@@ -1,1 +1,0 @@
-export { LeafletComponent } from "./lmap";

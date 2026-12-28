@@ -343,6 +343,8 @@ mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
 mod m20261231_000022_retire_workflows;
 mod m20261231_000022_secret_store_integration;
 mod m20261231_000023_add_autoresolve_run_incident_index;
+mod m20261231_000024_add_row_labels_to_alert_incident_alerts;
+mod m20261231_000025_service_streams_id_to_varchar;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -582,6 +584,26 @@ pub(crate) async fn create_service_identity_tables_for_test(
     m20261220_000001_create_service_identity_tables::Migration
         .up(&SchemaManager::new(db))
         .await
+}
+
+/// The service_streams table as the migrations leave it: jsonb columns on PostgreSQL.
+#[cfg(test)]
+pub(crate) async fn create_service_streams_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
+    let steps: [Box<dyn MigrationTrait>; 6] = [
+        Box::new(m20260318_000001_recreate_service_streams_schema::Migration),
+        Box::new(m20260318_000004_add_set_id_to_service_streams::Migration),
+        Box::new(m20260318_000005_add_all_dimensions_to_service_streams::Migration),
+        Box::new(m20260326_000001_add_field_name_mapping_to_service_streams::Migration),
+        Box::new(m20260915_000001_add_profiles_streams_to_service_streams::Migration),
+        Box::new(m20261231_000025_service_streams_id_to_varchar::Migration),
+    ];
+    for step in steps {
+        step.up(&manager).await?;
+    }
+    Ok(())
 }
 
 /// `create_user_tables` needs these too: removing a user or membership deletes its AI memory.
@@ -1135,6 +1157,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000022_retire_workflows::Migration),
             Box::new(m20261231_000022_secret_store_integration::Migration),
             Box::new(m20261231_000023_add_autoresolve_run_incident_index::Migration),
+            Box::new(m20261231_000024_add_row_labels_to_alert_incident_alerts::Migration),
+            Box::new(m20261231_000025_service_streams_id_to_varchar::Migration),
         ]
     }
 }
@@ -1342,6 +1366,11 @@ mod tests {
         (207, "m20261231_000022_retire_workflows"),
         (208, "m20261231_000022_secret_store_integration"),
         (209, "m20261231_000023_add_autoresolve_run_incident_index"),
+        (
+            210,
+            "m20261231_000024_add_row_labels_to_alert_incident_alerts",
+        ),
+        (211, "m20261231_000025_service_streams_id_to_varchar"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1783,6 +1812,10 @@ mod tests {
             (
                 "m20261231_000018_create_push_relay_registration",
                 "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
+            ),
+            (
+                "m20260318_000001_recreate_service_streams_schema",
+                "m20261231_000025_service_streams_id_to_varchar",
             ),
         ] {
             assert!(

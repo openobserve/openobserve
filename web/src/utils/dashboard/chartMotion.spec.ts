@@ -16,20 +16,17 @@
 import * as echarts from "echarts";
 import { describe, expect, it } from "vitest";
 import { withoutEntrance } from "./chartMotion";
-import { convertServiceGraphToTree } from "@/utils/traces/convertTraceData";
+import { convertTraceServiceMapData } from "@/utils/traces/convertTraceData";
 
 describe("withoutEntrance", () => {
-  it("zeroes the service graph tree's entrance and keeps a 1 ms update", () => {
-    const graph = {
-      nodes: [
-        { id: "a", label: "a", requests: 1, errors: 0, errorRate: 0 },
-        { id: "b", label: "b", requests: 1, errors: 0, errorRate: 0 },
-      ],
-      edges: [{ from: "a", to: "b", total_requests: 1, failed_requests: 0 }],
+  it("zeroes a tree's entrance and keeps a 1 ms update", () => {
+    const tree = {
+      type: "tree",
+      data: [{ name: "a", children: [{ name: "b" }] }],
+      animationDuration: 550,
+      animationDurationUpdate: 750,
     };
-    const { options } = convertServiceGraphToTree(graph as any, "horizontal");
-    const tree = (options.series as Record<string, unknown>[])[0];
-    expect(tree).toMatchObject({ animationDuration: 550, animationDurationUpdate: 750 });
+    const options = { series: [tree] };
 
     const still = withoutEntrance(options);
     expect(still).toMatchObject({ animationDuration: 0, animationDurationUpdate: 0 });
@@ -40,32 +37,18 @@ describe("withoutEntrance", () => {
   });
 
   it("redraws a tree that drops a parent with children, leaving no old node or line behind", async () => {
-    const node = (id: string) => ({ id, label: id, requests: 1, errors: 0, error_rate: 0 });
-    const edge = (from: string, to: string) => ({
-      from,
-      to,
-      total_requests: 1,
-      failed_requests: 0,
-    });
-    const full = {
-      nodes: ["lg", "fp", "fe", "co", "pay", "orders", "acc"].map(node),
-      edges: [
-        edge("lg", "fp"),
-        edge("fp", "fe"),
-        edge("fe", "co"),
-        edge("co", "pay"),
-        edge("orders", "acc"),
-      ],
-    };
-    const filtered = { nodes: [node("co"), node("pay")], edges: [edge("co", "pay")] };
+    type Item = { name: string; children: Item[] };
+    const at = (name: string, ...children: Item[]): Item => ({ name, children });
+    const full = [at("lg", at("fp", at("fe", at("co", at("pay"))))), at("orders", at("acc"))];
+    const filtered = [at("co", at("pay"))];
     const chart = echarts.init(null as any, null, {
       renderer: "svg",
       ssr: true,
       width: 800,
       height: 600,
     });
-    const render = (graph: typeof full) =>
-      chart.setOption(withoutEntrance(convertServiceGraphToTree(graph, "horizontal").options), {
+    const render = (roots: Item[]) =>
+      chart.setOption(withoutEntrance(convertTraceServiceMapData(roots, -1, true).options), {
         notMerge: true,
       });
 

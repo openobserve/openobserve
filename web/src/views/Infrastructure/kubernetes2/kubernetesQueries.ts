@@ -451,15 +451,20 @@ export const POD_ANCHOR = "kube_pod_status_phase";
 
 export const EVENTS_STREAM = "k8s_events";
 
+const EVENTS_STREAM_SUFFIX = `_${EVENTS_STREAM}`;
+
+// Orgs that route events per team name their streams <team>_k8s_events.
+export const isEventsStream = (name: string) =>
+  name === EVENTS_STREAM || name.endsWith(EVENTS_STREAM_SUFFIX);
+
+export const quoteStream = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
 // Absent under a present pod anchor means "no container is in that state", so the result is empty, not unknown.
 export const SPARSE_STREAMS: ReadonlySet<string> = new Set([
   "kube_pod_container_status_waiting_reason",
   "kube_pod_container_resource_limits",
   "kube_pod_container_status_terminated_reason",
 ]);
-
-// The openobserve-collector chart drops this stream, so its absence says nothing about OOMs.
-export const OPTIONAL_STREAM = "kube_pod_container_status_last_terminated_reason";
 
 export const DETECTION_STREAMS: readonly string[] = [
   "kube_pod_status_phase",
@@ -509,9 +514,6 @@ export const detailQueries = (kind: DetailKind): QueryId[] => {
 export const escapeLabel = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
 export const regexEscape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-export const podTrendQuery = (metric: string, target: TrendTarget) =>
-  `sum(${metric}{${podMatchers(target)}})`;
 
 export const podMatchers = (target: TrendTarget) => {
   const matchers: string[] = [];

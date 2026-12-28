@@ -20,11 +20,7 @@ import {
   type EditAlertRoute,
 } from "@/components/alert_calibration/alertEditorLink";
 import type { ApplyCopy } from "@/components/alert_calibration/applySuggestion";
-import {
-  ALERT_PREFILL_VERSION,
-  type AlertEditFocus,
-  type AlertEditHandoff,
-} from "@/ts/interfaces/alertPrefill";
+import { ALERT_PREFILL_VERSION, type AlertEditHandoff } from "@/ts/interfaces/alertPrefill";
 import { gt } from "@/types/i18n";
 import {
   AUTOOBSERVE_PREFILL,
@@ -34,8 +30,6 @@ import {
 import { writeAlertEditHandoff } from "@/utils/alerts/alertPrefillStorage";
 import { isAutoObserveBuild } from "@/utils/alerts/prefill/fromAutoObserve";
 
-export type ReviewFocus = "query" | "threshold" | "settings";
-
 export interface HandoffOptions {
   /** The alert's name, which the folder lookup needs; without it the editor picks the folder. */
   alertName?: string | null;
@@ -44,13 +38,6 @@ export interface HandoffOptions {
   /** False once the click is stale, such as after an org switch, so a late lookup writes nothing. */
   isCurrent?: () => boolean;
 }
-
-// The editor has no settings field to focus, the same call calibration's Review settings makes.
-const FOCUS: Record<ReviewFocus, AlertEditFocus | null> = {
-  query: "query",
-  threshold: "threshold",
-  settings: null,
-};
 
 const orgOf = (): string => String(store.state.selectedOrganization?.identifier ?? "");
 
@@ -70,20 +57,6 @@ const routeTo = async (alertId: string, alertName?: string | null): Promise<Edit
 const names = (list: string[] | undefined): string[] => [
   ...new Set((list ?? []).filter((name) => typeof name === "string" && name !== "")),
 ];
-
-/** Review query / threshold / settings: opens the alert's editor at that field; nothing changes until Save. */
-export const reviewTarget = async (
-  alertId: string,
-  focus: ReviewFocus,
-  opts: HandoffOptions = {},
-): Promise<EditAlertRoute | null> => {
-  if (!isAutoObserveBuild() || !alertId) return null;
-  const route = await routeTo(alertId, opts.alertName);
-  if (opts.isCurrent && !opts.isCurrent()) return null;
-  const field = FOCUS[focus];
-  writeAlertEditHandoff(field ? { ...handoffFor(alertId), focus: field } : handoffFor(alertId));
-  return route;
-};
 
 /** Choose who gets notified: opens the editor at destinations, with the suggested ones filled in when there are any. */
 export const destinationHandoff = async (

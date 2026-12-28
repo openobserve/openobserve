@@ -401,8 +401,9 @@ interface OTableRowAction<TData = any> {
   icon: IconName | ((row: TData) => IconName);
   onSelect: (row: TData) => void;
   visible?: (row: TData) => boolean;
+  items?: (row: TData) => { id: string; label: I18nText; description?: I18nText; disabled?: boolean | I18nText; onSelect: () => void }[]; // choices of this action
   disabled?: (row: TData) => boolean | I18nText; // true, or the reason shown in the tooltip
-  inline?: boolean; // stays inline when more than three exist; at most two are honoured
+  inline?: boolean | ((row: TData) => boolean); // stays inline when more than three exist; at most two are honoured
   tone?: "destructive" | "success" | ((row: TData) => "destructive" | "success" | undefined);
   shortcut?: string | ((row: TData) => string); // data-row-action it answers; defaults to id
   loading?: (row: TData) => boolean | { label?: I18nText; dataTest?: string }; // spinner replaces the button
@@ -414,6 +415,9 @@ interface OTableRowAction<TData = any> {
 - md and up: up to three visible actions are inline, end-aligned. More than three:
   two inline (those marked `inline`, else the first two) plus a "More actions" menu.
 - Below md: one kebab holds every visible action in the same order.
+- **`items(row)`** gives an action several choices: it shows only when it returns at
+  least one; one item runs directly, two or more open a dropdown from the inline button
+  (`<data-test>-item-<id>`) or an `ODropdownSub` in the menu (`<data-test>-menu`).
 - **A two-state action is one entry** (Enable/Disable, Block/Unblock): `label`, `icon`,
   `tone` and `shortcut` read the row. `tone: "destructive"` is for a non-delete action
   that destroys or stops something (Cancel query, Disable); `"success"` for its

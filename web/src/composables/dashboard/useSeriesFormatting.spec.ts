@@ -16,6 +16,7 @@
 import { convertStateTimelineData } from "@/utils/dashboard/convertStateTimelineData";
 import { describe, expect, it } from "vitest";
 import {
+  drawsSeriesLine,
   emptySeriesOverrideDraft,
   getLegendSeriesNames,
   getSeriesMatchNames,
@@ -27,6 +28,7 @@ import {
   serializeSeriesOverride,
   serializeSeriesOverrides,
   seriesPatternError,
+  seriesStyleErrors,
   toSeriesOverrideDraft,
   withoutHiddenQueries,
   withSeriesOverrideEntries,
@@ -394,5 +396,59 @@ describe("series style drafts", () => {
       config: [{ type: "draw_style", value: "area" }],
     });
     expect(serializeSeriesOverride(draft)).toBeNull();
+  });
+});
+
+describe("seriesStyleErrors", () => {
+  const draftWith = (style: Record<string, unknown>) => {
+    const draft = emptySeriesOverrideDraft("name", "api");
+    return { ...draft, style: { ...draft.style, ...style } };
+  };
+
+  it.each([
+    ["", false],
+    ["  ", false],
+    ["0", false],
+    ["2.5", false],
+    ["20", false],
+    ["20.5", true],
+    ["-5", true],
+    ["abc", true],
+  ])("line width %j out of range: %s", (lineWidth, expected) => {
+    expect(seriesStyleErrors(draftWith({ lineWidth }), "line").lineWidth).toBe(expected);
+  });
+
+  it.each([
+    ["", false],
+    ["0", false],
+    ["100", false],
+    ["250", true],
+    ["-1", true],
+    ["1e3", true],
+  ])("fill opacity %j out of range: %s", (fillOpacity, expected) => {
+    expect(seriesStyleErrors(draftWith({ fillOpacity }), "area").fillOpacity).toBe(expected);
+  });
+
+  it("checks only the fields the dialog shows for the chart type", () => {
+    const bad = draftWith({ lineWidth: "-5", fillOpacity: "250" });
+    expect(seriesStyleErrors(bad, "bar")).toEqual({ lineWidth: false, fillOpacity: true });
+    expect(
+      seriesStyleErrors({ ...bad, style: { ...bad.style, drawStyle: "line" } }, "bar"),
+    ).toEqual({ lineWidth: true, fillOpacity: true });
+    expect(seriesStyleErrors(bad, "pie")).toEqual({ lineWidth: false, fillOpacity: false });
+  });
+});
+
+describe("drawsSeriesLine", () => {
+  it.each([
+    ["line", null, true],
+    ["area-stacked", null, true],
+    ["bar", null, false],
+    ["h-stacked", null, false],
+    ["bar", "line", true],
+    ["line", "bars", false],
+    ["line", "points", false],
+  ])("%s drawn as %s draws a line: %s", (chartType, drawStyle, expected) => {
+    expect(drawsSeriesLine(chartType, drawStyle as any)).toBe(expected);
   });
 });

@@ -50,5 +50,5 @@ export function useScrollEndFade(root: Ref<HTMLElement | null>, selector: string
   onMounted(() => attach(root.value));
   onBeforeUnmount(detach);
 
-  return { visible, box, measure, refresh: () => attach(root.value) };
+  return { visible, box, measure };
 }

@@ -179,15 +179,7 @@ pub async fn save(
 )]
 pub async fn get(Path(org_id): Path<String>) -> Response {
     match openobserve_org_storage::get_redacted_config(&org_id).await {
-        Ok(Some(v)) => {
-            let data_json: serde_json::Value = serde_json::from_str(&v.data).unwrap();
-            HttpResponse::json(GetOrgStorageResponse {
-                provider: Some(v.provider_type),
-                data: data_json,
-                created_at: v.created_at,
-                updated_at: v.updated_at,
-            })
-        }
+        Ok(Some(v)) => stored_config_response(&org_id, v),
         Ok(None) => HttpResponse::json(GetOrgStorageResponse {
             provider: None,
             data: serde_json::Value::Null,
@@ -306,5 +298,47 @@ fn refused_or_bad_request(e: anyhow::Error) -> Response {
     match e.downcast_ref::<SecretError>() {
         Some(code) => openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string()),
         None => HttpResponse::bad_request(e),
+    }
+}
+
+/// A cached row whose config cannot be read (one that failed to decrypt) answers 500, never panics.
+fn stored_config_response(org_id: &str, v: OrgStorageProvider) -> Response {
+    match serde_json::from_str::<serde_json::Value>(&v.data) {
+        Ok(data) => HttpResponse::json(GetOrgStorageResponse {
+            provider: Some(v.provider_type),
+            data,
+            created_at: v.created_at,
+            updated_at: v.updated_at,
+        }),
+        Err(e) => {
+            log::error!("[org_storage] org {org_id}: stored storage config cannot be read: {e}");
+            HttpResponse::internal_error("stored storage config cannot be read")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+
+    use super::*;
+
+    #[test]
+    fn an_unreadable_cached_config_answers_500_instead_of_panicking() {
+        let row = |provider_type, data: &str| OrgStorageProvider {
+            org_id: "o".to_string(),
+            provider_type,
+            created_at: 1,
+            updated_at: 1,
+            data: data.to_string(),
+        };
+        // An undecryptable row is cached with empty data, which the role-ARN redaction passes on.
+        let unreadable = ProviderType::AwsRoleArn.redact("").unwrap();
+
+        let broken = stored_config_response("o", row(ProviderType::AwsRoleArn, &unreadable));
+        let fine = stored_config_response("o", row(ProviderType::AwsRoleArn, "{}"));
+
+        assert_eq!(broken.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(fine.status(), StatusCode::OK);
     }
 }

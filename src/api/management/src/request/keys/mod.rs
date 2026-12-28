@@ -625,10 +625,14 @@ async fn save_with_ref(user: &str, entry: CipherEntry, update: bool) -> Result<(
         entry.name
     );
     secret_refs::save(user, entry, update).await?;
-    infra::coordinator::get_coordinator()
+    // The row is committed, so the save succeeded; other nodes pick it up within one rebuild.
+    if let Err(e) = infra::coordinator::get_coordinator()
         .await
         .put(&event, bytes::Bytes::new(), true, None)
-        .await?;
+        .await
+    {
+        log::error!("announcing the saved cipher key {event} failed: {e}");
+    }
     Ok(())
 }
 

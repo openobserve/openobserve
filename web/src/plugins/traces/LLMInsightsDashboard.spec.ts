@@ -18,7 +18,7 @@
 // Focused tests for `LLMInsightsDashboard.vue` — covers the dashboard's
 // single fetch entry point (`loadInsights`), the wrapper exposed for
 // the parent (`refresh`), and the stream-change handler. The pure
-// helpers (`computeTrend`, `splitNumberWithUnit`, etc.) are tested in
+// helpers (`splitNumberWithUnit`, etc.) are tested in
 // `llmInsightsDashboard.utils.spec.ts`; the composable's fetch flow is
 // tested in `composables/useLLMInsights.spec.ts`. This file pins the
 // thin glue that lives in the SFC.

@@ -17,7 +17,7 @@
           <OSearchInput
             v-model="memberFilter"
             clearable
-            class="min-w-0 flex-1 max-md:min-w-40"
+            class="min-w-0 flex-1 max-md:min-w-32"
             :placeholder="t('oncall.memberSearchShort')"
             data-test="oncall-members-search"
           />

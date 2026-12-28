@@ -25,6 +25,7 @@ use config::{
     meta::{
         alerts::{content_spec::ContentSpec, notification_kind::NotificationKind},
         destinations::{Template, TemplateKind, TemplateType},
+        secret_refs::mentions_secrets,
     },
 };
 use db::{
@@ -111,6 +112,12 @@ pub async fn save(
 ) -> Result<Template, TemplateError> {
     if template.body.is_empty() {
         return Err(TemplateError::EmptyBody);
+    }
+    // No slot resolves a template, so a ref here would be sent as its text.
+    let titled_ref =
+        matches!(&template.template_type, TemplateType::Email { title } if mentions_secrets(title));
+    if titled_ref || mentions_secrets(&template.body) {
+        return Err(TemplateError::SecretRef("ref_not_allowed"));
     }
     if !name.is_empty() {
         template.name = name.to_owned();
@@ -885,6 +892,39 @@ mod tests {
                 matches!(err, TemplateError::ReservedName(ref n) if n == name),
                 "{name}: {err}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_secret_ref_in_a_template_is_refused_with_ref_not_allowed() {
+        let body_ref = Template {
+            org_id: "acme".to_string(),
+            body: r#"{"text":"{alert_name}","key":"{{secrets.PD_KEY}}"}"#.to_string(),
+            ..Default::default()
+        };
+        let title_ref = Template {
+            org_id: "acme".to_string(),
+            body: "hello".to_string(),
+            template_type: TemplateType::Email {
+                title: "alert {{ secret.X }}".to_string(),
+            },
+            ..Default::default()
+        };
+        for template in [body_ref, title_ref] {
+            let err = save("with_ref", template, None, None, true)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, TemplateError::SecretRef("ref_not_allowed")),
+                "{err}"
+            );
+            let resp = crate::http::template_error_response(err);
+            assert_eq!(resp.status(), axum::http::StatusCode::BAD_REQUEST);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["secret_error"], "ref_not_allowed");
         }
     }
 

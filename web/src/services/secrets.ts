@@ -45,6 +45,15 @@ export interface SecretItem {
   used_by: SecretUsedBy;
   /** Whether the caller may put this secret in a ref; listing it needs a different right. */
   can_use: boolean;
+  /** Absent from an older server; treated as false, so the row hides the action. */
+  can_update?: boolean;
+  can_delete?: boolean;
+}
+
+export interface SecretListResponse {
+  secrets: SecretItem[];
+  /** Whether the caller may create a secret; absent means yes. */
+  can_create?: boolean;
 }
 
 export interface CreateSecretRequest {
@@ -114,7 +123,7 @@ const backend = (org: string, id: string) => `${backends(org)}/${encodeURICompon
 const quiet = { silentForbidden: true };
 
 const secrets = {
-  list: (org: string) => http().get<{ secrets: SecretItem[] }>(base(org), quiet),
+  list: (org: string) => http().get<SecretListResponse>(base(org), quiet),
   create: (org: string, body: CreateSecretRequest) => http().post(base(org), body, quiet),
   update: (org: string, id: string, body: UpdateSecretRequest) =>
     http().put(one(org, id), body, quiet),

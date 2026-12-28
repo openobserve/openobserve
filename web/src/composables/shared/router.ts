@@ -1701,6 +1701,7 @@ const useRoutes = () => {
       path: "/:catchAll(.*)*",
       name: "notFound",
       component: Error404,
+      props: { fullPage: true },
       meta: {
         keepAlive: true,
         titleKey: "routeTitles.notFound",

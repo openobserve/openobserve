@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -12,7 +12,7 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import threatIntel, { RemoveRefused, type IntelTable } from "@/services/threat_intel";
+import threatIntel, { type IntelTable } from "@/services/threat_intel";
 import securityIntel, { MAX_LIST_INDICATORS } from "@/services/securityIntel";
 import { INDICATOR_TYPES, INTEL_SEVERITIES, intelTableName } from "@/utils/security/intel";
 import {
@@ -27,8 +27,6 @@ const props = defineProps<{
   tables: IntelTable[];
   /** `type:indicator` keys already in each list, for de-duplication. */
   existingKeys: Record<string, string[]>;
-  /** Stored columns per list; an append must use exactly these. */
-  tableColumns: Record<string, string[]>;
   /** Lists whose stored rows or feed status the page could not confirm; nothing may be appended. */
   unwritableTables: string[];
   /** The page's list inventory is loaded; until then nothing about the target is known. */
@@ -42,6 +40,19 @@ const store = useStore();
 const { canAuthor } = useSecurityAccess();
 const shown = computed(() => props.open && canAuthor.value);
 const FORM_ID = "security-intel-add-form";
+let disposed = false;
+onBeforeUnmount(() => (disposed = true));
+/** Bumped when the dialog closes, so a submission from before the close writes and closes nothing. */
+let submission = 0;
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) submission += 1;
+  },
+);
+/** The page closed or the org changed since `org` was pinned, so a write would land elsewhere. */
+const stale = (org: string, run: number) =>
+  disposed || run !== submission || store.state.selectedOrganization?.identifier !== org;
 
 const schema = makeIntelAddSchema(t);
 // Feeds are refreshed by the server and cannot take pasted rows, so default to a hand-kept list.
@@ -64,7 +75,9 @@ const expiryOptions = computed(() =>
 );
 
 async function onSubmit(value: IntelAddForm) {
-  if (!canAuthor.value) return;
+  const org: string = store.state.selectedOrganization?.identifier ?? "";
+  if (!canAuthor.value || !org) return;
+  const run = ++submission;
   const table = intelTableName(value.list);
   const existing = props.tables.find((tb) => tb.name === table);
   if (existing?.feed) {
@@ -86,7 +99,7 @@ async function onSubmit(value: IntelAddForm) {
   let checked;
   try {
     checked = (
-      await securityIntel.validate(store.state.selectedOrganization.identifier, {
+      await securityIntel.validate(org, {
         text: value.indicators,
         forced_type: value.type === "auto" ? null : value.type,
         held,
@@ -99,6 +112,7 @@ async function onSubmit(value: IntelAddForm) {
     });
     return;
   }
+  if (stale(org, run)) return;
   const parsed = checked.parsed ?? { valid: [], invalid: [], duplicates: 0 };
   if (parsed.invalid.length) {
     const sample = parsed.invalid
@@ -151,8 +165,8 @@ async function onSubmit(value: IntelAddForm) {
   const days = Number(value.expiry);
   const expiresAt = days ? new Date(now.getTime() + days * 86_400_000).toISOString() : "";
   try {
-    await threatIntel.upload(
-      store.state.selectedOrganization.identifier,
+    const res = await threatIntel.addIndicators(
+      org,
       table,
       fresh.map((v) => ({
         indicator: v.indicator,
@@ -164,26 +178,22 @@ async function onSubmit(value: IntelAddForm) {
         addedAt: now.toISOString(),
         expiresAt,
       })),
-      // Always append: a list created after this page loaded must never be replaced by an add.
-      true,
-      props.tableColumns[table] ?? [],
     );
-    const dupes = parsed.valid.length - fresh.length;
+    // The server also skips indicators someone added since this page read the list.
+    const dupes = parsed.valid.length - res.added;
     toast({
       variant: "success",
       message: dupes
-        ? t("siem.intel.form.addedSkippedDupes", { n: fresh.length, table, dupes }, fresh.length)
-        : t("siem.intel.form.added", { n: fresh.length, table }, fresh.length),
+        ? t("siem.intel.form.addedSkippedDupes", { n: res.added, table, dupes }, res.added)
+        : t("siem.intel.form.added", { n: res.added, table }, res.added),
     });
     emit("saved", table);
-    emit("update:open", false);
+    // A later form opened while this write ran is not this submission's to close.
+    if (run === submission) emit("update:open", false);
   } catch (e: any) {
     toast({
       variant: "error",
-      message:
-        e instanceof RemoveRefused
-          ? t("siem.intel.form.noIndicatorColumnIn", { table })
-          : (e?.response?.data?.message ?? e?.message ?? t("siem.intel.form.saveFailed")),
+      message: e?.response?.data?.message ?? e?.message ?? t("siem.intel.form.saveFailed"),
     });
   }
 }

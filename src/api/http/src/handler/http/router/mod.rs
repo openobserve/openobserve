@@ -1149,6 +1149,7 @@ fn audits_itself(path: &str) -> bool {
     path.ends_with("ai/chat_stream")
         || path.ends_with("ai/toolsets/_discover")
         || path.ends_with("ai/memory/agent_edits")
+        || path.ends_with("ai/toolsets/evaluate")
         || sso_binding_write(path)
         || toolset_sign_in_or_shared_app_write(path)
 }
@@ -1642,8 +1643,8 @@ pub async fn root_session_audit_middleware(request: Request, next: Next) -> Resp
     audit_middleware(request, next).await
 }
 
-/// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
-/// checks each tool, and `agent_edits` checks the internal secret and the running turn.
+/// The assistant's own routes, `/{org}/mcp`, and the secret-checked `agent_edits` and
+/// `toolsets/evaluate` run their own checks.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
@@ -1653,6 +1654,7 @@ fn assistant_approval_exempt(path: &str) -> bool {
             | [_org, "ai", "confirm", _]
             | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
+            | ["v2", _org, "ai", "toolsets", "evaluate"]
     )
 }
 
@@ -2232,6 +2234,10 @@ fn autoobserve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoobserve/review", get(autoobserve::review::get_review))
         .route("/v2/{org_id}/autoobserve/review/{decision_kind}/{cohort_id}", put(autoobserve::review::put_verdict))
         .route("/v2/{org_id}/autoobserve/settings/paging", get(autoobserve::paging::get_paging_settings).put(autoobserve::paging::put_paging_settings))
+        // The mode is an org setting, so its routes sit under the org settings path.
+        .route("/{org_id}/settings/autoobserve", get(organization::autoobserve_mode::get_mode).put(organization::autoobserve_mode::put_mode))
+        .route("/{org_id}/settings/autoobserve/pause", post(organization::autoobserve_mode::pause))
+        .route("/{org_id}/settings/autoobserve/resume", post(organization::autoobserve_mode::resume))
 }
 
 #[cfg(feature = "enterprise")]
@@ -2661,6 +2667,8 @@ fn service_route_table() -> Router {
         .route("/{org_id}/alerts/destinations/{destination_name}", get(alerts::destinations::get_destination).put(alerts::destinations::update_destination).delete(alerts::destinations::delete_destination))
         .route("/{org_id}/alerts/destinations/test", post(alerts::destinations::test_destination))
         .route("/{org_id}/alerts/destinations/jira/setup", post(alerts::destinations::jira_setup))
+        .route("/{org_id}/alerts/destinations/{destination_name}/test", post(alerts::destinations::test_named_destination))
+        .route("/{org_id}/alerts/destinations/{destination_name}/jira/setup", post(alerts::destinations::named_jira_setup))
         .route("/{org_id}/alerts/destinations/{destination_name}/test_send", post(alerts::destinations::test_send))
         .route("/{org_id}/alerts/destinations/bulk", delete(alerts::destinations::delete_destination_bulk))
 
@@ -2684,6 +2692,9 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/intel/sweep", post(security::intel::sweep))
             .route("/{org_id}/security/intel/sightings", post(security::intel::sightings))
             .route("/{org_id}/security/intel/validate", post(security::intel::validate))
+            // Indicator writes run on an ingester, under a per-list lock, from the stored rows
+            .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators))
+            .route("/{org_id}/security/intel/lists/{table}/indicators/remove", post(security::intel_lists::remove_indicators))
             // Investigation reads (Security GET); every search runs with the caller's own permissions
             .route("/{org_id}/security/entities", post(security::investigate::list_entities))
             .route("/{org_id}/security/entities/graph", post(security::investigate::get_entity_graph))
@@ -2702,6 +2713,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/sources/{stream_name}/include", post(security::sources::set_inclusion))
             .route("/{org_id}/security/sources/{stream_name}/source_type", post(security::sources::set_source_type))
             .route("/{org_id}/security/sources/{stream_name}/schema", get(security::sources::get_source_schema))
+            .route("/{org_id}/security/sources/{stream_name}/columns", post(security::sources::add_columns))
             // Sigma catalog, compiler and ATT&CK coverage: reads, compile is POST only for the body
             .route("/{org_id}/security/sigma/catalog", get(security::sigma::get_catalog))
             .route("/{org_id}/security/sigma/compile", post(security::sigma::compile))
@@ -3512,6 +3524,7 @@ fn ai_routes() -> Router {
         .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
         .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
         .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+        .route("/v2/{org_id}/ai/toolsets/evaluate", post(ai::toolset_calls::evaluate))
 }
 
 /// Registered in both builds so OSS answers the handlers' 403 enterprise-only stub, not a 404.
@@ -3628,7 +3641,6 @@ fn search_routes_with(llm_eval: bool) -> Router {
         .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
     let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
     let router = stream_routes
-        .route("/{org_id}/_search_multi", post(search::multi_streams::search_multi))
         .route("/{org_id}/_search_multi_stream", post(search::multi_streams::search_multi_stream))
         .route("/{org_id}/prometheus/api/v1/label/{label_name}/values", get(promql::label_values))
         .route("/v2/{org_id}/downtimes/resources", post(downtimes::downtime_resources))
@@ -5862,6 +5874,7 @@ mod tests {
         assert!(audits_itself("api/acme/ai/toolsets/_discover"));
         assert!(audits_itself("api/acme/ai/chat_stream"));
         assert!(audits_itself("api/v2/acme/ai/memory/agent_edits"));
+        assert!(audits_itself("api/v2/acme/ai/toolsets/evaluate"));
         assert!(!audits_itself("api/acme/ai/toolsets"));
         assert!(!audits_itself("api/acme/ai/toolsets/t1"));
         for write in ["seed", "allow", "remap", "republish", "binding-id"] {
@@ -7768,6 +7781,53 @@ mod tests {
         assert!(post["responses"]["403"].is_object(), "{post}");
     }
 
+    #[test]
+    fn the_named_destination_tests_are_published_as_updates_with_their_403_and_404() {
+        let spec = serde_json::to_value(super::openapi::ApiDoc::openapi()).unwrap();
+        for (action, id) in [
+            ("test", "TestNamedDestination"),
+            ("jira/setup", "NamedJiraDestinationSetup"),
+        ] {
+            let path = format!("/api/{{org_id}}/alerts/destinations/{{destination_name}}/{action}");
+            let post = &spec["paths"][&path]["post"];
+            assert_eq!(post["operationId"], id, "{post}");
+            assert_eq!(post["x-o2-ratelimit"]["operation"], "update", "{post}");
+            assert_eq!(post["x-o2-mcp"]["enabled"], false, "{post}");
+            for status in ["403", "404"] {
+                assert!(post["responses"][status].is_object(), "{status} {post}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_destination_named_test_or_jira_never_shadows_the_literal_test_routes() {
+        const NAMED_TEST: &str = "/{org_id}/alerts/destinations/{destination_name}/test";
+        const NAMED_JIRA: &str = "/{org_id}/alerts/destinations/{destination_name}/jira/setup";
+
+        let app = service_route_table().route_layer(middleware::from_fn(
+            |request: Request<Body>, _next: Next| async move { matched_route(&request).unwrap() },
+        ));
+        for (path, route) in [
+            ("test", "/{org_id}/alerts/destinations/test"),
+            ("jira/setup", "/{org_id}/alerts/destinations/jira/setup"),
+            ("ops/test", NAMED_TEST),
+            ("test/test", NAMED_TEST),
+            ("jira/test", NAMED_TEST),
+            ("ops/jira/setup", NAMED_JIRA),
+            ("test/jira/setup", NAMED_JIRA),
+            ("jira/jira/setup", NAMED_JIRA),
+        ] {
+            let request = Request::post(format!("/acme/alerts/destinations/{path}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&body), route, "{path}");
+        }
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn experiment_lifecycle_actions_are_published_in_the_openapi_surface() {
@@ -8156,6 +8216,7 @@ mod tests {
             "/ai/mcp",
             "/v2/ai/chat",
             "/v2/default/ai/memory/agent_edits",
+            "/v2/default/ai/toolsets/evaluate",
             "/default/ai/feedback",
         ] {
             assert!(assistant_approval_exempt(path), "{path} should be exempt");
@@ -8184,6 +8245,9 @@ mod tests {
             "/default/ai/memory/agent_edits",
             "/v2/default/ai/memory/org",
             "/v2/default/ai/memory/agent_edits/x",
+            "/default/ai/toolsets/evaluate",
+            "/v2/default/ai/toolsets/evaluate/x",
+            "/v2/default/ai/toolsets/t1",
             "/",
         ] {
             assert!(
@@ -9064,8 +9128,17 @@ mod tests {
         expected.extend([
             "GET /v2/{org_id}/autoobserve/incidents",
             "GET /v2/{org_id}/autoobserve/suggestions",
+            "POST /v2/{org_id}/ai/toolsets/evaluate",
         ]);
         assert_eq!(scope_allows(in_assistant_scope), sorted(&expected));
+        for (method, path) in [
+            (Method::GET, "v2/zz/ai/toolsets/evaluate"),
+            (Method::POST, "v2/zz/ai/toolsets/t1"),
+            (Method::POST, "v2/zz/ai/toolsets/evaluate/x"),
+            (Method::POST, "zz/ai/toolsets/evaluate"),
+        ] {
+            assert!(!in_assistant_scope(&method, path), "{method} {path}");
+        }
     }
 
     #[test]
@@ -9091,12 +9164,16 @@ mod tests {
         #[cfg(feature = "enterprise")]
         expected.extend([
             "GET /v2/{org_id}/autoobserve/decisions/preview",
+            "GET /{org_id}/settings/autoobserve",
             "POST /v2/{org_id}/autoobserve/decisions",
             "POST /v2/{org_id}/autoobserve/decisions/{decision_id}/undo",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/approve",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/decline",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/run",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
+            "POST /{org_id}/settings/autoobserve/pause",
+            "POST /{org_id}/settings/autoobserve/resume",
+            "PUT /{org_id}/settings/autoobserve",
         ]);
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }

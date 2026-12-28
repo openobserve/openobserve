@@ -135,15 +135,6 @@ export function authPayload(auth: ToolsetAuth | null | undefined): Record<string
 export const isAuthorizationHeader = (row: HeaderRow): boolean =>
   (row.key ?? "").trim().toLowerCase() === "authorization";
 
-/** The header rows a request carries: with client credentials, a preset's empty `Authorization` isn't one. */
-export const sentHeaderRows = <T extends HeaderRow>(
-  rows: T[] | undefined,
-  auth: ToolsetAuth | null | undefined,
-): T[] =>
-  usesOAuth(auth)
-    ? (rows ?? []).filter((row) => !isAuthorizationHeader(row) || !!row.value)
-    : (rows ?? []);
-
 export function isHttpsUrl(url: string | undefined): boolean {
   try {
     return new URL((url ?? "").trim()).protocol === "https:";

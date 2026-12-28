@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { makeQuickSecretSchema } from "@/components/secrets/SecretQuickCreate.schema";
 import type { SecretBackend, SecretItem } from "@/services/secrets";
 import {
   AWS_ROLE_ARN,
@@ -62,9 +63,9 @@ describe("secretStore helpers", () => {
 
   it("labels the source by backend, or generically when backends are unreadable", () => {
     const pointer = secretItem({ source: "pointer", backend_id: "b1" });
-    expect(sourceLabel(t, secretItem(), null)).toBe("Local");
+    expect(sourceLabel(t, secretItem(), null)).toBe("OpenObserve");
     expect(sourceLabel(t, pointer, [backendItem()])).toBe("AWS · prod_aws");
-    expect(sourceLabel(t, pointer, null)).toBe(t("secrets.sourceCloud"));
+    expect(sourceLabel(t, pointer, null)).toBe("External vault");
   });
 
   it("counts named and other users", () => {
@@ -110,9 +111,18 @@ describe("secret form", () => {
     r.success ? {} : Object.fromEntries(r.error.issues.map((i) => [i.path[0], i.message]));
 
   it("validates name and value on create", () => {
-    const r = parse({ name: "1bad", value: "abc" });
+    const r = parse({ name: "1bad", value: "" });
     expect(Object.keys(messages(r)).sort()).toEqual(["name", "value"]);
     expect(parse({ name: "ok_name", value: "abcd" }).success).toBe(true);
+  });
+
+  it("accepts a non-empty value of any length", () => {
+    expect(parse({ name: "ok_name", value: "x" }).success).toBe(true);
+    expect(parse({ value: "ab" }, secretItem(), "replacing").success).toBe(true);
+    const quick = (value: string) =>
+      makeQuickSecretSchema(t).safeParse({ name: "OK_NAME", description: "", value });
+    expect(quick("ab").success).toBe(true);
+    expect(quick("").success).toBe(false);
   });
 
   it("refuses an empty value once Replace is chosen", () => {

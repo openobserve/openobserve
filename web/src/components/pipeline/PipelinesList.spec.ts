@@ -672,6 +672,30 @@ describe("PipelinesList", () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────────────
+  describe("Empty state filtered flag", () => {
+    it("is filtered on a type tab while the org has pipelines", () => {
+      wrapper.vm.activeTab = "scheduled";
+      expect(wrapper.vm.isEmptyFiltered).toBe(true);
+    });
+
+    it("is not filtered on the All tab with no search or state filter", () => {
+      wrapper.vm.activeTab = "all";
+      expect(wrapper.vm.isEmptyFiltered).toBe(false);
+    });
+
+    it("is not filtered on a type tab when the org has no pipelines", async () => {
+      wrapper.unmount();
+      queryClient.clear();
+      (pipelineService.getPipelines as MockedFunction<any>).mockResolvedValue({
+        data: { list: [] },
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.activeTab = "scheduled";
+      expect(wrapper.vm.isEmptyFiltered).toBe(false);
+    });
+  });
+
   describe("Tab Filtering via updateActiveTab", () => {
     beforeEach(() => {
       wrapper.vm.pipelines = mockPipelines;

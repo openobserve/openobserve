@@ -735,6 +735,42 @@ describe("usePanelSQLExecutor", () => {
       expect(state.data[0]).toEqual([{ id: 1 }, { id: 2 }]);
     });
 
+    it.each([
+      ["time-shift", "executeSQL", [{ offSet: "1d" }], 1],
+      ["multi-query", "executeMultiSQL", [], 2],
+    ] as const)(
+      "keeps every hits event of one streaming_aggs result on the %s path",
+      async (_path, run, timeShift, queryCount) => {
+        const query = {
+          query: "SELECT * FROM logs",
+          vrlFunctionQuery: "",
+          fields: { stream: "logs", stream_type: "logs", x: [{ alias: "ts" }] },
+          config: { time_shift: timeShift },
+        };
+        const panelSchema = makePanelSchema(Array.from({ length: queryCount }, () => query));
+        const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+        await usePanelSQLExecutor(ctx)[run](0, 300_000_000, null);
+        const [[payload, stream]] = fetchQueryDataWithHttpStream.mock.calls;
+        const sendResult = (ids: number[]) => {
+          stream.data(payload, {
+            type: "search_response_metadata",
+            content: { results: { query_index: 0, streaming_aggs: true } },
+          });
+          for (const id of ids) {
+            stream.data(payload, {
+              type: "search_response_hits",
+              content: { results: { query_index: 0, hits: [{ id }] } },
+            });
+          }
+        };
+
+        sendResult([1, 2]);
+        expect(state.data[0]).toEqual([{ id: 1 }, { id: 2 }]);
+        sendResult([3, 4]);
+        expect(state.data[0]).toEqual([{ id: 3 }, { id: 4 }]);
+      },
+    );
+
     it("shows the multi-query stream's averaged progress on the panel", async () => {
       const panelSchema = makePanelSchema([
         {
@@ -1520,20 +1556,28 @@ describe("usePanelSQLExecutor", () => {
       panelQueryIndex: 0,
     };
 
-    const streamChunks = (chunks: Row[][], results: Record<string, unknown> = {}) =>
+    // A "metadata" entry opens another result.
+    const streamChunks = (chunks: (Row[] | "metadata")[], results: Record<string, unknown> = {}) =>
       vi.fn((payload: unknown, handlers: StreamHandlers) => {
-        handlers.data(payload, {
-          type: "search_response_metadata",
-          content: {
-            results: {
-              order_by: "desc",
-              time_offset: { start_time: 1500, end_time: 2000 },
-              ...results,
+        const sendMetadata = () =>
+          handlers.data(payload, {
+            type: "search_response_metadata",
+            content: {
+              results: {
+                order_by: "desc",
+                time_offset: { start_time: 1500, end_time: 2000 },
+                ...results,
+              },
             },
-          },
-        });
+          });
+        sendMetadata();
         for (const hits of chunks) {
-          handlers.data(payload, { type: "search_response_hits", content: { results: { hits } } });
+          if (hits === "metadata") sendMetadata();
+          else
+            handlers.data(payload, {
+              type: "search_response_hits",
+              content: { results: { hits } },
+            });
         }
         handlers.complete(payload, {});
       });
@@ -1589,14 +1633,22 @@ describe("usePanelSQLExecutor", () => {
       expect(pageTypes).toEqual(["logs", "traces"]);
     });
 
-    it("keeps streamed aggregation rows when the last chunk is empty", async () => {
-      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(3), []], { streaming_aggs: true });
+    it.each([
+      ["the last chunk is empty", [rowsOf(3), []], rowsOf(3)],
+      ["the server splits the result into several chunks", [rowsOf(2), rowsOf(1, 2)], rowsOf(3)],
+      [
+        "a new result opens with an empty chunk",
+        [rowsOf(2), "metadata", [], rowsOf(1, 5)],
+        rowsOf(1, 5),
+      ],
+    ] as const)("keeps streamed aggregation rows when %s", async (_case, chunks, expected) => {
+      const fetchQueryDataWithHttpStream = streamChunks([...chunks], { streaming_aggs: true });
       const { ctx } = makeCtx({ fetchQueryDataWithHttpStream });
       const { fetchExportRows } = usePanelSQLExecutor(ctx);
 
       const result = await fetchExportRows([queryMeta], [[]], 100, null);
 
-      expect(result.data[0]).toHaveLength(3);
+      expect(result.data[0]).toEqual(expected);
     });
 
     it("asks one row past the bound and reports capped only when it arrives", async () => {

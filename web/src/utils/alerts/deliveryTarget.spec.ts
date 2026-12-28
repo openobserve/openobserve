@@ -118,6 +118,13 @@ describe("incidentReachGap / reachesSomeone (AutoObserve is the destination)", (
       reachesSomeone({ destinations: [], creates_incident: true }, { incidents_enabled: true }),
     ).toBe(false);
     expect(reachesSomeone({ destinations: ["ops"], creates_incident: false }, {})).toBe(true);
+    // A real-time alert opens no incident, so a leftover creates_incident reaches nobody.
+    expect(
+      reachesSomeone({ destinations: [], creates_incident: true, is_real_time: "true" }, on),
+    ).toBe(false);
+    expect(
+      reachesSomeone({ destinations: [], creates_incident: true, is_real_time: true }, on),
+    ).toBe(false);
   });
 
   it("an org with no on-call team pages no one, even with both switches on (F1)", () => {

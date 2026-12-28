@@ -261,6 +261,21 @@ pub async fn get_versions(org_id: &str, entity_id: &str) -> Result<Vec<Scorer>, 
     Ok(known_rows(records).collect())
 }
 
+/// Every version of the scorer, deleted ones included, read on the caller's connection.
+pub async fn get_versions_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    entity_id: &str,
+) -> Result<Vec<Scorer>, errors::Error> {
+    let records = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::EntityId.eq(entity_id))
+        .order_by(Column::Version, Order::Desc)
+        .all(conn)
+        .await?;
+    Ok(known_rows(records).collect())
+}
+
 /// Updating a scorer deactivates its previous versions, so each entity has one
 /// active row; the dedupe only guards legacy rows written before that rule.
 /// Use the primary: provider deletion also uses this list to reject dependencies.

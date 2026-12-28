@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { BrowserStep } from "@/types/synthetics";
-import { buildV2Step, buildV2Steps, isSaveableJourney, isStorableAction } from "./buildV2Steps";
+import { buildV2Step, buildV2Steps, isStorableAction } from "./buildV2Steps";
 
 function step(overrides: Partial<BrowserStep> = {}): BrowserStep {
   return {
@@ -37,44 +37,11 @@ const nav = (): BrowserStep => ({
   value: "https://example.com",
 });
 
-describe("isSaveableJourney", () => {
-  it("accepts a journey whose every element step carries a bundle", () => {
-    expect(isSaveableJourney([nav(), step()])).toBe(true);
-  });
-
-  // All-or-nothing: a half-recorded journey has no honest shape. Storing it
-  // would fail validation on the bundle-less steps, and there is no longer a
-  // version-1 shape to fall back to.
-  it("rejects a journey where one step has no bundle", () => {
-    expect(isSaveableJourney([nav(), step(), step({ id: "s3", locator: undefined })])).toBe(false);
-  });
-
-  it("rejects a journey containing a retired action", () => {
-    expect(isSaveableJourney([nav(), step(), step({ id: "s3", action: "wait" })])).toBe(false);
-  });
-
-  it("accepts a page-level assertion with no element at all", () => {
-    const urlAssert = step({
-      id: "s3",
-      action: "assert",
-      locator: undefined,
-      selector: undefined,
-      assertion: { kind: "url_matches", expected: "**/web/**" },
-    });
-    expect(isSaveableJourney([nav(), urlAssert])).toBe(true);
-  });
-
-  it("rejects an empty journey", () => {
-    expect(isSaveableJourney([])).toBe(false);
-  });
-});
-
 describe("hover and click fidelity", () => {
   it("stores hover now that Playwright records it", () => {
     // 1.56 added hover to the recorder model and the probe executes it, so an
     // authored hover no longer vanishes at save.
     expect(buildV2Step(step({ id: "s3", action: "hover" })).action).toBe("hover");
-    expect(isSaveableJourney([nav(), step({ id: "s3", action: "hover" })])).toBe(true);
   });
 
   it("carries the click button and count onto the storage wire, in snake_case", () => {
@@ -224,28 +191,6 @@ describe("buildV2Step", () => {
 
   it("maps a whole journey in order", () => {
     expect(buildV2Steps([nav(), step()]).map((s) => s.id)).toEqual(["s1", "s2"]);
-  });
-});
-
-// SE-18 regression. The gate is all-or-nothing, so one hand-added step without a
-// locator used to flip an entire recorded journey to version 1, sending every
-// other step's bundle, settle and assertion down the untyped path. It now blocks
-// the save instead — and a seeded bundle plus an author-supplied pin still passes.
-describe("SE-18: a completed manual step does not block the save", () => {
-  it("stays saveable when a hand-added step names its element via locator", () => {
-    const journey: BrowserStep[] = [
-      { id: "s1", action: "navigate", name: "Open app", value: "https://example.com" },
-      {
-        id: "s2",
-        action: "click",
-        name: "Sign in",
-        locator: {
-          candidates: [{ kind: "css", value: "#sign-in", origin: "authored" }],
-          author_ordered: true,
-        },
-      },
-    ];
-    expect(isSaveableJourney(journey)).toBe(true);
   });
 });
 

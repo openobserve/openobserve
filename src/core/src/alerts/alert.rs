@@ -86,6 +86,7 @@ use crate::{
             render::slack as slack_render,
             secret_headers,
             send::{self, org_member_email},
+            servicenow::SignInRefused,
         },
     },
     auth::is_ofga_unsupported,
@@ -3816,6 +3817,7 @@ pub(crate) async fn send_http_notification(
     if jira::is_jira(endpoint) {
         return Err(send::SendError::Blocked(jira::UNSUPPORTED_SENDER.to_string()).into());
     }
+    let sign_in = config::meta::servicenow::signed(endpoint).map_err(send::SendError::Blocked)?;
     // The client's DNS guard never sees a literal IP, so the URL is checked here first.
     // `build_safe_destination_client` re-checks each connect and never follows a redirect.
     if let Err(e) = SsrfGuard::validate_destination_url_with_config_async(&endpoint.url).await {
@@ -3889,6 +3891,7 @@ pub(crate) async fn send_http_notification(
     };
     let resp_status = resp.status();
     let hide_body = config::utils::ssrf_guard::admitted_only_by_allowlist(&resp);
+    let refused = SignInRefused::of(sign_in, &resp, hide_body);
     let resp_body = resp.text().await.map_err(reqwest::Error::without_url)?;
     let logged_body = secret_headers::loggable(&resp_body);
 
@@ -3946,7 +3949,13 @@ pub(crate) async fn send_http_notification(
         );
     }
 
-    send_outcome(resp_status, &resp_body, hide_body)
+    match refused {
+        Some(refused) => Err(refused.into_error(send::SendError::Rejected {
+            status: resp_status,
+            body: None,
+        })),
+        None => send_outcome(resp_status, &resp_body, hide_body),
+    }
 }
 
 /// Send an email; with `text_body: None` it carries only the HTML part.
@@ -6222,7 +6231,6 @@ mod send_path_tests {
         );
         assert!(lines.iter().all(|l| !l.contains("key-1234")), "{lines:?}");
 
-        // A test-send renders a sample, so it never fetches a metadata ref.
         let spec = config::meta::alerts::content_spec::ContentSpec {
             title: "t".into(),
             body: "b".into(),
@@ -6230,8 +6238,15 @@ mod send_path_tests {
         };
         let kind = config::meta::alerts::notification_kind::NotificationKind::Alert;
         let tested = crate::alerts::notifications::test_send(&org, "u", "pd", &http, &spec, kind);
-        let (_, audits) = licensed(fetch_audits(as_admin(tested))).await;
-        assert!(audits.is_empty(), "{audits:?}");
+        let (tested, audits) = licensed(fetch_audits(as_admin(tested))).await;
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["slot"], "metadata.routing_key");
+        let bodies = seen.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 4, "{bodies:?}");
+        let tested_body: serde_json::Value = serde_json::from_str(&bodies[3]).expect("valid JSON");
+        assert_eq!(tested_body["context"]["routing_key"], value, "test-send");
+        let shown = tested.expect_err("the receiver answers 401").to_string();
+        assert!(!shown.contains("key-1234"), "{shown}");
     }
 
     #[cfg(feature = "enterprise")]

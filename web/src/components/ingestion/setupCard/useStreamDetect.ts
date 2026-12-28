@@ -193,8 +193,6 @@ export function useStreamDetect(opts: UseStreamDetectOptions) {
     check,
     markConnected,
     reset,
-    idle: computed(() => state.value === "idle"),
-    checking: computed(() => state.value === "checking"),
     connected: computed(() => state.value === "connected"),
     stalled: computed(() => state.value === "stalled"),
   };

@@ -15,6 +15,7 @@
 
 use std::sync::{LazyLock as Lazy, RwLock};
 
+use futures::StreamExt;
 use hashbrown::HashMap;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set, sea_query::OnConflict,
@@ -33,6 +34,8 @@ pub const OSP_PREFIX: &str = "/org_storage_providers/";
 
 /// Shown in place of a stored key; a key field sent back as this keeps the stored key.
 pub const MASK: &str = "********";
+
+const DECRYPT_CONCURRENCY: usize = 16;
 
 // we cannot use service level cache in infra, and we have a 'if-storage-set' check on a hot path
 // which means we cannot hit the db for non-existing orgs.
@@ -312,27 +315,29 @@ pub async fn list_all() -> Result<Vec<OrgStorageProvider>, errors::Error> {
 /// Every org's provider row; one that cannot be decrypted has empty `data`, so its org still
 /// routes to its own (failing) account and never to node storage.
 pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    // The primary, never a lagging replica: the startup load gates readiness on these rows.
+    let client = get_orm_client_rw().await;
 
-    let res = Entity::find().all(client).await?;
-    let temp: Vec<OrgStorageProvider> = res.into_iter().map(|v| v.into()).collect();
-    let mut ret = Vec::with_capacity(temp.len());
-
-    for mut t in temp.into_iter() {
-        match cipher::decrypt_for_org(&t.org_id, &t.data).await {
-            Ok(decrypted) => t.data = decrypted,
-            Err(e) => {
-                log::error!(
-                    "[org_storage] org={}: its provider row cannot be decrypted, so its storage fails: {e}",
-                    t.org_id
-                );
-                t.data = String::new();
+    let rows = Entity::find().all(client).await?;
+    // Startup reads every org's row, so the per-row DEK lookups overlap; `buffered` keeps order.
+    Ok(futures::stream::iter(rows)
+        .map(|row| async move {
+            let mut t = OrgStorageProvider::from(row);
+            match cipher::decrypt_for_org(&t.org_id, &t.data).await {
+                Ok(decrypted) => t.data = decrypted,
+                Err(e) => {
+                    log::error!(
+                        "[org_storage] org={}: its provider row cannot be decrypted, so its storage fails: {e}",
+                        t.org_id
+                    );
+                    t.data = String::new();
+                }
             }
-        }
-        ret.push(t);
-    }
-
-    Ok(ret)
+            t
+        })
+        .buffered(DECRYPT_CONCURRENCY)
+        .collect()
+        .await)
 }
 
 pub async fn prime_cache() -> Result<(), anyhow::Error> {

@@ -140,9 +140,7 @@ export function pageFromRequest(req: unknown): { page: number; rows: number | nu
   const size = numberOr(query?.size, null);
   const from = numberOr(query?.from, 0) ?? 0;
   if (size === null || size <= 0) return { page: 1, rows: null };
-  let rows: number | null = null;
-  if (ROWS_PER_PAGE_OPTIONS.includes(size)) rows = size;
-  else if (ROWS_PER_PAGE_OPTIONS.includes(size - 1)) rows = size - 1;
+  const rows = ROWS_PER_PAGE_OPTIONS.includes(size) ? size : null;
   return { page: rows === null ? 1 : Math.floor(from / rows) + 1, rows };
 }
 

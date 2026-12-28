@@ -26,8 +26,8 @@ use config::{
                 signal_class, stream_type, toolset_signal_class,
             },
             rca_run::{
-                LedgerCall, LedgerTool, RcaSubmit, change_rows, evidence_target, exit_code,
-                observed_window, parse_submit, summarize_result,
+                LedgerCall, LedgerTool, RcaSubmit, call_coverage, change_rows, evidence_target,
+                exit_code, observed_window, parse_submit, summarize_result,
             },
         },
     },
@@ -391,11 +391,11 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         "error" => false,
         _ => return None,
     };
-    let inner_calls = inner_calls(call);
+    let inner_calls = inner_calls(call, classes);
     let mut inner_tools: Vec<String> = Vec::new();
     for (name, _) in &inner_calls {
         if !inner_tools.iter().any(|t| t == name) {
-            inner_tools.push((*name).to_string());
+            inner_tools.push(name.clone());
         }
     }
     // A Code Mode call that ran one tool is classed as that tool. When it ran it exactly once and
@@ -458,7 +458,7 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
     } else {
         signal
     };
-    let (result_summary, result_count, error_type, observed) = match (body, failure) {
+    let (result_summary, result_count, error_type, observed, coverage) = match (body, failure) {
         (Some(body), None) => {
             let (summary, count) = summarize_result(call.tool, &body);
             (
@@ -466,12 +466,14 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
                 count,
                 None,
                 observed_window(call.tool, &body, &target),
+                Some(call_coverage(call.tool, &input, &body, &target)),
             )
         }
         (_, failure) => (
             String::new(),
             None,
             Some(failure.unwrap_or_else(|| error_text(state.get("error")))),
+            None,
             None,
         ),
     };
@@ -495,6 +497,7 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
         change_rows,
         result_summary,
         inner_tools,
+        coverage,
     })
 }
 
@@ -504,7 +507,10 @@ fn tool_record(call: &ToolPart<'_>, classes: &ToolClassMap) -> Option<ToolCallRe
 /// opencode's own `opencode.*` tools and the tools a direct part hides (`HIDDEN_TOOLS`, such as
 /// `tool_search`) are left out. Empty for every other call, including a
 /// direct MCP tool whose name only ends in `execute` (such as `o2_execute`).
-fn inner_calls<'a>(call: &ToolPart<'a>) -> Vec<(&'a str, Option<&'a Map<String, Value>>)> {
+fn inner_calls<'a>(
+    call: &ToolPart<'a>,
+    classes: &ToolClassMap,
+) -> Vec<(String, Option<&'a Map<String, Value>>)> {
     if call.raw_tool() != Some(EXECUTE_TOOL) {
         return Vec::new();
     }
@@ -515,7 +521,11 @@ fn inner_calls<'a>(call: &ToolPart<'a>) -> Vec<(&'a str, Option<&'a Map<String, 
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
-        .filter(|inner| inner.get("status").and_then(Value::as_str) == Some("completed"))
+        .filter(|inner| {
+            inner.get("status").and_then(Value::as_str) == Some("completed")
+                && inner.get("isError").and_then(Value::as_bool) != Some(true)
+                && !inner.get("error").is_some_and(|v| !v.is_null())
+        })
         .filter_map(|inner| {
             let mut name = strip_mcp_prefix(inner.get("tool")?.as_str()?);
             let mut input = obj(inner.get("input"));
@@ -524,9 +534,24 @@ fn inner_calls<'a>(call: &ToolPart<'a>) -> Vec<(&'a str, Option<&'a Map<String, 
                 input = input.and_then(|i| obj(i.get("args")));
             }
             (!name.is_empty() && !name.starts_with("opencode.") && !HIDDEN_TOOLS.contains(&name))
-                .then_some((name, input))
+                .then(|| (normalize_inner_tool(name, classes), input))
         })
         .collect()
+}
+
+/// Normalizes a Code Mode vendor tool name (`<server>-rca<8hex>.<tool>` -> `<server>_<tool>`).
+fn normalize_inner_tool(name: &str, classes: &ToolClassMap) -> String {
+    if let Some((server, tool)) = name.split_once('.').or_else(|| name.split_once('_')) {
+        let logical = server
+            .rsplit_once("-rca")
+            .filter(|(_, id)| id.len() == 8 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+            .map_or(server, |(logical, _)| logical);
+        let full = format!("{logical}_{tool}");
+        if classes.names().split(&full).is_some() {
+            return full;
+        }
+    }
+    name.to_string()
 }
 
 /// An inner call's arguments without the `_o2_*` arguments the server adds, such as
@@ -581,6 +606,8 @@ pub(crate) mod tests {
     pub(crate) const INCIDENT_ARG: &str = r#"{"incident_id":"inc_1"}"#;
     pub(crate) const H1: &str = "The orders-db pool ran dry";
     pub(crate) const H2: &str = "A node ran out of CPU";
+    const EVIDENCE_START: i64 = 1_792_179_000_000_000;
+    const EVIDENCE_END: i64 = EVIDENCE_START + 3_600_000_000;
 
     /// One evidence item of a `record_hypothesis` input.
     pub(crate) fn item(id: &str, tool: &str, query: &str, polarity: &str, strength: &str) -> Value {
@@ -1062,6 +1089,7 @@ pub(crate) mod tests {
                     strength: Strength::Decisive,
                     observation: String::new(),
                     first_cited_seq: 1,
+                    claim_scope: None,
                 })
                 .map(|r| r.call_id.as_str())
         };
@@ -1169,6 +1197,7 @@ pub(crate) mod tests {
                 strength: Strength::Decisive,
                 observation: String::new(),
                 first_cited_seq: 1,
+                claim_scope: None,
             })
             .map(|r| r.call_id.clone())
     }
@@ -1576,6 +1605,85 @@ pub(crate) mod tests {
         assert!(!deploy.reads_change("v3.9.0"));
         assert_eq!(run.tool_log[1].signal, SignalClass::Logs);
         assert_eq!(run.tool_log[1].change_rows, None);
+    }
+
+    /// Text "10" -> "20" in a CSV rendering of a SearchSQL result still reads as a change.
+    #[test]
+    fn a_text_table_change_read_survives_replay() {
+        use config::meta::{
+            agent_format::apply_output_format,
+            search::{OutputFormat, Response},
+        };
+
+        let input = json!({"type": "logs", "request_body": {"query": {"sql": "SELECT * FROM deploys",
+            "start_time": 1_792_177_500_000_000_i64, "end_time": 1_792_180_200_000_000_i64}}});
+        let mut csv = Response {
+            hits: vec![json!({"service": "api", "old_limit": "10", "new_limit": "20"})],
+            ..Default::default()
+        };
+        apply_output_format(&mut csv, OutputFormat::Csv);
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        s.tool(
+            "msg_a1",
+            "prt_t0",
+            "o2_SearchSQL",
+            "completed",
+            input,
+            json!({"output": serde_json::to_string(&csv).unwrap()}),
+            1_100,
+            1_142,
+        );
+        let run = decode_run(&s.events);
+
+        let text = &run.tool_log[0];
+        assert_eq!(text.signal, SignalClass::Change, "{:?}", text.change_rows);
+    }
+
+    #[test]
+    fn only_a_single_completed_vendor_read_can_use_the_script_ref() {
+        let mut s = Session::new();
+        s.message("msg_a1", "assistant", json!({"created": T}));
+        let diff = json!({"tool":"code-rca0123abcd.git_diff","status":"completed"});
+        for (i, calls) in [
+            json!([diff]),
+            json!([diff, diff]),
+            json!([{"tool":"code.git_diff","status":"error"}]),
+            json!([{"tool":"unknown.git_diff","status":"completed"}]),
+            json!([]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.tool(
+                "msg_a1",
+                &format!("prt_{i}"),
+                "execute",
+                "completed",
+                json!({"code":"return await tools.code.git_diff({})"}),
+                json!({"output":"diff", "metadata":{"toolCalls":calls}}),
+                10,
+                20,
+            );
+        }
+        let classes = ToolClassMap::default().with_toolsets(["code".to_string()]);
+        let run = decode_run_with(&s.events, &classes);
+        let read = &run.tool_log[0];
+        assert_eq!(read.call_id, "call_prt_0");
+        assert_eq!(read.tool, "execute");
+        assert_eq!(read.class_tool(), "code_git_diff");
+        assert_eq!(read.inner_tools, ["code_git_diff"]);
+        assert_eq!(read.signal, SignalClass::Change);
+        assert_eq!(run.tool_log.len(), 5);
+        assert!(run.tool_log.iter().all(|r| r.tool == "execute"));
+        assert_eq!(run.tool_log[1].inner_tools, ["code_git_diff"]);
+        assert_eq!(run.tool_log[1].signal, SignalClass::Change);
+        assert!(run.tool_log[2].inner_tools.is_empty());
+        assert_eq!(run.tool_log[2].signal, SignalClass::Unclassified);
+        assert_eq!(run.tool_log[3].signal, SignalClass::Unclassified);
+        assert!(run.tool_log[4].inner_tools.is_empty());
+        assert_eq!(run.tool_log[4].signal, SignalClass::Unclassified);
     }
 
     /// An org AI Toolset call keeps opencode's `<server>_<tool>` name in the tool log.
@@ -2290,5 +2398,551 @@ pub(crate) mod tests {
         assert_eq!(actual.calls.len(), 4);
         assert!(actual.open_question.is_some());
         assert_eq!(without_seqs(actual), without_seqs(expected));
+    }
+
+    fn produced_record(id: &str, tool: &str, input: Value, body: Value) -> ToolCallRecord {
+        let mut session = Session::new();
+        session.message("msg_a1", "assistant", json!({"created":T}));
+        session.tool(
+            "msg_a1",
+            id,
+            &format!("o2_{tool}"),
+            "completed",
+            input,
+            json!({"output":body.to_string()}),
+            100,
+            110,
+        );
+        decode_run(&session.events).tool_log.remove(0)
+    }
+
+    fn timed_sql(sql: &str, start: i64, end: i64) -> Value {
+        json!({"type":"logs", "request_body":{"query":{"sql":sql, "start_time":start, "end_time":end, "from":0}}})
+    }
+
+    fn rule_item(record: &ToolCallRecord) -> Value {
+        let mut item = item("e3", "SearchSQL", "", "rules_out", "decisive");
+        item["ref"] = json!(config::meta::oncall::confidence::call_ref(&record.call_id));
+        item["claim_scope"] =
+            json!({"stream":"db_logs", "start_us":EVIDENCE_START, "end_us":EVIDENCE_END});
+        item
+    }
+
+    fn produced_grade(
+        mut records: Vec<ToolCallRecord>,
+        rules: Vec<Value>,
+        trust: &config::meta::oncall::confidence::GradeTrust,
+    ) -> config::meta::oncall::confidence::ConfidenceGrade {
+        use config::meta::oncall::rca_run::build_ledger;
+
+        records.extend([
+            produced_record(
+                "m1",
+                "PrometheusRangeQuery",
+                json!({"query":"up"}),
+                json!({"data":{"result":[]}}),
+            ),
+            produced_record(
+                "l1",
+                "SearchSQL",
+                timed_sql("SELECT * FROM app", EVIDENCE_START, EVIDENCE_END),
+                json!({"hits":[{}], "is_partial":false}),
+            ),
+        ]);
+        let calls = [
+            LedgerCall {
+                seq: 1,
+                at_us: 1,
+                tool: LedgerTool::Hypothesis,
+                input: hypothesis(
+                    "h1",
+                    "pool exhausted",
+                    "root_cause",
+                    vec![
+                        item("e1", "PrometheusRangeQuery", "up", "supports", "decisive"),
+                        item(
+                            "e2",
+                            "SearchSQL",
+                            "SELECT * FROM app",
+                            "supports",
+                            "decisive",
+                        ),
+                    ],
+                ),
+            },
+            LedgerCall {
+                seq: 2,
+                at_us: 2,
+                tool: LedgerTool::Hypothesis,
+                input: hypothesis("h2", "DB host fault", "ruled_out", rules),
+            },
+        ];
+        let (ledger, blind_spots, _) = build_ledger(&calls, Some(3));
+        let submit = parse_submit(&json!({"markdown":"report", "verdict":verdict("pool exhausted", "high", "root_cause_identified")})).unwrap();
+        graded_in_server_window(
+            submit.verdict.as_ref().unwrap(),
+            ledger.as_ref(),
+            &blind_spots,
+            &records,
+            trust,
+        )
+    }
+
+    /// Grades as the finalizer does for an open incident whose first alert fired ten minutes into
+    /// the evidence; the rival rule-out is tied to that alert, as o2-ai sends it no onset.
+    fn graded_in_server_window(
+        verdict: &config::meta::oncall::rca_run::SubmittedVerdict,
+        ledger: Option<&config::meta::oncall::rca_run::EvidenceLedger>,
+        blind_spots: &[config::meta::oncall::rca_run::BlindSpot],
+        records: &[ToolCallRecord],
+        trust: &config::meta::oncall::confidence::GradeTrust,
+    ) -> config::meta::oncall::confidence::ConfidenceGrade {
+        use std::collections::BTreeMap;
+
+        use config::meta::oncall::{
+            RcaContext, SubjectType,
+            confidence::grade_confidence_checked,
+            rca_run::{CauseEligibility, CheckContext},
+        };
+
+        let first_alert = EVIDENCE_START + 600_000_000;
+        let mut context =
+            RcaContext::new(SubjectType::Incident, "inc", "default").with_window(first_alert);
+        context.first_alert_at_us = Some(first_alert);
+        let context_used = serde_json::to_value(&context).unwrap();
+        let checks = CheckContext::from_context_used(Some(&context_used));
+        let mut eligibility = CauseEligibility::unchecked(ledger);
+        eligibility.rule_out_at_us = checks.rule_out_at(None);
+        grade_confidence_checked(
+            verdict,
+            ledger,
+            blind_spots,
+            records,
+            &BTreeMap::new(),
+            trust,
+            &eligibility,
+        )
+    }
+
+    #[test]
+    fn raw_metadata_free_legacy_runs_keep_their_high_grade() {
+        use std::collections::BTreeMap;
+
+        use config::meta::oncall::{
+            agent::Confidence,
+            rca_run::{EndedBy, RCA_STAGES, RunEndInput, record_run_end},
+        };
+
+        let stages = RCA_STAGES.map(|(name, _)| name);
+        let hit = json!({"_timestamp": EVIDENCE_START + 60_000_000});
+        let search_sql = json!({"took": 18, "hits": [hit], "total": 1, "from": 0, "size": 100,
+            "scan_size": 2, "scan_records": 40, "is_partial": false, "result_cache_ratio": 0,
+            "new_start_time": EVIDENCE_START, "new_end_time": EVIDENCE_END});
+        for body in [
+            None,
+            Some(json!({"hits": [hit], "next_after": null})),
+            Some(search_sql),
+        ] {
+            let extra = body.is_some();
+            let mut session = ledger_session(&stages);
+            if let Some(body) = body {
+                session.tool(
+                    "msg_a1",
+                    "legacy_extra",
+                    "o2_SearchSQL",
+                    "completed",
+                    timed_sql(
+                        "SELECT * FROM app ORDER BY _timestamp ASC",
+                        EVIDENCE_START,
+                        EVIDENCE_END,
+                    ),
+                    json!({"output": body.to_string()}),
+                    3_500,
+                    3_501,
+                );
+            }
+            submit(
+                &mut session,
+                "legacy_report",
+                "completed",
+                json!({"markdown":"report", "verdict":verdict(H1, "high", "root_cause_identified")}),
+                4_000,
+            );
+            let transcript = decode_run(&session.events);
+            assert!(transcript.tool_log.iter().all(|record| {
+                record
+                    .coverage
+                    .as_ref()
+                    .is_none_or(|coverage| !coverage.has_grading_metadata())
+            }));
+            if extra {
+                let coverage = transcript
+                    .tool_log
+                    .iter()
+                    .find(|record| record.call_id == "call_legacy_extra")
+                    .unwrap()
+                    .coverage
+                    .as_ref()
+                    .unwrap();
+                assert!(coverage.requested_window.is_some());
+                assert!(coverage.effective_window.is_some());
+                assert_eq!(coverage.page_offset, Some(0));
+            }
+            let end = record_run_end(&RunEndInput {
+                submit: transcript.submit.as_ref(),
+                calls: &transcript.calls,
+                tool_log: &transcript.tool_log,
+                stages_run: &transcript.stages_run,
+                ended_by: EndedBy::Agent,
+                completed: true,
+                steer_authors: &BTreeMap::new(),
+                ended_at_us: us(5_000),
+            });
+            let grade = end.record.grade.unwrap();
+            assert_eq!(
+                (grade.claimed, grade.graded, grade.band),
+                (Confidence::High, Confidence::High, Confidence::High)
+            );
+            assert_eq!(grade.ruled_out, [H2]);
+        }
+    }
+
+    #[test]
+    fn raw_partial_reads_and_narrowed_windows_cannot_rule_out() {
+        use config::meta::oncall::{agent::Confidence, confidence::GradeTrust};
+
+        for (body, counts) in [
+            (json!({"hits":[], "is_partial":true}), false),
+            (
+                json!({"hits":[], "is_partial":false, "has_more":true}),
+                false,
+            ),
+            (json!({"hits":[], "is_partial":false}), true),
+            (json!({"hits":[], "has_more":false}), true),
+            (
+                json!({"hits":[], "is_partial":false, "new_start_time":EVIDENCE_START + 1, "new_end_time":EVIDENCE_END}),
+                false,
+            ),
+            (
+                json!({"hits":[], "is_partial":false, "next_after":{"id":7}}),
+                false,
+            ),
+            (json!({"hits":[]}), false),
+        ] {
+            let record = produced_record(
+                "r1",
+                "SearchSQL",
+                timed_sql("SELECT * FROM db_logs", EVIDENCE_START, EVIDENCE_END),
+                body.clone(),
+            );
+            let evidence = rule_item(&record);
+            let grade = produced_grade(vec![record], vec![evidence], &GradeTrust::default());
+            assert_eq!(!grade.ruled_out.is_empty(), counts, "{body}");
+            assert_eq!(
+                grade.graded,
+                if counts {
+                    Confidence::High
+                } else {
+                    Confidence::Medium
+                },
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_complete_reads_must_cover_the_claim_without_a_gap() {
+        use config::meta::oncall::confidence::GradeTrust;
+
+        let mid = EVIDENCE_START + 1_800_000_000;
+        for (second_start, counts) in [(mid + 1, true), (mid + 2, false)] {
+            let first = produced_record(
+                "r1",
+                "SearchSQL",
+                timed_sql("SELECT * FROM db_logs", EVIDENCE_START, mid),
+                json!({"hits":[], "is_partial":false}),
+            );
+            let second = produced_record(
+                "r2",
+                "SearchSQL",
+                timed_sql("SELECT * FROM db_logs", second_start, EVIDENCE_END),
+                json!({"hits":[], "is_partial":false}),
+            );
+            let mut evidence = vec![rule_item(&first), rule_item(&second)];
+            evidence[1]["id"] = json!("e4");
+            let grade = produced_grade(vec![first, second], evidence, &GradeTrust::default());
+            assert_eq!(!grade.ruled_out.is_empty(), counts);
+        }
+    }
+
+    #[test]
+    fn raw_search_cannot_prove_absence_across_regions() {
+        use config::meta::oncall::confidence::GradeTrust;
+
+        let record = produced_record(
+            "r1",
+            "SearchSQL",
+            timed_sql("SELECT * FROM db_logs", EVIDENCE_START, EVIDENCE_END),
+            json!({"hits":[], "is_partial":false}),
+        );
+        let evidence = rule_item(&record);
+        let trust = GradeTrust {
+            super_cluster: true,
+            serving_region: Some("west".into()),
+        };
+        assert!(
+            produced_grade(vec![record.clone()], vec![evidence.clone()], &trust)
+                .ruled_out
+                .is_empty()
+        );
+        let trust = GradeTrust {
+            super_cluster: false,
+            serving_region: Some("west".into()),
+        };
+        let mut wrong_region = evidence;
+        wrong_region["claim_scope"]["region"] = json!("east");
+        assert!(
+            produced_grade(vec![record], vec![wrong_region], &trust)
+                .ruled_out
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn raw_sql_time_bounds_narrow_a_rule_out() {
+        use config::meta::oncall::confidence::GradeTrust;
+
+        let late = EVIDENCE_END - 60_000_000;
+        for (selector, counted) in [
+            ("level = 'error'".to_string(), true),
+            (format!("_timestamp >= {EVIDENCE_START}"), true),
+            (format!("level = 'error' AND _timestamp >= {late}"), false),
+            (format!("_timestamp < {late}"), false),
+            (
+                "_timestamp >= now() - interval '5 minutes'".to_string(),
+                false,
+            ),
+            (
+                format!("level = 'error' OR _timestamp >= {EVIDENCE_START}"),
+                false,
+            ),
+        ] {
+            let sql = format!("SELECT * FROM db_logs WHERE {selector}");
+            let record = produced_record(
+                "r1",
+                "SearchSQL",
+                timed_sql(&sql, EVIDENCE_START, EVIDENCE_END),
+                json!({"hits":[], "is_partial":false}),
+            );
+            let evidence = rule_item(&record);
+            let grade = produced_grade(vec![record], vec![evidence], &GradeTrust::default());
+            assert_eq!(!grade.ruled_out.is_empty(), counted, "{selector}");
+        }
+    }
+
+    #[test]
+    fn raw_service_scope_needs_positive_selectors() {
+        use config::meta::oncall::confidence::GradeTrust;
+
+        for (selector, counted) in [
+            ("service_name = 'checkout'", true),
+            ("'checkout' = service_name", true),
+            ("service_name IN ('checkout', 'billing')", true),
+            ("service_name = 'checkout' AND level = 'error'", true),
+            ("(service_name = 'checkout')", true),
+            ("service_name != 'checkout'", false),
+            ("NOT (service_name = 'checkout')", false),
+            ("service_name NOT IN ('checkout')", false),
+            ("service_name LIKE 'checkout%'", false),
+            ("service_name NOT LIKE 'checkout%'", false),
+            ("service_name = 'checkout' OR level = 'error'", false),
+            (
+                "service_name = 'checkout' AND service_name != 'checkout'",
+                false,
+            ),
+            ("service_name = 'billing' AND message = 'checkout'", false),
+            ("message = 'checkout'", false),
+        ] {
+            for tool in ["SearchSQL", "GetLatestTraces"] {
+                let sql = format!("SELECT * FROM db_logs WHERE {selector}");
+                let input = if tool == "SearchSQL" {
+                    timed_sql(&sql, EVIDENCE_START, EVIDENCE_END)
+                } else {
+                    json!({"stream_name":"db_logs", "start_time":EVIDENCE_START,
+                        "end_time":EVIDENCE_END, "filter":selector})
+                };
+                let record =
+                    produced_record("scope", tool, input, json!({"hits":[], "is_partial":false}));
+                let mut evidence = rule_item(&record);
+                evidence["tool"] = json!(tool);
+                evidence["claim_scope"]["service"] = json!("checkout");
+                let grade = produced_grade(vec![record], vec![evidence], &GradeTrust::default());
+                assert_eq!(!grade.ruled_out.is_empty(), counted, "{tool}: {selector}");
+            }
+        }
+    }
+
+    #[test]
+    fn raw_native_service_scope_binds_the_resolved_service() {
+        use config::meta::oncall::confidence::GradeTrust;
+
+        for (service, counted) in [("checkout", true), ("billing", false)] {
+            let record = produced_record(
+                "native_scope",
+                "CompareServiceVersions",
+                json!({"request_body":{"service":service}}),
+                json!({"service":service, "is_partial":false,
+                    "_o2_request_bounds":{"effective_window":{"start_us":EVIDENCE_START, "end_us":EVIDENCE_END}},
+                    "arms":{"a":{"version":"v2"}, "b":{"version":"v1"}},
+                    "traces":{"insufficient":false, "error_rate":{"delta":0.2, "lo":0.1, "hi":0.3,
+                        "insufficient":false, "straddles_zero":false, "ci_kind":"variance"}}}),
+            );
+            let mut evidence = rule_item(&record);
+            evidence["tool"] = json!("CompareServiceVersions");
+            evidence["claim_scope"]
+                .as_object_mut()
+                .unwrap()
+                .remove("stream");
+            evidence["claim_scope"]["service"] = json!("checkout");
+            let grade = produced_grade(vec![record], vec![evidence], &GradeTrust::default());
+            assert_eq!(!grade.ruled_out.is_empty(), counted, "{service}");
+        }
+    }
+
+    #[test]
+    fn produced_coverage_and_ledger_fields_survive_record_and_summary() {
+        use std::collections::BTreeMap;
+
+        use config::meta::{
+            alerts::rca_runs::RunState,
+            oncall::rca_run::{
+                EndedBy, RcaRunRecord, RunEndInput, record_run_end, summary_from_record,
+            },
+        };
+
+        let record = produced_record(
+            "rows",
+            "SearchSQL",
+            timed_sql(
+                "SELECT * FROM app ORDER BY _timestamp ASC",
+                EVIDENCE_START,
+                EVIDENCE_END,
+            ),
+            json!({"hits":[{"_timestamp":EVIDENCE_START + 60_000_000}], "is_partial":false}),
+        );
+        let mut hypothesis = hypothesis(
+            "h1",
+            "pool exhausted",
+            "root_cause",
+            vec![item(
+                "e1",
+                "SearchSQL",
+                "SELECT * FROM app ORDER BY _timestamp ASC",
+                "supports",
+                "decisive",
+            )],
+        );
+        hypothesis["prediction"] = json!("Errors rise");
+        hypothesis["refutation"] = json!("Errors stay flat");
+        hypothesis["checks"] = json!([{"check":"silence", "result":"unchecked"}]);
+        let calls = [LedgerCall {
+            seq: 1,
+            at_us: 1,
+            tool: LedgerTool::Hypothesis,
+            input: hypothesis,
+        }];
+        let log = [record];
+        let authors = BTreeMap::new();
+        let end = record_run_end(&RunEndInput {
+            submit: None,
+            calls: &calls,
+            tool_log: &log,
+            stages_run: &[],
+            ended_by: EndedBy::Agent,
+            completed: false,
+            steer_authors: &authors,
+            ended_at_us: 2,
+        });
+        let stored: RcaRunRecord =
+            serde_json::from_str(&serde_json::to_string(&end.record).unwrap()).unwrap();
+        assert_eq!(stored, end.record);
+        assert_eq!(stored.evidence[0].coverage, log[0].coverage);
+        assert_eq!(stored.cited_calls[0].coverage, log[0].coverage);
+        let summary = summary_from_record("run", RunState::Failed, "v".into(), &stored);
+        assert_eq!(summary.evidence[0].coverage, log[0].coverage);
+    }
+
+    #[test]
+    fn raw_native_comparisons_need_variance_and_independent_runtime_evidence() {
+        use config::meta::oncall::{
+            agent::Confidence,
+            confidence::{GradeTrust, call_ref},
+            rca_run::build_ledger,
+        };
+
+        for (ci_kind, corroborating_tool, expected) in [
+            ("variance", "GetLatestTraces", Confidence::Medium),
+            ("variance", "SearchSQL", Confidence::High),
+            ("sketch_band", "SearchSQL", Confidence::Medium),
+        ] {
+            let native = produced_record(
+                "native",
+                "CompareServiceVersions",
+                json!({"request_body":{"service":"checkout"}}),
+                json!({"service":"checkout", "arms":{"a":{"version":"v2", "start_time":EVIDENCE_START, "end_time":EVIDENCE_END},
+                    "b":{"version":"v1", "start_time":EVIDENCE_START, "end_time":EVIDENCE_END}},
+                    "traces":{"insufficient":false, "error_rate":{"delta":0.2, "lo":0.1, "hi":0.3,
+                        "insufficient":false, "straddles_zero":false, "ci_kind":ci_kind}}}),
+            );
+            let corroborating = produced_record(
+                "corroboration",
+                corroborating_tool,
+                if corroborating_tool == "SearchSQL" {
+                    timed_sql("SELECT * FROM app", EVIDENCE_START, EVIDENCE_END)
+                } else {
+                    json!({"stream_name":"spans", "start_time":EVIDENCE_START, "end_time":EVIDENCE_END})
+                },
+                json!({"hits":[{}], "is_partial":false}),
+            );
+            let rule = produced_record(
+                "rule",
+                "SearchSQL",
+                timed_sql("SELECT * FROM db_logs", EVIDENCE_START, EVIDENCE_END),
+                json!({"hits":[], "is_partial":false}),
+            );
+            let mut native_item = item("e1", "CompareServiceVersions", "", "supports", "decisive");
+            native_item["ref"] = json!(call_ref(&native.call_id));
+            let mut corroboration = item("e2", corroborating_tool, "", "supports", "decisive");
+            corroboration["ref"] = json!(call_ref(&corroborating.call_id));
+            let calls = [
+                LedgerCall {
+                    seq: 1,
+                    at_us: 1,
+                    tool: LedgerTool::Hypothesis,
+                    input: hypothesis(
+                        "h1",
+                        "pool exhausted",
+                        "root_cause",
+                        vec![native_item, corroboration],
+                    ),
+                },
+                LedgerCall {
+                    seq: 2,
+                    at_us: 2,
+                    tool: LedgerTool::Hypothesis,
+                    input: hypothesis("h2", "DB host fault", "ruled_out", vec![rule_item(&rule)]),
+                },
+            ];
+            let (ledger, spots, _) = build_ledger(&calls, Some(3));
+            let submit = parse_submit(&json!({"markdown":"report", "verdict":verdict("pool exhausted", "high", "root_cause_identified")})).unwrap();
+            let grade = graded_in_server_window(
+                submit.verdict.as_ref().unwrap(),
+                ledger.as_ref(),
+                &spots,
+                &[native, corroborating, rule],
+                &GradeTrust::default(),
+            );
+            assert_eq!(grade.graded, expected, "{ci_kind}, {corroborating_tool}");
+        }
     }
 }

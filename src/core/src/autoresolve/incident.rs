@@ -218,11 +218,7 @@ pub async fn view(
         Some(run) => Some(incident_run(org, run).await?),
         None => None,
     };
-    let mut alert_ids: Vec<String> = alert_incidents::get_incident_alerts(incident_id)
-        .await?
-        .into_iter()
-        .map(|a| a.alert_id)
-        .collect();
+    let mut alert_ids = alert_incidents::incident_alert_ids(incident_id).await?;
     alert_ids.sort();
     alert_ids.dedup();
     let rows = table::list_for_alerts(org, &alert_ids).await?;

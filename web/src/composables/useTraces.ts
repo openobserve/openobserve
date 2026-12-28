@@ -134,6 +134,15 @@ const probeServerError = (
   if (typeof status === "number") return null;
   return timedOut ? { code: "ETIMEDOUT" } : (reason ?? {});
 };
+
+const storedServiceGraphViz =
+  (localStorage.getItem("serviceGraph_visualizationType") as "tree" | "graph" | null) || "graph";
+// Graph View draws only force; a tree orientation saved without a view must not reach it.
+const storedServiceGraphLayout =
+  storedServiceGraphViz === "graph"
+    ? "force"
+    : localStorage.getItem("serviceGraph_layoutType") || "horizontal";
+
 const defaultObject = {
   organizationIdentifier: "",
   runQuery: false,
@@ -189,9 +198,8 @@ const defaultObject = {
     queryEditorPlaceholderFlag: true,
     liveMode: localStorage.getItem("oo_toggle_auto_run") === "true",
     searchMode: DEFAULT_TRACE_SEARCH_MODE,
-    serviceGraphVisualizationType:
-      (localStorage.getItem("serviceGraph_visualizationType") as "tree" | "graph") || "tree",
-    serviceGraphLayoutType: localStorage.getItem("serviceGraph_layoutType") || "horizontal",
+    serviceGraphVisualizationType: storedServiceGraphViz,
+    serviceGraphLayoutType: storedServiceGraphLayout,
   },
   data: {
     query: "",

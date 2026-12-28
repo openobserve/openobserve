@@ -294,6 +294,11 @@ describe("access store classification", () => {
     ["POST", "/api/acme/oncall/contacts/reviewer@example.com/verify"],
     ["POST", "/api/acme/oncall/contacts/reviewer@example.com/verify/confirm"],
     ["POST", `/api/acme/org_cleanup_tasks/${ID}/retry`],
+    // The server requires an org admin, which no role permission grants.
+    ["GET", "/api/acme/synthetics/agent-tokens"],
+    ["POST", "/api/acme/synthetics/agent-tokens"],
+    ["POST", "/api/acme/synthetics/agent-tokens/rotate"],
+    ["PATCH", "/api/acme/synthetics/agent-tokens/eu-west"],
     // The server checks a raw PATCH, which no role permission grants.
     ["PATCH", `/api/v2/acme/folders/alerts/${ID}/move`],
   ])("leaves %s %s unnamed, as the server bypasses its role check", (method, url) => {
@@ -302,6 +307,7 @@ describe("access store classification", () => {
 
   it.each([
     ["GET", "/api/acme/synthetics/variables", "You can't view this resource"],
+    ["GET", "/api/acme/synthetics/agent-tokens", "You can't view this resource"],
     ["GET", "/api/acme/oncall/contacts/reviewer@example.com", "You can't view this resource"],
     ["PUT", "/api/acme/oncall/contacts/reviewer@example.com", "You can't edit this resource"],
     ["POST", `/api/acme/org_cleanup_tasks/${ID}/retry`, "You can't create this resource"],
@@ -370,6 +376,38 @@ describe("access store classification", () => {
     ["GET", "/api/acme/alerts/_around", "streams", "get", "Get", "Streams"],
     ["GET", "/api/acme/alerts/templates/oncall", "templates", "get", "Get", "Templates"],
     ["GET", "/api/acme/alerts/destinations", "destinations", "list", "List", "Destinations"],
+    [
+      "POST",
+      "/api/acme/alerts/destinations/test",
+      "destinations",
+      "create",
+      "Create",
+      "Destinations",
+    ],
+    [
+      "POST",
+      "/api/acme/alerts/destinations/jira/setup",
+      "destinations",
+      "create",
+      "Create",
+      "Destinations",
+    ],
+    [
+      "POST",
+      "/api/acme/alerts/destinations/pager/test",
+      "destinations",
+      "update",
+      "Update",
+      "Destinations",
+    ],
+    [
+      "POST",
+      "/api/acme/alerts/destinations/pager/jira/setup",
+      "destinations",
+      "update",
+      "Update",
+      "Destinations",
+    ],
     [
       "POST",
       `/api/acme/dashboards/${ID}/annotations`,
@@ -614,7 +652,7 @@ describe("access store classification", () => {
     ],
     [
       "GET",
-      "/api/acme/synthetics/agent-tokens",
+      "/api/acme/synthetics/agent-setup",
       "synthetic_folder",
       "update",
       "Update",
@@ -1209,7 +1247,7 @@ describe("access store lifecycle", () => {
 
   it("keeps a denied GET the server checks as Update across a reload", async () => {
     await boot("/settings");
-    forbidden("GET", "/api/acme/synthetics/agent-tokens");
+    forbidden("GET", "/api/acme/synthetics/agent-setup");
     const stored = sessionStorage.getItem("o2.access.memory.acme");
     resetAccess();
     sessionStorage.setItem("o2.access.memory.acme", stored ?? "");

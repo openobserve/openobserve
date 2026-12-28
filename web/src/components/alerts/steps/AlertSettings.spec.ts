@@ -858,7 +858,7 @@ describe("AlertSettings — Creates Incident toggle visibility", () => {
   it("appears once /config reports incidents enabled", async () => {
     config.isEnterprise = "true";
     const store = makeStore();
-    const host = mount(makeDescendantHost("true"), { global: { plugins: [store, i18n] } });
+    const host = mount(makeDescendantHost("false"), { global: { plugins: [store, i18n] } });
     expect(host.find('[data-test="alert-creates-incident-toggle"]').exists()).toBe(false);
 
     store.state.zoConfig.incidents_enabled = true;
@@ -902,6 +902,50 @@ describe("AlertSettings — incident title preview", () => {
     expect(host.find('[data-test="alert-incident-title-preview"]').text()).toContain(
       "HighErrors: {service} on {host}",
     );
+  });
+});
+
+describe("AlertSettings — Create incident toggle by alert type", () => {
+  const mountType = (isRealTime: string) => {
+    config.isEnterprise = "true";
+    return mount(
+      defineComponent({
+        components: { OForm, AlertSettings },
+        setup: () => ({
+          schema: parentSchema,
+          defaultValues: {
+            trigger_condition: { silence: 10, period: 10 },
+            destinations: [] as string[],
+            creates_incident: true,
+          },
+          formData: makeFormData({
+            creates_incident: true,
+            incident_title_template: "{alert_name} fired",
+          }),
+          isRealTime,
+        }),
+        template: `
+          <OForm :schema="schema" :default-values="defaultValues" @submit="() => {}">
+            <AlertSettings :form-data="formData" :is-real-time="isRealTime" :destinations="[]" />
+          </OForm>
+        `,
+      }),
+      { global: { plugins: [makeStore({ incidents_enabled: true }), i18n] } },
+    );
+  };
+
+  it("hides the toggle and its fields for real-time alerts", () => {
+    const host = mountType("true");
+    expect(host.find('[data-test="alert-creates-incident-toggle"]').exists()).toBe(false);
+    expect(host.find('[data-test="alert-incident-title-template-input"]').exists()).toBe(false);
+    expect(host.find('[data-test="alert-incident-title-preview"]').exists()).toBe(false);
+  });
+
+  it("shows the toggle for scheduled alerts", () => {
+    const host = mountType("false");
+    expect(host.find('[data-test="alert-creates-incident-toggle"]').exists()).toBe(true);
+    expect(host.find('[data-test="alert-incident-title-template-input"]').exists()).toBe(true);
+    expect(host.find('[data-test="alert-incident-title-preview"]').exists()).toBe(true);
   });
 });
 
@@ -987,6 +1031,17 @@ describe("AlertSettings.schema — period rules unchanged by the silence fix", (
   it("ACCEPTS period 1 and the string '10'", () => {
     expect(period.safeParse(1).success).toBe(true);
     expect(period.safeParse("10").success).toBe(true);
+  });
+
+  it("skips the incident title rule for real-time, which hides the field", () => {
+    const base = {
+      trigger_condition: { silence: 10, period: 10 },
+      destinations: ["email"],
+      creates_incident: true,
+      incident_title_template: "x".repeat(2000),
+    };
+    expect(createAlertSettingsSchema(t, false).safeParse(base).success).toBe(false);
+    expect(createAlertSettingsSchema(t, true).safeParse(base).success).toBe(true);
   });
 
   it("leaves the realtime period branch unconstrained (deliberate — Rule ④)", () => {

@@ -24,12 +24,9 @@ import {
   formatTokens,
   truncateLLMContent,
   parseEvaluationScores,
-  formatScore,
-  getQualityScoreColor,
   getObservationTypeColor,
   extractLLMData,
   formatModelParameters,
-  truncateSessionId,
   shortUserId,
 } from "./llmUtils";
 import { gt } from "@/types/i18n";
@@ -488,55 +485,6 @@ describe("parseEvaluationScores", () => {
 });
 
 // ---------------------------------------------------------------------------
-// formatScore
-// ---------------------------------------------------------------------------
-describe("formatScore", () => {
-  it("returns 'N/A' for null", () => {
-    expect(formatScore(null)).toBe("N/A");
-  });
-
-  it("formats 0 as '0%'", () => {
-    expect(formatScore(0)).toBe("0%");
-  });
-
-  it("formats 1 as '100%'", () => {
-    expect(formatScore(1)).toBe("100%");
-  });
-
-  it("formats 0.75 as '75%'", () => {
-    expect(formatScore(0.75)).toBe("75%");
-  });
-
-  it("rounds to nearest integer", () => {
-    expect(formatScore(0.856)).toBe("86%");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// getQualityScoreColor
-// ---------------------------------------------------------------------------
-describe("getQualityScoreColor", () => {
-  it("returns 'grey' for null", () => {
-    expect(getQualityScoreColor(null)).toBe("grey");
-  });
-
-  it("returns 'green' for score >= 0.7", () => {
-    expect(getQualityScoreColor(0.7)).toBe("green");
-    expect(getQualityScoreColor(1.0)).toBe("green");
-  });
-
-  it("returns 'orange' for score >= 0.4 and < 0.7", () => {
-    expect(getQualityScoreColor(0.4)).toBe("orange");
-    expect(getQualityScoreColor(0.69)).toBe("orange");
-  });
-
-  it("returns 'red' for score < 0.4", () => {
-    expect(getQualityScoreColor(0)).toBe("red");
-    expect(getQualityScoreColor(0.39)).toBe("red");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // getObservationTypeColor
 // ---------------------------------------------------------------------------
 describe("getObservationTypeColor", () => {
@@ -685,41 +633,6 @@ describe("formatModelParameters", () => {
   it("JSON-serialises complex values", () => {
     const result = formatModelParameters({ stop: ["STOP", "END"] }, gt);
     expect(result).toContain('["STOP","END"]');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// truncateSessionId
-// ---------------------------------------------------------------------------
-describe("truncateSessionId", () => {
-  it("returns 'N/A' for empty string", () => {
-    expect(truncateSessionId("")).toBe("N/A");
-  });
-
-  it("returns 'N/A' for null", () => {
-    expect(truncateSessionId(null as any)).toBe("N/A");
-  });
-
-  it("returns the full id when shorter than maxLength", () => {
-    expect(truncateSessionId("abc123", 16)).toBe("abc123");
-  });
-
-  it("returns the full id when equal to maxLength", () => {
-    expect(truncateSessionId("a".repeat(16), 16)).toBe("a".repeat(16));
-  });
-
-  it("truncates long ids with ellipsis", () => {
-    const id = "abcdefghijklmnopqrstuvwxyz"; // 26 chars
-    const result = truncateSessionId(id, 16);
-    expect(result).toContain("...");
-    expect(result.length).toBeLessThan(id.length);
-  });
-
-  it("shows first and last characters around the ellipsis", () => {
-    const id = "AAAAAAAAAAAAAAAA" + "BBBBBBBBBBBBBBBB"; // 32 chars
-    const result = truncateSessionId(id, 16);
-    expect(result.startsWith("A")).toBe(true);
-    expect(result.endsWith("B")).toBe(true);
   });
 });
 

@@ -257,6 +257,8 @@ import { useMutation } from "@tanstack/vue-query";
 import { agentTokensQuery } from "@/services/synthetics.queries";
 import { ref, computed, defineComponent, onBeforeMount, watch } from "vue";
 import { useStore } from "vuex";
+import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -339,9 +341,16 @@ export default defineComponent({
     const lastUpdatedAt = tokensList.dataUpdatedAt;
     const filterQuery = ref("");
     const showCreateForm = ref(false);
+    const router = useRouter();
+    watchPaletteAdd(
+      router,
+      () => router?.currentRoute.value.query ?? {},
+      () => (showCreateForm.value = true),
+      { routeName: () => router?.currentRoute.value.name },
+    );
     const showRevealedDialog = ref(false);
     const revealedToken = ref<{ name: string; token: string } | null>(null);
-    // Install-command ingredients (script/o2 url, org) — fetched once so a
+    // Install-command ingredients (script/o2 url, org) — fetched on reveal so a
     // freshly revealed token can ship as a ready-to-run command, not just a raw
     // string the operator has to splice into a setup flow themselves.
     const agentSetup = ref<AgentSetup | null>(null);
@@ -461,6 +470,7 @@ export default defineComponent({
     const reveal = (name: string, token: string) => {
       revealedToken.value = { name, token };
       showRevealedDialog.value = true;
+      if (agentSetup.value?.org !== orgIdForList.value) fetchAgentSetup();
     };
 
     const createToken = async (value: CreateTokenForm) => {
@@ -545,6 +555,7 @@ export default defineComponent({
     };
 
     const fetchAgentSetup = async () => {
+      agentSetup.value = null;
       try {
         const res = await syntheticsService.getAgentSetup(
           store.state.selectedOrganization.identifier,
@@ -558,7 +569,6 @@ export default defineComponent({
 
     onBeforeMount(() => {
       fetchTokens();
-      fetchAgentSetup();
     });
 
     // ── Keyboard shortcuts ────────────────────────────────────────────────
@@ -597,13 +607,11 @@ export default defineComponent({
       revealedToken,
       installCommand,
       copyCommand,
-      fetchTokens,
       refreshTokens,
       createToken,
       createTokenSchema,
       createTokenDefaults,
       rotateDefault,
-      toggleEnabled,
       copyToken,
     };
   },

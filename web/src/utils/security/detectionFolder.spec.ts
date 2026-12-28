@@ -2,7 +2,14 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import commonService from "@/services/common";
-import { DETECTIONS_FOLDER_NAME, detectionFolderId, detectionSaveFailure } from "./detectionFolder";
+import {
+  DETECTIONS_FOLDER_NAME,
+  detectionFailureMessage,
+  detectionFolderId,
+  detectionSaveFailure,
+  detectionStepFailureKey,
+} from "./detectionFolder";
+import type { TranslateFn } from "@/types/i18n";
 
 vi.mock("@/services/common", () => ({ default: { list_Folders: vi.fn(), new_Folder: vi.fn() } }));
 
@@ -77,5 +84,40 @@ describe("detectionSaveFailure", () => {
       reason: undefined,
       forbidden: true,
     });
+  });
+});
+
+describe("detectionStepFailureKey", () => {
+  it("blames the column step, not the detection, when adding columns is refused", () => {
+    expect(detectionStepFailureKey("columns", true)).toBe("siem.detections.columnsForbidden");
+    expect(detectionStepFailureKey("columns", false)).toBe("siem.detections.columnsFailed");
+  });
+
+  it("keeps the detection messages for the create step", () => {
+    expect(detectionStepFailureKey("create", true)).toBe("siem.detections.createForbidden");
+    expect(detectionStepFailureKey("create", false)).toBe("siem.detections.createFailed");
+  });
+});
+
+describe("detectionFailureMessage", () => {
+  const t = ((key: string, named?: Record<string, unknown>) =>
+    named ? `${key} ${JSON.stringify(named)}` : key) as unknown as TranslateFn;
+  const denied = {
+    response: { status: 403, data: { message: "Security sources need the Security permission" } },
+  };
+
+  it("keeps the server's reason inside the column step's message", () => {
+    expect(detectionFailureMessage(t, denied, "columns")).toBe(
+      'siem.detections.columnsRefused {"reason":"Security sources need the Security permission"}',
+    );
+  });
+
+  it("shows a create step's reason as sent, and falls back by step without one", () => {
+    expect(detectionFailureMessage(t, denied, "create")).toBe(
+      "Security sources need the Security permission",
+    );
+    expect(detectionFailureMessage(t, { response: { status: 403 } }, "columns")).toBe(
+      "siem.detections.columnsForbidden",
+    );
   });
 });

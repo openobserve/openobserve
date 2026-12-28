@@ -119,7 +119,7 @@ all ExportAlert
 all ExtendAlertLease
 all ExtendAlertMute
 all ExtendDowntime
-all ExtractPatterns
+ent ExtractPatterns
 all GenerateSql
 ent GetAiMyMemory
 ent GetAiOrgMemory
@@ -138,6 +138,7 @@ all GetAnnotations
 all GetAnnouncements
 all GetAnnouncementsConfig
 ent GetAnomalyConfig
+ent GetAutoObserveMode
 all GetBackfillJob
 all GetBuiltInModelPricing
 all GetCompositeReferences

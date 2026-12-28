@@ -18,15 +18,16 @@ use std::sync::Arc;
 use config::meta::{cluster::NodeInfo, sql::TableReferenceExt};
 use datafusion::common::TableReference;
 use hashbrown::HashMap;
+use infra::file_list::FileId;
 use proto::cluster_rpc::{IndexInfo, KvItem, QueryIdentifier, SearchInfo, SuperClusterInfo};
 
-use crate::datafusion::request::{FlightSearchRequest, Request};
+use crate::datafusion::request::{FlightSearchRequest, PartitionRequest};
 
 #[derive(Debug, Clone)]
 pub struct RemoteScanNodes {
-    pub req: Request,
+    pub req: PartitionRequest,
     pub nodes: Vec<Arc<dyn NodeInfo>>,
-    pub file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
+    pub file_id_lists: HashMap<TableReference, Vec<Vec<FileId>>>,
     pub equal_keys: HashMap<TableReference, Vec<KvItem>>,
     pub is_leader: bool, // for super cluster
     pub opentelemetry_context: opentelemetry::Context,
@@ -34,9 +35,9 @@ pub struct RemoteScanNodes {
 
 impl RemoteScanNodes {
     pub fn new(
-        req: Request,
+        req: PartitionRequest,
         nodes: Vec<Arc<dyn NodeInfo>>,
-        file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
+        file_id_lists: HashMap<TableReference, Vec<Vec<FileId>>>,
         equal_keys: HashMap<TableReference, Vec<KvItem>>,
         is_leader: bool,
         opentelemetry_context: opentelemetry::Context,
@@ -66,8 +67,9 @@ impl RemoteScanNodes {
             file_id_list: self
                 .file_id_lists
                 .get(table_name)
-                .unwrap_or(&vec![])
-                .clone(),
+                .cloned()
+                .unwrap_or_default()
+                .into(),
             // never widen this to a histogram bucket boundary: the scan window must
             // equal the requested range or bucket sums exceed count(*) (#13946)
             start_time: self.req.time_range.as_ref().map(|x| x.0).unwrap_or(0),
@@ -128,12 +130,7 @@ impl RemoteScanNode {
     }
 
     pub fn is_file_list_empty(&self, partition: usize) -> bool {
-        let file_id_list = if self.search_infos.file_id_list.is_empty() {
-            vec![]
-        } else {
-            self.search_infos.file_id_list[partition].clone()
-        };
-        file_id_list.is_empty()
+        self.search_infos.files(partition).is_empty()
     }
 
     // used in RemoteScanExec
@@ -172,7 +169,8 @@ impl RemoteScanNode {
 #[derive(Debug, Clone, Default)]
 pub struct SearchInfos {
     pub plan: Vec<u8>,
-    pub file_id_list: Vec<Vec<i64>>,
+    // shared, every remote partition clones this struct
+    pub file_id_list: Arc<Vec<Vec<FileId>>>,
     pub start_time: i64,
     pub end_time: i64,
     pub timeout: u64,
@@ -184,14 +182,11 @@ pub struct SearchInfos {
 
 impl SearchInfos {
     pub fn get_search_info(&self, partition: usize) -> SearchInfo {
-        let file_id_list = if self.file_id_list.is_empty() {
-            vec![]
-        } else {
-            self.file_id_list[partition].clone()
-        };
+        let files = self.files(partition);
         SearchInfo {
             plan: self.plan.clone(),
-            file_id_list,
+            file_id_list: files.iter().map(|f| f.id).collect(),
+            file_day_list: files.iter().map(|f| f.day).collect(),
             start_time: self.start_time,
             end_time: self.end_time,
             timeout: self.timeout as i64,
@@ -201,11 +196,26 @@ impl SearchInfos {
             clear_cache: self.clear_cache,
         }
     }
+
+    fn files(&self, partition: usize) -> &[FileId] {
+        if self.file_id_list.is_empty() {
+            return &[];
+        }
+        &self.file_id_list[partition]
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file(id: i64, day: i32) -> FileId {
+        FileId {
+            id,
+            day,
+            ..Default::default()
+        }
+    }
 
     #[test]
     fn test_is_file_list_empty_when_search_infos_empty() {
@@ -216,14 +226,14 @@ mod tests {
     #[test]
     fn test_is_file_list_empty_false_when_partition_has_files() {
         let mut node = RemoteScanNode::default();
-        node.search_infos.file_id_list = vec![vec![1, 2, 3]];
+        node.search_infos.file_id_list = vec![vec![file(1, 0)]].into();
         assert!(!node.is_file_list_empty(0));
     }
 
     #[test]
     fn test_is_file_list_empty_partition_with_empty_list() {
         let mut node = RemoteScanNode::default();
-        node.search_infos.file_id_list = vec![vec![1, 2], vec![]];
+        node.search_infos.file_id_list = vec![vec![file(1, 0)], vec![]].into();
         assert!(!node.is_file_list_empty(0));
         assert!(node.is_file_list_empty(1));
     }
@@ -232,7 +242,7 @@ mod tests {
     fn test_get_remote_node_keeps_raw_start_time_for_histogram() {
         // the scan window must match the requested range exactly; widening it
         // to a bucket boundary makes bucket sums exceed count(*) (#13946)
-        let req = Request {
+        let req = PartitionRequest {
             time_range: Some((1_700_000_017_000_000, 1_700_000_900_000_000)),
             histogram_interval: 30,
             ..Default::default()
@@ -253,7 +263,7 @@ mod tests {
     #[test]
     fn test_get_remote_node_carries_use_index() {
         for use_index in [true, false] {
-            let req = Request {
+            let req = PartitionRequest {
                 use_index,
                 ..Default::default()
             };
@@ -267,7 +277,7 @@ mod tests {
             );
             let info = nodes.get_remote_node(&TableReference::from("logs"));
             assert_eq!(info.index_info.use_index, use_index);
-            let flight = Request::from(info.get_flight_search_request(0));
+            let flight = PartitionRequest::from(info.get_flight_search_request(0));
             assert_eq!(flight.use_index, use_index);
         }
     }
@@ -275,7 +285,7 @@ mod tests {
     #[test]
     fn test_search_infos_get_search_info_empty_file_list() {
         let infos = SearchInfos {
-            file_id_list: vec![],
+            file_id_list: Default::default(),
             start_time: 100,
             end_time: 200,
             ..Default::default()
@@ -318,7 +328,7 @@ mod tests {
     fn test_search_infos_get_search_info_with_files() {
         let infos = SearchInfos {
             plan: vec![1, 2, 3],
-            file_id_list: vec![vec![10, 20, 30]],
+            file_id_list: vec![vec![], vec![file(10, 20454), file(20, 0), file(30, 20453)]].into(),
             start_time: 1000,
             end_time: 2000,
             timeout: 30,
@@ -327,9 +337,10 @@ mod tests {
             is_analyze: false,
             ..Default::default()
         };
-        let info = infos.get_search_info(0);
+        let info = infos.get_search_info(1);
         assert_eq!(info.plan, vec![1u8, 2, 3]);
         assert_eq!(info.file_id_list, vec![10i64, 20, 30]);
+        assert_eq!(info.file_day_list, vec![20454, 0, 20453]);
         assert_eq!(info.start_time, 1000);
         assert_eq!(info.end_time, 2000);
         assert_eq!(info.timeout, 30);
@@ -339,7 +350,7 @@ mod tests {
 
     #[test]
     fn raw_streams_reach_every_follower_request() {
-        let mut req = Request::default();
+        let mut req = PartitionRequest::default();
         req.raw_streams
             .insert(config::meta::stream::StreamType::Logs, "app");
         let nodes = RemoteScanNodes::new(
@@ -361,7 +372,7 @@ mod tests {
             raw_streams: vec!["logs/app".to_string()],
             ..Default::default()
         };
-        node.search_infos.file_id_list = vec![vec![]];
+        node.search_infos.file_id_list = vec![vec![]].into();
         let request = node.get_flight_search_request(0);
         let region = RemoteScanNode::from_flight_search_request(
             &request,

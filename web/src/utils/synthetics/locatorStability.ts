@@ -13,8 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { LocatorCandidate } from "@/types/synthetics";
-
 /**
  * The web mirror of the recorder's locator-stability rules.
  *
@@ -77,15 +75,4 @@ const FRAMEWORK_ID_PATTERNS: RegExp[] = [
 /** Does this locator depend on an id the framework regenerates each render? */
 export function isFrameworkGeneratedId(selector: string): boolean {
   return FRAMEWORK_ID_PATTERNS.some((re) => re.test(selector));
-}
-
-/**
- * Could the recorder identify this element at all?
- *
- * When every candidate is positional, reordering them changes nothing — the
- * step is identified by counting siblings whichever one is chosen. That is the
- * case the author resolves by combining two of them, or by writing their own.
- */
-export function isFullyPositional(candidates: LocatorCandidate[]): boolean {
-  return candidates.length > 0 && candidates.every((c) => isPositionalSelector(c.value));
 }

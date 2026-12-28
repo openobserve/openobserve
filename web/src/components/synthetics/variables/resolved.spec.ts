@@ -15,13 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { ResolvedVariable } from "./resolved";
-import {
-  buildResolvedGrouped,
-  coverageGaps,
-  effectiveVariables,
-  inheritedUnion,
-  inheritedVariables,
-} from "./resolved";
+import { buildResolvedGrouped, coverageGaps, effectiveVariables, inheritedUnion } from "./resolved";
 
 function v(over: Partial<ResolvedVariable> = {}): ResolvedVariable {
   return {
@@ -35,13 +29,6 @@ function v(over: Partial<ResolvedVariable> = {}): ResolvedVariable {
     ...over,
   };
 }
-
-describe("inheritedVariables", () => {
-  it("excludes the check's own rows", () => {
-    const rows = [v({ name: "A" }), v({ name: "B", scope: "check" })];
-    expect(inheritedVariables(rows).map((r) => r.name)).toEqual(["A"]);
-  });
-});
 
 describe("effectiveVariables", () => {
   it("drops a shared row the check shadows", () => {

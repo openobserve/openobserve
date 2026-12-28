@@ -15,14 +15,7 @@
 
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import {
-  accessDeniedMessage,
-  accessReason,
-  permissionLabel,
-  viewDenial,
-} from "@/composables/useAccessStore";
 import type { AutoObserveCellState, AutoObserveLearning } from "@/services/autoobserve";
-import type { ChartRange } from "@/components/autoobserve/mock/coverageSeries";
 import {
   LIVE_CHECKS,
   type CoverageCell,
@@ -32,8 +25,6 @@ import {
 export type LiveFailure = "denied" | "off" | "unavailable" | "failed";
 
 export type LiveSurface = "coverage" | "suggestions" | "incidents" | "issues" | "history";
-
-export type LiveEmptySurface = "changes" | "history" | "settings";
 
 export type LivePhase = "idle" | "loading" | "loaded";
 
@@ -50,17 +41,6 @@ export interface LiveNotice extends LiveNoticeView {
   failure: LiveFailure;
 }
 
-export interface LiveSurfaceEmpty {
-  notice: LiveNoticeView;
-  action: I18nText;
-}
-
-export interface LiveScenarioNote {
-  tag: I18nText;
-  text: I18nText;
-  action: I18nText;
-}
-
 export interface LiveStale {
   failedAt: number;
   dataAt: number;
@@ -68,12 +48,8 @@ export interface LiveStale {
 
 export type CheckedView = { kind: "loading" } | { kind: "text"; text: I18nText } | { kind: "none" };
 
-export const RAIL_CAP = 5;
-
 /** The page size the rail's group card reads every coverage gap in; the server's largest page. */
 export const GAP_PAGE_SIZE = 500;
-
-export const DRAWER_PAGE = 25;
 
 const NOTICE_KEY: Record<LiveSurface, Record<LiveFailure, { title: I18nKey; desc: I18nKey }>> = {
   coverage: {
@@ -191,44 +167,12 @@ const LOAD_KEY: Record<LiveSurface, Record<Exclude<LivePhase, "idle">, I18nKey>>
   },
 };
 
-const WHAT_KEY: Record<LiveSurface, I18nKey> = {
-  coverage: "autoobserveLive.notice.what.coverage",
-  suggestions: "autoobserveLive.notice.what.suggestions",
-  incidents: "autoobserveLive.notice.what.incidents",
-  issues: "autoobserveLive.notice.what.issues",
-  history: "autoobserveLive.notice.what.history",
-};
-
 // A denial or a turned-off engine cannot change on a retry, so neither offers one.
 const NOTICE_LOOK: Record<LiveFailure, Omit<LiveNotice, "failure" | "title" | "description">> = {
   denied: { severity: "error", retry: false, details: false, icon: "lock" },
   off: { severity: "neutral", retry: false, details: false, icon: "toggle-off" },
   unavailable: { severity: "error", retry: true, details: false, icon: "cloud-off" },
   failed: { severity: "error", retry: true, details: true, icon: "error-outline" },
-};
-
-const EMPTY_KEY: Record<LiveEmptySurface, { title: I18nKey; desc: I18nKey; action: I18nKey }> = {
-  changes: {
-    title: "autoobserveLive.surfaces.changes.title",
-    desc: "autoobserveLive.surfaces.changes.desc",
-    action: "autoobserveLive.surfaces.changes.action",
-  },
-  history: {
-    title: "autoobserveLive.surfaces.history.title",
-    desc: "autoobserveLive.surfaces.history.desc",
-    action: "autoobserveLive.surfaces.history.action",
-  },
-  settings: {
-    title: "autoobserveLive.surfaces.settings.title",
-    desc: "autoobserveLive.surfaces.settings.desc",
-    action: "autoobserveLive.surfaces.settings.action",
-  },
-};
-
-const EMPTY_ICON: Record<LiveEmptySurface, IconName> = {
-  changes: "history",
-  history: "schedule",
-  settings: "tune",
 };
 
 export const statusOf = (error: unknown) =>
@@ -264,29 +208,6 @@ export const pagingLoadNotice = (t: TranslateFn, failure: LiveFailure): LiveNoti
         description: t("autoobserveLive.paging.failedDesc"),
         ...NOTICE_LOOK.failed,
       };
-
-// A surface with no backend yet says what will appear and what to do now, never sample data.
-export const liveSurfaceEmpty = (t: TranslateFn, surface: LiveEmptySurface): LiveSurfaceEmpty => {
-  const keys = EMPTY_KEY[surface];
-  return {
-    notice: {
-      title: t(keys.title),
-      description: t(keys.desc),
-      severity: "neutral",
-      retry: false,
-      details: false,
-      icon: EMPTY_ICON[surface],
-    },
-    action: t(keys.action),
-  };
-};
-
-// The demo scenario picker has no live meaning, so live mode says what is shown instead of hiding the spot.
-export const liveScenarioNote = (t: TranslateFn): LiveScenarioNote => ({
-  tag: t("autoobserveLive.surfaces.scenario.tag"),
-  text: t("autoobserveLive.surfaces.scenario.text"),
-  action: t("autoobserveLive.surfaces.scenario.action"),
-});
 
 export const liveLoadText = (t: TranslateFn, surface: LiveSurface, phase: LivePhase): I18nText =>
   phase === "idle" ? raw("") : t(LOAD_KEY[surface][phase]);
@@ -701,117 +622,5 @@ export const streamLearning = (
       stream: label(s),
       until: t("autoobserveLive.learning.streamUntil", { date: dayText(s.learning_until, zone) }),
     })),
-  };
-};
-
-export const refreshFailedText = (
-  t: TranslateFn,
-  locale: string,
-  timeZone: string,
-  surface: LiveSurface,
-  stale: LiveStale,
-  now = Date.now(),
-): I18nText =>
-  t("autoobserveLive.notice.refreshFailed", {
-    failedAt: formatWhen(stale.failedAt, locale, timeZone, now),
-    dataAt: formatWhen(stale.dataAt, locale, timeZone, now),
-    what: t(WHAT_KEY[surface]),
-  });
-
-export const moreCount = (total: number, shown: number) => Math.max(0, total - shown);
-
-export const moreText = (t: TranslateFn, locale: string, total: number, shown: number) => {
-  const more = moreCount(total, shown);
-  return more ? t("autoobserveLive.suggestions.more", { count: count(locale, more) }, more) : null;
-};
-
-export const seeAllText = (t: TranslateFn, locale: string, total: number) =>
-  t("autoobserveLive.suggestions.seeAll", { total: count(locale, total) }, total);
-
-export type ChartReasonKind =
-  | "empty"
-  | "noSpanStatus"
-  | "noLevel"
-  | "noDuration"
-  | "noTraces"
-  | "noMatch"
-  | "failedQuery"
-  | "failedMatch"
-  | "deniedQuery"
-  | "deniedMatch";
-
-export interface ChartText {
-  reason: I18nText;
-  detail: I18nText | null;
-}
-
-const CHART_REASON: Record<
-  | "noSpanStatus"
-  | "noLevel"
-  | "noDuration"
-  | "noTraces"
-  | "noMatch"
-  | "failedQuery"
-  | "failedMatch",
-  I18nKey
-> = {
-  noSpanStatus: "autoobserveLive.charts.noSpanStatus",
-  noLevel: "autoobserveLive.charts.noLevel",
-  noDuration: "autoobserveLive.charts.noDuration",
-  noTraces: "autoobserveLive.charts.noTraces",
-  noMatch: "autoobserveLive.charts.noMatch",
-  failedQuery: "autoobserveLive.charts.failedQuery",
-  failedMatch: "autoobserveLive.charts.failedMatch",
-};
-
-const CHART_EMPTY: Record<ChartRange, I18nKey> = {
-  "1h": "autoobserveLive.charts.empty1h",
-  "24h": "autoobserveLive.charts.empty24h",
-  "7d": "autoobserveLive.charts.empty7d",
-};
-
-const CHART_EMPTY_PARTIAL: Record<ChartRange, I18nKey> = {
-  "1h": "autoobserveLive.charts.emptyPartial1h",
-  "24h": "autoobserveLive.charts.emptyPartial24h",
-  "7d": "autoobserveLive.charts.emptyPartial7d",
-};
-
-// A denial words itself through the shared access copy, so it reads like every other 403 in the app.
-const deniedText = (t: TranslateFn, stream: string | null): ChartText => {
-  if (stream == null) {
-    const message = accessDeniedMessage([viewDenial("service_streams", "get")], t);
-    const [group] = message.groups;
-    return { reason: message.title, detail: group ? accessReason(group, t) : null };
-  }
-  const resource = raw(stream);
-  return {
-    reason: t("accessBoundary.denied.view", { resource }),
-    detail: t("accessBoundary.denied.missing", {
-      permission: permissionLabel("get", t),
-      resource,
-    }),
-  };
-};
-
-export const chartText = (
-  t: TranslateFn,
-  kind: ChartReasonKind,
-  vars: {
-    service: string;
-    stream: string;
-    range: ChartRange;
-    partial: boolean;
-    message: string | null;
-  },
-): ChartText => {
-  if (kind === "empty") {
-    const keys = vars.partial ? CHART_EMPTY_PARTIAL : CHART_EMPTY;
-    return { reason: t(keys[vars.range], { service: vars.service }), detail: null };
-  }
-  if (kind === "deniedMatch") return deniedText(t, null);
-  if (kind === "deniedQuery") return deniedText(t, vars.stream);
-  return {
-    reason: t(CHART_REASON[kind], { service: vars.service, stream: vars.stream }),
-    detail: vars.message ? raw(vars.message) : null,
   };
 };

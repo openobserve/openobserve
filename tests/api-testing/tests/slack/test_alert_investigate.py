@@ -39,8 +39,8 @@ CAUSE = "checkout v2.14.0 is running out of memory"
 REPORT = "# RCA\n\nThe checkout deploy exhausted memory.\n"
 FOOTER = "Automatic investigation by the OpenObserve AI service account"
 WINDOW_BEFORE_US = 30 * 60 * 1_000_000
-# The mock replays the core crate's graded-run fixture: two decisive evidence sources, graded high.
-GRADED_META = "Confidence high · 2 pieces of evidence"
+# The mock replays the core crate's graded-run fixture: two decisive evidence sources, graded medium: no disproof checks are recorded, so the grade is capped.
+GRADED_META = "Confidence medium · 2 pieces of evidence"
 
 
 @pytest.fixture(scope="module")

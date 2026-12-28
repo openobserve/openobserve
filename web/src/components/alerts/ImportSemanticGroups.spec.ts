@@ -130,11 +130,6 @@ async function mountComp(props: Record<string, any> = {}) {
 describe("ImportSemanticGroups - rendering", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    expect(w.exists()).toBe(true);
-  });
-
   it("renders the file input", async () => {
     const w = await mountComp();
     expect(w.find('[data-test="semantic-groups-import-file"]').exists()).toBe(true);

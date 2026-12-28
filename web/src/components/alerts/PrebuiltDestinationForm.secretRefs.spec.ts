@@ -165,18 +165,26 @@ describe("PrebuiltDestinationForm secret refs", () => {
     expect(validate("{{secrets.pd_key}}")).toBe(true);
   });
 
-  it.each(["servicenow", "opsgenie", "jira"])(
-    "offers no picker on %s, whose URL can't hold a ref",
-    (type) => {
-      render(type);
-      expect(pickers()).toHaveLength(0);
-    },
-  );
+  it.each(["opsgenie", "jira"])("offers no picker on %s, whose URL can't hold a ref", (type) => {
+    render(type);
+    expect(pickers()).toHaveLength(0);
+  });
 
-  it("notes that the ServiceNow password can't hold a ref, since it is encoded before it is sent", async () => {
-    render("servicenow", { password: "{{secrets.sn_pw}}" });
-    await flushPromises();
-    expect(document.body.textContent).toContain("This field can't hold a secret.");
+  it.each([
+    ["password", { authMethod: "basic", password: "typed" }, "servicenow-password-input"],
+    ["apiKeySecret", { authMethod: "api_key" }, "servicenow-api-key-input"],
+  ])("replaces the whole ServiceNow %s with the picked ref", async (key, credentials, field) => {
+    const instanceUrl = "https://acme.service-now.com/api/now/table/incident";
+    const w = render("servicenow", { instanceUrl, ...credentials });
+    expect(pickers()).toHaveLength(1);
+    expect(q(field)?.querySelector("input")?.getAttribute("type")).toBe("password");
+    const picker = w.findComponent(SecretPicker);
+    expect(picker.props("destinationUrl")).toBe(instanceUrl);
+    expect(picker.props("suggestedName")).toBe(key === "password" ? "OPS_PASSWORD" : "OPS_API_KEY");
+    await pick(w, "pd_key");
+    expect(credential(w, key)).toBe("{{secrets.PD_KEY}}");
+    expect(q(field)?.querySelector("input")?.getAttribute("type")).toBe("text");
+    expect(document.body.textContent).toContain("Uses PD_KEY.");
   });
 
   it("keeps the Slack reveal toggle a single field that switches type in place", async () => {

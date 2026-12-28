@@ -151,6 +151,10 @@ impl WriteHeaders {
             .find(|s| s.state == StepState::Approved.as_str())
             .filter(|next| same_call(next, lookups.caller_id(), req))?;
         let conn = lookups.by_id.get(&next.connection_id)?.as_ref()?;
+        // A moved pin fails the step under the lock, so its secret is never fetched.
+        if !pinned(req, next, conn) || req.tool_def_hash != next.tool_def_hash {
+            return None;
+        }
         let headers =
             resolve_write_headers(&run.org, &conn.id, &conn.url, &conn.write_headers).await;
         Some(Self {
@@ -347,6 +351,12 @@ async fn decide(
     }
 }
 
+/// The call goes to the URL and connection settings `next` was approved for.
+fn pinned(req: &ConsumeRequest, next: &StepRow, conn: &AutoResolveConnection) -> bool {
+    req.upstream_url == conn.url
+        && next.connection_fingerprint.as_deref() == Some(conn.fingerprint.as_str())
+}
+
 /// Consumes `next` when the call still goes to the connection and tool definition it was
 /// approved for, with its references filled from the recorded results.
 async fn run_next(
@@ -358,8 +368,7 @@ async fn run_next(
     req: &ConsumeRequest,
     write_headers: Option<&WriteHeaders>,
 ) -> Result<Decision, AutoResolveError> {
-    let pinned = req.upstream_url == conn.url
-        && next.connection_fingerprint.as_deref() == Some(conn.fingerprint.as_str());
+    let pinned = pinned(req, next, conn);
     // The AI service sends no definition hash when it could not list the MCP's tools.
     if pinned && req.tool_def_hash.is_empty() {
         let unreachable = format!(
@@ -1203,6 +1212,52 @@ mod tests {
         assert_eq!(audits.len(), 1, "{audits:?}");
         assert_eq!(audits[0]["slot"], "write_headers.Authorization");
         assert_eq!(h.states(1).await[0], state("running", None));
+    }
+
+    #[tokio::test]
+    async fn a_call_whose_pin_moved_fetches_no_write_header() {
+        use o2_enterprise::enterprise::secret_store::test_utils;
+        if !test_utils::meta_store().await {
+            return;
+        }
+        let name = format!("W_{}", config::ider::ksuid());
+        test_utils::local_secret(ORG, &name, "write-9012").await;
+        let header = format!("Bearer {{{{secrets.{name}}}}}");
+        record_write_header(&header).await;
+        let with_ref = |fingerprint: &str| {
+            Github(github(fingerprint).0.map(|c| AutoResolveConnection {
+                write_headers: HashMap::from([("Authorization".into(), header.clone())]),
+                ..c
+            }))
+        };
+        let get_head = || call("get_head", json!({"repo": "x"}));
+        let cases = [
+            (
+                "fingerprint_moved",
+                with_ref("conn-fp-c1-edited"),
+                get_head(),
+            ),
+            (
+                "tool_def_hash_differs",
+                with_ref(FP),
+                ConsumeRequest {
+                    tool_def_hash: "d2".into(),
+                    ..get_head()
+                },
+            ),
+        ];
+        for (case, connections, req) in cases {
+            let h = Harness::new(head_then_tag(), connections).await;
+            let consumed = test_utils::fetch_audits(h.consume(req));
+            let (answer, audits) = test_utils::licensed(consumed).await;
+            assert_eq!(answer, refuse(PIN_MOVED), "{case}");
+            assert_eq!(
+                h.states(1).await[0],
+                state("failed", Some(PIN_MOVED)),
+                "{case}"
+            );
+            assert!(audits.is_empty(), "{case}: {audits:?}");
+        }
     }
 
     #[tokio::test]

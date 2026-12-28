@@ -121,7 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <!-- Right: dashboards table -->
       <div class="h-full min-w-0 flex-1 max-md:h-auto max-md:min-h-0">
-        <div class="bg-card-glass-bg flex h-full flex-col">
+        <div class="bg-card-glass-bg @container/dashboards-toolbar flex h-full flex-col">
           <PublicLinksTable
             v-if="showPublicLinks"
             ref="publicLinksTableRef"
@@ -168,8 +168,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <!-- Toolbar inside the table frame: scoped search (fills the bar) + refresh -->
               <template #toolbar>
-                <div class="flex flex-1 items-center gap-2 max-md:contents">
-                  <div class="min-w-0 flex-1 max-md:min-w-40">
+                <div class="flex min-w-60 flex-1 items-center gap-2 max-md:contents">
+                  <div class="min-w-0 flex-1 max-md:min-w-32">
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -196,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             icon-left="folder-outline"
                             data-test="dashboard-search-scope-current"
                             :title="t('dashboard.searchThisFolderTitle')"
-                            ><span class="max-md:hidden">{{
+                            ><span class="max-md:hidden @max-[42rem]/dashboards-toolbar:hidden">{{
                               t("dashboard.searchThisFolder")
                             }}</span></OToggleGroupItem
                           >
@@ -206,7 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             icon-left="search"
                             data-test="dashboard-search-across-folders-toggle"
                             :title="t('dashboard.searchAllFoldersTitle')"
-                            ><span class="max-md:hidden">{{
+                            ><span class="max-md:hidden @max-[42rem]/dashboards-toolbar:hidden">{{
                               t("dashboard.searchAllFolders")
                             }}</span></OToggleGroupItem
                           >
@@ -627,7 +627,6 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import { useRoute, useRouter } from "vue-router";
-import { getImageURL, verifyOrganizationStatus } from "../../utils/zincutils";
 import ConfirmDialog from "../../components/ConfirmDialog.vue";
 import {
   deleteDashboardById,
@@ -758,7 +757,6 @@ export default defineComponent({
     const oTableRef: any = ref(null);
     const router = useRouter();
     const route = useRoute();
-    const orgData: any = ref(store.state.selectedOrganization);
     const confirmDeleteDialog = ref<boolean>(false);
     const deleteLoadingId = ref<string | null>(null);
     const selectedDelete = ref<DashboardRow | null>(null);
@@ -798,7 +796,6 @@ export default defineComponent({
         pageSize: pageSize.value,
       });
     });
-    const folderSearchQuery = ref("");
     const selectedIds = ref<string[]>([]);
     const { track } = useReo();
 
@@ -1293,14 +1290,6 @@ export default defineComponent({
       { immediate: true },
     );
 
-    const addFolder = () => {
-      isFolderEditMode.value = false;
-      showAddFolderDialog.value = true;
-      track("Button Click", {
-        button: "Add Folder",
-        page: "Dashboards",
-      });
-    };
     const importDashboard = () => {
       router.push({
         path: "/dashboards/import",
@@ -1643,11 +1632,6 @@ export default defineComponent({
       showAddFolderDialog.value = true;
     };
 
-    const showDeleteFolderDialogFn = (folderId: any) => {
-      selectedFolderDelete.value = folderId;
-      confirmDeleteFolderDialog.value = true;
-    };
-
     const showMoveDashboardPanel = (dashboard: any) => {
       selectedDashboardIdToMove.value = [dashboard.id];
       selectedDashboardToMove.value = dashboard;
@@ -1745,13 +1729,6 @@ export default defineComponent({
       filterQuery.value = "";
       filteredResults.value = [];
     };
-    const filteredFolders = computed(() => {
-      if (!folderSearchQuery.value) return store.state.organizationData.folders;
-      return store.state.organizationData.folders?.filter((folder: any) =>
-        folder.name.toLowerCase().includes(folderSearchQuery.value.toLowerCase()),
-      );
-    });
-
     const updateActiveFolderId = (folderId: any) => {
       // FolderList emits its own initialization value asynchronously; before
       // the landing decision in onMounted has run, that emission is rail
@@ -2126,7 +2103,6 @@ export default defineComponent({
       oTableRef,
       selectedDelete,
       store,
-      orgData,
       router,
 
       dashboards,
@@ -2155,10 +2131,7 @@ export default defineComponent({
       duplicateDashboard,
       getDashboards,
       refreshDashboards,
-      getImageURL,
-      verifyOrganizationStatus,
       activeFolderId,
-      addFolder,
       showAddFolderDialog,
       addDashboardRef,
       addFolderRef,
@@ -2166,11 +2139,9 @@ export default defineComponent({
       updateFolderList,
       editFolder,
       deleteFolder,
-      showDeleteFolderDialogFn,
       confirmDeleteFolderDialog,
       showMoveDashboardPanel,
       selectedFolderToEdit,
-      selectedDashboardToMove,
       selectedDashboardIdToMove,
       showMoveDashboardDialog,
       handleDashboardMoved,
@@ -2181,8 +2152,6 @@ export default defineComponent({
       activeFolderToMove,
       clearSearchHistory,
       dynamicQueryModel,
-      folderSearchQuery,
-      filteredFolders,
       updateActiveFolderId,
       selectedIds,
       currentPage,
@@ -2209,7 +2178,6 @@ export default defineComponent({
       showFavoritesOnly,
       publicLinksEnabled,
       showPublicLinks,
-      listFolderId,
       newDashboardFolderId,
       publicLinksTableRef,
     };
@@ -2233,12 +2201,6 @@ export default defineComponent({
     },
     onRowClick(row: Record<string, any>, _evt: MouseEvent) {
       this.routeToViewD(row as DashboardRow);
-    },
-    ownerInitials(name: string) {
-      if (!name) return "";
-      const parts = name.trim().split(/\s+/).filter(Boolean);
-      if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
     },
   },
 });

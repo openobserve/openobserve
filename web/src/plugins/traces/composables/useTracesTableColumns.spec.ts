@@ -51,7 +51,6 @@ import {
   resultColumnFormat,
   useTracesTableColumns,
   fillLastColumn,
-  LLM_COLUMN_IDS,
   SPAN_DERIVED_COLUMN_IDS,
 } from "./useTracesTableColumns";
 import { timestampToTimezoneDate } from "@/utils/zincutils";
@@ -94,16 +93,6 @@ function buildCols(
 describe("useTracesTableColumns", () => {
   afterEach(() => {
     vi.clearAllMocks();
-  });
-
-  // ── LLM_COLUMN_IDS export ─────────────────────────────────────────────────
-
-  describe("LLM_COLUMN_IDS", () => {
-    it("should contain input_tokens, output_tokens, cost", () => {
-      expect(LLM_COLUMN_IDS.has("input_tokens")).toBe(true);
-      expect(LLM_COLUMN_IDS.has("output_tokens")).toBe(true);
-      expect(LLM_COLUMN_IDS.has("cost")).toBe(true);
-    });
   });
 
   // ── spans mode ────────────────────────────────────────────────────────────

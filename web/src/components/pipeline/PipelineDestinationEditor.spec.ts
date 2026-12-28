@@ -62,11 +62,6 @@ describe("PipelineDestinationEditor - rendering", () => {
     wrapper?.unmount();
   });
 
-  it("mounts without errors when no destination prop is given", async () => {
-    wrapper = await mountComp();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("data-test='pipeline-destination-editor-title' exists", async () => {
     wrapper = await mountComp();
     expect(wrapper.find('[data-test="pipeline-destination-editor-title"]').exists()).toBe(true);

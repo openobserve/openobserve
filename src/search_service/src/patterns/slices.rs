@@ -55,9 +55,6 @@ pub(super) async fn count_and_split(
     slices: Vec<[i64; 2]>,
     req_size: i64,
 ) -> (Vec<[i64; 2]>, Option<Vec<usize>>) {
-    if !rows_countable(req) {
-        return (slices, None);
-    }
     let Some(rows) = count_slices(ctx, req, "c", &slices).await else {
         return (slices, None);
     };
@@ -98,11 +95,6 @@ fn even_ranges([start, end]: [i64; 2], n: usize) -> Vec<[i64; 2]> {
             [s, e]
         })
         .collect()
-}
-
-/// Whether a slice count matches what its fetch returns: a query function may drop rows [pure].
-fn rows_countable(req: &Request) -> bool {
-    req.query.query_fn.is_none()
 }
 
 /// Slices holding more than `limit` rows cut into equal sub-slices still to count [pure].
@@ -167,8 +159,6 @@ async fn count_slices(
         .map(|&range| {
             let mut count_req = slice_request(req, range, 1, None);
             count_req.query.track_total_hits = true;
-            // A VRL function runs over the count row and could drop it, reading as zero rows.
-            count_req.query.query_fn = None;
             count_req
         })
         .collect();
@@ -207,14 +197,6 @@ mod tests {
         assert!(!can_slice_extraction(
             "SELECT * FROM t WHERE k IN (SELECT k FROM t WHERE b = 1)"
         ));
-    }
-
-    #[test]
-    fn test_rows_countable_only_without_a_query_function() {
-        let mut req = config::meta::search::Request::default();
-        assert!(rows_countable(&req));
-        req.query.query_fn = Some("LmEgPSAx".to_string());
-        assert!(!rows_countable(&req));
     }
 
     #[test]

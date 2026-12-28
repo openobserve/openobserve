@@ -29,7 +29,7 @@ use object_store::{
     ClientOptions, CredentialProvider, ObjectStore, ObjectStoreExt,
     aws::{AmazonS3, AmazonS3Builder, AwsCredential},
     azure::{AzureAccessKey, AzureCredential, MicrosoftAzure, MicrosoftAzureBuilder},
-    client::{HttpClient, HttpConnector},
+    client::{HttpClient, HttpConnector, HttpError, HttpRequest, HttpResponse, HttpService},
     gcp::{GcpCredential, GoogleCloudStorage, GoogleCloudStorageBuilder},
     path::Path,
 };
@@ -40,10 +40,33 @@ const TEST_FILE: &str = "o2_test/check.txt";
 const HELD_FOR: Duration = Duration::from_secs(5 * 60);
 const TOKEN_SERVES_FOR: Duration = Duration::from_secs(30 * 60);
 const GCS_SCOPE: &str = "https://www.googleapis.com/auth/devstorage.read_write";
+const MARK_STALE_EVERY: Duration = Duration::from_secs(60);
+/// Store error codes of a 403 that refuse the key itself, not the bucket or object permission.
+const REFUSED_KEY_CODES: [&str; 6] = [
+    "InvalidAccessKeyId",
+    "SignatureDoesNotMatch",
+    "ExpiredToken",
+    "InvalidToken",
+    "AuthenticationFailed",
+    "InvalidAuthenticationInfo",
+];
 
 /// The HTTP client of a store whose keys are refs: https only, no redirects, no `Referer`.
 #[derive(Debug)]
-struct NoRedirects;
+struct NoRedirects {
+    gate: Arc<StaleGate>,
+}
+
+impl NoRedirects {
+    fn new(keys: Arc<dyn HeldKeys>) -> Self {
+        Self {
+            gate: Arc::new(StaleGate {
+                keys,
+                last_marked: std::sync::Mutex::new(None),
+            }),
+        }
+    }
+}
 
 impl HttpConnector for NoRedirects {
     fn connect(&self, _: &ClientOptions) -> object_store::Result<HttpClient> {
@@ -55,13 +78,78 @@ impl HttpConnector for NoRedirects {
             .connect_timeout(Duration::from_secs(cfg.s3.connect_timeout))
             .timeout(Duration::from_secs(cfg.s3.request_timeout))
             .pool_idle_timeout(HELD_FOR)
+            .pool_max_idle_per_host(match cfg.s3.max_idle_per_host {
+                0 => usize::MAX,
+                n => n,
+            })
             .build()
             .map_err(|e| object_store::Error::Generic {
                 store: "org_storage",
                 source: Box::new(e),
             })?;
-        Ok(HttpClient::new(client))
+        Ok(HttpClient::new(StaleOnAuthError {
+            client,
+            gate: Arc::clone(&self.gate),
+        }))
     }
+}
+
+/// Marks the held keys stale on a refused key, so a later request fetches them again (design 9.5).
+#[derive(Debug)]
+struct StaleOnAuthError {
+    client: reqwest::Client,
+    gate: Arc<StaleGate>,
+}
+
+#[async_trait]
+impl HttpService for StaleOnAuthError {
+    async fn call(&self, req: HttpRequest) -> Result<HttpResponse, HttpError> {
+        let response = HttpService::call(&self.client, req).await?;
+        match response.status().as_u16() {
+            401 => self.gate.mark(),
+            403 => {
+                let (parts, body) = response.into_parts();
+                let body = body.bytes().await?;
+                let header = parts
+                    .headers
+                    .get("x-ms-error-code")
+                    .map(|v| v.as_bytes())
+                    .unwrap_or_default();
+                if refused_key(header, &body) {
+                    self.gate.mark();
+                }
+                return Ok(HttpResponse::from_parts(parts, body.into()));
+            }
+            _ => {}
+        }
+        Ok(response)
+    }
+}
+
+/// Lets one credential's held keys go stale at most once per `MARK_STALE_EVERY`, so a run of
+/// refusals costs one refetch instead of one per request.
+#[derive(Debug)]
+struct StaleGate {
+    keys: Arc<dyn HeldKeys>,
+    last_marked: std::sync::Mutex<Option<Instant>>,
+}
+
+impl StaleGate {
+    fn mark(&self) {
+        let mut last = self
+            .last_marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.is_some_and(|at| at.elapsed() < MARK_STALE_EVERY) {
+            return;
+        }
+        *last = Some(Instant::now());
+        self.keys.mark_stale();
+    }
+}
+
+trait HeldKeys: std::fmt::Debug + Send + Sync + 'static {
+    fn mark_stale(&self);
 }
 
 /// S3 keys of which at least one is a ref; each request signs with the held values.
@@ -86,6 +174,13 @@ impl CredentialProvider for AwsRefKeys {
     }
 }
 
+impl HeldKeys for AwsRefKeys {
+    fn mark_stale(&self) {
+        self.access.mark_stale();
+        self.secret.mark_stale();
+    }
+}
+
 /// An Azure shared key held from a ref.
 #[derive(Debug)]
 struct AzureRefKey(Credential);
@@ -98,6 +193,12 @@ impl CredentialProvider for AzureRefKey {
         let (key, _) = self.0.get().await.map_err(refused)?;
         let key = AzureAccessKey::try_new(&key)?;
         Ok(Arc::new(AzureCredential::AccessKey(key)))
+    }
+}
+
+impl HeldKeys for AzureRefKey {
+    fn mark_stale(&self) {
+        self.0.mark_stale();
     }
 }
 
@@ -161,6 +262,17 @@ impl CredentialProvider for GcpRefKey {
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some((generation, Instant::now(), Arc::clone(&bearer)));
         Ok(bearer)
+    }
+}
+
+impl HeldKeys for GcpRefKey {
+    fn mark_stale(&self) {
+        self.key.mark_stale();
+        // A refetched key of the same generation would otherwise reuse the refused token.
+        *self
+            .token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }
 
@@ -266,13 +378,14 @@ pub async fn get_with_refs(
             }
             prime(&[&access, &secret]).await;
             let c: AwsCredentials = serde_json::from_str(&provider.data)?;
+            let keys = Arc::new(AwsRefKeys { access, secret });
             let mut builder = AmazonS3Builder::new()
                 .with_client_options(opts)
-                .with_http_connector(NoRedirects)
+                .with_http_connector(NoRedirects::new(keys.clone()))
                 .with_retry(retry_config())
                 .with_bucket_name(&c.bucket_name)
                 .with_virtual_hosted_style_request(cfg.s3.feature_force_hosted_style)
-                .with_credentials(Arc::new(AwsRefKeys { access, secret }));
+                .with_credentials(keys);
             if !c.server_url.is_empty() {
                 builder = builder.with_endpoint(&c.server_url);
             }
@@ -288,12 +401,13 @@ pub async fn get_with_refs(
             }
             prime(&[&key]).await;
             let c: AzureCredentials = serde_json::from_str(&provider.data)?;
+            let keys = Arc::new(AzureRefKey(key));
             let mut builder = MicrosoftAzureBuilder::new()
                 .with_client_options(opts)
-                .with_http_connector(NoRedirects)
+                .with_http_connector(NoRedirects::new(keys.clone()))
                 .with_container_name(&c.bucket_name)
                 .with_account(&c.storage_account)
-                .with_credentials(Arc::new(AzureRefKey(key)));
+                .with_credentials(keys);
             if !c.server_url.is_empty() {
                 builder = builder.with_endpoint(c.server_url.clone());
             }
@@ -306,15 +420,16 @@ pub async fn get_with_refs(
             }
             prime(&[&key]).await;
             let c: GcpCredentials = serde_json::from_str(&provider.data)?;
+            let keys = Arc::new(GcpRefKey {
+                key,
+                token: std::sync::Mutex::new(None),
+                exchange: Mutex::new(()),
+            });
             let mut builder = GoogleCloudStorageBuilder::new()
                 .with_client_options(opts)
-                .with_http_connector(NoRedirects)
+                .with_http_connector(NoRedirects::new(keys.clone()))
                 .with_bucket_name(&c.bucket_name)
-                .with_credentials(Arc::new(GcpRefKey {
-                    key,
-                    token: std::sync::Mutex::new(None),
-                    exchange: Mutex::new(()),
-                }));
+                .with_credentials(keys);
             if !c.server_url.is_empty() {
                 builder = builder.with_url(&c.server_url);
             }
@@ -330,7 +445,7 @@ pub async fn test_provider(provider: &dyn ObjectStore) -> Result<(), anyhow::Err
     let path = Path::parse(TEST_FILE)?;
     let data = Bytes::from("Hello, OpenObserve!");
     if let Err(e) = provider.put(&path, data.into()).await {
-        return Err(anyhow::anyhow!("upload test failed: {e}"));
+        return Err(test_failure("upload", e));
     }
 
     // Test download
@@ -343,7 +458,7 @@ pub async fn test_provider(provider: &dyn ObjectStore) -> Result<(), anyhow::Err
             object_store::Error::PermissionDenied { path: _, source }
                 if source.to_string().contains("ListBucket") => {}
             _ => {
-                return Err(anyhow::anyhow!("download test failed: {e}"));
+                return Err(test_failure("download", e));
             }
         },
     };
@@ -361,12 +476,31 @@ async fn prime(keys: &[&Credential]) {
     }
 }
 
+/// A 403 without a readable code (a HEAD has no body) may still be a refused key.
+fn refused_key(header: &[u8], body: &[u8]) -> bool {
+    let text = [header, body].concat();
+    let text = String::from_utf8_lossy(&text);
+    text.trim().is_empty() || REFUSED_KEY_CODES.iter().any(|code| text.contains(code))
+}
+
 fn retry_config() -> object_store::RetryConfig {
     object_store::RetryConfig {
         max_retries: get_config().s3.max_retries,
         retry_timeout: Duration::from_secs(3 * 60),
         backoff: object_store::BackoffConfig::default(),
     }
+}
+
+/// A refused key ref keeps its store code, so the route answers it as every ref-taking route does.
+fn test_failure(step: &str, e: object_store::Error) -> anyhow::Error {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&e);
+    while let Some(err) = cause {
+        if let Some(code) = err.downcast_ref::<SecretError>() {
+            return (*code).into();
+        }
+        cause = err.source();
+    }
+    anyhow::anyhow!("{step} test failed: {e}")
 }
 
 fn refused(error: SecretError) -> object_store::Error {
@@ -380,6 +514,27 @@ fn refused(error: SecretError) -> object_store::Error {
 mod tests {
     use super::*;
 
+    #[derive(Debug)]
+    struct Refusing;
+
+    #[async_trait]
+    impl CredentialProvider for Refusing {
+        type Credential = AwsCredential;
+
+        async fn get_credential(&self) -> object_store::Result<Arc<AwsCredential>> {
+            Err(refused(SecretError::UseDenied))
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct CountingKeys(std::sync::atomic::AtomicUsize);
+
+    impl HeldKeys for CountingKeys {
+        fn mark_stale(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     fn gcp(access_key: &str) -> String {
         get_gcp(GcpCredentials {
             bucket_name: "b".to_string(),
@@ -389,6 +544,102 @@ mod tests {
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_ref_keeps_its_store_code_through_the_storage_test() {
+        let store = AmazonS3Builder::new()
+            .with_bucket_name("b")
+            .with_region("us-east-1")
+            .with_endpoint("http://127.0.0.1:9")
+            .with_allow_http(true)
+            .with_retry(object_store::RetryConfig {
+                max_retries: 0,
+                retry_timeout: Duration::from_secs(1),
+                backoff: object_store::BackoffConfig::default(),
+            })
+            .with_credentials(Arc::new(Refusing))
+            .build()
+            .unwrap();
+
+        let e = test_provider(&store).await.unwrap_err();
+
+        assert_eq!(
+            e.downcast_ref::<SecretError>(),
+            Some(&SecretError::UseDenied),
+            "{e}"
+        );
+    }
+
+    async fn stale_marks_after(replies: &[&str]) -> usize {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let bodies: Vec<&str> = replies
+            .iter()
+            .map(|reply| reply.split_once('|').map_or("", |(_, body)| body))
+            .collect();
+        let replies: Vec<String> = replies
+            .iter()
+            .map(|reply| {
+                let (status, body) = reply.split_once('|').unwrap_or((reply, ""));
+                format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            })
+            .collect();
+        let server = tokio::spawn(async move {
+            for reply in replies {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0u8; 4096];
+                let _ = socket.read(&mut request).await;
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let keys = Arc::new(CountingKeys::default());
+        let service = StaleOnAuthError {
+            client: reqwest::Client::new(),
+            gate: NoRedirects::new(keys.clone()).gate,
+        };
+        for body in bodies {
+            let mut request = HttpRequest::new(object_store::client::HttpRequestBody::empty());
+            *request.uri_mut() = format!("http://{addr}/b/o").parse().unwrap();
+            let response = service.call(request).await.unwrap();
+            let read = response.into_body().bytes().await.unwrap();
+            assert_eq!(
+                read,
+                body.as_bytes(),
+                "the store must still read the error body"
+            );
+        }
+        server.await.unwrap();
+        keys.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_marks_the_held_keys_stale_and_other_answers_do_not() {
+        let refused_key = "403 Forbidden|<Error><Code>InvalidAccessKeyId</Code></Error>";
+        let no_permission = "403 Forbidden|<Error><Code>AccessDenied</Code></Error>";
+        assert_eq!(stale_marks_after(&["401 Unauthorized"]).await, 1);
+        assert_eq!(stale_marks_after(&[refused_key]).await, 1);
+        assert_eq!(stale_marks_after(&["403 Forbidden"]).await, 1);
+        assert_eq!(stale_marks_after(&[no_permission]).await, 0);
+        assert_eq!(stale_marks_after(&["200 OK"]).await, 0);
+        assert_eq!(stale_marks_after(&["404 Not Found"]).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_run_of_refusals_marks_the_held_keys_stale_once() {
+        let refusals = ["401 Unauthorized", "401 Unauthorized", "403 Forbidden"];
+        assert_eq!(stale_marks_after(&refusals).await, 1);
+    }
+
+    #[test]
+    fn only_key_refusal_codes_count_as_a_refused_key() {
+        assert!(refused_key(b"", b"<Code>SignatureDoesNotMatch</Code>"));
+        assert!(refused_key(b"AuthenticationFailed", b""));
+        assert!(!refused_key(b"AuthorizationPermissionMismatch", b""));
     }
 
     #[test]

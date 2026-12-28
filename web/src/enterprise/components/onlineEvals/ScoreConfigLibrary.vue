@@ -44,7 +44,12 @@ the Free Software Foundation, either version 3 of the License, or
           class="text-text-body inline-flex items-center gap-2 py-0.5 text-xs font-medium select-none"
           data-test="score-config-library-select-all"
         >
-          <OCheckbox :model-value="selectAllState" @update:model-value="toggleSelectAll" />
+          <OCheckbox
+            :aria-label="selectAllState === true ? t('common.clearAll') : t('common.selectAll')"
+            :model-value="selectAllState"
+            @update:model-value="toggleSelectAll"
+          />
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the caption click is a mouse shortcut; the checkbox beside it is the keyboard control -->
           <span class="cursor-pointer" @click="toggleSelectAll">{{
             selectAllState === true ? t("common.clearAll") : t("common.selectAll")
           }}</span>
@@ -66,6 +71,7 @@ the Free Software Foundation, either version 3 of the License, or
             <span class="text-text-secondary font-medium">({{ group.entries.length }})</span>
           </div>
           <ul class="rounded-default border-border-default flex flex-col border">
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
             <li
               v-for="entry in group.entries"
               :key="entry.name"
@@ -76,6 +82,7 @@ the Free Software Foundation, either version 3 of the License, or
             >
               <div class="shrink-0 pe-2">
                 <OCheckbox
+                  :aria-label="raw(entry.displayName)"
                   :model-value="isSelected(entry.name)"
                   @update:model-value="toggle(entry)"
                   @click.stop

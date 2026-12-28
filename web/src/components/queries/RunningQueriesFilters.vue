@@ -41,7 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:model-value="pickField($event as SearchField)"
       />
     </div>
-    <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+    <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
       <OSelect
         v-if="field !== 'all'"
         v-model="threshold"
@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OInput>
     </div>
     <div
-      class="order-last flex min-w-0 basis-full items-center gap-2"
+      class="order-last flex min-w-0 basis-full items-center gap-2 max-md:flex-wrap"
       data-test="running-queries-filter-row"
     >
       <OSelect
@@ -87,7 +87,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #icon-left><OIcon name="filter-list" size="sm" /></template>
       </OSelect>
       <!-- The strip reorders itself (order-last) when it does not fit; its own box keeps it after the source select. -->
-      <div class="min-w-0 flex-1">
+      <div class="min-w-0 flex-1 max-md:basis-full">
         <OStatStrip
           :items="stateStats"
           compact

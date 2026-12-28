@@ -286,8 +286,6 @@ export const splitLicenseFeatures = (
   return { unlocked, missing, free, freeNotIncluded, added, addedLocked, paid: paid.size };
 };
 
-export type LicenseFeatureSplit = ReturnType<typeof splitLicenseFeatures>;
-
 interface LicenseLimits {
   limits?: { Ingestion?: { typ?: string; value?: number } } | null;
 }

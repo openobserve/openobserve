@@ -127,7 +127,7 @@ const displayTitle = computed(() => t(props.panel.titleKey));
 // `histogram(_timestamp)` so the dashboard engine re-buckets to the selected
 // time range itself — the explicit interval that the legacy LLMTrendPanel needs
 // (for its client-side zero-fill grid) is redundant and over-constraining here
-// (Decision D8). No `pickInterval` needed.
+// (Decision D8).
 const sql = computed(() => {
   const autoBucketSql = props.panel.query.sql.replace(
     /histogram\((_timestamp|first_ts),\s*'\{\{interval\}\}'\)/g,

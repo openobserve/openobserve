@@ -423,6 +423,8 @@ export const settle = async () => {
 
 /** Stream name to the source type the server has stored for it; empty unless a test sets one. */
 export const storedSourceTypes = new Map<string, string>();
+/** The streams the mocked source list reports as Security sources. */
+export const securitySourceNames = new Set<string>();
 
 /** `@/services/securitySources.queries` as the server answers for the fixture streams. */
 export async function sourceQueriesModule() {
@@ -460,11 +462,16 @@ export async function sourceQueriesModule() {
     fetchSourceTypes: async () => SOURCE_TYPES_FIXTURE,
     securitySourcesQuery: (org: string) => ({
       queryKey: ["security-sources", org],
-      queryFn: async () => ({ streams: [], sources: [], suggestions: [], notices: [] }),
+      queryFn: async () => ({
+        streams: [],
+        sources: [...securitySourceNames],
+        suggestions: [],
+        notices: [],
+      }),
     }),
     fetchSecuritySources: async () => ({
       streams: [...storedSourceTypes].map(([name, source_type]) => ({ name, source_type })),
-      sources: [],
+      sources: [...securitySourceNames],
       suggestions: [],
       notices: [],
     }),

@@ -275,21 +275,6 @@ export function stepVerb(step: StepFacts, t: TranslateFn): I18nText {
   }
 }
 
-/** The accessible name of a row: the line, then the state in words. */
-export function stepName(step: StepFacts, t: TranslateFn): I18nText {
-  const state =
-    step.state === "running"
-      ? t("assistant.step.running")
-      : step.state === "failed"
-        ? t("assistant.step.failed")
-        : step.state === "interrupted"
-          ? t("assistant.step.interrupted")
-          : step.state === "waiting"
-            ? t("assistant.turn.waitingApproval")
-            : t("assistant.step.done");
-  return t("assistant.steps.rowName", { step: stepLine(step, t), state });
-}
-
 /** A source's title: what the step did, its stream when the verb does not name it, and its window. */
 export function sourceTitle(step: StepFacts, t: TranslateFn): I18nText {
   const stream = step.kind !== "query" && step.query?.stream ? raw(step.query.stream) : null;

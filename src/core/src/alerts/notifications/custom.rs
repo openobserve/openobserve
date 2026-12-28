@@ -134,8 +134,8 @@ pub(crate) fn apply_custom_template_plain(
             v.to_string()
         }
     };
-    let filled = fill_secret_metadata(tpl, ctx, is_email);
-    let tpl = filled.as_str();
+    let (masked, secret_values) = mask_secret_metadata(tpl, ctx, is_email);
+    let tpl = masked.as_str();
     // D20: only an anomaly send owns `{chart_url}`; another kind keeps the literal token.
     let charted;
     let tpl = if ctx.kind == NotificationKind::Anomaly {
@@ -381,7 +381,7 @@ pub(crate) fn apply_custom_template_plain(
         }
     }
 
-    resp
+    unmask_secret_metadata(resp, &secret_values)
 }
 
 /// Stringify one row value exactly the way `get_row_column_map` always has.
@@ -619,22 +619,39 @@ impl VarValue<'_> {
     }
 }
 
-/// `tpl` with its own `{key}` placeholders of store-filled metadata replaced, before any other
-/// value goes in, so an inserted `{key}` stays literal; a JSON body gets the value escaped.
-fn fill_secret_metadata(tpl: &str, ctx: &NotificationContext, is_email: bool) -> String {
+/// `tpl` with its own `{key}` placeholders of store-filled metadata swapped for random markers
+/// first, so an inserted `{key}` stays literal; the pairs give each marker's (escaped) value.
+fn mask_secret_metadata(
+    tpl: &str,
+    ctx: &NotificationContext,
+    is_email: bool,
+) -> (String, Vec<(String, String)>) {
     let json = !is_email && looks_like_json(tpl);
-    let mut filled = tpl.to_string();
+    let mut masked = tpl.to_string();
+    let mut filled = Vec::new();
     for (key, value) in &ctx.metadata {
-        if ctx.secret_metadata.contains(key) {
-            let value = if json {
-                json_string_contents(value)
-            } else {
-                value.clone()
-            };
-            filled = filled.replace(&format!("{{{key}}}"), &value);
+        let placeholder = format!("{{{key}}}");
+        if !ctx.secret_metadata.contains(key) || !masked.contains(&placeholder) {
+            continue;
         }
+        let value = if json {
+            json_string_contents(value)
+        } else {
+            value.clone()
+        };
+        let marker = format!("o2secret{}", config::ider::random_uuid().replace('-', ""));
+        masked = masked.replace(&placeholder, &marker);
+        filled.push((marker, value));
     }
-    filled
+    (masked, filled)
+}
+
+/// Puts the store values in last, so no later pass re-scans a value for template variables.
+fn unmask_secret_metadata(mut text: String, filled: &[(String, String)]) -> String {
+    for (marker, value) in filled {
+        text = text.replace(marker, value);
+    }
+    text
 }
 
 /// format_variable_value leaves some control characters raw, which breaks a JSON body.
@@ -1036,6 +1053,22 @@ mod golden {
         assert_eq!(out.matches("key-1234").count(), 1, "{out}");
         assert!(out.contains(r#""k":"key-1234""#), "{out}");
         assert_eq!(out.matches("{routing_key}").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn a_store_value_is_never_scanned_for_template_variables() {
+        let mut ctx = fixture_ctx();
+        ctx.alert_name = "cpu high".into();
+        ctx.row_columns = vec![("host".into(), vec!["web1".into()])];
+        ctx.metadata = vec![("routing_key".into(), "k-{alert_name}-{host}-{rows}".into())];
+        ctx.secret_metadata = vec!["routing_key".into()];
+        let out = apply_custom_template(r#"{"k":"{routing_key}","a":"{alert_name}"}"#, &ctx, false);
+        assert_eq!(
+            out,
+            r#"{"k":"k-{alert_name}-{host}-{rows}","a":"cpu high"}"#
+        );
+        let text = apply_custom_template("key {routing_key} for {host}", &ctx, false);
+        assert_eq!(text, "key k-{alert_name}-{host}-{rows} for web1");
     }
 
     /// Diagnostic companion to `golden_scalars`: proves JSON escaping is alive

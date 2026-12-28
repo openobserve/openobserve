@@ -53,7 +53,9 @@ use datafusion::{
     },
 };
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::re_patterns::PATTERN_MANAGER;
+use o2_enterprise::enterprise::re_patterns::{
+    PATTERN_MANAGER, PatternManager, search_redact::SearchProtection,
+};
 
 use crate::datafusion::udf::fulltext::match_all::{FUZZY_MATCH_ALL_UDF_NAME, MATCH_ALL_UDF_NAME};
 
@@ -83,6 +85,20 @@ impl PhysicalOptimizerRule for LiftRedaction {
     }
 }
 
+/// What search redacts of a stream; every reader asks here, so one place excludes a stream type.
+#[cfg(feature = "enterprise")]
+pub fn search_protection(
+    manager: &PatternManager,
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+) -> Result<Option<SearchProtection>, anyhow::Error> {
+    if !stream_type.support_sdr() {
+        return Ok(None);
+    }
+    manager.search_protection(org_id, stream_type, stream_name)
+}
+
 /// Part of a cache key: results are stored redacted, so a pattern change must miss them. `None`
 /// when no stream read is redacted; a raw stream reads like an unprotected one and shares its key.
 #[cfg(feature = "enterprise")]
@@ -103,7 +119,7 @@ pub fn redaction_digest(
             if raw_streams.is_some_and(|raw| raw.contains(stype, &name)) {
                 return None;
             }
-            match manager.search_protection(org_id, stype, &name) {
+            match search_protection(manager, org_id, stype, &name) {
                 Ok(Some(protection)) => Some(format!("{stype}/{name}={}", protection.digest)),
                 Ok(None) => None,
                 Err(_) => Some(format!("{stype}/{name}=unbuilt")),
@@ -601,7 +617,6 @@ mod tests {
     #[test]
     fn test_digest_separates_raw_and_redacted_readers() {
         use config::meta::{search::RawStreams, stream::StreamType};
-        use o2_enterprise::enterprise::re_patterns::{PATTERN_MANAGER, PatternManager};
 
         if PATTERN_MANAGER.get().is_none() {
             let _ = PATTERN_MANAGER.set(PatternManager::empty());

@@ -68,11 +68,6 @@ const CheckBrowserDevicesStub = {
   emits: ["update:check"],
   template: '<div class="check-browser-devices-stub" :data-test="$attrs[\'data-test\']" />',
 };
-const CheckRUMStub = {
-  props: ["check", "checkType"],
-  emits: ["update:check"],
-  template: '<div class="check-rum-stub" :data-test="$attrs[\'data-test\']" />',
-};
 const CheckCaptureStub = {
   props: ["check"],
   emits: ["update:check"],
@@ -92,7 +87,6 @@ const STUBS = {
   CheckAlerts: CheckAlertsStub,
   CheckLocations: CheckLocationsStub,
   CheckBrowserDevices: CheckBrowserDevicesStub,
-  CheckRUM: CheckRUMStub,
   CheckCapture: CheckCaptureStub,
   CheckVariablesPanel: CheckVariablesPanelStub,
 };
@@ -116,10 +110,6 @@ describe("CheckConfigure", () => {
   describe("initial render", () => {
     beforeEach(() => {
       wrapper = mountConfigure();
-    });
-
-    it("should mount without errors", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should render CheckDetails child component", () => {

@@ -18,6 +18,7 @@ import {
 } from "./utils/alertListFixtures.js";
 const testLogger = require("../utils/test-logger.js");
 const { isCloudEnvironment } = require("../../pages/cloudPages/cloud-env.js");
+const { readConfig } = require("../utils/auto-run-helpers.js");
 
 // What the selects report while an option is left on Default (useHtmlPanelConfig / AlertListPanelConfig).
 const DEFAULT_CHOICE = "__default__";
@@ -41,7 +42,7 @@ test.describe("ConfigPanel — Alert List Settings", () => {
   test(
     "alert list: lists the folder's alerts by state, options show their defaults, needs no query, persists after save",
     { tag: ["@dashboards", "@alertListConfig", "@P0", "@smoke"] },
-    async ({ page, seedAlertList }) => {
+    async ({ page, request, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
@@ -49,8 +50,8 @@ test.describe("ConfigPanel — Alert List Settings", () => {
       const fx = await seedAlertList();
       const byState = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
 
-      // With Auto Run on (alpha), the new panel's default count(*) query runs before it becomes an alert list.
-      const autoRunOn = isCloudEnvironment();
+      // With Auto Run on (alpha, or a server with auto_query_enabled), the new panel's default count(*) query runs before it becomes an alert list.
+      const autoRunOn = isCloudEnvironment() || (await readConfig(request)).auto_query_enabled === true;
       let searchRequests = autoRunOn ? null : actions.recordSearchRequests();
       await setupAlertListPanelWithConfig(page, pm, dashboardName);
       if (autoRunOn) searchRequests = actions.recordSearchRequests();

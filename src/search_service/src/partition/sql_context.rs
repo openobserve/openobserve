@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::Arc;
+
 use config::{
     meta::{
         search::Request,
@@ -21,8 +23,7 @@ use config::{
     },
     utils::sql::{is_explain_query, is_time_splittable},
 };
-use infra::{errors::Error, schema::unwrap_stream_settings};
-use proto::cluster_rpc;
+use infra::schema::unwrap_stream_settings;
 
 use crate::{
     partition::{
@@ -36,30 +37,15 @@ use crate::{
     sql::Sql,
 };
 
-/// SQL-derived context for a search partition request, parsed once.
+/// What the partition planner reads from a search's resolved SQL.
 pub struct PartitionSqlContext {
-    pub sql: Sql,
+    pub sql: Arc<Sql>,
     pub mode: PartitionMode,
     pub sql_order_by: OrderBy,
 }
 
 impl PartitionSqlContext {
-    pub(crate) async fn new(
-        trace_id: &str,
-        req: &Request,
-        org_id: &str,
-        stream_type: StreamType,
-    ) -> Result<Self, Error> {
-        let query = cluster_rpc::SearchQuery {
-            start_time: req.query.start_time,
-            end_time: req.query.end_time,
-            sql: req.query.sql.clone(),
-            histogram_interval: req.query.histogram_interval,
-            timezone: req.query.timezone.clone(),
-            ..Default::default()
-        };
-        let sql = Sql::new(&query, org_id, stream_type, None).await?;
-
+    pub(crate) async fn new(trace_id: &str, req: &Request, sql: Arc<Sql>) -> Self {
         let ts_column = get_ts_col_order_by(&sql).map(|(v, _)| v);
         let mode = if reads_only_enrichment_tables(&sql) {
             PartitionMode::Single
@@ -89,11 +75,11 @@ impl PartitionSqlContext {
             })
             .unwrap_or(OrderBy::Desc);
 
-        Ok(Self {
+        Self {
             sql,
             mode,
             sql_order_by,
-        })
+        }
     }
 
     /// The streams the SQL reads, each under its own type.
@@ -146,17 +132,10 @@ fn splits_rows_by_time(req: &Request, sql: &Sql, ts_column: Option<&str>) -> boo
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field, Schema};
-    use config::{TIMESTAMP_COL_NAME, meta::stream::StreamType};
+    use config::TIMESTAMP_COL_NAME;
+    use proto::cluster_rpc;
 
     use super::*;
-
-    #[tokio::test]
-    async fn only_an_explicit_sql_limit_sets_the_limit() {
-        let plain = ctx_for(r#"SELECT * FROM "default""#, None).await;
-        assert_eq!(plain.sql.limit, 0);
-        let limited = ctx_for(r#"SELECT * FROM "default" LIMIT 1000"#, None).await;
-        assert_eq!(limited.sql.limit, 1000);
-    }
 
     // ── streaming aggregation cache admission ─────────────────────────────────
 
@@ -186,14 +165,17 @@ mod tests {
             },
             ..Default::default()
         };
-        PartitionSqlContext::new(
-            "ranked_hist_test",
-            &req,
-            "ranked_hist_test",
-            StreamType::Logs,
-        )
-        .await
-        .unwrap()
+        let query = cluster_rpc::SearchQuery {
+            sql: req.query.sql.clone(),
+            start_time: req.query.start_time,
+            end_time: req.query.end_time,
+            timezone: req.query.timezone.clone(),
+            ..Default::default()
+        };
+        let sql = Sql::new(&query, "ranked_hist_test", StreamType::Logs, None)
+            .await
+            .unwrap();
+        PartitionSqlContext::new("ranked_hist_test", &req, Arc::new(sql)).await
     }
 
     #[tokio::test]
@@ -342,9 +324,14 @@ mod tests {
             },
             ..Default::default()
         };
-        PartitionSqlContext::new(ORG, &req, ORG, request_type)
-            .await
-            .unwrap()
+        let query = cluster_rpc::SearchQuery {
+            sql: req.query.sql.clone(),
+            start_time: req.query.start_time,
+            end_time: req.query.end_time,
+            ..Default::default()
+        };
+        let sql = Sql::new(&query, ORG, request_type, None).await.unwrap();
+        PartitionSqlContext::new(ORG, &req, Arc::new(sql)).await
     }
 
     #[tokio::test]

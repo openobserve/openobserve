@@ -188,7 +188,7 @@ impl ChatStore for StreamChatStore {
         error_code: Option<&str>,
         start_seq: Option<i64>,
         end_seq: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let finished = ai_chat_turns::finish(
             org_id,
             session_id,
@@ -212,7 +212,7 @@ impl ChatStore for StreamChatStore {
             let chat = (org_id.to_string(), session_id.to_string());
             tokio::spawn(index_turn_text(chat, (start_seq, end_seq)));
         }
-        Ok(())
+        Ok(finished)
     }
 
     async fn is_deleted(&self, org_id: &str, session_id: &str) -> Result<bool> {
@@ -1701,5 +1701,34 @@ mod tests {
         assert!(apply_settings(&mut settings, 30, 7));
         assert_eq!(settings.data_retention, 30);
         assert!(!apply_settings(&mut settings, 30, 8));
+    }
+
+    #[tokio::test]
+    async fn finish_turn_reports_only_the_call_that_ended_the_turn() {
+        use sea_orm::{ConnectionTrait, Schema};
+        if config::get_config().common.meta_store != "postgres" {
+            return;
+        }
+        let conn = infra::db::get_orm_client_rw().await;
+        let backend = conn.get_database_backend();
+        let schema = Schema::new(backend);
+        for mut table in [
+            schema.create_table_from_entity(infra::table::entity::ai_chat_sessions::Entity),
+            schema.create_table_from_entity(infra::table::entity::ai_chat_turns::Entity),
+            schema.create_table_from_entity(infra::table::entity::ai_chat_user_versions::Entity),
+        ] {
+            conn.execute(backend.build(table.if_not_exists()))
+                .await
+                .unwrap();
+        }
+        let org = format!("finish_{}", config::ider::generate().to_lowercase());
+        let session = "01234567-89ab-7def-8123-456789abcdef";
+        ai_chat_turns::admit(&org, session, "t1", 0, now_micros())
+            .await
+            .unwrap();
+        let store = StreamChatStore::new(1);
+        let end = || store.finish_turn(&org, session, "t1", TURN_COMPLETED, None, None, None);
+        assert!(end().await.unwrap());
+        assert!(!end().await.unwrap());
     }
 }

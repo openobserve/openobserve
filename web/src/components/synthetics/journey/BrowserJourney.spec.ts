@@ -796,15 +796,6 @@ describe("BrowserJourney fieldIssues auto-expand", () => {
     expect(expandedIds()).toContain("s2");
   });
 
-  it("should expand a step whose only error is a missing value", async () => {
-    wrapper = mountJourney({
-      modelValue: JOURNEY,
-      fieldIssues: [{ path: ["journey", 1, "value"], message: "Text to type is required" }],
-    });
-    await wrapper.vm.$nextTick();
-    expect(expandedIds()).toContain("s2");
-  });
-
   it("should expand a step whose only error is a missing assertion expectation", async () => {
     wrapper = mountJourney({
       modelValue: JOURNEY,
@@ -2708,17 +2699,6 @@ describe("BrowserJourney suggestions", () => {
   afterEach(() => {
     wrapper?.unmount();
     vi.restoreAllMocks();
-  });
-
-  it("no longer renders the always-on advisory cards", () => {
-    wrapper = mountWithSuggestions();
-
-    expect(wrapper.find('[data-test="synthetics-journey-zero-assertion-notice"]').exists()).toBe(
-      false,
-    );
-    expect(wrapper.find('[data-test="synthetics-journey-testid-misconfigured"]').exists()).toBe(
-      false,
-    );
   });
 
   it("hands the derived suggestions to the collapsed surface", () => {

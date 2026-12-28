@@ -93,23 +93,6 @@ export function rumFieldSql(
   return `COALESCE(${present.join(", ")})`;
 }
 
-/**
- * A SQL predicate matching `field` against a value under either spelling, or `null`
- * when the stream has neither. Written as OR rather than `COALESCE(...) = v` so each
- * column can still use its own index.
- *
- * The value is interpolated by the caller and MUST already be sanitized.
- */
-export function rumFieldEqualsSql(
-  schema: any[] | undefined,
-  field: RumInternalField | string,
-  sanitizedValue: string,
-): string | null {
-  const present = presentRumFields(schema, field);
-  if (present.length === 0) return null;
-  return `(${present.map((n) => `${n} = '${sanitizedValue}'`).join(" OR ")})`;
-}
-
 /** A SQL predicate for "field is set", under either spelling. */
 export function rumFieldNotNullSql(
   schema: any[] | undefined,
@@ -165,7 +148,7 @@ export function traceIdLookupVariants(id: unknown): string[] {
 }
 
 /**
- * Like `rumFieldEqualsSql`, but matching any of several values — used to hit
+ * Matches a field against any of several values — used to hit
  * both trace-id spellings AND both stored id forms in one indexed predicate.
  * Values MUST already be sanitized/hex-validated.
  */

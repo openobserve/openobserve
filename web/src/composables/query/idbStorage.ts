@@ -48,9 +48,6 @@ export const FIELD_VALUES_NAMESPACE = "fv";
 
 export const CACHE_NAMESPACES = [PANEL_CACHE_NAMESPACE, FIELD_VALUES_NAMESPACE] as const;
 
-export const orgScopedKey = (namespace: string, org: string, ...parts: string[]): string =>
-  [namespace, org, ...parts].join("|");
-
 export interface CacheRecord<T = unknown> {
   key: string;
   value: T;
@@ -104,32 +101,6 @@ export const openCacheDB = (): Promise<IDBDatabase> => {
 };
 
 /**
- * Run `fn` inside one transaction on the kv store and resolve when the whole
- * transaction commits. Exported so consumers that need read-modify-write in a
- * single transaction (field-value merges) can share the connection.
- */
-export const withStore = async <T>(
-  mode: IDBTransactionMode,
-  fn: (store: IDBObjectStore) => T,
-): Promise<T> => {
-  const db = await openCacheDB();
-  return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, mode);
-    let result: T;
-    try {
-      result = fn(tx.objectStore(STORE_NAME));
-    } catch (e) {
-      tx.abort();
-      reject(e);
-      return;
-    }
-    tx.oncomplete = () => resolve(result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
-};
-
-/**
  * Run a single IDB request and resolve on its own `onsuccess`. A one-request
  * transaction auto-commits, so waiting for `oncomplete` buys nothing and makes
  * the helper unusable against simpler IDB shims.
@@ -162,18 +133,6 @@ export const cacheGet = async <T>(key: string): Promise<T | undefined> => {
   }
 };
 
-/**
- * Like `cacheGet`, but returns the whole record (timestamps included) and lets
- * failures propagate — its callers own their error reporting.
- */
-export const cacheGetRecord = async <T>(key: string): Promise<CacheRecord<T> | undefined> => {
-  const record = await runRequest<CacheRecord<T> | undefined>("readonly", (store) =>
-    store.get(key),
-  );
-  if (!record || record.expiresAt < Date.now()) return undefined;
-  return record;
-};
-
 /** Write and let failures propagate — for callers that report their own errors. */
 export const cacheSetOrThrow = async <T>(
   key: string,
@@ -204,14 +163,6 @@ export const cacheRemove = async (key: string): Promise<void> => {
     await runRequest("readwrite", (store) => store.delete(key));
   } catch {
     /* best-effort */
-  }
-};
-
-export const cacheKeys = async (): Promise<string[]> => {
-  try {
-    return (await runRequest<IDBValidKey[]>("readonly", (store) => store.getAllKeys())).map(String);
-  } catch {
-    return [];
   }
 };
 
