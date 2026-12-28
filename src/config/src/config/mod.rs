@@ -608,14 +608,13 @@ pub fn shorten_file_retention() {
 /// Sleeps for the seconds that `secs` returns. Reads them again every `DRAIN_FILE_RETENTION_TIME`
 /// seconds, so that it notices soon when they get fewer.
 pub async fn sleep_config_secs(secs: impl Fn() -> u64) {
-    const CHECK_INTERVAL: Duration = Duration::from_secs(DRAIN_FILE_RETENTION_TIME);
     let start = tokio::time::Instant::now();
     loop {
         let left = Duration::from_secs(secs()).saturating_sub(start.elapsed());
         if left.is_zero() {
             return;
         }
-        tokio::time::sleep(left.min(CHECK_INTERVAL)).await;
+        tokio::time::sleep(left.min(Duration::from_secs(DRAIN_FILE_RETENTION_TIME))).await;
     }
 }
 
