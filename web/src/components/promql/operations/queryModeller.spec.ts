@@ -13,12 +13,30 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import i18n from "@/locales";
 import { promqlRenderer } from "./queryModeller";
 import { buildPromqlStepCatalog } from "./index";
 import { PromqlBuilderQuery, PromqlStepId, PromqlStepGroup } from "../types";
 
 describe("QueryModeller", () => {
+  describe("Step texts", () => {
+    it("are read when a step is shown, not when the file loads", async () => {
+      const read = vi.spyOn(i18n.global, "t");
+      vi.resetModules();
+      vi.doMock("@/locales", () => ({ default: i18n }));
+
+      const { promqlRenderer: fresh } = await import("./queryModeller");
+      expect(read).not.toHaveBeenCalled();
+
+      expect(fresh.getStepSpec(PromqlStepId.Rate)?.documentation).toBe(
+        i18n.global.t("promql.operations.rateDoc"),
+      );
+      vi.doUnmock("@/locales");
+      read.mockRestore();
+    });
+  });
+
   describe("Label Rendering", () => {
     it("should render single label filter", () => {
       const labels = [{ label: "method", op: "=", value: "GET" }];
