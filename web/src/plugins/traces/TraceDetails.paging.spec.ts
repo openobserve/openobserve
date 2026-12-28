@@ -623,6 +623,9 @@ describe("TraceDetails - first page load failure", () => {
     vi.restoreAllMocks();
   });
 
+  const LOAD_ERROR = '[data-test="trace-details-load-error"]';
+  const NOT_FOUND = '[data-test="trace-details-not-found"]';
+
   const failFirstPage = async (status: number) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.getTraceDetails.mockRejectedValueOnce({ response: { status } });
@@ -631,7 +634,9 @@ describe("TraceDetails - first page load failure", () => {
       props: { traceId: "trace-a" },
       global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
     });
-    await vi.waitFor(() => expect(mocks.notifyError).toHaveBeenCalled(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(wrapper.find(LOAD_ERROR).exists()).toBe(true), {
+      timeout: 10_000,
+    });
     return consoleError;
   };
 
@@ -647,4 +652,65 @@ describe("TraceDetails - first page load failure", () => {
     const consoleError = await failFirstPage(500);
     expect(consoleError).toHaveBeenCalledWith("Error fetching trace details:", expect.anything());
   }, 30_000);
+
+  it("tells a failed request apart from a missing trace, and Retry loads it", async () => {
+    await failFirstPage(500);
+    expect(wrapper.find(NOT_FOUND).exists()).toBe(false);
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("r", "", 0)], false));
+    await wrapper.find('[data-test="o2-empty-state-action-retry"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(LOAD_ERROR).exists()).toBe(false);
+    expect(spanIds(wrapper)).toEqual(["r"]);
+  }, 30_000);
+
+  it("does not call a trace missing when the empty answer is partial", async () => {
+    mocks.getTraceDetails.mockResolvedValueOnce(page([], false, { is_partial: true }));
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: { traceId: "trace-a" },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await vi.waitFor(() => expect(wrapper.find(LOAD_ERROR).exists()).toBe(true));
+    expect(wrapper.find(NOT_FOUND).exists()).toBe(false);
+  });
+
+  it("drops the not-found page when the route moves to a trace that exists", async () => {
+    mocks.getTraceDetails.mockResolvedValueOnce(page([], false));
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: { traceId: "trace-a" },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await vi.waitFor(() => expect(wrapper.find(NOT_FOUND).text()).toContain("trace-a"));
+
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("r", "", 0)], false));
+    setRoute("trace-b");
+    await flushPromises();
+    expect(wrapper.find(NOT_FOUND).exists()).toBe(false);
+    expect(spanIds(wrapper)).toEqual(["r"]);
+  });
+
+  it.each([
+    [{ data: { hits: [] } }, "Trace not found: trace-a"],
+    [null, "Could not load this trace"],
+  ])("keeps the notice on a host page that embeds the trace", async (response, notice) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    if (response) mocks.getTraceDetails.mockResolvedValueOnce(response);
+    else mocks.getTraceDetails.mockRejectedValueOnce({ response: { status: 500 } });
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: {
+        mode: "embedded",
+        traceIdProp: "trace-a",
+        streamNameProp: "test-stream",
+        startTimeProp: 1755853740000000,
+        endTimeProp: 1755853750000000,
+      },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await vi.waitFor(() => expect(mocks.notifyError).toHaveBeenCalledWith(notice));
+    expect(wrapper.find(NOT_FOUND).exists() || wrapper.find(LOAD_ERROR).exists()).toBe(false);
+  });
 });

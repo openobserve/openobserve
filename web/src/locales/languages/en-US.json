@@ -19100,6 +19100,14 @@
     "success": "SUCCESS",
     "applyPendingFilters": "Apply pending filters and Search Traces",
     "backToTraces": "Back to Traces",
+    "traceNotFoundState": {
+      "title": "Trace not found",
+      "description": "No spans were found for trace {traceId} in this stream and time range."
+    },
+    "traceLoadErrorState": {
+      "title": "Could not load this trace",
+      "description": "Something went wrong while loading trace {traceId}. Try again in a moment."
+    },
     "loadingTrace": "Loading...",
     "traceId": "Trace ID",
     "copyTraceId": "Copy Trace ID",
@@ -19609,7 +19617,7 @@
       "filterAdded": "Filter added: {field} {operator} '{value}'",
       "timeline": "Timeline",
       "serviceMap": "Service Map",
-      "traceNotFound": "Trace {traceId} not found",
+      "traceNotFound": "Trace not found: {traceId}",
       "spanNotFound": "Span {spanId} not found in trace",
       "unknownOperation": "Unknown Operation",
       "unknownService": "Unknown Service",

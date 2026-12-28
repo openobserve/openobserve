@@ -1220,6 +1220,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("traces.fetchingTrace") }}
       </div>
     </div>
+    <OEmptyState
+      v-else-if="loadFailure === 'not-found'"
+      class="min-h-0 flex-1"
+      size="hero"
+      heading-tag="h1"
+      illustration="trace"
+      :title="t('traces.traceNotFoundState.title')"
+      :description="t('traces.traceNotFoundState.description', { traceId: effectiveTraceId })"
+      :action-label="t('traces.backToTraces')"
+      action-id="back-to-traces"
+      data-test="trace-details-not-found"
+      @action="backToSearch"
+    />
+    <OEmptyState
+      v-else-if="loadFailure === 'error'"
+      class="min-h-0 flex-1"
+      size="hero"
+      heading-tag="h1"
+      illustration="broken-panel"
+      variant="error"
+      :title="t('traces.traceLoadErrorState.title')"
+      :description="t('traces.traceLoadErrorState.description', { traceId: effectiveTraceId })"
+      :action-label="t('common.retry')"
+      action-id="retry"
+      :secondary-action-label="t('traces.backToTraces')"
+      secondary-action-id="back-to-traces"
+      data-test="trace-details-load-error"
+      @action="loadRouteTrace"
+      @secondary-action="backToSearch"
+    />
     <div
       v-else-if="licenseLockedView"
       class="flex min-h-0 flex-1 flex-col"
@@ -1306,6 +1336,7 @@ import {
 } from "vue";
 import { cloneDeep } from "lodash-es";
 import type { ButtonSize } from "@/lib/core/Button/OButton.types";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -1552,6 +1583,8 @@ function loadTraceGraphView(): TraceGraphView {
   }
 }
 
+type TraceLoadFailure = "not-found" | "error";
+
 export default defineComponent({
   name: "TraceDetails",
   props: {
@@ -1676,6 +1709,7 @@ export default defineComponent({
   },
   components: {
     AssistantSpark,
+    OEmptyState,
     ShareButton,
     OPageHeader,
     FeatureLockExempt,
@@ -2609,6 +2643,13 @@ export default defineComponent({
     };
     // Watch for changes in searchQuery
 
+    const loadRouteTrace = () => {
+      resetTraceDetails();
+      setupTraceDetails();
+      const spanId = router.currentRoute.value.query.span_id;
+      if (spanId) updateSelectedSpan(spanId as string);
+    };
+
     onBeforeMount(async () => {
       resetTraceDetails();
       setupTraceDetails();
@@ -2631,9 +2672,7 @@ export default defineComponent({
       (newTraceId) => {
         const route = router.currentRoute.value;
         if (props.mode !== "standalone" || route.name !== "traceDetails" || !newTraceId) return;
-        resetTraceDetails();
-        setupTraceDetails();
-        if (route.query.span_id) updateSelectedSpan(route.query.span_id as string);
+        loadRouteTrace();
       },
     );
 
@@ -2773,8 +2812,11 @@ export default defineComponent({
       }, 300);
     };
 
+    const loadFailure = ref<TraceLoadFailure | null>(null);
+
     const resetTraceDetails = () => {
       resetPaging();
+      loadFailure.value = null;
       searchObj.data.traceDetails.showSpanDetails = false;
       searchObj.data.traceDetails.selectedSpanId = "";
       // Selection is being cleared — cancel any live scroll targeting it.
@@ -3143,7 +3185,8 @@ export default defineComponent({
         const traceRes = await fetchSpanPage(data, null);
         if (generation !== loadGeneration) return;
         if (!traceRes.data?.hits?.length) {
-          showTraceDetailsError();
+          // A partial answer may have missed the spans, so it cannot say the trace is not there.
+          showTraceDetailsError(traceRes.data?.is_partial ? "error" : "not-found");
           return;
         }
 
@@ -3162,13 +3205,13 @@ export default defineComponent({
         analytics.track("trace_details_loaded", { mode: props.mode });
       } catch (error) {
         if (generation !== loadGeneration) return;
-        // The top bar explains a license denial; redirecting would leave the locked page.
+        // The top bar explains a license denial.
         if (licenseDeniedFeatures(error) !== null) return;
         // A 401 is the expired session the global handler is already logging the user out of.
         if ((error as { response?: { status?: number } })?.response?.status !== 401) {
           console.error("Error fetching trace details:", error);
         }
-        showTraceDetailsError();
+        showTraceDetailsError("error");
       } finally {
         if (generation === loadGeneration) {
           searchObj.data.traceDetails.isLoadingTraceDetails = false;
@@ -3230,20 +3273,17 @@ export default defineComponent({
       },
     });
 
-    const showTraceDetailsError = () => {
-      if (props.mode === "embedded") {
-        // The host page stays put; the notice is enough.
-        showErrorNotification(
-          t("traces.traceDetails.traceNotFound", { traceId: effectiveTraceId.value }),
-        );
+    const showTraceDetailsError = (failure: TraceLoadFailure) => {
+      if (props.mode === "standalone") {
+        loadFailure.value = failure;
         return;
       }
+      // The host page stays put; the notice is enough.
       showErrorNotification(
-        t("traces.traceDetails.traceNotFound", {
-          traceId: router.currentRoute.value.query.trace_id,
-        }),
+        failure === "not-found"
+          ? t("traces.traceDetails.traceNotFound", { traceId: effectiveTraceId.value })
+          : t("traces.traceLoadErrorState.title"),
       );
-      backToSearch();
     };
 
     const calculateTracePosition = () => {
@@ -3345,7 +3385,7 @@ export default defineComponent({
         console.warn(
           "buildTracesTree: no root spans found — trace may have missing or malformed span IDs",
         );
-        showTraceDetailsError();
+        showTraceDetailsError("error");
         return;
       }
 
@@ -4138,6 +4178,9 @@ export default defineComponent({
       onUnhoverSpan,
       spanMap,
       closeSidebar,
+      loadFailure,
+      loadRouteTrace,
+      backToSearch,
       toggleSpanCollapse,
       spanPositionList,
       spanNavAnnouncement,
