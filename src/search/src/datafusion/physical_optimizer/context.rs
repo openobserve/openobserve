@@ -18,6 +18,7 @@ use std::sync::Arc;
 use config::meta::cluster::NodeInfo;
 use datafusion::{common::TableReference, physical_optimizer::PhysicalOptimizerRule};
 use hashbrown::HashMap;
+use infra::file_list::FileId;
 
 use crate::datafusion::{
     physical_optimizer::stream_aggregate::StreamingAggsRule,
@@ -32,7 +33,7 @@ pub enum PhysicalOptimizerContext {
 
 pub struct RemoteScanContext {
     pub nodes: Vec<Arc<dyn NodeInfo>>,
-    pub partitioned_file_lists: HashMap<TableReference, Vec<Vec<i64>>>,
+    pub partitioned_file_lists: HashMap<TableReference, Vec<Vec<FileId>>>,
     pub context: opentelemetry::Context,
     pub is_leader: bool,
 }
