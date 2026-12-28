@@ -30,7 +30,7 @@ test.describe(
     tag: ["@bug-16144", "@P3", "@regression", "@dashboardRegression"],
   },
   () => {
-    const run = `e2e_unknown_folder_${Date.now()}`;
+    const run = `e2e_unknown_folder_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     let folderId;
 
     test.beforeAll(async ({ browser }) => {
