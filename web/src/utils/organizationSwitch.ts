@@ -41,6 +41,17 @@ export function toOrganizationOption(org: Record<string, any>, userEmail: string
   };
 }
 
+/** True when picking `identifier` changes nothing; a URL still on another organization is a stuck switch to repair. */
+export function isCurrentOrganization(
+  { store, router }: Pick<OrganizationSwitchContext, "store" | "router">,
+  identifier?: string,
+): boolean {
+  if (identifier !== store.state.selectedOrganization?.identifier) return false;
+  const param = router.currentRoute.value.query.org_identifier;
+  const urlOrg = Array.isArray(param) ? param[0] : param;
+  return !identifier || !urlOrg || urlOrg === identifier;
+}
+
 /**
  * Selects `org` and goes to `target`, or to the list of a page whose id belongs to the organization being left.
  * Resolves false when nothing changed. Every switch control calls this, so none can keep the old organization's cached data.
@@ -53,7 +64,7 @@ export async function switchOrganization(
   const { name, query } = router.currentRoute.value;
   const listRoute = orgSwitchListRoute(name, query);
   if (listRoute) {
-    if (org.identifier === store.state.selectedOrganization?.identifier) return false;
+    if (isCurrentOrganization({ store, router }, org.identifier)) return false;
     // Left before anything resets: the page's id is org-scoped and would fail to load in the new organization.
     orgSwitchPending.value = true;
     const failure = await router

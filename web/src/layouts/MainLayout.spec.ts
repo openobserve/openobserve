@@ -30,6 +30,8 @@ import stream from "@/services/stream";
 import billings from "@/services/billings";
 import configService from "@/services/config";
 import organizationsService from "@/services/organizations";
+import { useConfirmDialog } from "@/composables/useConfirmDialog";
+import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { useSampleDataSession } from "@/composables/sampleData/useSampleDataSession";
 
 const EXPIRED_MICROS = (Date.now() - 30 * 24 * 60 * 60 * 1000) * 1000;
@@ -565,9 +567,15 @@ describe("MainLayout — org switch on an org-scoped page", () => {
   const switchOrgAt = async (
     routeName: string,
     path: string,
-    opts: { blockLeave?: boolean; currentOrg?: string; picked?: string } = {},
+    opts: {
+      blockLeave?: boolean;
+      currentOrg?: string;
+      picked?: string;
+      urlOrg?: string | string[];
+      dirty?: boolean;
+    } = {},
   ) => {
-    const { blockLeave = false, currentOrg, picked = "other_org" } = opts;
+    const { blockLeave = false, currentOrg, picked = "other_org", urlOrg, dirty = false } = opts;
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -578,7 +586,8 @@ describe("MainLayout — org switch on an org-scoped page", () => {
       ],
     });
     if (blockLeave) router.beforeEach((to) => (to.name === "dashboards" ? false : true));
-    await router.push({ name: routeName, query: { dashboard: "d1", folder: "f1" } });
+    const query = { dashboard: "d1", folder: "f1" };
+    await router.push({ name: routeName, query });
     const wrapper = mount(MainLayout, {
       global: {
         plugins: [store, i18n, router],
@@ -605,19 +614,36 @@ describe("MainLayout — org switch on an org-scoped page", () => {
     await flushPromises();
     if (currentOrg)
       store.state.selectedOrganization = { identifier: currentOrg, label: currentOrg };
+    // Set after mount: the first org load redirects home from an org that is not in the list.
+    if (urlOrg)
+      await router.replace({ name: routeName, query: { ...query, org_identifier: urlOrg } });
     const orgBefore = store.state.selectedOrganization?.identifier;
     const dispatchSpy = vi.spyOn(store, "dispatch");
     const vm = wrapper.vm as any;
     vm.selectedOrg = { identifier: picked, label: picked };
-    await vm.updateOrganization();
+    const dirtyPage = mount(
+      defineComponent({
+        setup() {
+          useLeaveGuard(() => dirty);
+          return () => h("div");
+        },
+      }),
+    );
+    const dialog = useConfirmDialog();
+    const switching = vm.updateOrganization();
     await flushPromises();
+    const asked = dialog.currentDialog.value !== null;
+    if (asked) dialog.handleConfirm();
+    await switching;
+    await flushPromises();
+    dirtyPage.unmount();
     const route = router.currentRoute.value;
     const orgAfter = store.state.selectedOrganization?.identifier;
     const pickerAfter = vm.selectedOrg?.identifier;
     const resets = dispatchSpy.mock.calls.filter(([action]) => action === "logs/resetLogs").length;
     dispatchSpy.mockRestore();
     wrapper.unmount();
-    return { route, orgBefore, orgAfter, resets, pickerAfter };
+    return { route, orgBefore, orgAfter, resets, pickerAfter, asked };
   };
 
   it.each([
@@ -657,6 +683,58 @@ describe("MainLayout — org switch on an org-scoped page", () => {
       picked: "same_org",
     });
     expect(route.name).toBe("viewDashboard");
+  });
+
+  it.each([["org_a"], [["org_a", "org_b"]]])(
+    "re-picking the current org repairs a URL left on %j",
+    async (urlOrg) => {
+      const { route, orgAfter, pickerAfter } = await switchOrgAt("somewhere", "/somewhere", {
+        currentOrg: "org_b",
+        picked: "org_b",
+        urlOrg,
+      });
+      expect(route.name).toBe("somewhere");
+      expect(route.query).toEqual({ org_identifier: "org_b" });
+      expect(orgAfter).toBe("org_b");
+      expect(pickerAfter).toBe("org_b");
+    },
+  );
+
+  it("re-picking the current org leaves a detail page whose URL is on another org", async () => {
+    const { route, orgAfter } = await switchOrgAt("viewDashboard", "/dashboards/view", {
+      currentOrg: "org_b",
+      picked: "org_b",
+      urlOrg: "org_a",
+    });
+    expect(route.name).toBe("dashboards");
+    expect(route.query).toEqual({ org_identifier: "org_b" });
+    expect(orgAfter).toBe("org_b");
+  });
+
+  it.each([[undefined], ["org_b"], [["org_b"]]])(
+    "re-picking the current org does nothing and asks nothing when the URL org is %j",
+    async (urlOrg) => {
+      const { route, asked, resets, pickerAfter } = await switchOrgAt("somewhere", "/somewhere", {
+        currentOrg: "org_b",
+        picked: "org_b",
+        urlOrg,
+        dirty: true,
+      });
+      expect(asked).toBe(false);
+      expect(resets).toBe(0);
+      expect(route.query.dashboard).toBe("d1");
+      expect(route.query.org_identifier).toEqual(urlOrg);
+      expect(pickerAfter).toBe("org_b");
+    },
+  );
+
+  it("asks about unsaved edits before a real switch", async () => {
+    const { asked, orgAfter } = await switchOrgAt("somewhere", "/somewhere", {
+      currentOrg: "org_b",
+      dirty: true,
+    });
+    expect(asked).toBe(true);
+    expect(orgAfter).toBe("other_org");
   });
 });
 

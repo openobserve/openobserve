@@ -331,7 +331,11 @@ import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/draft
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
-import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
+import {
+  isCurrentOrganization,
+  switchOrganization,
+  toOrganizationOption,
+} from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
 import SlackIcon from "@/components/icons/SlackIcon.vue";
 import ManagementIcon from "@/components/icons/ManagementIcon.vue";
@@ -1353,8 +1357,7 @@ export default defineComponent({
           orgOptions.value.find((org) => org.identifier === current?.identifier) ?? current;
       };
       // Re-picking the current org switches nothing, so it must not ask to discard the page's edits.
-      if (targetOrg.identifier === store.state.selectedOrganization?.identifier)
-        return keepCurrent();
+      if (isCurrentOrganization({ store, router }, targetOrg.identifier)) return keepCurrent();
       // Asked before anything is committed: the switch unmounts the page, and its edits cannot be brought back.
       if (!(await confirmLeave())) return keepCurrent();
       const queryParams =
