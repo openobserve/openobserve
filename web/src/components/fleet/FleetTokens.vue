@@ -247,7 +247,13 @@ import {
   failureText,
 } from "./useFleetApi";
 
-const props = defineProps<{ open: boolean; fleetId: string; fleetName: I18nText }>();
+const props = defineProps<{
+  open: boolean;
+  fleetId: string;
+  fleetName: I18nText;
+  /** Opens on the new token form, as a Command K pick does. */
+  startCreate?: boolean;
+}>();
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
 
 const STATE_VARIANT: Record<
@@ -356,6 +362,14 @@ const columns = computed<OTableColumnDef<TokenRow>[]>(() => [
   { id: "createdAt", header: t("fleet.enrollment.created"), accessorKey: "createdAt", size: 110 },
   { id: "actions", header: raw(""), isAction: true, size: 56 },
 ]);
+
+watch(
+  () => [props.open, props.startCreate] as const,
+  ([open, start]) => {
+    if (open && start) mode.value = "create";
+  },
+  { immediate: true },
+);
 
 function toList() {
   mode.value = "list";
