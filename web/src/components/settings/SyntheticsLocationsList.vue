@@ -178,6 +178,8 @@ import { ref, onMounted, defineComponent, computed, watch } from "vue";
 import type { Ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
+import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -585,6 +587,12 @@ export default defineComponent({
     const openImportDialog = () => {
       showImportDialog.value = true;
     };
+
+    const router = useRouter();
+    const query = () => router?.currentRoute.value.query ?? {};
+    const routeName = () => router?.currentRoute.value.name;
+    watchPaletteAdd(router, query, openCreateDialog, { routeName });
+    watchPaletteAdd(router, query, openImportDialog, { routeName, action: "import" });
 
     const exportLocations = () => {
       try {

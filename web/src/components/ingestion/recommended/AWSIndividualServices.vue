@@ -62,7 +62,8 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import { defineComponent, ref, computed, watch } from "vue";
 import { useI18nTyped } from "@/types/i18n";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { awsIntegrations } from "@/utils/awsIntegrations";
 import AWSIntegrationTile from "./AWSIntegrationTile.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -85,20 +86,27 @@ export default defineComponent({
   setup(props) {
     const { t } = useI18nTyped();
     const route = useRoute();
+    const router = useRouter();
     const searchQuery = ref((route.query.search as string) || props.initialSearch || "");
     const activeCategory = ref("all");
 
-    // Watch for changes in route query parameter
-    watch(
-      () => route.query.search,
+    // A repeat pick of the same tile changes only the nonce, and must still reset a hand-edited box.
+    // Arriving without a search keeps `initialSearch`; only a later pick without one clears the box.
+    let arrived = false;
+    watchPaletteOption(
+      router,
+      () => route.query,
+      "search",
       (newSearch) => {
+        const later = arrived;
+        arrived = true;
         if (newSearch && typeof newSearch === "string") {
           searchQuery.value = newSearch;
-        } else if (newSearch === undefined) {
-          // Clear search when query param is removed
+        } else if (newSearch === undefined && later) {
           searchQuery.value = "";
         }
       },
+      { immediate: true, routeName: () => route.name },
     );
 
     // Watch for changes in initialSearch prop
