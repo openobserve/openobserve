@@ -275,4 +275,11 @@ describe("isGroupableField", () => {
   it.each(["service_name", "trace_id", "start_time", "_customer_tier"])("keeps %s", (name) => {
     expect(isGroupableField(name, config)).toBe(true);
   });
+
+  it("leaves out a field stored only in the _all column, and keeps the rest", () => {
+    const inAll = { folder_type: "Utf8" };
+    expect(isGroupableField("folder_type", config, inAll)).toBe(false);
+    expect(isGroupableField("service_name", config, inAll)).toBe(true);
+    expect(isGroupableField("constructor", config, inAll)).toBe(true);
+  });
 });
