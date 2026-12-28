@@ -376,7 +376,6 @@ export const useSearchQuery = (t: TranslateFn) => {
     searchObj.meta.searchApplied = true;
     searchObj.data.functionError = "";
 
-    searchAggData.total = 0;
     searchAggData.hasAggregation = false;
 
     if (
@@ -464,6 +463,8 @@ export const useSearchQuery = (t: TranslateFn) => {
     searchObj.data.histogramQuery.query.size = -1;
     delete searchObj.data.histogramQuery.query.quick_mode;
     delete searchObj.data.histogramQuery.query.from;
+    // The VRL is written for log rows, so it could drop or change the histogram's buckets.
+    delete searchObj.data.histogramQuery.query.query_fn;
     delete searchObj.data.histogramQuery.aggs;
     delete queryReq.aggs;
 
@@ -526,7 +527,6 @@ export const useSearchQuery = (t: TranslateFn) => {
    * - searchObj.data.stream.interestingFieldList (creates filtered copy instead)
    * - searchObj.data.datetime timestamps
    * - searchObj.meta.resultGrid.chartKeyFormat and chartInterval
-   * - searchObj.data.queryResults.hits (not cleared when LIMIT is present)
    *
    * @param readOnly - If true, prevents all mutations to searchObj (default: false)
    * @returns SearchRequestPayload - The constructed query payload, or null on error
@@ -757,12 +757,6 @@ export const useSearchQuery = (t: TranslateFn) => {
 
       if (isLimitQuery(parsedSQL)) {
         req.query.size = getSqlPageSize(parsedSQL);
-
-        // CRITICAL: Only clear queryResults.hits in normal mode
-        // This prevents resetting the logs page results when opening QueryPlanDialog
-        if (!readOnly) {
-          searchObj.data.queryResults.hits = [];
-        }
       }
     }
 
