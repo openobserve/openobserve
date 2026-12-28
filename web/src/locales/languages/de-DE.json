@@ -1504,6 +1504,7 @@
     "shareLink": "Link teilen",
     "downloadTable": "Aktuelle Seite herunterladen",
     "patternsPartialResult": "Muster wurden aus einem Teil des ausgewählten Zeitraums erstellt.",
+    "patternsVrlIgnored": "Die VRL-Funktion wird nicht angewendet. Muster werden aus den ursprünglichen Logs erstellt.",
     "customRange": "Ergebnisse für benutzerdefinierten Bereich herunterladen",
     "initialNumber": "Ursprüngliche Nummer",
     "range": "Anzahl der Datensätze",

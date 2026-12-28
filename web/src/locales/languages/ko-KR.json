@@ -1504,6 +1504,7 @@
     "shareLink": "링크 공유",
     "downloadTable": "현재 페이지 다운로드",
     "patternsPartialResult": "선택한 시간 범위의 일부를 기준으로 패턴이 생성되었습니다.",
+    "patternsVrlIgnored": "VRL 함수가 적용되지 않았습니다. 패턴은 원본 로그에서 생성됩니다.",
     "customRange": "사용자 지정 범위의 결과 다운로드",
     "initialNumber": "초기 번호",
     "range": "레코드 수",
