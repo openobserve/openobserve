@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? t("traces.threadToolCalls.toolCall")
               : t("traces.threadToolCalls.toolCalls")
           }}
-          · {{ formatTimeWithSuffix(totalToolDuration(toolCalls)) }}
+          · {{ formatTraceDuration(totalToolDuration(toolCalls)) }}
         </span>
         <span class="tt-link text-thread-tool-link">{{
           t("traces.threadToolCalls.showCalls")
@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="!tool.synthetic"
             class="text-2xs text-text-secondary shrink-0 font-mono"
             :data-test="`thread-tool-duration-${tool.span_id}`"
-            >{{ formatTimeWithSuffix(Number(tool.duration)) }}</span
+            >{{ formatTraceDuration(Number(tool.duration)) }}</span
           >
           <OButton
             v-if="!tool.synthetic"
@@ -183,7 +183,7 @@ import {
   toolErrorType,
   type PayloadLine,
 } from "./toolPayload";
-import { formatTimeWithSuffix } from "@/utils/zincutils";
+import { formatTraceDuration } from "@/utils/formatters";
 
 const props = defineProps<{
   /** The turn's tool calls: execute_tool spans (name/args/result/status/duration). */

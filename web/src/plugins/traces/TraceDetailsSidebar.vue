@@ -1002,7 +1002,8 @@ import { useLicenseLock } from "@/composables/useFeatureLock";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { valueErrorCause } from "@/lib/data/Value/valueErrorCause";
-import { formatTimeWithSuffix, convertTimeFromNsToUs } from "@/utils/zincutils";
+import { convertTimeFromNsToUs } from "@/utils/zincutils";
+import { formatTraceDuration } from "@/utils/formatters";
 import { buildSpanAiPayload } from "@/plugins/traces/utils/traceAiPayload";
 import useTraces from "@/composables/useTraces";
 import { useRouter } from "vue-router";
@@ -1545,7 +1546,7 @@ export default defineComponent({
       },
     );
 
-    const getDuration = computed(() => formatTimeWithSuffix(props.span.duration));
+    const getDuration = computed(() => formatTraceDuration(props.span.duration));
 
     const getTTFT = computed(() => {
       // Only calculate for LLM spans with completion_start_time
@@ -1557,7 +1558,7 @@ export default defineComponent({
       const completionStartTime = props.span.gen_ai_completion_start_time;
       const spanStartTimeUs = props.span.start_time / 1000;
       const ttftUs = completionStartTime - spanStartTimeUs;
-      return formatTimeWithSuffix(ttftUs);
+      return formatTraceDuration(ttftUs);
     });
 
     onBeforeMount(() => {
@@ -2052,10 +2053,10 @@ export default defineComponent({
         [band, variant] = [t("traces.traceDetailsSidebar.operationBandP90ToP99"), "warning-soft"];
       }
       const tooltip = t("traces.traceDetailsSidebar.operationPercentilesTooltip", {
-        p50: formatTimeWithSuffix(stats.p50),
-        p75: formatTimeWithSuffix(stats.p75),
-        p90: formatTimeWithSuffix(stats.p90),
-        p99: formatTimeWithSuffix(stats.p99),
+        p50: formatTraceDuration(stats.p50),
+        p75: formatTraceDuration(stats.p75),
+        p90: formatTraceDuration(stats.p90),
+        p99: formatTraceDuration(stats.p99),
         n: stats.n.toLocaleString(),
       });
       return { band, variant, tooltip };
@@ -2358,7 +2359,7 @@ export default defineComponent({
         convertTimeFromNsToUs(props.span.start_time) -
         (props.baseTracePosition?.traceStartUs ?? props.baseTracePosition?.startTimeUs ?? 0),
     );
-    const getStartTime = computed(() => formatTimeWithSuffix(Math.abs(startOffsetUs.value)));
+    const getStartTime = computed(() => formatTraceDuration(Math.abs(startOffsetUs.value)));
 
     const copySpanId = () => {
       copyToClipboard(props.span?.span_id || "", t, {

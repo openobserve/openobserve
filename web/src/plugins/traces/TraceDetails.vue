@@ -1326,7 +1326,8 @@ import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { createTracesContextProvider } from "@/composables/contextProviders/tracesContextProvider";
 import { contextRegistry } from "@/composables/contextProviders";
-import { formatTimeWithSuffix, b64EncodeUnicode, formatLargeNumber } from "@/utils/zincutils";
+import { b64EncodeUnicode, formatLargeNumber } from "@/utils/zincutils";
+import { formatTraceDuration } from "@/utils/formatters";
 import {
   MAX_NETWORK_NODE_SYMBOL_SIZE,
   convertServiceGraphToNetwork,
@@ -3260,7 +3261,7 @@ export default defineComponent({
       for (let i = 0; i <= 4; i++) {
         tics.push({
           value: Number(time.toFixed(2)),
-          label: raw(formatTimeWithSuffix(time * 1000)),
+          label: raw(formatTraceDuration(time * 1000)),
           // eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel offset that pulls the first tick onto the axis line; scaling it with text would misalign it
           left: i === 0 ? "-1px" : `${25 * i}%`,
         });
