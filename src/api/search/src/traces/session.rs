@@ -75,7 +75,7 @@ struct LatestSessionsResponse {
     tag = "Traces",
     operation_id = "GetLatestSessions",
     summary = "Get recent session data",
-    description = "Retrieves the most recent LLM session data from a specific trace stream within a time range. Sessions group multiple traces that share the same session ID. Returns session summaries including session IDs, trace counts, LLM usage statistics, cost, and timing information.",
+    description = "Retrieves the most recent LLM session data from a specific trace stream within a time range. Sessions group multiple traces that share the same session ID. Returns session summaries including session IDs, trace counts, LLM usage statistics, cost, and timing information. failed_turns counts the turns whose root span or last LLM call failed; failed_calls counts every other failed span; error_count counts all failed spans.",
     security(
         ("Authorization"= [])
     ),
@@ -90,7 +90,7 @@ struct LatestSessionsResponse {
         ("start_time" = i64, Query, description = "start time"),
         ("end_time" = i64, Query, description = "end time"),
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
-        ("sort_by" = Option<String>, Query, description = "Session field to sort by: end_time, user_id, trace_count, duration, gen_ai_usage_total_tokens, gen_ai_usage_cost, status (default: end_time)"),
+        ("sort_by" = Option<String>, Query, description = "Session field to sort by: end_time, user_id, trace_count, duration, gen_ai_usage_total_tokens, gen_ai_usage_cost, status (failed sessions, then sessions with failed calls only, then clean ones) (default: end_time)"),
         ("sort_order" = Option<String>, Query, description = "Sort order: asc or desc (default: desc)"),
     ),
     responses(
@@ -111,7 +111,9 @@ struct LatestSessionsResponse {
                     "gen_ai_usage_output_tokens": 50,
                     "gen_ai_usage_total_tokens": 150,
                     "gen_ai_usage_cost": 0.005,
-                    "error_count": 1
+                    "error_count": 1,
+                    "failed_turns": 0,
+                    "failed_calls": 1
                 }
             ]
         })),
@@ -119,7 +121,7 @@ struct LatestSessionsResponse {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent LLM sessions from a trace stream: session_id, trace count, token usage, cost, error count. An optional keyword narrows the list by matching either the user id or conversation text; user_id keeps only one user's sessions.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent LLM sessions from a trace stream: session_id, trace count, token usage, cost, failed turns (root span or last LLM call failed) and failed calls (other failed spans). An optional keyword narrows the list by matching either the user id or conversation text; user_id keeps only one user's sessions.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -264,8 +266,9 @@ pub async fn get_latest_sessions(
             });
         }
     };
-    let query_sql =
-        build_latest_session_page_sql(&stream_name, &filter, &search, &sort, &validated);
+    let no_rank = StatusRank::Failed(Vec::new());
+    let mut query_sql =
+        build_latest_session_page_sql(&stream_name, &filter, &search, &sort, &no_rank, &validated);
     if let Some(response) =
         super::check_sql_permissions(&org_id, user_id, &query_sql, &trace_id).await
     {
@@ -294,6 +297,22 @@ pub async fn get_latest_sessions(
             has_more: false,
         })
     };
+    if sort.field == LatestSessionSortField::Status {
+        let window = Request::new(String::new(), start_time, end_time).with_timeout(timeout);
+        let status = match read_status_rank(&mut searcher, &window, &stream_name, &validated).await
+        {
+            Ok(status) => status,
+            Err(response) => return response,
+        };
+        query_sql = build_latest_session_page_sql(
+            &stream_name,
+            &filter,
+            &search,
+            &sort,
+            &status,
+            &validated,
+        );
+    }
 
     // Fetch one extra grouped session to determine whether a next page
     // exists without running a full distinct-session count query.
@@ -473,6 +492,9 @@ impl Missing {
 /// Same bound the time index applies to its trace lists.
 const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
 
+/// Most sessions the Status sort reads the turns of; their ids go into the page query.
+const STATUS_SORT_CANDIDATE_LIMIT: i64 = 1_000;
+
 /// A session of the page query and the time range its spans cover.
 struct PageSession {
     session_id: String,
@@ -489,12 +511,52 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
     })
 }
 
+/// The Status sort's rank over `window`: the sessions with a span that may have failed a turn,
+/// then which of them failed. Past the candidate limit such a span alone ranks the session.
+async fn read_status_rank(
+    searcher: &mut SessionSearch<'_>,
+    window: &Request,
+    stream_name: &str,
+    validated: &super::schema_compat::ValidatedLlmSchema,
+) -> Result<StatusRank, Response> {
+    let outcome = TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name);
+    let Some(may_fail) = outcome.may_fail_turn() else {
+        return Ok(StatusRank::Failed(Vec::new()));
+    };
+    let session_id_col = validated.columns.session_id;
+    let mut req = window.clone();
+    req.query.sql = build_status_candidates_sql(stream_name, session_id_col, &may_fail);
+    req.query.from = 0;
+    req.query.size = STATUS_SORT_CANDIDATE_LIMIT + 1;
+    let session_ids = |hits: Vec<json::Value>| -> Vec<String> {
+        hits.iter()
+            .filter_map(|hit| Some(hit.get("session_id")?.as_str()?.to_string()))
+            .collect()
+    };
+    let candidates = session_ids(
+        searcher
+            .run(&req, "get sessions status candidates")
+            .await?
+            .hits,
+    );
+    if candidates.len() as i64 > STATUS_SORT_CANDIDATE_LIMIT {
+        return Ok(StatusRank::MayFail(may_fail));
+    }
+    if candidates.is_empty() {
+        return Ok(StatusRank::Failed(candidates));
+    }
+    req.query.sql = build_failed_sessions_sql(stream_name, session_id_col, &candidates, outcome);
+    req.query.size = candidates.len() as i64;
+    let failed = searcher.run(&req, "get sessions failed").await?.hits;
+    Ok(StatusRank::Failed(session_ids(failed)))
+}
+
 /// GetSessionDetails
 ///
 /// Returns per-trace turn summaries for one LLM session. Session membership is
 /// selected by the session id column, then each returned trace is aggregated by
-/// `trace_id` across all spans so child/tool error spans are reflected in the
-/// turn status even when they do not carry the session id attribute.
+/// `trace_id` across all spans, so child/tool spans count even when they do not
+/// carry the session id attribute.
 ///
 /// #{"ratelimit_module":"Traces", "ratelimit_module_operation":"list"}#
 #[utoipa::path(
@@ -504,7 +566,7 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
     tag = "Traces",
     operation_id = "GetSessionDetails",
     summary = "Get session turn details",
-    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans so turn status reflects child span errors. Each turn's gen_ai_input_messages holds only its last user message, not the whole conversation. is_partial is true when a node or the session time index answered incompletely, so some turns may be missing.",
+    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans. turn_failed is true when the turn's root span or its last LLM call failed (last_call_failed tells the second); failed_calls counts its other failed spans. Each turn's gen_ai_input_messages holds only its last user message, not the whole conversation. is_partial is true when a node or the session time index answered incompletely, so some turns may be missing.",
     security(
         ("Authorization"= [])
     ),
@@ -1041,9 +1103,12 @@ fn build_session_trace_details_sql(
     } else {
         ("null", "null")
     };
+    let outcome_selects =
+        TurnOutcome::new(has_ref_parent_id, validated.has_operation_name).trace_selects();
     let trace_selects = format!(
         "count(*) AS span_count, \
          sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS error_count, \
+         {outcome_selects}, \
          max(duration) AS max_duration, \
          approx_distinct({service_key_expr}) AS service_count, \
          {root_service_name_expr} AS root_service_name, \
@@ -1185,6 +1250,11 @@ fn build_session_trace_response_item(
     let trace_end_time = json::get_int_value(item.get("trace_end_time").unwrap_or_default());
     let span_count = json::get_int_value(item.get("span_count").unwrap_or_default());
     let error_count = json::get_int_value(item.get("error_count").unwrap_or_default());
+    let flag = |key: &str| json::get_int_value(item.get(key).unwrap_or_default());
+    let last_call_failed = flag("last_call_failed");
+    let failed_calls = (flag("non_root_errors") - last_call_failed).max(0);
+    let last_call_failed = last_call_failed == 1;
+    let turn_failed = flag("root_failed") == 1 || last_call_failed;
     let max_duration = json::get_int_value(item.get("max_duration").unwrap_or_default());
     let service_count = json::get_int_value(item.get("service_count").unwrap_or_default());
     let root_service_name = item
@@ -1246,6 +1316,9 @@ fn build_session_trace_response_item(
             span_count.try_into().unwrap_or_default(),
             error_count.try_into().unwrap_or_default(),
         ],
+        turn_failed,
+        last_call_failed,
+        failed_calls,
         service_name: svc_list,
         first_event: json::json!({
             "service_name": event_service_name,
@@ -1437,6 +1510,90 @@ impl TraceUsage {
     }
 }
 
+/// A turn failed when its root span or its last LLM call failed; every other failed span
+/// is a failed call. Each read is one aggregate over the trace's spans.
+#[derive(Debug, Clone, Copy)]
+struct TurnOutcome {
+    has_ref_parent_id: bool,
+    has_operation_name: bool,
+}
+
+impl TurnOutcome {
+    const fn new(has_ref_parent_id: bool, has_operation_name: bool) -> Self {
+        Self {
+            has_ref_parent_id,
+            has_operation_name,
+        }
+    }
+
+    fn root(self) -> Option<&'static str> {
+        self.has_ref_parent_id
+            .then_some("(reference_parent_span_id IS NULL OR reference_parent_span_id = '')")
+    }
+
+    /// Without a parent column no span is known to be the root.
+    fn not_root(self) -> &'static str {
+        if self.has_ref_parent_id {
+            "(reference_parent_span_id IS NOT NULL AND reference_parent_span_id != '')"
+        } else {
+            "TRUE"
+        }
+    }
+
+    /// Spans with no operation name are tools or plain spans here, never LLM calls.
+    fn llm_call(self) -> Option<String> {
+        self.has_operation_name.then(|| {
+            let ops = config::meta::traces::GENERATION_GEN_AI_OPERATIONS
+                .iter()
+                .map(|op| format!("'{op}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("gen_ai_operation_name IN ({ops})")
+        })
+    }
+
+    /// `root_failed` and `last_call_failed`, 1 or 0, of one trace. A root that is itself the
+    /// LLM call counts only as the root, so it is never subtracted from the failed calls.
+    fn failure_selects(self) -> String {
+        let root_failed = match self.root() {
+            Some(root) => {
+                format!("max(CASE WHEN span_status = 'ERROR' AND {root} THEN 1 ELSE 0 END)")
+            }
+            None => "0".to_string(),
+        };
+        let last_call_failed = match self.llm_call() {
+            Some(llm) => format!(
+                "COALESCE(FIRST_VALUE(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END \
+                 ORDER BY end_time DESC, span_id DESC) FILTER (WHERE {llm} AND {}), 0)",
+                self.not_root()
+            ),
+            None => "0".to_string(),
+        };
+        format!("{root_failed} AS root_failed, {last_call_failed} AS last_call_failed")
+    }
+
+    /// [`Self::failure_selects`] plus `non_root_errors`; failed calls are
+    /// `non_root_errors - last_call_failed`.
+    fn trace_selects(self) -> String {
+        format!(
+            "{}, sum(CASE WHEN span_status = 'ERROR' AND {} THEN 1 ELSE 0 END) AS non_root_errors",
+            self.failure_selects(),
+            self.not_root()
+        )
+    }
+
+    /// A failed span that may have failed its turn; `None` when no span can.
+    fn may_fail_turn(self) -> Option<String> {
+        let spans: Vec<String> = self
+            .root()
+            .map(str::to_string)
+            .into_iter()
+            .chain(self.llm_call())
+            .collect();
+        (!spans.is_empty()).then(|| format!("span_status = 'ERROR' AND ({})", spans.join(" OR ")))
+    }
+}
+
 /// Older clients wrapped the agent predicate in a same-stream session
 /// membership subquery. Inside the grouped page query that becomes an
 /// unsupported `InSubquery` expression, while its inner WHERE clause has the
@@ -1590,6 +1747,33 @@ impl LatestSessionSort {
     }
 }
 
+/// What the Status sort ranks a session by, as its badge reads: 2 failed, 1 failed calls
+/// only, 0 clean. Whether a turn's last LLM call failed needs its trace grouped, which the
+/// page query does not do, so the failed sessions are read first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StatusRank {
+    /// The window's failed sessions.
+    Failed(Vec<String>),
+    /// Too many sessions to read: one with a span that may have failed a turn ranks as failed.
+    MayFail(String),
+}
+
+impl StatusRank {
+    fn sql(&self, session_id_col: &str) -> String {
+        const ANY_ERROR: &str = "max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)";
+        match self {
+            Self::Failed(failed) if failed.is_empty() => ANY_ERROR.to_string(),
+            Self::Failed(failed) => format!(
+                "CASE WHEN {session_id_col} IN ({}) THEN 2 ELSE {ANY_ERROR} END",
+                quoted_list(failed)
+            ),
+            Self::MayFail(may_fail) => format!(
+                "max(CASE WHEN {may_fail} THEN 2 WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)"
+            ),
+        }
+    }
+}
+
 impl LatestSessionSearch {
     fn from_query(query: &HashMap<String, String>) -> Self {
         Self {
@@ -1665,6 +1849,7 @@ fn build_latest_session_page_sql(
     filter: &str,
     search: &LatestSessionSearch,
     sort: &LatestSessionSort,
+    status: &StatusRank,
     validated: &super::schema_compat::ValidatedLlmSchema,
 ) -> String {
     let session_id_col = validated.columns.session_id;
@@ -1681,19 +1866,20 @@ fn build_latest_session_page_sql(
         format!(" HAVING {}", checks.join(" AND "))
     };
     let direction = sort.order.sql();
-    let (sort_projection, order_by) = match latest_session_sort_expression(sort.field, validated) {
-        None => (
-            String::new(),
-            format!("session_last_activity {direction}, session_id {direction}"),
-        ),
-        Some(expression) => (
-            format!(", {expression} as session_sort_value"),
-            format!(
-                "session_sort_value {direction} NULLS LAST, \
-                 session_last_activity DESC, session_id DESC"
+    let (sort_projection, order_by) =
+        match latest_session_sort_expression(sort.field, status, validated) {
+            None => (
+                String::new(),
+                format!("session_last_activity {direction}, session_id {direction}"),
             ),
-        ),
-    };
+            Some(expression) => (
+                format!(", {expression} as session_sort_value"),
+                format!(
+                    "session_sort_value {direction} NULLS LAST, \
+                 session_last_activity DESC, session_id DESC"
+                ),
+            ),
+        };
     let stream_ident = traces::session::quote_identifier(stream_name);
     // `first_ts`/`last_ts` hand the time range of the page's spans to the summary query.
     format!(
@@ -1728,6 +1914,7 @@ fn latest_session_usage_sort_column(
 /// The session-level value a sort ranks by; `None` ranks by last activity alone.
 fn latest_session_sort_expression(
     field: LatestSessionSortField,
+    status: &StatusRank,
     validated: &super::schema_compat::ValidatedLlmSchema,
 ) -> Option<String> {
     if let Some(column) = latest_session_usage_sort_column(field, validated) {
@@ -1748,10 +1935,44 @@ fn latest_session_sort_expression(
         ),
         // Only a stream without a total-tokens column lands here.
         LatestSessionSortField::TotalTokens | LatestSessionSortField::Cost => Some("0".to_string()),
-        LatestSessionSortField::Status => {
-            Some("max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)".to_string())
-        }
+        LatestSessionSortField::Status => Some(status.sql(validated.columns.session_id)),
     }
+}
+
+/// The sessions of the window with a span that may have failed a turn; the Status sort
+/// reads which of them failed.
+fn build_status_candidates_sql(stream_name: &str, session_id_col: &str, may_fail: &str) -> String {
+    format!(
+        "SELECT {session_id_col} as session_id FROM {} \
+         WHERE {session_id_col} IS NOT NULL AND {session_id_col} != '' AND {may_fail} \
+         GROUP BY {session_id_col}",
+        traces::session::quote_identifier(stream_name)
+    )
+}
+
+/// The named sessions with a failed turn, judged per trace as the summary judges them.
+fn build_failed_sessions_sql(
+    stream_name: &str,
+    session_id_col: &str,
+    session_ids: &[String],
+    outcome: TurnOutcome,
+) -> String {
+    format!(
+        "SELECT session_id FROM (SELECT {session_id_col} as session_id, trace_id, {} \
+         FROM {} WHERE {session_id_col} IN ({}) GROUP BY {session_id_col}, trace_id) \
+         WHERE root_failed = 1 OR last_call_failed = 1 GROUP BY session_id",
+        outcome.failure_selects(),
+        traces::session::quote_identifier(stream_name),
+        quoted_list(session_ids)
+    )
+}
+
+fn quoted_list(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| config::utils::sql::quote_sql_string(value))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn build_latest_sessions_sql(
@@ -1883,6 +2104,8 @@ fn build_latest_sessions_sql(
         (String::new(), String::new())
     };
 
+    let outcome_selects =
+        TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name).trace_selects();
     // The session filter sits in the scan, so only the page's sessions are grouped.
     // Each inner row is one session and trace, so count(*) is the trace count.
     let per_trace = format!(
@@ -1892,6 +2115,7 @@ fn build_latest_sessions_sql(
          {usage_selects}, \
          {unpriced_selects}, \
          sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) as error_count, \
+         {outcome_selects}, \
          array_agg(DISTINCT {user_id_col}) \
              FILTER (WHERE {user_id_col} IS NOT NULL AND {user_id_col} != '') as user_ids, \
          {first_message_expr} \
@@ -1909,6 +2133,8 @@ fn build_latest_sessions_sql(
          {session_usage}\
          {session_unpriced_models}\
          sum(error_count) as error_count, \
+         sum(CASE WHEN root_failed = 1 OR last_call_failed = 1 THEN 1 ELSE 0 END) as failed_turns, \
+         sum(non_root_errors - last_call_failed) as failed_calls, \
          array_distinct(flatten(array_agg(user_ids))) as user_ids, \
          {session_first_message_expr} \
          FROM ({per_trace}) \
@@ -2100,6 +2326,12 @@ struct SessionTraceResponseItem {
     end_time: i64,
     duration: i64,
     spans: [u16; 2],
+    /// The root span or the last LLM call failed.
+    turn_failed: bool,
+    /// The last LLM call that is not the root failed.
+    last_call_failed: bool,
+    /// Failed spans other than the one that failed the turn.
+    failed_calls: i64,
     service_name: Vec<SessionTraceServiceNameItem>,
     first_event: json::Value,
     gen_ai_usage_input_tokens: i64,
@@ -2474,6 +2706,7 @@ mod tests {
             filter,
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         let sql = build_latest_sessions_sql(
@@ -2518,6 +2751,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
 
@@ -2539,6 +2773,7 @@ mod tests {
             filter,
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
 
@@ -2589,6 +2824,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         assert!(default_sql.contains("ORDER BY session_last_activity DESC, session_id DESC"));
@@ -2599,6 +2835,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &sort(LatestSessionSortField::EndTime, LatestSessionSortOrder::Asc),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         assert!(ascending_sql.contains("ORDER BY session_last_activity ASC, session_id ASC"));
@@ -2640,6 +2877,7 @@ mod tests {
                 "",
                 &LatestSessionSearch::default(),
                 &sort(field, LatestSessionSortOrder::Asc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
             );
             let (head, tail) = sql
@@ -2669,7 +2907,11 @@ mod tests {
         let mut legacy = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
         legacy.has_total_tokens = true;
         assert_eq!(
-            latest_session_sort_expression(LatestSessionSortField::UserId, &legacy),
+            latest_session_sort_expression(
+                LatestSessionSortField::UserId,
+                &StatusRank::Failed(Vec::new()),
+                &legacy
+            ),
             Some("min(NULLIF(llm_user_id, ''))".to_string())
         );
         assert_eq!(
@@ -2694,6 +2936,7 @@ mod tests {
                 LatestSessionSortField::TotalTokens,
                 LatestSessionSortOrder::Desc,
             ),
+            &StatusRank::Failed(Vec::new()),
             &legacy,
         );
         assert!(page.contains(", 0 as session_sort_value"), "{page}");
@@ -2857,6 +3100,7 @@ mod tests {
                 filter,
                 &search(Some("refund")),
                 &sort(field, LatestSessionSortOrder::Desc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
             );
             let usage = usage_rule(column, true);
@@ -2921,6 +3165,7 @@ mod tests {
                         filter,
                         search,
                         &sort(field, LatestSessionSortOrder::Desc),
+                        &StatusRank::Failed(Vec::new()),
                         validated,
                     );
                     assert!(!sql.contains("FROM (SELECT"), "{sql}");
@@ -3010,6 +3255,7 @@ mod tests {
                 "",
                 &LatestSessionSearch::default(),
                 &sort(field, LatestSessionSortOrder::Desc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
             )
         };
@@ -3087,6 +3333,7 @@ mod tests {
                 "",
                 &LatestSessionSearch::default(),
                 &sort(field, LatestSessionSortOrder::Desc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
             );
             let expected = format!("COALESCE({}, 0) as session_sort_value", rule(column));
@@ -3112,6 +3359,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &sort(LatestSessionSortField::Cost, LatestSessionSortOrder::Desc),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         for sql in [&sessions, &details, &page] {
@@ -3146,6 +3394,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -3169,6 +3418,7 @@ mod tests {
             filter,
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -3191,6 +3441,7 @@ mod tests {
             filter,
             &search(Some("luis")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -3214,6 +3465,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
 
@@ -3253,6 +3505,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &input_only,
         );
         assert!(input_sql.contains("str_match_ignore_case(user_id, 'refund') OR"));
@@ -3265,6 +3518,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &user_only,
         );
         assert!(user_sql.contains(
@@ -3287,6 +3541,7 @@ mod tests {
             filter,
             &user,
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
         assert!(sql.contains(
@@ -3305,6 +3560,7 @@ mod tests {
             "",
             &both,
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
         // User and messages may sit on different spans, so each is its own session-level condition.
@@ -3366,6 +3622,7 @@ mod tests {
             "gen_ai_agent_id = 'agent-1'",
             &search(Some("100% refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -3589,6 +3846,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         let summary =
@@ -3916,5 +4174,284 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `(session, trace, span, parent, gen_ai_operation_name, span_status, end_time)`.
+    type OutcomeSpan = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        &'static str,
+        i64,
+    );
+
+    /// One trace per case of the turn rule, in two sessions plus a clean one.
+    const OUTCOME_SPANS: [OutcomeSpan; 21] = [
+        // Answered after a failed tool and a failed tool child that has no operation name.
+        (
+            "s_ok",
+            "recovered",
+            "r",
+            "",
+            Some("invoke_agent"),
+            "OK",
+            100,
+        ),
+        ("s_ok", "recovered", "c1", "r", Some("chat"), "OK", 10),
+        (
+            "s_ok",
+            "recovered",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "ERROR",
+            20,
+        ),
+        ("s_ok", "recovered", "t2", "t1", None, "ERROR", 30),
+        ("s_ok", "recovered", "c2", "r", Some("chat"), "OK", 90),
+        // An LLM call failed, was retried, and the turn answered.
+        ("s_ok", "retried", "r", "", Some("invoke_agent"), "OK", 100),
+        ("s_ok", "retried", "c1", "r", Some("chat"), "ERROR", 10),
+        ("s_ok", "retried", "c2", "r", Some("chat"), "OK", 90),
+        // The turn ended on a failed tool after its last LLM call answered.
+        ("s_ok", "ended", "r", "", Some("invoke_agent"), "OK", 100),
+        ("s_ok", "ended", "c1", "r", Some("chat"), "OK", 50),
+        (
+            "s_ok",
+            "ended",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "ERROR",
+            99,
+        ),
+        // The last LLM call failed after a failed tool.
+        ("s_fail", "final", "r", "", Some("invoke_agent"), "OK", 100),
+        (
+            "s_fail",
+            "final",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "ERROR",
+            20,
+        ),
+        ("s_fail", "final", "c1", "r", Some("chat"), "ERROR", 90),
+        // The root span is the LLM call, and it failed.
+        ("s_fail", "single", "c", "", Some("chat"), "ERROR", 10),
+        // The root span failed.
+        (
+            "s_root",
+            "root",
+            "r",
+            "",
+            Some("invoke_agent"),
+            "ERROR",
+            100,
+        ),
+        ("s_root", "root", "c1", "r", Some("chat"), "OK", 90),
+        ("s_clean", "clean", "r", "", Some("invoke_agent"), "OK", 100),
+        ("s_clean", "clean", "c1", "r", Some("chat"), "OK", 40),
+        (
+            "s_clean",
+            "clean",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "OK",
+            60,
+        ),
+        ("s_clean", "clean", "c2", "r", Some("chat"), "OK", 90),
+    ];
+
+    fn outcome_columns() -> Vec<(&'static str, datafusion::arrow::array::ArrayRef)> {
+        use std::sync::Arc;
+
+        use datafusion::arrow::array::{ArrayRef, Int64Array, StringArray};
+
+        let text = |pick: fn(&OutcomeSpan) -> Option<&'static str>| {
+            Arc::new(StringArray::from(
+                OUTCOME_SPANS.iter().map(pick).collect::<Vec<_>>(),
+            )) as ArrayRef
+        };
+        let int = |pick: fn(&OutcomeSpan) -> i64| {
+            Arc::new(Int64Array::from(
+                OUTCOME_SPANS.iter().map(pick).collect::<Vec<_>>(),
+            )) as ArrayRef
+        };
+        vec![
+            ("gen_ai_conversation_id", text(|s| Some(s.0))),
+            ("trace_id", text(|s| Some(s.1))),
+            ("span_id", text(|s| Some(s.2))),
+            ("reference_parent_span_id", text(|s| Some(s.3))),
+            ("gen_ai_operation_name", text(|s| s.4)),
+            ("span_status", text(|s| Some(s.5))),
+            ("end_time", int(|s| s.6)),
+            ("start_time", int(|s| s.6 - 5)),
+            (TIMESTAMP_COL_NAME, int(|s| s.6 - 5)),
+            ("duration", int(|_| 5)),
+            ("gen_ai_input_messages", text(|_| None)),
+            ("gen_ai_agent_name", text(|_| Some("omp"))),
+            ("gen_ai_response_model", text(|_| Some("m"))),
+            ("user_id", text(|_| Some("u"))),
+            ("service_name", text(|_| Some("omp"))),
+            ("operation_name", text(|_| Some("op"))),
+            ("gen_ai_usage_input_tokens", int(|_| 1)),
+            ("gen_ai_usage_output_tokens", int(|_| 1)),
+            ("gen_ai_usage_cost", int(|_| 1)),
+        ]
+    }
+
+    fn outcome_schema() -> super::super::schema_compat::ValidatedLlmSchema {
+        let mut validated = gen_ai_with_messages();
+        validated.has_operation_name = true;
+        validated.has_ref_parent_id = true;
+        validated
+    }
+
+    #[tokio::test]
+    async fn a_turn_fails_only_on_its_root_or_its_last_llm_call() {
+        let validated = outcome_schema();
+        let sql = build_session_trace_details_sql(
+            "bench_traces",
+            &validated,
+            true,
+            "service_name",
+            "trace_id IS NOT NULL",
+        );
+        let rows = run_on_spans(outcome_columns(), &sql).await;
+        let mut turns: Vec<(String, bool, i64)> = rows
+            .iter()
+            .map(|row| {
+                let item = json::Value::Object(
+                    row.iter()
+                        .map(|(key, value)| {
+                            let value = value
+                                .parse::<i64>()
+                                .map_or_else(|_| json!(value), |number| json!(number));
+                            (key.clone(), value)
+                        })
+                        .collect(),
+                );
+                let (tid, _, hit) = build_session_trace_response_item(&item).unwrap();
+                (tid, hit.turn_failed, hit.failed_calls)
+            })
+            .collect();
+        turns.sort();
+        assert_eq!(
+            turns,
+            [
+                ("clean", false, 0),
+                ("ended", false, 1),
+                ("final", true, 1),
+                ("recovered", false, 2),
+                ("retried", false, 1),
+                ("root", true, 0),
+                ("single", true, 0),
+            ]
+            .map(|(tid, failed, calls)| (tid.to_string(), failed, calls))
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_parent_column_the_lone_llm_call_fails_its_turn_once() {
+        let validated = super::super::schema_compat::ValidatedLlmSchema {
+            has_ref_parent_id: false,
+            ..outcome_schema()
+        };
+        let sql = format!(
+            "SELECT trace_id, {} FROM bench_traces WHERE trace_id = 'single' GROUP BY trace_id",
+            TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name)
+                .trace_selects()
+        );
+        let rows = run_on_spans(outcome_columns(), &sql).await;
+        assert_eq!(rows[0]["root_failed"], "0");
+        assert_eq!(rows[0]["last_call_failed"], "1");
+        assert_eq!(rows[0]["non_root_errors"], "1");
+    }
+
+    #[tokio::test]
+    async fn session_summary_counts_failed_turns_and_the_other_failed_spans() {
+        let sessions = ["s_ok", "s_fail", "s_root", "s_clean"].map(String::from);
+        let sql = build_latest_sessions_sql("bench_traces", &sessions, &outcome_schema());
+        let rows = run_on_spans(outcome_columns(), &sql).await;
+        let mut summary: Vec<(String, String, String, String)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row["session_id"].clone(),
+                    row["failed_turns"].clone(),
+                    row["failed_calls"].clone(),
+                    row["error_count"].clone(),
+                )
+            })
+            .collect();
+        summary.sort();
+        assert_eq!(
+            summary,
+            [
+                ("s_clean", "0", "0", "0"),
+                ("s_fail", "2", "1", "3"),
+                ("s_ok", "0", "4", "4"),
+                ("s_root", "1", "0", "1"),
+            ]
+            .map(|(s, turns, calls, errors)| {
+                (
+                    s.to_string(),
+                    turns.to_string(),
+                    calls.to_string(),
+                    errors.to_string(),
+                )
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn status_sort_ranks_failed_then_failed_calls_then_clean_as_the_badge_reads() {
+        let validated = outcome_schema();
+        let outcome = TurnOutcome::new(true, true);
+        let may_fail = outcome.may_fail_turn().unwrap();
+        let candidates_sql =
+            build_status_candidates_sql("bench_traces", "gen_ai_conversation_id", &may_fail);
+        let mut candidates: Vec<String> = run_on_spans(outcome_columns(), &candidates_sql)
+            .await
+            .into_iter()
+            .map(|row| row["session_id"].clone())
+            .collect();
+        candidates.sort();
+        // The retried LLM error makes `s_ok` a candidate; its turns did not fail.
+        assert_eq!(candidates, ["s_fail", "s_ok", "s_root"]);
+
+        let failed_sql = build_failed_sessions_sql(
+            "bench_traces",
+            "gen_ai_conversation_id",
+            &candidates,
+            outcome,
+        );
+        let mut failed: Vec<String> = run_on_spans(outcome_columns(), &failed_sql)
+            .await
+            .into_iter()
+            .map(|row| row["session_id"].clone())
+            .collect();
+        failed.sort();
+        assert_eq!(failed, ["s_fail", "s_root"]);
+
+        let page = build_latest_session_page_sql(
+            "bench_traces",
+            "",
+            &LatestSessionSearch::default(),
+            &sort(LatestSessionSortField::Status, LatestSessionSortOrder::Desc),
+            &StatusRank::Failed(failed),
+            &validated,
+        );
+        let order: Vec<String> = run_on_spans(outcome_columns(), &page)
+            .await
+            .into_iter()
+            .map(|row| row["session_id"].clone())
+            .collect();
+        // Failed sessions share rank 2 and break the tie on last activity, then id.
+        assert_eq!(order, ["s_root", "s_fail", "s_ok", "s_clean"]);
     }
 }
