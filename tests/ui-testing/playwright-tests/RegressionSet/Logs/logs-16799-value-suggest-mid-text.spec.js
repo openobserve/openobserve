@@ -5,7 +5,8 @@ const { ingestRows, waitForSearchable, deleteStreamIfPresent } = require('../../
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
 const ORG = getOrgIdentifier() || 'default';
-const STREAM = `e2e_16799_${Math.random().toString(36).slice(2, 7)}`;
+// fullyParallel reruns beforeAll in the same worker after afterAll deleted the stream, so each run needs a fresh name.
+let STREAM;
 const jobId = (digits, tail) => `deploy-ft-k8s-meg-rd-${digits}-leader-open-close-emails-${tail}`;
 // One row only, so it sits outside the top-10 values and appears only when the typed text is sent to the server.
 const HIT = jobId('5041', '119768');
@@ -20,6 +21,7 @@ test.describe('Logs value suggestions match mid-text (#16799)', () => {
   let pm;
 
   test.beforeAll(async ({ request }) => {
+    STREAM = `e2e_16799_${Math.random().toString(36).slice(2, 7)}`;
     const now = Date.now() * 1000;
     const data = [];
     TOP.forEach((value, i) => {
