@@ -95,7 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="logs-result-hidden-rows-chip"
               >
                 {{ hiddenRowsChip.label }}
-                <OTooltip>
+                <OTooltip side="bottom">
                   <template #content>
                     <div class="flex flex-col gap-2">
                       <span v-for="reason in hiddenRowsChip.reasons" :key="reason">{{
