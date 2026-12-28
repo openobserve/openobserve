@@ -41,7 +41,7 @@ def stream(client: OpenObserveClient) -> Generator[str, None, None]:
         logger.warning("could not delete trace stream %s: %s", name, e)
 
 
-def _chat(trace_id: str, start_ns: int, messages: list[dict[str, Any]]) -> dict[str, Any]:
+def _chat(trace_id: str, start_ns: int, prompt: str) -> dict[str, Any]:
     return span(
         "chat claude",
         trace_id=trace_id,
@@ -51,7 +51,7 @@ def _chat(trace_id: str, start_ns: int, messages: list[dict[str, Any]]) -> dict[
         attributes=[
             string_attr("gen_ai.operation.name", "chat"),
             string_attr("gen_ai.request.model", "claude-sonnet-4"),
-            string_attr("gen_ai.input.messages", json.dumps(messages)),
+            string_attr("gen_ai.input.messages", prompt),
             string_attr("gen_ai.output.messages", json.dumps([{"role": "assistant", "content": _text(20_000)}])),
         ],
     )
@@ -87,8 +87,9 @@ def test_list_returns_the_request_cut_to_the_preview_budget(client: OpenObserveC
     spans = []
     for i, trace_id in enumerate(trace_ids):
         first = start + i * 10 * SEC
-        spans.append(_chat(trace_id, first, history))
-        spans.append(_chat(trace_id, first + 3 * SEC, history + [{"role": "assistant", "content": _text(100_000)}]))
+        spans.append(_chat(trace_id, first, json.dumps(history)))
+        later = history + [{"role": "assistant", "content": _text(100_000)}]
+        spans.append(_chat(trace_id, first + 3 * SEC, json.dumps(later)))
     resp = client.post("v1/traces", json=traces_request(spans), headers={"stream-name": stream})
     assert resp.status_code == 200, f"Precondition: the spans must ingest, got {resp.status_code}: {resp.text[:300]}"
 
@@ -105,4 +106,33 @@ def test_list_returns_the_request_cut_to_the_preview_budget(client: OpenObserveC
             assert json.loads(prompt) == expected, (
                 f"{route}: the preview must be the turn's request cut to {PREVIEW_LEN} characters, got {prompt[:300]}"
             )
+        assert size < 16_384, f"{route}: three traces must not carry their prompts, got {size} bytes"
+
+
+def test_list_has_no_preview_when_the_first_prompt_has_no_user_message(client: OpenObserveClient, stream: str):
+    """A first prompt the cut finds no user message in gives a null preview, never the whole prompt."""
+    request = "Rename the retry flag. " + _text(200_000)
+    prompts = {
+        "object": json.dumps({"messages": [{"role": "user", "content": request}]}),
+        "plain text": request,
+        "no user role": json.dumps(
+            [{"role": "system", "content": _text(200_000)}, {"role": "assistant", "content": request}]
+        ),
+    }
+    trace_ids = {shape: secrets.token_hex(16) for shape in prompts}
+    start = now_unix_nano() - 120 * SEC
+    spans = [_chat(trace_ids[shape], start + i * 10 * SEC, prompt) for i, (shape, prompt) in enumerate(prompts.items())]
+    resp = client.post("v1/traces", json=traces_request(spans), headers={"stream-name": stream})
+    assert resp.status_code == 200, f"Precondition: the spans must ingest, got {resp.status_code}: {resp.text[:300]}"
+
+    for route in ROUTES:
+        rows, size = wait_until(
+            functools.partial(_list_all, client, stream, route, list(trace_ids.values())),
+            timeout=90,
+            interval=2,
+            msg=f"traces/{route} must list every trace",
+        )
+        for shape, trace_id in trace_ids.items():
+            preview = rows[trace_id].get("gen_ai_input_messages")
+            assert preview is None, f"{route}: a {shape} prompt must have no preview, got {str(preview)[:300]}"
         assert size < 16_384, f"{route}: three traces must not carry their prompts, got {size} bytes"

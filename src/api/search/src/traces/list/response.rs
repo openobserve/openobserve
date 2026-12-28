@@ -507,6 +507,11 @@ mod tests {
             let batch = TraceBatch::from_hits(&[hit], (100, 150));
             assert_eq!(batch.traces["b"].gen_ai_input_messages, None);
         }
+        let mut hit = summary("c", 1);
+        hit.as_object_mut().unwrap().remove("gen_ai_input_messages");
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let item = json::to_value(&batch.traces["c"]).unwrap();
+        assert_eq!(item["gen_ai_input_messages"], json::Value::Null);
     }
 
     #[test]

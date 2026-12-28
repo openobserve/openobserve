@@ -208,7 +208,7 @@ pub fn build_llm_trace_query(
     let first_msg_clause = if validated.has_input_messages {
         format!(
             "FIRST_VALUE({} ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE {column} IS NOT NULL AND {column} != '')",
-            crate::traces::session::turn_request_expr(column)
+            crate::traces::session::turn_request_or_null_expr(column)
         )
     } else {
         "''".to_string()
@@ -429,6 +429,22 @@ mod tests {
         }
         // The plan appends its WHERE right after the stream.
         assert!(sql.ends_with("FROM \"default\""), "{sql}");
+    }
+
+    #[test]
+    fn test_build_llm_trace_query_never_falls_back_to_the_whole_prompt() {
+        for (has_gen_ai, column) in [(true, "gen_ai_input_messages"), (false, "llm_input")] {
+            let mut validated = schema_compat::ValidatedLlmSchema::fallback(has_gen_ai);
+            validated.has_input_messages = true;
+            let sql = build_llm_trace_query("default", &validated, "count(*) AS span_count");
+            let request = format!(
+                "FIRST_VALUE('[' || json_array_find({column}, 'role', array['user', 'human'], -1) \
+                 || ']' ORDER BY _timestamp ASC) FILTER (WHERE {column} IS NOT NULL AND {column} \
+                 != '') as gen_ai_input_messages"
+            );
+            assert!(sql.contains(&request), "{sql}");
+            assert!(!sql.contains(&format!(", {column})")), "{sql}");
+        }
     }
 
     #[test]

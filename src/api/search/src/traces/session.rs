@@ -1340,13 +1340,23 @@ pub(super) fn turn_request_expr(column: &str) -> String {
     user_message_expr(column, -1)
 }
 
-/// One scan matches any user role, in any case, in array order.
+/// [`turn_request_expr`] without the whole-prompt fallback: NULL when the prompt has no user
+/// message, so a list of traces never carries a whole prompt.
+pub(super) fn turn_request_or_null_expr(column: &str) -> String {
+    user_message_match_expr(column, -1)
+}
+
 fn user_message_expr(column: &str, index: i64) -> String {
-    let roles = USER_ROLES.map(|role| format!("'{role}'")).join(", ");
     format!(
-        "COALESCE('[' || {JSON_ARRAY_FIND_UDF_NAME}({column}, 'role', array[{roles}], {index}) \
-         || ']', {column})"
+        "COALESCE({}, {column})",
+        user_message_match_expr(column, index)
     )
+}
+
+/// One scan matches any user role, in any case, in array order; NULL when none matches.
+fn user_message_match_expr(column: &str, index: i64) -> String {
+    let roles = USER_ROLES.map(|role| format!("'{role}'")).join(", ");
+    format!("'[' || {JSON_ARRAY_FIND_UDF_NAME}({column}, 'role', array[{roles}], {index}) || ']'")
 }
 
 /// Whether a prompt cut at a user message lost the text it was cut for: the message it
