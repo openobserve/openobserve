@@ -729,11 +729,14 @@ describe("columns named offset and limit", () => {
     );
   });
 
-  it.each(["LIMIT ALL", "LIMIT $n", "OFFSET\n5"])("still ends the WHERE at %s", (tail) => {
-    expect(appendSqlFilter(`SELECT * FROM t WHERE a = 1 ${tail}`, f)).toBe(
-      `SELECT * FROM t WHERE a = 1 AND ${f} ${tail}`,
-    );
-  });
+  it.each(["LIMIT ALL", "LIMIT $n", "LIMIT(10)", "OFFSET\n5"])(
+    "still ends the WHERE at %s",
+    (tail) => {
+      expect(appendSqlFilter(`SELECT * FROM t WHERE a = 1 ${tail}`, f)).toBe(
+        `SELECT * FROM t WHERE a = 1 AND ${f} ${tail}`,
+      );
+    },
+  );
 });
 
 describe("outerWhereSpan", () => {
