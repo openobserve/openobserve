@@ -202,7 +202,8 @@ describe("convertPromQLData gauge display", () => {
       offsetWidth: 800,
       offsetHeight: 600,
     });
-    expect([small.detail.fontSize, small.title.fontSize]).toEqual([12, 10]);
+    // "5.00" is a little wider than a 60px ring at 12px, so it shrinks instead of being cut.
+    expect([small.detail.fontSize, small.title.fontSize]).toEqual([11, 10]);
     expect(large.detail.fontSize).toBeGreaterThan(40);
     expect(large.title.fontSize).toBeGreaterThan(10);
   });

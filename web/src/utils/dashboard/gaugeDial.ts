@@ -24,6 +24,8 @@ export const GAUGE_EMPTY_GROUP_NAME = "(empty)";
 
 const NO_VALUE_TEXT = "-";
 const MIN_DETAIL_FONT = 12;
+// A value that cannot fit at the usual floor shrinks down to this, and is never shortened or cut.
+const MIN_FITTED_FONT = 6;
 const MAX_DETAIL_FONT = 72;
 const MIN_TITLE_FONT = 10;
 const MAX_TITLE_FONT = 24;
@@ -40,8 +42,6 @@ const DEFAULT_START_ANGLE = 205;
 const DEFAULT_END_ANGLE = -25;
 // A full circle has no gap below it for the name, so the ring leaves this many title fonts free.
 const TITLE_ROOM_RATIO = 1.3;
-const COMPACT_SUFFIXES = ["", "K", "M", "B", "T"];
-const COMPACT_DIGITS = [2, 1, 0];
 const WRAPPED_LINE_HEIGHT = 1.25;
 
 export interface GaugeQueryConfig {
@@ -62,6 +62,7 @@ export interface GaugeDialSeries {
   endAngle?: number;
   radius?: string;
   progress?: Record<string, unknown>;
+  pointer?: Record<string, unknown>;
   axisLine?: { lineStyle?: Record<string, unknown> };
   axisLabel?: {
     formatter?: (value: unknown) => string;
@@ -75,8 +76,6 @@ export interface GaugeDialSeries {
   // The cell the dial was last sized for, so a later shape or text change can size it again.
   _dialSize?: { minDim: number; cellWidth: number };
 }
-
-type CompactFormatter = ((value: unknown) => string) & { full?: (value: unknown) => string };
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
@@ -101,17 +100,6 @@ const arcEnds = (gauge: GaugeDialSeries) => {
   const { start, end } = arcAngles(gauge);
   const gap = Math.max(0, 360 - (start - end));
   return { halfChord: sinOf(gap / 2), depth: sinOf(start - 180) };
-};
-
-/** `123456789.12%` as `123.46M%` when the text starts with the value's own number; other text is kept. */
-const compactNumberText = (text: string, value: unknown, digits: number): string => {
-  const number = isBlank(value) ? NaN : Number(value);
-  const match = /^-?\d+(\.\d+)?/.exec(text);
-  if (!Number.isFinite(number) || !match || Math.abs(Number(match[0]) - number) >= 1) return text;
-  const step = Math.min(Math.floor(Math.log10(Math.abs(number)) / 3), COMPACT_SUFFIXES.length - 1);
-  if (!(step >= 1)) return text;
-  const scaled = Number((number / 1000 ** step).toFixed(digits));
-  return `${scaled}${COMPACT_SUFFIXES[step]}${text.slice(match[0].length)}`;
 };
 
 /** Smallest 1, 2 or 5 times a power of ten strictly above `value` (> 0). */
@@ -263,53 +251,46 @@ export const gaugeTextSizes = (minDim: number, text: string): { detail: number; 
   };
 };
 
-/** The words of `text` on two lines that each fit, or null when two lines are not enough. */
-const twoLines = (text: string, fits: (line: string) => boolean): string[] | null => {
-  const words = text.trim().split(/\s+/);
-  for (let cut = 1; cut < words.length; cut++) {
-    const lines = [words.slice(0, cut).join(" "), words.slice(cut).join(" ")];
-    if (lines.every(fits)) return lines;
-  }
-  return null;
-};
+/** Largest bold font at which `line` fits `width`; text width grows in step with the font size. */
+const fittingFont = (line: string, width: number): number =>
+  Math.floor(
+    (MIN_DETAIL_FONT * width) /
+      Math.max(calculateWidthText(line, `${MIN_DETAIL_FONT}px`, "bold"), 1),
+  );
 
-/** The dial's value font; a number too long for the ring is shortened, other text wraps or is cut. */
+/** The dial's value font, the largest at which the unit-formatted text fits the ring. */
 const fitGaugeValueText = (gauge: GaugeDialSeries, dialDim: number): number => {
   const item = gauge?.data?.[0];
-  const format = item?.detail?.formatter as CompactFormatter | undefined;
-  // A resize starts again from the full number, not from the text an earlier size shortened.
-  const full = format?.full ?? format;
-  const shown = (value: unknown) => String(typeof full === "function" ? full(value) : value);
-  let text = shown(item?.value);
+  const format = item?.detail?.formatter;
+  const text = String(typeof format === "function" ? format(item?.value) : item?.value);
   const inner = Math.max((dialDim * 2) / 3 - 10, 0);
-  // ECharts draws the gauge value bold.
-  const fitsAtFloor = (value: string) =>
-    calculateWidthText(value, `${MIN_DETAIL_FONT}px`, "bold") <= inner;
-  if (item && !fitsAtFloor(text)) {
-    const digits =
-      COMPACT_DIGITS.find((d) => fitsAtFloor(compactNumberText(text, item.value, d))) ?? 0;
-    const short = compactNumberText(text, item.value, digits);
-    if (short !== text) {
-      const compact: CompactFormatter = (value) => compactNumberText(shown(value), value, digits);
-      compact.full = full;
-      item.detail = { ...item.detail, formatter: compact };
-      text = short;
-    }
-    if (!fitsAtFloor(text)) {
-      const lines = twoLines(text, fitsAtFloor);
-      const font = lines
-        ? Math.min(...lines.map((line) => gaugeTextSizes(dialDim, line).detail))
-        : 0;
-      const wraps = font > 0 && 2 * WRAPPED_LINE_HEIGHT * font <= inner;
-      gauge.detail = { ...gauge.detail, width: inner, overflow: wraps ? "break" : "truncate" };
-      if (wraps) {
-        // The gauge's default line height of 30 would push a second line onto the ring.
-        gauge.detail.lineHeight = Math.round(WRAPPED_LINE_HEIGHT * font);
-        return font;
-      }
-    }
+  const fontFor = (line: string) =>
+    Math.min(gaugeTextSizes(dialDim, line).detail, fittingFont(line, inner));
+  const font = Math.max(fontFor(text), MIN_FITTED_FONT);
+  // A resize must not keep the wrap an earlier size chose.
+  const detail = { ...gauge.detail };
+  delete detail.width;
+  delete detail.overflow;
+  delete detail.lineHeight;
+  gauge.detail = detail;
+  if (font >= MIN_DETAIL_FONT || !item || !isMissing(item.value)) return font;
+  // No Value Replacement words may wrap at a space when two lines allow a larger font than one.
+  const words = text.trim().split(/\s+/);
+  let wrapped = 0;
+  for (let cut = 1; cut < words.length; cut++) {
+    const lines = [words.slice(0, cut).join(" "), words.slice(cut).join(" ")];
+    wrapped = Math.max(wrapped, Math.min(...lines.map(fontFor)));
   }
-  return gaugeTextSizes(dialDim, text).detail;
+  wrapped = Math.min(wrapped, Math.floor(inner / (2 * WRAPPED_LINE_HEIGHT)));
+  if (wrapped <= font) return font;
+  // The gauge's default line height of 30 would push a second line onto the ring.
+  gauge.detail = {
+    ...detail,
+    width: inner,
+    overflow: "break",
+    lineHeight: Math.round(WRAPPED_LINE_HEIGHT * wrapped),
+  };
+  return wrapped;
 };
 
 /** Sizes one dial (radius, arc, value, title and end labels) to its grid cell. */
@@ -323,7 +304,9 @@ export const sizeGaugeDial = (gauge: GaugeDialSeries, minDim: number, cellWidth:
   const radius = dialDim / 2 - 5;
   const detailFont = fitGaugeValueText(gauge, dialDim);
   gauge.radius = `${radius}px`;
-  gauge.progress = { ...gauge.progress, show: true, width: `${dialDim / 6}` };
+  // ECharts draws the arc over the value unless both are off; one value per dial keeps the arc's shape.
+  gauge.progress = { ...gauge.progress, show: true, width: `${dialDim / 6}`, overlap: false };
+  gauge.pointer = { ...gauge.pointer, showAbove: false };
   gauge.axisLine = {
     ...gauge.axisLine,
     lineStyle: { ...gauge.axisLine?.lineStyle, width: `${dialDim / 6}` },
