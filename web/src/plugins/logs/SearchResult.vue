@@ -855,6 +855,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <div v-for="w in patternsWarnings" :key="w">{{ w }}</div>
           </div>
+          <OBanner
+            v-if="!patternsState?.loading && !patternsStale && patternsIgnoreVrl"
+            variant="info"
+            icon="info"
+            bar
+            dense
+            data-test="logs-patterns-vrl-ignored"
+          >
+            {{ t("search.patternsVrlIgnored") }}
+          </OBanner>
           <div
             v-if="patternsStale"
             role="status"
@@ -1030,6 +1040,7 @@ import {
   formatDate,
   formatCount,
 } from "@/utils/logs/convertLogData";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import SanitizedHtmlRenderer from "@/components/SanitizedHtmlRenderer.vue";
 import { useRouter } from "vue-router";
 import { useSearchAround } from "@/composables/useLogs/searchAround";
@@ -1142,6 +1153,7 @@ export default defineComponent({
   name: "SearchResult",
   components: {
     LogLineLinkPopover,
+    OBanner,
     ORefreshButton,
     OButton,
     ODrawer,
@@ -1488,7 +1500,7 @@ export default defineComponent({
     const { searchAroundData } = useSearchAround();
     const { refreshPagination } = useSearchStream(t);
     const { refreshPartitionPagination, refreshJobPagination } = usePagination();
-    const { updatedLocalLogFilterField, fnParsedSQL } = logsUtils();
+    const { updatedLocalLogFilterField, fnParsedSQL, shouldAddFunctionToSearch } = logsUtils();
     const { extractFTSFields, filterHitsColumns, updateGridColumns } = useStreamFields();
 
     const { reorderSelectedFields, getFilterExpressionByFieldType, resolveDefaultColumns } =
@@ -3036,6 +3048,9 @@ export default defineComponent({
       const fe = patternsState.value?.patterns?.function_error;
       return Array.isArray(fe) ? fe.filter((m): m is string => typeof m === "string") : [];
     });
+    const patternsIgnoreVrl = computed(
+      () => !!patternsState.value?.patterns && shouldAddFunctionToSearch(),
+    );
 
     const logsTimestampCol = computed(() => store.state.zoConfig.timestamp_column || "_timestamp");
 
@@ -3355,6 +3370,7 @@ export default defineComponent({
       isFunctionErrorOpen,
       patternsWarnings,
       patternsStale,
+      patternsIgnoreVrl,
       functionErrorText,
       contextCell,
       contextCellIsStreamField,

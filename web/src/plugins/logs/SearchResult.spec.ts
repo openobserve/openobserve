@@ -1575,6 +1575,26 @@ describe("SearchResult Component", () => {
       expect(tooltips).toContain("3,000");
     });
 
+    it("says the VRL function is not applied to patterns only while one is active", async () => {
+      const { searchObj } = wrapper.vm;
+      const notice = () => wrapper.find('[data-test="logs-patterns-vrl-ignored"]').exists();
+      searchObj.meta.logsVisualizeToggle = "patterns";
+      searchObj.data.tempFunctionContent = ".a = 1";
+      searchObj.meta.showTransformEditor = true;
+      wrapper.vm.patternsState = { patterns: { patterns: [] } };
+      await flushPromises();
+      expect(notice()).toBe(true);
+
+      searchObj.meta.showTransformEditor = false;
+      await flushPromises();
+      expect(notice()).toBe(false);
+
+      searchObj.meta.showTransformEditor = true;
+      searchObj.data.tempFunctionContent = "";
+      await flushPromises();
+      expect(notice()).toBe(false);
+    });
+
     it("keeps the previous chart dimmed until the re-run's chart has painted", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await runUntilHistogramLands(landed());

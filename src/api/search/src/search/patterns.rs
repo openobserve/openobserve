@@ -35,11 +35,15 @@ use crate::search::{
     utils::StreamPermissionResourceType,
 };
 
+#[cfg(feature = "enterprise")]
+const QUERY_FN_UNSUPPORTED: &str =
+    "Patterns do not support VRL functions. Remove the function and try again.";
+
 /// Extract patterns from search results
 ///
 /// This endpoint runs a search query and extracts patterns from the results.
 /// It internally uses the same search infrastructure as _search but returns
-/// only the extracted patterns.
+/// only the extracted patterns. A query with a VRL function (`query_fn`) is refused.
 ///
 /// POST /api/{org_id}/streams/{stream_name}/patterns/extract
 #[utoipa::path(
@@ -62,7 +66,7 @@ use crate::search::{
     ),
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
-        (status = 400, description = "Bad Request"),
+        (status = 400, description = "Bad Request, or the query has a VRL function (`query_fn`)"),
         (status = 403, description = "Forbidden - Enterprise feature only or Unauthorized Access"),
         (status = 500, description = "Internal Server Error"),
     ),
@@ -111,17 +115,22 @@ pub async fn extract_patterns(
         {
             return MetaHttpResponse::bad_request(msg);
         }
+
+        if has_query_fn(&req.query) {
+            return MetaHttpResponse::bad_request(QUERY_FN_UNSUPPORTED);
+        }
+        req.query.query_fn = None;
+
         let stream_names = match ctx.read_request(&mut req) {
             Ok(names) => names,
             Err(refusal) => return refusal.response,
         };
         let clear_cache = (ctx.cache == CacheMode::Refresh).then_some(stream_names.as_slice());
-        let query_fn = req.query.query_fn.as_deref();
         if let Err(refusal) = context::authorize(
             &ctx,
             StreamPermissionResourceType::PatternExtract,
             &req.query.sql,
-            query_fn.as_slice(),
+            &[],
             clear_cache,
         )
         .await
@@ -202,6 +211,15 @@ pub async fn extract_patterns(
     }
 }
 
+/// Whether the query has a VRL function; a blank one counts as none, as in a search.
+#[cfg(any(feature = "enterprise", test))]
+fn has_query_fn(query: &config::meta::search::Query) -> bool {
+    query
+        .query_fn
+        .as_deref()
+        .is_some_and(|f| !f.trim().is_empty())
+}
+
 /// Tags a successful extraction with its trace, so its audit record links to the search.
 #[cfg(feature = "enterprise")]
 fn with_audit_trace(mut response: Response, trace_id: String) -> Response {
@@ -236,6 +254,20 @@ mod tests {
 
         let json = serde_json::to_string(&search_req).unwrap();
         assert!(json.contains("SELECT"));
+    }
+
+    #[test]
+    fn only_a_non_blank_query_fn_counts_as_a_vrl_function() {
+        let has = |query_fn: Option<&str>| {
+            super::has_query_fn(&config::meta::search::Query {
+                query_fn: query_fn.map(str::to_string),
+                ..Default::default()
+            })
+        };
+        assert!(!has(None));
+        assert!(!has(Some(" ")));
+        assert!(has(Some("LmEgPSAx")));
+        assert!(has(Some("#ResultArray#\n.")));
     }
 
     #[test]

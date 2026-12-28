@@ -1499,6 +1499,7 @@
     "shareLink": "Share Link",
     "downloadTable": "Download current page",
     "patternsPartialResult": "Patterns were built from part of the selected time range.",
+    "patternsVrlIgnored": "The VRL function is not applied. Patterns are built from the original logs.",
     "customRange": "Download results for custom range",
     "initialNumber": "Initial Number",
     "range": "No of Records",
