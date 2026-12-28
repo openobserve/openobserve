@@ -19156,7 +19156,7 @@
       "tokenTooltip": "Entrada: {input} · Salida: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Usuario desconocido",
-      "errorCount": "{n} span con error | {n} spans con error",
+      "failedCalls": "{n} llamada fallida | {n} llamadas fallidas",
       "copySessionId": "Copiar ID de sesión",
       "sessionIdCopied": "ID de sesión copiado",
       "columns": {
@@ -19219,7 +19219,7 @@
         "turns": "Turnos",
         "duration": "Duración",
         "cost": "Coste",
-        "errors": "Errores",
+        "errors": "Turnos fallidos",
         "tokens": "Fichas",
         "cacheImpact": "Impacto de la caché"
       },
@@ -19231,6 +19231,7 @@
         "errorsLeadMany": "{errors} de {total} turnos",
         "errorsLeadManyLoaded": "{errors} de {total} turnos cargados",
         "filterErrors": "Filtrar errores",
+        "failedCallsIn": "{n} llamada fallida en | {n} llamadas fallidas en",
         "resetFilters": "Restablecer filtros",
         "errorsNone": "Sin errores · {total} turno | Sin errores · {total} turnos",
         "errorsNoneLoaded": "Sin errores · {total} turno cargado | Sin errores · {total} turnos cargados",
@@ -19254,7 +19255,12 @@
       "conversation": "Conversación",
       "turnLabel": "Turno",
       "statusOk": "Ok",
-      "statusError": "Error",
+      "statusError": "Fallido",
+      "statusFailedCalls": "Con llamadas fallidas",
+      "turnFailedBy": "{name} falló: {error}",
+      "noErrorText": "Sin texto de error",
+      "moreFailedCalls": "+{n} llamada fallida más | +{n} llamadas fallidas más",
+      "failedCallsLoadFailed": "No se pudieron cargar las llamadas fallidas",
       "noUserMessage": "No se capturó ningún mensaje de usuario para este turno.",
       "spansFailed": "No se pudieron cargar los spans de este turno.",
       "turnLoadFailed": "No se pudo cargar este turno",
@@ -26210,7 +26216,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Error"
+        "error": "Fallido"
       },
       "crossLinkSource": {
         "stream": "Stream",

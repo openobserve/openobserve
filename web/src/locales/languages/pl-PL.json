@@ -19156,7 +19156,7 @@
       "tokenTooltip": "Wejście: {input} · Wyjście: {output} · Łącznie: {total}",
       "durationNs": "ns",
       "unknownUser": "Nieznany użytkownik",
-      "errorCount": "{n} span z błędem | {n} spanów z błędem",
+      "failedCalls": "{n} nieudane wywołanie | {n} nieudanych wywołań",
       "copySessionId": "Kopiuj ID sesji",
       "sessionIdCopied": "Skopiowano ID sesji",
       "columns": {
@@ -19219,7 +19219,7 @@
         "turns": "Tury",
         "duration": "Czas trwania",
         "cost": "Koszt",
-        "errors": "Błędy",
+        "errors": "Nieudane tury",
         "tokens": "Tokeny",
         "cacheImpact": "Wpływ pamięci podręcznej"
       },
@@ -19231,6 +19231,7 @@
         "errorsLeadMany": "{errors} z {total} tur",
         "errorsLeadManyLoaded": "{errors} z {total} wczytanych tur",
         "filterErrors": "Filtruj błędy",
+        "failedCallsIn": "{n} nieudane wywołanie w | {n} nieudanych wywołań w",
         "resetFilters": "Resetuj filtry",
         "errorsNone": "Brak błędów · {total} tura | Brak błędów · {total} tur",
         "errorsNoneLoaded": "Brak błędów · {total} wczytana tura | Brak błędów · {total} wczytanych tur",
@@ -19254,7 +19255,12 @@
       "conversation": "Rozmowa",
       "turnLabel": "Tura",
       "statusOk": "Ok",
-      "statusError": "Błąd",
+      "statusError": "Nieudany",
+      "statusFailedCalls": "Z nieudanymi wywołaniami",
+      "turnFailedBy": "{name} nie powiodło się: {error}",
+      "noErrorText": "Brak tekstu błędu",
+      "moreFailedCalls": "+{n} kolejne nieudane wywołanie | +{n} kolejnych nieudanych wywołań",
+      "failedCallsLoadFailed": "Nie udało się wczytać nieudanych wywołań",
       "noUserMessage": "Nie przechwycono wiadomości użytkownika dla tej tury.",
       "spansFailed": "Nie udało się wczytać spanów tej tury.",
       "turnLoadFailed": "Nie udało się wczytać tej tury",
@@ -26210,7 +26216,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Błąd"
+        "error": "Nieudany"
       },
       "crossLinkSource": {
         "stream": "Strumień",

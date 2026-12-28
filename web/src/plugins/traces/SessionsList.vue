@@ -302,18 +302,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </template>
 
-        <!-- Status (derived from error_count) -->
+        <!-- Failed only when a turn failed; other failed spans are a neutral count. -->
         <template #cell-status="{ row }">
-          <OTag
-            type="sessionStatus"
-            :value="row.status"
-            :label="
-              isAiMode && row.errorCount > 0
-                ? t('traces.sessionsList.errorCount', { n: row.errorCount }, row.errorCount)
-                : undefined
-            "
-            :data-test="`sessions-list-status-${row.sessionId}`"
-          />
+          <span class="inline-flex min-w-0 items-center gap-1.5">
+            <OTag
+              type="sessionStatus"
+              :value="row.status"
+              :data-test="`sessions-list-status-${row.sessionId}`"
+            />
+            <FailedCallsChip
+              v-if="isAiMode && row.failedCalls > 0"
+              :count="row.failedCalls"
+              :calls="failedCallsOf(row.sessionId)"
+              :failed="failedCallsFailed.has(row.sessionId)"
+              :data-test="`sessions-list-failed-calls-${row.sessionId}`"
+              @load="loadFailedCalls(row)"
+            />
+          </span>
         </template>
 
         <template #cell-actions="{ row }">
@@ -377,6 +382,10 @@ import type { SessionSortField, SessionSortOrder } from "@/services/sessions";
 import { buildAgentSessionFilter } from "./llmAgentFilter";
 import { splitDuration } from "./llmInsightsDashboard.utils";
 import LLMCostCell from "./LLMCostCell.vue";
+import FailedCallsChip from "./FailedCallsChip.vue";
+import type { NamedFailedCall } from "./FailedCallsList.vue";
+import { textColumns } from "./utils/traceErrorSummary";
+import { failedCallName } from "./utils/turnFailures";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
@@ -422,6 +431,7 @@ const {
   agentsError,
   agentsOrg,
   fetchPage,
+  fetchSessionFailedCalls,
   cancelAll,
 } = useSessions();
 
@@ -620,12 +630,14 @@ useAiViewKey(() => [
 const { getStream } = useStreams(t);
 const filterFields = ref<FilterField[]>([]);
 const costStatusTracked = ref(false);
+const streamTextColumns = ref<Set<string>>(new Set());
 const filterFieldsLoading = ref(false);
 watch(
   [effectiveStream, currentOrg],
   async ([stream], _, onCleanup) => {
     filterFields.value = [];
     costStatusTracked.value = false;
+    streamTextColumns.value = new Set();
     filterFieldsLoading.value = Boolean(stream);
     if (!stream) return;
     let stale = false;
@@ -635,6 +647,7 @@ watch(
     const schema = await getStream(stream, "traces", true).catch(() => null);
     if (stale) return;
     filterFields.value = toFilterFields(schema?.schema ?? []);
+    streamTextColumns.value = textColumns(schema?.schema ?? []);
     costStatusTracked.value = (schema?.schema ?? []).some(
       (f: { name: string }) => f.name === "gen_ai_usage_cost_status",
     );
@@ -720,7 +733,7 @@ const aiTableColumns = computed(() => [
     id: "status",
     header: t("traces.sessionsList.columns.status"),
     accessorKey: "status",
-    // Fits the "<n> error spans" badge.
+    // Fits the "Failed" badge beside the failed-calls count.
     size: 140,
     sortable: true,
     hideable: true,
@@ -912,6 +925,50 @@ function readableMessage(value: string): string {
 
 function formatUsd(c: number): string {
   return `${t("traces.sessionDetail.currencySymbol")}${formatCost(c)}`;
+}
+
+// A session's failed calls, read the first time its chip is hovered.
+const failedCalls = ref<Record<string, NamedFailedCall[]>>({});
+const failedCallsFailed = ref(new Set<string>());
+const failedCallsLoading = new Set<string>();
+// Bumped when the rows change, so a read for the previous rows lands nowhere.
+let failedCallsGen = 0;
+watch(sessions, () => {
+  failedCallsGen++;
+  failedCallsLoading.clear();
+  failedCalls.value = {};
+  failedCallsFailed.value = new Set();
+});
+
+function failedCallsOf(sessionId: string): NamedFailedCall[] | null {
+  return failedCalls.value[sessionId] ?? null;
+}
+
+async function loadFailedCalls(row: SessionRow) {
+  if (failedCallsLoading.has(row.sessionId)) return;
+  failedCallsLoading.add(row.sessionId);
+  const gen = failedCallsGen;
+  try {
+    const spans = await fetchSessionFailedCalls(
+      effectiveStream.value,
+      row.sessionId,
+      Math.floor(row.firstSeenNanos / 1000) - 1,
+      Math.ceil(row.lastSeenNanos / 1000) + 1,
+      streamTextColumns.value,
+    );
+    if (gen !== failedCallsGen) return;
+    failedCalls.value = {
+      ...failedCalls.value,
+      [row.sessionId]: spans.map((s) => ({ ...s, name: failedCallName(s) })),
+    };
+  } catch (e) {
+    console.error("Session failed calls fetch error:", e);
+    if (gen === failedCallsGen) {
+      failedCallsFailed.value = new Set([...failedCallsFailed.value, row.sessionId]);
+    }
+  } finally {
+    if (gen === failedCallsGen) failedCallsLoading.delete(row.sessionId);
+  }
 }
 
 function copySessionId(id: string) {

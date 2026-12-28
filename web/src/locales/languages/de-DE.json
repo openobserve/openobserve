@@ -19156,7 +19156,7 @@
       "tokenTooltip": "Eingabe: {input} · Ausgabe: {output} · Summe: {total}",
       "durationNs": "ns",
       "unknownUser": "Unbekannter Benutzer",
-      "errorCount": "{n} Fehler-Span | {n} Fehler-Spans",
+      "failedCalls": "{n} fehlgeschlagener Aufruf | {n} fehlgeschlagene Aufrufe",
       "copySessionId": "Sitzungs-ID kopieren",
       "sessionIdCopied": "Sitzungs-ID kopiert",
       "columns": {
@@ -19219,7 +19219,7 @@
         "turns": "Dreht sich",
         "duration": "Dauer",
         "cost": "Kosten",
-        "errors": "Fehler",
+        "errors": "Fehlgeschlagene Turns",
         "tokens": "Tokens",
         "cacheImpact": "Cache-Auswirkung"
       },
@@ -19231,6 +19231,7 @@
         "errorsLeadMany": "{errors} von {total} Turns",
         "errorsLeadManyLoaded": "{errors} von {total} geladenen Turns",
         "filterErrors": "Fehler filtern",
+        "failedCallsIn": "{n} fehlgeschlagener Aufruf in | {n} fehlgeschlagene Aufrufe in",
         "resetFilters": "Filter zurücksetzen",
         "errorsNone": "Keine Fehler · {total} Turn | Keine Fehler · {total} Turns",
         "errorsNoneLoaded": "Keine Fehler · {total} geladener Turn | Keine Fehler · {total} geladene Turns",
@@ -19254,7 +19255,12 @@
       "conversation": "Konversation",
       "turnLabel": "Runde",
       "statusOk": "Ok",
-      "statusError": "Fehler",
+      "statusError": "Fehlgeschlagen",
+      "statusFailedCalls": "Mit fehlgeschlagenen Aufrufen",
+      "turnFailedBy": "{name} fehlgeschlagen: {error}",
+      "noErrorText": "Kein Fehlertext",
+      "moreFailedCalls": "+{n} weiterer fehlgeschlagener Aufruf | +{n} weitere fehlgeschlagene Aufrufe",
+      "failedCallsLoadFailed": "Die fehlgeschlagenen Aufrufe konnten nicht geladen werden",
       "noUserMessage": "Für diesen Spielzug wurde keine Benutzernachricht erfasst.",
       "spansFailed": "Die Spans dieses Turns konnten nicht geladen werden.",
       "turnLoadFailed": "Dieser Turn konnte nicht geladen werden",
@@ -26210,7 +26216,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Fehler"
+        "error": "Fehlgeschlagen"
       },
       "crossLinkSource": {
         "stream": "Stream",

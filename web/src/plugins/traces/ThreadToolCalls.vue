@@ -113,11 +113,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("traces.threadToolCalls.errorType") }}
             </div>
             <div class="thread-tool-body__pre border-border-default text-text-heading">
-              <span
-                v-if="toolErrorType(tool)"
-                class="thread-tool-body__error text-status-error-text"
-                >{{ toolErrorType(tool) }}</span
-              >
+              <span v-if="errorOf(tool)" class="thread-tool-body__error text-status-error-text">{{
+                errorOf(tool)
+              }}</span>
               <span v-else class="text-text-secondary">—</span>
             </div>
           </div>
@@ -192,6 +190,8 @@ const props = defineProps<{
   collapsed?: boolean;
   /** Only the failed calls: the thread's Errors filter. */
   failedOnly?: boolean;
+  /** Error text by span id, where the caller read it with the shared error-text rule. */
+  errorTexts?: ReadonlyMap<string, string>;
 }>();
 const emit = defineEmits<{ (e: "span-selected", spanId: string): void }>();
 
@@ -223,6 +223,10 @@ watch(
 
 function failed(tool: { span_status?: unknown }): boolean {
   return tool.span_status === "ERROR";
+}
+
+function errorOf(tool: Record<string, unknown>): string | undefined {
+  return props.errorTexts?.get(String(tool.span_id)) || toolErrorType(tool);
 }
 
 const shownCalls = computed(() =>

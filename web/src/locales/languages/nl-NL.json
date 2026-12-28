@@ -19156,7 +19156,7 @@
       "tokenTooltip": "Invoer: {input} · Uitgang: {output} · Totaal: {total}",
       "durationNs": "ns",
       "unknownUser": "Onbekende gebruiker",
-      "errorCount": "{n} foutspan | {n} foutspans",
+      "failedCalls": "{n} mislukte aanroep | {n} mislukte aanroepen",
       "copySessionId": "Sessie-ID kopiëren",
       "sessionIdCopied": "Sessie-ID gekopieerd",
       "columns": {
@@ -19219,7 +19219,7 @@
         "turns": "Bochten",
         "duration": "Duur",
         "cost": "Kost",
-        "errors": "Fouten",
+        "errors": "Mislukte beurten",
         "tokens": "Munten",
         "cacheImpact": "Cache-impact"
       },
@@ -19231,6 +19231,7 @@
         "errorsLeadMany": "{errors} van {total} beurten",
         "errorsLeadManyLoaded": "{errors} van {total} geladen beurten",
         "filterErrors": "Fouten filteren",
+        "failedCallsIn": "{n} mislukte aanroep in | {n} mislukte aanroepen in",
         "resetFilters": "Filters resetten",
         "errorsNone": "Geen fouten · {total} beurt | Geen fouten · {total} beurten",
         "errorsNoneLoaded": "Geen fouten · {total} geladen beurt | Geen fouten · {total} geladen beurten",
@@ -19254,7 +19255,12 @@
       "conversation": "Conversatie",
       "turnLabel": "Draai",
       "statusOk": "Oké",
-      "statusError": "Fout",
+      "statusError": "Mislukt",
+      "statusFailedCalls": "Met mislukte aanroepen",
+      "turnFailedBy": "{name} mislukt: {error}",
+      "noErrorText": "Geen fouttekst",
+      "moreFailedCalls": "+{n} andere mislukte aanroep | +{n} andere mislukte aanroepen",
+      "failedCallsLoadFailed": "De mislukte aanroepen konden niet worden geladen",
       "noUserMessage": "Er is geen gebruikersbericht vastgelegd voor deze beurt.",
       "spansFailed": "De spans van deze turn konden niet worden geladen.",
       "turnLoadFailed": "Deze beurt kon niet worden geladen",
@@ -26210,7 +26216,7 @@
       },
       "sessionStatus": {
         "ok": "Ok",
-        "error": "Fout"
+        "error": "Mislukt"
       },
       "crossLinkSource": {
         "stream": "Stream",

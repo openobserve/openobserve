@@ -19154,7 +19154,7 @@
       "tokenTooltip": "Input: {input} · Output: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Unknown user",
-      "errorCount": "{n} error span | {n} error spans",
+      "failedCalls": "{n} failed call | {n} failed calls",
       "copySessionId": "Copy session ID",
       "sessionIdCopied": "Session ID copied",
       "columns": {
@@ -19217,7 +19217,7 @@
         "turns": "Turns",
         "duration": "Duration",
         "cost": "Cost",
-        "errors": "Errors",
+        "errors": "Failed turns",
         "tokens": "Tokens",
         "cacheImpact": "Cache impact"
       },
@@ -19229,6 +19229,7 @@
         "errorsLeadMany": "{errors} of {total} turns",
         "errorsLeadManyLoaded": "{errors} of {total} loaded turns",
         "filterErrors": "Filter errors",
+        "failedCallsIn": "{n} failed call in | {n} failed calls in",
         "resetFilters": "Reset filters",
         "errorsNone": "No errors · {total} turn | No errors · {total} turns",
         "errorsNoneLoaded": "No errors · {total} loaded turn | No errors · {total} loaded turns",
@@ -19252,7 +19253,12 @@
       "conversation": "Conversation",
       "turnLabel": "Turn",
       "statusOk": "Ok",
-      "statusError": "Error",
+      "statusError": "Failed",
+      "statusFailedCalls": "Has failed calls",
+      "turnFailedBy": "{name} failed: {error}",
+      "noErrorText": "No error text",
+      "moreFailedCalls": "+{n} more failed call | +{n} more failed calls",
+      "failedCallsLoadFailed": "Could not load the failed calls",
       "noUserMessage": "No user message captured for this turn.",
       "spansFailed": "This turn's spans failed to load.",
       "turnLoadFailed": "Couldn't load this turn",
@@ -26208,7 +26214,7 @@
       },
       "sessionStatus": {
         "ok": "Ok",
-        "error": "Error"
+        "error": "Failed"
       },
       "crossLinkSource": {
         "stream": "Stream",

@@ -19156,7 +19156,7 @@
       "tokenTooltip": "Ввод: {input} · Вывод: {output} · Всего: {total}",
       "durationNs": "нс",
       "unknownUser": "Неизвестный пользователь",
-      "errorCount": "{n} span с ошибкой | {n} span с ошибками",
+      "failedCalls": "{n} неудачный вызов | {n} неудачных вызовов",
       "copySessionId": "Копировать ID сессии",
       "sessionIdCopied": "ID сессии скопирован",
       "columns": {
@@ -19219,7 +19219,7 @@
         "turns": "Витки",
         "duration": "Длительность",
         "cost": "Стоимость",
-        "errors": "Ошибки",
+        "errors": "Неудачные ходы",
         "tokens": "Токены",
         "cacheImpact": "Влияние кэша"
       },
@@ -19231,6 +19231,7 @@
         "errorsLeadMany": "{errors} из {total} ходов",
         "errorsLeadManyLoaded": "{errors} из {total} загруженных ходов",
         "filterErrors": "Отфильтровать ошибки",
+        "failedCallsIn": "{n} неудачный вызов в | {n} неудачных вызовов в",
         "resetFilters": "Сбросить фильтры",
         "errorsNone": "Нет ошибок · {total} ход | Нет ошибок · {total} ходов",
         "errorsNoneLoaded": "Нет ошибок · {total} загруженный ход | Нет ошибок · {total} загруженных ходов",
@@ -19254,7 +19255,12 @@
       "conversation": "Разговор",
       "turnLabel": "Ход",
       "statusOk": "Ок",
-      "statusError": "Ошибка",
+      "statusError": "Сбой",
+      "statusFailedCalls": "С неудачными вызовами",
+      "turnFailedBy": "{name}: ошибка: {error}",
+      "noErrorText": "Нет текста ошибки",
+      "moreFailedCalls": "+{n} ещё неудачный вызов | +{n} ещё неудачных вызовов",
+      "failedCallsLoadFailed": "Не удалось загрузить неудачные вызовы",
       "noUserMessage": "Сообщение пользователя не записано для этого витка.",
       "spansFailed": "Не удалось загрузить спаны этого хода.",
       "turnLoadFailed": "Не удалось загрузить этот ход",
@@ -26210,7 +26216,7 @@
       },
       "sessionStatus": {
         "ok": "ОК",
-        "error": "Ошибка"
+        "error": "Сбой"
       },
       "crossLinkSource": {
         "stream": "Поток",

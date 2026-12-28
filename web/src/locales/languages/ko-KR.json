@@ -19156,7 +19156,7 @@
       "tokenTooltip": "입력: {input} · 출력: {output} · 합계: {total}",
       "durationNs": "ns",
       "unknownUser": "알 수 없는 사용자",
-      "errorCount": "오류 스팬 {n}개 | 오류 스팬 {n}개",
+      "failedCalls": "실패한 호출 {n}개 | 실패한 호출 {n}개",
       "copySessionId": "세션 ID 복사",
       "sessionIdCopied": "세션 ID를 복사했습니다",
       "columns": {
@@ -19219,7 +19219,7 @@
         "turns": "턴",
         "duration": "지속",
         "cost": "비용",
-        "errors": "오류",
+        "errors": "실패한 턴",
         "tokens": "토큰",
         "cacheImpact": "캐시 영향"
       },
@@ -19231,6 +19231,7 @@
         "errorsLeadMany": "{errors}/{total} 턴",
         "errorsLeadManyLoaded": "{errors}/{total} 로드된 턴",
         "filterErrors": "오류 필터링",
+        "failedCallsIn": "실패한 호출 {n}개: | 실패한 호출 {n}개:",
         "resetFilters": "필터 초기화",
         "errorsNone": "오류 없음 · {total}개 턴 | 오류 없음 · {total}개 턴",
         "errorsNoneLoaded": "오류 없음 · 로드된 {total}개 턴 | 오류 없음 · 로드된 {total}개 턴",
@@ -19254,7 +19255,12 @@
       "conversation": "대화",
       "turnLabel": "턴",
       "statusOk": "확인",
-      "statusError": "오류",
+      "statusError": "실패",
+      "statusFailedCalls": "실패한 호출 있음",
+      "turnFailedBy": "{name} 실패: {error}",
+      "noErrorText": "오류 텍스트 없음",
+      "moreFailedCalls": "실패한 호출 {n}개 더 | 실패한 호출 {n}개 더",
+      "failedCallsLoadFailed": "실패한 호출을 불러올 수 없습니다",
       "noUserMessage": "이번 턴에 대한 사용자 메시지는 캡처되지 않았습니다.",
       "spansFailed": "이 턴의 스팬을 불러오지 못했습니다.",
       "turnLoadFailed": "이 턴을 불러올 수 없습니다",
@@ -26210,7 +26216,7 @@
       },
       "sessionStatus": {
         "ok": "확인",
-        "error": "오류"
+        "error": "실패"
       },
       "crossLinkSource": {
         "stream": "스트림",

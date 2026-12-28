@@ -30,6 +30,7 @@ const mockAgentsLoaded = ref(false);
 const mockAgentsError = ref<"forbidden" | "failed" | null>(null);
 const mockAgentsOrg = ref<string | null>(null);
 const mockFetchPage = vi.fn();
+const mockFetchSessionFailedCalls = vi.fn();
 const mockCancelAll = vi.fn();
 const mockListAgents = vi.fn();
 const mockRouterPush = vi.fn();
@@ -58,6 +59,7 @@ vi.mock("./composables/useSessions", () => ({
     agentsError: mockAgentsError,
     agentsOrg: mockAgentsOrg,
     fetchPage: mockFetchPage,
+    fetchSessionFailedCalls: mockFetchSessionFailedCalls,
     cancelAll: mockCancelAll,
   })),
 }));
@@ -251,7 +253,8 @@ function makeSession(overrides: Record<string, any> = {}) {
     estimatedCostWithoutCache: 0,
     cacheReadSavings: 0,
     netCacheImpact: 0,
-    errorCount: 0,
+    failedTurns: 0,
+    failedCalls: 0,
     status: "ok" as const,
     ...overrides,
   };
@@ -609,16 +612,16 @@ describe("SessionsList — sessions table", () => {
     expect(statusCell.classes().join(" ")).toContain("badge-success");
   });
 
-  it("status badge shows 'error' status for error sessions", async () => {
+  it("status badge shows 'Failed' for sessions with a failed turn", async () => {
     mockHasLoadedOnce.value = true;
-    mockSessions.value = [makeSession({ sessionId: "sess-err", status: "error", errorCount: 1 })];
+    mockSessions.value = [makeSession({ sessionId: "sess-err", status: "error", failedTurns: 1 })];
     mockTotal.value = 1;
 
     const wrapper = await mountComponent();
     const statusCell = wrapper.find('[data-test="sessions-list-status-sess-err"]');
     expect(statusCell.exists()).toBe(true);
     // Migrated to <OTag type="sessionStatus">: registry label + error-soft variant.
-    expect(statusCell.text()).toContain("Error");
+    expect(statusCell.text()).toContain("Failed");
     expect(statusCell.classes().join(" ")).toContain("badge-error");
   });
 
@@ -1195,13 +1198,65 @@ describe("SessionsList — AI Observability columns", () => {
     expect(ids).toContain("sessionId");
   });
 
-  it("counts errors in spans, so the list is not read as errored turns", async () => {
+  it("shows failed calls as a neutral count beside the badge, which only a failed turn turns red", async () => {
     const wrapper = await mountAi([
-      { sessionId: "s-err", status: "error", errorCount: 202 },
-      { sessionId: "s-one", status: "error", errorCount: 1 },
+      { sessionId: "s-ok", status: "ok", failedCalls: 4 },
+      { sessionId: "s-fail", status: "error", failedTurns: 1, failedCalls: 1 },
+      { sessionId: "s-clean", status: "ok" },
     ]);
-    expect(wrapper.get('[data-test="sessions-list-status-s-err"]').text()).toBe("202 error spans");
-    expect(wrapper.get('[data-test="sessions-list-status-s-one"]').text()).toBe("1 error span");
+    const badge = wrapper.get('[data-test="sessions-list-status-s-ok"]');
+    expect(badge.text()).toBe("Ok");
+    expect(badge.classes().join(" ")).toContain("badge-success");
+    const okCalls = wrapper.get('[data-test="sessions-list-failed-calls-s-ok"]');
+    expect(okCalls.text()).toBe("4");
+    expect(okCalls.attributes("aria-label")).toBe("4 failed calls");
+    expect(wrapper.get('[data-test="sessions-list-status-s-fail"]').text()).toBe("Failed");
+    expect(
+      wrapper.get('[data-test="sessions-list-failed-calls-s-fail"]').attributes("aria-label"),
+    ).toBe("1 failed call");
+    expect(wrapper.find('[data-test="sessions-list-failed-calls-s-clean"]').exists()).toBe(false);
+  });
+
+  it("reads a session's failed calls once, when its count is first hovered", async () => {
+    mockFetchSessionFailedCalls.mockResolvedValue([
+      {
+        traceId: "t1",
+        spanId: "sp1",
+        parentSpanId: "r",
+        isRoot: false,
+        toolName: "bash",
+        operationName: "execute_tool bash",
+        operation: "execute_tool",
+        errorText: "Tests 1 failed · exit 1",
+        endTime: 1,
+      },
+    ]);
+    const wrapper = await mountAi([
+      {
+        sessionId: "s-ok",
+        failedCalls: 1,
+        firstSeenNanos: 1_700_000_000_000_000_000,
+        lastSeenNanos: 1_700_000_001_000_000_000,
+      },
+    ]);
+    const card = wrapper.findComponent({ name: "FailedCallsChip" });
+    const tooltip = card.findComponent({ name: "OTooltip" });
+    tooltip.vm.$emit("update:open", true);
+    tooltip.vm.$emit("update:open", true);
+    await flushPromises();
+
+    expect(mockFetchSessionFailedCalls).toHaveBeenCalledTimes(1);
+    const [, sessionId, start, end] = mockFetchSessionFailedCalls.mock.calls[0];
+    expect([sessionId, start, end]).toEqual(["s-ok", 1_699_999_999_999_999, 1_700_000_001_000_001]);
+    expect(card.props("calls")).toEqual([
+      expect.objectContaining({
+        spanId: "sp1",
+        name: "bash",
+        errorText: "Tests 1 failed · exit 1",
+      }),
+    ]);
+    tooltip.vm.$emit("update:open", true);
+    expect(mockFetchSessionFailedCalls).toHaveBeenCalledTimes(1);
   });
 
   it("shows the first message, or the title when there is none", async () => {

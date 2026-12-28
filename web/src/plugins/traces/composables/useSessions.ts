@@ -24,6 +24,16 @@ import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { compactSql } from "../config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { unpricedFields } from "../llmDataTrust.utils";
+import {
+  byTrace,
+  failedSpansSql,
+  lastCallStatusSql,
+  sessionPredicate,
+  toFailedSpan,
+  traceIdsPredicate,
+  turnFailures,
+  type FailedSpan,
+} from "../utils/turnFailures";
 
 export interface SessionDetail {
   sessionId: string;
@@ -47,7 +57,9 @@ export interface SessionDetail {
   estimatedCostWithoutCache: number;
   cacheReadSavings: number;
   netCacheImpact: number;
-  errorCount: number;
+  /** Failed spans of the loaded turns that did not fail their turn. */
+  failedCalls: number;
+  /** "error" when a loaded turn failed. */
   status: "ok" | "error";
 }
 
@@ -69,7 +81,11 @@ export interface SessionTraceRow {
   estimatedCostWithoutCache: number;
   cacheReadSavings: number;
   netCacheImpact: number;
-  errorCount: number;
+  /** Failed spans other than the one that failed the turn. */
+  failedCalls: number;
+  /** The turn's last LLM call failed; with `status` it tells which span failed the turn. */
+  lastCallFailed: boolean;
+  /** "error" when the turn's root span or its last LLM call failed. */
   status: "ok" | "error";
   /** Primary model (first entry in the trace's models array). */
   model: string | null;
@@ -183,8 +199,11 @@ export interface SessionRow {
   estimatedCostWithoutCache: number;
   cacheReadSavings: number;
   netCacheImpact: number;
-  errorCount: number;
-  /** Derived from error_count: any error span → "error", else "ok". */
+  /** Turns whose root span or last LLM call failed. */
+  failedTurns: number;
+  /** Every other failed span of the session. */
+  failedCalls: number;
+  /** "error" when a turn failed. */
   status: "ok" | "error";
   /** First user from the session's users array (may be empty string). */
   userId: string;
@@ -312,7 +331,7 @@ export function useSessions() {
       if (seq !== fetchSeq) return;
       const body = res.data;
       sessions.value = (body.hits || []).map((h) => {
-        const errorCount = Number(h.error_count) || 0;
+        const failedTurns = Number(h.failed_turns) || 0;
         const usersArr: string[] = Array.isArray(h.user_ids) ? h.user_ids : [];
         return {
           sessionId: h.session_id,
@@ -332,8 +351,9 @@ export function useSessions() {
           estimatedCostWithoutCache: Number(h.gen_ai_usage_cost_estimated_without_cache) || 0,
           cacheReadSavings: Number(h.gen_ai_usage_cost_cache_read_savings) || 0,
           netCacheImpact: Number(h.gen_ai_usage_cost_net_cache_impact) || 0,
-          errorCount,
-          status: errorCount > 0 ? "error" : "ok",
+          failedTurns,
+          failedCalls: Number(h.failed_calls) || 0,
+          status: failedTurns > 0 ? "error" : "ok",
           userId: usersArr[0] || "",
           firstUserMessage: String(h.first_user_message || ""),
           harnessHidden: Number(h.harness_hidden) || 0,
@@ -407,6 +427,8 @@ export function useSessions() {
     //   start_time / end_time → nanoseconds (UInt64 on the span)
     //   duration              → microseconds (server returns ns/1000)
     //   spans                 → [total_spans, error_spans] tuple
+    //   turn_failed           → the root span or the last LLM call failed
+    //   failed_calls          → every other failed span
     //   service_name          → [{ service_name, count, duration }]
     //   gen_ai_usage_*        → summed over LLM-call spans (chat / text_completion /
     //                           generate_content / embeddings, or no operation name)
@@ -432,7 +454,6 @@ export function useSessions() {
     const page = accumulated.map((r: any): SessionTraceRow => {
       const spansArr = Array.isArray(r.spans) ? r.spans : [];
       const spanCount = Number(spansArr[0]) || 0;
-      const errorCount = Number(spansArr[1]) || 0;
       const svcArr = Array.isArray(r.service_name) ? r.service_name : [];
       const modelsArr: string[] = Array.isArray(r.models)
         ? r.models.map(String).filter(Boolean)
@@ -459,8 +480,9 @@ export function useSessions() {
         estimatedCostWithoutCache: Number(r.gen_ai_usage_cost_estimated_without_cache) || 0,
         cacheReadSavings: Number(r.gen_ai_usage_cost_cache_read_savings) || 0,
         netCacheImpact: Number(r.gen_ai_usage_cost_net_cache_impact) || 0,
-        errorCount,
-        status: errorCount > 0 ? "error" : "ok",
+        failedCalls: Number(r.failed_calls) || 0,
+        lastCallFailed: r.last_call_failed === true,
+        status: r.turn_failed === true ? "error" : "ok",
         model: modelsArr[0] ?? null,
         models: modelsArr,
         turnUserMessage: userMessageOf(r.gen_ai_input_messages),
@@ -504,7 +526,8 @@ export function useSessions() {
     let totalNetCacheImpact = 0;
     let totalUnpricedTokens = 0;
     const unpricedModels = new Set<string>();
-    let totalErrors = 0;
+    let totalFailedCalls = 0;
+    let anyFailed = false;
     let userId: string | null = null;
     let serviceName: string | null = null;
     for (const t of traces) {
@@ -525,7 +548,8 @@ export function useSessions() {
       totalEstimatedCostWithoutCache += t.estimatedCostWithoutCache;
       totalCacheReadSavings += t.cacheReadSavings;
       totalNetCacheImpact += t.netCacheImpact;
-      totalErrors += t.errorCount;
+      totalFailedCalls += t.failedCalls;
+      anyFailed ||= t.status === "error";
       if (!userId && t.userId) userId = t.userId;
       if (!serviceName && t.serviceName) serviceName = t.serviceName;
     }
@@ -551,8 +575,8 @@ export function useSessions() {
       estimatedCostWithoutCache: totalEstimatedCostWithoutCache,
       cacheReadSavings: totalCacheReadSavings,
       netCacheImpact: totalNetCacheImpact,
-      errorCount: totalErrors,
-      status: totalErrors > 0 ? "error" : "ok",
+      failedCalls: totalFailedCalls,
+      status: anyFailed ? "error" : "ok",
     };
 
     return { detail, traces, hasOlder: !exhausted };
@@ -659,6 +683,45 @@ export function useSessions() {
     );
   }
 
+  /** The failed spans of the given turns, read when the session opens; `columns` are the stream's text columns. */
+  async function fetchTurnFailedSpans(
+    streamName: string,
+    traceIds: string[],
+    startTime: number,
+    endTime: number,
+    columns: ReadonlySet<string>,
+  ): Promise<FailedSpan[]> {
+    if (!streamName || !traceIds.length || !startTime || !endTime) return [];
+    const sql = failedSpansSql(streamName, traceIdsPredicate(traceIds), columns);
+    const rows = await executeQuery(sql, startTime, endTime);
+    return (rows || []).map(toFailedSpan);
+  }
+
+  /** A listed session's failed calls, read when its failed-calls chip opens. */
+  async function fetchSessionFailedCalls(
+    streamName: string,
+    sessionId: string,
+    startTime: number,
+    endTime: number,
+    columns: ReadonlySet<string>,
+  ): Promise<FailedSpan[]> {
+    const predicate = sessionPredicate(columns, sessionId);
+    if (!streamName || !predicate || !startTime || !endTime) return [];
+    const lastCallSql = lastCallStatusSql(streamName, predicate, columns);
+    const [rows, lastCalls] = await Promise.all([
+      executeQuery(failedSpansSql(streamName, predicate, columns), startTime, endTime),
+      lastCallSql ? executeQuery(lastCallSql, startTime, endTime) : Promise.resolve([]),
+    ]);
+    const lastCallFailed = new Set(
+      (lastCalls || [])
+        .filter((row: Record<string, unknown>) => row.last_call_status === "ERROR")
+        .map((row: Record<string, unknown>) => String(row.trace_id)),
+    );
+    return [...byTrace((rows || []).map(toFailedSpan))].flatMap(
+      ([traceId, spans]) => turnFailures(spans, lastCallFailed.has(traceId)).calls,
+    );
+  }
+
   /** Cancels the list fetch and every request of this instance; the list keeps its previous rows. */
   function cancelAllSessionStreams() {
     fetchSeq++;
@@ -688,6 +751,8 @@ export function useSessions() {
     fetchSession,
     fetchTurnDetail,
     fetchSessionSpans,
+    fetchTurnFailedSpans,
+    fetchSessionFailedCalls,
     cancelAll: cancelAllSessionStreams,
   };
 }

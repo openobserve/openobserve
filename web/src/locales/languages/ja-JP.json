@@ -19156,7 +19156,7 @@
       "tokenTooltip": "入力:{input} · 出力:{output} · 合計:{total}",
       "durationNs": "ns",
       "unknownUser": "不明なユーザー",
-      "errorCount": "{n} 件のエラースパン | {n} 件のエラースパン",
+      "failedCalls": "{n} 件の失敗した呼び出し | {n} 件の失敗した呼び出し",
       "copySessionId": "セッション ID をコピー",
       "sessionIdCopied": "セッション ID をコピーしました",
       "columns": {
@@ -19219,7 +19219,7 @@
         "turns": "ターン",
         "duration": "所要時間",
         "cost": "費用",
-        "errors": "エラー",
+        "errors": "失敗したターン",
         "tokens": "トークン",
         "cacheImpact": "キャッシュ効果"
       },
@@ -19231,6 +19231,7 @@
         "errorsLeadMany": "{total} ターン中 {errors} 件",
         "errorsLeadManyLoaded": "読み込み済み {total} ターン中 {errors} 件",
         "filterErrors": "エラーでフィルター",
+        "failedCallsIn": "失敗した呼び出し {n} 件: | 失敗した呼び出し {n} 件:",
         "resetFilters": "フィルターをリセット",
         "errorsNone": "エラーなし · {total} ターン | エラーなし · {total} ターン",
         "errorsNoneLoaded": "エラーなし · 読み込み済み {total} ターン | エラーなし · 読み込み済み {total} ターン",
@@ -19254,7 +19255,12 @@
       "conversation": "会話",
       "turnLabel": "ターン",
       "statusOk": "オーケー",
-      "statusError": "エラー",
+      "statusError": "失敗",
+      "statusFailedCalls": "失敗した呼び出しあり",
+      "turnFailedBy": "{name} が失敗: {error}",
+      "noErrorText": "エラーテキストなし",
+      "moreFailedCalls": "ほか {n} 件の失敗した呼び出し | ほか {n} 件の失敗した呼び出し",
+      "failedCallsLoadFailed": "失敗した呼び出しを読み込めませんでした",
       "noUserMessage": "このターンのユーザーメッセージはキャプチャされませんでした。",
       "spansFailed": "このターンのスパンを読み込めませんでした。",
       "turnLoadFailed": "このターンを読み込めませんでした",
@@ -26210,7 +26216,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "エラー"
+        "error": "失敗"
       },
       "crossLinkSource": {
         "stream": "ストリーム",
