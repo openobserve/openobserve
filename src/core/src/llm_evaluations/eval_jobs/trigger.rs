@@ -752,7 +752,7 @@ mod tests {
         );
         let skipped = resumed_data.skipped.unwrap();
         assert_eq!(skipped.from_us, two_hours_back.cursor_us);
-        assert_eq!(skipped.to_us, resumed_data.cursor_us);
+        assert_eq!(skipped.to_us, resumed_data.floor_us);
         assert!(
             counter.get() - skipped_before >= 7_200,
             "the resume is counted as skipped"
