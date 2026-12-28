@@ -1143,6 +1143,7 @@ export const BADGE_GROUPS = {
     size: "md",
     values: {
       neutral: { variant: "default-soft" },
+      note: { variant: "default-outline" },
       info: { variant: "blue-soft" },
       warn: { variant: "warning-soft" },
       error: { variant: "error-soft" },

@@ -30,6 +30,7 @@
       "alerts-content-templates.spec.js",
       "alerts-destinations-prebuilt.spec.js",
       "alerts-destination-stale-save.spec.js",
+      "alerts-destinations-usage-open-consumer.spec.js",
       "alerts-destinations-usage.spec.js",
       "alerts-metrics-notification.spec.js",
       "alerts-no-destination.spec.js",

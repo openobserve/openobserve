@@ -16,8 +16,17 @@
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 import { useStore } from "vuex";
-import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import {
+  buildFeatureGateContext,
+  checkFeatureAccess,
+  type FeatureGateContext,
+} from "@/utils/enterpriseFeatures";
 import { isFullConfigLoaded } from "@/services/config.queries";
+import {
+  ONLINE_EVAL_FEATURE_KEYS,
+  type AiObservabilitySection,
+} from "@/composables/shared/useAIObservabilityRoutes";
+import type { I18nText } from "@/types/i18n";
 
 type ZoConfig = Record<string, unknown> | undefined;
 
@@ -38,4 +47,20 @@ export function useOnlineEvalsRouteOff() {
   return computed(
     () => route.meta?.requiresOnlineEvals === true && isOnlineEvalsOff(store.state.zoConfig),
   );
+}
+
+/** Whether the AI Observability rail lists a section for this config, and whether it shows a lock. */
+export function aiSectionAccess(
+  section: AiObservabilitySection,
+  zoConfig: Record<string, any> | undefined,
+  featureContext: FeatureGateContext,
+): { visible: boolean; locked?: boolean; lockedMessage?: I18nText } {
+  const key = section.featureKey;
+  // With online evaluations off the server serves no evaluation sections, so they drop.
+  const evalsOff = !!key && !!ONLINE_EVAL_FEATURE_KEYS[key] && hidesOnlineEvalEntries(zoConfig);
+  if (evalsOff || (section.requiresConfigFlag && zoConfig?.[section.requiresConfigFlag] !== true))
+    return { visible: false };
+  if (!key) return { visible: true };
+  const access = checkFeatureAccess(key, featureContext);
+  return { visible: access.visible, locked: !access.allowed, lockedMessage: access.message };
 }

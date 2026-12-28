@@ -289,7 +289,8 @@ import {
 import { computed, onMounted, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -342,6 +343,7 @@ const sourcesLabel = (row: LlmDataset) =>
   );
 const store = useStore();
 const router = useRouter();
+const route = useRoute();
 const { confirm } = useConfirmDialog();
 
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
@@ -542,6 +544,10 @@ watch(pickedFile, (file) => {
   suggestedName = file ? file.name.replace(/\.csv$/i, "") : "";
   form.setFieldValue("name", suggestedName);
 });
+
+const palette = { routeName: () => route.name };
+watchPaletteAdd(router, () => route.query, openCreate, palette);
+watchPaletteAdd(router, () => route.query, openImport, { ...palette, action: "import" });
 
 // A name the server rejected stays marked until the name changes.
 const enteredName = form.useStore((s: any) => s.values.name as string);
