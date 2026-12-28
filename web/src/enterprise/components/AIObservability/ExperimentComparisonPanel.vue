@@ -294,13 +294,17 @@ const thresholdTooltip = computed(() =>
   }),
 );
 
-const scoreConfigsToGiveThreshold = computed(() =>
-  scoreConfigsWithoutHealthyThreshold(comparison.value.dimensions),
-);
-
 const selectedDimensions = computed(
   () => props.outcomeDimensions ?? comparison.value.outcomeDimensions,
 );
+
+// A selected cost or latency column still judges rows, so the notice would be wrong then.
+const scoreConfigsToGiveThreshold = computed(() =>
+  selectedDimensions.value.length > 0
+    ? null
+    : scoreConfigsWithoutHealthyThreshold(comparison.value.dimensions),
+);
+
 const outcomeOptions = computed(() =>
   comparison.value.dimensions.map((dimension) => {
     const label =

@@ -408,6 +408,20 @@ describe("ExperimentComparisonPanel", () => {
     );
   });
 
+  it("drops the notice when a selected latency column still judges the rows", () => {
+    const noThreshold = {
+      ...comparison.dimensions[0],
+      gating: false,
+      canAffectOutcome: false,
+    };
+    const wrapper = mountPanel({
+      outcomeDimensions: ["latency_ms"],
+      dimensions: [noThreshold, comparison.dimensions[1]],
+    });
+
+    expect(wrapper.find('[data-test="no-healthy-threshold"]').exists()).toBe(false);
+  });
+
   it("leaves an empty selection to the user when a score could decide the outcome", () => {
     const wrapper = mountPanel({ outcomeDimensions: [] });
 
