@@ -569,15 +569,26 @@ describe("MetricBreakdown", () => {
       expect(wrapper.find('[data-test="metrics-breakdown-topk"]').text()).toContain("top 10");
     });
 
-    it("caps a deep-linked label with topk(10) when its value counts failed to load", async () => {
+    it("counts a deep-linked label by its values when the count failed, and caps it when both did", async () => {
+      const charted = 'sum by (method) (rate({__name__="http_requests_total"}[4m]))';
+      search.mockImplementation((stream, request) =>
+        listedBy(request.sql)
+          ? threeEach(stream, request)
+          : Promise.reject(new Error("count unavailable")),
+      );
+      wrapper = mountBreakdown({ selectedLabel: "method" });
+      await flushPromises();
+      expect(exprs()).toEqual([charted]);
+      expect(wrapper.find('[data-test="metrics-breakdown-distinct-method"]').text()).toBe(
+        "3 values",
+      );
+      wrapper.unmount();
+
+      runQuery.mockClear();
       search.mockRejectedValue(new Error("values unavailable"));
       wrapper = mountBreakdown({ selectedLabel: "method" });
       await flushPromises();
-
-      expect(runQuery).toHaveBeenCalledWith(
-        ranked('sum by (method) (rate({__name__="http_requests_total"}[4m]))', "method"),
-        expect.any(AbortSignal),
-      );
+      expect(exprs()).toEqual([ranked(charted, "method")]);
     });
 
     it("ignores a deep-linked label the breakdown does not offer, showing the grid", async () => {
@@ -1264,7 +1275,11 @@ describe("MetricBreakdown", () => {
 
         await wrapper.setProps({ selectedLabel: "tenant_id" });
         await flushPromises();
-        expect(sqls().slice(1).map(listedBy)).toEqual(["tenant_id"]);
+        expect(sqls().slice(1)).toEqual([
+          'SELECT "tenant_id" AS zo_sql_key, count(*) AS zo_sql_num FROM "http_requests_total"' +
+            " GROUP BY zo_sql_key HAVING zo_sql_key IS NOT NULL" +
+            " ORDER BY zo_sql_num DESC, zo_sql_key ASC LIMIT 21",
+        ]);
         expect(exprs()).toEqual([
           'sum by (tenant_id) (rate({__name__="http_requests_total"}[4m]))',
         ]);

@@ -890,14 +890,15 @@ export default defineComponent({
 
       try {
         // Not aliased `value`: a metrics stream has that column, and GROUP BY would pick it.
+        // Rows without the label are left out, as `approx_distinct` leaves them out of the count.
         const rows = await readRows(
           `"${label}" AS zo_sql_key, count(*) AS zo_sql_num`,
-          ` GROUP BY zo_sql_key ORDER BY zo_sql_num DESC, zo_sql_key ASC LIMIT ${VALUES_SIZE}`,
+          ` GROUP BY zo_sql_key HAVING zo_sql_key IS NOT NULL ORDER BY zo_sql_num DESC, zo_sql_key ASC LIMIT ${VALUES_SIZE}`,
           VALUES_SIZE,
           signal,
         );
         if (signal.aborted) return;
-        const values = rows.map((row) => String(row.zo_sql_key ?? ""));
+        const values = rows.map((row) => String(row.zo_sql_key));
         labelValues.value = { label, status: "done", values, error: "" };
       } catch (error: any) {
         if (signal.aborted) return;
@@ -940,10 +941,10 @@ export default defineComponent({
     const countOf = (label: string): LabelCount => {
       if (headLabels.value.includes(label)) {
         if (!headLoaded.value) return PENDING;
-        return headError.value ? UNKNOWN : { ready: true, distinct: headCounts.value[label] ?? 0 };
+        if (!headError.value) return { ready: true, distinct: headCounts.value[label] ?? 0 };
       }
 
-      // Past the cap only the selected label is counted, by its own values.
+      // Past the cap, or when the head count failed, only the selected label is counted, by its values.
       if (label !== activeLabel.value) return UNKNOWN;
       const { status, values } = activeValues.value;
       if (status === "loading") return PENDING;
