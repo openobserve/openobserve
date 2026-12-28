@@ -1504,6 +1504,7 @@
     "shareLink": "Chia sẻ liên kết",
     "downloadTable": "Tải trang hiện tại",
     "patternsPartialResult": "Các mẫu được xây dựng từ một phần của khoảng thời gian đã chọn.",
+    "patternsVrlIgnored": "Hàm VRL không được áp dụng. Các mẫu được xây dựng từ nhật ký gốc.",
     "customRange": "Tải xuống kết quả cho phạm vi tùy chỉnh",
     "initialNumber": "Số bắt đầu",
     "range": "Số bản ghi",

@@ -1504,6 +1504,7 @@
     "shareLink": "Link delen",
     "downloadTable": "Huidige pagina downloaden",
     "patternsPartialResult": "Patronen zijn opgebouwd uit een deel van het geselecteerde tijdsbereik.",
+    "patternsVrlIgnored": "De VRL-functie wordt niet toegepast. Patronen worden opgebouwd uit de oorspronkelijke logs.",
     "customRange": "Resultaten voor aangepast bereik downloaden",
     "initialNumber": "Initieel nummer",
     "range": "Aantal records",

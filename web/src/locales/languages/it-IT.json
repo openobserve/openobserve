@@ -1504,6 +1504,7 @@
     "shareLink": "Condividi link",
     "downloadTable": "Scarica pagina corrente",
     "patternsPartialResult": "I pattern sono stati creati da una parte dell'intervallo di tempo selezionato.",
+    "patternsVrlIgnored": "La funzione VRL non viene applicata. I pattern vengono creati dai log originali.",
     "customRange": "Scarica i risultati per un intervallo personalizzato",
     "initialNumber": "Numero iniziale",
     "range": "Numero di record",

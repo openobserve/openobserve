@@ -1504,6 +1504,7 @@
     "shareLink": "分享链接",
     "downloadTable": "下载当前页",
     "patternsPartialResult": "模式是基于所选时间范围的一部分生成的。",
+    "patternsVrlIgnored": "未应用 VRL 函数。模式基于原始日志构建。",
     "customRange": "自定义范围",
     "initialNumber": "初始数字",
     "range": "记录数",
