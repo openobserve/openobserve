@@ -14,37 +14,38 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { scoreConfigsWithoutHealthyThreshold } from "./experimentHealthyThreshold";
+import {
+  scoreConfigsWithoutHealthyThreshold,
+  type ScoreDimension,
+} from "./experimentHealthyThreshold";
 
-const score = (scoreConfigId: string | null, canAffectOutcome = false) => ({
+const score = (scoreConfigId: string | null, canAffectOutcome = false): ScoreDimension => ({
   kind: "score" as const,
   scoreConfigId,
   canAffectOutcome,
 });
-const latency = { kind: "latency" as const, scoreConfigId: null, canAffectOutcome: true };
+const latency: ScoreDimension = { kind: "latency", scoreConfigId: null, canAffectOutcome: true };
+const row = (...dimensions: ScoreDimension[]) => ({ dimensions });
 
 describe("scoreConfigsWithoutHealthyThreshold", () => {
-  it("names each score config once when no score has a threshold", () => {
+  it("names each score config once across rows when no score has a threshold", () => {
     // Cost and latency can always vote, but they are opt-in, so they do not rescue the default.
     expect(
       scoreConfigsWithoutHealthyThreshold([
-        score("recall"),
-        latency,
-        score("cache_tokens"),
-        score("recall"),
-        score(null),
+        { dimensions: [score("recall"), latency, score(null)] },
+        { dimensions: [score("cache_tokens"), score("recall")] },
       ]),
     ).toEqual(["recall", "cache_tokens"]);
   });
 
-  it("has nothing to fix when one score can already decide the outcome", () => {
-    expect(scoreConfigsWithoutHealthyThreshold([score("recall"), score("quality", true)])).toBe(
-      null,
-    );
+  it("has nothing to fix when a score in any row can already decide the outcome", () => {
+    expect(
+      scoreConfigsWithoutHealthyThreshold([row(score("recall")), row(score("quality", true))]),
+    ).toBe(null);
   });
 
   it("has nothing to fix when the runs carry no scores", () => {
-    expect(scoreConfigsWithoutHealthyThreshold([latency])).toBe(null);
+    expect(scoreConfigsWithoutHealthyThreshold([row(latency)])).toBe(null);
     expect(scoreConfigsWithoutHealthyThreshold([])).toBe(null);
   });
 });

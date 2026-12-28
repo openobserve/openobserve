@@ -15,17 +15,27 @@
 
 import type { ExperimentComparisonDimension } from "@/services/llm-experiments.service";
 
+export type ScoreDimension = Pick<
+  ExperimentComparisonDimension,
+  "kind" | "canAffectOutcome" | "scoreConfigId"
+>;
+
 /**
  * The score configs to give a healthy threshold when no score can decide a row's outcome,
  * or `null` when one already can (or the runs have no scores at all).
  */
 export function scoreConfigsWithoutHealthyThreshold(
-  dimensions: readonly Pick<
-    ExperimentComparisonDimension,
-    "kind" | "canAffectOutcome" | "scoreConfigId"
-  >[],
+  rows: readonly { dimensions: readonly ScoreDimension[] }[],
 ): string[] | null {
-  const scores = dimensions.filter((dimension) => dimension.kind === "score");
-  if (scores.length === 0 || scores.some((dimension) => dimension.canAffectOutcome)) return null;
-  return [...new Set(scores.flatMap((dimension) => dimension.scoreConfigId ?? []))];
+  const configs = new Set<string>();
+  let hasScore = false;
+  for (const { dimensions } of rows) {
+    for (const dimension of dimensions) {
+      if (dimension.kind !== "score") continue;
+      if (dimension.canAffectOutcome) return null;
+      hasScore = true;
+      if (dimension.scoreConfigId) configs.add(dimension.scoreConfigId);
+    }
+  }
+  return hasScore ? [...configs] : null;
 }

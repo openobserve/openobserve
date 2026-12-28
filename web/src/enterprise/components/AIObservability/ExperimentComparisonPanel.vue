@@ -302,7 +302,7 @@ const selectedDimensions = computed(
 const scoreConfigsToGiveThreshold = computed(() =>
   selectedDimensions.value.length > 0
     ? null
-    : scoreConfigsWithoutHealthyThreshold(comparison.value.dimensions),
+    : scoreConfigsWithoutHealthyThreshold(comparison.value.rows),
 );
 
 const outcomeOptions = computed(() =>

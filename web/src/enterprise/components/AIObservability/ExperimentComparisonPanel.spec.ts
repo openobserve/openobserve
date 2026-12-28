@@ -387,20 +387,22 @@ describe("ExperimentComparisonPanel", () => {
     ).toBe(false);
   });
 
+  // Rows whose every dimension is descriptive are left out of the summary dimensions.
+  const descriptiveRows = comparison.rows.map((row) => ({
+    ...row,
+    bucket: "inconclusive" as const,
+    dimensions: [
+      rowDimension("recall", "score", "descriptive", false),
+      rowDimension("cache_tokens", "score", "descriptive", false),
+    ],
+  }));
+
   it("says no score has a healthy threshold instead of leaving every row silently uncompared", () => {
-    const noThreshold = (name: string) => ({
-      ...comparison.dimensions[0],
-      id: `score:${name}`,
-      name,
-      scoreConfigId: `score-${name}`,
-      scoreConfigName: name,
-      gating: false,
-      canAffectOutcome: false,
-    });
     const wrapper = mountPanel({
       outcomeDimensions: [],
-      counts: { ...comparison.counts, regressed: 0, improved: 0, unchanged: 0, inconclusive: 3 },
-      dimensions: [noThreshold("recall"), comparison.dimensions[1], noThreshold("cache_tokens")],
+      counts: { ...comparison.counts, regressed: 0, improved: 0, unchanged: 0, inconclusive: 2 },
+      dimensions: [],
+      rows: descriptiveRows,
     });
 
     expect(wrapper.get('[data-test="no-healthy-threshold"]').attributes("data-ids")).toBe(
@@ -409,14 +411,10 @@ describe("ExperimentComparisonPanel", () => {
   });
 
   it("drops the notice when a selected latency column still judges the rows", () => {
-    const noThreshold = {
-      ...comparison.dimensions[0],
-      gating: false,
-      canAffectOutcome: false,
-    };
     const wrapper = mountPanel({
       outcomeDimensions: ["latency_ms"],
-      dimensions: [noThreshold, comparison.dimensions[1]],
+      dimensions: [comparison.dimensions[1]],
+      rows: descriptiveRows,
     });
 
     expect(wrapper.find('[data-test="no-healthy-threshold"]').exists()).toBe(false);
