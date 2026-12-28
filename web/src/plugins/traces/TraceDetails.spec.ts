@@ -3309,6 +3309,7 @@ describe("TraceDetails", () => {
         const pushed: any = pushSpy.mock.calls.find((c: any) => c[0]?.name === "traces")?.[0];
         expect(pushed.query).toMatchObject({ stream: "test-stream", org_identifier: "default" });
         expect(pushed.query.trace_id).toBeUndefined();
+        expect(pushed.query.span_id).toBeUndefined();
         localWrapper.unmount();
       } finally {
         setHistoryBack(null);

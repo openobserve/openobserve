@@ -16,6 +16,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { ref } from "vue";
+import { resetPendingNavigationForTests } from "@/utils/pendingNavigation";
 import TraceDetails from "@/plugins/traces/TraceDetails.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   fetchRum: vi.fn(),
   formatRum: vi.fn(),
   notifyError: vi.fn(),
+  loadKeyFields: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/services/search", async (importOriginal) => {
@@ -58,7 +60,7 @@ vi.mock("@/composables/useStreams", () => ({
 }));
 
 vi.mock("@/composables/useServiceCorrelation", () => ({
-  useServiceCorrelation: () => ({ loadKeyFields: vi.fn().mockResolvedValue({}) }),
+  useServiceCorrelation: () => ({ loadKeyFields: mocks.loadKeyFields }),
   TRACE_SERVICE_DETECTION_KEY: Symbol("traceServiceDetection"),
   initServiceCorrelationProviders: vi.fn(),
 }));
@@ -418,6 +420,229 @@ describe("TraceDetails - keyset paging", () => {
     await flushPromises();
 
     expect(spanIds(wrapper)).toEqual(["b1", "b2"]);
+  });
+
+  describe("span_id in the address", () => {
+    // Follows router.replace the way navigation would.
+    const followReplace = () =>
+      vi.spyOn(router, "replace").mockImplementation(async (to: any) => {
+        const query = Object.fromEntries(
+          Object.entries(to.query).filter(([, value]) => value !== undefined),
+        );
+        currentRoute.value = { ...currentRoute.value, query };
+      });
+    const goTo = (query: Record<string, string | undefined>) => {
+      currentRoute.value = {
+        ...currentRoute.value,
+        query: { ...currentRoute.value.query, ...query },
+      };
+    };
+    const urlSpan = () => currentRoute.value.query.span_id;
+    // Installing the plugin starts a navigation of the real router, which this mocked route never follows.
+    const mountOnRoute = async () => {
+      await mountDetails();
+      resetPendingNavigationForTests();
+    };
+    const twoSpans = () => page([span("r", "", 0), span("a", "r", 10)], false);
+
+    it("follows the open span, and goes when the panel closes", async () => {
+      const replace = followReplace();
+      mocks.getTraceDetails.mockResolvedValue(twoSpans());
+      setRoute("trace-a", "a");
+      await mountOnRoute();
+      expect(replace).not.toHaveBeenCalled();
+
+      wrapper.vm.updateSelectedSpan("r");
+      await flushPromises();
+      expect(urlSpan()).toBe("r");
+      expect(currentRoute.value.query).toMatchObject({
+        trace_id: "trace-a",
+        stream: "test-stream",
+      });
+      expect(wrapper.vm.traceDetailsShareURL).toContain("span_id=r");
+
+      wrapper.vm.closeSidebar();
+      await flushPromises();
+      expect(currentRoute.value.query).not.toHaveProperty("span_id");
+      expect(replace).toHaveBeenCalledTimes(2);
+      expect(mocks.getTraceDetails).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops a linked span the whole trace does not hold, and keeps the widened time range", async () => {
+      followReplace();
+      const response = twoSpans() as any;
+      Object.assign(response.data, { new_start_time: 111, new_end_time: 222 });
+      mocks.getTraceDetails.mockResolvedValue(response);
+      setRoute("trace-a", "gone");
+      await mountOnRoute();
+      expect(currentRoute.value.query).not.toHaveProperty("span_id");
+      expect(currentRoute.value.query).toMatchObject({ from: 111, to: 222 });
+    });
+
+    it("keeps a linked span while later pages may hold it, and opens it when one does", async () => {
+      followReplace();
+      mocks.getTraceDetails
+        .mockResolvedValueOnce(page([span("r", "", 0)], true))
+        .mockResolvedValueOnce(page([span("a", "r", 10)], true))
+        .mockResolvedValueOnce(page([span("late", "r", 20)], false));
+      setRoute("trace-a", "late");
+      await mountOnRoute();
+      expect(urlSpan()).toBe("late");
+      expect(mocks.notifyError).not.toHaveBeenCalled();
+
+      await wrapper.find(LOAD_MORE).trigger("click");
+      await flushPromises();
+      expect(urlSpan()).toBe("late");
+      expect(wrapper.vm.selectedSpanId).toBeFalsy();
+
+      await wrapper.find(LOAD_MORE).trigger("click");
+      await flushPromises();
+      expect(urlSpan()).toBe("late");
+      expect(wrapper.vm.selectedSpanId).toBe("late");
+      expect(mocks.notifyError).not.toHaveBeenCalled();
+    });
+
+    it("opens the span a link to the same trace names, without a reload or a write", async () => {
+      const replace = followReplace();
+      mocks.getTraceDetails.mockResolvedValue(twoSpans());
+      setRoute("trace-a", "a");
+      await mountOnRoute();
+
+      goTo({ span_id: "r" });
+      await flushPromises();
+      expect(wrapper.vm.selectedSpanId).toBe("r");
+      expect(wrapper.vm.isSidebarOpen).toBe(true);
+      expect(replace).not.toHaveBeenCalled();
+      expect(mocks.getTraceDetails).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([undefined, "gone"])(
+      "keeps the open span and writes it back when the new address names %s",
+      async (spanId) => {
+        const replace = followReplace();
+        mocks.getTraceDetails.mockResolvedValue(twoSpans());
+        setRoute("trace-a", "a");
+        await mountOnRoute();
+
+        goTo({ span_id: spanId });
+        await flushPromises();
+        expect(wrapper.vm.selectedSpanId).toBe("a");
+        expect(urlSpan()).toBe("a");
+        expect(replace).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("opens the span of a link followed while the trace still loads", async () => {
+      followReplace();
+      const slow = deferred<any>();
+      mocks.getTraceDetails.mockReturnValue(slow.promise);
+      setRoute("trace-a", "a");
+      wrapper = mount(TraceDetails, {
+        attachTo: "#app",
+        props: { traceId: "trace-a" },
+        global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+      });
+      await flushPromises();
+      resetPendingNavigationForTests();
+      goTo({ span_id: "r" });
+      await flushPromises();
+      slow.resolve(twoSpans());
+      await flushPromises();
+      expect(wrapper.vm.selectedSpanId).toBe("r");
+      expect(urlSpan()).toBe("r");
+    });
+
+    it("drops the linked span once the last page did not hold it", async () => {
+      followReplace();
+      mocks.getTraceDetails
+        .mockResolvedValueOnce(page([span("r", "", 0)], true))
+        .mockResolvedValueOnce(page([span("a", "r", 10)], false));
+      setRoute("trace-a", "gone");
+      await mountOnRoute();
+      expect(mocks.notifyError).not.toHaveBeenCalled();
+      await wrapper.find(LOAD_MORE).trigger("click");
+      await flushPromises();
+      expect(currentRoute.value.query).not.toHaveProperty("span_id");
+      expect(mocks.notifyError).toHaveBeenCalledTimes(1);
+      expect(mocks.notifyError).toHaveBeenCalledWith("Span gone not found in trace");
+    });
+
+    it("leaves the address alone while the linked span is still loading", async () => {
+      const replace = followReplace();
+      const slow = deferred<any>();
+      mocks.getTraceDetails.mockReturnValue(slow.promise);
+      setRoute("trace-a", "a");
+      wrapper = mount(TraceDetails, {
+        attachTo: "#app",
+        props: { traceId: "trace-a" },
+        global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+      });
+      await flushPromises();
+      expect(replace).not.toHaveBeenCalled();
+
+      slow.resolve(twoSpans());
+      await flushPromises();
+      expect(replace).not.toHaveBeenCalled();
+      expect(wrapper.vm.selectedSpanId).toBe("a");
+    });
+
+    it("opens the linked span when the trace loads before the service settings", async () => {
+      const replace = followReplace();
+      const settings = deferred<any>();
+      mocks.loadKeyFields.mockReturnValueOnce(settings.promise);
+      mocks.getTraceDetails.mockResolvedValue(twoSpans());
+      setRoute("trace-a", "a");
+      await mountOnRoute();
+      expect(wrapper.vm.selectedSpanId).toBe("a");
+      expect(replace).not.toHaveBeenCalled();
+      settings.resolve({});
+    });
+
+    it("writes nothing while a navigation to another page is pending", async () => {
+      const replace = followReplace();
+      mocks.getTraceDetails.mockResolvedValue(twoSpans());
+      await mountOnRoute();
+      const release = deferred<any>();
+      const removeGuard = router.beforeEach(() => release.promise);
+      const leaving = router.push({ name: "traces" });
+      await flushPromises();
+      wrapper.vm.updateSelectedSpan("r");
+      await flushPromises();
+      expect(replace).not.toHaveBeenCalled();
+      release.resolve(false);
+      await leaving;
+      removeGuard();
+    });
+
+    it("writes nothing on another route", async () => {
+      const replace = followReplace();
+      mocks.getTraceDetails.mockResolvedValue(twoSpans());
+      await mountOnRoute();
+      currentRoute.value = { ...currentRoute.value, name: "traces" };
+      wrapper.vm.updateSelectedSpan("r");
+      await flushPromises();
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("writes nothing when embedded in another page", async () => {
+      const replace = followReplace();
+      mocks.getTraceDetails.mockResolvedValue(twoSpans());
+      wrapper = mount(TraceDetails, {
+        attachTo: "#app",
+        props: {
+          mode: "embedded",
+          traceIdProp: "trace-a",
+          streamNameProp: "test-stream",
+          startTimeProp: 1755853740000000,
+          endTimeProp: 1755853750000000,
+        },
+        global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+      });
+      await vi.waitFor(() => expect(wrapper.vm.spanList.length).toBeGreaterThan(0));
+      wrapper.vm.updateSelectedSpan("r");
+      await flushPromises();
+      expect(replace).not.toHaveBeenCalled();
+    });
   });
 
   it("enriches with RUM once, after the page that first brings a dangling parent", async () => {
