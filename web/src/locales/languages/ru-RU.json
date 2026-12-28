@@ -1815,6 +1815,9 @@
     "histogramTitleWithScan": "Показаны события с {start} по {end} из {total} за {took} мс. ({scanLabel}: {scanSize})",
     "recordsChip": "События: с {start} по {end} из {total}",
     "recordsChipShort": "{start}–{end} из {total}",
+    "hiddenRowsChip": "{count} строка не показана | Строки не показаны ({count})",
+    "rowsDroppedByVrl": "Функция VRL отбросила {count} строку. Чтобы страницы были полными, фильтруйте в SQL WHERE. | Функция VRL отбросила строки ({count}). Чтобы страницы были полными, фильтруйте в SQL WHERE.",
+    "rowsAllNull": "{count} строка содержала только значения NULL. | Строки только со значениями NULL ({count}).",
     "tookChip": "{took} мс",
     "scanSize": "Размер сканирования",
     "deltaScanSize": "Дельта размера сканирования",
@@ -23315,7 +23318,8 @@
     "vrlEmptyPage": {
       "title": "На этой странице не осталось строк",
       "description": "Функция VRL отбросила все строки на этой странице. На других страницах строки ещё могут быть.",
-      "singlePageDescription": "Функция VRL отбросила все строки на этой странице."
+      "singlePageDescription": "Функция VRL отбросила все строки на этой странице.",
+      "allNullDescription": "Все строки на этой странице содержали только значения NULL."
     },
     "chunkedContent": {
       "loadMore": "Загрузить ещё ({loaded}КБ / {total}КБ)",

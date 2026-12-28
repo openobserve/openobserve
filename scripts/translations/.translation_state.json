@@ -25379,6 +25379,7 @@
       "selectAllNotSupported": "b803e03bfb4665f3"
     },
     "vrlEmptyPage": {
+      "allNullDescription": "511f4fb43f7c42a0",
       "description": "b459d219c0ea5977",
       "singlePageDescription": "2aea3995e777123e",
       "title": "9b0ce8ddbe6c647d"
@@ -32642,6 +32643,7 @@
     "generatingQuery": "6e2eda4d82b1411d",
     "groupByThisField": "f612932e4323d3e1",
     "groupFieldMatches": "f1e5c16f2bc5b043",
+    "hiddenRowsChip": "56bc824a47d355c0",
     "hideHistogram": "458ad0c60e466c24",
     "histogramDisabledScheduleJob": "dbf5cc32be697a0a",
     "histogramErrorBtnLabel": "dd90b895f4af788e",
@@ -33023,6 +33025,8 @@
     "resultsProgressLabel": "1f6c9561558905ec",
     "retryCountsRefresh": "76f2cbfe54719f18",
     "rowDetail": "2ef826b753739aff",
+    "rowsAllNull": "98a86143565f736c",
+    "rowsDroppedByVrl": "fdb373cfe071db5c",
     "runQuery": "1837e00c45e8663d",
     "runQueryPendingLabel": "85da80b33148d8eb",
     "saveFunctionName": "dae596892b2dd17c",
