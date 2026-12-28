@@ -9630,6 +9630,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "โหลดแดชบอร์ดของโฟลเดอร์ที่เลือกล้มเหลว",
+      "folderNotFound": "ไม่พบโฟลเดอร์นี้ กำลังแสดงโฟลเดอร์เริ่มต้น",
       "pleaseWait": "โปรดรอสักครู่...",
       "copySuffix": "{title} - สำเนา",
       "duplicatedSuccessfully": "ทำสำเนาแดชบอร์ดสำเร็จ",

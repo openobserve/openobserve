@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "فشل في تحميل لوحات المعلومات للمجلد المحدد.",
+      "folderNotFound": "لم يتم العثور على هذا المجلد. جارٍ عرض المجلد الافتراضي.",
       "pleaseWait": "يرجى الانتظار...",
       "copySuffix": "{title} - نسخة",
       "duplicatedSuccessfully": "تم تكرار لوحة المعلومات بنجاح.",

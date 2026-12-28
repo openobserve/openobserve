@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "加载所选文件夹的仪表盘失败。",
+      "folderNotFound": "未找到此文件夹，正在显示默认文件夹。",
       "pleaseWait": "请稍候...",
       "copySuffix": "{title} - 副本",
       "duplicatedSuccessfully": "仪表盘复制成功。",

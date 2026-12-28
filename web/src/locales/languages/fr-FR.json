@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Échec du chargement des tableaux de bord pour le dossier sélectionné.",
+      "folderNotFound": "Ce dossier est introuvable. Affichage du dossier par défaut.",
       "pleaseWait": "Veuillez patienter...",
       "copySuffix": "{title} - Copie",
       "duplicatedSuccessfully": "Tableau de bord dupliqué avec succès.",

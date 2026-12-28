@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Error al cargar los Dashboards para la carpeta seleccionada.",
+      "folderNotFound": "No se encontró esta carpeta. Se muestra la carpeta predeterminada.",
       "pleaseWait": "Espere por favor...",
       "copySuffix": "{title} - Copia",
       "duplicatedSuccessfully": "Dashboard duplicado correctamente.",

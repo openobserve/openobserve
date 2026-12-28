@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Nie udało się załadować pulpitów dla wybranego folderu.",
+      "folderNotFound": "Nie znaleziono tego folderu. Wyświetlany jest folder domyślny.",
       "pleaseWait": "Proszę czekać...",
       "copySuffix": "{title} - Kopia",
       "duplicatedSuccessfully": "Pulpit został pomyślnie zduplikowany.",

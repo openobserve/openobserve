@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Seçili klasör için panolar yüklenemedi.",
+      "folderNotFound": "Bu klasör bulunamadı. Varsayılan klasör gösteriliyor.",
       "pleaseWait": "Lütfen bekleyin...",
       "copySuffix": "{title} - Kopya",
       "duplicatedSuccessfully": "Pano başarıyla çoğaltıldı.",

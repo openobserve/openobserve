@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "選択したフォルダのダッシュボードの読み込みに失敗しました。",
+      "folderNotFound": "このフォルダが見つかりませんでした。デフォルトのフォルダを表示しています。",
       "pleaseWait": "お待ちください...",
       "copySuffix": "{title} - コピー",
       "duplicatedSuccessfully": "ダッシュボードが正常に複製されました。",

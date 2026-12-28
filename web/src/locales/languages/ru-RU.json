@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Не удалось загрузить дашборды для выбранной папки.",
+      "folderNotFound": "Эта папка не найдена. Показана папка по умолчанию.",
       "pleaseWait": "Пожалуйста, подождите...",
       "copySuffix": "{title} - Копия",
       "duplicatedSuccessfully": "Дашборд успешно дублирован.",

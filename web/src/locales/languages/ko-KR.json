@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "선택한 폴더의 대시보드를 불러오지 못했습니다.",
+      "folderNotFound": "이 폴더를 찾을 수 없습니다. 기본 폴더를 표시합니다.",
       "pleaseWait": "잠시만 기다려주세요...",
       "copySuffix": "{title} - 복사본",
       "duplicatedSuccessfully": "대시보드가 성공적으로 복제되었습니다.",
