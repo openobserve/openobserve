@@ -109,7 +109,9 @@ export const replaceExistingFieldCondition = (
   return queryStr;
 };
 
-const TOP_LEVEL_KEYWORD = /(where|group\s+by|having|order\s+by|limit|offset|or)\b/iy;
+// LIMIT and OFFSET are clauses only before a value; elsewhere they are columns of that name.
+const TOP_LEVEL_KEYWORD =
+  /(where\b|group\s+by\b|having\b|order\s+by\b|(?:limit|offset)(?=\s+(?:[\d$:?{([]|all\b|--|\/\*))|or\b)/iy;
 const UNION_KEYWORD = /union(\s+all)?\b/iy;
 
 /** Splits at top-level UNION / UNION ALL, outside quotes, comments and brackets. */

@@ -714,6 +714,28 @@ describe("a field's included and excluded values in one group (U6)", () => {
   });
 });
 
+describe("columns named offset and limit", () => {
+  const f = "level = 'error'";
+
+  it.each(["offset", "limit"])("adds WHERE after FROM when %s is selected", (col) => {
+    expect(appendSqlFilter(`SELECT ${col}, count(*) FROM t GROUP BY ${col}`, f)).toBe(
+      `SELECT ${col}, count(*) FROM t where ${f} GROUP BY ${col}`,
+    );
+  });
+
+  it.each(["offset", "limit"])("keeps a condition on %s inside the WHERE", (col) => {
+    expect(appendSqlFilter(`SELECT * FROM t WHERE a = 1 AND ${col} > 5 LIMIT 10`, f)).toBe(
+      `SELECT * FROM t WHERE a = 1 AND ${col} > 5 AND ${f} LIMIT 10`,
+    );
+  });
+
+  it.each(["LIMIT ALL", "LIMIT $n", "OFFSET\n5"])("still ends the WHERE at %s", (tail) => {
+    expect(appendSqlFilter(`SELECT * FROM t WHERE a = 1 ${tail}`, f)).toBe(
+      `SELECT * FROM t WHERE a = 1 AND ${f} ${tail}`,
+    );
+  });
+});
+
 describe("outerWhereSpan", () => {
   it("spans the outer conditions, skipping a keyword in a literal and a sub-select", () => {
     const sql = `SELECT * FROM t WHERE m = 'no limit' AND id IN (SELECT id FROM u WHERE a = 1) ORDER BY b`;
