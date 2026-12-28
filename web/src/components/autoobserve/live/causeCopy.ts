@@ -54,7 +54,10 @@ export const SECURITY_SOURCE = "security_source";
 export const CAUSE_SLOTS = 3;
 export const IMPACT_SLOTS = 2;
 
-export const BLOCK_HEIGHT = { step: "h-[25.375rem]", bare: "h-[16.625rem]" } as const;
+export const BLOCK_HEIGHT = {
+  step: "h-[25.375rem] @max-lg:h-auto",
+  bare: "h-[16.625rem] @max-lg:h-auto",
+} as const;
 
 const TONE_RANK: Record<ContextTone, number> = { error: 0, warning: 1, neutral: 2 };
 

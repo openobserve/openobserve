@@ -17,11 +17,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="logs-search-bar-component" id="searchBarComponent">
     <div
-      class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-y-1 max-md:overflow-visible"
+      class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-1 max-md:overflow-visible"
     >
+      <!-- On phones the menu button joins this first row, so the date and run controls fit the second. -->
       <div
         ref="toolbarLeftRef"
-        class="flex min-w-0 flex-1 flex-nowrap items-center gap-2 max-md:w-full max-md:flex-none"
+        class="flex min-w-0 flex-1 flex-nowrap items-center gap-2 max-md:min-w-[calc(100%-2.5rem)]"
       >
         <!-- Collapsible region — clips its overflow so the More button (a
              shrink-0 sibling below) always stays visible. Pinned items hide via
@@ -564,10 +565,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ODropdown>
       </div>
 
-      <div
-        ref="toolbarRightRef"
-        class="flex flex-shrink-0 items-center gap-2 max-md:w-full max-md:justify-end"
-      >
+      <div ref="toolbarRightRef" class="flex flex-shrink-0 items-center gap-2 max-md:contents">
         <OPageHeaderStatus />
         <template v-if="searchObj.meta.showTransformEditor && !shouldMoveShareToMenu">
           <FunctionSelector
@@ -590,7 +588,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template #trigger>
             <OButton
               data-test="logs-search-bar-more-options-btn"
-              class="download-logs-btn hover:bg-interactive-hover-bg! order-4"
+              class="download-logs-btn hover:bg-interactive-hover-bg! order-4 max-md:order-none"
               variant="outline"
               size="icon-md"
             >
@@ -696,9 +694,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <ODropdownItem
               data-test="logs-search-bar-download-custom-range-btn"
-              :disabled="isDownloadDisabled || !!customRangeReason"
+              :disabled="!!customRangeReason"
               focusable-unavailable
-              :description="customRangeReason || downloadReason || customRangeNote"
+              :description="customRangeReason || customRangeNote"
               @select="toggleCustomDownloadDialog"
             >
               <template #icon-left>
@@ -900,7 +898,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @on:date-change="updateDateTime"
             @on:timezone-change="updateTimezone"
             :disable="disable || noStreamsInOrg"
-            class="h-8.5!"
+            class="h-8.5! max-md:[&_.date-time-label]:hidden"
+            :class="tightToolbar ? '[&_.date-time-label]:hidden' : ''"
           />
           <OTooltip v-if="noDataReason" :content="noDataReason" />
         </div>
@@ -1262,7 +1261,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </ODropdown>
               <!-- Compact Auto Refresh Button -->
               <AutoRefreshInterval
-                class="ms-2"
+                class="ms-2 max-md:ms-1"
                 v-model="searchObj.meta.refreshInterval"
                 :trigger="true"
                 :is-compact="true"
@@ -1311,6 +1310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           separator-class="w-px! bg-card-glass-border"
         >
           <template #before>
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to keys bubbling from the controls inside, which hold the focus -->
             <div
               ref="queryEditorBoxRef"
               class="relative flex h-full flex-col overflow-hidden"
@@ -1847,6 +1847,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { useMainWidth } from "@/composables/useMainWidth";
 import DateTime from "@/components/DateTime.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
@@ -1931,6 +1932,7 @@ import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
@@ -2111,7 +2113,7 @@ export default defineComponent({
       this.deleteSavedViews();
     },
     toggleCustomDownloadDialog() {
-      if (this.blockWithReason(this.customRangeReason || this.downloadReason)) return;
+      if (this.blockWithReason(this.customRangeReason)) return;
       this.customDownloadDialog = true;
     },
     downloadRangeData() {
@@ -2687,7 +2689,20 @@ export default defineComponent({
     const shouldMoveShareToMenu = computed(() => windowWidth.value <= 1100);
 
     // Responsive toolbar — width tracking via shared composable
-    const { toolbarLeftRef, toolbarRightRef, availableLeftWidth } = useToolbarResponsive();
+    const {
+      toolbarLeftRef,
+      toolbarRightRef,
+      availableLeftWidth: measuredLeftWidth,
+    } = useToolbarResponsive();
+    const { isMobile } = useBreakpoint();
+    // Under this width the date text pushes the view switch out of the toolbar.
+    const TIGHT_TOOLBAR_PX = 720;
+    const mainWidthPx = useMainWidth();
+    const tightToolbar = computed(
+      () => mainWidthPx.value > 0 && mainWidthPx.value < TIGHT_TOOLBAR_PX,
+    );
+    // On phones the right section spreads over both rows and measures 0, which is not free room for the left one.
+    const availableLeftWidth = computed(() => (isMobile.value ? 0 : measuredLeftWidth.value));
 
     // ── Pinned toolbar items ──────────────────────────────────────────────
     // Items pinned out of the "More" menu render as fixed-position toolbar
@@ -2914,7 +2929,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -3217,7 +3232,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -4603,7 +4618,6 @@ export default defineComponent({
     // Hover-triggered submenu state for "Download results → CSV/JSON" in the more-options dropdown.
     // Resets automatically when the parent ODropdown closes (via @update:open handler).
     const showDownloadSubmenu = ref(false);
-    const { isMobile } = useBreakpoint();
     const isDownloadDisabled = computed(
       () =>
         !searchObj.data.stream.selectedStream?.length ||
@@ -4626,6 +4640,9 @@ export default defineComponent({
     const customRangeReason = computed<I18nText | null>(() => {
       if (autoRun.searchAroundActive()) return t("search.autoRunSearchAroundActive");
       if (!searchObj.meta.executed?.complete) return queryRunReason.value;
+      if (!searchObj.data.stream.selectedStream?.length)
+        return t("logs.searchBar.selectStreamBeforeSchedule");
+      if (!searchFoundRows(searchObj)) return t("logs.searchBar.noDataToDownload");
       return null;
     });
     const downloadNote = computed<I18nText | null>(() =>
@@ -4634,7 +4651,7 @@ export default defineComponent({
         : null,
     );
     const customRangeNote = computed<I18nText | null>(() =>
-      !isDownloadDisabled.value && !customRangeReason.value && autoRun.engine.isResultsStale()
+      !customRangeReason.value && autoRun.engine.isResultsStale()
         ? t("search.queryActions.downloadsLastRun")
         : null,
     );
@@ -4895,11 +4912,7 @@ export default defineComponent({
         // cancel all the visualize queries
         cancelVisualizeQueries();
 
-        if (
-          searchObj.meta.logsVisualizeDirtyFlag === true ||
-          !Object.hasOwn(searchObj.data?.queryResults, "hits") ||
-          searchObj.data?.queryResults?.hits?.length == 0
-        ) {
+        if (searchObj.meta.logsVisualizeDirtyFlag === true || !searchFoundRows(searchObj)) {
           if (searchObj.meta.sqlMode) {
             searchObj.data.queryResults.aggs = undefined;
           }
@@ -4911,15 +4924,7 @@ export default defineComponent({
         searchObj.meta.logsVisualizeToggle == "patterns"
       ) {
         // Switching from patterns to logs - check if we need to fetch logs
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        // console.log("[SearchBar] Switching patterns ? logs, hasLogs:", hasLogs);
-
-        // Reset pagination visibility when switching back to logs
-        searchObj.meta.resultGrid.showPagination = true;
-
-        if (!hasLogs) {
+        if (!searchFoundRows(searchObj)) {
           tabRunPending = "tab";
         }
       } else if (
@@ -5010,10 +5015,7 @@ export default defineComponent({
       if (tabRunPending) autoRun.request(tabRunPending);
 
       if (searchObj.meta.logsVisualizeToggle === "logs") {
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        if (hasLogs) {
+        if (searchFoundRows(searchObj)) {
           searchObj.data.histogram.chartParams.title = getHistogramTitle();
           searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
         }
@@ -5347,6 +5349,7 @@ export default defineComponent({
       showDownloadSubmenu,
       downloadReason,
       isMobile,
+      tightToolbar,
       isDownloadDisabled,
       customRangeReason,
       downloadNote,

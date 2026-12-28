@@ -855,7 +855,11 @@ function fireConfetti() {
           {{ t("ingestion.setupCard.machinePickerLabel") }}
         </p>
         <div class="variant-tabs mb-0">
-          <OToggleGroup :model-value="machine" @update:model-value="selectMachine">
+          <OToggleGroup
+            :model-value="machine"
+            class="max-w-full flex-wrap"
+            @update:model-value="selectMachine"
+          >
             <OToggleGroupItem
               v-for="m in tabMachines"
               :key="m.id"
@@ -1140,10 +1144,12 @@ function fireConfetti() {
                   </template>
                 </OCodeBlock>
 
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- delegated clicks from the links inside, which Enter activates natively -->
                 <p v-if="currentVariantNote(step)" class="step-note" @click="onNoteClick">
                   <OIcon name="info-outline" size="sm" />
                   <span v-html="noteMd(currentVariantNote(step) || '')"></span>
                 </p>
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- delegated clicks from the links inside, which Enter activates natively -->
                 <p v-if="step.note" class="step-note" @click="onNoteClick">
                   <OIcon name="info-outline" size="sm" />
                   <span v-html="noteMd(step.note)"></span>

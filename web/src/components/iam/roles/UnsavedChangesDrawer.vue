@@ -136,6 +136,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="rounded-default border-badge-warning-soft-text/55 bg-badge-warning-soft-bg border border-dashed"
         >
           <div class="flex items-start gap-2 pe-3">
+            <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the toggle button inside does the same from the keyboard; the text click is a mouse shortcut -->
             <div
               class="flex min-w-0 flex-1 cursor-pointer items-start gap-2 ps-3 pt-2.5 pb-2"
               @click="toggleCallout"

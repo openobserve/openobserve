@@ -22,6 +22,7 @@ import config from "@/aws-exports";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OSaveBar from "@/lib/forms/SaveBar/OSaveBar.vue";
 import { confirmLeave, releaseLeave, useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
@@ -301,9 +302,10 @@ const openDialog = (mode: DialogMode): void => {
                 :name="inst.id"
                 data-test="slack-workspace-tab"
               >
-                <span class="inline-flex items-center gap-2">
-                  {{ raw(inst.team_name) }}
-                  <OTag
+                <span class="inline-flex min-w-0 items-center gap-2">
+                  <OTruncatedText>{{ raw(inst.team_name) }}</OTruncatedText
+                  >{{ " "
+                  }}<OTag
                     v-if="inst.scope === 'instance'"
                     variant="primary-soft"
                     size="sm"

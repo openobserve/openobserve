@@ -54,7 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </OButton>
         <div
-          class="bg-warning text-text-inverse rounded-default min-w-0 flex-1 ps-2 text-left"
+          class="bg-status-warning-bg text-status-warning-text rounded-default min-w-0 flex-1 ps-2 text-left"
           v-if="searchObj.data.countErrorMsg != ''"
         >
           <SanitizedHtmlRenderer
@@ -247,6 +247,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 searchObj.meta.logsVisualizeToggle === 'logs'
               "
               data-test="logs-search-result-records-per-page"
+              :aria-label="t('search.recordsPerPage')"
               v-model="searchObj.meta.resultGrid.rowsPerPage"
               :options="rowsPerPageOptions"
               class="select-pagination min-w-[4.5rem]"
@@ -344,6 +345,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             searchObj.data.histogram.errorCode != -1
           "
         >
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse-only pin on a canvas bar; the field list includes or excludes the same values by keyboard -->
           <div
             v-if="histogramView.phase === 'chart'"
             ref="histogramChartWrap"
@@ -447,6 +449,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </span>
           </h6>
+          <!-- eslint-disable-next-line vuejs-accessibility/heading-has-content -- SanitizedHtmlRenderer renders the text -->
           <h6 class="text-center" v-else-if="searchObj.data.histogram.errorCode != -1">
             <SanitizedHtmlRenderer
               data-test="logs-search-histogram-error-message"
@@ -457,10 +460,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Pinned breakdown tooltip — teleported to body to avoid stacking context issues -->
         <Teleport to="body">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- click-away area; Escape closes the tooltip, which takes focus when it opens -->
           <div v-if="pinnedTooltip.visible" class="oo-pin-backdrop" @click="closePinnedTooltip" />
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to Escape bubbling from the buttons inside -->
           <div
             v-if="pinnedTooltip.visible"
-            class="oo-pin-tooltip bg-surface-base border-border-default text-text-heading border"
+            ref="pinnedTooltipRef"
+            class="oo-pin-tooltip bg-surface-base border-border-default text-text-heading border outline-none"
             :style="{
               top: pinnedTooltip.y + 'px',
               left: pinnedTooltip.x + 'px',
@@ -476,18 +482,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="oo-pin-tooltip__name">{{ row.displayLabel }}</span>
               <span class="oo-pin-tooltip__count">{{ formatCount(row.count) }}</span>
               <span class="oo-pin-tooltip__row-actions">
-                <span
-                  class="oo-pin-tooltip__action oo-pin-tooltip__action--include text-status-info-text"
+                <button
+                  type="button"
+                  :aria-label="raw(`${t('logs.searchResult.include')}: ${row.displayLabel}`)"
+                  class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--include text-status-info-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.include')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'include')"
-                  >=</span
                 >
-                <span
-                  class="oo-pin-tooltip__action oo-pin-tooltip__action--exclude text-status-error-text"
+                  =
+                </button>
+                <button
+                  type="button"
+                  :aria-label="raw(`${t('logs.searchResult.exclude')}: ${row.displayLabel}`)"
+                  class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--exclude text-status-error-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.exclude')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'exclude')"
-                  >≠</span
                 >
+                  ≠
+                </button>
               </span>
             </div>
           </div>
@@ -535,6 +547,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                every cell can offer actions. -->
           <OContextMenu @update:open="onContextMenuOpenChange">
             <template #trigger>
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the menu repeats the cell toolbar, which focus-toolbar opens on the focused cell -->
               <div class="contents" @contextmenu.capture="handleTableContextMenu">
                 <OTable
                   v-show="!showTableSkeleton"
@@ -590,6 +603,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <!-- Empty slot opts out of OTable's default banner, which would shift the grid on every partition. -->
                   <template #loading-banner />
+
+                  <template v-if="emptyPage" #empty>
+                    <OEmptyState
+                      :preset="emptyPage === 'cancelled' ? 'search-cancelled' : undefined"
+                      illustration="logs"
+                      size="hero"
+                      :hide-action="true"
+                      :title="emptyPage === 'cancelled' ? undefined : t('logs.vrlEmptyPage.title')"
+                      :description="
+                        emptyPage === 'dropped'
+                          ? searchObj.data.queryResults.pagination?.length > 1
+                            ? t('logs.vrlEmptyPage.description')
+                            : t('logs.vrlEmptyPage.singlePageDescription')
+                          : undefined
+                      "
+                      data-test="logs-search-result-empty-page"
+                    />
+                  </template>
 
                   <!-- FTS-highlighted cell content; falls back to the plain value. -->
                   <template
@@ -961,6 +992,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { logsPageCount } from "@/utils/logs/pageCount";
+import { searchOutcome } from "@/utils/logs/searchOutcome";
 import { announceInto } from "@/utils/announceInto";
 import {
   computed,
@@ -1437,7 +1469,7 @@ export default defineComponent({
       // extraction sample (capped at ~10K). Showing that read as "this window
       // holds 10K events" when it holds millions, and disagreed with the same
       // chip when arriving from the search page.
-      const totalEvents = patternWindowTotal.value ?? searchObj.data.queryResults?.total ?? null;
+      const totalEvents = patternWindowTotal.value ?? (searchObj.data.queryResults?.total || null);
       const totalEventsStr = totalEvents === null ? null : formatLargeNumber(totalEvents);
       const totalTimeMs =
         (searchObj.data.queryResults?.took || 0) + (stats.extraction_time_ms || 0);
@@ -1694,6 +1726,8 @@ export default defineComponent({
       chartResizeObserver.observe(el);
     });
 
+    const pinnedTooltipRef = ref<HTMLElement | null>(null);
+
     const closePinnedTooltip = () => {
       pinnedTooltip.value.visible = false;
       // Restore tooltip mouse tracking
@@ -1777,6 +1811,7 @@ export default defineComponent({
         timestamp,
         rows,
       };
+      void nextTick(() => pinnedTooltipRef.value?.focus({ preventScroll: true }));
 
       eChart.dispatchAction({ type: "hideTip" });
       eChart.setOption({ tooltip: { triggerOn: "none" } }, false);
@@ -2707,6 +2742,13 @@ export default defineComponent({
     });
 
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
+    const emptyPage = computed(() => {
+      if (searchObj.loading || searchOutcome(searchObj) !== "emptyPage") return null;
+      if (searchObj.meta.runCancelled?.logs) return "cancelled";
+
+      const { fetched_rows: fetched, null_rows: nulls } = searchObj.data.queryResults;
+      return fetched > (nulls ?? 0) ? "dropped" : "empty";
+    });
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const isResultsSkeleton = computed(() => searchObj.loading && !hasResultRows.value);
     const isResultsStreaming = computed(() => searchObj.loading && hasResultRows.value);
@@ -3324,6 +3366,7 @@ export default defineComponent({
       histogramChart,
       histogramChartWrap,
       pinnedTooltip,
+      pinnedTooltipRef,
       closePinnedTooltip,
       onHistogramAreaClick,
       applyPinnedFilter,
@@ -3339,6 +3382,7 @@ export default defineComponent({
       noOfRecordsTitle,
       patternSummaryText,
       recordsChips,
+      emptyPage,
       patternChips,
       rowsPerPageOptions,
       pageNumberInput,

@@ -65,12 +65,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         class="flex h-full min-w-0 flex-1 items-center gap-3.25 max-lg:h-auto max-lg:self-stretch max-md:gap-2 @max-4xl/page:h-auto @max-4xl/page:self-stretch"
         :class="[
+          trailBelow
+            ? 'max-lg:flex-wrap max-lg:gap-y-1 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1'
+            : '',
           trailMinWidth
             ? 'md:max-lg:min-w-96 md:@max-4xl/page:min-w-96'
-            : 'md:max-lg:min-w-40 md:@max-4xl/page:min-w-40',
+            : trailBelow
+              ? 'max-md:min-w-48 md:max-lg:min-w-72 md:@max-4xl/page:min-w-72'
+              : 'md:max-lg:min-w-40 md:@max-4xl/page:min-w-40',
           wrapBelowXl ? 'max-xl:h-auto max-xl:basis-full max-xl:self-stretch' : '',
-          hasBack() ? 'max-md:min-w-40' : 'max-md:min-w-24',
-          hasTabs() && !tabsBelow ? 'max-md:flex-wrap' : 'max-md:flex-nowrap',
+          trailBelow
+            ? ''
+            : hasBack() || locked || statusComponent
+              ? 'max-md:min-w-40'
+              : 'max-md:min-w-24',
+          trailBelow || (hasTabs() && !tabsBelow) ? 'max-md:flex-wrap' : 'max-md:flex-nowrap',
         ]"
       >
         <FeatureLockExempt v-if="panelSidebar" as="span" class="contents">
@@ -122,6 +131,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           class="flex min-w-0 flex-col justify-center"
           :class="[
+            trailBelow
+              ? 'max-lg:flex-1 max-lg:basis-0 @max-4xl/page:flex-1 @max-4xl/page:basis-0'
+              : '',
             titleOverflow === 'visible' || titleMinWidth === 'content'
               ? ''
               : hasTabs() && !tabsBelow
@@ -144,7 +156,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTruncatedText
               v-else
               :as="headingTag"
-              class="text-text-heading min-h-6 min-w-0 text-base! leading-[1.45]! font-semibold! tracking-[-0.02em]!"
+              :lines="isMobile ? 2 : 1"
+              class="text-text-heading min-h-6 min-w-0 text-base! leading-[1.45]! font-semibold! tracking-[-0.02em]! wrap-anywhere"
               :data-test="titleDataTest"
             >
               <slot name="title">{{ title }}</slot>
@@ -191,7 +204,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Inline content placed immediately after the title block (e.g. a name
            input on create pages). Renders between title text and tabs/actions. -->
-        <slot name="title-trail" />
+        <div
+          v-if="trailBelow && $slots['title-trail']"
+          class="contents min-w-0 items-center gap-2 max-lg:order-1 max-lg:flex max-lg:basis-full max-lg:flex-wrap @max-4xl/page:order-1 @max-4xl/page:flex @max-4xl/page:basis-full @max-4xl/page:flex-wrap"
+        >
+          <slot name="title-trail" />
+        </div>
+        <slot v-else name="title-trail" />
 
         <!-- A status arrives after paint; while the row wraps it takes width from the title, so the row never wraps or grows for it. One element moved by order keeps an open card open. -->
         <span v-if="statusComponent" :class="statusClass()">
@@ -208,18 +227,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
 
-      <!-- max-w-full + shrink let the group wrap within its row (shrink-0 alone runs it off-screen); phone date pickers go icon-only to share the title row. -->
+      <!-- max-w-full + shrink let the group, and a wrapper inside it, wrap within the row instead of running off-screen; phone date pickers go icon-only to share the title row. -->
       <div
         v-if="hasActions() || hasActionsOverflow()"
-        class="flex shrink-0 items-center gap-2 max-lg:ms-auto max-md:max-w-full max-md:shrink max-md:flex-wrap max-md:justify-end @max-4xl/page:ms-auto @max-4xl/page:max-w-full @max-4xl/page:shrink @max-4xl/page:flex-wrap @max-4xl/page:justify-end max-md:[&_.date-time-label]:hidden"
+        class="flex shrink-0 items-center gap-2 max-lg:ms-auto max-md:max-w-full max-md:shrink max-md:flex-wrap max-md:justify-end @max-4xl/page:ms-auto @max-4xl/page:max-w-full @max-4xl/page:shrink @max-4xl/page:flex-wrap @max-4xl/page:justify-end max-md:[&_.date-time-label]:hidden max-lg:[&>div]:max-w-full max-lg:[&>div]:flex-wrap max-lg:[&>div]:justify-end @max-4xl/page:[&>div]:max-w-full @max-4xl/page:[&>div]:flex-wrap @max-4xl/page:[&>div]:justify-end"
         :class="wrapBelowXl ? 'max-xl:ms-auto' : ''"
       >
-        <slot v-if="hasActionsOverflow() && !isMobile && overflowFirst" name="actions-overflow" />
+        <slot
+          v-if="hasActionsOverflow() && !foldOverflow && overflowFirst"
+          name="actions-overflow"
+        />
         <slot name="actions" />
 
         <template v-if="hasActionsOverflow()">
-          <slot v-if="!isMobile && !overflowFirst" name="actions-overflow" />
-          <ODropdown v-else-if="isMobile" side="bottom" align="end">
+          <slot v-if="!foldOverflow && !overflowFirst" name="actions-overflow" />
+          <ODropdown v-else-if="foldOverflow" side="bottom" align="end">
             <template #trigger>
               <OButton
                 variant="outline"
@@ -244,7 +266,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          bottom edge — so the underline lands exactly on that divider with no
          margin hacks and no consumer-drawn border. The -mt-2 pulls the tab row up
          into the title row's slack so the overall header height stays compact. -->
-    <div v-if="hasTabs() && tabsBelow" class="-mt-2">
+    <div v-if="hasTabs() && tabsBelow" class="-mt-2 max-lg:-mt-1 @max-4xl/page:-mt-1">
       <slot name="tabs" />
     </div>
   </header>
@@ -317,6 +339,10 @@ const props = withDefaults(
     titleMinWidth?: boolean | "content";
     /** In a wrapping row, give the title and its #title-trail 24rem, so the actions wrap below instead of squeezing the trail. */
     trailMinWidth?: boolean;
+    /** In a wrapping row the #title-trail takes its own line under the title, for a trail of several chips. */
+    trailBelow?: boolean;
+    /** Fold #actions-overflow into the ⋮ menu on every narrow page, not only phones. */
+    foldNarrow?: boolean;
     /** Put the actions on their own line below the xl viewport, for a subtitle too dense to share the row. */
     wrapBelowXl?: boolean;
     /** Ends the title row at this reading-column width (ConstrainedPage's scale); the border still spans the header. */
@@ -331,6 +357,8 @@ const props = withDefaults(
     overflowFirst: false,
     titleMinWidth: false,
     trailMinWidth: false,
+    trailBelow: false,
+    foldNarrow: false,
     wrapBelowXl: false,
   },
 );
@@ -346,7 +374,7 @@ const ownRow = computed(() => props.tabsBelow || !!props.contentSize);
 // Fixed h-15 so h-full slot content (inline tabs, dividers) spans the row; < lg it may wrap.
 // The @page half repeats the max-lg half against the page container: a wide viewport whose content column is narrow collapses the same way.
 const ROW_CLASS =
-  "flex h-15 items-center justify-between gap-4 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
+  "flex h-15 items-center justify-between gap-4 max-md:gap-x-2 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
 const rowClass = computed(() =>
   props.wrapBelowXl
     ? `${ROW_CLASS} max-xl:h-auto max-xl:min-h-15 max-xl:flex-wrap max-xl:gap-y-1 max-xl:py-1.5`
@@ -404,6 +432,8 @@ onMounted(() => {
   const page = headerEl.value?.closest<HTMLElement>('[class~="@container/page"]');
   if (!page || typeof ResizeObserver === "undefined") return;
   const measure = () => {
+    // A hidden or not yet laid out page measures 0, which says nothing about its width.
+    if (!page.clientWidth) return;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     pageNarrow.value = page.clientWidth < PAGE_WRAP_REM * rem;
   };
@@ -413,6 +443,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => pageObserver?.disconnect());
 const rowWraps = computed(() => !lgUp.value || pageNarrow.value);
+const foldOverflow = computed(() => isMobile.value || (props.foldNarrow && rowWraps.value));
 
 // A slot passed with an always-present <template> but a falsy inner v-if still
 // yields a comment placeholder node — so checking `$slots.x` is truthy even

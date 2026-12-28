@@ -17,9 +17,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPageLayout :title="t('iam.groups')" icon="group" bleed>
     <template #subtitle>
-      <span data-test="iam-groups-subtitle">
-        {{ t("iam.groupsPage.subtitle") }}
-      </span>
+      <OTruncatedText data-test="iam-groups-subtitle" class="leading-normal">{{
+        t("iam.groupsPage.subtitle")
+      }}</OTruncatedText>
     </template>
     <template #actions>
       <OButton data-test="iam-groups-add-group-btn" variant="primary" size="sm" @click="addGroup">
@@ -179,6 +179,7 @@ import { groupsQuery } from "@/services/iam.queries";
 import { ref, onBeforeMount, computed, watch } from "vue";
 import AddGroup from "./AddGroup.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";

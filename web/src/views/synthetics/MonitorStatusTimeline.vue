@@ -25,26 +25,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="card-container rounded-default bg-surface-base border-border-default flex flex-col overflow-hidden border"
     data-test="monitor-status-timeline"
   >
-    <div class="flex items-center gap-2 px-3.5 pt-2.5 pb-2">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 pt-2.5 pb-2">
       <span class="text-text-heading text-xs font-bold">
         {{ t("synthetics.timeline.title") }}
       </span>
       <span class="flex-1" />
-      <span class="text-text-secondary inline-flex items-center gap-1.5 text-xs">
+      <span class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
         <span class="bg-badge-error-solid-bg h-[0.4375rem] w-[0.4375rem] rounded-full" />
         {{ failCount }} {{ t("synthetics.timeline.failed") }}
       </span>
-      <span class="text-text-secondary inline-flex items-center gap-1.5 text-xs">
+      <span class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
         <span class="bg-badge-orange-solid-bg h-[0.4375rem] w-[0.4375rem] rounded-full" />
         {{ mixedCount }} {{ t("synthetics.timeline.warning") }}
       </span>
-      <span class="text-text-secondary inline-flex items-center gap-1.5 text-xs">
+      <span class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap">
         <span class="bg-badge-success-solid-bg h-[0.4375rem] w-[0.4375rem] rounded-full" />
         {{ passCount }} {{ t("synthetics.timeline.passed") }}
       </span>
       <span
         v-if="notMeasuredCount !== '0'"
-        class="text-text-secondary inline-flex items-center gap-1.5 text-xs"
+        class="text-text-secondary inline-flex items-center gap-1.5 text-xs whitespace-nowrap"
         data-test="synthetics-timeline-not-measured-count"
       >
         <span class="bg-badge-default-solid-bg h-[0.4375rem] w-[0.4375rem] rounded-full" />

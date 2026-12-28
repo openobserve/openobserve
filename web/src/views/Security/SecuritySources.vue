@@ -40,6 +40,7 @@ import {
   setSourceTypeMutation,
   sourceTypesQuery,
 } from "@/services/securitySources.queries";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { ocsfClass } from "@/utils/security/ocsf";
 
 interface Row {
@@ -158,20 +159,29 @@ const rows = computed<Row[]>(() =>
   }),
 );
 
+const narrowPage = useNarrowPage();
 const columns = computed<OTableColumnDef<Row>[]>(() => [
   { id: "name", header: t("siem.sources.colStream"), accessorKey: "name", meta: { isName: true } },
   {
     id: "sourceType",
     header: t("siem.sources.colSourceType"),
     accessorKey: "sourceTypeLabel",
-    size: 260,
+    size: narrowPage.value ? 200 : 260,
+    minSize: 180,
   },
-  { id: "mapping", header: t("siem.sources.colMapping"), accessorKey: "label", size: 200 },
+  {
+    id: "mapping",
+    header: t("siem.sources.colMapping"),
+    accessorKey: "label",
+    size: narrowPage.value ? 120 : 200,
+    minSize: 120,
+  },
   {
     id: "actions",
     header: t("siem.sources.colActions"),
     accessorKey: "name",
-    size: 280,
+    size: narrowPage.value ? 210 : 280,
+    minSize: 210,
     meta: { align: "right" },
   },
 ]);

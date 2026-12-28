@@ -657,6 +657,7 @@ function onFieldFocusOut() {
               role="presentation"
               class="border-select-content-border my-1 border-t"
             />
+            <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/interactive-supports-focus -- arrows and Enter in the input pick a suggestion through aria-activedescendant -->
             <div
               :id="`${listId}-${index}`"
               role="option"

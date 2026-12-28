@@ -358,12 +358,15 @@ export class RumPage {
         });
     }
 
-    /** Expand a translated frame and assert the source context header (Line <l>:<c>). */
-    async expandPrettyFrameAndExpectSourceContext(originalPath, line) {
-        await this.prettyFrameLocator(originalPath, line).first().click();
-        await expect(this.page.getByText(new RegExp(`Line ${line}:\\d+`)).first()).toBeVisible({
-            timeout: 15000,
-        });
+    /** The first translated frame opens by itself, and its header closes and reopens it. */
+    async expectFirstPrettyFrameToggles(originalPath, line) {
+        const header = this.prettyFrameLocator(originalPath, line).first();
+        const context = this.page.getByText(new RegExp(`Line ${line}:\\d+`)).first();
+        await expect(context).toBeVisible({ timeout: 15000 });
+        await header.click();
+        await expect(context).toBeHidden();
+        await header.click();
+        await expect(context).toBeVisible();
     }
 
     /** Pretty tab's terminal "no sourcemaps" outcome — frames with no source_info render the unavailable panel, but NO frames fall through to the error panel (allSourceInfoNull is false when translatedStackTrace is empty), so matching only the two message strings missed the empty-frames path. */

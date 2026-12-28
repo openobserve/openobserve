@@ -108,38 +108,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <li
           v-for="(template, index) in integration.cloudFormationTemplates"
           :key="`cf-${index}`"
-          @click="handleTemplateSelection(template)"
-          class="rounded-default border-border hover:bg-muted/50 mb-2 flex cursor-pointer items-center gap-2 border px-3 py-2"
-          :data-test="`aws-${integration.id}-template-option-${index}`"
+          class="mb-2"
         >
-          <div class="flex min-w-0 flex-1 flex-col">
-            <span class="text-sm font-medium">
-              {{ template.name }}
+          <button
+            type="button"
+            class="rounded-default border-border hover:bg-muted/50 focus-visible:ring-focus-ring-accent flex w-full cursor-pointer items-center gap-2 border bg-transparent px-3 py-2 text-start focus-visible:ring-2 focus-visible:outline-none"
+            :data-test="`aws-${integration.id}-template-option-${index}`"
+            @click="handleTemplateSelection(template)"
+          >
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="text-sm font-medium">
+                {{ template.name }}
+              </span>
+              <span class="text-muted-foreground mt-1 block text-xs">
+                {{ t(template.descriptionKey) }}
+              </span>
             </span>
-            <span class="text-muted-foreground mt-1 block text-xs">
-              {{ t(template.descriptionKey) }}
-            </span>
-          </div>
-          <OIcon name="chevron-right" size="sm" class="ms-auto shrink-0" />
+            <OIcon name="chevron-right" size="sm" class="ms-auto shrink-0" />
+          </button>
         </li>
 
         <!-- Component Options -->
         <li
           v-for="(option, index) in integration.componentOptions"
           :key="`comp-${index}`"
-          @click="handleComponentSelection(option)"
-          class="rounded-default border-border hover:bg-muted/50 mb-2 flex cursor-pointer items-center gap-2 border px-3 py-2"
-          :data-test="`aws-${integration.id}-component-option-${index}`"
+          class="mb-2"
         >
-          <div class="flex min-w-0 flex-1 flex-col">
-            <span class="text-sm font-medium">
-              {{ option.name }}
+          <button
+            type="button"
+            class="rounded-default border-border hover:bg-muted/50 focus-visible:ring-focus-ring-accent flex w-full cursor-pointer items-center gap-2 border bg-transparent px-3 py-2 text-start focus-visible:ring-2 focus-visible:outline-none"
+            :data-test="`aws-${integration.id}-component-option-${index}`"
+            @click="handleComponentSelection(option)"
+          >
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="text-sm font-medium">
+                {{ option.name }}
+              </span>
+              <span class="text-muted-foreground mt-1 block text-xs">
+                {{ t(option.descriptionKey) }}
+              </span>
             </span>
-            <span class="text-muted-foreground mt-1 block text-xs">
-              {{ t(option.descriptionKey) }}
-            </span>
-          </div>
-          <OIcon name="chevron-right" size="sm" class="ms-auto shrink-0" />
+            <OIcon name="chevron-right" size="sm" class="ms-auto shrink-0" />
+          </button>
         </li>
       </ul>
     </ODialog>

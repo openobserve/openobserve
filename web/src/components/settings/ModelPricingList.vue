@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Main List View -->
     <OPageLayout
       overflow-first
+      fold-narrow
       v-if="!showImportModelPricingPage"
       icon="paid"
       bleed
@@ -172,7 +173,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
               <OSearchInput
                 v-model="filterQuery"
-                class="min-w-48 flex-1"
+                class="min-w-48 flex-1 max-md:min-w-32"
                 :placeholder="t('modelPricing.searchPlaceholder')"
               />
             </div>

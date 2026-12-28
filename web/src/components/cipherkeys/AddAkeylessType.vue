@@ -47,9 +47,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
     </div>
     <div v-else>
-      <label class="mb-3 flex">
+      <span class="text-compact text-text-label mb-3 flex">
         <b>{{ t("cipherKey.accessId") }}</b>
-      </label>
+      </span>
       <pre class="border-border-default mb-1.25 border p-1.25 [text-wrap:auto] break-words">{{
         accessId
       }}</pre>
@@ -102,9 +102,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
         </div>
         <div v-else>
-          <label class="mb-3 flex">
+          <span class="text-compact text-text-label mb-3 flex">
             <b>{{ t("cipherKey.accessKey") }}</b>
-          </label>
+          </span>
           <pre class="border-border-default mb-1.25 border p-1.25 [text-wrap:auto] break-words">{{
             accessKey
           }}</pre>
@@ -137,9 +137,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
         </div>
         <div v-else>
-          <label class="mb-3 flex">
+          <span class="text-compact text-text-label mb-3 flex">
             <b>{{ t("cipherKey.ldapUsername") }}</b>
-          </label>
+          </span>
           <pre class="border-border-default mb-1.25 border p-1.25 [text-wrap:auto] break-words">{{
             ldapUsername
           }}</pre>
@@ -173,9 +173,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
         </div>
         <div v-else>
-          <label class="mb-3 flex">
+          <span class="text-compact text-text-label mb-3 flex">
             <b>{{ t("cipherKey.ldapPassword") }}</b>
-          </label>
+          </span>
           <pre class="border-border-default mb-1.25 border p-1.25 [text-wrap:auto] break-words">{{
             ldapPassword
           }}</pre>

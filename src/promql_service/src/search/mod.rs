@@ -193,9 +193,7 @@ pub async fn search_with(
         deadline,
         caller: "metrics",
     };
-    let _admission = Admission::promql(search, &nodes)
-        .await
-        .map_err(|e| Error::ErrorCode(ErrorCodes::ServerInternalError(e.to_string())))?;
+    let _admission = Admission::promql(search, &nodes).await?;
 
     #[cfg(feature = "enterprise")]
     let Ok(abort_receiver) = query_tracker.abort_receiver(QueryPhase::Running) else {

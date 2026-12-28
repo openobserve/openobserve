@@ -272,23 +272,27 @@ describe("AutoObserveCoverageTab in live mode", () => {
       expect(shown(mountTab(live(FEW)))).toEqual(["web", "api", "db"]);
     });
 
-    it("drops a learning filter a link names once the first read settles with no learning service", async () => {
-      routeQuery.cov = "table";
-      routeQuery.filter = "learning";
-      const w = mountTab(live(undefined, { status: "loading" }), true);
+    it("keeps a linked learning filter for a row still learning a stream, and drops it once none is", async () => {
       const young = {
         ...row("young", "none"),
         streams: [
           { type: "logs", name: "young_logs", learning_until: (Date.now() + 86_400_000) * 1000 },
         ],
       };
-      await w.setProps({ source: live(coverage([young, watched("ready")])), skeleton: false });
-      await flushPromises();
-      expect(w.findComponent('[data-test="autoobserve-coverage-filter"]').props("modelValue")).toBe(
-        "all",
-      );
-      const shown = w.findComponent(OTable).props("data") as { service: string }[];
-      expect(shown.map((r) => r.service)).toEqual(["young", "ready"]);
+      for (const [rows, filter, shown] of [
+        [[young, watched("ready")], "learning", ["young"]],
+        [[row("old", "none"), watched("ready")], "all", ["old", "ready"]],
+      ] as const) {
+        routeQuery.cov = "table";
+        routeQuery.filter = "learning";
+        const w = mountTab(live(undefined, { status: "loading" }), true);
+        await w.setProps({ source: live(coverage([...rows])), skeleton: false });
+        await flushPromises();
+        const select = w.findComponent('[data-test="autoobserve-coverage-filter"]');
+        expect(select.props("modelValue")).toBe(filter);
+        const data = w.findComponent(OTable).props("data") as { service: string }[];
+        expect(data.map((r) => r.service)).toEqual(shown);
+      }
     });
 
     it("counts the legend over the services the search matches", async () => {
@@ -393,7 +397,7 @@ describe("AutoObserveCoverageTab in live mode", () => {
       expect(headers).toEqual([
         "Service",
         "Where",
-        "Traffic",
+        "Events/h",
         "Errors",
         "Latency",
         "Stops sending",

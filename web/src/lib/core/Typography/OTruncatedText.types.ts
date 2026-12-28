@@ -2,7 +2,7 @@ import type { I18nText } from "@/types/i18n";
 import type { TooltipSide } from "@/lib/overlay/Tooltip/OTooltip.types";
 
 /** How many lines show before the text is cut with "…". */
-export type TruncatedTextLines = 1 | 2 | 3 | 4 | 5 | 6;
+export type TruncatedTextLines = 1 | 2 | 3 | 4 | 5 | 6 | 8;
 
 /** Where a too-long text is cut: at its end, or in its middle so the start and the tail both stay visible. */
 export type TruncateAt = "end" | "middle";

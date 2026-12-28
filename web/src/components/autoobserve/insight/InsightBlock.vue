@@ -61,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </h3>
       <p
         v-if="parts.why"
-        class="text-text-secondary text-sm leading-relaxed text-pretty"
+        class="text-text-secondary text-sm leading-relaxed text-pretty wrap-anywhere"
         :class="{ 'line-clamp-2': !open }"
         :title="parts.why"
         :data-test="`insight-block-${parts.id}-why`"
@@ -150,7 +150,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template v-if="detailWhy">
           <dt class="text-text-secondary">{{ t("insight.labels.why") }}</dt>
           <dd
-            class="text-text-body text-pretty"
+            class="text-text-body text-pretty wrap-anywhere"
             :data-test="`insight-block-${parts.id}-why-detail`"
           >
             {{ detailWhy }}
@@ -159,7 +159,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="evidence" />
         <template v-if="parts.next">
           <dt class="text-text-secondary">{{ t("insight.labels.next") }}</dt>
-          <dd class="text-text-body text-pretty" :data-test="`insight-block-${parts.id}-next`">
+          <dd
+            class="text-text-body text-pretty wrap-anywhere"
+            :data-test="`insight-block-${parts.id}-next`"
+          >
             {{ parts.next }}
           </dd>
         </template>

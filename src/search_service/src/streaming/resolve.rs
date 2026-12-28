@@ -56,19 +56,22 @@ impl ResolvedSearch {
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
-        let (mut sql, row_cap) = resolve_sql(input).await?;
-
-        resolve_input(input).await;
-        sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
+        let mut sql = resolve_sql(input).await?;
 
         let stream_names = sql.stream_names.iter().map(|s| s.stream_name());
         let stream_names = stream_names.collect::<Vec<_>>();
         let streams = stream_names.join(",");
         let query_fn = input.req.query.query_fn.as_deref();
+        let vrl = SearchVrl::new(query_fn, &input.org_id, stream_names);
+        let row_cap = resolve_page(input, &sql, vrl.as_ref());
+
+        resolve_input(input).await;
+        sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
+
         Ok(Self {
             sql: Arc::new(sql),
             streams,
-            vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
+            vrl,
             chunk_finish: ChunkFinish {
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
@@ -94,11 +97,8 @@ impl ChunkFinish {
     }
 }
 
-/// Resolves the SQL, filling in the search type, size and histogram interval, and returns it with
-/// the row cap.
-async fn resolve_sql(
-    input: &mut SearchInput,
-) -> Result<(Sql, Option<usize>), infra::errors::Error> {
+/// Resolves the SQL, filling in the search type and histogram interval.
+async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = Sql::new(
@@ -113,6 +113,18 @@ async fn resolve_sql(
     if let Some(interval) = sql.histogram_interval {
         req.query.histogram_interval = interval;
     }
+
+    Ok(sql)
+}
+
+/// Fills in the page the search returns, and returns its row cap.
+fn resolve_page(input: &mut SearchInput, sql: &Sql, vrl: Option<&SearchVrl>) -> Option<usize> {
+    // An array VRL runs once, on the complete result.
+    if input.mode == SearchMode::Partitions && vrl.is_some_and(SearchVrl::is_result_array) {
+        input.mode = SearchMode::FoldedPartitions;
+    }
+
+    let req: &mut Request = &mut input.req;
 
     // The SQL's own LIMIT or OFFSET pages the result, so the request's page is ignored.
     if let Some(limit) = sql.limit_clause {
@@ -134,22 +146,25 @@ async fn resolve_sql(
     };
     req.query.size = size;
 
-    Ok((sql, row_cap))
+    row_cap
 }
 
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field, Schema};
     use config::{
-        get_config,
+        QUERY_WITH_NO_LIMIT, get_config,
         meta::{
             search::{Request, Response},
             stream::StreamType,
         },
     };
 
-    use super::{ChunkFinish, resolve_sql};
-    use crate::input::{SearchInput, SearchMode};
+    use super::{ChunkFinish, resolve_page, resolve_sql};
+    use crate::{
+        input::{SearchInput, SearchMode},
+        vrl::SearchVrl,
+    };
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
@@ -165,7 +180,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sql_limit_or_offset_replaces_the_request_page() {
+    async fn the_page_follows_the_sql_limit_and_the_vrl() {
         infra::db_init().await.unwrap();
 
         let schema = Schema::new(vec![Field::new("_timestamp", DataType::Int64, false)]);
@@ -182,7 +197,8 @@ mod tests {
 
             let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
             input.mode = mode;
-            let (_, row_cap) = resolve_sql(&mut input).await.unwrap();
+            let sql = resolve_sql(&mut input).await.unwrap();
+            let row_cap = resolve_page(&mut input, &sql, None);
             (input.req.query.from, input.req.query.size, row_cap)
         };
 
@@ -197,5 +213,21 @@ mod tests {
         // The leader caps a whole window that asks for no size.
         let whole = resolve("OFFSET 20", SearchMode::WholeWindow).await;
         assert_eq!(whole, (0, 0, None));
+
+        // An array VRL caps a search with no size, but not one that asks for every row.
+        let array_vrl = SearchVrl::new(Some("#ResultArray#\n."), "resolve_test", vec![]);
+        let row_vrl = SearchVrl::new(Some(".a = 1"), "resolve_test", vec![]);
+        for (vrl, size, expected) in [
+            (&array_vrl, -1, (default + 1, Some(default as usize))),
+            (&array_vrl, QUERY_WITH_NO_LIMIT, (QUERY_WITH_NO_LIMIT, None)),
+            (&row_vrl, -1, (-1, None)),
+        ] {
+            let req = Request::new(r#"SELECT * FROM "default""#, 1, 2).with_size(size);
+            let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
+            input.mode = SearchMode::Partitions;
+            let sql = resolve_sql(&mut input).await.unwrap();
+            let row_cap = resolve_page(&mut input, &sql, vrl.as_ref());
+            assert_eq!((input.req.query.size, row_cap), expected);
+        }
     }
 }
