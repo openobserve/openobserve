@@ -1376,12 +1376,13 @@ describe("useSearchQuery › free text (item 1)", () => {
       const real = await vi.importActual<typeof import("./logsUtils")>("./logsUtils");
       const { logsUtils } = await import("./logsUtils");
       vi.mocked(logsUtils).mockImplementationOnce(() => real.logsUtils() as any);
-      return useSearchQuery(gt).getQueryReq(false) as any;
+      const search = useSearchQuery(gt);
+      return { req: search.getQueryReq(false) as any, search };
     };
 
     it("leaves the size of an OFFSET without a LIMIT to the server, without paging", async () => {
       const sql = `SELECT * FROM "fts_a" WHERE msg = 'a\`b' OFFSET 5`;
-      const req = await sqlReq(sql);
+      const { req } = await sqlReq(sql);
 
       expect(getSql(req)).toBe(sql);
 
@@ -1390,10 +1391,15 @@ describe("useSearchQuery › free text (item 1)", () => {
     });
 
     it("uses the LIMIT as the size, without paging", async () => {
-      const req = await sqlReq('SELECT * FROM "fts_a" LIMIT 10 OFFSET 5');
+      const { req, search } = await sqlReq('SELECT * FROM "fts_a" LIMIT 10 OFFSET 5');
 
       expect(req.query.size).toBe(10);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
+
+      // Building a payload that no search runs, as for a search job, keeps the shown rows.
+      mockState.searchObj.data.queryResults = { hits: [{ a: 1 }] };
+      search.buildSearch();
+      expect(mockState.searchObj.data.queryResults.hits).toEqual([{ a: 1 }]);
     });
   });
 
