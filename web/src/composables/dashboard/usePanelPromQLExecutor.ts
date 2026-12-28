@@ -177,6 +177,7 @@ export const usePanelPromQLExecutor = (ctx: {
       // A failed stream leaves its series out, so the panel must not be cached as whole.
       let anyStreamFailed = false;
       let anyStreamSucceeded = false;
+      const failedQueries = new Set<number>();
       let lastStreamError: { message: string; code: string | number } | null = null;
       // The other queries still draw, so a failure covers the panel only when no stream succeeded.
       const settleStreamFailures = () => {
@@ -452,7 +453,9 @@ export const usePanelPromQLExecutor = (ctx: {
                   message: promqlErrorMessage(parsed, fallback),
                   code: parsed.code ?? "",
                 };
-                if (!state.queryFailures.includes(lastStreamError.message)) {
+                // One entry per panel query, so its time-shifted runs never count twice.
+                if (!failedQueries.has(panelQueryIndex)) {
+                  failedQueries.add(panelQueryIndex);
                   state.queryFailures = [...state.queryFailures, lastStreamError.message];
                 }
 

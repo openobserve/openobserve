@@ -265,8 +265,8 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
       ),
       title: t("dashboard.panelErrorButtons.queryFailedTitle"),
       body: t("dashboard.panelErrorButtons.queryFailedBody"),
-      details: failures,
-      copyText: failures.join("\n"),
+      details: [...new Set(failures)],
+      copyText: [...new Set(failures)].join("\n"),
     });
   }
 

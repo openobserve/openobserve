@@ -171,7 +171,7 @@ export const usePanelDataLoader = (
       message: "",
       code: "" as string | number,
     },
-    // Errors of queries that failed while another query of the panel still drew.
+    // One error per query that failed while another query of the panel still drew.
     queryFailures: [] as string[],
     metadata: {
       queries: [] as any,

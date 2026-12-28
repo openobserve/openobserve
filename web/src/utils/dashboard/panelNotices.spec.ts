@@ -127,4 +127,11 @@ describe("buildPanelNotices with a failed query (o2-enterprise#4381)", () => {
     expect(String(notice.chipLabel)).toBe("2 queries failed");
     expect(buildPanelNotices({ queryFailures: [] }, gt)).toEqual([]);
   });
+
+  it("counts two queries with the same error as two, and lists the error once", () => {
+    const [notice] = buildPanelNotices({ queryFailures: ["boom", "boom"] }, gt);
+    expect(String(notice.chipLabel)).toBe("2 queries failed");
+    expect(notice.details).toEqual(["boom"]);
+    expect(notice.copyText).toBe("boom");
+  });
 });

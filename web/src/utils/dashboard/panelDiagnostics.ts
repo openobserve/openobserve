@@ -45,7 +45,7 @@ export interface PanelDiagnostics {
   rowsCapped: boolean;
   partialReasons: string[];
   functionErrors: string[];
-  /** Errors of queries that failed while the panel's other queries still drew. */
+  /** One error per query that failed while the panel's other queries still drew. */
   queryFailures: string[];
 }
 

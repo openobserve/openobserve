@@ -601,16 +601,20 @@ describe("streaming PromQL errors reach the user as sentences", () => {
 });
 
 describe("one failed query among several (o2-enterprise#4381)", () => {
-  const twoQueries = async () => {
-    const panelSchema = makePanelSchema([
+  const twoQueries = async (
+    queries: any[] = [
       { query: "sum(vector(1)) +", config: {} },
       { query: "vector(75)", config: {} },
-    ]);
+    ],
+  ) => {
+    const panelSchema = makePanelSchema(queries);
     const { ctx, state, fetchQueryDataWithHttpStream, saveCurrentStateToCache } = makeCtx({
       panelSchema,
     });
     const handlers: any[] = [];
-    (fetchQueryDataWithHttpStream as any).mockImplementation((_payload: any, h: any) => {
+    const payloads: any[] = [];
+    (fetchQueryDataWithHttpStream as any).mockImplementation((payload: any, h: any) => {
+      payloads.push(payload);
       handlers.push(h);
     });
     const { executePromQL } = usePanelPromQLExecutor(ctx as any);
@@ -624,7 +628,7 @@ describe("one failed query among several (o2-enterprise#4381)", () => {
       );
       handlers[index].complete({}, {});
     };
-    return { state, fail, succeed, saveCurrentStateToCache };
+    return { state, fail, succeed, saveCurrentStateToCache, payloads };
   };
 
   it("keeps the other query's data and reports the failure when the error comes first", async () => {
@@ -647,6 +651,34 @@ describe("one failed query among several (o2-enterprise#4381)", () => {
     fail(0);
 
     expect(state.errorDetail.message).toBe("");
+    expect(state.queryFailures).toEqual(["invalid promql query"]);
+  });
+
+  it("counts two queries that fail with the same error as two failed queries", async () => {
+    const { state, fail, succeed } = await twoQueries([
+      { query: "sum(vector(1)) +", config: {} },
+      { query: "sum(vector(2)) +", config: {} },
+      { query: "vector(75)", config: {} },
+    ]);
+
+    fail(0);
+    fail(1);
+    succeed(2);
+
+    expect(state.queryFailures).toEqual(["invalid promql query", "invalid promql query"]);
+  });
+
+  it("counts a query once when its time-shifted run fails as well", async () => {
+    const { state, fail, succeed, payloads } = await twoQueries([
+      { query: "sum(vector(1)) +", config: { time_shift: [{ offSet: "1d" }] } },
+      { query: "vector(75)", config: {} },
+    ]);
+
+    payloads.forEach((payload, index) =>
+      payload.queryReq.query === "vector(75)" ? succeed(index) : fail(index),
+    );
+
+    expect(payloads).toHaveLength(3);
     expect(state.queryFailures).toEqual(["invalid promql query"]);
   });
 
