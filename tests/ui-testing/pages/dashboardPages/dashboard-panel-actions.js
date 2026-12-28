@@ -1514,6 +1514,20 @@ export default class DashboardactionPage {
     return slice;
   }
 
+  // On a loaded runner the config sidebar's resize redraws the chart at its root after any quiet window, undoing the click.
+  // Clicking again is safe: ECharts ignores a click on the slice that is already the root.
+  async rerootSunburstToLargestSlice(ringDepth = 1, timeout = 60000) {
+    let clicked = null;
+    await expect(async () => {
+      clicked = await this.clickLargestSunburstSlice(ringDepth);
+      await expect
+        .poll(async () => (await this.getSunburstState())?.viewRoot, { timeout: 5000 })
+        .toBe(clicked.name);
+      expect((await this.waitForSettledSunburst())?.viewRoot).toBe(clicked.name);
+    }).toPass({ timeout });
+    return clicked;
+  }
+
   // A funnel is canvas-painted too: each stage is an ECharts polygon, so its drawn centre (page coordinates)
   // and its rendered label text are read off the live instance. Stages come back in data (query) order.
   async getFunnelState(scopeSelector = this.chartRendererSelector) {

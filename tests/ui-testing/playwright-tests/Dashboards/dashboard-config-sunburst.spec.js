@@ -143,10 +143,9 @@ test.describe("ConfigPanel — Sunburst Settings", () => {
       const innerNames = before.slices.filter((s) => s.depth === 1).map((s) => s.name);
       expect(innerNames.length).toBeGreaterThan(1);
 
-      const clicked = await actions.clickLargestSunburstSlice(1);
-      testLogger.info("Clicked sunburst slice", { name: clicked.name });
+      const clicked = await actions.rerootSunburstToLargestSlice(1);
+      testLogger.info("Re-rooted sunburst to slice", { name: clicked.name });
 
-      await expect.poll(async () => (await actions.getSunburstState())?.viewRoot).toBe(clicked.name);
       // Once re-rooted, the other inner-ring slices are no longer drawn.
       await expect
         .poll(async () => {
