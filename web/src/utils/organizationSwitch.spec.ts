@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
-import { switchOrganizationConfirmed } from "./organizationSwitch";
+import { organizationRepairs, switchOrganizationConfirmed } from "./organizationSwitch";
 
 const assistant = vi.hoisted(() => ({ onOrgSwitch: vi.fn() }));
 vi.mock("@/composables/assistant", () => ({
@@ -91,6 +91,30 @@ describe("switchOrganizationConfirmed", () => {
     expect(await switchOrganizationConfirmed(ctx, { identifier: "acme" }, target)).toBe("kept");
     expect(confirmLeave).not.toHaveBeenCalled();
     expect(releaseLeave).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["reloads the page when the repair stays on it", "home", 1],
+    ["leaves the reload to the navigation when the repair opens another page", "license", 0],
+  ])("%s", async (_title, landsOn, reloads) => {
+    const ctx = context();
+    ctx.router.currentRoute.value.query = { org_identifier: "old" };
+    ctx.router.push.mockImplementation(async () => {
+      ctx.router.currentRoute.value = { name: landsOn, query: { org_identifier: "acme" } };
+    });
+    const before = organizationRepairs.value;
+    expect(await switchOrganizationConfirmed(ctx, { identifier: "acme" }, target)).toBe("switched");
+    expect(organizationRepairs.value - before).toBe(reloads);
+  });
+
+  it("does not reload the page when the repair's navigation is refused", async () => {
+    const ctx = context();
+    ctx.router.currentRoute.value.query = { org_identifier: "old" };
+    ctx.router.push.mockResolvedValue({ failed: true });
+    const before = organizationRepairs.value;
+    expect(await switchOrganizationConfirmed(ctx, { identifier: "acme" }, target)).toBe("kept");
+    expect(organizationRepairs.value).toBe(before);
+    expect(releaseLeave).toHaveBeenCalled();
   });
 
   it("goes on to the target after leaving an org-scoped detail page only when asked to", async () => {
