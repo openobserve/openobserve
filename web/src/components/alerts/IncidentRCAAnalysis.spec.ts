@@ -527,7 +527,7 @@ describe("IncidentRCAAnalysis", () => {
   });
 
   describe("TH40 banners from the run summary", () => {
-    // The suite pins TZ=UTC; a zone 5:30 ahead proves the banners format in UTC, not local time.
+    // The suite pins TZ=UTC; a zone 5:30 ahead proves the banners format in the user's zone, not the browser's.
     beforeAll(() => {
       process.env.TZ = "Asia/Kolkata";
     });
@@ -689,6 +689,21 @@ describe("IncidentRCAAnalysis", () => {
         );
       },
     );
+
+    it("tells the cancel time in the user's chosen zone", async () => {
+      const chosen = store.state.timezone;
+      store.state.timezone = "Asia/Tokyo";
+      answers.thread = null;
+      answers.threadStatus = "expired";
+      try {
+        await showPanel(cancelledProps(5));
+        expect(byTest(wrapper, "rca-cancelled-message").text()).toContain(
+          "Cancelled by a.rao at 17:56:20 GMT+9 after 1m00s.",
+        );
+      } finally {
+        store.state.timezone = chosen;
+      }
+    });
   });
 
   describe("analysis bar", () => {

@@ -174,7 +174,7 @@ export function useRcaRunFacts(props: RcaAnalysisSource, threadView: RcaThreadVi
 
   const staleSince = computed(() => (props.rca ? formatRcaClock(props.rca.updated_at) : ""));
 
-  // "Cancelled by <user> at HH:MM:SS UTC after <duration>. <n> of <m> checks finished; …"
+  // "Cancelled by <user> at HH:MM:SS <zone> after <duration>. <n> of <m> checks finished; …"
   const cancelledText = computed<I18nText | null>(() => {
     const rca = props.rca;
     if (!rca || cardState.value !== "cancelled") return null;
@@ -183,7 +183,9 @@ export function useRcaRunFacts(props: RcaAnalysisSource, threadView: RcaThreadVi
     const endedAt = viewed
       ? (viewed.ended_at ?? viewed.started_at)
       : (currentRun.value?.ended_at ?? rca.updated_at);
-    const time = formatTimestampInTimezone(endedAt, "HH:mm:ss", "UTC");
+    const zone = timezone.value;
+    const clock = formatTimestampInTimezone(endedAt, "HH:mm:ss", zone);
+    const time = `${clock} ${timezoneAbbr(zone, new Date(endedAt / 1000))}`;
     const current = props.thread?.run_id === runId ? props.thread : null;
     // The summary can count a step the last thread read did not see yet; it describes the latest run.
     const total = Math.max(current?.steps.length ?? 0, viewed ? 0 : rca.summary.steps);
