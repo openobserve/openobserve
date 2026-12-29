@@ -1568,6 +1568,17 @@ export class AlertsPage {
         testLogger.info('Section tab label verified', { key, text });
     }
 
+    /** Reads the accessible name, so a tab whose visible text is hidden by CSS still has to be named. */
+    async expectSectionTabAccessibleName(key, name) {
+        const tabs = {
+            alertList: this.locators.alertSectionTabAlertList,
+            alertDestinations: this.locators.alertSectionTabAlertDestinations,
+            alertTemplates: this.locators.alertSectionTabAlertTemplates,
+            alertLibrary: this.locators.alertSectionTabAlertLibrary,
+        };
+        await expect(this.page.locator(tabs[key])).toHaveAccessibleName(name, { timeout: 10000 });
+    }
+
     /**
      * Open the Advanced-tab template override OSelect dropdown.
      */
