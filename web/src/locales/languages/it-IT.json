@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "Test not sent: the push service refused {device}. Close and reopen the OpenObserve app on it, then send another test.",
     "deviceTestNotSent": "Test non inviato a {device}: questo server non può ancora inviare push. Contatta l'amministratore di OpenObserve.",
     "deviceRemove": "Rimuovi",
-    "deviceRemoveAsk": "Rimuovere {device}? Non riceverà più notifiche.",
+    "deviceRemoveAsk": "Rimuovere {device}? Verrà disconnesso e non riceverà più notifiche da nessuna delle tue organizzazioni.",
     "deviceRemoved": "{device} rimosso",
     "deviceRemoveFailed": "Impossibile rimuovere {device}",
     "devicesLoadFailed": "Impossibile leggere i telefoni. Aggiorna per riprovare.",

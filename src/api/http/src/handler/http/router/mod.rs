@@ -3946,10 +3946,6 @@ fn oncall_routes(router: Router) -> Router {
             get(oncall::devices::list_member_devices),
         )
         .route(
-            "/{org_id}/oncall/members/{user_email}/devices/{install_id}",
-            delete(oncall::devices::delete_member_device),
-        )
-        .route(
             "/{org_id}/oncall/push/relay",
             get(oncall::devices::get_relay_status),
         )

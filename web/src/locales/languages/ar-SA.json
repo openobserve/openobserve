@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "لم يتم إرسال الاختبار: رفضت خدمة الدفع {device}. أغلق تطبيق OpenObserve وأعد فتحه عليه، ثم أرسل اختبارًا آخر.",
     "deviceTestNotSent": "لم يتم إرسال الاختبار إلى {device}: لا يستطيع هذا الخادم إرسال إشعارات الدفع بعد. اسأل مسؤول OpenObserve.",
     "deviceRemove": "إزالة",
-    "deviceRemoveAsk": "هل تريد إزالة {device}؟ سيتوقف عن استقبال نداءات المناوبة.",
+    "deviceRemoveAsk": "هل تريد إزالة {device}؟ سيتم تسجيل خروجه وسيتوقف عن استقبال نداءات المناوبة من جميع مؤسساتك.",
     "deviceRemoved": "تمت إزالة {device}",
     "deviceRemoveFailed": "تعذّرت إزالة {device}",
     "devicesLoadFailed": "تعذّرت قراءة الهواتف. حدّث الصفحة للمحاولة مجددًا.",

@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "Test niet verzonden: de pushservice heeft {device} geweigerd. Sluit de OpenObserve-app op het apparaat en open deze opnieuw, en stuur dan nog een test.",
     "deviceTestNotSent": "Test niet verzonden naar {device}: deze server kan nog geen pushes versturen. Vraag het je OpenObserve-beheerder.",
     "deviceRemove": "Verwijderen",
-    "deviceRemoveAsk": "{device} verwijderen? Het apparaat ontvangt dan geen oproepen meer.",
+    "deviceRemoveAsk": "{device} verwijderen? Het apparaat wordt afgemeld en ontvangt van geen van je organisaties meer oproepen.",
     "deviceRemoved": "{device} verwijderd",
     "deviceRemoveFailed": "Kon {device} niet verwijderen",
     "devicesLoadFailed": "Kon de telefoons niet ophalen. Vernieuw om het opnieuw te proberen.",

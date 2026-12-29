@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "Nie wysłano testu: usługa push odrzuciła {device}. Zamknij i ponownie otwórz aplikację OpenObserve na tym urządzeniu, a następnie wyślij kolejny test.",
     "deviceTestNotSent": "Nie wysłano testu do {device}: ten serwer nie może jeszcze wysyłać powiadomień push. Skontaktuj się z administratorem OpenObserve.",
     "deviceRemove": "Usuń",
-    "deviceRemoveAsk": "Usunąć {device}? Przestanie otrzymywać wezwania.",
+    "deviceRemoveAsk": "Usunąć {device}? Urządzenie zostanie wylogowane i przestanie otrzymywać wezwania ze wszystkich Twoich organizacji.",
     "deviceRemoved": "Usunięto {device}",
     "deviceRemoveFailed": "Nie udało się usunąć {device}",
     "devicesLoadFailed": "Nie udało się odczytać telefonów. Odśwież, aby spróbować ponownie.",

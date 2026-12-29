@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "테스트를 보내지 못했습니다: 푸시 서비스가 {device}을(를) 거부했습니다. 해당 기기에서 OpenObserve 앱을 닫았다가 다시 연 후 다른 테스트를 보내세요.",
     "deviceTestNotSent": "{device}(으)로 테스트를 보내지 못했습니다: 이 서버는 아직 푸시를 보낼 수 없습니다. OpenObserve 관리자에게 문의하세요.",
     "deviceRemove": "제거",
-    "deviceRemoveAsk": "{device}을(를) 제거할까요? 호출을 받을 수 없게 됩니다.",
+    "deviceRemoveAsk": "{device}을(를) 제거할까요? 로그아웃되며 모든 조직의 호출을 받을 수 없게 됩니다.",
     "deviceRemoved": "{device} 제거됨",
     "deviceRemoveFailed": "{device}을(를) 제거하지 못했습니다",
     "devicesLoadFailed": "휴대폰 목록을 읽지 못했습니다. 새로고침하여 다시 시도하세요.",

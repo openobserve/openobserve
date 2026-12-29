@@ -36,7 +36,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OnCallDeviceList
       v-if="devices.length"
       :devices="devices"
-      can-test
       :busy="testing"
       @test="sendTest"
       @remove="remove"

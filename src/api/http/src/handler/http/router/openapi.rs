@@ -1365,7 +1365,6 @@ struct EnterpriseDatasetPaths;
     openobserve_api_management::request::oncall::create_team,
     openobserve_api_management::request::oncall::create_unavailability,
     openobserve_api_management::request::oncall::delete_contact,
-    openobserve_api_management::request::oncall::devices::delete_member_device,
     openobserve_api_management::request::oncall::devices::delete_my_device,
     openobserve_api_management::request::oncall::devices::get_relay_status,
     openobserve_api_management::request::oncall::devices::list_member_devices,
@@ -1867,6 +1866,17 @@ mod experiment_tests {
         );
         assert!(comparison.responses.responses.contains_key("400"));
         assert!(comparison.responses.responses.contains_key("403"));
+    }
+
+    /// S4: an org admin reads a member's phones; only the owner's own route removes one.
+    #[test]
+    fn oncall_devices_are_removed_only_by_their_owner() {
+        let paths = assemble(ENTERPRISE_DOC_PARTS).paths.paths;
+        let members = "/api/{org_id}/oncall/members/{user_email}/devices";
+        assert!(paths[members].get.is_some());
+        assert!(!paths.contains_key(&format!("{members}/{{install_id}}")));
+        let own = "/api/{org_id}/oncall/my/devices/{install_id}";
+        assert!(paths[own].delete.is_some());
     }
 
     #[test]

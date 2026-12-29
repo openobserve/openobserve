@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "Test gönderilmedi: push hizmeti {device} cihazını reddetti. Üzerindeki OpenObserve uygulamasını kapatıp yeniden açın, ardından yeni bir test gönderin.",
     "deviceTestNotSent": "Test {device} cihazına gönderilmedi: bu sunucu henüz push gönderemiyor. OpenObserve yöneticinize başvurun.",
     "deviceRemove": "Kaldır",
-    "deviceRemoveAsk": "{device} kaldırılsın mı? Artık çağrı almaz.",
+    "deviceRemoveAsk": "{device} kaldırılsın mı? Oturumu kapatılır ve artık kuruluşlarınızın hiçbirinden çağrı almaz.",
     "deviceRemoved": "{device} kaldırıldı",
     "deviceRemoveFailed": "{device} kaldırılamadı",
     "devicesLoadFailed": "Telefonlar okunamadı. Yeniden denemek için yenileyin.",

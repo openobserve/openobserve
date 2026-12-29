@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "未发送测试：推送服务拒绝了 {device}。请在其上关闭并重新打开 OpenObserve 应用，然后再次发送测试。",
     "deviceTestNotSent": "未向 {device} 发送测试：此服务器尚无法发送推送。请联系您的 OpenObserve 管理员。",
     "deviceRemove": "移除",
-    "deviceRemoveAsk": "移除 {device}？它将不再接收呼叫。",
+    "deviceRemoveAsk": "移除 {device}？它将退出登录，并不再接收来自您所有组织的呼叫。",
     "deviceRemoved": "{device} 已移除",
     "deviceRemoveFailed": "无法移除 {device}",
     "devicesLoadFailed": "无法读取手机列表。请刷新重试。",

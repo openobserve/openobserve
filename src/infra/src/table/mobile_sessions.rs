@@ -74,9 +74,18 @@ pub async fn issue_for_login(session: &MobileSession, now: i64) -> Result<String
     issue_for_login_in(get_orm_client_rw().await, session, now).await
 }
 
-/// Revokes one session; `false` when it was already revoked or is gone. [strong]
-pub async fn revoke(id: &str, now: i64) -> Result<bool, errors::Error> {
-    revoke_in(get_orm_client_rw().await, Column::Id.eq(id), now).await
+/// Revokes one session, already revoked or not; `false` when it is gone or a newer sign-in owns it.
+/// [strong]
+pub async fn revoke(id: &str, device_public_key: &str, now: i64) -> Result<bool, errors::Error> {
+    // A sign-in keeps the row's id and brings a new device key; a refresh keeps the key.
+    let revoked = Entity::update_many()
+        .col_expr(Column::RevokedAt, Expr::value(Some(now)))
+        .filter(Column::Id.eq(id))
+        .filter(Column::DevicePublicKey.eq(device_public_key))
+        .exec(get_orm_client_rw().await)
+        .await?
+        .rows_affected;
+    Ok(revoked > 0)
 }
 
 /// Revokes `user_email`'s session on `install_id`; `false` when none was live. [strong]

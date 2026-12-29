@@ -30566,7 +30566,7 @@
     "deviceTestTokenInvalid": "未傳送測試：推播服務拒絕了 {device}。請在該裝置上關閉並重新開啟 OpenObserve 應用程式，然後再傳送一次測試。",
     "deviceTestNotSent": "未傳送測試至 {device}：此伺服器尚無法傳送推播。請聯絡您的 OpenObserve 管理員。",
     "deviceRemove": "移除",
-    "deviceRemoveAsk": "要移除 {device} 嗎？它將不再接收通知。",
+    "deviceRemoveAsk": "要移除 {device} 嗎？它將被登出，且不再接收來自您所有組織的通知。",
     "deviceRemoved": "已移除 {device}",
     "deviceRemoveFailed": "無法移除 {device}",
     "devicesLoadFailed": "無法讀取手機清單。請重新整理以再試一次。",

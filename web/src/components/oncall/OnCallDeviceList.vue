@@ -39,9 +39,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ deviceStatus(device, t).label }}
         </OTag>
-        <span class="ms-auto flex items-center gap-1">
+        <span v-if="!readonly" class="ms-auto flex items-center gap-1">
           <OButton
-            v-if="canTest"
             variant="outline"
             size="xs"
             :loading="busy === device.install_id"
@@ -112,8 +111,8 @@ import { deviceStatus, ringThroughLine, signOutLine, staleLine } from "@/utils/o
 
 defineProps<{
   devices: DeviceView[];
-  /** Only the owner may send a test; an admin's view leaves it out. */
-  canTest?: boolean;
+  /** Only the owner may test or remove a phone; an admin's view offers neither. */
+  readonly?: boolean;
   /** The install a test is running for. */
   busy?: string | null;
 }>();

@@ -948,19 +948,6 @@ const oncall = {
       `/api/${org_identifier}/oncall/members/${encodeURIComponent(user_email)}/devices`,
     ),
 
-  deleteMemberDevice: ({
-    org_identifier,
-    user_email,
-    install_id,
-  }: {
-    org_identifier: string;
-    user_email: string;
-    install_id: string;
-  }) =>
-    http().delete<{ deleted: boolean }>(
-      `/api/${org_identifier}/oncall/members/${encodeURIComponent(user_email)}/devices/${encodeURIComponent(install_id)}`,
-    ),
-
   /// The server refuses any email but the caller's own (403), so only the signed-in user's is passed.
   getContact: ({ org_identifier, user_email }: { org_identifier: string; user_email: string }) =>
     http().get<Contact>(`/api/${org_identifier}/oncall/contacts/${encodeURIComponent(user_email)}`),

@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "テストを送信できませんでした：プッシュサービスが {device} を拒否しました。そのデバイスで OpenObserve アプリを閉じて開き直し、もう一度テストを送信してください。",
     "deviceTestNotSent": "{device} にテストを送信できませんでした：このサーバーはまだプッシュを送信できません。OpenObserve 管理者にお問い合わせください。",
     "deviceRemove": "削除",
-    "deviceRemoveAsk": "{device} を削除しますか？呼び出しを受け取れなくなります。",
+    "deviceRemoveAsk": "{device} を削除しますか？サインアウトされ、所属するすべての組織からの呼び出しを受け取れなくなります。",
     "deviceRemoved": "{device} を削除しました",
     "deviceRemoveFailed": "{device} を削除できませんでした",
     "devicesLoadFailed": "スマートフォンを読み込めませんでした。更新して再試行してください。",

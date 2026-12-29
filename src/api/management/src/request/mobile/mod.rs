@@ -501,7 +501,7 @@ pub async fn pair(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     operation_id = "SignOutMobileApp",
     summary = "Sign this app install out and delete its device registrations",
     security(("Authorization" = [])),
-    description = "Needs `Authorization: Bearer o2m.…` and a proof made with the session's device key.",
+    description = "Needs `Authorization: Bearer o2m.…` and a proof made with the session's device key. The session may already have expired or been revoked.",
     responses(
         (status = 204, description = "Signed out"),
         (status = 401, description = "`invalid_token`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
@@ -845,41 +845,20 @@ async fn refresh_call(
 
 #[cfg(feature = "enterprise")]
 async fn sign_out_call(req: Request, write: &impl AsyncFn(AuditMessage)) -> Response {
-    use o2_enterprise::enterprise::oncall::{mobile, replicate::push_device_deleted};
+    use o2_enterprise::enterprise::oncall::replicate::push_device_deleted;
 
-    let path_and_query = path_and_query(req.extensions(), req.uri());
     let call = AppCall::new(req.extensions().get::<RealIp>().copied(), req.headers());
     let (parts, body) = req.into_parts();
     let now = config::utils::time::now_micros();
-    let now_secs = now / 1_000_000;
-    let Some(token) = mobile_bearer(&parts.headers) else {
-        return coded(StatusCode::UNAUTHORIZED, "invalid_token");
+    let session = match admit_sign_out(&parts, body, now, phone_proof_problem).await {
+        Ok(session) => session,
+        Err(refused) => return refused,
     };
-    let session = match live_session(token, now).await {
-        Ok(Some(session)) => session,
-        Ok(None) => return coded(StatusCode::UNAUTHORIZED, "invalid_token"),
-        Err(e) => return internal_error("sign_out", &e),
-    };
-    let Some(body) = read_body(body).await else {
-        return coded(StatusCode::BAD_REQUEST, "invalid_request");
-    };
-    let check = mobile::verify(
-        &parts.headers,
-        parts.method.as_str(),
-        &path_and_query,
-        &body,
-        &session.device_public_key,
-        Some(token),
-        now_secs,
-    );
-    if let Some(problem) = proof_problem(check) {
-        return (StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response();
-    }
     let publish = async |org: &str, email: &str, install: &str| {
         push_device_deleted(org, email, install).await;
     };
     match end_session(&session, now, publish).await {
-        Ok(_) => {
+        Ok(()) => {
             let res = StatusCode::NO_CONTENT.into_response();
             let named = AppRouteAudit::session(MobileAuditEvent::SignedOut, &session);
             record(Some(named), &call, res.status(), write).await;
@@ -1318,28 +1297,62 @@ async fn live_session(
     token: &str,
     now: i64,
 ) -> Result<Option<MobileSession>, infra::errors::Error> {
-    Ok(
-        infra::table::mobile_sessions::get_by_access_hash(&hash_secret(token))
-            .await?
-            .filter(|s| s.access_live(now)),
-    )
+    Ok(known_session(token).await?.filter(|s| s.access_live(now)))
 }
 
-/// Deletes the install's rows in every org, publishes each, then revokes. [weak: a retry finishes]
+/// The session whose current access token is `token`, live or ended. [strong: reads only]
+#[cfg(any(feature = "enterprise", test))]
+async fn known_session(token: &str) -> Result<Option<MobileSession>, infra::errors::Error> {
+    infra::table::mobile_sessions::get_by_access_hash(&hash_secret(token)).await
+}
+
+/// The session a sign-out names, once its body reads and its proof holds. [strong: reads only]
+#[cfg(any(feature = "enterprise", test))]
+async fn admit_sign_out(
+    parts: &Parts,
+    body: Body,
+    now: i64,
+    proof: impl Fn(&Parts, &MobileSession, &str, &[u8], i64) -> Option<ProofError>,
+) -> Result<MobileSession, Response> {
+    let now_secs = now / 1_000_000;
+    let Some(token) = mobile_bearer(&parts.headers) else {
+        return Err(coded(StatusCode::UNAUTHORIZED, "invalid_token"));
+    };
+    // An ended session signs out too, or its registrations would keep getting pages.
+    let session = match known_session(token).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return Err(coded(StatusCode::UNAUTHORIZED, "invalid_token")),
+        Err(e) => return Err(internal_error("sign_out", &e)),
+    };
+    let Some(body) = read_body(body).await else {
+        return Err(coded(StatusCode::BAD_REQUEST, "invalid_request"));
+    };
+    if let Some(problem) = proof(parts, &session, token, &body, now_secs) {
+        return Err((StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response());
+    }
+    Ok(session)
+}
+
+/// Revokes, then deletes and publishes the install's row in every org. [weak: a retry finishes]
 #[cfg(any(feature = "enterprise", test))]
 async fn end_session(
     session: &MobileSession,
     now: i64,
     publish: impl AsyncFn(&str, &str, &str),
-) -> Result<Vec<String>, infra::errors::Error> {
-    let orgs =
+) -> Result<(), infra::errors::Error> {
+    use infra::table::mobile_sessions;
+
+    // Revoked first: a newer sign-in on this phone owns the session and its rows by now.
+    if !mobile_sessions::revoke(&session.id, &session.device_public_key, now).await? {
+        return Ok(());
+    }
+    let deleted =
         infra::table::oncall_push_devices::delete_install(&session.user_email, &session.install_id)
             .await?;
-    for org in &orgs {
-        publish(org, &session.user_email, &session.install_id).await;
+    for device in &deleted {
+        publish(&device.org_id, &session.user_email, &session.install_id).await;
     }
-    infra::table::mobile_sessions::revoke(&session.id, now).await?;
-    Ok(orgs)
+    Ok(())
 }
 
 /// Endpoint 6's order for a phone call, then ends a pending previous refresh token. [strong]
@@ -2076,7 +2089,7 @@ pub(crate) mod tests {
             .unwrap();
         let published = RefCell::new(Vec::new());
 
-        let orgs = end_session(&session, now(), async |o: &str, e: &str, i: &str| {
+        end_session(&session, now(), async |o: &str, e: &str, i: &str| {
             published.borrow_mut().push(format!("{o}|{e}|{i}"));
         })
         .await
@@ -2090,13 +2103,84 @@ pub(crate) mod tests {
         ];
         want.sort();
         assert_eq!(published, want, "one publish per org row deleted");
-        assert_eq!(orgs.len(), 2, "{orgs:?}");
         assert!(!live(&issued).await, "the token is dead");
         let left = infra::table::oncall_push_devices::list_for(&org, &owner)
             .await
             .unwrap();
         assert_eq!(left.len(), 1, "the other install stays");
         assert_eq!(left[0].install_id, "i_2");
+    }
+
+    /// A sign-out that finishes late leaves a newer sign-in on the phone alone; a refresh does not
+    /// save it.
+    #[tokio::test]
+    async fn test_a_late_sign_out_spares_a_newer_sign_in_but_not_a_refresh() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_signout_late_{}", now());
+        let owner = format!("ana_{org}@o2.ai");
+        for (install, new_key, survives) in [("i_1", "k_new", true), ("i_2", "k_old", false)] {
+            let old = session_for(&paired(&org, &owner, install, "k_old").await).await;
+            let new = paired(&org, &owner, install, new_key).await;
+            infra::table::oncall_push_devices::put_replica(&device(&org, &owner, install))
+                .await
+                .unwrap();
+
+            end_session(&old, now(), async |_, _, _| {}).await.unwrap();
+
+            assert_eq!(live(&new).await, survives, "{install}");
+            let rows = infra::table::oncall_push_devices::list_for(&org, &owner)
+                .await
+                .unwrap();
+            let kept = rows.iter().any(|d| d.install_id == install);
+            assert_eq!(kept, survives, "{install}");
+        }
+    }
+
+    /// S3: a known token of an expired or revoked session still signs out, if its proof is good.
+    #[tokio::test]
+    async fn test_sign_out_is_admitted_on_an_ended_session() {
+        if !meta_store().await {
+            return;
+        }
+        let at = now();
+        let org = format!("t_signout_ended_{at}");
+        let owner = format!("ana_{org}@o2.ai");
+        let expired = paired(&org, &owner, "i_1", "k1").await;
+        let revoked = paired(&org, &owner, "i_2", "k2").await;
+        let past_expiry = session_for(&expired).await.access_expires_at;
+        let to_revoke = session_for(&revoked).await;
+        infra::table::mobile_sessions::revoke(&to_revoke.id, &to_revoke.device_public_key, at)
+            .await
+            .unwrap();
+        let (expired, revoked) = (expired.access_token, revoked.access_token);
+        let invalid_token = r#"{"error":"invalid_token"}"#;
+        let proof_invalid = r#"{"error":"proof_invalid"}"#;
+
+        for (why, token, when, problem, want) in [
+            ("expired", expired.as_str(), past_expiry, None, Ok("i_1")),
+            ("revoked", &revoked, at, None, Ok("i_2")),
+            ("unknown", "o2m.unknown", at, None, Err(invalid_token)),
+            (
+                "revoked, bad proof",
+                &revoked,
+                at,
+                Some(ProofError::Invalid),
+                Err(proof_invalid),
+            ),
+        ] {
+            let parts = phone_parts(Some(token));
+            let proof = |_: &Parts, _: &MobileSession, _: &str, _: &[u8], _: i64| problem;
+            let got = match admit_sign_out(&parts, Body::empty(), when, proof).await {
+                Ok(session) => Ok(session.install_id),
+                Err(refused) => Err(answer_of(refused).await),
+            };
+            let want = want
+                .map(String::from)
+                .map_err(|body| (StatusCode::UNAUTHORIZED, body.to_string()));
+            assert_eq!(got, want, "{why}");
+        }
     }
 
     fn login_request(email: &str, install: &str, key: &str) -> LoginRequest {
@@ -2462,7 +2546,7 @@ pub(crate) mod tests {
         assert_eq!(refresh("o2mr.unknown").await, RefreshAnswer::InvalidGrant);
 
         let session = session_of(&issued.access_token).await;
-        infra::table::mobile_sessions::revoke(&session.id, now())
+        infra::table::mobile_sessions::revoke(&session.id, &session.device_public_key, now())
             .await
             .unwrap();
         assert_eq!(
@@ -2759,10 +2843,10 @@ pub(crate) mod tests {
         assert_eq!(prev_of(&current).await, None);
     }
 
-    /// Endpoint 6 without a live `o2m.` token is 401 `invalid_token` before the body or proof.
+    /// Endpoint 6 without a known `o2m.` token is 401 `invalid_token` before the body or proof.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
-    async fn test_sign_out_without_a_live_mobile_token_is_401() {
+    async fn test_sign_out_without_a_known_mobile_token_is_401() {
         let mut cases = vec![None, Some("Bearer o2dt.e30.bWFj"), Some("Basic YTpi")];
         if meta_store().await {
             cases.push(Some("Bearer o2m.unknown"));

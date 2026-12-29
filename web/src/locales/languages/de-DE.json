@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "Test nicht gesendet: Der Push-Dienst hat {device} abgelehnt. Schließen Sie die OpenObserve-App auf dem Gerät und öffnen Sie sie erneut, dann senden Sie einen weiteren Test.",
     "deviceTestNotSent": "Test nicht an {device} gesendet: Dieser Server kann noch keine Push-Benachrichtigungen senden. Wenden Sie sich an Ihren OpenObserve-Administrator.",
     "deviceRemove": "Entfernen",
-    "deviceRemoveAsk": "{device} entfernen? Es erhält dann keine Alarmierungen mehr.",
+    "deviceRemoveAsk": "{device} entfernen? Das Gerät wird abgemeldet und erhält von keiner Ihrer Organisationen mehr Alarmierungen.",
     "deviceRemoved": "{device} entfernt",
     "deviceRemoveFailed": "{device} konnte nicht entfernt werden",
     "devicesLoadFailed": "Die Telefone konnten nicht gelesen werden. Aktualisieren Sie, um es erneut zu versuchen.",

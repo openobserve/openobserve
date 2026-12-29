@@ -30571,7 +30571,7 @@
     "deviceTestTokenInvalid": "Test non envoyé : le service de notifications push a refusé {device}. Fermez puis rouvrez l'application OpenObserve sur cet appareil, puis envoyez un autre test.",
     "deviceTestNotSent": "Test non envoyé à {device} : ce serveur ne peut pas encore envoyer de notifications push. Contactez votre administrateur OpenObserve.",
     "deviceRemove": "Supprimer",
-    "deviceRemoveAsk": "Supprimer {device} ? Cet appareil ne recevra plus de notifications.",
+    "deviceRemoveAsk": "Supprimer {device} ? Cet appareil sera déconnecté et ne recevra plus de notifications d'aucune de vos organisations.",
     "deviceRemoved": "{device} supprimé",
     "deviceRemoveFailed": "Impossible de supprimer {device}",
     "devicesLoadFailed": "Impossible de lire les téléphones. Actualisez pour réessayer.",

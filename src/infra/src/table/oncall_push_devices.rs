@@ -18,10 +18,10 @@
 use config::meta::oncall::{PushDevice, REPLACED, device_reachable, replacement_targets};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    TransactionTrait, sea_query::Expr,
+    QuerySelect, TransactionTrait, sea_query::Expr,
 };
 
-use super::entity::oncall_push_devices;
+use super::entity::{mobile_sessions, oncall_push_devices};
 use crate::{db::get_orm_client_rw, errors};
 
 /// A registration "It rang" just verified, and the rows it replaced, as stored.
@@ -50,17 +50,22 @@ pub async fn put_replica(device: &PushDevice) -> Result<(), errors::Error> {
     put_replica_in(get_orm_client_rw().await, device).await
 }
 
-/// Deletes one person's install in every org; returns those orgs, oldest row first. [strong]
+/// Deletes one person's install in every org; returns the deleted rows, oldest first. [strong]
 pub async fn delete_install(
     user_email: &str,
     install_id: &str,
-) -> Result<Vec<String>, errors::Error> {
+) -> Result<Vec<PushDevice>, errors::Error> {
     delete_install_in(get_orm_client_rw().await, user_email, install_id).await
 }
 
 /// Writes the caller's own registration, replacing its install's row under another id. [strong]
 pub async fn upsert_own(device: &PushDevice) -> Result<(), errors::Error> {
     put_replica_in(get_orm_client_rw().await, device).await
+}
+
+/// `upsert_own` under the device's live session; `false`, writing nothing, when it ended. [strong]
+pub async fn upsert_in_session(device: &PushDevice) -> Result<bool, errors::Error> {
+    upsert_in_session_in(get_orm_client_rw().await, device).await
 }
 
 /// Disables the install row still holding `push_token`; `false` when there is none. [strong]
@@ -152,6 +157,26 @@ async fn set_verified_in<C: ConnectionTrait>(
     Ok(updated.rows_affected > 0)
 }
 
+async fn upsert_in_session_in<C: TransactionTrait>(
+    db: &C,
+    device: &PushDevice,
+) -> Result<bool, errors::Error> {
+    let txn = db.begin().await?;
+    // Locked, so a sign-out either is seen here or deletes the row written here.
+    let session = mobile_sessions::Entity::find()
+        .filter(mobile_sessions::Column::Id.eq(device.session_id.as_deref()))
+        .filter(mobile_sessions::Column::RevokedAt.is_null())
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
+    if session.is_none() {
+        return Ok(false);
+    }
+    put_replica_in(&txn, device).await?;
+    txn.commit().await?;
+    Ok(true)
+}
+
 async fn verify_and_replace_in<C: TransactionTrait>(
     db: &C,
     id: &str,
@@ -232,10 +257,10 @@ async fn delete_install_in<C: TransactionTrait>(
     db: &C,
     user_email: &str,
     install_id: &str,
-) -> Result<Vec<String>, errors::Error> {
+) -> Result<Vec<PushDevice>, errors::Error> {
     let email = user_email.to_lowercase();
     let txn = db.begin().await?;
-    let orgs = oncall_push_devices::Entity::find()
+    let deleted = oncall_push_devices::Entity::find()
         .filter(oncall_push_devices::Column::UserEmail.eq(&email))
         .filter(oncall_push_devices::Column::InstallId.eq(install_id))
         .order_by_asc(oncall_push_devices::Column::CreatedAt)
@@ -243,7 +268,7 @@ async fn delete_install_in<C: TransactionTrait>(
         .all(&txn)
         .await?
         .into_iter()
-        .map(|d| d.org_id)
+        .map(to_device)
         .collect();
     oncall_push_devices::Entity::delete_many()
         .filter(oncall_push_devices::Column::UserEmail.eq(&email))
@@ -251,7 +276,7 @@ async fn delete_install_in<C: TransactionTrait>(
         .exec(&txn)
         .await?;
     txn.commit().await?;
-    Ok(orgs)
+    Ok(deleted)
 }
 
 async fn delete_for_user_in_org_in<C: TransactionTrait>(
@@ -691,7 +716,7 @@ mod tests {
         assert_eq!(get_by_id_in(&db, "d_1").await.unwrap(), Some(row));
     }
 
-    /// A2a-R10: sign-out deletes the person's install in every org and names each org once.
+    /// A2a-R10: sign-out deletes the person's install in every org and returns each row once.
     #[tokio::test]
     async fn test_delete_install_removes_that_install_in_every_org() {
         let db = db().await;
@@ -704,9 +729,10 @@ mod tests {
             put_replica_in(&db, &d).await.unwrap();
         }
 
-        let orgs = delete_install_in(&db, "Ana@o2.ai", "i_1").await.unwrap();
+        let deleted = delete_install_in(&db, "Ana@o2.ai", "i_1").await.unwrap();
 
-        assert_eq!(orgs, vec!["acme", "beta"]);
+        let deleted: Vec<_> = deleted.into_iter().map(|d| d.id).collect();
+        assert_eq!(deleted, ["d_1", "d_2"]);
         assert_eq!(ids(&db, "acme", "ana@o2.ai").await, vec!["d_3"]);
         assert!(ids(&db, "beta", "ana@o2.ai").await.is_empty());
         assert_eq!(ids(&db, "acme", "bo@o2.ai").await, vec!["d_4"]);

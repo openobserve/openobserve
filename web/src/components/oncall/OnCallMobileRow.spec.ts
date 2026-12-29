@@ -178,7 +178,7 @@ describe("OnCallMobileRow", () => {
     await wrapper.find('[data-test="oncall-device-remove-i_1"]').trigger("click");
     expect(service.deleteMyDevice).not.toHaveBeenCalled();
     expect(wrapper.find('[data-test="oncall-device-remove-ask-i_1"]').text()).toContain(
-      "Remove Pixel 8? It stops getting pages.",
+      "Remove Pixel 8? It is signed out and stops getting pages from all your organisations.",
     );
     service.listMyDevices.mockResolvedValue(axiosReply({ devices: [] }));
     await wrapper.find('[data-test="oncall-device-remove-yes-i_1"]').trigger("click");
