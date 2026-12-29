@@ -715,6 +715,7 @@ jobs:
           filter: blob:none
       - name: Selection contract tests
         run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js .github/scripts/extract-recovered.test.js .github/scripts/rum-sdk-bump.test.js
+      - run: bash .github/scripts/chromium-deps-ready.test.sh
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
@@ -882,13 +883,6 @@ jobs:
       # or move a spec, edit that JSON file — do NOT hand-edit a matrix here.
       matrix: ${{ fromJSON(needs.generate_matrix.outputs.matrix) }}
     steps:
-      - name: Kill background apt processes
-        run: |
-          sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true
-          sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
-          sudo systemctl disable apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true
-          sudo flock --wait 30 /var/lib/dpkg/lock-frontend true 2>/dev/null || true
-
       - name: Clone the current repo
         uses: actions/checkout@v5
 
@@ -1055,25 +1049,32 @@ jobs:
           echo "DL_ADDRESS=${DL_ADDRESS}" >> .env
           echo "DL_MEMBERS=${DL_MEMBERS}" >> .env
           mv .env tests/ui-testing
-          cd tests/ui-testing && npm ci
+          cd tests/ui-testing
+          setup_start=$SECONDS
+          npm ci --prefer-offline
+          echo "npm installation took $((SECONDS - setup_start))s"
+          setup_start=$SECONDS
 
-          # Install apt system dependencies (always needed).
-          # azure.archive.ubuntu.com intermittently times out fetching font/lib
-          # packages, which makes `install-deps` exit 100 and fails the whole job.
-          # Give apt its own per-fetch retries and wrap the call in a backoff loop.
-          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/99retries >/dev/null
-          for attempt in 1 2 3; do
-            if npx playwright install-deps chromium; then
-              echo "install-deps succeeded on attempt ${attempt}"
-              break
-            fi
-            if [ "${attempt}" = 3 ]; then
-              echo "::error::playwright install-deps chromium failed after 3 attempts"
-              exit 1
-            fi
-            echo "install-deps attempt ${attempt} failed; retrying in $((attempt * 20))s"
-            sleep $((attempt * 20))
-          done
+          if ! bash ../../.github/scripts/chromium-deps-ready.sh; then
+            sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true
+            sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
+            sudo systemctl disable apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true
+            sudo flock --wait 30 /var/lib/dpkg/lock-frontend true 2>/dev/null || true
+            # Ubuntu mirrors intermittently time out on fonts and browser dependencies.
+            echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/99retries >/dev/null
+            for attempt in 1 2 3; do
+              if npx playwright install-deps chromium; then
+                echo "install-deps succeeded on attempt ${attempt}"
+                break
+              fi
+              if [ "${attempt}" = 3 ]; then
+                echo "::error::playwright install-deps chromium failed after 3 attempts"
+                exit 1
+              fi
+              echo "install-deps attempt ${attempt} failed; retrying in $((attempt * 20))s"
+              sleep $((attempt * 20))
+            done
+          fi
 
           # Get revision from playwright's own metadata
           CHROMIUM_REV=$(node -pe "
@@ -1086,7 +1087,7 @@ jobs:
             local BINARY="$2"
             local ZIP_PATH="$3"
             local DIR="$HOME/.cache/ms-playwright/${NAME}-${CHROMIUM_REV}"
-            if [ -f "${DIR}/INSTALLATION_COMPLETE" ]; then
+            if [ -f "${DIR}/INSTALLATION_COMPLETE" ] && [[ -x "$DIR/chrome-linux/$BINARY" ]]; then
               echo "${NAME} already installed (cache hit)"; return 0
             fi
             rm -rf "${DIR}"
@@ -1099,8 +1100,9 @@ jobs:
             rm -f "/tmp/${NAME}.zip"
             find "${DIR}" -name "${BINARY}" -type f -exec chmod 755 {} \;
             find "${DIR}" -name 'chrome_sandbox' -type f -exec chmod 4755 {} \; 2>/dev/null || true
+            test -x "$DIR/chrome-linux/$BINARY"
             touch "${DIR}/INSTALLATION_COMPLETE"
-            echo "${NAME} installed: $(ls ${DIR}/)"
+            echo "${NAME} installed: $(ls "${DIR}/")"
           }
 
           install_browser "chromium" "chrome" \
@@ -1108,6 +1110,9 @@ jobs:
           install_browser "chromium_headless_shell" "headless_shell" \
             "chromium/${CHROMIUM_REV}/chromium-headless-shell-linux.zip"
 
+          echo "Browser setup took $((SECONDS - setup_start))s"
+          SECONDS=0
+          trap 'echo "Test phase took ${SECONDS}s"' EXIT
           # Get list of files to run using join function
           FILE_LIST="${{ join(matrix.run_files, ' ') }}"
           echo "DEBUG: FILE_LIST = $FILE_LIST"
@@ -1630,7 +1635,7 @@ jobs:
   playwright_summary:
     # A mirror may wait for the auto-merge placeholder, which only the full-matrix run completes.
     timeout-minutes: ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","e2e-full"]'), github.event.label.name)) && 190 || 5 }}
-    runs-on: ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","e2e-full"]'), github.event.label.name)) && 'ubuntu-latest' || 'eks-openobserve-standard-4' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       checks: write
