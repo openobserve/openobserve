@@ -26819,6 +26819,9 @@
     "newAlert": "Yeni uyarı",
     "overRolling": "kayan {window} üzerinde",
     "searchPlaceholder": "SLO veya etiket ara, örn. team:payments",
+    "searchAllFoldersPlaceholder": "Tüm klasörlerde SLO veya etiket ara",
+    "searchThisFolder": "Bu klasör",
+    "searchAllFolders": "Tüm klasörler",
     "loadFailed": "SLO'lar yüklenemedi",
     "requestFailed": "İstek başarısız oldu ({code})",
     "saveFailed": "SLO kaydedilemedi",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} dakika | {count} dakika",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün"
-    },
-    "searchAllFoldersPlaceholder": "Tüm klasörlerde SLO veya etiket ara",
-    "searchThisFolder": "Bu klasör",
-    "searchAllFolders": "Tüm klasörler"
+    }
   },
   "solutionSwitcher": {
     "title": "Çözüm",
@@ -36571,19 +36571,19 @@
       "failedReason": "Test edilemedi: {reason}"
     },
     "shell": {
-      "aiDescription": "Tarif edin; kaydedilmeden önce inceleyin.",
+      "aiDescription": "Kendi kelimelerinizle açıklayın, ardından gözden geçirin",
       "createWithAi": "Yapay zeka ile oluştur",
       "aiPrompt": "Şu koşulda tetiklenen bir uyarı oluştur",
-      "dialogTitle": "Yeni uyarı başlat",
-      "libraryDescription": "Verilerinizle eşleşen hazır uyarılar",
-      "formName": "Form",
-      "formDescription": "Adım adım oluşturun",
+      "dialogTitle": "Yeni uyarı",
+      "libraryDescription": "Hazır bir uyarı seçin",
+      "formName": "Sıfırdan oluştur",
+      "formDescription": "Veriyi ve koşulları kendiniz seçin",
       "anotherWay": "Başka bir yolla başlat",
       "resume": "Devam et",
       "draftWaiting": "Kaydedilmemiş yeni bir uyarınız var.",
       "draftWaitingSince": "{date} tarihli kaydedilmemiş yeni bir uyarınız var.",
       "addSelected": "{count} uyarı ekle | {count} uyarı ekle",
-      "library": "Kütüphane"
+      "library": "Kitaplıktan oluştur"
     },
     "library": {
       "detailApply": "Forma Uygula",

@@ -26819,6 +26819,9 @@
     "newAlert": "Nouvelle alerte",
     "overRolling": "sur {window} glissants",
     "searchPlaceholder": "Rechercher un SLO ou une étiquette, par ex. team:payments",
+    "searchAllFoldersPlaceholder": "Rechercher un SLO ou une étiquette dans tous les dossiers",
+    "searchThisFolder": "Ce dossier",
+    "searchAllFolders": "Tous les dossiers",
     "loadFailed": "Impossible de charger les SLO",
     "requestFailed": "Échec de la requête ({code})",
     "saveFailed": "Impossible d'enregistrer le SLO",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} minute | {count} minutes",
       "hours": "{count} heure | {count} heures",
       "days": "{count} jour | {count} jours"
-    },
-    "searchAllFoldersPlaceholder": "Rechercher un SLO ou une étiquette dans tous les dossiers",
-    "searchThisFolder": "Ce dossier",
-    "searchAllFolders": "Tous les dossiers"
+    }
   },
   "solutionSwitcher": {
     "title": "Solution",
@@ -36571,19 +36571,19 @@
       "failedReason": "Impossible de tester : {reason}"
     },
     "shell": {
-      "aiDescription": "Décrivez-la ; vous vérifiez avant l'enregistrement.",
+      "aiDescription": "Décrivez-le avec vos propres mots, puis vérifiez-le",
       "createWithAi": "Créer avec l'IA",
       "aiPrompt": "Créer une alerte qui se déclenche lorsque",
-      "dialogTitle": "Créer une nouvelle alerte",
-      "libraryDescription": "Alertes prêtes à l'emploi adaptées à vos données",
-      "formName": "Le formulaire",
-      "formDescription": "Construisez-la étape par étape",
+      "dialogTitle": "Nouvelle alerte",
+      "libraryDescription": "Choisissez une alerte prête à l'emploi",
+      "formName": "Créer à partir de zéro",
+      "formDescription": "Choisissez vous-même les données et les conditions",
       "anotherWay": "Commencer autrement",
       "resume": "Reprendre",
       "draftWaiting": "Vous avez une nouvelle alerte non enregistrée.",
       "draftWaitingSince": "Vous avez une nouvelle alerte non enregistrée depuis le {date}.",
       "addSelected": "Ajouter {count} alerte | Ajouter {count} alertes",
-      "library": "Bibliothèque"
+      "library": "Créer depuis la bibliothèque"
     },
     "library": {
       "detailApply": "Appliquer au formulaire",

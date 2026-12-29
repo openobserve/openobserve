@@ -26819,6 +26819,9 @@
     "newAlert": "Novo alerta",
     "overRolling": "em janela contínua de {window}",
     "searchPlaceholder": "Pesquisar SLO ou tag, ex.: team:payments",
+    "searchAllFoldersPlaceholder": "Pesquisar SLO ou etiqueta em todas as pastas",
+    "searchThisFolder": "Esta pasta",
+    "searchAllFolders": "Todas as pastas",
     "loadFailed": "Não foi possível carregar SLOs",
     "requestFailed": "Falha no pedido ({code})",
     "saveFailed": "Não foi possível guardar o SLO",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} minuto | {count} minutos",
       "hours": "{count} hora | {count} horas",
       "days": "{count} dia | {count} dias"
-    },
-    "searchAllFoldersPlaceholder": "Pesquisar SLO ou etiqueta em todas as pastas",
-    "searchThisFolder": "Esta pasta",
-    "searchAllFolders": "Todas as pastas"
+    }
   },
   "solutionSwitcher": {
     "title": "Solução",
@@ -36571,19 +36571,19 @@
       "failedReason": "Não foi possível testar: {reason}"
     },
     "shell": {
-      "aiDescription": "Descreva-o; reveja antes de guardar",
+      "aiDescription": "Descreva-o por palavras suas e depois reveja-o",
       "createWithAi": "Criar com IA",
       "aiPrompt": "Crie um alerta que dispare quando",
-      "dialogTitle": "Criar um novo alerta",
-      "libraryDescription": "Alertas prontos a usar que correspondem aos seus dados",
-      "formName": "O formulário",
-      "formDescription": "Construa-o passo a passo",
+      "dialogTitle": "Novo alerta",
+      "libraryDescription": "Escolha um alerta já pronto",
+      "formName": "Criar de raiz",
+      "formDescription": "Escolha os dados e as condições por si próprio",
       "anotherWay": "Começar de outra forma",
       "resume": "Retomar",
       "draftWaiting": "Tem um novo alerta não guardado.",
       "draftWaitingSince": "Tem um novo alerta não guardado de {date}.",
       "addSelected": "Adicionar {count} alerta | Adicionar {count} alertas",
-      "library": "Biblioteca"
+      "library": "Criar a partir da biblioteca"
     },
     "library": {
       "detailApply": "Aplicar ao formulário",

@@ -26819,6 +26819,9 @@
     "newAlert": "Nuovo avviso",
     "overRolling": "su finestra scorrevole {window}",
     "searchPlaceholder": "Cerca SLO o tag, ad es. team:payments",
+    "searchAllFoldersPlaceholder": "Cerca SLO o tag in tutte le cartelle",
+    "searchThisFolder": "Questa cartella",
+    "searchAllFolders": "Tutte le cartelle",
     "loadFailed": "Impossibile caricare gli SLO",
     "requestFailed": "Richiesta non riuscita ({code})",
     "saveFailed": "Impossibile salvare lo SLO",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} minuto | {count} minuti",
       "hours": "{count} ora | {count} ore",
       "days": "{count} giorno | {count} giorni"
-    },
-    "searchAllFoldersPlaceholder": "Cerca SLO o tag in tutte le cartelle",
-    "searchThisFolder": "Questa cartella",
-    "searchAllFolders": "Tutte le cartelle"
+    }
   },
   "solutionSwitcher": {
     "title": "Soluzione",
@@ -36571,19 +36571,19 @@
       "failedReason": "Impossibile eseguire il test: {reason}"
     },
     "shell": {
-      "aiDescription": "Descrivilo; lo rivedi prima di salvarlo",
+      "aiDescription": "Descrivilo con parole tue, poi rivedilo",
       "createWithAi": "Crea con l'AI",
       "aiPrompt": "Crea un avviso che si attiva quando",
-      "dialogTitle": "Crea un nuovo avviso",
-      "libraryDescription": "Avvisi pronti all'uso che corrispondono ai tuoi dati",
-      "formName": "Il modulo",
-      "formDescription": "Costruiscilo passo dopo passo",
+      "dialogTitle": "Nuovo avviso",
+      "libraryDescription": "Scegli un avviso già pronto",
+      "formName": "Crea da zero",
+      "formDescription": "Scegli tu i dati e le condizioni",
       "anotherWay": "Inizia in un altro modo",
       "resume": "Riprendi",
       "draftWaiting": "Hai un nuovo avviso non salvato.",
       "draftWaitingSince": "Hai un nuovo avviso non salvato del {date}.",
       "addSelected": "Aggiungi {count} avviso | Aggiungi {count} avvisi",
-      "library": "Libreria"
+      "library": "Crea dalla libreria"
     },
     "library": {
       "detailApply": "Applica al modulo",

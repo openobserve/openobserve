@@ -26819,6 +26819,9 @@
     "newAlert": "新しいアラート",
     "overRolling": "ローリング {window} にわたる",
     "searchPlaceholder": "SLOまたはタグを検索、例: team:payments",
+    "searchAllFoldersPlaceholder": "すべてのフォルダでSLOまたはタグを検索",
+    "searchThisFolder": "このフォルダ",
+    "searchAllFolders": "すべてのフォルダ",
     "loadFailed": "SLOを読み込めませんでした",
     "requestFailed": "リクエストに失敗しました ({code})",
     "saveFailed": "SLOを保存できませんでした",
@@ -27140,10 +27143,7 @@
       "minutes": "{count}分 | {count}分",
       "hours": "{count}時間 | {count}時間",
       "days": "{count}日 | {count}日"
-    },
-    "searchAllFoldersPlaceholder": "すべてのフォルダでSLOまたはタグを検索",
-    "searchThisFolder": "このフォルダ",
-    "searchAllFolders": "すべてのフォルダ"
+    }
   },
   "solutionSwitcher": {
     "title": "ソリューション",
@@ -36571,19 +36571,19 @@
       "failedReason": "テストできませんでした: {reason}"
     },
     "shell": {
-      "aiDescription": "説明すると、保存前に確認できます",
+      "aiDescription": "自分の言葉で説明してから、内容を確認してください",
       "createWithAi": "AI で作成",
       "aiPrompt": "次のときに発火するアラートを作成",
-      "dialogTitle": "新しいアラートを開始",
-      "libraryDescription": "データに合った既製のアラート",
-      "formName": "フォーム",
-      "formDescription": "ステップごとに作成",
+      "dialogTitle": "新規アラート",
+      "libraryDescription": "既製のアラートを選択",
+      "formName": "ゼロから作成",
+      "formDescription": "データと条件を自分で選択",
       "anotherWay": "別の方法で開始",
       "resume": "再開",
       "draftWaiting": "保存されていない新しいアラートがあります。",
       "draftWaitingSince": "{date} から未保存の新しいアラートがあります。",
       "addSelected": "アラートを {count} 件追加 | アラートを {count} 件追加",
-      "library": "ライブラリ"
+      "library": "ライブラリから作成"
     },
     "library": {
       "detailApply": "フォームに適用",

@@ -26819,6 +26819,9 @@
     "newAlert": "새 알림",
     "overRolling": "롤링 {window} 동안",
     "searchPlaceholder": "SLO 또는 태그 검색, 예: team:payments",
+    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
+    "searchThisFolder": "이 폴더",
+    "searchAllFolders": "모든 폴더",
     "loadFailed": "SLO를 불러올 수 없습니다",
     "requestFailed": "요청 실패 ({code})",
     "saveFailed": "SLO를 저장할 수 없습니다",
@@ -27140,10 +27143,7 @@
       "minutes": "{count}분 | {count}분",
       "hours": "{count}시간 | {count}시간",
       "days": "{count}일 | {count}일"
-    },
-    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
-    "searchThisFolder": "이 폴더",
-    "searchAllFolders": "모든 폴더"
+    }
   },
   "solutionSwitcher": {
     "title": "솔루션",
@@ -36571,19 +36571,19 @@
       "failedReason": "테스트할 수 없음: {reason}"
     },
     "shell": {
-      "aiDescription": "설명만 하세요. 저장 전에 검토합니다",
+      "aiDescription": "직접 설명한 뒤 검토하세요",
       "createWithAi": "AI로 생성",
       "aiPrompt": "다음 조건일 때 발생하는 알림 생성",
-      "dialogTitle": "새 알림 시작",
-      "libraryDescription": "데이터에 맞는 바로 사용 가능한 알림",
-      "formName": "양식",
-      "formDescription": "단계별로 생성",
+      "dialogTitle": "새 알림",
+      "libraryDescription": "미리 만든 알림 선택",
+      "formName": "처음부터 생성",
+      "formDescription": "데이터와 조건을 직접 선택하세요",
       "anotherWay": "다른 방법으로 시작",
       "resume": "이어서 하기",
       "draftWaiting": "저장되지 않은 새 알림이 있습니다.",
       "draftWaitingSince": "{date}부터 저장되지 않은 새 알림이 있습니다.",
       "addSelected": "알림 {count}개 추가 | 알림 {count}개 추가",
-      "library": "라이브러리"
+      "library": "라이브러리에서 생성"
     },
     "library": {
       "detailApply": "양식에 적용",

@@ -26814,6 +26814,9 @@
     "newAlert": "新增警示",
     "overRolling": "在滾動 {window} 內",
     "searchPlaceholder": "搜尋 SLO 或標籤，例如 team:payments",
+    "searchAllFoldersPlaceholder": "在所有資料夾中搜尋 SLO 或標籤",
+    "searchThisFolder": "此資料夾",
+    "searchAllFolders": "所有資料夾",
     "loadFailed": "無法載入 SLO",
     "requestFailed": "請求失敗（{code}）",
     "saveFailed": "無法儲存 SLO",
@@ -27135,10 +27138,7 @@
       "minutes": "{count} 分鐘 | {count} 分鐘",
       "hours": "{count} 小時 | {count} 小時",
       "days": "{count} 天 | {count} 天"
-    },
-    "searchAllFoldersPlaceholder": "在所有資料夾中搜尋 SLO 或標籤",
-    "searchThisFolder": "此資料夾",
-    "searchAllFolders": "所有資料夾"
+    }
   },
   "solutionSwitcher": {
     "title": "解決方案",
@@ -36566,19 +36566,19 @@
       "failedReason": "無法測試：{reason}"
     },
     "shell": {
-      "aiDescription": "描述即可；儲存前由您審閱",
+      "aiDescription": "用您自己的話描述，然後檢視",
       "createWithAi": "以 AI 建立",
       "aiPrompt": "建立警示，觸發條件為",
-      "dialogTitle": "建立新警示",
-      "libraryDescription": "符合您資料的現成警示",
-      "formName": "表單",
-      "formDescription": "逐步建置",
+      "dialogTitle": "新警示",
+      "libraryDescription": "選擇現成的警示",
+      "formName": "從頭建立",
+      "formDescription": "自行選擇資料與條件",
       "anotherWay": "以其他方式開始",
       "resume": "繼續",
       "draftWaiting": "您有一個尚未儲存的新警示。",
       "draftWaitingSince": "您有一個來自 {date} 的未儲存新警示。",
       "addSelected": "新增 {count} 個警示 | 新增 {count} 個警示",
-      "library": "警示庫"
+      "library": "從程式庫建立"
     },
     "library": {
       "detailApply": "套用至表單",
