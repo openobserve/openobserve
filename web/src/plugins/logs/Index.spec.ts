@@ -774,6 +774,58 @@ describe("Logs Index", async () => {
     });
   });
 
+  describe("interesting fields on a GROUP BY query", () => {
+    const toggle = async (query: string, name: string, isSelected: boolean) => {
+      const { searchObj } = wrapper.vm;
+      const schema = [{ name: "level" }, { name: "host" }];
+      searchObj.data.stream.selectedStream = ["app"];
+      searchObj.data.streamResults = {
+        list: [
+          { name: "app", schema },
+          { name: "app2", schema },
+        ],
+      };
+      searchObj.data.query = query;
+      searchObj.data.editorValue = query;
+      await wrapper.vm.setInterestingFieldInSQLQuery({ name }, isSelected);
+      await flushPromises();
+      return searchObj.data.query;
+    };
+    const grouped = `SELECT level, COUNT(*) FROM "app" GROUP BY level`;
+    const both = `SELECT level, COUNT(*), host FROM "app" GROUP BY level, host`;
+
+    it("adds a picked field to SELECT and GROUP BY", async () => {
+      expect(await toggle(grouped, "host", false)).toBe(both);
+    });
+
+    it("removes an unpicked field from SELECT and GROUP BY", async () => {
+      expect(await toggle(both, "host", true)).toBe(grouped);
+      expect(await toggle(grouped, "level", true)).toBe(`SELECT COUNT(*) FROM "app"`);
+    });
+
+    it("selects and groups a field only once", async () => {
+      expect(await toggle(grouped, "level", false)).toBe(grouped);
+    });
+
+    it("keeps an unpicked field grouped while ORDER BY needs it", async () => {
+      expect(await toggle(`${both} ORDER BY host ASC`, "host", true)).toBe(
+        `SELECT level, COUNT(*) FROM "app" GROUP BY level, host ORDER BY host ASC`,
+      );
+    });
+
+    it("adds no GROUP BY to a query without one", async () => {
+      expect(await toggle(`SELECT level FROM "app"`, "host", false)).toBe(
+        `SELECT level, host FROM "app"`,
+      );
+    });
+
+    it("groups the field in each UNION branch that has a GROUP BY", async () => {
+      expect(await toggle(`${grouped} UNION ALL SELECT level FROM "app2"`, "host", false)).toBe(
+        `${both} UNION ALL SELECT level, host FROM "app2"`,
+      );
+    });
+  });
+
   it("Should modify SQL query when adding/removing interesting fields", async () => {
     // Mock the removeFieldByName function
     const removeFieldByNameSpy = vi
