@@ -562,6 +562,13 @@ export class AlertFormSectionsPage {
         return { release: () => release(), whenHeld, stop };
     }
 
+    /** Opens the panel's alert prefill with `hold` already in place; the caller keeps `hold` so it can release it if a step here fails. */
+    async openPrefillHeld(openFromPanel, hold) {
+        await openFromPanel();
+        await this.page.waitForURL(/alerts\/add.*prefill=panel/, { timeout: 30000 });
+        await hold.whenHeld();
+    }
+
     /** Opens the header name editor and commits `name` with Enter, without waiting for the form body. */
     async commitHeaderName(name) {
         const trigger = this.page.locator(ALERT_FORM.nameTrigger);

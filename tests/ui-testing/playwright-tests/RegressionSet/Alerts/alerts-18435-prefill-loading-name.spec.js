@@ -48,19 +48,13 @@ test.describe('Alert form opened from a panel while its prefill loads (#18435)',
     testLogger.testEnd(testInfo.title, testInfo.status);
   });
 
-  async function openPrefillHeld() {
-    hold = await pm.alertFormSections.holdStreamLoads();
-    await pm.dashboardPanelActions.openCreateAlertFromPanel(PANEL_TITLE);
-    await pm.page.waitForURL(/alerts\/add.*prefill=panel/, { timeout: 30000 });
-    await hold.whenHeld();
-  }
-
   test('a name typed while the prefill loads is kept and saved', {
     tag: ['@bug-18435', '@P2', '@regression', '@alertsRegression', '@alertsRegressionPrefill'],
   }, async () => {
     const afs = pm.alertFormSections;
     const typed = fx.afsName('typed_while_loading');
-    await openPrefillHeld();
+    hold = await afs.holdStreamLoads();
+    await afs.openPrefillHeld(() => pm.dashboardPanelActions.openCreateAlertFromPanel(PANEL_TITLE), hold);
 
     await afs.commitHeaderName(typed);
     const loaded = pm.page.waitForResponse((r) => /\/streams\/[^/]+\/schema/.test(r.url()), { timeout: 30000 });
@@ -80,7 +74,8 @@ test.describe('Alert form opened from a panel while its prefill loads (#18435)',
     tag: ['@bug-18435', '@P2', '@regression', '@alertsRegression', '@alertsRegressionPrefill'],
   }, async () => {
     const afs = pm.alertFormSections;
-    await openPrefillHeld();
+    hold = await afs.holdStreamLoads();
+    await afs.openPrefillHeld(() => pm.dashboardPanelActions.openCreateAlertFromPanel(PANEL_TITLE), hold);
 
     await afs.expectPrefillLocked();
 
