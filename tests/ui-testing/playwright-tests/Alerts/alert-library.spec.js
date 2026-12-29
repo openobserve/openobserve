@@ -272,6 +272,45 @@ test.describe('Alert Library', () => {
     await lib.expectGalleryVisible();
   });
 
+  test('the rail is hidden when the load fails or the catalog is empty', async ({ page }) => {
+    await lib.openViaUrl();
+    await lib.expectRailVisible();
+
+    await page.unroute(MANIFEST_GLOB);
+    await page.route(MANIFEST_GLOB, (route) => route.fulfill({ status: 500, body: '{}' }));
+    await page.reload();
+    await lib.expectErrorState('http 500');
+    await lib.expectRailAbsent();
+
+    await page.unroute(MANIFEST_GLOB);
+    await page.route(MANIFEST_GLOB, (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify(buildManifest([])),
+      }),
+    );
+    await page.reload();
+    await lib.expectEmptyCatalog();
+    await lib.expectRailAbsent();
+  });
+
+  test('selecting a card does not move the grid', async () => {
+    await lib.openViaUrl();
+    const before = await lib.gridBox();
+
+    await lib.selectCard(entries[0].id);
+    await lib.expectSelectionBarVisible();
+    const after = await lib.gridBox();
+    expect({ x: after.x, y: after.y, width: after.width })
+      .toEqual({ x: before.x, y: before.y, width: before.width });
+  });
+
+  test('the search field stays usable on a 390px screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await lib.openViaUrl();
+    expect(await lib.searchWidth()).toBeGreaterThanOrEqual(160);
+  });
+
   test('Customize opens the alert editor prefilled from the library file', async ({ page }) => {
     const ready = entries[0];
 

@@ -41,6 +41,12 @@ export const ALERT_TYPE_ORDER: readonly LibraryAlertType[] = ["scheduled", "anom
 /** Rail order for severity — hottest first, matching the card sort. */
 export const SEVERITY_ORDER: readonly LibrarySeverity[] = ["critical", "warning", "info"] as const;
 
+/** Drops empty code spans; matching whole pairs keeps side-by-side spans like `a` `b` intact. */
+export const displayDescription = (description: unknown): string =>
+  typeof description === "string"
+    ? description.replace(/\s*`([^`]*)`/g, (span, code: string) => (code.trim() ? span : ""))
+    : "";
+
 /** Sort rank for a library severity; unknown values sort last. */
 export const severityRank = (severity: string): number => {
   const index = SEVERITY_ORDER.indexOf(severity as LibrarySeverity);

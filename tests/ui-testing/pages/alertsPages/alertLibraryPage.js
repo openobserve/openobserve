@@ -26,6 +26,7 @@ export class AlertLibraryPage {
       statAll: '[data-test="alert-library-stat-all"]',
       // grid + rail
       grid: '[data-test="alert-library-grid"]',
+      rail: '[data-test="alert-library-rail"]',
       railSeverity: '[data-test="alert-library-rail-severity"]',
       railSearchCategories: '[data-test="alert-library-rail-search-categories"]',
       railClearCategories: '[data-test="alert-library-rail-clear-categories"]',
@@ -374,6 +375,13 @@ export class AlertLibraryPage {
     await expect(this.page.locator('[data-test^="alert-library-install-error-"]').first()).toBeVisible();
   }
   async expectRetryVisible() { await expect(this.page.locator(this.l.retry)).toBeVisible(); }
+
+  // ── layout ────────────────────────────────────────────────────────────────
+  async expectRailVisible() { await expect(this.page.locator(this.l.rail)).toBeVisible(); }
+  async expectRailAbsent() { await expect(this.page.locator(this.l.rail)).toHaveCount(0); }
+  async gridBox() { return this.page.locator(this.l.grid).boundingBox(); }
+  async searchWidth() { return (await this.page.locator(this.l.search).boundingBox()).width; }
+  async expectSelectionBarVisible() { await expect(this.page.locator(this.l.selectionBar)).toBeVisible(); }
 
   // ── internals ─────────────────────────────────────────────────────────────
   async _fillField(rootSelector, value) {

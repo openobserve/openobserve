@@ -62,8 +62,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <div class="flex min-h-0 flex-1">
-        <div class="w-rail border-border-default h-full shrink-0 border-e max-md:hidden">
+        <div
+          v-if="showRail"
+          class="w-rail border-border-default h-full shrink-0 border-e max-md:hidden"
+        >
           <LibraryRail
+            :loading="!manifest"
             :categories="categoryFacets"
             :selected-categories="selectedCategories"
             :severities="severityFacets"
@@ -75,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
         <ODrawer
-          v-if="isMobile"
+          v-if="isMobile && showRail"
           v-model:open="mobileFiltersOpen"
           side="left"
           :width="80"
@@ -85,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="alert-library-mobile-filters-drawer"
         >
           <LibraryRail
+            :loading="!manifest"
             :categories="categoryFacets"
             :selected-categories="selectedCategories"
             :severities="severityFacets"
@@ -114,13 +119,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
 
           <template v-else>
-            <!-- Selection shares the search row: its own row would push the grid down.
-                 Only the search field and the chips' scroll box give up width to it. -->
             <div
               class="border-border-default px-page-edge flex shrink-0 flex-wrap items-center gap-3 border-b py-2"
               data-test="alert-library-toolbar"
             >
               <OButton
+                v-if="showRail"
                 variant="outline"
                 size="icon-toolbar"
                 icon-left="filter-list"
@@ -133,7 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OSearchInput
                 v-model="search"
                 size="sm"
-                class="min-w-0 flex-1 md:min-w-48"
+                class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48"
                 :debounce="200"
                 :placeholder="t('alert_library.searchPlaceholder')"
                 data-test="alert-library-search"
@@ -171,68 +175,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @select="onStatSelect"
               />
 
-              <!-- The tri-state is LAST and always present, so it never moves: the
-                   selection controls grow leftward into the search field's width. -->
-              <div
-                class="flex shrink-0 items-center gap-3"
-                data-test="alert-library-toolbar-actions"
-              >
-                <div
-                  v-if="selectedCount > 0"
-                  class="border-border-default flex shrink-0 items-center gap-2 border-e pe-3"
-                  data-test="alert-library-selection-bar"
-                  :data-selected="selectedCount"
-                  :data-offscreen="offscreenCount"
-                >
-                  <!-- Only the counts are live: wrapping the buttons too would re-read every label. -->
-                  <span role="status" class="text-text-heading text-sm font-medium">
-                    {{ t("alert_library.selectionCount", { count: selectedCount }, selectedCount) }}
-                  </span>
-                  <span v-if="offscreenCount > 0" role="status" class="text-text-secondary text-xs">
-                    &middot;
-                    {{
-                      t(
-                        "alert_library.selectionOffscreen",
-                        { count: offscreenCount },
-                        offscreenCount,
-                      )
-                    }}
-                  </span>
-                  <OButton
-                    variant="outline"
-                    size="sm"
-                    data-test="alert-library-clear-selection"
-                    @click="clearSelection"
-                  >
-                    {{ t("alert_library.clearSelection") }}
-                  </OButton>
-                  <OButton
-                    variant="primary"
-                    size="sm"
-                    data-test="alert-library-add-selected"
-                    @click="addSelected"
-                  >
-                    {{ t("alert_library.addSelected", { count: selectedCount }, selectedCount) }}
-                  </OButton>
-                </div>
-
-                <!-- Hidden over an empty view: that set is neither none nor all. -->
-                <OCheckbox
-                  v-if="!isBusy && visibleEntries.length > 0"
-                  ref="selectAllBox"
-                  size="sm"
-                  :model-value="viewSelectionState"
-                  :disabled="selectableVisible.length === 0"
-                  :title="
-                    selectableVisible.length === 0 ? t('alert_library.enterpriseHint') : undefined
-                  "
-                  :label="t('alert_library.selectAllInView')"
-                  :aria-label="t('alert_library.selectAllInView')"
-                  class="shrink-0"
-                  data-test="alert-library-select-all-in-view"
-                  @update:model-value="toggleViewSelection"
-                />
-              </div>
+              <!-- Hidden over an empty view: that set is neither none nor all. -->
+              <OCheckbox
+                v-if="!isBusy && visibleEntries.length > 0"
+                ref="selectAllBox"
+                size="sm"
+                :model-value="viewSelectionState"
+                :disabled="selectableVisible.length === 0"
+                :title="
+                  selectableVisible.length === 0 ? t('alert_library.enterpriseHint') : undefined
+                "
+                :label="t('alert_library.selectAllInView')"
+                :aria-label="t('alert_library.selectAllInView')"
+                class="shrink-0"
+                data-test="alert-library-select-all-in-view"
+                @update:model-value="toggleViewSelection"
+              />
             </div>
 
             <div v-if="showCollectorBanner" class="px-page-edge shrink-0 pb-2">
@@ -343,6 +301,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
                 </section>
               </template>
+            </div>
+
+            <!-- Below the grid: anywhere above it, appearing would push the cards down. -->
+            <div
+              v-if="selectedCount > 0"
+              class="border-border-default px-page-edge flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t py-2"
+              data-test="alert-library-selection-bar"
+              :data-selected="selectedCount"
+              :data-offscreen="offscreenCount"
+            >
+              <!-- Only the counts are live: wrapping the buttons too would re-read every label. -->
+              <span role="status" class="text-text-heading text-xs font-medium">
+                {{ t("alert_library.selectionCount", { count: selectedCount }, selectedCount) }}
+              </span>
+              <span v-if="offscreenCount > 0" role="status" class="text-text-secondary text-xs">
+                &middot;
+                {{
+                  t("alert_library.selectionOffscreen", { count: offscreenCount }, offscreenCount)
+                }}
+              </span>
+              <span class="bg-border-default h-4 w-px shrink-0 max-md:hidden" aria-hidden="true" />
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <OButton
+                  variant="outline"
+                  size="sm"
+                  data-test="alert-library-clear-selection"
+                  @click="clearSelection"
+                >
+                  {{ t("alert_library.clearSelection") }}
+                </OButton>
+                <OButton
+                  variant="primary"
+                  size="sm"
+                  data-test="alert-library-add-selected"
+                  @click="addSelected"
+                >
+                  {{ t("alert_library.addSelected", { count: selectedCount }, selectedCount) }}
+                </OButton>
+              </div>
             </div>
           </template>
         </div>
@@ -494,6 +491,10 @@ const entries = computed<AlertLibraryEntry[]>(() => {
 });
 const lastFetched = computed<number | null>(() => store.state.alertLibrary?.lastFetched ?? null);
 const loadFailed = computed(() => !!error.value && !manifest.value);
+// A rail over no catalog offers filters that filter nothing.
+const showRail = computed(
+  () => !loadFailed.value && !(manifest.value && entries.value.length === 0),
+);
 /**
  * Skeleton until there is something honest to draw.
  *
@@ -738,6 +739,7 @@ const statItems = computed<StatItem[]>(() => [
   {
     key: "ready",
     label: t("alert_library.statReady"),
+    description: t("alert_library.statReadyDescription"),
     value: readinessKnown.value ? readyCount.value : "—",
     icon: "check-circle",
     tone: "success",
@@ -747,6 +749,7 @@ const statItems = computed<StatItem[]>(() => [
   {
     key: "missing",
     label: t("alert_library.statNeedsData"),
+    description: t("alert_library.statNeedsDataDescription"),
     value: readinessKnown.value ? missingCount.value : "—",
     icon: "sensors-off",
     // Same tone as the chip on every card this tile selects — StatTone exists
@@ -759,6 +762,7 @@ const statItems = computed<StatItem[]>(() => [
   {
     key: "all",
     label: t("alert_library.statAll"),
+    description: t("alert_library.statAllDescription"),
     value: scopedEntries.value.length,
     icon: "widgets",
     tone: "neutral",
