@@ -1,25 +1,27 @@
 // Seeds spans and drives the Traces explorer, saved views, catalog and trace graph for traces-4313-explorer-details-fixes.spec.js.
 
-import crypto from "crypto";
 import { expect } from "@playwright/test";
 const {
   orgId,
-  stringAttr,
-  ingestOtlpTraces,
-  waitForStreamRows,
-  deleteStream,
   createSavedView,
   deleteSavedView,
 } = require("../../playwright-tests/utils/traces-api.js");
 const {
   getAuthHeaders,
 } = require("../../playwright-tests/utils/cloud-auth.js");
+const {
+  decodeSearchSql,
+} = require("../../playwright-tests/utils/auto-run-helpers.js");
+const {
+  hexId,
+  otlpAttr,
+  otlpSpan,
+  ingestSpansAndWait,
+} = require("./tracesFixtures.js");
 
 const MINUTE_US = 60 * 1000 * 1000;
 const RED_ERROR_BORDER = "#dc2626";
 
-export const randomHex = (bytes) => crypto.randomBytes(bytes).toString("hex");
-export const uniqueStream = (tag) => `e2e_${tag}_${randomHex(4)}`;
 const b64Url = (text) =>
   Buffer.from(text, "utf8")
     .toString("base64")
@@ -28,12 +30,12 @@ const b64Url = (text) =>
     .replace(/=/g, ".");
 const apiBase = () => (process.env.ZO_BASE_URL || "").replace(/\/+$/, "");
 
-/** One OTLP span; `endAgoMs` is how long before now it ends. */
+/** One OTLP span tagged with its service; `endAgoMs` is how long before now it ends. */
 export function span({
   service,
   name,
-  traceId = randomHex(16),
-  spanId = randomHex(8),
+  traceId = hexId(16),
+  spanId = hexId(8),
   parentSpanId = "",
   kind = 2,
   durationMs = 5,
@@ -41,40 +43,30 @@ export function span({
   error = false,
   attrs = {},
 }) {
-  const endNs = BigInt(Date.now() - endAgoMs) * 1000000n;
   return {
     service,
-    otlp: {
+    otlp: otlpSpan({
       traceId,
       spanId,
       parentSpanId,
       name,
       kind,
-      startTimeUnixNano: String(endNs - BigInt(durationMs) * 1000000n),
-      endTimeUnixNano: String(endNs),
+      nowNs: BigInt(Date.now()) * 1000000n,
+      agoMs: endAgoMs + durationMs,
+      durationNs: durationMs * 1000000,
+      statusCode: error ? 2 : 0,
       attributes: Object.entries(attrs).map(([key, value]) =>
-        stringAttr(key, String(value)),
+        otlpAttr(key, String(value)),
       ),
-      status: error ? { code: 2, message: "e2e failure" } : {},
-    },
+    }),
   };
 }
 
 /** Ingests `spans` (from span()) into `stream`, grouped by service, and waits until all are searchable. */
 export async function seedSpans(request, stream, spans) {
-  const byService = new Map();
-  for (const s of spans)
-    byService.set(s.service, [...(byService.get(s.service) || []), s.otlp]);
-  const resourceSpans = [...byService].map(([service, list]) => ({
-    resource: { attributes: [stringAttr("service.name", service)] },
-    scopeSpans: [{ scope: { name: "e2e" }, spans: list }],
-  }));
-  await ingestOtlpTraces(request, stream, { resourceSpans });
-  await waitForStreamRows(request, stream, spans.length);
-}
-
-export async function dropStream(request, stream) {
-  await deleteStream(request, stream);
+  const byService = {};
+  for (const s of spans) (byService[s.service] ||= []).push(s.otlp);
+  await ingestSpansAndWait(request, stream, byService);
 }
 
 /** Creates a traces saved view over the last 15 minutes of `stream` and resolves to its id. */
@@ -239,20 +231,8 @@ export class TracesExplorerFixesPage {
       } catch {
         return;
       }
-      const query =
-        body.query && typeof body.query === "object" ? body.query : body;
-      const raw = String(query.sql ?? "");
-      if (!raw) return;
-      const encoded =
-        body.encoding === "base64" ||
-        query.encoding === "base64" ||
-        /^[A-Za-z0-9+/=_.-]+$/.test(raw);
-      const sql = encoded
-        ? Buffer.from(
-            raw.replace(/-/g, "+").replace(/_/g, "/").replace(/\./g, "="),
-            "base64",
-          ).toString("utf8")
-        : raw;
+      if (typeof body?.query?.sql !== "string" || !body.query.sql) return;
+      const sql = decodeSearchSql(body);
       const panel = decodeURIComponent(
         (request.url().match(/panel_name=([^&]+)/) || [])[1] || "",
       );

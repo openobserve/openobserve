@@ -1,16 +1,19 @@
 // Field list ticks, Include/Exclude, Scope and Group by actions for the ENT#3759 field-list regression spec.
 
-import crypto from "crypto";
 import { expect } from "@playwright/test";
+import { TracesPage } from "./tracesPage.js";
 import { TracesRegressionPage } from "./tracesRegressionPage.js";
-import { hexId, otlpAttr } from "./tracesFixtures.js";
+import {
+  hexId,
+  otlpAttr,
+  ingestSpansAndWait,
+  deleteTraceStream,
+} from "./tracesFixtures.js";
 import { getOrgIdentifier } from "../../playwright-tests/utils/cloud-auth.js";
+import { decodeSearchSql } from "../../playwright-tests/utils/auto-run-helpers.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64");
 const SEARCH_STREAM = /\/_search_stream\?/;
-
-export const uniqueFieldListStream = () =>
-  `e2e_fl3759_${crypto.randomBytes(5).toString("hex")}`;
 
 // [service, trace, root, http_status_code, error, customer (undefined = absent), duration us]
 const SPAN_ROWS = [
@@ -66,10 +69,30 @@ export function fieldListSpans() {
   return byService;
 }
 
+/** Seeds fieldListSpans() into `stream` from a hook that has no page, so it opens its own request context. */
+export async function seedFieldListStream(playwright, stream) {
+  const request = await playwright.request.newContext();
+  try {
+    await ingestSpansAndWait(request, stream, fieldListSpans());
+  } finally {
+    await request.dispose();
+  }
+}
+
+export async function dropFieldListStream(playwright, stream) {
+  const request = await playwright.request.newContext();
+  try {
+    await deleteTraceStream(request, stream);
+  } finally {
+    await request.dispose();
+  }
+}
+
 export class TracesFieldListFixesPage {
   constructor(page) {
     this.page = page;
     this.regression = new TracesRegressionPage(page);
+    this.tracesPage = new TracesPage(page);
     this.countBadge = '[data-test="traces-count-badge"]';
     this.queryEditor = '[data-test="query-editor"]';
   }
@@ -118,6 +141,34 @@ export class TracesFieldListFixesPage {
       this.page.locator(this.countBadge).first(),
       message,
     ).toContainText(`${n} Spans Found`, { timeout: 30000 });
+  }
+
+  /** Opens the Spans view of `stream`, waits for every seeded span, and groups by `field`. */
+  async groupBy(stream, field) {
+    await this.openSpans(stream);
+    await this.run();
+    await this.expectSpansFound(
+      SEEDED.total,
+      "Precondition: the span list loaded",
+    );
+    await this.regression.untilSearchesSettle(() =>
+      this.tracesPage.pickGroupBy(field),
+    );
+    await expect(this.tracesPage.getGroupsTable()).toBeVisible({
+      timeout: 20000,
+    });
+  }
+
+  async expectCondition(expected) {
+    await expect
+      .poll(() => this.editorCondition(), { timeout: 10000 })
+      .toEqual(expected);
+  }
+
+  /** Picks `item` (include-term or exclude-term) from the row menu of the `value` group. */
+  async includeOrExcludeGroup(value, item) {
+    await this.tracesPage.openGroupsRowMenu(value);
+    await this.tracesPage.getGroupsMenuItem(item).click();
   }
 
   getCountBadge() {
@@ -286,12 +337,7 @@ export class TracesFieldListFixesPage {
     const settled = [];
     await this.page.route(SEARCH_STREAM, async (route) => {
       const request = route.request();
-      const body = request.postDataJSON?.() ?? {};
-      const raw = String(body?.query?.sql ?? "");
-      const sql =
-        body.encoding === "base64"
-          ? Buffer.from(raw, "base64").toString("utf8")
-          : raw;
+      const sql = String(decodeSearchSql(request.postDataJSON?.() ?? {}));
       if (!/\bAS spans\b/.test(sql)) return route.fallback();
       held.push(sql);
       const ended = { predicate: (r) => r === request, timeout: 60000 };

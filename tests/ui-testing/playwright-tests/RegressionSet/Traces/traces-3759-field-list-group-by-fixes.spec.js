@@ -6,13 +6,12 @@ const {
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
 const {
-  ingestSpansAndWait,
-  deleteTraceStream,
+  uniqueTraceStream,
 } = require("../../../pages/tracesPages/tracesFixtures.js");
 const {
   TracesFieldListFixesPage,
-  uniqueFieldListStream,
-  fieldListSpans,
+  seedFieldListStream,
+  dropFieldListStream,
   SEEDED,
 } = require("../../../pages/tracesPages/tracesFieldListFixesPage.js");
 
@@ -20,20 +19,16 @@ const TAGS = ["@P2", "@regression", "@tracesRegression"];
 const DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/;
 
 test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
-  const stream = uniqueFieldListStream();
+  const stream = uniqueTraceStream("fl3759");
   let pm;
   let fl;
 
   test.beforeAll(async ({ playwright }) => {
-    const request = await playwright.request.newContext();
-    await ingestSpansAndWait(request, stream, fieldListSpans());
-    await request.dispose();
+    await seedFieldListStream(playwright, stream);
   });
 
   test.afterAll(async ({ playwright }) => {
-    const request = await playwright.request.newContext();
-    await deleteTraceStream(request, stream);
-    await request.dispose();
+    await dropFieldListStream(playwright, stream);
   });
 
   test.beforeEach(async ({ page }, testInfo) => {
@@ -46,32 +41,6 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
   test.afterEach(async ({}, testInfo) => {
     testLogger.testEnd(testInfo.title, testInfo.status);
   });
-
-  async function groupBy(field) {
-    await fl.openSpans(stream);
-    await fl.run();
-    await fl.expectSpansFound(
-      SEEDED.total,
-      "Precondition: the span list loaded",
-    );
-    await fl.regression.untilSearchesSettle(() =>
-      pm.tracesPage.pickGroupBy(field),
-    );
-    await expect(pm.tracesPage.getGroupsTable()).toBeVisible({
-      timeout: 20000,
-    });
-  }
-
-  async function expectCondition(expected) {
-    await expect
-      .poll(() => fl.editorCondition(), { timeout: 10000 })
-      .toEqual(expected);
-  }
-
-  async function includeOrExcludeGroup(value, item) {
-    await pm.tracesPage.openGroupsRowMenu(value);
-    await pm.tracesPage.getGroupsMenuItem(item).click();
-  }
 
   test(
     "B2 (ENT#3759, #17858): values of a query with a subquery say they cover the whole stream",
@@ -129,11 +98,11 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     "B9 (ENT#3759, #17326): a second Exclude in Group by keeps the first one",
     { tag: ["@bug-3759", ...TAGS] },
     async () => {
-      await groupBy("service_name");
-      await includeOrExcludeGroup("cart", "exclude-term");
-      await expectCondition("service_name!='cart'");
-      await includeOrExcludeGroup("mail", "exclude-term");
-      await expectCondition(
+      await fl.groupBy(stream, "service_name");
+      await fl.includeOrExcludeGroup("cart", "exclude-term");
+      await fl.expectCondition("service_name!='cart'");
+      await fl.includeOrExcludeGroup("mail", "exclude-term");
+      await fl.expectCondition(
         expect.stringMatching(
           /^\(?service_name!='cart' and service_name!='mail'\)?$/,
         ),
@@ -179,7 +148,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     "B11 (ENT#3759, #17326): Reset in Group by clears the count and asks for a run",
     { tag: ["@bug-3759", ...TAGS] },
     async () => {
-      await groupBy("service_name");
+      await fl.groupBy(stream, "service_name");
       await expect(fl.getCountBadge().first()).toBeVisible();
       const searches = await pm.tracesPage.countSearchStreams(
         () => pm.tracesPage.resetAllFilters(),
@@ -255,7 +224,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     "B26 + B82 (ENT#3759, #17365, #18066): Shift+F10 opens a group row menu, and Enter on Exclude stays grouped",
     { tag: ["@bug-3759", ...TAGS] },
     async ({ page }) => {
-      await groupBy("service_name");
+      await fl.groupBy(stream, "service_name");
       const row = pm.tracesPage.getGroupsRowByValue("cart");
       await row.focus();
       await expect(row).toBeFocused();
@@ -271,7 +240,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
         pm.tracesPage.getGroupsMenuItem("exclude-term"),
       ).toBeFocused();
       await page.keyboard.press("Enter");
-      await expectCondition("service_name!='cart'");
+      await fl.expectCondition("service_name!='cart'");
       await expect(pm.tracesPage.getGroupByValue()).toContainText(
         "Grouped by service_name",
       );
@@ -313,7 +282,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     "B55 (ENT#3759, #18066): sorting Group by on Error % orders the groups by error rate",
     { tag: ["@bug-3759", ...TAGS] },
     async () => {
-      await groupBy("http_status_code");
+      await fl.groupBy(stream, "http_status_code");
       await expect
         .poll(() => fl.groupValues(), { timeout: 20000 })
         .toHaveLength(3);
@@ -362,7 +331,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     "B57 (ENT#3759, #18066): Group by duration and start_time show formatted values",
     { tag: ["@bug-3759", ...TAGS] },
     async () => {
-      await groupBy("duration");
+      await fl.groupBy(stream, "duration");
       await expect(fl.groupRows()).toHaveCount(SEEDED.total, {
         timeout: 20000,
       });
@@ -391,11 +360,11 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
       await fl.expectSpansFound(SEEDED.emptyCustomer);
       await fl.addColumn("customer");
       await fl.cellAction("customer", "", "include");
-      await expectCondition("customer=''");
+      await fl.expectCondition("customer=''");
       await fl.run();
       await fl.expectSpansFound(SEEDED.emptyCustomer);
       await fl.cellAction("customer", "", "exclude");
-      await expectCondition("customer!=''");
+      await fl.expectCondition("customer!=''");
     },
   );
 
@@ -435,9 +404,11 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
         { timeout: 20000 },
       );
       await fl.toggleValue("service_name", "cart");
-      await expectCondition("service_name='payment'");
+      await fl.expectCondition("service_name='payment'");
       await fl.toggleValue("service_name", "mail");
-      await expectCondition("(service_name='payment' or service_name='mail')");
+      await fl.expectCondition(
+        "(service_name='payment' or service_name='mail')",
+      );
       await fl.run();
       await fl.expectSpansFound(
         SEEDED.byService.payment + SEEDED.byService.mail,
@@ -449,21 +420,23 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     "B87 (ENT#3759, #17857): two Includes in Group by join with OR, and Exclude after Include replaces it",
     { tag: ["@bug-3759", ...TAGS] },
     async () => {
-      await groupBy("service_name");
-      await includeOrExcludeGroup("cart", "include-term");
-      await expectCondition("service_name='cart'");
+      await fl.groupBy(stream, "service_name");
+      await fl.includeOrExcludeGroup("cart", "include-term");
+      await fl.expectCondition("service_name='cart'");
       await expect(pm.tracesPage.getGroupsTable()).toBeVisible();
-      await includeOrExcludeGroup("payment", "include-term");
-      await expectCondition("(service_name='cart' or service_name='payment')");
+      await fl.includeOrExcludeGroup("payment", "include-term");
+      await fl.expectCondition(
+        "(service_name='cart' or service_name='payment')",
+      );
       await expect(pm.tracesPage.getGroupByValue()).toContainText(
         "Grouped by service_name",
       );
 
-      await groupBy("service_name");
-      await includeOrExcludeGroup("cart", "include-term");
-      await expectCondition("service_name='cart'");
-      await includeOrExcludeGroup("cart", "exclude-term");
-      await expectCondition("service_name!='cart'");
+      await fl.groupBy(stream, "service_name");
+      await fl.includeOrExcludeGroup("cart", "include-term");
+      await fl.expectCondition("service_name='cart'");
+      await fl.includeOrExcludeGroup("cart", "exclude-term");
+      await fl.expectCondition("service_name!='cart'");
     },
   );
 });

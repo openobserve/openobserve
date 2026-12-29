@@ -9,6 +9,9 @@ const { deleteStream } = require("../../utils/traces-api.js");
 const {
   TracesSqlModeFixesPage,
 } = require("../../../pages/tracesPages/tracesSqlModeFixesPage.js");
+const {
+  uniqueTraceStream,
+} = require("../../../pages/tracesPages/tracesFixtures.js");
 
 const TRACES = 20;
 const SPANS = TRACES * 3;
@@ -27,7 +30,7 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
 
   test.beforeEach(async ({ page, request }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    stream = TracesSqlModeFixesPage.uniqueStream("sql");
+    stream = uniqueTraceStream("3759_sql");
     await TracesSqlModeFixesPage.seedTraces(request, stream, {
       traces: TRACES,
     });
@@ -210,7 +213,7 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
     "B27 (ENT#3759, #18094): a row from another stream opens its trace from that stream, and Back keeps the SQL",
     { tag: tags("3759", "@P2") },
     async ({ page, request }) => {
-      const other = TracesSqlModeFixesPage.uniqueStream("cte");
+      const other = uniqueTraceStream("3759_cte");
       extraStreams.push(other);
       await TracesSqlModeFixesPage.seedTraces(request, other, { traces: 5 });
       const query = `WITH t AS (SELECT trace_id, service_name FROM "${other}") SELECT trace_id, service_name FROM t LIMIT 5`;
@@ -235,30 +238,16 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
     async () => {
       const stored = `SELECT * FROM "${stream}" WHERE service_name = 'svc-a'`;
       const typed = `SELECT * FROM "${stream}" WHERE service_name = 'svc-b'`;
-      const replaced = pm.tracesPage.getToastMessage(
-        "Replaced your SQL with the SELECT from the Traces view",
-      );
-      const carrySelectFromTracesView = async () => {
-        await pm.tracesPage.switchToTracesMode();
-        await pm.tracesPage.setQueryEditorValue(typed);
-        await pm.tracesPage.clickRunQuery();
-        await expect(pm.tracesPage.getStatementInTracesCard()).toContainText(
-          "The Traces view takes a filter, not a SELECT",
-          { timeout: 15000 },
-        );
-        await pm.tracesPage.openStatementInSpans();
-        await expect(replaced).toBeVisible({ timeout: 10000 });
-      };
 
       await pm.tracesPage.runSqlQuery(stored, null);
       await pm.tracesPage.expectSpansFoundCount(TRACES);
-      await carrySelectFromTracesView();
+      await sqlMode.carrySelectFromTracesView(typed);
       await pm.tracesPage.expectQueryEditorValue(typed);
       await sqlMode.undoButton.click();
       await pm.tracesPage.expectQueryEditorValue(stored);
       await pm.tracesPage.expectSqlMode(true);
 
-      await carrySelectFromTracesView();
+      await sqlMode.carrySelectFromTracesView(typed);
       const shownAt = Date.now();
       await pm.tracesPage.toggleSqlModeFromToolbar();
       await expect(sqlMode.undoButton).toHaveCount(0, { timeout: 3000 });
@@ -296,7 +285,7 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
     "B33 (ENT#3759, #17859): picking a traces stream in the command palette with SQL Mode on runs that stream",
     { tag: tags("3759", "@P3") },
     async ({ request }) => {
-      const other = TracesSqlModeFixesPage.uniqueStream("pick");
+      const other = uniqueTraceStream("3759_pick");
       extraStreams.push(other);
       const otherSpans = await TracesSqlModeFixesPage.seedTraces(
         request,

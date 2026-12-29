@@ -1,7 +1,7 @@
 // SQL Mode locators, seed data and search-request controls for the ENT#3759 SQL Mode fix regressions.
 
-const crypto = require("crypto");
 const { expect } = require("@playwright/test");
+const { TracesPage } = require("./tracesPage.js");
 const {
   hexId,
   otlpAttr,
@@ -32,6 +32,7 @@ function searchOf(request) {
 class TracesSqlModeFixesPage {
   constructor(page) {
     this.page = page;
+    this.tracesPage = new TracesPage(page);
     this.rowsCount = page.locator('[data-test="traces-sql-rows-count"]');
     this.rowsCountSkeleton = page.locator(
       '[data-test="traces-sql-rows-count-skeleton"]',
@@ -58,10 +59,6 @@ class TracesSqlModeFixesPage {
     this.queryEditorInput = page.locator(
       '[data-test="query-editor"] .monaco-editor textarea',
     );
-  }
-
-  static uniqueStream(tag) {
-    return `e2e_3759_${tag}_${crypto.randomBytes(4).toString("hex")}`;
   }
 
   /** Seeds `traces` traces of one span per service (svc-a → svc-b → svc-c), http_status_code alternating 200/500 by trace; resolves to the span count. */
@@ -139,6 +136,23 @@ class TracesSqlModeFixesPage {
     );
     await expect(entry).toBeVisible({ timeout: 20000 });
     await entry.click();
+  }
+
+  /** Runs `sql` in the Traces view, opens its refused SELECT in Spans, and waits for the replaced-SQL toast. */
+  async carrySelectFromTracesView(sql) {
+    await this.tracesPage.switchToTracesMode();
+    await this.tracesPage.setQueryEditorValue(sql);
+    await this.tracesPage.clickRunQuery();
+    await expect(this.tracesPage.getStatementInTracesCard()).toContainText(
+      "The Traces view takes a filter, not a SELECT",
+      { timeout: 15000 },
+    );
+    await this.tracesPage.openStatementInSpans();
+    await expect(
+      this.tracesPage.getToastMessage(
+        "Replaced your SQL with the SELECT from the Traces view",
+      ),
+    ).toBeVisible({ timeout: 10000 });
   }
 
   async pressRunShortcut() {

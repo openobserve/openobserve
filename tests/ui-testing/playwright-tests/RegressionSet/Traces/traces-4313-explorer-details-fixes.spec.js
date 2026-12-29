@@ -7,16 +7,18 @@ const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
 const {
   TracesExplorerFixesPage,
-  uniqueStream,
-  randomHex,
   span,
   seedSpans,
-  dropStream,
   createTracesView,
   removeView,
   fetchView,
   findViewIdByName,
 } = require("../../../pages/tracesPages/tracesExplorerFixesPage.js");
+const {
+  hexId,
+  uniqueTraceStream,
+  deleteTraceStream,
+} = require("../../../pages/tracesPages/tracesFixtures.js");
 const { orgId, streamFieldNames } = require("../../utils/traces-api.js");
 const {
   ensureOrg,
@@ -43,7 +45,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
     await navigateToBase(page);
     pm = new PageManager(page);
     fx = new TracesExplorerFixesPage(page);
-    stream = uniqueStream("x4313");
+    stream = uniqueTraceStream("x4313");
   });
 
   test.afterEach(async ({ page }, testInfo) => {
@@ -55,7 +57,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
     for (const id of viewIds.splice(0)) {
       if (id) await removeView(page.request, id);
     }
-    await dropStream(page.request, stream);
+    await deleteTraceStream(page.request, stream);
     testLogger.testEnd(testInfo.title, testInfo.status);
   });
 
@@ -243,7 +245,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
       await seedSpans(page.request, stream, [
         span({ service: "svc-b45", name: "op" }),
       ]);
-      const name = `e2e_b45_${randomHex(4)}`;
+      const name = `e2e_b45_${hexId(4)}`;
       const viewId = await createTracesView(page.request, name, stream);
       viewIds.push(viewId);
       await fx.open(stream);
@@ -401,8 +403,8 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
     "B58 (ENT#3759, #18094): a plain filter view saves as version 1 and a Scope Root view as version 2",
     { tag: TAGS_3759 },
     async ({ page }) => {
-      const traceId = randomHex(16);
-      const rootSpanId = randomHex(8);
+      const traceId = hexId(16);
+      const rootSpanId = hexId(8);
       await seedSpans(page.request, stream, [
         span({
           service: "svc-b58",
@@ -424,7 +426,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
       await pm.tracesPage.clickRunQuery();
       await fx.expectCount("2 Spans Found");
 
-      const plainName = `e2e_b58_plain_${randomHex(4)}`;
+      const plainName = `e2e_b58_plain_${hexId(4)}`;
       uiViewNames.push(plainName);
       await fx.createSavedViewFromMoreMenu(plainName);
       const plainId = await findViewIdByName(page.request, plainName);
@@ -449,7 +451,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
         "data-test",
         "traces-scope-option-root",
       );
-      const rootName = `e2e_b58_root_${randomHex(4)}`;
+      const rootName = `e2e_b58_root_${hexId(4)}`;
       uiViewNames.push(rootName);
       await fx.createSavedViewFromMoreMenu(rootName);
       const rootId = await findViewIdByName(page.request, rootName);
@@ -468,7 +470,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
       await seedSpans(page.request, stream, [
         span({ service: "svc-b13", name: "op" }),
       ]);
-      const name = `e2e_b13_${randomHex(4)}`;
+      const name = `e2e_b13_${hexId(4)}`;
       const viewId = await createTracesView(page.request, name, stream);
       viewIds.push(viewId);
       await fx.open(stream);
@@ -490,8 +492,8 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
     "B75 (ENT#3759, #18094): a Traces view recent search opened from Spans comes back as the Traces view",
     { tag: TAGS_3759 },
     async ({ page }) => {
-      const traceId = randomHex(16);
-      const rootId = randomHex(8);
+      const traceId = hexId(16);
+      const rootId = hexId(8);
       await seedSpans(page.request, stream, [
         span({
           service: "svc-b75",
@@ -540,8 +542,8 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
     async ({ page }) => {
       const spans = [];
       for (let i = 0; i < 3; i++) {
-        const traceId = randomHex(16);
-        const rootId = randomHex(8);
+        const traceId = hexId(16);
+        const rootId = hexId(8);
         spans.push(
           span({
             service: "svc-b28-front",
@@ -663,10 +665,10 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
     "B3 (ENT#3126, #16282): Tree View gives each copy of a shared service its own error and latency",
     { tag: TAGS_3126 },
     async ({ page }) => {
-      const traceId = randomHex(16);
+      const traceId = hexId(16);
       const id = Object.fromEntries(
         ["fe", "feApi", "api", "apiDb", "db1", "feW", "wk", "wkDb", "db2"].map(
-          (k) => [k, randomHex(8)],
+          (k) => [k, hexId(8)],
         ),
       );
       const s = (
@@ -758,8 +760,8 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
     async ({ page }) => {
       const spans = [];
       for (let i = 0; i < 4; i++) {
-        const traceId = randomHex(16);
-        const rootId = randomHex(8);
+        const traceId = hexId(16);
+        const rootId = hexId(8);
         spans.push(
           span({
             service: "peer-caller",
