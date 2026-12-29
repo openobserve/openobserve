@@ -220,6 +220,7 @@ const save = async (value: DefaultForm): Promise<void> => {
     variant="plain"
     :title="t('slackApp.channels.title')"
     :description="t('slackApp.channels.description')"
+    data-field="slack_channel_defaults"
     data-test="slack-channel-defaults"
   >
     <template #actions>

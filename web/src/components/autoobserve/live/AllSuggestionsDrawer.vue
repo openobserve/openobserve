@@ -214,6 +214,9 @@ import AlertCalibrationDismissDialog from "@/components/alert_calibration/AlertC
 import LiveNoticeState from "./LiveNoticeState.vue";
 import LiveRefreshFailed from "./LiveRefreshFailed.vue";
 import { suggestionKindLabel, toSuggestionRows, type SuggestionRow } from "./liveAdapter";
+import { servicesListQuery } from "@/services/service_streams.queries";
+import config from "@/aws-exports";
+import { serviceFieldsOf } from "../insight/bulk/bulkTargets";
 import { DRAWER_PAGE, liveLoadText, liveNotice } from "./liveCopy";
 import {
   keepSameOrg,
@@ -284,6 +287,11 @@ const coverage = useQuery(() => ({
   ...autoobserveCoverageQuery(org.value, "strict"),
   enabled: props.open && !!org.value,
 }));
+// The cards read the Home probes' counts, which filter on each service's own name field.
+const services = useQuery(() => ({
+  ...servicesListQuery(org.value),
+  enabled: props.open && !!org.value && config.isEnterprise === "true",
+}));
 
 const state = useKeptFailure(
   () => stateOf(query, refetch),
@@ -298,6 +306,8 @@ const notice = computed(() =>
 const rows = computed<SuggestionRow[]>(() =>
   toSuggestionRows(t, zone.value, query.data.value?.suggestions ?? [], Date.now(), {
     rows: coverage.data.value?.rows,
+    quality: coverage.data.value?.quality,
+    serviceFields: serviceFieldsOf(services.data.value ?? []),
   }),
 );
 const clampTotal = ref<number | null>(null);

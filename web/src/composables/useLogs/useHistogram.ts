@@ -124,6 +124,10 @@ export const useHistogram = () => {
       if (searchObj.meta.logsVisualizeToggle === "logs") {
         parts.scanLabel = scanSizeLabel;
         parts.scanSize = formatSizeFromMB(searchObj.data.queryResults.scan_size) + plusSign;
+
+        // A page with no rows left says why in the table.
+        const { dropped_rows: dropped = 0, null_rows: allNull = 0 } = searchObj.data.queryResults;
+        if (hits?.length && dropped + allNull > 0) parts.hiddenRows = { dropped, allNull };
       }
 
       return parts;

@@ -77,6 +77,9 @@ const MICROS_PER_DAY = 86_400_000_000;
 // fifteen-minute window, must not disable a field's values for the session.
 const VALUES_RETRY_COOLDOWN_MS = 60_000;
 
+// The server's codes for a missing stream and a missing field: neither has values to offer.
+const NOT_FOUND_CODES = [20002, 20004];
+
 // How long a field's values stay valid in IDB after the last write.
 // Sliding window — every new write resets the clock. Overridable via .env (unit: days).
 const FIELD_VALUE_TTL_MS =
@@ -517,8 +520,10 @@ export const requestFieldValues = async (
         storeAnswer(ctx, fieldName, key, values, !!(range || keyword), truncated);
         return values;
       },
-      () => {
-        failedKeys.add(key);
+      (error: any) => {
+        // The status alone cannot tell a missing field from a failed search, both can be a 400.
+        if (NOT_FOUND_CODES.includes(error?.response?.data?.code)) failedKeys.delete(key);
+        else failedKeys.add(key);
         suppressedUntil.set(key, Date.now() + VALUES_RETRY_COOLDOWN_MS);
         return [] as string[];
       },

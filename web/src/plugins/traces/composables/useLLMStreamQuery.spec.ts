@@ -373,6 +373,25 @@ describe("useLLMStreamQuery — executeQuery: incomplete answers", () => {
   });
 });
 
+describe("useLLMStreamQuery — executeQuery: onAnswer", () => {
+  it("hands over every answer's results and leaves the resolved rows and options-free calls alone", async () => {
+    const failed = { is_partial: true, function_error: ["cast failed"], hits: [] };
+    const page = { hits: [{ a: 1 }] };
+    const onAnswer = vi.fn();
+    const { executeQuery } = useLLMStreamQuery();
+    const watched = executeQuery("SELECT *", 1, 2, "traces", { onAnswer });
+    const plain = executeQuery("SELECT *", 1, 2);
+    for (const [, callbacks] of mockFetchQueryDataWithHttpStream.mock.calls) {
+      callbacks.data(null, { type: "search_response_metadata", content: { results: failed } });
+      callbacks.data(null, { type: "search_response_hits", content: { results: page } });
+      callbacks.complete(null, { partial: false });
+    }
+    await expect(watched).resolves.toEqual([{ a: 1 }]);
+    await expect(plain).resolves.toEqual([{ a: 1 }]);
+    expect(onAnswer.mock.calls).toEqual([[failed], [page]]);
+  });
+});
+
 describe("useLLMStreamQuery — cancelAll", () => {
   // cancelAll fires `cancelStreamQueryBasedOnRequestId` for every
   // currently-active trace ID; an idle composable cancels nothing.

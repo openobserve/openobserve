@@ -1450,6 +1450,216 @@ describe("AlertList - row actions", () => {
 
 // 5. Router query-driven UI states
 describe("AlertList - router query behaviors", () => {
+  describe("?tab= while mounted", () => {
+    const pushTab = async (tab: string) => {
+      await router.push({
+        name: "alertList",
+        query: { state: ALERT_LIST_ALL_STATES, tab },
+      });
+      await flushPromises();
+    };
+    const shownTab = (wrapper: any) =>
+      wrapper.findComponent({ name: "OToggleGroup" }).props("modelValue");
+
+    it("switches the visible tab when Command K pushes a new ?tab=", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      expect(shownTab(wrapper)).toBe("all");
+
+      await pushTab("scheduled");
+      expect(wrapper.vm.activeTab).toBe("scheduled");
+      expect(shownTab(wrapper)).toBe("scheduled");
+
+      await pushTab("realTime");
+      expect(shownTab(wrapper)).toBe("realTime");
+    });
+
+    const clickTab = async (wrapper: any, tab: string) => {
+      wrapper.findComponent({ name: "OToggleGroup" }).vm.$emit("update:modelValue", tab);
+      await flushPromises();
+    };
+
+    it("writes the clicked tab into the URL", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+
+      await clickTab(wrapper, "realTime");
+      expect(router.currentRoute.value.query.tab).toBe("realTime");
+    });
+
+    it("returns to the default tab when ?tab= is removed", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await pushTab("scheduled");
+      expect(shownTab(wrapper)).toBe("scheduled");
+
+      await router.push({ name: "alertList", query: { state: ALERT_LIST_ALL_STATES } });
+      await flushPromises();
+      expect(wrapper.vm.activeTab).toBe("all");
+      expect(shownTab(wrapper)).toBe("all");
+    });
+
+    it("opens a tab again when it is re-picked after another tab was clicked", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await pushTab("scheduled");
+      await clickTab(wrapper, "realTime");
+      expect(router.currentRoute.value.query.tab).toBe("realTime");
+
+      await pushTab("scheduled");
+      expect(wrapper.vm.activeTab).toBe("scheduled");
+      expect(shownTab(wrapper)).toBe("scheduled");
+    });
+
+    it("ignores a tab this list does not offer", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+
+      await pushTab("nonsense");
+      expect(wrapper.vm.activeTab).toBe("all");
+    });
+
+    it("ignores anomalyDetection while the feature is off", async () => {
+      (config as any).isEnterprise = "false";
+      (config as any).isCloud = "false";
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+
+      await pushTab("anomalyDetection");
+      expect(wrapper.vm.activeTab).toBe("all");
+    });
+  });
+
+  describe("?action=add&alert_type= from Command K", () => {
+    const addWithType = async (alertType: string) => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({
+        name: "alertList",
+        query: {
+          state: ALERT_LIST_ALL_STATES,
+          action: "add",
+          alert_type: alertType,
+          palette_intent: `intent-${alertType}`,
+        },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+
+    it.each(["realTime", "scheduled", "composite"])(
+      "opens the form for a %s alert",
+      async (alertType) => {
+        const spy = vi.spyOn(router, "push");
+        const wrapper = await addWithType(alertType);
+        expect(wrapper.vm.showAddAlertDialog).toBe(true);
+        const adds = spy.mock.calls
+          .map(([to]: any) => to.query)
+          .filter((query: any) => query.action === "add");
+        expect(adds.length).toBeGreaterThan(1);
+        expect(adds.map((query: any) => query.alert_type)).toEqual(adds.map(() => alertType));
+      },
+    );
+
+    it("opens no form from the link while the org's template list is known to be empty", async () => {
+      const org = store.state.selectedOrganization.identifier;
+      queryClient.setQueryData(templateKeys.list(org), []);
+      vi.mocked(TemplateService.list).mockResolvedValue({ data: [] } as any);
+      const wrapper = await addWithType("scheduled");
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
+      queryClient.removeQueries({ queryKey: templateKeys.list(org), exact: true });
+    });
+
+    it("keeps the tab's own type when the page's Add button is used", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({
+        name: "alertList",
+        query: { state: ALERT_LIST_ALL_STATES, alert_type: "realTime" },
+      });
+      await wrapper.vm.openNewAlertForm();
+      await flushPromises();
+      expect(router.currentRoute.value.query.alert_type).toBe("all");
+    });
+  });
+
+  describe("a Command K create pick while a form is open", () => {
+    const editUrl = {
+      state: ALERT_LIST_ALL_STATES,
+      action: "update",
+      alert_id: "a1",
+      name: "Alert 1",
+    };
+    const openEdit = async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({ name: "alertList", query: editUrl });
+      await vi.waitFor(() => expect(wrapper.vm.showAddAlertDialog).toBe(true));
+      await flushPromises();
+      vi.mocked(toast).mockClear();
+      return wrapper;
+    };
+    const pick = (extra: Record<string, string>) => ({
+      name: "alertList",
+      query: { ...router.currentRoute.value.query, palette_intent: "p1", ...extra },
+    });
+
+    it("keeps the alert being edited and its URL when New alert is picked", async () => {
+      const wrapper = await openEdit();
+      const before = { ...router.currentRoute.value.query };
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(wrapper.vm.isUpdated).toBe(true);
+      expect(before).toMatchObject({ action: "update", alert_id: "a1" });
+      expect(router.currentRoute.value.query).toEqual(before);
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+
+    it("keeps the edit when an import is picked, instead of swapping it for the import dialog", async () => {
+      const wrapper = await openEdit();
+      await router.push(pick({ action: "import" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showImportAlertDialog).toBe(false);
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", alert_id: "a1" });
+    });
+
+    it("keeps a new alert being filled in when another type is picked", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({
+        name: "alertList",
+        query: { state: ALERT_LIST_ALL_STATES, action: "add", alert_type: "scheduled" },
+      });
+      await vi.waitFor(() => expect(wrapper.vm.showAddAlertDialog).toBe(true));
+      await flushPromises();
+
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(router.currentRoute.value.query).toMatchObject({
+        action: "add",
+        alert_type: "scheduled",
+      });
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+    });
+
+    it("still opens the form for a pick made while the list shows", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      vi.mocked(toast).mockClear();
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+  });
+
   it("when action=import, opens ImportAlert dialog after fetch", async () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);
@@ -4960,7 +5170,7 @@ describe("AlertList - first run and the alert library", () => {
     wrapper.unmount();
   });
 
-  it("offers Create with AI in the empty state only where the assistant is on", async () => {
+  it("offers the assistant in the empty state only where the assistant is on", async () => {
     const ai = '[data-test="alert-list-empty-create-with-ai"]';
     const off = await mountEmpty();
     expect(off.find(ai).exists()).toBe(false);

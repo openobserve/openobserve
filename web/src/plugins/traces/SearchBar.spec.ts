@@ -356,6 +356,8 @@ vi.mock("@/plugins/traces/composables/useTracesAlertAction", async () => {
 
 // ---------------------------------------------------------------------------
 // Import the component AFTER all vi.mock declarations.
+import queryHistory from "@/services/query_history";
+import { queryClient } from "@/composables/query/queryClient";
 // ---------------------------------------------------------------------------
 import SearchBar from "@/plugins/traces/SearchBar.vue";
 import analytics from "@/services/product_analytics";
@@ -3409,6 +3411,8 @@ describe("SearchBar", () => {
           title: "search.deleteSavedView",
           messageKeypath: "search.deleteSavedViewConfirm",
           messageName: tracesView.view_name,
+          confirmLabel: "common.delete",
+          focusCancel: true,
           confirmVariant: "destructive",
         });
         expect(mockSavedViewsDelete).toHaveBeenCalledWith(expect.any(String), "t1");
@@ -3729,6 +3733,46 @@ describe("SearchBar", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("Recent searches opened by a Command K pick", () => {
+    const arrive = (query: Record<string, string>) => {
+      vi.spyOn(router, "currentRoute", "get").mockReturnValue({
+        value: { name: "traces", query: { org_identifier: "default", ...query } },
+      } as any);
+      return vi.spyOn(router, "replace").mockResolvedValue(undefined as any);
+    };
+    const listed = () =>
+      vi
+        .spyOn(queryHistory, "list")
+        .mockResolvedValue({ data: [] } as Awaited<ReturnType<typeof queryHistory.list>>);
+
+    it("opens the drawer once and drops the intent from the URL", async () => {
+      store.state.zoConfig.query_history_enabled = true;
+      queryClient.clear();
+      const list = listed();
+      const replace = arrive({ action: "recent_searches", palette_intent: "n1" });
+      wrapper = mountSearchBar();
+      await flushPromises();
+      expect(list).toHaveBeenCalledWith("default", expect.objectContaining({ source: "traces" }));
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith({ query: { org_identifier: "default" } });
+      delete store.state.zoConfig.query_history_enabled;
+      list.mockRestore();
+    });
+
+    it("leaves the drawer closed when the action came without a pick", async () => {
+      store.state.zoConfig.query_history_enabled = true;
+      queryClient.clear();
+      const list = listed();
+      const replace = arrive({ action: "recent_searches" });
+      wrapper = mountSearchBar();
+      await flushPromises();
+      expect(list).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+      delete store.state.zoConfig.query_history_enabled;
+      list.mockRestore();
     });
   });
 

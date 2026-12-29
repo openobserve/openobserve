@@ -27,6 +27,7 @@ import type { HeatmapNotice } from "./heatmapDefaults";
 import type { PanelDiagnostics, SeriesLimitInfo } from "./panelDiagnostics";
 
 export type PanelNoticeId =
+  | "query-failed"
   | "function-error"
   | "series-cap"
   | "heatmap-limit"
@@ -72,6 +73,7 @@ export interface PanelNoticeInput {
   partialReasons?: string[];
   interrupted?: boolean;
   functionErrors?: string[];
+  queryFailures?: string[];
   regionJoin?: RegionJoinInfo | null;
   canEdit?: boolean;
   canRefresh?: boolean;
@@ -249,6 +251,24 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
   const refresh = input.canRefresh
     ? { id: "refresh" as const, label: t("dashboard.panelErrorButtons.refresh") }
     : undefined;
+
+  const failures = input.queryFailures ?? [];
+  if (failures.length) {
+    notices.push({
+      id: "query-failed",
+      tone: "error",
+      icon: "error-outline",
+      chipLabel: t(
+        "dashboard.panelErrorButtons.queryFailedChip",
+        { count: failures.length },
+        failures.length,
+      ),
+      title: t("dashboard.panelErrorButtons.queryFailedTitle"),
+      body: t("dashboard.panelErrorButtons.queryFailedBody"),
+      details: [...new Set(failures)],
+      copyText: [...new Set(failures)].join("\n"),
+    });
+  }
 
   if (input.functionErrors?.length) {
     notices.push({

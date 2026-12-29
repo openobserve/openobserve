@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import store from "@/test/unit/helpers/store";
 import { withQueryClient } from "@/test/unit/helpers/queryClient";
+import { queryClient } from "@/composables/query/queryClient";
 import securityCases from "@/services/securityCases";
 import { okResponse } from "@/views/Security/__fixtures__/securityFixtures";
 
@@ -57,6 +58,9 @@ const submit = async (w: VueWrapper) => {
   await w.find("form").trigger("submit");
   await flushPromises();
 };
+
+const radio = (w: VueWrapper, value: string) =>
+  w.find(`[data-test="security-case-settings-grouping-${value}"]`);
 
 const serverError = (message: string) =>
   Object.assign(new Error(message), { response: { status: 400, data: { message } } });
@@ -116,6 +120,7 @@ describe("SecurityCaseSettingsDialog", () => {
       ...STORED,
       quiet_after_hours: 48,
       auto_close_low_priority_days: 0,
+      default_grouping: null,
     });
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
   });
@@ -131,8 +136,64 @@ describe("SecurityCaseSettingsDialog", () => {
       ...STORED,
       promote_after_evaluations: 0,
       promote_after_hours: 168,
+      default_grouping: null,
     });
   });
+
+  it.each([
+    { stored: "entity", shown: "entity" },
+    { stored: "detection", shown: "detection" },
+    { stored: null, shown: "automatic" },
+    { stored: undefined, shown: "automatic" },
+  ])("shows a stored grouping of $stored as $shown", async ({ stored, shown }) => {
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ ...STORED, default_grouping: stored }) as never,
+    );
+    const w = await mountDialog();
+    expect(radio(w, shown).attributes("data-state")).toBe("checked");
+  });
+
+  it.each([
+    { picked: "entity", saved: "entity" },
+    { picked: "detection", saved: "detection" },
+    { picked: "automatic", saved: null },
+  ])("saves the org's grouping $picked as $saved", async ({ picked, saved }) => {
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ ...STORED, default_grouping: "entity" }) as never,
+    );
+    const w = await mountDialog();
+    await radio(w, picked).trigger("click");
+    await submit(w);
+    await vi.waitFor(() => expect(securityCases.updateSettings).toHaveBeenCalled());
+    expect(vi.mocked(securityCases.updateSettings).mock.calls[0][1]).toEqual({
+      ...STORED,
+      default_grouping: saved,
+    });
+  });
+
+  it.each([
+    { stored: 120, typed: ["24"], saved: 1440 },
+    { stored: 90, typed: [], saved: 90 },
+    { stored: 1440, typed: ["0"], saved: 0 },
+    { stored: 90, typed: ["1", "2"], saved: 120 },
+    { stored: 15, typed: ["0"], saved: 0 },
+  ])(
+    "shows the grouping window of $stored minutes in hours and saves $saved after $typed",
+    async ({ stored, typed, saved }) => {
+      vi.mocked(securityCases.getSettings).mockResolvedValue(
+        okResponse({ ...STORED, group_window_minutes: stored }) as never,
+      );
+      const w = await mountDialog();
+      const window = input(w, "security-case-settings-window");
+      expect((window.element as HTMLInputElement).value).toBe(String(Math.round(stored / 60)));
+      for (const value of typed) await window.setValue(value);
+      await submit(w);
+      await vi.waitFor(() => expect(securityCases.updateSettings).toHaveBeenCalled());
+      expect(vi.mocked(securityCases.updateSettings).mock.calls[0][1]).toMatchObject({
+        group_window_minutes: saved,
+      });
+    },
+  );
 
   it.each([
     ["security-case-settings-quiet", "200"],
@@ -144,6 +205,8 @@ describe("SecurityCaseSettingsDialog", () => {
     ["security-case-settings-promote-evaluations", ""],
     ["security-case-settings-promote-hours", "169"],
     ["security-case-settings-promote-hours", "-1"],
+    ["security-case-settings-window", "721"],
+    ["security-case-settings-window", ""],
   ])("refuses %s = %j instead of saving it", async (field, typed) => {
     const w = await mountDialog();
     await input(w, field).setValue(typed);
@@ -157,7 +220,61 @@ describe("SecurityCaseSettingsDialog", () => {
     expect(w.find("form").exists()).toBe(false);
     const text = w.find('[data-test="security-case-settings-read-only"]').text();
     expect(text).toContain("24");
+    expect(text).toContain("Automatic");
+    expect(text).toContain("2 hours");
     expect(text).toMatch(/\b8 [a-z].*\b6 [a-z]/);
+  });
+
+  it.each([
+    { stored: 15, shown: "15 minutes" },
+    { stored: 90, shown: "90 minutes" },
+    { stored: 0, shown: "Off" },
+  ])("reads a stored window of $stored minutes as $shown", async ({ stored, shown }) => {
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ ...STORED, group_window_minutes: stored }) as never,
+    );
+    const w = await mountDialog({ readOnly: true });
+    const row = w.find('[data-test="security-case-settings-read-only"]').text();
+    expect(row).toContain(shown);
+  });
+
+  it("forgets an edit when the form is recreated, so the stored window is kept", async () => {
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ ...STORED, group_window_minutes: 90 }) as never,
+    );
+    const w = await mountDialog();
+    await input(w, "security-case-settings-window").setValue("3");
+    await w.setProps({ readOnly: true });
+    await flushPromises();
+    expect(w.find("form").exists()).toBe(false);
+    await w.setProps({ readOnly: false });
+    await flushPromises();
+    await submit(w);
+    await vi.waitFor(() => expect(securityCases.updateSettings).toHaveBeenCalled());
+    expect(vi.mocked(securityCases.updateSettings).mock.calls[0][1]).toMatchObject({
+      group_window_minutes: 90,
+    });
+  });
+
+  it("keeps a newer server value of every field the analyst did not change", async () => {
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ ...STORED, default_grouping: "entity" }) as never,
+    );
+    const w = await mountDialog();
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ ...STORED, default_grouping: "detection", promote_after_hours: 12 }) as never,
+    );
+    await queryClient.invalidateQueries();
+    await flushPromises();
+    expect(securityCases.getSettings).toHaveBeenCalledTimes(2);
+    await input(w, "security-case-settings-quiet").setValue("48");
+    await submit(w);
+    await vi.waitFor(() => expect(securityCases.updateSettings).toHaveBeenCalled());
+    expect(vi.mocked(securityCases.updateSettings).mock.calls[0][1]).toMatchObject({
+      quiet_after_hours: 48,
+      default_grouping: "detection",
+      promote_after_hours: 12,
+    });
   });
 
   it("keeps the dialog open and shows the server's message when saving fails", async () => {

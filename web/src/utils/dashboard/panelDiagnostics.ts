@@ -45,6 +45,8 @@ export interface PanelDiagnostics {
   rowsCapped: boolean;
   partialReasons: string[];
   functionErrors: string[];
+  /** One error per query that failed while the panel's other queries still drew. */
+  queryFailures: string[];
 }
 
 // Server-authored texts (src/search_service) that ride in `function_error` but are not function failures.
@@ -147,6 +149,7 @@ export const summarizeQueryDiagnostics = (
 export const summarizePanelDiagnostics = (options: {
   resultMetaData: unknown;
   data?: unknown;
+  queryFailures?: string[];
   queryType?: string;
   queryHasFunction?: (queryIndex: number) => boolean;
 }): PanelDiagnostics => {
@@ -172,6 +175,7 @@ export const summarizePanelDiagnostics = (options: {
     rowsCapped: queries.some((q) => q.rowsCapped),
     partialReasons,
     functionErrors,
+    queryFailures: toMessages(options.queryFailures),
   };
 };
 

@@ -20,7 +20,7 @@ import { IDB_PREFIX } from "@/composables/query/persisters";
 import { onQueryPurge } from "@/composables/query/queryClient";
 import { autoobserveKeys } from "@/services/autoobserve.querykeys";
 import { scopeWhereOf, type ServiceScope } from "../bulk/bulkTargets";
-import { BASELINE_LOOKBACK_US, readHits, readPartialHits, type Hit } from "./baseline";
+import { BASELINE_LOOKBACK_US, readPartialHits } from "./baseline";
 
 /** Whether a stream's last 7 days hold rows of the service: some, none while others arrived, or no rows at all. */
 export type ScopeMatch = "match" | "none" | "quiet";
@@ -140,7 +140,9 @@ const inSlot = async <T>(signal: AbortSignal, work: () => Promise<T>): Promise<T
 
 /** The stream and service a draft is scoped to, the same before and after its fields are read. */
 export const scopeIdOf = (s: ServiceScope): string =>
-  [s.stream.type, s.stream.name, s.service, s.cluster ?? "", s.namespace ?? ""].join("\n");
+  [s.stream.type, s.stream.name, s.service, s.cluster ?? "", s.namespace ?? ""]
+    .concat(s.serviceFields ?? [])
+    .join("\n");
 
 /** Two probes that stop at the first row: one the draft's filter keeps, then any; null when it can't be filtered. */
 export const scopeMatchSql = (s: ServiceScope): { filtered: string; any: string } | null => {
@@ -207,9 +209,10 @@ export const checkScopeMatch = (
   if (pending && !signal) return pending;
   const end = Date.now() * 1000;
   const started = generation;
+  // A partial answer with no row may have left the rows out, so it says neither yes nor no.
   const exists = (q: string): Promise<boolean | null> =>
-    readHits(org, s.stream.type, q, end, signal).then((hits: Hit[] | null) =>
-      hits ? hits.length > 0 : null,
+    readPartialHits(org, s.stream.type, q, end, signal).then((read) =>
+      !read ? null : read.hits.length > 0 ? true : read.partial ? null : false,
     );
   const read = Promise.resolve()
     .then(async (): Promise<ScopeMatch | null> => {
@@ -277,10 +280,15 @@ const checkBatch = async (
   // A stream younger than the week spreads its rows over the hours it has existed; a partial count is no rate.
   const span = firstAt ? Math.min(BASELINE_LOOKBACK_US, end - firstAt) : null;
   const hours = !read.partial && any && span !== null ? Math.max(1, span / HOUR_US) : null;
-  streamRows.set(streamKeyOf(org, scoped[0].s), { value: any, at: Date.now() });
+  if (any || !read.partial) {
+    streamRows.set(streamKeyOf(org, scoped[0].s), { value: any, at: Date.now() });
+  }
   scoped.forEach(({ s }, i) => {
-    const value: ScopeMatch = total(`m${i}`) > 0 ? "match" : any ? "none" : "quiet";
-    const rate = hours === null ? undefined : total(`m${i}`) / hours;
+    const matched = total(`m${i}`);
+    // A partial answer's zero may sit in the partitions it left out, so it blocks no alert.
+    if (matched === 0 && read.partial) return;
+    const value: ScopeMatch = matched > 0 ? "match" : any ? "none" : "quiet";
+    const rate = hours === null ? undefined : matched / hours;
     keep(org, `${org}\n${scopeIdOf(s)}`, value, started, rate);
   });
 };

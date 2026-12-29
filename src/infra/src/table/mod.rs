@@ -69,7 +69,6 @@ pub mod enrichment_table_urls;
 pub mod enrichment_tables;
 pub mod entity;
 pub mod eval_job_states;
-pub mod evaluation_watermarks;
 pub mod external_alerts;
 pub mod external_identity_links;
 pub mod fleet_collectors;
@@ -218,6 +217,8 @@ async fn run_migrations(client: &DatabaseConnection) -> Result<(), anyhow::Error
     let first_stage = get_alerts_populate_migration_index(client).await?;
     Migrator::up(client, Some(first_stage)).await?; // hack for failing alerts migration
     Migrator::up(client, None).await?;
+    // Postgres runs every pending migration in one transaction, so data steps wait for its commit.
+    migration::backfill_soc_metrics(client).await?;
     Ok(())
 }
 

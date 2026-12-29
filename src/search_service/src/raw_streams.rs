@@ -71,24 +71,28 @@ impl RawAccess for OpenFgaAccess<'_> {
     }
 
     async fn may_read_raw_logs(&self, stream: &str) -> Result<bool, Self::Unavailable> {
-        use o2_openfga::meta::mapping::LOGS_UNREDACTED_KEY;
-
         let Some(role) = self.role.as_deref() else {
             return Ok(false);
         };
-        let object = format!(
-            "{LOGS_UNREDACTED_KEY}:{}",
-            config::utils::str::into_ofga_supported_format(stream)
-        );
-        o2_openfga::authorizer::authz::try_is_allowed_fail_closed(
-            self.org_id,
-            self.user_id,
-            "GET",
-            &object,
-            role,
-        )
-        .await
+        raw_logs_grant(self.org_id, self.user_id, role, stream).await
     }
+}
+
+#[cfg(feature = "enterprise")]
+pub async fn raw_logs_grant(
+    org_id: &str,
+    user_id: &str,
+    role: &str,
+    stream: &str,
+) -> Result<bool, o2_openfga::authorizer::decision::Unavailable> {
+    use o2_openfga::meta::mapping::LOGS_UNREDACTED_KEY;
+
+    let object = format!(
+        "{LOGS_UNREDACTED_KEY}:{}",
+        config::utils::str::into_ofga_supported_format(stream)
+    );
+    o2_openfga::authorizer::authz::try_is_allowed_fail_closed(org_id, user_id, "GET", &object, role)
+        .await
 }
 
 /// Fills `input.raw_streams` unless a caller already did, and audits the raw reads it grants.
