@@ -1157,10 +1157,8 @@ const useRoutes = () => {
       },
     },
     {
-      // The curated alert catalog — a sibling of Alerts for the same reason
-      // Destinations and Templates are: flat, so the rail lights exactly one
-      // entry. The four pages present as peer tabs (AlertSectionTabs), which is
-      // presentation only and does not imply nesting.
+      // Flat sibling of Alerts, like Destinations and Templates, so the rail lights exactly one entry.
+      // The five pages present as peer tabs (AlertSectionTabs): presentation, not nesting.
       path: "alert-library",
       name: "alertLibrary",
       component: AlertLibrary,

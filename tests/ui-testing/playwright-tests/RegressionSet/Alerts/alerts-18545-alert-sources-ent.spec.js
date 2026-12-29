@@ -36,7 +36,8 @@ test.describe('External alert sources section (#18545)', { tag: ['@alerts', '@in
     await sources.openRowMenu();
     const token = await sources.copyFromRowMenu('Copy token');
     expect(token).not.toBe('');
-    expect(url.endsWith(token)).toBe(true);
+    expect(token).not.toBe(url);
+    expect(token).toBe(url.split('/').pop());
   });
 
   test('the Add dialog leaves step numbering to the stepper', async () => {
