@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Dit alarm is een Security-detectie. De query wordt gecompileerd uit de Sigma-regel, dus regel, stream en schema bewerk je in Security, zodat regel en query gelijk blijven.",
-      "open": "Bewerken in Security"
+      "open": "Bewerken in Security",
+      "runsInSecurity": "Uitvoeringen voor Security-detecties staan in Security.",
+      "openRuns": "Openen in Security"
     },
     "form": {
       "warning": {

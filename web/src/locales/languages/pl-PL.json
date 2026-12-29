@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Ten alert jest detekcją Bezpieczeństwa. Jego zapytanie jest kompilowane z reguły Sigma, więc regułę, strumień i harmonogram edytuje się w Bezpieczeństwie, co utrzymuje zgodność reguły i zapytania.",
-      "open": "Edytuj w Bezpieczeństwie"
+      "open": "Edytuj w Bezpieczeństwie",
+      "runsInSecurity": "Uruchomienia detekcji Security są w Security.",
+      "openRuns": "Otwórz w Security"
     },
     "form": {
       "warning": {

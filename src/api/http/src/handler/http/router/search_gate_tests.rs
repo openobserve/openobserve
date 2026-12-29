@@ -282,7 +282,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -295,6 +295,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
     ("api/management/src/request/gen_ai_health.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/audit.rs", "search_meta", Caller::Exempt("Security audit trail from the meta org audit stream; its route stays open")),
     ("api/management/src/request/security/intel.rs", "run_search", Caller::InHandler),
+    ("api/management/src/request/security/intel_inventory.rs", "run_search", Caller::InHandler),
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/sigma.rs", "try_search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),

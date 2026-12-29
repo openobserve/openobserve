@@ -19,6 +19,8 @@ pub mod pipeline;
 pub mod pipelines;
 #[cfg(feature = "enterprise")]
 pub mod re_pattern;
+#[cfg(feature = "enterprise")]
+mod security_owned;
 
 use openobserve_api_common::request::{BulkDeleteRequest, BulkDeleteResponse};
 

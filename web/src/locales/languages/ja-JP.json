@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
-      "open": "セキュリティで編集"
+      "open": "セキュリティで編集",
+      "runsInSecurity": "Security 検出の実行は Security にあります。",
+      "openRuns": "Security で開く"
     },
     "form": {
       "warning": {

@@ -182,12 +182,14 @@ all GetGenAiAgentMapping
 all GetGenAiDataHealth
 all GetGroup
 all GetIncident
+ent GetIncidentEvents
 all GetIncidentStats
 all GetKVValue
 all GetLatestSessions
 all GetLatestTraces
 all GetLatestUsers
 all GetMetricUsage
+ent GetMitreCoverage
 all GetModelPricing
 all GetOrgMetricUsage
 all GetOrganizationSummary
@@ -217,6 +219,9 @@ ent GetScoreConfigQualityTimeline
 ent GetScorer
 all GetSearchJobResult
 all GetSearchJobStatus
+ent GetSecurityCaseStats
+ent GetSecurityEntityDetail
+ent GetSecurityEntityGraph
 all GetSemanticGroups
 all GetServiceIdentityConfig
 all GetServiceStreamAnalytics
@@ -289,6 +294,11 @@ ent ListScoreConfigs
 ent ListScorerVersions
 ent ListScorers
 all ListSearchJobs
+ent ListSecurityAudit
+ent ListSecurityEntities
+ent ListSecurityIntelIndicators
+ent ListSecurityIntelLists
+ent ListSecuritySources
 all ListServiceDeploys
 all ListServiceStreams
 all ListServiceVerdicts
@@ -373,9 +383,12 @@ all SaveFleetConfigDraft
 ent SaveRemoteTaskDraft
 all SaveServiceIdentityConfig
 ent ScorePlaygroundCell
+ent ScoreSecurityUsers
 all SearchAround
 all SearchHistory
 all SearchSQL
+ent SearchSecurityCases
+ent SearchSecurityEvents
 all SearchValues
 all ServiceAccountsList
 all SetAlertCreatesIncident
@@ -393,6 +406,7 @@ all StreamDelete
 all StreamList
 all StreamSchema
 all SubmitSearchJob
+ent SweepSecurityIntel
 all SyntheticsJobAck
 all SyntheticsJobLease
 all SystemSettingGetResolved
