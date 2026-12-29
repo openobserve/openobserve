@@ -1,6 +1,6 @@
 <template>
   <aside
-    class="border-border-default max-[68.75rem]:border-border-default p-page-edge min-w-0 flex-[3.5] overflow-auto border-s max-[68.75rem]:border-s-0 max-[68.75rem]:border-t"
+    class="border-border-default max-[68.75rem]:border-border-default p-page-edge @max-4xl/page:border-border-default min-w-0 flex-[3.5] overflow-auto border-s max-[68.75rem]:border-s-0 max-[68.75rem]:border-t @max-4xl/page:border-s-0 @max-4xl/page:border-t"
   >
     <OFormSection
       class="mb-3"

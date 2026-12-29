@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 import {
   CLUSTER_QUERIES,
   DETECTION_STREAMS,
-  OPTIONAL_STREAM,
   QUERY_STREAM,
   SPARSE_STREAMS,
   VIEW_ANCHORS,
@@ -26,7 +25,7 @@ import {
   familyOf,
   isEventsStream,
   mapQueries,
-  podTrendQuery,
+  podMatchers,
   queryText,
   quoteStream,
   type QueryId,
@@ -198,17 +197,16 @@ describe("kubernetesQueries", () => {
         "kube_pod_container_status_terminated_reason",
       ].sort(),
     );
-    expect(OPTIONAL_STREAM).toBe("kube_pod_container_status_last_terminated_reason");
     expect(QUERY_STREAM.P14).toBe("kube_pod_container_status_terminated_reason");
     expect(QUERY_STREAM.CL2P).toBe("k8s_pod_cpu_usage");
     expect(QUERY_STREAM.J5).toBe("kube_job_complete");
     expect(DETECTION_STREAMS).toContain("kube_pod_status_phase");
   });
 
-  describe("podTrendQuery", () => {
+  describe("podMatchers", () => {
     it("filters on the row's cluster spelling, namespace, pod and uid", () => {
       expect(
-        podTrendQuery("k8s_pod_cpu_usage", {
+        podMatchers({
           clusterLabel: "k8s_cluster_name",
           cluster: "prod",
           namespace: "shop",
@@ -216,34 +214,32 @@ describe("kubernetesQueries", () => {
           uid: "B",
         }),
       ).toBe(
-        'sum(k8s_pod_cpu_usage{k8s_cluster_name="prod",k8s_namespace_name="shop",k8s_pod_name="web-1",k8s_pod_uid="B"})',
+        'k8s_cluster_name="prod",k8s_namespace_name="shop",k8s_pod_name="web-1",k8s_pod_uid="B"',
       );
     });
 
     it("omits the cluster matcher for an empty cluster and the uid matcher when absent", () => {
       expect(
-        podTrendQuery("k8s_pod_memory_working_set", {
+        podMatchers({
           clusterLabel: null,
           cluster: "",
           namespace: "shop",
           pod: "web-1",
           uid: null,
         }),
-      ).toBe('sum(k8s_pod_memory_working_set{k8s_namespace_name="shop",k8s_pod_name="web-1"})');
+      ).toBe('k8s_namespace_name="shop",k8s_pod_name="web-1"');
     });
 
     it("escapes backslashes and double quotes in label values", () => {
       expect(
-        podTrendQuery("k8s_pod_cpu_usage", {
+        podMatchers({
           clusterLabel: "k8s_cluster",
           cluster: 'a"b',
           namespace: "c\\d",
           pod: "p",
           uid: null,
         }),
-      ).toBe(
-        'sum(k8s_pod_cpu_usage{k8s_cluster="a\\"b",k8s_namespace_name="c\\\\d",k8s_pod_name="p"})',
-      );
+      ).toBe('k8s_cluster="a\\"b",k8s_namespace_name="c\\\\d",k8s_pod_name="p"');
     });
   });
 

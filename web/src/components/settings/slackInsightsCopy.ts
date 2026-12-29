@@ -45,6 +45,15 @@ export interface InsightsTodayCounts {
 
 export type InsightsReadOnlyField = "trial" | "allow";
 
+/** A saved channel whose posts fail; `appGone` when its Slack app is no longer connected. */
+export interface InsightsFailing {
+  error: string;
+  appGone: boolean;
+  channelName: string;
+  workspace: string;
+  sinceUs: number | null;
+}
+
 const NOT_IN_CHANNEL = "not_in_channel";
 // A gateway that gave up is the same "didn't answer" to the reader as a dropped connection.
 const NO_ANSWER_STATUSES = new Set([502, 503, 504]);
@@ -71,6 +80,21 @@ const timeIn = (locale: string, ms: number, timeZone: string): string =>
 const codeOf = (error: unknown): string | null => {
   const data = (error as { response?: { data?: { code?: unknown } } } | null)?.response?.data;
   return typeof data?.code === "string" ? data.code : null;
+};
+
+// Unknown codes get the generic reason, so a new server code never shows raw.
+const failingReason = (t: TranslateFn, failing: InsightsFailing, channel: string): I18nText => {
+  if (failing.appGone) return t("slackApp.insights.failing.appGone");
+  switch (failing.error) {
+    case "token_revoked":
+      return t("slackApp.insights.failing.tokenRevoked", { workspace: failing.workspace });
+    case "not_in_channel":
+      return t("slackApp.insights.failing.notInChannel", { channel });
+    case "channel_gone":
+      return t("slackApp.insights.failing.channelGone");
+    default:
+      return t("slackApp.insights.failing.other");
+  }
 };
 
 export const channelLabel = (name: string): string => `#${name}`;
@@ -207,6 +231,24 @@ export function removedLine(
       counts.attentionAtLeast ? 2 : counts.attention,
     ),
   });
+}
+
+/** What fails, since when in the digest zone, and the next step. */
+export function failingLine(
+  t: TranslateFn,
+  locale: string,
+  failing: InsightsFailing,
+  timeZone: string,
+  nowMs: number,
+): I18nText[] {
+  const channel = channelLabel(failing.channelName);
+  const lead = failing.sinceUs
+    ? t("slackApp.insights.failing.since", {
+        channel,
+        when: digestWhen(t, locale, failing.sinceUs, timeZone, nowMs),
+      })
+    : t("slackApp.insights.failing.now", { channel });
+  return [lead, failingReason(t, failing, channel)];
 }
 
 /** The short read-only line under a switch, saying what its current value does. */

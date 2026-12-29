@@ -92,11 +92,6 @@ export interface PromptSettings {
   webhook: PromptWebhookSettings | null;
 }
 
-export interface PromptMachineError {
-  code: string;
-  message: string;
-}
-
 export interface PromptContentInput {
   payload: unknown;
   config?: Partial<PromptConfig>;

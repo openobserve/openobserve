@@ -79,6 +79,7 @@ import {
   type StepChipKind,
 } from "./types";
 import { SETUP_STEPS_HOST } from "./stepsHost";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { useStreamDetect, prefersReducedMotion } from "./useStreamDetect";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 
@@ -181,6 +182,19 @@ const selectHosting = (id: unknown) => {
   applyDefaultMachine();
   emit("hosting-change", hosting.value);
 };
+// A pick made while the card is open follows the URL; the page already holds it, so nothing is emitted back.
+watchPaletteOption(
+  router,
+  () => route?.query ?? {},
+  "hosting",
+  (id) => {
+    const next = hostings.value.find((hs) => hs.id === id)?.id;
+    if (!next || next === hosting.value) return;
+    hosting.value = next;
+    applyDefaultMachine();
+  },
+  { immediate: true, routeName: () => route?.name },
+);
 const inHosting = (section: { hostings?: string[] }) =>
   !hostings.value.length || !section.hostings || section.hostings.includes(hosting.value ?? "");
 const hostingLabel = (hs: RichCardHosting): I18nText =>
@@ -855,7 +869,11 @@ function fireConfetti() {
           {{ t("ingestion.setupCard.machinePickerLabel") }}
         </p>
         <div class="variant-tabs mb-0">
-          <OToggleGroup :model-value="machine" @update:model-value="selectMachine">
+          <OToggleGroup
+            :model-value="machine"
+            class="max-w-full flex-wrap"
+            @update:model-value="selectMachine"
+          >
             <OToggleGroupItem
               v-for="m in tabMachines"
               :key="m.id"
@@ -1140,10 +1158,12 @@ function fireConfetti() {
                   </template>
                 </OCodeBlock>
 
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- delegated clicks from the links inside, which Enter activates natively -->
                 <p v-if="currentVariantNote(step)" class="step-note" @click="onNoteClick">
                   <OIcon name="info-outline" size="sm" />
                   <span v-html="noteMd(currentVariantNote(step) || '')"></span>
                 </p>
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- delegated clicks from the links inside, which Enter activates natively -->
                 <p v-if="step.note" class="step-note" @click="onNoteClick">
                   <OIcon name="info-outline" size="sm" />
                   <span v-html="noteMd(step.note)"></span>
@@ -1415,15 +1435,10 @@ function fireConfetti() {
    change to a semantic value propagates here too. They resolve per-theme on their
    own — no local .dark overrides. (.dark stays on the root only for the
    monochrome-glyph invert rule below.) */
-/* Accent follows the app theme color (--color-theme-accent), not a fixed brand hue.
-     Soft tints are translucent so they read on both light + dark panels. */
+/* Accent follows the app theme color (--color-theme-accent), not a fixed brand hue. */
 .dirC-demo {
-  --clay: var(--color-theme-accent);
   --clay-bright: var(--color-theme-accent);
-  --clay-soft: color-mix(in srgb, var(--color-theme-accent) 16%, transparent);
-  --clay-soft-2: color-mix(in srgb, var(--color-theme-accent) 8%, transparent);
   --ok: var(--color-status-positive);
-  --ok-soft: var(--color-status-success-bg);
   /* --color-warning is amber in both themes; --color-warning-surface is an
   alpha tint, so it reads over the light panel and the dark one alike. */
   --warn: var(--color-warning);

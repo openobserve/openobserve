@@ -121,6 +121,8 @@ const GET: &[&str] = &["GET"];
 const POST: &[&str] = &["POST"];
 const GET_POST: &[&str] = &["GET", "POST"];
 const PATCH: &[&str] = &["PATCH"];
+#[cfg(feature = "enterprise")]
+const PUT: &[&str] = &["PUT"];
 
 #[cfg(feature = "enterprise")]
 static LINK_CACHE: LazyLock<Mutex<HashMap<String, LinkFacts>>> =
@@ -190,6 +192,9 @@ const ASSISTANT_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoobserve"), Lit("suggestions")], GET),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoobserve"), Lit("incidents")], GET),
+    // o2-ai asks it before each toolset tool call of a Slack turn; it only decides, never runs.
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("ai"), Lit("toolsets"), Lit("evaluate")], POST),
 ];
 
 /// The alert buttons' routes (spec 8.1); segments start at `{org_id}`, below `/api` and `/v2`.
@@ -224,6 +229,15 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("run")], POST),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("standing"), Lit("stop")], POST),
+    // The AutoObserve mode only; the general org settings write stays out of every token.
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("settings"), Lit("autoobserve")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("settings"), Lit("autoobserve")], PUT),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("settings"), Lit("autoobserve"), Lit("pause")], POST),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("settings"), Lit("autoobserve"), Lit("resume")], POST),
 ];
 
 /// An AutoResolve turn's reads and its run's internal routes; no approve, decline or settings route.
@@ -1376,10 +1390,22 @@ mod tests {
             (Method::POST, "/v2/acme/autoresolve/runs/r1/approve"),
             #[cfg(feature = "enterprise")]
             (Method::POST, "/v2/acme/autoresolve/runs/r1/decline"),
+            #[cfg(feature = "enterprise")]
+            (Method::GET, "/acme/settings/autoobserve"),
+            #[cfg(feature = "enterprise")]
+            (Method::PUT, "/acme/settings/autoobserve"),
+            #[cfg(feature = "enterprise")]
+            (Method::POST, "/acme/settings/autoobserve/pause"),
+            #[cfg(feature = "enterprise")]
+            (Method::POST, "/acme/settings/autoobserve/resume"),
         ] {
             assert_eq!(action_route(method.clone(), path), 200, "{method} {path}");
         }
         for (method, path) in [
+            (Method::POST, "/acme/settings"),
+            (Method::GET, "/acme/settings"),
+            (Method::POST, "/acme/settings/autoobserve"),
+            (Method::PUT, "/other/settings/autoobserve"),
             (Method::POST, "/acme/ai/chat_stream"),
             (Method::POST, "/acme/ai/chat"),
             (Method::POST, "/acme/ai/confirm/s1"),

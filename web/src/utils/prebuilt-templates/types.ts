@@ -142,6 +142,8 @@ export interface TestResult {
   issue?: { key: string; url: string };
   /** The test sent a generic sample, so it checked the connection and not the template. */
   genericSample?: boolean;
+  /** `error` says what to check, so it is shown in place of the general status message. */
+  explained?: boolean;
 }
 
 /**

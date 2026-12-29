@@ -17,7 +17,11 @@ import { escapeSingleQuotes } from "@/utils/queryUtils";
 
 import { Parser as SqlParser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { addSpacesToOperators } from "@/utils/queryUtils";
-import { quoteSqlIdentifierIfNeeded, stripSqlIdentifierQuotes } from "@/utils/query/sqlIdentifiers";
+import {
+  quoteSqlIdentifierIfNeeded,
+  quoteTypedFieldName,
+  stripSqlIdentifierQuotes,
+} from "@/utils/query/sqlIdentifiers";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { maskedSpanEnd, stripCommentLines } from "@/utils/query/sqlComments";
 import { skipLeadingBrackets, unwrapStatement } from "@/utils/query/sqlBrackets";
@@ -85,6 +89,8 @@ const SCAN_RANK_PATTERN = /message|msg|text|body|log|error|desc|detail|reason|co
 const AT_INGESTION_POLICY = "AtIngestion";
 
 const MATCH_ALL_CALL = /^match_all\(\s*'(?:[^']|'')*'\s*\)$/i;
+
+const MATCH_ALL_OPEN = /\bmatch_all\s*\(/iy;
 
 const NUMERIC_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
@@ -344,6 +350,19 @@ export function isHeldPlan(plan: FilterPlan): boolean {
   return plan.kind === "unclassified" && plan.held === true;
 }
 
+/** True when the filter already searches text through `match_all`, as a rewritten text search does. */
+export function hasMatchAllCall(filter: string): boolean {
+  for (let i = 0; i < filter.length;) {
+    const end = maskedSpanEnd(filter, i);
+    if (end === null) {
+      MATCH_ALL_OPEN.lastIndex = i;
+      if (MATCH_ALL_OPEN.test(filter)) return true;
+    }
+    i = end ?? i + 1;
+  }
+  return false;
+}
+
 export function preserveFilterComments(raw: string, rendered: string): string {
   const missing: string[] = [];
   const remaining = filterComments(rendered);
@@ -548,7 +567,7 @@ function renderSqlFilter(filter: string, knownFields: ReadonlySet<string>): stri
       out += isCall
         ? token
         : knownFields.has(normalizedToken)
-          ? quoteSqlIdentifierIfNeeded(normalizedToken)
+          ? quoteTypedFieldName(token)
           : qualified && knownFields.has(qualified[2])
             ? `${qualified[1]}${quoteSqlIdentifierIfNeeded(qualified[2])}`
             : token;

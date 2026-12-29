@@ -27,6 +27,9 @@ vi.mock("@/composables/downtimes/useViewerTimezone", () => ({
   useViewerTimezone: () => computed(() => "UTC"),
 }));
 vi.mock("@/composables/query", () => ({ useOrgId: () => computed(() => "default") }));
+vi.mock("@/composables/security/useSecurityAccess", () => ({
+  useSecurityAccess: () => ({ loaded: { value: true }, canEnter: { value: false } }),
+}));
 vi.mock("@/services/alerts.queries", () => ({
   alertsListQuery: (org: string, folder: string, name: string) => ({
     queryKey: ["alerts-test", org, folder, name],

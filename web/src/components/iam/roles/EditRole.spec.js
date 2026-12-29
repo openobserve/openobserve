@@ -110,7 +110,6 @@ vi.mock("@/services/iam", async (importOriginal) => {
   });
   return overlayServiceMock(await importOriginal(), {
     getResources,
-    getResourcePermission: vi.fn(async () => ({ data: [] })),
     getAllRolePermissions,
     getRoleUsers: vi.fn(async () => {
       ctl.callOrder.push("getRoleUsers");

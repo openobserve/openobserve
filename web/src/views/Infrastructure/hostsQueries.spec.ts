@@ -22,6 +22,8 @@ import {
   HOSTS_OPTIONAL_COLUMNS,
   hostsLastSeenSql,
   hostSeenSql,
+  nodeCloudsSql,
+  podNodesSql,
   HOSTS_CPU_QUERY,
   HOSTS_MEMORY_UTILIZATION_QUERY,
   HOSTS_MEMORY_USAGE_QUERY,
@@ -69,7 +71,7 @@ const HOSTS_LAST_SEEN_SQL = hostsLastSeenSql(
 describe("hostsQueries — liveness & last-seen ride the 1-series-per-host load stream", () => {
   it("liveness counts last_over_time over system_cpu_load_average_15m, by pod and machine", () => {
     expect(HOSTS_LIVENESS_QUERY).toBe(
-      "count by (host_name, os_type, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name) (last_over_time(system_cpu_load_average_15m{" +
+      "count by (host_name, os_type, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name, cloud_provider, cloud_region, host_type, azure_vm_size, host_id) (last_over_time(system_cpu_load_average_15m{" +
         GUARD +
         "}[10m]))",
     );
@@ -77,7 +79,7 @@ describe("hostsQueries — liveness & last-seen ride the 1-series-per-host load 
 
   it("last-seen names an optional column only where the stream has it", () => {
     expect(HOSTS_LAST_SEEN_SQL).toContain(
-      "GROUP BY host_name, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name, os_type",
+      "GROUP BY host_name, k8s_node_name, k8s_node_uid, k8s_cluster, k8s_cluster_name, os_type, cloud_provider, cloud_region, host_type, azure_vm_size, host_id",
     );
     expect(hostsLastSeenSql(new Set(["host_name", "os_type"]))).toMatch(
       /^SELECT host_name, os_type, min.* GROUP BY host_name, os_type$/,
@@ -288,6 +290,34 @@ describe("hostsQueries — utilization shapes", () => {
       // The unaggregated memory queries carry it as a series label instead.
       expect(q, q).toMatch(/by \(host_name|^system_memory_/);
     }
+  });
+});
+
+describe("hostsQueries — the node lookups", () => {
+  it("reads the newest provider id of each node, skipping empty ones, current nodes first", () => {
+    expect(nodeCloudsSql(new Set(["k8s_cluster", "node", "provider_id"]))).toBe(
+      "SELECT k8s_cluster, node, provider_id, max(_timestamp) AS last_seen FROM \"kube_node_info\" WHERE provider_id != '' GROUP BY k8s_cluster, node, provider_id ORDER BY last_seen DESC",
+    );
+  });
+
+  it("asks for the given pods only, escaped, and names no column the stream lacks", () => {
+    const columns = new Set(["host_name", "k8s_cluster_name", "k8s_node_name"]);
+    expect(podNodesSql(["pod-a", "o'b"], columns)).toBe(
+      "SELECT host_name, k8s_cluster_name, k8s_node_name, max(_timestamp) AS last_seen FROM \"k8s_node_cpu_usage\" WHERE host_name IN ('pod-a','o''b') AND k8s_node_name != '' GROUP BY host_name, k8s_cluster_name, k8s_node_name",
+    );
+    // The node name helps even where the stream has no cluster.
+    expect(podNodesSql(["pod-a"], new Set(["host_name", "k8s_node_name"]))).toContain(
+      "GROUP BY host_name, k8s_node_name",
+    );
+    expect(podNodesSql(["pod-a"], new Set([...columns, "k8s_node_uid"]))).toMatch(
+      /^SELECT host_name, k8s_cluster_name, k8s_node_name, k8s_node_uid, .* GROUP BY host_name, k8s_cluster_name, k8s_node_name, k8s_node_uid$/,
+    );
+  });
+
+  it("answers null where the stream lacks a column it cannot do without", () => {
+    expect(nodeCloudsSql(new Set(["node", "provider_id"]))).toBeNull();
+    expect(nodeCloudsSql(new Set(["k8s_cluster", "node"]))).toBeNull();
+    expect(podNodesSql(["pod-a"], new Set(["host_name", "k8s_cluster"]))).toBeNull();
   });
 });
 

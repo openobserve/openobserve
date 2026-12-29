@@ -632,10 +632,20 @@ import {
   usePrebuiltDestinations,
   type SlackSetupMetadata,
 } from "@/composables/usePrebuiltDestinations";
-import { detectPrebuiltType, getPrebuiltConfig } from "@/utils/prebuilt-templates";
+import {
+  PREBUILT_DESTINATION_TYPES,
+  detectPrebuiltType,
+  getPrebuiltConfig,
+} from "@/utils/prebuilt-templates";
 import { isValidSlackWebhookUrl } from "@/utils/prebuilt-templates/slack";
 import { jiraCredentialsFromMetadata } from "@/utils/prebuilt-templates/jira";
 import { PAGERDUTY_EU_EVENTS_URL } from "@/utils/prebuilt-templates/pagerduty";
+import {
+  isServiceNowApiKeyHeader,
+  servicenowSavedCredentials,
+  servicenowSignIn,
+  servicenowUsesField,
+} from "@/utils/prebuilt-templates/servicenow";
 import { DEFAULT_SLACK_APP_NAME } from "@/utils/slackManifest";
 import PrebuiltDestinationForm from "./PrebuiltDestinationForm.vue";
 import { prebuiltDestinationDefaults } from "./PrebuiltDestinationForm.schema";
@@ -646,6 +656,7 @@ import SlackDestinationSetup from "./SlackDestinationSetup.vue";
 import SlackAppDestinationForm from "./SlackAppDestinationForm.vue";
 import SlackAppSwitchBanner from "./SlackAppSwitchBanner.vue";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
+import { clearPaletteIntent, watchPaletteOption } from "@/utils/paletteIntent";
 import { orgAdminFlag } from "@/components/ai-assistant/share/chatShare";
 import type { SlackDisabledReason } from "@/types/slack";
 import {
@@ -776,7 +787,11 @@ const { track } = useReo();
 
 // Single form for custom, pipeline and prebuilt destinations (credentials are
 // `credentials.*` fields); saveDestination dispatches by type.
-const addDestinationSchema = makeAddDestinationSchema(t, props.isAlerts);
+const addDestinationSchema = makeAddDestinationSchema(
+  t,
+  props.isAlerts,
+  isEnterpriseDeployment.value,
+);
 const form = useOForm({
   defaultValues: addDestinationDefaults(),
   schema: addDestinationSchema,
@@ -1265,8 +1280,14 @@ const setupDestinationData = (dest = savedCopy()) => {
         props.isAlerts && destType && destType !== "custom"
           ? ["Content-Type", "Authorization", "X-Routing-Key"]
           : [];
+      // The API key method owns this header; one added by hand without it stays a row.
+      const ownsApiKeyHeader =
+        isEnterpriseDeployment.value &&
+        destType === "servicenow" &&
+        parsedMetadata?.servicenow_auth === "api_key";
       const customHeadersOnly = Object.entries(destHeaders).filter(
-        ([key]) => !systemHeaders.includes(key),
+        ([key]) =>
+          !systemHeaders.includes(key) && !(ownsApiKeyHeader && isServiceNowApiKeyHeader(key)),
       );
       if (customHeadersOnly.length > 0) {
         record.apiHeaders = customHeadersOnly.map(([key, value]) => ({
@@ -1305,9 +1326,11 @@ const extractPrebuiltCredentials = (
   // Step 1: Parse metadata and remove the credential_ prefix. `metadata` is not
   // on the DestinationPayload type but is present on saved records at runtime.
   const rawMetadata = dest.metadata;
+  let savedMetadata: Record<string, unknown> = {};
   if (rawMetadata) {
     try {
       const metadata = typeof rawMetadata === "string" ? JSON.parse(rawMetadata) : rawMetadata;
+      savedMetadata = metadata ?? {};
       Object.entries(metadata).forEach(([key, value]) => {
         if (key.startsWith("credential_")) {
           credentials[key.replace("credential_", "")] = value;
@@ -1373,6 +1396,9 @@ const extractPrebuiltCredentials = (
         // Can't decode — leave credential fields blank.
       }
     }
+  }
+  if (typeId === "servicenow" && isEnterpriseDeployment.value) {
+    Object.assign(credentials, servicenowSavedCredentials(savedMetadata, dest.headers ?? {}));
   }
   // Non-sensitive fields (severity, priority, assignmentGroup, username, …) are
   // restored from metadata via Step 1. Sensitive fields containing "password",
@@ -1501,6 +1527,7 @@ const handleTestDestination = async () => {
       prebuiltCredentials.value,
       pickedPrebuiltTemplate.value,
       props.destination?.name,
+      ...(dtVal.value === "servicenow" ? [headersFromRows(apiHeaders.value)] : []),
     );
   } catch {
     // testDestination owns user-facing sanitized error state.
@@ -1822,9 +1849,20 @@ const flagReentries = (paths: string[]) => {
   }
 };
 
+/** A field of the ServiceNow sign-in method not chosen is off screen, so it cannot be typed again. */
+const isUnusedServiceNowField = (path: string): boolean => {
+  const { destination_type, credentials } = form.state.values;
+  const field = /^\/credentials\/(\w+)$/.exec(path)?.[1];
+  if (destination_type !== "servicenow" || !field) return false;
+  const signIn = servicenowSignIn(credentials, isEnterpriseDeployment.value);
+  return !servicenowUsesField(signIn, field);
+};
+
 /** A changed secret the draft could not keep must be typed again before saving. */
 const blockOnPendingReentries = (): boolean => {
-  const pending = draftsActive ? destinationDraft.pendingReentries() : [];
+  const pending = (draftsActive ? destinationDraft.pendingReentries() : []).filter(
+    (path) => !isUnusedServiceNowField(path),
+  );
   if (!pending.length) return false;
   flagReentries(pending);
   toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });
@@ -1916,10 +1954,32 @@ function whenLoaded(): Promise<void> {
   });
 }
 
+// A Command K type applies only while none is picked or the form still equals the last seed.
+const LINKABLE_TYPES = new Set([...PREBUILT_DESTINATION_TYPES.map((type) => type.id), "custom"]);
+let linkSeededValues: string | null = null;
+async function applyLinkedType() {
+  const type = router.currentRoute.value.query.type;
+  if (!props.isAlerts || props.destination || typeof type !== "string" || type === dtVal.value)
+    return;
+  if (dtVal.value && JSON.stringify(form.state.values) !== linkSeededValues) return;
+  if (LINKABLE_TYPES.has(type) || (type === "slack_app" && slackAppAvailable.value)) {
+    selectDestinationType(type);
+    // The type's own watchers normalise defaults on the next tick; the snapshot must include them.
+    await nextTick();
+    linkSeededValues = JSON.stringify(form.state.values);
+  }
+}
+watchPaletteOption(router, () => router.currentRoute.value.query, "type", applyLinkedType, {
+  routeName: () => router.currentRoute.value.name,
+});
+
 onMounted(async () => {
-  if (!draftsActive) return;
-  await whenLoaded();
-  await destinationDraft.start();
+  if (draftsActive) {
+    await whenLoaded();
+    await destinationDraft.start();
+  }
+  if (!dtVal.value) applyLinkedType();
+  clearPaletteIntent(router, () => router.currentRoute.value.query);
 });
 
 function finishSave() {

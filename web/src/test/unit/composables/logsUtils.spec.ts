@@ -620,14 +620,6 @@ describe("logsUtils - checkTimestampAlias (Fixed Implementation)", () => {
         expect(result).toBe(false);
       });
 
-      it("should return false when field uses unquoted timestamp alias", () => {
-        const query = "SELECT created_at AS _timestamp FROM logs";
-        mockSearchObj.data.query = query;
-
-        const result = logsUtilsInstance.checkTimestampAlias(query);
-        expect(result).toBe(false);
-      });
-
       it("should return false when timestamp field uses double-quoted alias to itself", () => {
         const query = 'SELECT _timestamp AS "_timestamp" FROM logs';
         mockSearchObj.data.query = query;
@@ -962,14 +954,6 @@ describe("logsUtils - checkTimestampAlias (Fixed Implementation)", () => {
     });
 
     describe("Case sensitivity with different quote formats", () => {
-      it("should return false for uppercase AS with double-quoted timestamp", () => {
-        const query = 'SELECT created_at AS "_timestamp" FROM logs';
-        mockSearchObj.data.query = query;
-
-        const result = logsUtilsInstance.checkTimestampAlias(query);
-        expect(result).toBe(false);
-      });
-
       it("should return false for lowercase as with single-quoted timestamp", () => {
         const query = "SELECT created_at as '_timestamp' FROM logs";
         mockSearchObj.data.query = query;

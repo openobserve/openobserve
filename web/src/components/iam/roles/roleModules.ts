@@ -54,8 +54,8 @@ export type RoleModule = {
   countedKeys: string[];
 };
 
-/** Client copy for a module until the server sends translated labels. */
-export type ModuleCopy = { labelKey: I18nKey; descKey: I18nKey };
+/** Client copy for a module until the server sends translated labels; no `labelKey` keeps the server's label. */
+export type ModuleCopy = { labelKey?: I18nKey; descKey: I18nKey };
 
 /** Rail key of the view that lists every module's own grant row; no resource key starts with `__`. */
 export const ALL_MODULES_KEY = "__all__";
@@ -64,20 +64,6 @@ export const ALL_MODULES_ICON: IconName = "checklist";
 
 /** Stream types are type-level children of `stream`, opened from the Streams module like folders. */
 export const STREAM_PARENT_KEY = "stream";
-
-export const GROUP_ORDER: ModuleGroupId[] = [
-  "data",
-  "dashboards",
-  "alerting",
-  "pipelines",
-  "monitoring",
-  "security",
-  "ai",
-  "fleet",
-  "access",
-  "platform",
-  "other",
-];
 
 /** The assistant's own modules sit next to alerting; LLM observability stays with the data tools. */
 export const GROUP_ORDER_V2: ModuleGroupId[] = [
@@ -146,6 +132,7 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   oncall: "alerting",
   oncall_response: "alerting",
   autoresolve: "alerting",
+  autoobserve: "alerting",
   pipeline: "pipelines",
   function: "pipelines",
   synthetic_folder: "monitoring",
@@ -227,6 +214,7 @@ export const TASK_WORDS: Record<string, string[]> = {
   oncall: ["rotation", "schedule", "pager"],
   oncall_response: ["acknowledge", "escalation"],
   autoresolve: ["automation", "remediation", "runbook", "approval"],
+  autoobserve: ["approve", "dismiss", "undo", "pause", "suggestion", "verdict"],
   downtime_folder: ["downtime", "mute", "silence", "maintenance"],
   function: ["vrl", "transform", "parse"],
   pipeline: ["pipeline", "ingest", "route", "transform"],
@@ -311,6 +299,7 @@ const ICON_OF: Record<string, IconName> = {
   oncall: "person-pin-circle",
   oncall_response: "forum",
   autoresolve: "bolt",
+  autoobserve: "navigation",
   pipeline: "lan",
   function: "function",
   synthetic_folder: "radar",
@@ -390,6 +379,7 @@ export const MODULE_COPY: Record<string, ModuleCopy> = {
     descKey: "iam.modules.descriptions.ai_toolsets",
   },
   mcp: { labelKey: "iam.modules.labels.mcp", descKey: "iam.modules.descriptions.mcp" },
+  autoobserve: { descKey: "iam.modules.descriptions.autoobserve" },
 };
 
 export const GROUP_DESC_KEYS: Partial<Record<ModuleGroupId, I18nKey>> = {

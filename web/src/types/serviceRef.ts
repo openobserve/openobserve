@@ -15,25 +15,12 @@ export interface ServiceDisplayFields {
   display_qualifier?: string;
 }
 
-/** A service as pickers carry it: `key` is what requests send, `display` is only shown. */
-export interface ServiceRef {
-  key: string;
-  display: string;
-}
-
 export interface ServiceRefRow extends ServiceDisplayFields {
   service_name: string;
 }
 
 export function qualifiedName(name: string, qualifier?: string | null): string {
   return qualifier ? `${name} · ${qualifier}` : name;
-}
-
-export function serviceRefFrom(row: ServiceRefRow): ServiceRef {
-  return {
-    key: row.service_name,
-    display: qualifiedName(row.display_name || row.service_name, row.display_qualifier),
-  };
 }
 
 export function showsDetectedAs(key: string, display?: string | null): boolean {

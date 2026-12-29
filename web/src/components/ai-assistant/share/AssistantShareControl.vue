@@ -202,7 +202,7 @@ const shares = computed<ShareView[]>(() => {
 const current = computed<ShareView | null>(() => shares.value[0] ?? null);
 const shared = computed(() => shares.value.length > 0);
 const known = computed(() =>
-  knownAttachments(org.value, props.sid, view.session.value ? view.messages.value : undefined),
+  knownAttachments(view.session.value ? view.messages.value : undefined),
 );
 // Unknown counts as present until the stored chat has been read.
 const attachments = computed(() => known.value !== "no");

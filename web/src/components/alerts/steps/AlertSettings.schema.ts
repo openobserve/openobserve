@@ -175,5 +175,3 @@ export const createAlertSettingsSchema = (t: Translator, isRealTime: boolean) =>
     keep_firing_for: isRealTime ? z.unknown().optional() : makeKeepFiringForSchema(t),
     suppress_repeats: alertSettingsSuppressRepeatsSchema,
   });
-
-export type AlertSettingsForm = z.infer<ReturnType<typeof createAlertSettingsSchema>>;

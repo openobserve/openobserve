@@ -106,19 +106,6 @@ export function evidenceValueField(sql: string | null | undefined): string | nul
   return match ? match[1].replace(/""/g, '"') : null;
 }
 
-/** One evidence row as a line; a value-count rule's counted value (the country, for impossible travel) follows the actor. */
-export function evidenceSummary(ev: NormalizedEvent, valueField: string | null = null): string {
-  const counted = valueField ? ev.raw[valueField] : undefined;
-  const parts = [
-    ev.actor,
-    counted == null ? "" : String(counted),
-    ev.srcIp,
-    ev.activity || ev.operation,
-    ev.message,
-  ];
-  return [...new Set(parts.filter(Boolean))].join(" · ");
-}
-
 export type EvidenceFieldKey = "actor" | "counted" | "src" | "dst" | "action" | "object" | "host";
 
 export interface EvidenceField {

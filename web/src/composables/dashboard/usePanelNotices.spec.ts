@@ -25,6 +25,7 @@ const diagnostics = (functionErrors: string[]) => ({
   rowsCapped: false,
   partialReasons: [],
   functionErrors,
+  queryFailures: [] as string[],
 });
 
 describe("usePanelNotices", () => {
@@ -59,6 +60,7 @@ describe("usePanelNotices", () => {
     const notices = usePanelNotices(() => "UTC");
     notices.handlePanelDiagnosticsUpdate({
       ...diagnostics([VRL_ERROR]),
+      queryFailures: ["invalid promql query"],
       serverPartial: true,
       rowsCapped: true,
       partialReasons: ["Warn: results are capped to meet default limit"],
@@ -75,10 +77,12 @@ describe("usePanelNotices", () => {
       flameGraphNotice: null,
       boxplotNotice: null,
       hostmapNotice: null,
+      heatmapNotice: null,
       serverPartial: true,
       rowsCapped: true,
       serverPartialReasons: ["Warn: results are capped to meet default limit"],
       functionErrors: [VRL_ERROR],
+      queryFailures: ["invalid promql query"],
     });
 
     notices.resetNotices();
@@ -140,6 +144,15 @@ describe("usePanelNotices", () => {
 
     notices.resetNotices();
     expect(notices.noticeProps.value.hostmapNotice).toBeNull();
+  });
+
+  it("passes the heatmap's notice to PanelErrorButtons and clears it on reset", () => {
+    const notices = usePanelNotices(() => "UTC");
+    notices.handleHeatmapNoticeUpdate({ limits: ["cut"], duplicateRows: 1 });
+    expect(notices.noticeProps.value.heatmapNotice).toEqual({ limits: ["cut"], duplicateRows: 1 });
+
+    notices.resetNotices();
+    expect(notices.noticeProps.value.heatmapNotice).toBeNull();
   });
 
   it("passes the maps region join to PanelErrorButtons and clears it on reset", () => {

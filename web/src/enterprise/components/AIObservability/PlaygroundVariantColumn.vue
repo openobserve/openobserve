@@ -13,7 +13,7 @@
 -->
 <template>
   <section
-    class="border-border-default bg-surface-base rounded-surface @container/variant flex min-h-0 min-w-93.5 flex-1 snap-start flex-col overflow-hidden border"
+    class="border-border-default bg-surface-base rounded-surface @container/variant flex min-h-0 min-w-93.5 flex-1 snap-start flex-col overflow-hidden border max-md:min-w-full"
     :data-test="`ai-playground-variant-${label}`"
   >
     <div class="border-border-default shrink-0 border-b px-2.5 py-1.5">

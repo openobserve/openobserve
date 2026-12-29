@@ -90,9 +90,6 @@ export const formatChipWindow = (range: DrillDownRange, timezone: string): strin
   return `${start} → ${timestampToTimezoneDate(range.end / 1000, timezone, endPattern)}`;
 };
 
-export const formatTime = (us: number, timezone: string, withDate: boolean): string =>
-  timestampToTimezoneDate(us / 1000, timezone, withDate ? "MMM dd HH:mm" : "HH:mm:ss");
-
 /** QueryErrorState reads a trace id out of the message, in the backend's "TraceID: …" form. */
 export const errorMessage = (
   info: DrillDownErrorInfo | null | undefined,

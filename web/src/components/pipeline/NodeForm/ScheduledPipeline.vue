@@ -23,10 +23,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Collapsed field list bar (shown when hidden) -->
         <div
           v-if="collapseFields"
-          class="bg-surface-panel! flex h-full shrink-0 cursor-pointer flex-col items-center justify-start gap-1.5 pt-2"
+          role="button"
+          tabindex="0"
+          aria-expanded="false"
+          class="bg-surface-panel! focus-visible:ring-focus-ring-accent flex h-full shrink-0 cursor-pointer flex-col items-center justify-start gap-1.5 pt-2 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
           style="width: 3.125rem"
           data-test="scheduled-pipeline-field-list-collapsed-bar"
           @click="collapseFieldList"
+          @keydown.enter.prevent="collapseFieldList"
+          @keydown.space.prevent="collapseFieldList"
         >
           <OIcon name="expand-all" size="sm" class="mt-2.5 rotate-90 text-xl" />
           <div class="text-xs font-bold [text-orientation:mixed] [writing-mode:vertical-rl]">
@@ -65,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="flex min-h-0 flex-col"
                     :class="expandState.buildQuery ? 'flex-1' : 'shrink-0'"
                   >
+                    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the section's own title button -->
                     <span @click.stop="expandState.buildQuery = !expandState.buildQuery">
                       <FullViewContainer
                         name="query"
@@ -83,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       />
                     </div>
                   </div>
+                  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the section's own title button -->
                   <span @click.stop="expandState.setVariables = !expandState.setVariables">
                     <!-- set variables part -->
                     <FullViewContainer
@@ -582,6 +589,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 <!-- eslint-enable local/no-hardcoded-px -->
                 <div class="query-editor-container scheduled-pipelines">
+                  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the section's own title button -->
                   <span @click.stop="expandState.query = !expandState.query">
                     <FullViewContainer
                       name="query"
@@ -654,6 +662,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
 
                   <div>
+                    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the section's own title button -->
                     <span @click.stop="expandState.output = !expandState.output">
                       <FullViewContainer
                         name="output"
@@ -956,8 +965,6 @@ const { getStream, getStreams } = useStreams(t);
 const { registerAiChatHandler, removeAiChatHandler } = useAiChat();
 let parser: any;
 
-const streamOptions = ref([]);
-
 const notificationMsgValue = ref("");
 
 const getColumns = computed(() => {
@@ -1019,7 +1026,6 @@ const form: any = inject(FORM_CONTEXT_KEY);
 // reads only; every write goes through setTrigger/setAggregation/form.setFieldValue.
 const triggerData = form.useStore((s: any) => s.values.trigger_condition ?? {});
 const aggregationData = form.useStore((s: any) => s.values.query_condition?.aggregation ?? null);
-const delayCondition = form.useStore((s: any) => s.values.delay);
 
 // The frequency (minutes) and period controls are composite "number + unit"
 // fields wrapped in a shared w-fit/overflow-hidden border, so their OFormInput
@@ -1771,6 +1777,11 @@ const onBlurQueryEditor = debounce(async () => {
 const collapseFieldList = () => {
   splitterModel.value = collapseFields.value ? 30 : 0;
   collapseFields.value = !collapseFields.value;
+  // The control that had focus is gone or hidden after the toggle, so its counterpart takes over.
+  const next = collapseFields.value
+    ? "scheduled-pipeline-field-list-collapsed-bar"
+    : "scheduled-pipeline-collapse-btn";
+  nextTick(() => document.querySelector<HTMLElement>(`[data-test="${next}"]`)?.focus());
 };
 
 const getStreamFields = () => {
@@ -2037,10 +2048,6 @@ onBeforeUnmount(() => {
   document.removeEventListener("fullscreenchange", updateFullscreenStatus);
 });
 
-const focusQueryEditor = () => {
-  queryEditorPlaceholderFlag.value = false;
-};
-
 const copyLogToClipboard = (log: any, copyAsJson: boolean = true) => {
   const copyData = copyAsJson ? JSON.stringify(log) : log;
   copyToClipboard(copyData, t, {
@@ -2227,14 +2234,9 @@ defineExpose({
   tabOptions,
   // Reactive form-owned slices exposed for tests/behaviour.
   form,
-  triggerData,
-  aggregationData,
   _isAggregationEnabled,
   groupByErrors,
   updateFrequency,
-  updateCron,
-  updateAggregation,
-  addGroupByColumn,
   deleteGroupByColumn,
   updateQueryValue,
   query,
@@ -2249,7 +2251,6 @@ defineExpose({
   streamFields,
   getStreamFields,
   selectedStreamName,
-  streamOptions,
   filteredStreams,
   streams,
   selectedStreamType,
@@ -2265,16 +2266,12 @@ defineExpose({
   loading,
   sideBarSplitterModel,
   previewPromqlQueryRef,
-  focusQueryEditor,
   expandedLogs,
   copyLogToClipboard,
   copyToClipboard,
   updateDelay,
-  delayCondition,
   isFullscreen,
   handleFullScreen,
-  effectiveKeywords,
-  effectiveSuggestions,
   streamsLoading,
   functionsList,
   selectedFunction,

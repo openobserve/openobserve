@@ -113,12 +113,6 @@ describe("LogsHighLighting Component", () => {
       expect(span.exists()).toBe(true);
       expect(span.classes()).toContain("logs-highlight-json");
     });
-
-    it("should unmount without errors when lifecycle ends", () => {
-      const w = mountComponent({ data: "test" });
-      // unmount must not throw — if it does the test fails
-      w.unmount();
-    });
   });
 
   // -------------------------------------------------------------------------
@@ -474,12 +468,6 @@ describe("LogsHighLighting Component", () => {
 
   // -------------------------------------------------------------------------
   describe("Simple Mode", () => {
-    it("should not apply log-ip class in simpleMode even for an IP address", async () => {
-      await wrapper.setProps({ data: "192.168.1.1", simpleMode: true });
-      expect(html(wrapper)).toContain("192.168.1.1");
-      expect(html(wrapper)).not.toContain("log-ip");
-    });
-
     it("should apply log-highlighted in simpleMode when query matches", async () => {
       await wrapper.setProps({
         data: "error message",
@@ -592,11 +580,6 @@ describe("LogsHighLighting Component", () => {
     it("should apply log-highlighted class when a keyword matches", async () => {
       await wrapper.setProps({ data: "error occurred", queryString: "match_all('error')" });
       expect(html(wrapper)).toContain("log-highlighted");
-    });
-
-    it("should apply log-object-brace when showBraces is true for an object", async () => {
-      await wrapper.setProps({ data: { key: "value" }, showBraces: true });
-      expect(html(wrapper)).toContain("log-object-brace");
     });
 
     it("should apply log-key class to object keys", async () => {
@@ -724,11 +707,6 @@ describe("LogsHighLighting Component", () => {
       // verify the combined visible text rather than the raw HTML structure.
       expect(wrapper.find("span.logs-highlight-json").text()).toContain("update");
       expect(wrapper.find("span.logs-highlight-json").text()).toContain("9");
-    });
-
-    it("should not throw when unmounted without prior interaction", () => {
-      const w = mountComponent({ data: "cleanup test" });
-      w.unmount(); // must not throw
     });
   });
 

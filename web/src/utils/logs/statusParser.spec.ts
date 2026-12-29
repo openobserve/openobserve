@@ -25,7 +25,6 @@ import {
   extractStatusFromLog,
   extractStatusFromTemplate,
   SEVERITY_TIER1_FIELDS,
-  SEVERITY_MESSAGE_REGEXES,
   buildSeverityProjection,
   bumpSeveritySchemaGeneration,
   inferSeverityFromMessage,
@@ -35,7 +34,6 @@ import {
   severityFieldTextClass,
   severityIndicatorColor,
   severityRowClass,
-  severityStringValues,
   sqlSelectOutputNames,
   type SeverityProjectionInput,
 } from "./statusParser";
@@ -807,14 +805,12 @@ describe("tier 5 — ReDoS and truncation", () => {
     " \t".repeat(256),
   ];
 
-  it.each(SEVERITY_MESSAGE_REGEXES.map((re, i) => [i, re] as const))(
-    "regex %i stays fast on 512-character adversarial inputs",
-    (_, re) => {
+  it.each(ADVERSARIAL.map((input, i) => [i, input] as const))(
+    "adversarial input %i stays fast",
+    (_, input) => {
+      expect(input.length).toBeLessThanOrEqual(512);
       const started = performance.now();
-      for (const input of ADVERSARIAL) {
-        expect(input.length).toBeLessThanOrEqual(512);
-        re.exec(input);
-      }
+      inferSeverityFromMessage(input);
       expect(performance.now() - started).toBeLessThan(50);
     },
     50,
@@ -1144,34 +1140,6 @@ describe("exported level tables (A4, for item 4b)", () => {
     ]);
   });
 
-  it("spells out aliases and OTel digit variants", () => {
-    const errors = severityStringValues(["error"]);
-    expect(errors).toEqual(
-      expect.arrayContaining(["error", "err", "error2", "error3", "error4", "failure", "failed"]),
-    );
-    expect(errors).not.toContain("err2");
-    expect(errors).not.toContain("warn");
-    expect(severityStringValues(["emergency"])).toEqual(
-      expect.arrayContaining(["emergency", "emerg", "fatal", "fatal2", "fatal4", "panic"]),
-    );
-  });
-
-  it("every listed string resolves to its level through the row resolver", () => {
-    for (const level of [
-      "emergency",
-      "error",
-      "warning",
-      "info",
-      "debug",
-      "trace",
-      "ok",
-    ] as const) {
-      for (const value of severityStringValues([level])) {
-        expect(levelOf({ level: value })).toBe(level);
-      }
-    }
-  });
-
   it("single-field resolution matches the row resolver", () => {
     expect(resolveSeverityFieldValue("syslog_severity", "0")).toEqual({
       level: "emergency",
@@ -1299,5 +1267,11 @@ describe("severity inference review fixes (M9-M13)", () => {
     row.level = "info";
     stop(runner);
     expect(runs).toBe(1);
+  });
+});
+
+describe("severity of ANSI coloured messages", () => {
+  it("finds the level behind escape codes", () => {
+    expect(inferSeverityFromMessage("\u001b[31mERROR\u001b[39m boom")).toBe("error");
   });
 });

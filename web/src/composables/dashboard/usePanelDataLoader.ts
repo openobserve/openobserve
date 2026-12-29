@@ -43,6 +43,7 @@ import { useAnnotations } from "./useAnnotations";
 import { deployMarkerScope } from "./deployMarkerScope";
 import useHttpStreamingSearch from "../useStreamingSearch";
 import { checkIfConfigChangeRequiredApiCallOrNot } from "@/utils/dashboard/checkConfigChangeApiCall";
+import { isHistogramHeatmap } from "@/utils/dashboard/promql/shared/histogramBuckets";
 import { usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
 import { usePanelSQLExecutor } from "./usePanelSQLExecutor";
 import useStreams from "@/composables/useStreams";
@@ -170,6 +171,8 @@ export const usePanelDataLoader = (
       message: "",
       code: "" as string | number,
     },
+    // One error per query that failed while another query of the panel still drew.
+    queryFailures: [] as string[],
     metadata: {
       queries: [] as any,
       seriesLimiting: undefined as
@@ -178,6 +181,7 @@ export const usePanelDataLoader = (
             uniqueSeriesSeen: number;
             metricsStored: number;
             maxSeries: number;
+            histogramsSeen?: number[];
           }
         | undefined,
     } as {
@@ -187,6 +191,7 @@ export const usePanelDataLoader = (
         uniqueSeriesSeen: number;
         metricsStored: number;
         maxSeries: number;
+        histogramsSeen?: number[];
       };
     },
     annotations: [] as any,
@@ -480,6 +485,7 @@ export const usePanelDataLoader = (
         state.resultMetaData = injectedPromqlData.value.resultMetaData ?? [];
         state.annotations = [];
         state.errorDetail = injectedPromqlData.value.errorDetail ?? { message: "", code: "" };
+        state.queryFailures = [];
         runCount++;
         shown = true;
         return;
@@ -587,6 +593,7 @@ export const usePanelDataLoader = (
         message: "",
         code: "",
       };
+      state.queryFailures = [];
 
       // Check if the query type is "promql"
       if (panelSchema.value.queryType == "promql") {
@@ -639,13 +646,23 @@ export const usePanelDataLoader = (
     );
   }
 
+  // The series cap drops whole histograms or single series, so data it cut for one mode is wrong for the other.
+  const needsOtherSeriesCut = (oldSchema: any, newSchema: any) => {
+    if (newSchema?.queryType !== "promql") return false;
+    if (isHistogramHeatmap(oldSchema) === isHistogramHeatmap(newSchema)) return false;
+    const limiting = state.metadata?.seriesLimiting;
+    return state.loading || (!!limiting && limiting.uniqueSeriesSeen > limiting.metricsStored);
+  };
+
   watch(
     () => [panelSchema?.value],
     async (newVal, oldVal) => {
       const [newSchema] = newVal;
       const [oldSchema] = oldVal;
 
-      const configNeedsApiCall = checkIfConfigChangeRequiredApiCallOrNot(oldSchema, newSchema);
+      const configNeedsApiCall =
+        checkIfConfigChangeRequiredApiCallOrNot(oldSchema, newSchema) ||
+        needsOtherSeriesCut(oldSchema, newSchema);
 
       if (!configNeedsApiCall) {
         return;
@@ -957,6 +974,7 @@ export const usePanelDataLoader = (
       state.data = markRaw(tempPanelCacheValue.data ?? []);
       state.loading = tempPanelCacheValue.loading;
       state.errorDetail = tempPanelCacheValue.errorDetail;
+      state.queryFailures = [];
       state.metadata = tempPanelCacheValue.metadata;
       state.resultMetaData = tempPanelCacheValue.resultMetaData;
       state.annotations = tempPanelCacheValue.annotations;
@@ -994,6 +1012,7 @@ export const usePanelDataLoader = (
     summarizePanelDiagnostics({
       resultMetaData: shown.resultMetaData.value,
       data: shown.data.value,
+      queryFailures: shown.queryFailures.value,
       queryType: panelSchema.value?.queryType,
       queryHasFunction: (queryIndex: number) => {
         const panelQueryIndex =

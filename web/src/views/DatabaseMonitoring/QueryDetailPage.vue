@@ -562,7 +562,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            Hidden entirely rather than shown as two empty axes labelled "No
            history for this query" — there is no history because nothing traced
            it, and an empty chart reads as a gap in data we should have. -->
-          <div v-if="traceVantage" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div
+            v-if="traceVantage"
+            class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:@max-4xl/page:grid-cols-1"
+          >
             <DbmHistoryPanel
               :title="t('dbm.detail.latencyTitle')"
               :empty-label="t('dbm.detail.noSeries')"

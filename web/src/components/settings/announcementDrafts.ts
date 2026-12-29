@@ -268,17 +268,6 @@ export function draftFromAuthored(banner: AuthoredBanner): BannerDraft {
   return draft;
 }
 
-/** Drafts for every banner in a parsed config; entries without a message are dropped. */
-export function draftsFromConfig(parsed: unknown): BannerDraft[] {
-  const banners = (parsed as { banners?: unknown } | null)?.banners;
-  if (!Array.isArray(banners)) return [];
-
-  return banners
-    .filter((banner): banner is AuthoredBanner => typeof banner === "object" && banner !== null)
-    .filter((banner) => str(banner.message).trim())
-    .map(draftFromAuthored);
-}
-
 /** Every banner key this editor writes; any other key on a stored banner is carried through untouched. */
 const EDITED_KEYS = new Set([
   "message",

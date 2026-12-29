@@ -120,8 +120,6 @@ export default defineComponent({
     const variablesData = ref({ isVariablesLoading: true, values: [] });
     const errorRenderDashboardChartsRef = ref(null);
 
-    const refDateTime: any = ref(null);
-    const refreshInterval = ref(0);
     const isLoading: Ref<boolean[]> = ref([]);
 
     onMounted(() => {
@@ -180,8 +178,6 @@ export default defineComponent({
       showEmptyState,
       t,
       store,
-      refDateTime,
-      refreshInterval,
       viewOnly,
       variablesData,
       onVariablesManagerReady,

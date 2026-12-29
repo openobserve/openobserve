@@ -985,6 +985,24 @@ describe("legendConfiguration", () => {
       },
     );
 
+    it.each([
+      ["a plain legend", "heatmap", { legends_type: "plain" }, 80],
+      ["a short legend height", "heatmap", { legend_height: { value: 30, unit: "px" } }, 80],
+      ["a tall legend height", "heatmap", { legend_height: { value: 120, unit: "px" } }, 120],
+      ["another chart type", "bar", { legend_height: { value: 30, unit: "px" } }, 30],
+    ])("keeps the heatmap's colour bar space under %s", (_label, type, config, bottom) => {
+      const options: any = { series: [{ name: "a", data: [1] }], grid: { bottom: 80 } };
+
+      applyLegendConfiguration(
+        { type, config: { show_legends: true, legends_position: null, ...config } },
+        { value: { offsetWidth: 800, offsetHeight: 400 } },
+        { value: { hoveredSeriesName: null, setHoveredSeriesName: vi.fn() } },
+        options,
+      );
+
+      expect(options.grid.bottom).toBe(bottom);
+    });
+
     it("should apply legend configuration for line chart with bottom legend", () => {
       const panelSchema = {
         type: "line",

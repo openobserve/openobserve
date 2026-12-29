@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { shallowRef, toRaw } from "vue";
+import { stripAnsi } from "@/utils/logs/ansi";
 
 /**
  * Explicit severity/status fields take precedence over HTTP status, then message inference.
@@ -347,6 +348,8 @@ export const SEVERITY_HTTP_FIELDS = [
 export const SEVERITY_MESSAGE_FIELDS = ["message", "msg", "body", "log", "content"] as const;
 
 export const SEVERITY_MESSAGE_SCAN_CHARS = 512;
+// Room for escape codes, so stripping them still leaves a full scan window.
+const SEVERITY_MESSAGE_RAW_CHARS = SEVERITY_MESSAGE_SCAN_CHARS * 4;
 
 const SYSLOG_SEVERITY_FIELDS: ReadonlySet<string> = new Set(["syslog_severity", "syslog.severity"]);
 
@@ -454,14 +457,6 @@ const STACK_TRACE_RES: readonly RegExp[] = [
   /^panic: /,
   /^Exception in thread /,
   /^\S+(?:Exception|Error): /,
-];
-
-export const SEVERITY_MESSAGE_REGEXES: readonly RegExp[] = [
-  KEY_VALUE_LEVEL_RE,
-  BRACKETED_LEVEL_RE,
-  UPPERCASE_LEVEL_RE,
-  GLOG_PREFIX_RE,
-  ...STACK_TRACE_RES,
 ];
 
 const MESSAGE_RULES: ReadonlyArray<(text: string) => KnownLogSeverityLevel | null> = [
@@ -576,7 +571,10 @@ export function resolveSeverityFieldValue(
 }
 
 export function inferSeverityFromMessage(text: string): KnownLogSeverityLevel | null {
-  const head = text.slice(0, SEVERITY_MESSAGE_SCAN_CHARS);
+  const head = stripAnsi(text.slice(0, SEVERITY_MESSAGE_RAW_CHARS)).slice(
+    0,
+    SEVERITY_MESSAGE_SCAN_CHARS,
+  );
   for (const rule of MESSAGE_RULES) {
     const level = rule(head);
     if (level) return level;
@@ -598,19 +596,6 @@ export function severityFieldTextClass(field: string, value: unknown): string {
   const resolved = resolveSeverityFieldValue(field, value);
   if (!resolved || resolved.source !== "field") return "";
   return `font-mono font-medium ${SEVERITY_TEXT_CLASSES[resolved.level]}`;
-}
-
-export function severityStringValues(levels: readonly LogSeverityLevel[]): string[] {
-  const wanted = new Set(levels);
-  const values: string[] = [];
-  for (const [alias, level] of SEVERITY_STRING_ALIASES) {
-    if (!wanted.has(level)) continue;
-    values.push(alias);
-    if (OTEL_SHORT_NAME_BASES.includes(alias)) {
-      for (const digit of OTEL_SHORT_NAME_DIGITS) values.push(`${alias}${digit}`);
-    }
-  }
-  return values;
 }
 
 export function buildSeverityProjection(input: SeverityProjectionInput): SeverityProjection {

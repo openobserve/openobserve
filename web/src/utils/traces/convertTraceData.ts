@@ -1,11 +1,9 @@
-import { toZonedTime } from "date-fns-tz";
 import { resolveModelVendorLogo } from "./modelVendorLogo";
 import { classifyEntity } from "./serviceClassification";
 import { cssToken } from "@/utils/theme";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceHealth";
 import { gt, raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
-import { dataZoomBrushStyle } from "@/utils/chartTheme";
 import {
   incidentTitle,
   type DrawnIncidentLink,
@@ -53,103 +51,6 @@ interface LabelBox {
 export const TREE_NODE_SYMBOL_SIZE = 30;
 /** The tree view's comfortable label size; the graph view's labels match it. */
 export const TREE_LABEL_FONT_SIZE = 12;
-
-export const convertTraceData = (props: any, timezone: string) => {
-  const options: any = {
-    backgroundColor: "transparent",
-    grid: {
-      containLabel: true,
-      left: "20",
-      right: "20",
-      top: "30",
-      bottom: "0",
-    },
-    tooltip: {
-      show: true,
-      trigger: "axis",
-      textStyle: {
-        fontSize: 12,
-      },
-      axisPointer: {
-        type: "cross",
-        label: {
-          show: true,
-          fontsize: 12,
-          formatter: (name: any) => {
-            if (name.axisDimension == "x") return `${formatDate(new Date(name.value))}`;
-            else return `${name?.value?.toFixed(2)}ms`;
-          },
-        },
-      },
-      formatter: function (name: any) {
-        if (name.length == 0) return "";
-        const date = new Date(name[0].data[0]);
-
-        const options: any = {
-          year: "numeric",
-          month: "long",
-          day: "numeric",
-          hour: "2-digit",
-          hourCycle: "h23", // Use a 24-hour cycle format without a day period.
-          minute: "2-digit",
-          second: "2-digit",
-        };
-
-        const formatter = new Intl.DateTimeFormat("en-US", options);
-        const formattedDate = formatter.format(new Date(date));
-        return `(${formattedDate} ${timezone}, <b>${name[0].value[1]}</b>)`;
-      },
-    },
-    xAxis: {
-      type: "time",
-    },
-    yAxis: {
-      type: "value",
-      axisLine: {
-        show: true,
-      },
-      axisLabel: {
-        formatter: function (name: any) {
-          return `${name} ms`;
-        },
-      },
-    },
-    toolbox: {
-      orient: "vertical",
-      show: true,
-      showTitle: false,
-      tooltip: {
-        show: false,
-      },
-      itemSize: 0,
-      itemGap: 0,
-      // it is used to hide toolbox buttons
-      bottom: "100%",
-      feature: {
-        dataZoom: {
-          brushStyle: dataZoomBrushStyle(),
-          show: true,
-          yAxisIndex: "none",
-        },
-      },
-    },
-    series: [
-      {
-        data: [...(props.data[0]?.x || [])]?.map((it: any, index: any) => [
-          timezone != "UTC" ? toZonedTime(it, timezone) : it,
-          props.data[0]?.y[index] || 0,
-        ]),
-        type: "scatter",
-        emphasis: { focus: "series" },
-        symbolSize: 5,
-        itemStyle: {
-          color: "#7A80C2",
-        },
-      },
-    ],
-  };
-  return { options };
-};
 
 export const convertTimelineData = (props: any) => {
   const options = {
@@ -1885,7 +1786,9 @@ export const convertServiceGraphToNetwork = (
       label: {
         show: false,
       },
+      // An edge hover lights only the edge: links would inherit the series' adjacency fade.
       emphasis: {
+        focus: "none",
         lineStyle: {
           type: flow ? "dashed" : "solid",
           width,
@@ -2500,7 +2403,7 @@ const incidentLinkOptions = (links: DrawnIncidentLink[], nodeIds: Set<string>) =
         symbolSize: [0, 12],
         lineStyle,
         label: { show: false },
-        emphasis: { lineStyle: { ...lineStyle, width: 3.5 } },
+        emphasis: { focus: "none", lineStyle: { ...lineStyle, width: 3.5 } },
       };
     });
 };
@@ -2533,15 +2436,4 @@ const formatNumber = (num: number) => {
   if (num >= 1000000) return (num / 1000000).toFixed(1) + "M";
   if (num >= 1000) return (num / 1000).toFixed(1) + "K";
   return num.toString();
-};
-
-const formatDate = (date: any) => {
-  const year = String(date.getFullYear());
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  const seconds = String(date.getSeconds()).padStart(2, "0");
-
-  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
 };

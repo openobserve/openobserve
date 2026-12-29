@@ -19,6 +19,7 @@ import { defineComponent, h, nextTick } from "vue";
 import { RouterView, createMemoryHistory, createRouter, type Router } from "vue-router";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
 import destinationService from "@/services/alert_destination";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import {
@@ -47,11 +48,15 @@ vi.mock("@/services/users", () => ({
     getRoles: vi.fn().mockResolvedValue({ data: [] }),
   },
 }));
+vi.mock("@/services/secrets", () => ({
+  default: { list: vi.fn().mockResolvedValue({ data: { secrets: [] } }), create: vi.fn() },
+}));
 vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn() }) }));
 
 interface DestinationForm {
   state: { values: Record<string, unknown> & { apiHeaders: { key: string; value: string }[] } };
   setFieldValue: (k: string, v: unknown) => void;
+  handleSubmit: () => Promise<void>;
 }
 
 const newScope: EditorDraftScope = {
@@ -180,6 +185,7 @@ describe("AddDestination drafts", () => {
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
+    config.isEnterprise = "false";
   });
 
   it("never writes header values or the webhook URL to storage", async () => {
@@ -346,6 +352,29 @@ describe("AddDestination drafts", () => {
 
     await remount();
     expect(byTest("editor-draft-credentials-not-saved")).not.toBeNull();
+  });
+
+  it("does not ask for a ServiceNow password again once the draft signs in with an API key", async () => {
+    config.isEnterprise = "true";
+    await mountEditor();
+    await edit({
+      destination_type: "servicenow",
+      name: "snow_new",
+      credentials: {
+        instanceUrl: "https://acme.service-now.com/api/now/table/incident",
+        authMethod: "api_key",
+        password: "hunter2",
+      },
+    });
+    window.dispatchEvent(new Event("pagehide"));
+
+    await remount();
+    click("editor-draft-continue");
+    await flushPromises();
+    form().setFieldValue("credentials.apiKeySecret", "{{secrets.SN_KEY}}");
+    await form().handleSubmit();
+    await flushPromises();
+    expect(destinationService.create).toHaveBeenCalledOnce();
   });
 
   it("never writes a secret credential whose name does not say so", async () => {

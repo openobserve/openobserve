@@ -118,7 +118,7 @@ describe("coverage gap card (flagged surface 1)", () => {
     expect(target.request.rows.map((r) => [r.kind, r.scope.stream.name, r.usually])).toEqual([
       ["errors", "ingest_c", null],
       ["latency", "default", null],
-      ["no_data", "ingest_c", 47],
+      ["no_data", "ingest_c", null],
     ]);
   });
 
@@ -189,6 +189,105 @@ describe("coverage gap card (flagged surface 1)", () => {
     expect(target.prefill.sql).toContain('FROM "ingest_c"');
     expect(target.prefill.sql).toContain("HAVING count(*) = 0");
     expect(target.folder).toBe("default");
+  });
+
+  it("a detector whose alerts are off is one card that opens it, with no draft for its check", () => {
+    const silent = (
+      quiet_reason?: "alerting_off" | "no_destination",
+      kind = "anomaly_detector",
+    ) => ({
+      state: "silent" as const,
+      counts: {},
+      evidence: [
+        {
+          monitor_kind: kind,
+          monitor_id: "det-1",
+          monitor_name: "svc volume",
+          predicate: "",
+          last_data_at: null,
+          ...(quiet_reason ? { quiet_reason } : {}),
+        },
+      ],
+    });
+    const card = (quiet?: "alerting_off" | "no_destination", errors = "covered", kind?: string) =>
+      insightOf(
+        gt,
+        zone,
+        suggestion("coverage_gap", {
+          cells: {
+            ...NONE_CELLS,
+            errors: { state: errors, evidence: [], counts: {} },
+            latency: { state: "covered", evidence: [], counts: {} },
+            absence: silent(quiet, kind),
+          },
+          traffic_per_hour: 47,
+        }),
+        NOW_MS,
+        { rows: [row([{ type: "logs", name: "ingest_c" }])] },
+      );
+    const off = card("alerting_off");
+    expect(off.headline).toBe("Alerts are off for the detector on svc-ingest-c");
+    expect(off.whyDetail).toBe("Stops sending: its detector's alerts are off.");
+    expect(off.cta?.target).toMatchObject({
+      type: "route",
+      to: { name: "editAnomalyDetection", params: { anomaly_id: "det-1" } },
+    });
+    expect(card("no_destination").headline).toBe("The detector on svc-ingest-c notifies no one");
+    const alert = card("no_destination", "covered", "alert");
+    expect(alert.headline).toBe("The alert on svc-ingest-c notifies no one");
+    expect(alert.whyDetail).toBe("Stops sending: its alert notifies no one.");
+    const older = card();
+    expect(older.headline).toBe("Alerts are off or notify no one for svc-ingest-c");
+    expect(older.cta?.target.type).not.toBe("create_alert");
+    // Another check still gets its draft, and the detector stays one click away.
+    const both = card("alerting_off", "none");
+    expect(both.cta?.action).toBe("addAlert");
+    expect(both.secondary.map((c) => c.target)).toContainEqual(
+      expect.objectContaining({ to: expect.objectContaining({ name: "editAnomalyDetection" }) }),
+    );
+  });
+
+  it("says what happened to each alert that covered a lost check, and only what the row proves", () => {
+    const stated = (state: string, last_data_at: number | null = null) => ({
+      monitor_kind: "alert",
+      monitor_id: `a-${state}`,
+      monitor_name: `${state} alert`,
+      predicate: "",
+      last_data_at,
+      state,
+    });
+    const lost = (ids: string[], rows?: AutoObserveCoverageRow[]) =>
+      String(
+        insightOf(
+          gt,
+          zone,
+          suggestion("coverage_lost", { lost: { absence: { was_covered_by: ids } } }),
+          NOW_MS,
+          rows ? { rows } : undefined,
+        ).why,
+      );
+    const served = {
+      ...row([{ type: "logs", name: "ingest_c" }]),
+      cells: {
+        ...NONE_CELLS,
+        absence: {
+          state: "blind",
+          evidence: [],
+          counts: {},
+          all_evidence: [stated("blind", NOW_MS * 1000 - HOUR_US), stated("silent")],
+        },
+      } as AutoObserveCoverageRow["cells"],
+    };
+    const generic = "Something changed in the alerts that watched it.";
+    for (const [ids, rows, want] of [
+      [["a-blind"], [served], "blind alert has had no data since"],
+      [["a-silent"], [served], "silent alert notifies no one."],
+      [["a-gone"], [served], "The alert a-gone was removed or changed."],
+      [["a-gone"], undefined, generic],
+      [["a-gone"], [row([{ type: "logs", name: "ingest_c" }])], generic],
+    ] as [string[], AutoObserveCoverageRow[] | undefined, string][]) {
+      expect(lost(ids, rows), `${ids} ${rows?.length}`).toContain(want);
+    }
   });
 
   it("opens the service when its streams are not known yet", () => {
@@ -265,12 +364,33 @@ describe("no-data check", () => {
       "ingress-volume-detector would notice svc-ingest-c stopping, but it notifies no one.",
     );
     expect(parts.cta?.label).toBe("Choose who gets notified");
-    const target = parts.cta?.target;
     expect(parts.cta?.target).toEqual({
       type: "destinations",
       alertId: "a-9",
       alertName: "ingress-volume-detector",
       destinations: [],
+    });
+  });
+
+  it.each([
+    ["alerting_off", "“cart volume” has its alerts turned off", "Turn its alerts back on."],
+    [
+      "no_destination",
+      "“cart volume” watches absence on 1 service but notifies no one",
+      "Give it a destination.",
+    ],
+  ])("a detector whose reason is %s says so and opens its editor", (quiet, headline, next) => {
+    const off = suggestion(
+      "silent_coverage",
+      { monitor_name: "cart volume", classes: ["absence"], quiet_reason: quiet, service_count: 1 },
+      { id: "s-off", subject: { kind: "anomaly_detector", key_dims: { entity_id: "det-9" } } },
+    );
+    const [card] = toRequests(gt, zone, [off], NOW_MS);
+    expect(card.copy?.headline).toBe(headline);
+    expect(card.copy?.why).toContain(next);
+    expect(card.insight.cta?.label).toBe("Open alert");
+    expect(card.insight.cta?.target).toMatchObject({
+      to: { name: "editAnomalyDetection", params: { anomaly_id: "det-9" } },
     });
   });
 

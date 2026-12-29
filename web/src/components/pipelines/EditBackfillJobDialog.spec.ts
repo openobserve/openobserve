@@ -147,11 +147,6 @@ describe("EditBackfillJobDialog", () => {
   });
 
   describe("rendering", () => {
-    it("mounts without errors with job prop", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders ODrawer with data-test='edit-backfill-job-dialog'", () => {
       const wrapper = createWrapper();
       expect(wrapper.find('[data-test="edit-backfill-job-dialog"]').exists()).toBe(true);

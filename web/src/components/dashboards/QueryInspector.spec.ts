@@ -186,14 +186,6 @@ describe("QueryInspector", () => {
   };
 
   describe("Component Initialization", () => {
-    it("should render component with default props", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("should initialize with required props", async () => {
       wrapper = createWrapper();
       await flushPromises();
@@ -856,13 +848,6 @@ describe("QueryInspector", () => {
 
       expect(wrapper.vm.dataTitle).toBe("New Dashboard Title");
     });
-
-    it("should compute totalQueries from queryData length", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-
-      expect(wrapper.vm.totalQueries).toBe(2);
-    });
   });
 
   describe("getQueryTypeDisplay Method", () => {
@@ -972,15 +957,6 @@ describe("QueryInspector", () => {
   });
 
   describe("Store Integration", () => {
-    it("should use timezone from store", async () => {
-      store.state.timezone = "America/New_York";
-      wrapper = createWrapper();
-      await flushPromises();
-
-      const formattedTime = wrapper.vm.formatTimestamp(1640995200000);
-      expect(formattedTime).toContain("America/New_York");
-    });
-
     it("should use theme from store for input", async () => {
       store.state.theme = "dark";
       wrapper = createWrapper();

@@ -24,12 +24,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="plain"
             :title="t('settings.general.themeTitle')"
             :description="t('settings.general.themeDescription', { org: deleteOrgName })"
+            data-field="theme"
             data-test="general-settings-theme-section"
           >
             <OSettingRow
               control-at="end"
               :label="t('settings.general.accentColorLabel')"
               :loading="!settingsLoaded"
+              data-field="accent_color"
               data-test="general-settings-theme-row"
             >
               <div class="flex items-center gap-1.5 max-md:flex-wrap">
@@ -86,6 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="plain"
             :title="t('settings.general.queryDefaultsTitle')"
             :description="t('settings.general.queryDefaultsDescription')"
+            data-field="query_defaults"
             data-test="general-settings-query-defaults-section"
           >
             <OSettingRow
@@ -134,6 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="plain"
           :title="t('settings.general.mobileAppTitle')"
           :description="t('settings.general.mobileAppDescription')"
+          data-field="mobile_app"
           data-test="general-settings-mobile-app-section"
         >
           <OSettingRow
@@ -177,6 +181,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="plain"
           :title="t('settings.general.brandingTitle')"
           :description="t('settings.general.brandingDescription')"
+          data-field="branding"
           data-test="general-settings-branding-section"
         >
           <OSettingRow
@@ -186,10 +191,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="t('settings.customLogoText')"
             :description="t('settings.general.logoTextHelp')"
           >
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- stands in for the locked field inside, which takes focus and opens the upgrade dialog with Enter -->
             <div
               v-if="!customBrandingAccess.allowed"
               class="flex w-full items-center gap-2"
               @click.capture="onLockedBrandingClick"
+              @keydown.enter.capture="onLockedBrandingClick"
             >
               <OInput
                 class="min-w-0 flex-1"
@@ -213,6 +220,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <div
             class="border-border-default border-b px-4 py-3 last:border-b-0"
+            data-field="logo"
             data-test="general-settings-branding-logos"
           >
             <div class="text-text-heading text-sm font-medium">
@@ -223,6 +231,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
               <!-- Locked: the capture handler opens the upgrade dialog before the card can react -->
+              <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- locked state only; Enter on the locked logo text field opens the same upgrade dialog from the keyboard -->
               <div
                 v-for="logo in brandingLogos"
                 :key="logo.mode"
@@ -266,9 +275,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="plain"
           tone="danger"
           :title="t('settings.dangerZone')"
+          data-field="danger_zone"
           data-test="general-settings-danger-zone"
         >
-          <OSettingRow control-at="end" :label="t('settings.deleteOrganizationTitle')">
+          <OSettingRow
+            control-at="end"
+            data-field="delete_org"
+            :label="t('settings.deleteOrganizationTitle')"
+          >
             <template #description>
               <i18n-t keypath="settings.deleteOrganizationDescription" tag="span">
                 <template #name>
@@ -414,7 +428,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <!-- Type-to-confirm gate -->
       <div class="flex flex-col gap-1">
-        <label class="text-text-secondary block text-xs">
+        <label for="general-delete-org-confirm" class="text-text-secondary block text-xs">
           <i18n-t keypath="settings.deleteOrganizationTypeToConfirm" tag="span">
             <template #name>
               <span class="text-text-body font-semibold">{{ deleteOrgName }}</span>
@@ -422,6 +436,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </i18n-t>
         </label>
         <OInput
+          id="general-delete-org-confirm"
           :aria-label="t('settings.deleteOrganizationTypeToConfirm', { name: deleteOrgName })"
           data-test="general-delete-org-confirm-input"
           v-model="deleteConfirmInput"
@@ -539,7 +554,7 @@ export default defineComponent({
     // Self-hosted-only: Cloud and OSS get `visible: false`, so the section renders only where it is allowed.
     const customBrandingAccess = useLockedAffordance("customBranding");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
-    function onLockedBrandingClick(event: MouseEvent) {
+    function onLockedBrandingClick(event: Event) {
       event.preventDefault();
       event.stopPropagation();
       openUpgradeDialog();
@@ -1364,19 +1379,13 @@ export default defineComponent({
       SAVE_BAR_SLOT,
       defaultMaxSeries,
       discardOffForm,
-      saveGeneralSettings,
       filesLight,
       filesDark,
       brandingLogos,
       logoThemeToDelete,
-      filesImages: ref(null),
-      filesMaxSize: ref(null),
-      filesMaxTotalSize: ref(null),
-      filesMaxNumber: ref(null),
       deleteLogo,
       loadingState,
       confirmDeleteImage: ref(false),
-      sanitizeInput,
       // Theme management
       customLightColor,
       customDarkColor,

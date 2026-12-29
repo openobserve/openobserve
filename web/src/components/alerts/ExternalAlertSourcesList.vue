@@ -341,9 +341,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { alertSourcesQuery } from "@/services/alert_sources.queries";
 import { queryClient } from "@/composables/query/queryClient";
-import { defineComponent, getCurrentInstance } from "vue";
+import { defineComponent, getCurrentInstance, onMounted } from "vue";
+import { useRouter } from "vue-router";
 import { useStore } from "vuex";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
+import { useI18nTyped } from "@/types/i18n";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -436,7 +438,20 @@ export default defineComponent({
       },
     ]);
 
-    return { store, t, raw };
+    // Registered once mounted: the page's data does not exist yet while setup runs.
+    const router = useRouter();
+    onMounted(() =>
+      watchPaletteAdd(
+        router,
+        () => router?.currentRoute.value.query ?? {},
+        () => {
+          if (!vm().showAddDrawer) vm().openAddDrawer();
+        },
+        { routeName: () => router?.currentRoute.value.name },
+      ),
+    );
+
+    return { store, t };
   },
   data() {
     return {

@@ -17,6 +17,7 @@ import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSear
 import { buildFieldValuesRequest } from "@/components/common/fieldPanel/fieldValuesRequest";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import { searchFailed } from "@/utils/searchComplete";
+import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
 
 /** The window a usual level is measured over. */
 export const BASELINE_LOOKBACK_US = 7 * 24 * 3_600_000_000;
@@ -113,14 +114,14 @@ export const forgetBaselines = (): void => {
   valued.clear();
 };
 
-/** One aggregate query's rows over the 7 days before `end`; null when it failed or was stopped. */
-export const readHits = (
+/** One aggregate query's rows over the 7 days before `end`, and whether the server answered only part; null when it failed or was stopped. */
+export const readPartialHits = (
   org: string,
   streamType: string,
   sql: string,
   end: number,
   signal?: AbortSignal,
-): Promise<Hit[] | null> =>
+): Promise<{ hits: Hit[]; partial: boolean } | null> =>
   new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -134,6 +135,8 @@ export const readHits = (
       { once: true },
     );
     let hits: Hit[] = [];
+    let partial = false;
+    const step = createStreamingHits();
     void fetchQueryDataWithHttpStream(
       {
         queryReq: {
@@ -154,16 +157,27 @@ export const readHits = (
       },
       {
         data: (_payload: unknown, res: any) => {
-          if (res?.type !== "search_response_hits") return;
-          const chunk: Hit[] = res.content?.results?.hits ?? [];
-          // A streamed aggregate resends its running total, so only the latest chunk counts.
-          hits = res.content?.streaming_aggs ? chunk : [...hits, ...chunk];
+          if (searchFailed(res?.content?.results)) partial = true;
+          // A streamed aggregate resends its running total each partition, flagged on its metadata reply.
+          hits = mergeHits(hits, res?.content?.results?.hits ?? [], step(res));
         },
         error: () => resolve(null),
-        complete: () => resolve(hits),
+        // A body cut before the server's end marker counted only part of the rows.
+        complete: (_data: unknown, end?: StreamEnd) =>
+          resolve({ hits, partial: partial || end?.partial === true }),
       },
     );
   });
+
+/** One aggregate query's rows over the 7 days before `end`; null when it failed or was stopped. */
+export const readHits = (
+  org: string,
+  streamType: string,
+  sql: string,
+  end: number,
+  signal?: AbortSignal,
+): Promise<Hit[] | null> =>
+  readPartialHits(org, streamType, sql, end, signal).then((read) => read?.hits ?? null);
 
 /** Whether one `_values_stream` read of the field over the window found a set value; null when it failed or was stopped. */
 const readValues = (

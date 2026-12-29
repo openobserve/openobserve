@@ -141,8 +141,3 @@ export const buildConditionPreview = (node: any): string => {
 
   return "";
 };
-
-export const getTruncatedConditions = (conditionData: any, maxLength = 20): string => {
-  const text = buildConditionPreview(conditionData);
-  return text.length > maxLength ? text.substring(0, maxLength) + "..." : text;
-};

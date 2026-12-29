@@ -13,7 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { toZonedTime } from "date-fns-tz";
+import { formatDate, isTimeSeries } from "@/utils/dashboard/dateTimeUtils";
 import { applyHeatmapChart } from "@/utils/dashboard/sql/charts/convertSQLHeatmapChart";
 
 vi.mock("date-fns-tz", () => ({
@@ -141,6 +143,13 @@ describe("applyHeatmapChart", () => {
     const ctx = makeMockContext();
     applyHeatmapChart(ctx);
     expect(ctx.options.grid.bottom).toBe(60);
+  });
+
+  it("keeps a row for the time labels when they hang below the plot", () => {
+    const ctx = makeMockContext();
+    ctx.options.grid = { containLabel: false, bottom: 50 };
+    applyHeatmapChart(ctx);
+    expect(ctx.options.grid.bottom).toBe(80);
   });
 
   it("tooltip position is top", () => {
@@ -273,7 +282,7 @@ describe("applyHeatmapChart cell values and categories", () => {
     expect(cellAt(ctx, 0, 0)).toBe(1);
     expect(cellAt(ctx, 1, 1)).toBe(2);
     expect(cellAt(ctx, 1, 0)).toBe("-");
-    expect(ctx.extras.limitNumberOfSeriesWarningMessage).toBeUndefined();
+    expect(ctx.extras.heatmapNotice).toBeUndefined();
   });
 
   it("keeps the first of duplicate (x, y) rows and warns about them", () => {
@@ -283,9 +292,8 @@ describe("applyHeatmapChart cell values and categories", () => {
       { x: "A", y: "r", z: 8 },
     ]);
     expect(cellAt(ctx, 0, 0)).toBe(1);
-    expect(ctx.extras.limitNumberOfSeriesWarningMessage).toBe(
-      "Duplicate (x, y) rows found: 2; each affected cell shows the first row's value",
-    );
+    expect(ctx.extras.heatmapNotice).toEqual({ limits: [], duplicateRows: 2 });
+    expect(ctx.extras.limitNumberOfSeriesWarningMessage).toBeUndefined();
   });
 
   it("colours all-negative data over its own range instead of [0, max]", () => {
@@ -325,9 +333,9 @@ describe("applyHeatmapChart cell budget", () => {
     expect(ctx.options.yAxis.data).toHaveLength(25_000);
     expect(ctx.options.yAxis.data[0]).toBe("r1");
     expect(ctx.options.series[0].data).toHaveLength(50_000);
-    expect(ctx.extras.limitNumberOfSeriesWarningMessage).toBe(
+    expect(ctx.extras.heatmapNotice.limits).toEqual([
       "Showing 25,000 of 25,001 rows to stay within the heatmap cell limit",
-    );
+    ]);
   });
 
   it("keeps the last columns and the largest row when columns alone overflow it", () => {
@@ -460,6 +468,149 @@ describe("applyHeatmapChart histogram time axis", () => {
 
     expect(ctx.options.xAxis[0].data).toHaveLength(50_000);
     expect(ctx.extras.heatmapTimeAxis.columns.at(-1).x).toBe(Date.parse("2024-01-31T00:00:00Z"));
+  });
+});
+
+describe("applyHeatmapChart custom SQL time columns", () => {
+  const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+  const customContext = (
+    rows: any[],
+    {
+      interval = 60,
+      query = `SELECT histogram(_timestamp) AS x, y, count(*) AS z FROM "default"`,
+      timezone = "UTC",
+    }: any = {},
+  ) => {
+    const ctx = makeMockContext({
+      searchQueryData: [rows],
+      extras: {},
+      resultMetaData: [{ histogram_interval: interval }],
+      metadata: {
+        queries: [
+          {
+            query,
+            startTime: Date.parse("2024-01-15T10:00:30Z") * 1000,
+            endTime: Date.parse("2024-01-15T10:04:30Z") * 1000,
+          },
+        ],
+      },
+    });
+    ctx.store.state.timezone = timezone;
+    return ctx;
+  };
+  const cells = (ctx: any) => ctx.options.series[0].data.map((cell: any) => cell[2]);
+
+  beforeEach(() => {
+    vi.mocked(isTimeSeries).mockImplementation((sample: any) =>
+      sample.every((value: any) => ISO.test(value)),
+    );
+    vi.mocked(toZonedTime).mockImplementation((value: any) => new Date(value));
+    vi.mocked(formatDate).mockImplementation((date: any) => date.toISOString().slice(11, 19));
+  });
+
+  afterEach(() => {
+    vi.mocked(isTimeSeries).mockImplementation(() => false);
+    vi.mocked(toZonedTime).mockImplementation((value: any) => value);
+    vi.mocked(formatDate).mockImplementation(() => "2024-01-15 10:00:00");
+  });
+
+  it("puts rows sorted by value back in time order and fills the empty buckets", () => {
+    const ctx = customContext([
+      { x: "2024-01-15T10:03:00", y: "r", z: 1 },
+      { x: "2024-01-15T10:00:00", y: "r", z: 2 },
+      { x: "2024-01-15T10:02:00", y: "r", z: 3 },
+    ]);
+    applyHeatmapChart(ctx);
+
+    expect(ctx.options.xAxis[0].data).toEqual([
+      "10:00:00",
+      "10:01:00",
+      "10:02:00",
+      "10:03:00",
+      "10:04:00",
+    ]);
+    expect(cells(ctx)).toEqual([2, "-", 3, 1, "-"]);
+    expect(ctx.extras.heatmapTimeAxis.columns).toHaveLength(5);
+  });
+
+  it.each([
+    ["no server interval", 0, ["2024-01-15T10:03:00", "2024-01-15T10:01:00"]],
+    ["times off the interval", 60, ["2024-01-15T10:03:10", "2024-01-15T10:01:00"]],
+    ["times outside the range", 60, ["2024-01-15T10:03:00", "2024-01-14T10:03:00"]],
+  ])("only sorts with %s", (_name, interval, [later, earlier]) => {
+    const ctx = customContext(
+      [
+        { x: later, y: "r", z: 1 },
+        { x: earlier, y: "r", z: 2 },
+      ],
+      { interval },
+    );
+    applyHeatmapChart(ctx);
+
+    expect(cells(ctx)).toEqual([2, 1]);
+    expect(ctx.extras.heatmapTimeAxis).toBeUndefined();
+  });
+
+  // The server reports an interval for the first histogram it finds, and an automatic one for a week or month.
+  it.each([
+    ["a month", `SELECT histogram(_timestamp, '1 month') AS x, y, z FROM "default"`],
+    ["a week", `SELECT histogram(_timestamp, '1 week') AS x, y, z FROM "default"`],
+    ["a wider histogram", `SELECT histogram(_timestamp, '5 minute') AS x, y, z FROM "default"`],
+    [
+      "another expression over a histogram",
+      `WITH t AS (SELECT histogram(_timestamp) AS x, y FROM "default") SELECT date_trunc('hour', x) AS x, y, z FROM t`,
+    ],
+  ])("only sorts when the x column is %s", (_name, query) => {
+    const ctx = customContext(
+      [
+        { x: "2024-01-15T10:03:00", y: "r", z: 1 },
+        { x: "2024-01-15T10:01:00", y: "r", z: 2 },
+      ],
+      { query },
+    );
+    applyHeatmapChart(ctx);
+
+    expect(cells(ctx)).toEqual([2, 1]);
+    expect(ctx.extras.heatmapTimeAxis).toBeUndefined();
+  });
+
+  it("does not fill gaps when the empty columns would push rows out of the cell budget", () => {
+    const rows = [
+      { x: "2024-01-15T10:03:00", y: "a", z: 1 },
+      { x: "2024-01-15T10:00:00", y: "b", z: 2 },
+    ];
+    const ctx = customContext(rows);
+    ctx.panelSchema.heatmapCellBudget = 8;
+    applyHeatmapChart(ctx);
+
+    expect(ctx.options.yAxis.data).toEqual(["a", "b"]);
+    expect(cells(ctx)).toEqual(["-", 1, 2, "-"]);
+    expect(ctx.extras.heatmapNotice).toBeUndefined();
+  });
+
+  it("reads a zoned histogram's clock times back as the instants other charts show", () => {
+    const ctx = customContext(
+      [
+        { x: "2024-01-15T15:32:00", y: "r", z: 1 },
+        { x: "2024-01-15T15:30:00", y: "r", z: 2 },
+      ],
+      { query: `SELECT histogram(_timestamp, '1 minute', '+05:30') AS x, y, z FROM "default"` },
+    );
+    applyHeatmapChart(ctx);
+
+    expect(ctx.options.xAxis[0].data[0]).toBe("10:00:00");
+    expect(ctx.options.xAxis[0].data).toHaveLength(5);
+    expect(cells(ctx)).toEqual([2, "-", 1, "-", "-"]);
+  });
+
+  it("keeps the returned order of categories, even when some look like times", () => {
+    const ctx = customContext([
+      { x: "POST", y: "r", z: 1 },
+      { x: "2024-01-15T10:00:00", y: "r", z: 2 },
+    ]);
+    applyHeatmapChart(ctx);
+
+    expect(ctx.options.xAxis[0].data).toEqual(["POST", "2024-01-15T10:00:00"]);
   });
 });
 

@@ -64,26 +64,6 @@ export function ocsfCategoryOf(classUid: number | undefined | null) {
   return CATEGORY_BY_UID.get(Math.floor(base / 1000) as OcsfCategoryUid);
 }
 
-/** 0 and 99 both mean unknown, so they render as Unknown rather than collapsing to Info. */
-export const OCSF_SEVERITY = [
-  { id: 0, name: "Unknown", tone: "muted" },
-  { id: 1, name: "Informational", tone: "info" },
-  { id: 2, name: "Low", tone: "low" },
-  { id: 3, name: "Medium", tone: "medium" },
-  { id: 4, name: "High", tone: "high" },
-  { id: 5, name: "Critical", tone: "critical" },
-  { id: 6, name: "Fatal", tone: "critical" },
-  { id: 99, name: "Other", tone: "muted" },
-] as const;
-
-const SEVERITY_BY_ID = new Map<number, (typeof OCSF_SEVERITY)[number]>(
-  OCSF_SEVERITY.map((s) => [s.id, s]),
-);
-
-export function ocsfSeverity(id: number | undefined | null) {
-  return SEVERITY_BY_ID.get(Number(id ?? 0)) ?? SEVERITY_BY_ID.get(0)!;
-}
-
 /** Mapped by word, never by number: sources disagree on which direction severity counts. */
 const SEVERITY_WORDS: Record<string, number> = {
   emerg: 6,
@@ -236,5 +216,3 @@ export const NORMALIZED_COLUMNS = [
   "product",
   "message",
 ] as const;
-
-export type NormalizedColumn = (typeof NORMALIZED_COLUMNS)[number];

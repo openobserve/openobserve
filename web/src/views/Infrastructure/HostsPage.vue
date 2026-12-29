@@ -30,7 +30,6 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import type { OTableColumnDef, OTableSortParams } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
@@ -46,7 +45,8 @@ import HostLoadCell from "./HostLoadCell.vue";
 import HostStatusCell from "./HostStatusCell.vue";
 import HostsToolbar from "./HostsToolbar.vue";
 import HostUsageCell from "./HostUsageCell.vue";
-import { hostKindLabel } from "./hostsFormat";
+import HostPlaceBadges from "./HostPlaceBadges.vue";
+import { osName } from "./hostsFormat";
 import { isBetweenSamples, rowOfPod, type HostRow } from "./hostsModel";
 import { useHostLink } from "./useHostLink";
 import { DEFAULT_PAGE_SIZE, useHostsList, validPageSize } from "./useHostsList";
@@ -74,9 +74,11 @@ const {
   trends,
   trendState,
   loadFailed,
+  settling,
   nameFilter,
   statusFilter,
-  kindFilter,
+  cloudFilter,
+  kubernetesFilter,
   osFilter,
   filterCount,
   filtered,
@@ -90,6 +92,10 @@ const { isMobile } = useBreakpoint();
 
 const hostsState = computed(() => detection.states.value.hosts);
 const loading = ref(false);
+/** Hosts are listed but none on this page yet, and a late name or cloud may still bring one. */
+const awaitingRows = computed(
+  () => settling.value && fleetSize.value > 0 && !pagedRows.value.length,
+);
 
 const nowUs = () => Date.now() * 1000;
 const range = ref({ start: nowUs() - HOSTS_DEFAULT_WINDOW_US, end: nowUs(), relative: true });
@@ -200,7 +206,20 @@ const SORT_FIELD_BY_COLUMN: Record<string, string> = {
   load: "load",
 };
 
-const URL_FIELDS = ["name", "status", "kind", "os", "page", "pageSize", "sort", "desc"] as const;
+const URL_FIELDS = [
+  "name",
+  "status",
+  "cloud",
+  "kubernetes",
+  "os",
+  "page",
+  "pageSize",
+  "sort",
+  "desc",
+] as const;
+
+// Links made before Cloud and Kubernetes became two filters carry ?kind=.
+const LEGACY_KIND: Record<string, string> = { kubernetes: "yes", other: "no" };
 
 const all = (v: unknown): string[] => (v == null ? [] : [v].flat().map(String));
 
@@ -225,9 +244,13 @@ const applyQuery = (q: Record<string, unknown>) => {
   const sorted = Object.values(SORT_FIELD_BY_COLUMN).includes(field);
   set(nameFilter, first(q.name) ?? "");
   set(statusFilter, statusOf(q.status));
+  set(cloudFilter, all(q.cloud));
   set(
-    kindFilter,
-    all(q.kind).filter((kind) => kind === "kubernetes" || kind === "other"),
+    kubernetesFilter,
+    (q.kubernetes == null
+      ? all(q.kind).map((kind) => LEGACY_KIND[kind])
+      : all(q.kubernetes)
+    ).filter((value) => value === "yes" || value === "no"),
   );
   set(osFilter, all(q.os));
   set(pageSize, validPageSize(Number(first(q.pageSize))));
@@ -237,14 +260,15 @@ const applyQuery = (q: Record<string, unknown>) => {
 };
 
 const syncQuery = () => {
-  const q: Record<string, any> = { ...route.query };
+  const { kind: _kind, ...q }: Record<string, any> = route.query;
   const put = (key: (typeof URL_FIELDS)[number], value: any, isDefault: boolean) => {
     if (isDefault) delete q[key];
     else q[key] = value;
   };
   put("name", nameFilter.value, !nameFilter.value);
   put("status", statusFilter.value, !statusFilter.value);
-  put("kind", kindFilter.value, !kindFilter.value.length);
+  put("cloud", cloudFilter.value, !cloudFilter.value.length);
+  put("kubernetes", kubernetesFilter.value, !kubernetesFilter.value.length);
   put("os", osFilter.value, !osFilter.value.length);
   put("page", String(page.value), page.value <= 1);
   put("pageSize", String(pageSize.value), pageSize.value === DEFAULT_PAGE_SIZE);
@@ -255,7 +279,13 @@ const syncQuery = () => {
 
 // Suppressed during the org-switch reset so state watchers don't re-add stale params.
 let suppressQuerySync = false;
-const filterState = () => [nameFilter.value, statusFilter.value, kindFilter.value, osFilter.value];
+const filterState = () => [
+  nameFilter.value,
+  statusFilter.value,
+  cloudFilter.value,
+  kubernetesFilter.value,
+  osFilter.value,
+];
 watch([filterState, page, pageSize, sortBy, sortDesc], ([filters, pg], [oldFilters, oldPg]) => {
   if (suppressQuerySync) return;
   const filterChanged = filters.some((value, i) => value !== oldFilters[i]);
@@ -279,6 +309,7 @@ watch(
     // The state watchers run before this resumes, so they see the restore as their own and write nothing back.
     await nextTick();
     suppressQuerySync = false;
+    if (q.kind != null) syncQuery();
   },
 );
 
@@ -294,7 +325,7 @@ watch(
     suppressQuerySync = true;
     applyQuery({});
     const q: Record<string, any> = { ...route.query };
-    for (const key of ["host", "host_id", ...URL_FIELDS]) delete q[key];
+    for (const key of ["host", "host_id", "kind", ...URL_FIELDS]) delete q[key];
     await router.replace({ query: q });
     suppressQuerySync = false;
     // The new org's fan-out only runs once detection confirms host streams exist there.
@@ -387,7 +418,7 @@ const columns = computed<OTableColumnDef<HostRow>[]>(() => [
     id: "host",
     header: t("infra.hosts.columnHost"),
     accessorKey: "display_name",
-    size: 420,
+    size: 450,
     minSize: 160,
     sortable: true,
   },
@@ -452,13 +483,16 @@ const diskTip = (row: HostRow) =>
     ? t("infra.hosts.diskMount", { mount: raw(row.diskMount), device: raw(row.diskDevice ?? "—") })
     : dashTip(row, row.disk);
 
-const podLine = (row: HostRow) =>
-  [
-    multiCluster.value ? row.cluster : null,
-    row.host_name !== row.display_name ? row.host_name : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+const secondLine = (row: HostRow) => {
+  if (!row.kubernetes && !row.cloud) return t("infra.hosts.cloudNotReported");
+  const parts = row.kubernetes
+    ? [
+        multiCluster.value ? row.cluster : null,
+        row.host_name !== row.display_name ? row.host_name : null,
+      ]
+    : [row.machineSize, row.region];
+  return raw(parts.filter(Boolean).join(" · "));
+};
 
 // ── Empty-state onboarding (design 4.8: empty-state-as-onboarding) ──────────
 const OS_SLUGS = ["linux", "windows", "macos"] as const;
@@ -625,7 +659,8 @@ const osToggleLabel = (slug: string) =>
         <OTable
           :data="pagedRows"
           :columns="columns"
-          :loading="loading"
+          :loading="loading || awaitingRows"
+          :skeleton-on-refetch="awaitingRows"
           :loading-reset-key="orgId"
           row-key="rowKey"
           sorting="server"
@@ -650,7 +685,8 @@ const osToggleLabel = (slug: string) =>
             <HostsToolbar
               v-model:name="nameFilter"
               v-model:status="statusFilter"
-              v-model:kind="kindFilter"
+              v-model:cloud="cloudFilter"
+              v-model:kubernetes="kubernetesFilter"
               v-model:os="osFilter"
               :facets="facets"
               :loaded="!!loadedRange"
@@ -685,7 +721,7 @@ const osToggleLabel = (slug: string) =>
               class="flex min-w-0 flex-col items-start max-md:py-1"
               :data-test="`hosts-cell-host-${row.host_name}`"
             >
-              <!-- The badge wraps and, on a phone, the name too: cut names make hosts look alike. -->
+              <!-- The badges wrap and, on a phone, the name too: cut names make hosts look alike. -->
               <div class="flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <div class="max-w-full min-w-0">
                   <OButton
@@ -700,26 +736,28 @@ const osToggleLabel = (slug: string) =>
                     >
                   </OButton>
                 </div>
-                <OTag
-                  variant="default-outline"
+                <HostPlaceBadges
+                  :cloud="row.cloud"
+                  :kubernetes="row.kubernetes"
                   size="xs"
-                  class="shrink-0"
-                  :data-test="`hosts-kind-${row.host_name}`"
-                  >{{ t(hostKindLabel(row.kind)) }}</OTag
-                >
+                  :cloud-data-test="`hosts-cloud-${row.host_name}`"
+                  :kubernetes-data-test="`hosts-kubernetes-${row.host_name}`"
+                />
               </div>
               <OText
-                v-if="podLine(row)"
+                v-if="secondLine(row)"
                 variant="meta"
                 class="text-2xs max-w-full truncate"
                 :data-test="`hosts-pod-${row.host_name}`"
-                >{{ raw(podLine(row)) }}</OText
+                >{{ secondLine(row) }}</OText
               >
               <HostStatusCell v-if="isMobile" :row="row" :end-us="endUs" :timezone="timezone" />
             </div>
           </template>
           <template #cell-os="{ row }">
-            <span>{{ raw(row.os_type ?? "—") }}</span>
+            <span :data-test="`hosts-os-${row.host_name}`">{{
+              row.os_type ? osName(row.os_type) : raw("—")
+            }}</span>
           </template>
           <template #cell-status="{ row }">
             <HostStatusCell :row="row" :end-us="endUs" :timezone="timezone" />
@@ -770,10 +808,8 @@ const osToggleLabel = (slug: string) =>
       :host-name="drawerPod"
       :display-name="drawerLink.row?.display_name ?? drawerHost"
       :status="drawerLink.pod?.status ?? 'UNKNOWN'"
-      :os-type="drawerLink.row?.os_type"
+      :row="drawerLink.row"
       :last-seen-us="drawerLink.pod?.lastSeenUs"
-      :kind="drawerLink.row?.kind"
-      :cluster="drawerLink.row?.cluster"
       :end-us="endUs"
       :state="drawerLink.state"
       :notice="drawerLink.notice"
@@ -782,6 +818,7 @@ const osToggleLabel = (slug: string) =>
       :shared-pod="drawerLink.sharedPod"
       :pod-start-us="drawerLink.pod?.startUs"
       :listed-from-us="loadedRange?.start"
+      :settling="settling"
       :range="{ from: range.start, to: range.end }"
       @close="closeDrawer"
     />

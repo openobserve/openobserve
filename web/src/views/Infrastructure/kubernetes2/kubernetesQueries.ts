@@ -466,9 +466,6 @@ export const SPARSE_STREAMS: ReadonlySet<string> = new Set([
   "kube_pod_container_status_terminated_reason",
 ]);
 
-// The openobserve-collector chart drops this stream, so its absence says nothing about OOMs.
-export const OPTIONAL_STREAM = "kube_pod_container_status_last_terminated_reason";
-
 export const DETECTION_STREAMS: readonly string[] = [
   "kube_pod_status_phase",
   "kube_node_status_condition",
@@ -517,9 +514,6 @@ export const detailQueries = (kind: DetailKind): QueryId[] => {
 export const escapeLabel = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
 export const regexEscape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-export const podTrendQuery = (metric: string, target: TrendTarget) =>
-  `sum(${metric}{${podMatchers(target)}})`;
 
 export const podMatchers = (target: TrendTarget) => {
   const matchers: string[] = [];

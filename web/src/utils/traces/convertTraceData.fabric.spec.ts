@@ -24,7 +24,6 @@ import {
   INFRA_EDGE_WIDTH,
 } from "./convertTraceData";
 import { mapTopologyResponse } from "./serviceGraphTopology";
-import { drawnLineStyles, hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
 import type { IncidentOverlay, InfraEdge, InfraNode } from "@/utils/incidents/incidentMap";
 
 const svgOf = (symbol: string) =>
@@ -227,45 +226,6 @@ describe("a cable", () => {
 
     expect(curveOf("net:spine-1", "net:spine-3")).toBe(INFRA_CURVENESS);
     expect(curveOf("net:leaf-3", "net:spine-2")).toBe(0);
-  });
-
-  it("stays solid, arrowless and red on hover, and only while a cable is down", () => {
-    const edge = (down: number) => ({
-      from: "net:leaf-3",
-      to: "net:spine-1",
-      edge_kind: "cabled",
-      down,
-    });
-    const colorOf = (down: number, hovered: string | null) =>
-      hoverLinks(
-        [edge(down)],
-        hovered,
-        drawnLineStyles(draw([SPINE, LEAF], [CABLE({ down })]).links),
-      )[0];
-
-    for (const hovered of ["net:leaf-3", "net:host-9", null]) {
-      expect(colorOf(2, hovered).lineStyle.color).toBe("#f5222d");
-    }
-    expect(colorOf(2, "net:leaf-3").symbol).toEqual(["none", "none"]);
-    expect(colorOf(2, "net:leaf-3").lineStyle.type).toBe("solid");
-    expect(colorOf(0, "net:leaf-3").lineStyle.color).not.toBe("#f5222d");
-  });
-
-  it("uses the same failing colour in the chart data and on hover, dark mode included", () => {
-    for (const dark of [false, true]) {
-      const links = convertServiceGraphToNetwork(
-        response([SPINE, LEAF], [CABLE_DOWN]),
-        "layered",
-        undefined,
-        dark,
-      ).options.series[0].links;
-      const drawn = links.find((l: any) => l.source === "net:leaf-3").lineStyle.color;
-      const hover = { from: "net:leaf-3", to: "net:spine-1", edge_kind: "cabled", down: 1 };
-
-      expect(hoverLinks([hover], "net:leaf-3", drawnLineStyles(links))[0].lineStyle.color).toBe(
-        drawn,
-      );
-    }
   });
 
   it("says how many of its links are down", () => {

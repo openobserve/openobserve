@@ -167,12 +167,6 @@ describe("AddStream", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render the component", async () => {
-      const wrapper = mountComp();
-      expect(wrapper.exists()).toBe(true);
-      await flushPromises();
-    });
-
     it("should render ODialog with localized title and button labels", async () => {
       const wrapper = mountComp();
       await flushPromises();

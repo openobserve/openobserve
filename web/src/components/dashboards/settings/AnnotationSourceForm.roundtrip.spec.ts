@@ -21,6 +21,7 @@ import { FILTER_PROFILES } from "@/components/filterBar/filterProfiles";
 import type { AnnotationSource } from "@/ts/interfaces/dashboard";
 import { buildAnnotationFiltersSql } from "@/utils/dashboard/annotationSources";
 import {
+  annotationFormKey,
   annotationSourceToFormValues,
   formValuesToAnnotationSource,
 } from "./AnnotationSourceForm.schema";
@@ -44,6 +45,12 @@ const source = (filters: AnnotationSource["filters"]): AnnotationSource => ({
   filters,
   title: "{service}",
 });
+
+const EMPTY_FILTERS: AnnotationSource["filters"] = {
+  filterType: "group",
+  logicalOperator: "AND",
+  conditions: [],
+};
 
 const FIXTURES: Record<string, AnnotationSource["filters"]> = {
   "backend-written tree (no ids), legacy spellings": {
@@ -141,5 +148,24 @@ describe("annotation source filters: untouched sources save unchanged", () => {
       conditions: [leaf("env", "in", "[]")],
     };
     expect(buildAnnotationFiltersSql(filters)).toBe("");
+  });
+});
+
+describe("annotationFormKey", () => {
+  const values = {
+    ...annotationSourceToFormValues(source(EMPTY_FILTERS)),
+    panels: ["p1", "p2"],
+    panelsAll: false,
+  };
+
+  it("ignores what a save would not write", () => {
+    const same = { ...values, query: "SELECT 1", panels: ["p2", "p1"] };
+    expect(annotationFormKey(same)).toBe(annotationFormKey(values));
+  });
+
+  it("sees the SQL of a custom query and a changed panel list", () => {
+    const sql = { ...values, mode: "sql" as const, query: "SELECT 1" };
+    expect(annotationFormKey({ ...sql, query: "SELECT 2" })).not.toBe(annotationFormKey(sql));
+    expect(annotationFormKey({ ...values, panels: ["p1"] })).not.toBe(annotationFormKey(values));
   });
 });

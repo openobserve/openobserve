@@ -44,6 +44,7 @@ const makeState = () => ({
   isPartialData: false,
   loadingProgressPercentage: 0,
   errorDetail: { message: "", code: "" },
+  queryFailures: [] as string[],
 });
 
 const makeStore = (maxSeries = 100) => ({
@@ -599,6 +600,100 @@ describe("streaming PromQL errors reach the user as sentences", () => {
   });
 });
 
+describe("one failed query among several (o2-enterprise#4381)", () => {
+  const twoQueries = async (
+    queries: any[] = [
+      { query: "sum(vector(1)) +", config: {} },
+      { query: "vector(75)", config: {} },
+    ],
+  ) => {
+    const panelSchema = makePanelSchema(queries);
+    const { ctx, state, fetchQueryDataWithHttpStream, saveCurrentStateToCache } = makeCtx({
+      panelSchema,
+    });
+    const handlers: any[] = [];
+    const payloads: any[] = [];
+    (fetchQueryDataWithHttpStream as any).mockImplementation((payload: any, h: any) => {
+      payloads.push(payload);
+      handlers.push(h);
+    });
+    const { executePromQL } = usePanelPromQLExecutor(ctx as any);
+    await executePromQL(0, 300_000_000, null);
+    const fail = (index: number, message = "invalid promql query") =>
+      handlers[index].error({}, { content: { message, code: 400 } });
+    const succeed = (index: number) => {
+      handlers[index].data(
+        {},
+        { type: "promql_response", content: { results: { result: [{ metric: {} }] } } },
+      );
+      handlers[index].complete({}, {});
+    };
+    return { state, fail, succeed, saveCurrentStateToCache, payloads };
+  };
+
+  it("keeps the other query's data and reports the failure when the error comes first", async () => {
+    const { state, fail, succeed, saveCurrentStateToCache } = await twoQueries();
+
+    fail(0);
+    succeed(1);
+
+    expect(state.errorDetail.message).toBe("");
+    expect(state.queryFailures).toEqual(["invalid promql query"]);
+    expect(state.data[1].result).toHaveLength(1);
+    expect(state.loading).toBe(false);
+    expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+
+  it("does the same when the error comes after the other query's data", async () => {
+    const { state, fail, succeed } = await twoQueries();
+
+    succeed(1);
+    fail(0);
+
+    expect(state.errorDetail.message).toBe("");
+    expect(state.queryFailures).toEqual(["invalid promql query"]);
+  });
+
+  it("counts two queries that fail with the same error as two failed queries", async () => {
+    const { state, fail, succeed } = await twoQueries([
+      { query: "sum(vector(1)) +", config: {} },
+      { query: "sum(vector(2)) +", config: {} },
+      { query: "vector(75)", config: {} },
+    ]);
+
+    fail(0);
+    fail(1);
+    succeed(2);
+
+    expect(state.queryFailures).toEqual(["invalid promql query", "invalid promql query"]);
+  });
+
+  it("counts a query once when its time-shifted run fails as well", async () => {
+    const { state, fail, succeed, payloads } = await twoQueries([
+      { query: "sum(vector(1)) +", config: { time_shift: [{ offSet: "1d" }] } },
+      { query: "vector(75)", config: {} },
+    ]);
+
+    payloads.forEach((payload, index) =>
+      payload.queryReq.query === "vector(75)" ? succeed(index) : fail(index),
+    );
+
+    expect(payloads).toHaveLength(3);
+    expect(state.queryFailures).toEqual(["invalid promql query"]);
+  });
+
+  it("shows the error over the panel when every query fails", async () => {
+    const { state, fail } = await twoQueries();
+
+    fail(0);
+    fail(1, "unknown function");
+
+    expect(state.errorDetail).toEqual({ message: "unknown function", code: 400 });
+    expect(state.queryFailures).toEqual([]);
+    expect(state.loading).toBe(false);
+  });
+});
+
 describe("a superseded run cannot write over the newer one (#14350)", () => {
   // A superseded run's stream is never cancelled, so its handlers must go quiet once its controller is aborted.
   const supersededRun = async () => {
@@ -1113,5 +1208,53 @@ describe("a PromQL stream cut short before [[DONE]]", () => {
     expect(state.loading).toBe(false);
     expect(state.isPartialData).toBe(true);
     expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+});
+
+describe("a histogram heatmap over the series cap", () => {
+  const buckets = (groups: number) =>
+    Array.from({ length: groups }, (_, g) =>
+      Array.from({ length: 24 }, (_, le) => ({
+        metric: { verb: `verb-${g}`, le: String(le) },
+        values: [[0, "1"]],
+      })),
+    ).flat();
+
+  const load = async (config: Record<string, unknown>) => {
+    const actual: any = await vi.importActual("./promqlChunkProcessor");
+    (createPromQLChunkProcessor as any)
+      .mockImplementationOnce(actual.createPromQLChunkProcessor)
+      .mockImplementationOnce(actual.createPromQLChunkProcessor);
+    const panelSchema = makePanelSchema([
+      { query: "a", config: {} },
+      { query: "b", config: {} },
+    ]);
+    Object.assign(panelSchema.value, { type: "heatmap", config });
+    const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+    const handlers: any[] = [];
+    (fetchQueryDataWithHttpStream as any).mockImplementation((_p: any, h: any) => handlers.push(h));
+    await usePanelPromQLExecutor(ctx as any).executePromQL(1_000_000, 2_000_000, null);
+    [9, 2].forEach((groups, i) => {
+      const results = { result: buckets(groups) };
+      handlers[i].data({}, { type: "promql_response", content: { results } });
+      handlers[i].complete({}, {});
+    });
+    return state as any;
+  };
+
+  it("keeps whole histograms and reports how many each query returned", async () => {
+    const state = await load({ heatmap_mode: "prometheus_histogram" });
+    expect(state.data.map((d: any) => d.result.length)).toEqual([96, 48]);
+    expect(state.metadata.seriesLimiting).toMatchObject({
+      uniqueSeriesSeen: 264,
+      metricsStored: 144,
+      histogramsSeen: [9, 0],
+    });
+  });
+
+  it("leaves a plain heatmap's cap and stats as they were", async () => {
+    const state = await load({});
+    expect(state.data.map((d: any) => d.result.length)).toEqual([100, 48]);
+    expect(state.metadata.seriesLimiting).not.toHaveProperty("histogramsSeen");
   });
 });

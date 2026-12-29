@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type useHttpStreaming from "@/composables/useStreamingSearch";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import { createStreamingHits } from "@/utils/traces/streamingHits";
 
@@ -36,19 +37,27 @@ const numberOr = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
 /** `insights` makes the server check the Insights permission instead of Search, as main's Insights panels do. */
-export type StreamSearchType = "ui" | "insights";
+export type StreamSearchType = "ui" | "insights" | "dashboards";
+
+export interface StreamSearchRequest extends SearchRequest {
+  searchType?: StreamSearchType;
+  /** Query-string ids the server records with the search, e.g. `dashboard_id`. */
+  meta?: Record<string, unknown>;
+  /** Keeps every hit the server sends, for SQL whose own LIMIT may exceed `size`. */
+  keepAllHits?: boolean;
+}
 
 /** One SQL search over `_search_stream`, folded into the one-shot response shape; rejects like axios (`response.status`, `response.data`). A size of 0 or less keeps every hit. */
 export function streamSearch(
   stream: SearchStream,
-  request: SearchRequest & { searchType?: StreamSearchType },
+  request: StreamSearchRequest,
   traceId: string,
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const aborted = () => reject(new DOMException("Aborted", "AbortError"));
     if (request.signal.aborted) return aborted();
     const hits: Record<string, unknown>[] = [];
-    const cap = request.size > 0 ? request.size : Infinity;
+    const cap = request.size > 0 && !request.keepAllHits ? request.size : Infinity;
     const hitsStep = createStreamingHits();
     // A partitioned stream sends metadata per partition; Logs sums them the same way.
     const totals = { total: 0, took: 0, scan_size: 0, seen: false };
@@ -83,6 +92,7 @@ export function streamSearch(
         org_id: request.org,
         pageType: request.streamType,
         searchType: request.searchType ?? "ui",
+        ...(request.meta ? { meta: request.meta } : {}),
       },
       {
         data: (_request: unknown, frame: StreamFrame) => {
@@ -107,11 +117,20 @@ export function streamSearch(
           const status = numberOr(data.status, numberOr(data.code, 0)) || undefined;
           finish(() => reject({ response: { status, data } }));
         },
-        complete: () => {
+        complete: (_request: unknown, end?: StreamEnd) => {
           const { seen, ...sums } = totals;
           const interval =
             histogramInterval === null ? {} : { histogram_interval: histogramInterval };
-          finish(() => resolve({ hits, ...(seen ? sums : { total: hits.length }), ...interval }));
+          // A stream cut before `[[DONE]]` holds only part of the result.
+          const interrupted = end?.partial ? { interrupted: true } : {};
+          finish(() =>
+            resolve({
+              hits,
+              ...(seen ? sums : { total: hits.length }),
+              ...interval,
+              ...interrupted,
+            }),
+          );
         },
       },
     );

@@ -92,6 +92,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           /></template>
         </OButton>
       </template>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only watches keys and pastes aimed at the picker's own fields and buttons -->
       <div
         id="date-time-menu"
         class="date-time-dialog z-10001 flex max-h-[calc(var(--reka-popper-available-height,37.5rem)-0.75rem)] max-w-[calc(100vw-1rem)] flex-col max-sm:overflow-y-auto"
@@ -181,6 +182,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="bg-surface-panel border-border-default relative col-span-1 col-start-1 row-span-2 row-start-1 border-e max-sm:static max-sm:order-1 max-sm:border-e-0 max-sm:border-b"
             data-test="date-time-rail-frame"
           >
+            <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- the rail emits hover on focus as well -->
             <DateTimeRail
               :recent="recentRailItems"
               :calendar="calendarRailItems"
@@ -890,7 +892,6 @@ export default defineComponent({
       onTimezoneChange();
     }
 
-    const filteredTimezone: any = ref(timezoneOptions);
     const isTimezoneSelectOpen = ref(false);
 
     // longOffset throws on engines that lack it, so the label falls back to no offset.
@@ -1092,8 +1093,6 @@ export default defineComponent({
 
     const datetimeBtn = ref(null);
 
-    const displayValue = ref("");
-
     /**
      * The label as of the last APPLY, which is what the trigger button shows.
      * With `autoApply` off, a selection only takes effect when the user presses
@@ -1104,10 +1103,6 @@ export default defineComponent({
     const appliedDisplayValue = ref("");
 
     const datePayload = ref({});
-
-    const dateLocale = {
-      daysShort: ["S", "M", "T", "W", "T", "F", "S"],
-    };
 
     const calendarMinDate = computed(() => {
       if (props.disableRelative && props.minDate) return props.minDate;
@@ -2160,25 +2155,6 @@ export default defineComponent({
       return pasteText(text);
     };
 
-    const timezoneFilterFn = (val: string, update: (cb: () => void) => void) => {
-      filteredTimezone.value = filterColumns(timezoneOptions, val, update);
-    };
-
-    const filterColumns = (options: any[], val: String, update: Function) => {
-      let filteredOptions: any[] = [];
-      if (val === "") {
-        update(() => {
-          filteredOptions = [...options];
-        });
-        return filteredOptions;
-      }
-      update(() => {
-        const value = val.toLowerCase();
-        filteredOptions = options.filter((column: any) => column.toLowerCase().includes(value));
-      });
-      return filteredOptions;
-    };
-
     const optionsFn = (date: string) => {
       const formattedDate = calendarMaxDate.value;
       if (props.disableRelative) {
@@ -2546,12 +2522,6 @@ export default defineComponent({
       }
     };
 
-    const showOnlyAbsolute = () => {
-      if (props.disableRelative) {
-        setDateType("absolute");
-      }
-    };
-
     const onHide = () => {
       emit("hide");
     };
@@ -2864,7 +2834,6 @@ export default defineComponent({
       commitTypedReading,
       capRolling,
       onApplyClick,
-      openFromShortcut,
       zone,
       locale,
       intlLocale,
@@ -2891,29 +2860,23 @@ export default defineComponent({
       applyAndClose,
       pendingDay,
       calendarToken,
-      calendarTooltip,
       triggerTooltip,
       refreshTooltipNow,
       saveDate,
-      onBeforeShow,
       selectedType,
       selectedTime,
       selectedDate,
       relativePeriod,
       relativeValue,
       getPeriodLabel,
-      displayValue,
       triggerLabel,
       copyRange,
       pasteRange,
       onPickerPaste,
       refresh,
-      dateLocale,
       resetTime,
       onTimezoneChange,
       timezone,
-      filteredTimezone,
-      timezoneFilterFn,
       setCustomDate,
       setSavedDate,
       optionsFn,
@@ -2932,8 +2895,6 @@ export default defineComponent({
       relativePeriodsMaxValue,
       relativePeriodsSelect,
       computeRelativePeriod,
-      onBeforeHide,
-      showOnlyAbsolute,
       onShow,
       onHide,
       calendarMinDate,

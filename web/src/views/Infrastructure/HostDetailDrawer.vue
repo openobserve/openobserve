@@ -36,8 +36,9 @@ import { useCuratedPage } from "./curated/useCuratedPage";
 import { hostsPage } from "./curated/packs/hosts.page";
 import { GROUP } from "./curated/types";
 import { formatAge } from "./kubernetes2/kubernetesModel";
-import { hostDate, hostKindLabel, hostStatusLabel, hostStatusVariant } from "./hostsFormat";
-import type { HostKind, HostStatus } from "./hostsModel";
+import HostPlaceBadges from "./HostPlaceBadges.vue";
+import { cloudName, hostDate, hostStatusLabel, hostStatusVariant, osName } from "./hostsFormat";
+import type { HostRow, HostStatus } from "./hostsModel";
 import type { HostLinkNotice, HostLinkState } from "./useHostLink";
 
 const props = defineProps<{
@@ -46,8 +47,8 @@ const props = defineProps<{
   /** Heading text: the node name, matching the Host column. Falls back to hostName when absent. */
   displayName?: string | null;
   status: HostStatus;
-  /** The row's os_type — renders as a header chip when present (design 4.8). */
-  osType?: string | null;
+  /** The host's row in the list; null while the list holds none. */
+  row?: HostRow | null;
   /** Time range (microseconds) the Hosts page picker held when the row opened. */
   range: { from: number; to: number };
   /**
@@ -55,8 +56,6 @@ const props = defineProps<{
    * behind a live fleet would otherwise render un-badged (§5.3, §7.3).
    */
   lastSeenUs?: number | null;
-  kind?: HostKind;
-  cluster?: string | null;
   /** The end of the list's time range, µs: the last-seen age counts from here. */
   endUs?: number;
   /** "looking" while an old link is resolved; "missing" shows a message instead of charts. */
@@ -73,6 +72,8 @@ const props = defineProps<{
   podStartUs?: number | null;
   /** The start of the range the list was read for, µs, which the page's picker may already have left. */
   listedFromUs?: number;
+  /** A Kubernetes node's cloud may still be on its way. */
+  settling?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -261,7 +262,7 @@ watch(
 const timezone = computed(() => store.state.timezone ?? "UTC");
 
 const facts = computed(() => {
-  const seen = props.lastSeenUs;
+  const { row, lastSeenUs: seen } = props;
   const age = seen == null ? "" : formatAge((props.endUs ?? props.range.to) - seen);
   return [
     {
@@ -276,11 +277,23 @@ const facts = computed(() => {
             }),
     },
     {
+      id: "cloud",
+      label: t("infra.hosts.cloud"),
+      value: row?.cloud
+        ? cloudName(row.cloud)
+        : !row || (props.settling && row.kubernetes)
+          ? null
+          : t("infra.hosts.notReported"),
+    },
+    { id: "size", label: t("infra.hosts.machineSize"), value: row?.machineSize },
+    { id: "region", label: t("infra.hosts.region"), value: row?.region },
+    { id: "instance", label: t("infra.hosts.instanceId"), value: row?.instanceId },
+    { id: "cluster", label: t("infra.hosts.cluster"), value: row?.cluster },
+    {
       id: "pod",
       label: t("infra.hosts.collectorPod"),
-      value: props.kind === "kubernetes" ? props.hostName : "",
+      value: row?.kubernetes ? props.hostName : null,
     },
-    { id: "cluster", label: t("infra.hosts.cluster"), value: props.cluster ?? "" },
   ].filter((fact) => fact.value);
 });
 
@@ -331,17 +344,26 @@ const notes = computed(() => {
     @update:open="(open: boolean) => !open && emit('close')"
   >
     <div class="flex h-full flex-col">
-      <div class="flex items-center justify-between gap-2 pb-2">
-        <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
+        <div class="flex flex-wrap items-center gap-2">
           <OTag :variant="hostStatusVariant(status)" size="sm">{{
             t(hostStatusLabel(status))
           }}</OTag>
-          <OTag v-if="kind" variant="default-outline" size="sm" data-test="host-drawer-kind-chip">{{
-            t(hostKindLabel(kind))
-          }}</OTag>
-          <OTag v-if="osType" variant="default-soft" size="sm" data-test="host-drawer-os-chip">{{
-            raw(osType)
-          }}</OTag>
+          <OTag
+            v-if="row?.os_type"
+            variant="default-soft"
+            size="sm"
+            data-test="host-drawer-os-chip"
+            >{{ osName(row.os_type) }}</OTag
+          >
+          <HostPlaceBadges
+            v-if="row"
+            :cloud="row.cloud"
+            :kubernetes="row.kubernetes"
+            size="sm"
+            cloud-data-test="host-drawer-cloud-chip"
+            kubernetes-data-test="host-drawer-kubernetes-chip"
+          />
         </div>
         <DateTime
           v-if="state !== 'missing'"
@@ -363,7 +385,7 @@ const notes = computed(() => {
           :data-test="`host-drawer-${fact.id}`"
         >
           <dt class="text-text-secondary text-xs">{{ fact.label }}</dt>
-          <dd class="text-sm break-all">{{ raw(fact.value) }}</dd>
+          <dd class="text-sm break-all">{{ raw(fact.value ?? "") }}</dd>
         </div>
       </dl>
 

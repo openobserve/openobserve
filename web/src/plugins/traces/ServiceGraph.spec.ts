@@ -17,8 +17,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount, VueWrapper, flushPromises } from "@vue/test-utils";
 import { defineComponent, h, nextTick, reactive } from "vue";
 import ServiceGraph from "./ServiceGraph.vue";
-import { dedupeHoverEdges, drawnLineStyles, hoverLinks } from "./composables/useGraphEdgeHover";
-import { QUIET_EDGE_OPACITY } from "@/utils/traces/convertTraceData";
+import { HOVER_INTENT_MS } from "./composables/useGraphEdgeHover";
 import i18n from "@/locales";
 
 // Stub for the in-house ODialog that mirrors its public surface
@@ -2893,67 +2892,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       });
     });
 
-    it("hands a hover the call-edge links alone, reading no drawn link, outside an incident view", async () => {
-      const fake = makeChart();
-      await mountWith(fake.chart, { vizType: "graph" });
-      const series = wrapper.vm.chartData.options.series[0];
-      const drawn = series.links;
-      let reads = 0;
-      Object.defineProperty(series, "links", {
-        configurable: true,
-        get: () => {
-          reads++;
-          return drawn;
-        },
-      });
-      fake.chart.setOption.mockClear();
-
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
-      await frame();
-
-      expect(wrapper.vm.chartData.options.series[0]).toBe(series);
-      expect(reads).toBe(0);
-      expect(fake.chart.setOption.mock.calls[0][0].series[0].links).toEqual(
-        hoverLinks(
-          dedupeHoverEdges(wrapper.vm.filteredGraphData.edges),
-          "service-a",
-          drawnLineStyles(drawn),
-        ),
-      );
-    });
-
-    it("applies one edge restyle per dispatch and skips the node already shown", async () => {
-      const fake = makeChart();
-      await mountWith(fake.chart, { vizType: "graph" });
-      fake.chart.setOption.mockClear();
-
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
-      fake.fire("mouseout", { dataType: "node" });
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
-      await frame();
-
-      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
-      const [option, flags] = fake.chart.setOption.mock.calls[0];
-      expect(flags).toEqual({ notMerge: false, lazyUpdate: false });
-      expect(option.series[0].links).toEqual([
-        {
-          source: "service-a",
-          target: "service-b",
-          tooltip: { show: false },
-          lineStyle: {
-            ...wrapper.vm.chartData.options.series[0].links[0].lineStyle,
-            type: "dashed",
-            opacity: 1,
-          },
-        },
-      ]);
-
-      fake.fire("mouseout", { dataType: "node" });
-      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
-      await frame();
-      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
-    });
-
     it("hides a graph edge tooltip on mouse move", async () => {
       const fake = makeChart();
       await mountWith(fake.chart, { vizType: "graph" });
@@ -2964,11 +2902,107 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         data: { source: "service-a", target: "service-b" },
         event: { offsetX: 50, offsetY: 0 },
       });
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS));
       expect(tooltip.style.display).toBe("block");
 
       fake.move(50, 0);
       await new Promise((r) => setTimeout(r, 150));
       expect(tooltip.style.display).toBe("none");
+    });
+
+    it.each([
+      ["redraws", async () => wrapper.setProps({ agentHighlight: true })],
+      [
+        "pans or zooms",
+        async (fake: ReturnType<typeof makeChart>) => {
+          wrapper.vm.bindGraphRoam();
+          fake.fire("graphroam", {});
+        },
+      ],
+    ])(
+      "opens no stale edge tooltip when the graph %s while the pointer waits on an edge",
+      async (_, move) => {
+        const fake = makeChart();
+        await mountWith(fake.chart, { vizType: "graph" });
+        const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+        fake.fire("mouseover", {
+          dataType: "edge",
+          data: { source: "service-a", target: "service-b" },
+          event: { offsetX: 50, offsetY: 0 },
+        });
+        await move(fake);
+        await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 50));
+
+        expect(tooltip.style.display).not.toBe("block");
+      },
+    );
+
+    it("waits again on a call edge after resting on an edge that has no tooltip", async () => {
+      const fake = makeChart();
+      await mountWith(fake.chart, { vizType: "graph" });
+      const tooltip = fake.dom.lastElementChild as HTMLElement;
+      const quiet = {
+        dataType: "edge",
+        data: { source: "service-b", target: "service-z" },
+        event: { offsetX: 50, offsetY: 0 },
+      };
+
+      fake.fire("mouseover", quiet);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      fake.fire("mouseout", quiet);
+      fake.fire("mouseover", {
+        dataType: "edge",
+        data: { source: "service-a", target: "service-b" },
+        event: { offsetX: 50, offsetY: 0 },
+      });
+
+      expect(tooltip.style.display).not.toBe("block");
+    });
+
+    it("keeps a node's tooltip over its edges until one shows its own, and closes it on a redraw", async () => {
+      const fake = makeChart();
+      const graphSeries = {
+        getEdgeData: () => ({ getRawDataItem: () => ({}) }),
+        getGraph: () => ({ eachEdge: () => {} }),
+        getData: () => ({}),
+      };
+      Object.assign(fake.chart, {
+        getModel: () => ({ getSeriesByIndex: (i: number) => (i === 0 ? graphSeries : undefined) }),
+      });
+      await mountWith(fake.chart, { vizType: "graph" });
+      const node = { dataType: "node", seriesIndex: 0, dataIndex: 0, data: { id: "service-a" } };
+      const edge = {
+        dataType: "edge",
+        seriesIndex: 0,
+        dataIndex: 0,
+        data: { source: "service-a", target: "service-b" },
+        event: { offsetX: 50, offsetY: 0 },
+      };
+      const tips = () =>
+        fake.chart.dispatchAction.mock.calls
+          .map(([a]) => a.type)
+          .filter((t: string) => t === "showTip" || t === "hideTip");
+
+      const quiet = { ...edge, data: { source: "service-a", target: "service-z" } };
+
+      fake.fire("mouseover", node);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      fake.fire("mouseout", node);
+      fake.fire("mouseover", quiet);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      expect(tips()).not.toContain("hideTip");
+      fake.fire("mouseout", quiet);
+      fake.fire("mouseover", edge);
+      await new Promise((r) => setTimeout(r, HOVER_INTENT_MS + 20));
+      fake.fire("mouseout", edge);
+      fake.fire("mouseover", node);
+      await flushPromises();
+      expect(tips()).toEqual(["showTip", "hideTip", "showTip"]);
+
+      await wrapper.setProps({ agentHighlight: true });
+      await flushPromises();
+      expect(tips()).toEqual(["showTip", "hideTip", "showTip", "hideTip"]);
     });
 
     it("does not refetch when the picker re-stamps the same relative window", async () => {
@@ -3796,8 +3830,10 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         await new Promise((r) => setTimeout(r, 400));
         const fire = (name: string, params: unknown) =>
           (handlers[name] || []).forEach((fn) => fn(params));
-        const hover = (data: Record<string, unknown>) =>
+        const hover = async (data: Record<string, unknown>) => {
           fire("mouseover", { dataType: "edge", data, event: {} });
+          await new Promise((r) => setTimeout(r, HOVER_INTENT_MS));
+        };
         return { tooltip: dom.lastElementChild as HTMLElement, hover, fire, chart };
       };
 
@@ -3805,7 +3841,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         const { tooltip, hover } = await mountWithChart();
 
         // Only web calls search, so the stats lookup would fall back to that edge.
-        hover({ source: "payments", target: "search", is_incident_link: true });
+        await hover({ source: "payments", target: "search", is_incident_link: true });
 
         expect(tooltip.style.display).not.toBe("block");
         expect(tooltip.innerHTML).toBe("");
@@ -3814,7 +3850,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       it("still shows the call stats of a call edge", async () => {
         const { tooltip, hover } = await mountWithChart();
 
-        hover({ source: "web", target: "payments" });
+        await hover({ source: "web", target: "payments" });
 
         expect(tooltip.style.display).toBe("block");
       });
@@ -3822,7 +3858,7 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       it("shows only the reason over a call with no traffic in the window", async () => {
         const { tooltip, hover } = await mountWithChart();
 
-        hover({ source: "payments", target: "ledger" });
+        await hover({ source: "payments", target: "ledger" });
 
         expect(tooltip.style.display).toBe("block");
         expect(tooltip.textContent).toBe("No traffic in the window");
@@ -3844,26 +3880,6 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         links: [],
         not_on_graph: [],
       };
-
-      it("returns quiet edges to their faint opacity when a node hover ends", async () => {
-        const { chart, fire } = await mountWithChart(
-          { incidents: true },
-          { ...topologyResponse, incidents: onPayments },
-        );
-        fire("mouseover", { dataType: "node", data: { id: "payments" } });
-        await flushPromises();
-        chart.setOption.mockClear();
-
-        fire("mouseout", { dataType: "node" });
-        await flushPromises();
-
-        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
-        const opacity = (from: string, to: string) =>
-          links.find((l: any) => l.source === from && l.target === to).lineStyle.opacity;
-        expect(opacity("web", "search")).toBe(QUIET_EDGE_OPACITY);
-        expect(opacity("web", "payments")).toBe(0.6);
-        expect(opacity("payments", "ledger")).toBe(0.6);
-      });
 
       it("sums a fold edge's calls, and leaves a kind boundary's edge to the raw lookup", async () => {
         const plain = (id: string) => ({ id, label: id, requests: 10, errors: 0 });
@@ -3893,91 +3909,13 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
           expect.arrayContaining([fold, boundary]),
         );
 
-        hover({ source: fold, target: "payments" });
+        await hover({ source: fold, target: "payments" });
         expect(tooltip.style.display).toBe("block");
         // web's 10 calls join c1's and c2's: 7 failed of 310.
         expect(tooltip.innerHTML).toContain("7 (2.26%)");
 
-        hover({ source: "payments", target: boundary });
+        await hover({ source: "payments", target: boundary });
         expect(tooltip.style.display).not.toBe("block");
-      });
-
-      it("stays drawn as it was when a node hover restyles the call edges", async () => {
-        const placed = (id: string, service: string) => ({
-          id,
-          title: id,
-          status: "open",
-          severity: "P2",
-          service,
-          first_alert_at: 1,
-          last_alert_at: 2,
-        });
-        const incidents = {
-          incidents: [placed("a", "payments"), placed("b", "web")],
-          more: 0,
-          links: [{ from: "a", to: "b", kind: "possibly_related", path: [], updated_at: 1 }],
-          not_on_graph: [],
-        };
-        const { chart, fire } = await mountWithChart(
-          { incidents: true },
-          { ...topologyResponse, incidents },
-        );
-        const drawn = wrapper.vm.chartData.options.series[0].links.filter(
-          (l: any) => l.is_incident_link,
-        );
-        chart.setOption.mockClear();
-
-        fire("mouseover", { dataType: "node", data: { id: "payments" } });
-        await flushPromises();
-
-        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
-        expect(drawn).toHaveLength(1);
-        expect(links.filter((l: any) => l.is_incident_link)).toEqual(drawn);
-        expect(links.filter((l: any) => l.lineStyle.type === "dashed")).toHaveLength(2);
-      });
-
-      it("keeps each infra edge's drawn bend when a node hover restyles the edges", async () => {
-        const workload = (id: string) => ({
-          id,
-          kind: "workload",
-          label: id,
-          suspect: false,
-          reasons: [],
-        });
-        const incidents = {
-          incidents: [],
-          more: 0,
-          links: [],
-          not_on_graph: [],
-          infra: {
-            nodes: [workload("k8s:workload:a"), workload("k8s:workload:b")],
-            edges: [
-              { from: "payments", to: "k8s:workload:a", kind: "runs_on" },
-              { from: "k8s:workload:a", to: "k8s:workload:b", kind: "flow" },
-            ],
-            named: {},
-          },
-        };
-        const { chart, fire } = await mountWithChart(
-          { incidents: true },
-          { ...topologyResponse, incidents },
-        );
-        const bendOf = (links: any[], from: string, to: string) =>
-          links.find((l) => l.source === from && l.target === to)?.lineStyle.curveness;
-        const drawn = wrapper.vm.chartData.options.series[0].links;
-        chart.setOption.mockClear();
-
-        fire("mouseover", { dataType: "node", data: { id: "payments" } });
-        await flushPromises();
-
-        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
-        expect(bendOf(drawn, "k8s:workload:a", "k8s:workload:b")).toBeGreaterThan(0);
-        for (const [from, to] of [
-          ["payments", "k8s:workload:a"],
-          ["k8s:workload:a", "k8s:workload:b"],
-        ]) {
-          expect(bendOf(links, from, to)).toBe(bendOf(drawn, from, to));
-        }
       });
     });
 

@@ -103,7 +103,9 @@ describe("MobileSessionPlayer", () => {
     await wrapper.setProps({ timeline: tl([segmentA, segmentB]) });
 
     expect(wrapper.find('[data-test="rum-mobile-replay-time"]').text()).toBe("00:01 / 00:20");
-    expect(playIcon(wrapper).attributes("data-name")).toBe("pause-circle-filled");
+    expect(playIcon(wrapper).get("[data-name]").attributes("data-name")).toBe(
+      "pause-circle-filled",
+    );
     wrapper.unmount();
   });
 
@@ -331,6 +333,20 @@ describe("MobileSessionPlayer image wireframes", () => {
     await wrapper.vm.$nextTick();
     expect(wrapper.find("img").exists()).toBe(false);
     expect(wrapper.find(".bg-white > div").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["Home", 0],
+    ["End", 20_000],
+    ["ArrowRight", 10_000],
+    ["ArrowLeft", 0],
+  ])("seeks from the playback bar with %s", async (key, expected) => {
+    const wrapper = mountPlayer({ timeline: tl([segmentA, segmentB]), loadState: "loaded" });
+    const bar = wrapper.get('[data-test="rum-mobile-replay-playback-bar"]');
+    expect(bar.attributes("role")).toBe("slider");
+    await bar.trigger("keydown", { key });
+    expect(wrapper.emitted("seek-request")?.at(-1)).toEqual([expected]);
     wrapper.unmount();
   });
 });

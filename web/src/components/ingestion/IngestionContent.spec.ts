@@ -92,11 +92,6 @@ describe("IngestionContent.vue", () => {
     }
   });
 
-  it("mounts successfully", () => {
-    wrapper = createWrapper();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("root element has the layout classes", () => {
     wrapper = createWrapper();
     const root = wrapper.find("div");

@@ -24,10 +24,6 @@ describe("NoOrganizationSelected", () => {
     }
   });
 
-  it("should mount NoOrganizationSelected component", () => {
-    expect(wrapper).toBeTruthy();
-  });
-
   it("should display the organization selection image", () => {
     const image = wrapper.find('[data-test="no-organization-selected-image"]');
     expect(image.exists()).toBe(true);

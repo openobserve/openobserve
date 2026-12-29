@@ -34,19 +34,6 @@ export function sloHealth(status: SloStatus | null | undefined): SloHealth {
   return "meeting";
 }
 
-export function healthTone(health: SloHealth): string {
-  switch (health) {
-    case "budget_blown":
-      return "error";
-    case "at_risk":
-      return "warning";
-    case "meeting":
-      return "success";
-    default:
-      return "neutral";
-  }
-}
-
 export function healthIcon(health: SloHealth): string {
   switch (health) {
     case "budget_blown":

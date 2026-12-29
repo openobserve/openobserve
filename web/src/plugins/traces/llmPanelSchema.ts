@@ -43,11 +43,6 @@ const TYPE_MAP: Record<string, string> = {
   "horizontal-bar": "h-bar",
 };
 
-/** Panel types this builder can render through PanelSchemaRenderer today. */
-export function isSchemaConvertible(panel: LLMPanelDef): boolean {
-  return panel.type in TYPE_MAP;
-}
-
 interface AxisField {
   alias: string;
   column: string;

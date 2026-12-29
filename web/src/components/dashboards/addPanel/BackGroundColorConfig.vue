@@ -16,6 +16,7 @@
         <input
           data-test="dashboard-config-color-input"
           type="color"
+          :aria-label="t('dashboard.colorMode')"
           v-model="backgroundColor"
           class="absolute top-1/2 left-1/2 m-0 h-[4em] w-[4em] -translate-x-1/2 -translate-y-1/2 overflow-hidden border-0 p-0"
         />

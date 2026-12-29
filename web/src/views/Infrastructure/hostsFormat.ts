@@ -14,7 +14,28 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { timestampToTimezoneDate } from "@/utils/timezone";
-import type { HostKind, HostStatus } from "./hostsModel";
+import { raw } from "@/types/i18n";
+import type { HostStatus } from "./hostsModel";
+
+const CLOUD_NAMES = new Map([
+  ["aws", "AWS"],
+  ["gcp", "Google Cloud"],
+  ["azure", "Azure"],
+  ["oracle_cloud", "Oracle Cloud"],
+  ["hetzner", "Hetzner"],
+  ["digitalocean", "DigitalOcean"],
+]);
+
+const OS_NAMES = new Map([
+  ["linux", "Linux"],
+  ["windows", "Windows"],
+  ["darwin", "macOS"],
+]);
+
+/** A cloud we do not know shows as it was sent. */
+export const cloudName = (cloud: string) => raw(CLOUD_NAMES.get(cloud) ?? cloud);
+
+export const osName = (os: string) => raw(OS_NAMES.get(os) ?? os);
 
 /** An exact time with its zone, from µs. */
 export const hostDate = (us: number, timezone: string) =>
@@ -30,9 +51,6 @@ export const hostStatusLabel = (status: HostStatus) =>
 // Inactive stays grey: a node removed on purpose looks the same as a broken one.
 export const hostStatusVariant = (status: HostStatus) =>
   status === "ACTIVE" ? "success-soft" : status === "INACTIVE" ? "default-soft" : "amber-soft";
-
-export const hostKindLabel = (kind: HostKind) =>
-  kind === "kubernetes" ? "infra.hosts.kindKubernetes" : "infra.hosts.kindOther";
 
 /** Threshold tint for the % columns; the value is always printed alongside. */
 export function utilizationTint(value: number | null): "" | "warn" | "critical" {

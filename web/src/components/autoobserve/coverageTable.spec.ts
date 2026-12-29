@@ -20,6 +20,7 @@ import {
   coverageName,
   coveragePlace,
   groupCoverage,
+  groupMix,
   isGroup,
   chooseMapGrouping,
   mapCoverage,
@@ -130,6 +131,7 @@ describe("groupCoverage (0, 1, many)", () => {
     );
     if (!isGroup(group)) throw new Error("expected a group");
     expect(group.counts).toEqual({ gap: 2, partial: 0, learning: 0, watched: 1 });
+    expect(groupMix(group)).toEqual(["gap", "watched"]);
     expect(group.traffic).toBe(5);
     expect(group.children.map((c) => c.service)).toEqual(["n·c", "n·b", "n·a"]);
   });

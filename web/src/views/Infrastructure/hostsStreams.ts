@@ -39,24 +39,30 @@ type Field = { name: string };
 
 const COLUMNS_TTL_MS = 5 * 60 * 1000;
 
-const columnsByOrg = new Map<string, { at: number; columns: Promise<ReadonlySet<string>> }>();
+const columnsByStream = new Map<string, { at: number; columns: Promise<ReadonlySet<string>> }>();
 
 /** Re-read after a few minutes, so a label that starts arriving is picked up. */
-export function loadStreamColumns(orgId: string): Promise<ReadonlySet<string>> {
-  const cached = columnsByOrg.get(orgId);
+export function loadStreamColumns(
+  orgId: string,
+  streamName = LOAD_15M_STREAM,
+): Promise<ReadonlySet<string>> {
+  const key = `${orgId}/${streamName}`;
+  const cached = columnsByStream.get(key);
   if (cached && Date.now() - cached.at < COLUMNS_TTL_MS) return cached.columns;
+  // The list works without any other stream, so a refused read there must not put a notice on the page.
+  const quiet = streamName === LOAD_15M_STREAM ? [] : [{ silentForbidden: true }];
   const columns = streamService
-    .schema(orgId, LOAD_15M_STREAM, "metrics")
+    .schema(orgId, streamName, "metrics", ...quiet)
     .then((res: { data?: { schema?: Field[]; uds_schema?: Field[] } }) => {
       // With a user-defined schema set, SQL can name only its fields.
       const { schema = [], uds_schema: uds } = res?.data ?? {};
       return new Set((uds?.length ? uds : schema).map((field) => field.name));
     })
     .catch((error: unknown) => {
-      columnsByOrg.delete(orgId);
+      columnsByStream.delete(key);
       throw error;
     });
-  columnsByOrg.set(orgId, { at: Date.now(), columns });
+  columnsByStream.set(key, { at: Date.now(), columns });
   return columns;
 }
 

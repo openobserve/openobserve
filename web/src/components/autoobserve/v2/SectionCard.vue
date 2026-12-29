@@ -44,6 +44,6 @@ import type { I18nText } from "@/types/i18n";
 
 defineProps<{
   title?: I18nText;
-  count?: number;
+  count?: number | I18nText;
 }>();
 </script>

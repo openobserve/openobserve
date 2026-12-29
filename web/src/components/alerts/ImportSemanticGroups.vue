@@ -111,6 +111,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 }})
               </div>
               <ul class="divide-border rounded-default mb-0 flex flex-col divide-y border">
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the checkbox inside toggles the row from the keyboard; the row click is a mouse shortcut -->
                 <li
                   v-for="group in diffData.additions"
                   :key="group.id"
@@ -121,6 +122,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="flex shrink-0 items-start pt-1">
                     <OCheckbox
                       :model-value="selectedAdditions.includes(group.id)"
+                      :aria-label="raw(group.display)"
                       @update:model-value="toggleAddition(group.id)"
                     />
                   </div>
@@ -162,6 +164,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 }}/{{ diffData.modifications.length }})
               </div>
               <ul class="divide-border rounded-default mb-0 flex flex-col divide-y border">
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the checkbox inside toggles the row from the keyboard; the row click is a mouse shortcut -->
                 <li
                   v-for="mod in diffData.modifications"
                   :key="mod.proposed.id"
@@ -172,6 +175,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="flex shrink-0 items-start pt-1">
                     <OCheckbox
                       :model-value="selectedModifications.includes(mod.proposed.id)"
+                      :aria-label="raw(mod.proposed.display)"
                       @update:model-value="toggleModification(mod.proposed.id)"
                     />
                   </div>

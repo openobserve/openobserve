@@ -44,8 +44,6 @@
  * other.
  */
 
-import type { DbTotalsRow } from "@/services/db_monitoring";
-
 export type DbmMetricAggregate = "sum" | "single" | "max";
 
 export type DbmMetricRole =
@@ -81,9 +79,7 @@ export interface DbmMetricSpec {
   /**
    * Columns that split one instance's rows into separate series — the database
    * on a per-database metric, the replica on replication lag. They are grouped
-   * on by the fold, so the SQL projects them from this same list: a column in
-   * the grouping but not the SELECT collapses every series into one and lets
-   * same-timestamp rows overwrite each other.
+   * on by the fold.
    */
   seriesColumns?: readonly string[];
   /** The column carrying this engine's instance endpoint. */
@@ -218,8 +214,7 @@ const CLICKHOUSE_IDENTITY = "service_instance_id";
  * especially a semconv-promised one — is never trusted ahead of the stream's
  * own schema. The labels name RECEIVER attributes for that reason (the
  * receiver writes `postgresql_database_name` where semconv promises
- * `db.namespace`), and the read layer intersects the spec with the live schema
- * before building SQL (`DbmMetricsCollectOptions.fieldsByStream`).
+ * `db.namespace`).
  *
  * The MySQL `connectionLimit` does NOT come from mysqlreceiver — it publishes
  * no `max_connections`, and its `mysql.connection.count` counts attempts while
@@ -529,9 +524,6 @@ export const identityColumnFor = (system: string | null | undefined): string | n
 /** The key's separator. Not a colon — an IPv6 host is full of those. */
 const KEY_SEPARATOR = "|";
 
-/** A stream name is interpolated as a table name and can never be escaped. */
-const SAFE_STREAM = /^[A-Za-z0-9_:-]+$/;
-
 /**
  * A receiver endpoint or a client address, reduced to the bare host the two
  * vantages can agree on: lowercased, port removed, trailing root dot dropped.
@@ -629,63 +621,11 @@ export const splitIdentityKey = (key: string): { system: string; host: string } 
   return host ? { system: key.slice(0, at), host } : null;
 };
 
-/**
- * The instance a metric row describes, read from the column THIS engine
- * publishes it in. MySQL's `service_instance_id` is a UUID v5 of the endpoint,
- * so falling back to it would produce a populated key that joins to nothing.
- */
-export const receiverHostOf = (row: DbmMetricRow, system: string): string | null => {
-  const column = IDENTITY_COLUMNS[(system ?? "").trim().toLowerCase()];
-  if (!column) return null;
-  const value = row[column];
-  return typeof value === "string" ? normalizeInstanceHost(value) : null;
-};
-
-/** `receiverHostOf` with the port kept, so the fold can tell two servers on one host apart. */
+/** The receiver's host with the port kept, so the fold can tell two servers on one host apart. */
 const receiverEndpointOf = (row: DbmMetricRow, system: string): string | null => {
   const column = IDENTITY_COLUMNS[(system ?? "").trim().toLowerCase()];
   const value = column ? row[column] : undefined;
   return typeof value === "string" ? normalizeInstanceEndpoint(value) : null;
-};
-
-/**
- * One metric stream over the window.
- *
- * Both bounds are repeated in the SQL even though the search API is given the
- * same window: the API's window selects partitions, and a predicate is what
- * makes the query correct on its own terms.
- */
-export const buildInstanceMetricsSql = (
-  spec: DbmMetricSpec,
-  window: { startTime: number; endTime: number },
-): string => {
-  if (!SAFE_STREAM.test(spec.stream)) {
-    throw new Error(`unsafe metrics stream name: ${spec.stream}`);
-  }
-  if (!Number.isFinite(window.startTime) || !Number.isFinite(window.endTime)) {
-    throw new Error("metrics window bounds must be finite");
-  }
-  // Newest FIRST. The search API caps the rows it returns, and ordered oldest
-  // first that cap silently discards the most recent readings — "latest" then
-  // becomes a value from early in the window and a saturated instance reads as
-  // calm. The fold re-sorts, so the cap costs history rather than currency.
-  //
-  // The filter column is PROJECTED as well as constrained. `foldMetricRows`
-  // re-checks the filter against the row it is handed, so a column that is in
-  // the WHERE but not the SELECT reads back `undefined`, fails its own filter,
-  // and drops every row — with the query and the fold each correct alone.
-  const filter = spec.filter ? ` AND ${spec.filter.column} = '${spec.filter.value}'` : "";
-  // Every column the fold reads back — the filter it re-checks and the columns
-  // it groups series by — has to be in the projection, and both come from the
-  // spec so the query and the fold cannot drift apart.
-  const extra = [...(spec.seriesColumns ?? []), ...(spec.filter ? [spec.filter.column] : [])];
-  const extraColumns = extra.length ? `, ${extra.join(", ")}` : "";
-  return (
-    `SELECT _timestamp, value, ${spec.identityColumn}${extraColumns} ` +
-    `FROM "${spec.stream}" ` +
-    `WHERE _timestamp >= ${window.startTime} AND _timestamp <= ${window.endTime}${filter} ` +
-    `ORDER BY _timestamp DESC`
-  );
 };
 
 /**
@@ -1089,20 +1029,3 @@ export const resolveRowMetrics = (
     : unmatchedReason(system, instance, [...metricsByKey.keys()]);
   return absentMetrics("unmatched", reason);
 };
-
-/**
- * Attach each row's instance metrics, or state why there are none.
- *
- * Strictly additive: every input row comes back, in order, with its query-side
- * figures untouched. A metrics failure must never remove or reorder a database
- * the page would otherwise show.
- */
-export const mergeInstanceMetrics = <T extends DbTotalsRow>(
-  rows: T[],
-  metricsByKey: Map<string, DbmInstanceMetricSet>,
-  context: DbmMergeContext = {},
-): (T & { metrics?: DbmRowMetrics })[] =>
-  rows.map((row) => ({
-    ...row,
-    metrics: resolveRowMetrics(row.db_system, row.db_instance, metricsByKey, context),
-  }));

@@ -32,7 +32,8 @@ const facets = (over = {}) => ({
     { value: "ACTIVE", count: 104 },
     { value: "INACTIVE", count: 3 },
   ],
-  kind: facet({ kubernetes: 101, other: 6 }),
+  cloud: facet({ "not-reported": 1, zcloud: 2, gcp: 5, aws: 99 }),
+  kubernetes: facet({ no: 6, yes: 101 }),
   os: facet({ linux: 101, windows: 6 }),
   ...over,
 });
@@ -44,7 +45,8 @@ const render = (props: Record<string, unknown> = {}) => {
     props: {
       name: "",
       status: "",
-      kind: [],
+      cloud: [],
+      kubernetes: [],
       os: [],
       facets: facets(),
       loaded: true,
@@ -105,21 +107,48 @@ describe("HostsToolbar", () => {
   });
 
   it("shows only the filters that can narrow the fleet, with counts", () => {
-    render({ facets: facets({ kind: facet({ kubernetes: 107 }, false) }) });
-    expect(select("kind")).toBeUndefined();
+    render({
+      facets: facets({
+        cloud: facet({ "not-reported": 107 }, false),
+        kubernetes: facet({ no: 107 }, false),
+      }),
+    });
+    expect(select("cloud")).toBeUndefined();
+    expect(select("kubernetes")).toBeUndefined();
     expect(select("os")!.props("options")).toEqual([
-      { label: "linux", value: "linux", suffix: "101" },
-      { label: "windows", value: "windows", suffix: "6" },
+      { label: "Linux", value: "linux", suffix: "101" },
+      { label: "Windows", value: "windows", suffix: "6" },
     ]);
     expect(select("os")!.props("multiple")).toBe(true);
   });
 
-  it("names each kind the way the Host column does", () => {
+  it("asks for the cloud, then Kubernetes, then the OS", () => {
     render();
-    expect(select("kind")!.props("options")).toEqual([
-      { label: "Kubernetes node", value: "kubernetes", suffix: "101" },
-      { label: "Other host", value: "other", suffix: "6" },
+    expect(
+      wrapper
+        .findAllComponents({ name: "OSelect" })
+        .map((s) => [s.attributes("data-test"), s.props("placeholder")]),
+    ).toEqual([
+      ["hosts-filter-cloud", "Any cloud"],
+      ["hosts-filter-kubernetes", "Kubernetes or not"],
+      ["hosts-filter-os", "Any OS"],
     ]);
+  });
+
+  it("sorts each menu by the name it shows, with a cloud nobody reported last", () => {
+    render({ facets: facets({ os: facet({ windows: 1, linux: 1, darwin: 1, aix: 1 }) }) });
+    expect(select("cloud")!.props("options")).toEqual([
+      { label: "AWS", value: "aws", suffix: "99" },
+      { label: "Google Cloud", value: "gcp", suffix: "5" },
+      { label: "zcloud", value: "zcloud", suffix: "2" },
+      { label: "Cloud not reported", value: "not-reported", suffix: "1" },
+    ]);
+    expect(select("kubernetes")!.props("options")).toEqual([
+      { label: "Kubernetes node", value: "yes", suffix: "101" },
+      { label: "Not in Kubernetes", value: "no", suffix: "6" },
+    ]);
+    const labels = (select("os")!.props("options") as any[]).map((o) => o.label);
+    expect(labels).toEqual(["aix", "Linux", "macOS", "Windows"]);
   });
 
   it("offers no Cluster filter", () => {
@@ -129,20 +158,24 @@ describe("HostsToolbar", () => {
 
   it("sizes each menu by a wrapper, since a menu fills whatever holds it", () => {
     render();
-    const holder = select("kind")!.element.parentElement!;
+    const holder = select("cloud")!.element.parentElement!;
     expect(holder).not.toBe(byTest("hosts-toolbar").element);
     expect(holder.className).toMatch(/\bw-\d+/);
   });
 
   it("names each menu by what it filters, not by its placeholder", async () => {
     render();
-    const names = ["kind", "os"].map((id) => select(id)!.attributes("aria-label"));
-    const inner = ["kind", "os"].map((id) => select(id)!.html());
-    ["Kind", "OS"].forEach((name, i) => expect(names[i] ?? inner[i], name).toContain(name));
+    const ids = ["cloud", "kubernetes", "os"];
+    const names = ids.map((id) => select(id)!.attributes("aria-label"));
+    const inner = ids.map((id) => select(id)!.html());
+    ["Cloud", "Kubernetes", "OS"].forEach((name, i) =>
+      expect(names[i] ?? inner[i], name).toContain(name),
+    );
     for (const html of inner) expect(html).not.toMatch(/aria-label="Any /);
     await byTest("hosts-filters-btn").trigger("click");
     for (const [id, label] of [
-      ["kind", "Kind"],
+      ["cloud", "Cloud"],
+      ["kubernetes", "Kubernetes"],
       ["os", "OS"],
     ])
       expect(select(`${id}-mobile`)!.find("label").text()).toBe(label);
@@ -151,9 +184,11 @@ describe("HostsToolbar", () => {
   it("emits several values, and an empty list when a menu is cleared", async () => {
     render();
     select("os")!.vm.$emit("update:modelValue", ["linux", "windows"]);
-    select("kind")!.vm.$emit("update:modelValue", undefined);
+    select("cloud")!.vm.$emit("update:modelValue", ["aws"]);
+    select("kubernetes")!.vm.$emit("update:modelValue", undefined);
     expect(wrapper.emitted("update:os")).toEqual([[["linux", "windows"]]]);
-    expect(wrapper.emitted("update:kind")).toEqual([[[]]]);
+    expect(wrapper.emitted("update:cloud")).toEqual([[["aws"]]]);
+    expect(wrapper.emitted("update:kubernetes")).toEqual([[[]]]);
     expect(analytics.track).toHaveBeenCalledWith("infra_hosts_filter_applied", {
       facet: "os",
     });
@@ -176,7 +211,8 @@ describe("HostsToolbar", () => {
     await button.trigger("click");
     const drawer = byTest("hosts-filters-drawer");
     expect(drawer.find('[data-test="hosts-facet-status-mobile"]').exists()).toBe(true);
-    expect(drawer.find('[data-test="hosts-filter-kind-mobile"]').exists()).toBe(true);
+    expect(drawer.find('[data-test="hosts-filter-cloud-mobile"]').exists()).toBe(true);
+    expect(drawer.find('[data-test="hosts-filter-kubernetes-mobile"]').exists()).toBe(true);
     expect(drawer.find('[data-test="hosts-filter-os-mobile"]').exists()).toBe(true);
     expect(drawer.text()).toContain("12 hosts match");
     await drawer.find('[data-test="hosts-filter-clear-mobile"]').trigger("click");

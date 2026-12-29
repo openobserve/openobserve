@@ -1,27 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 
-// Word lists mirror `toOcsfStatus` in ocsf.ts, so a row failed here shows as "Failure" in Events.
-
 import { toOcsfStatus } from "./ocsf";
-import { quoteIdent, quoteString } from "./sql";
-
-export const OUTCOME_FAILURE_WORDS = [
-  "failure",
-  "failed",
-  "fail",
-  "deny",
-  "denied",
-  "denied_by_policy",
-  "block",
-  "blocked",
-  "drop",
-  "dropped",
-  "error",
-  "reject",
-  "rejected",
-  "false",
-  "invalid",
-];
+import { quoteIdent } from "./sql";
 
 /** Windows Security logs spell the keyword as a phrase. */
 const EXTRA_FAILURE_PHRASES = ["audit failure"];
@@ -40,15 +20,6 @@ export function classifyOutcome(value: unknown): number {
   const ntstatus = NTSTATUS.exec(word);
   if (ntstatus) return /^0+$/.test(ntstatus[1]) ? 1 : 2;
   return toOcsfStatus(value);
-}
-
-export function failurePredicate(column: string): string {
-  const text = `LOWER(TRIM(CAST(${quoteIdent(column)} AS VARCHAR)))`;
-  const words = [...OUTCOME_FAILURE_WORDS, ...EXTRA_FAILURE_PHRASES].map(quoteString).join(", ");
-  return (
-    `(${text} IN (${words}) OR ` +
-    `TRY_CAST(CAST(${quoteIdent(column)} AS VARCHAR) AS BIGINT) BETWEEN 400 AND 599)`
-  );
 }
 
 export function outcomeSampleSql(stream: string, column: string, limit = 50): string {

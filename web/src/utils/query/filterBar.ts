@@ -16,7 +16,6 @@
 import type { I18nKey } from "@/types/i18n";
 import { sqlIsNull, sqlLike, sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { escapeRegExp, promqlEscape } from "@/utils/query/promQLUtils";
 
 export type FilterFieldType = "string" | "number" | "boolean";
 
@@ -238,28 +237,6 @@ export const OPERATORS: Record<FilterOperatorId, FilterOperatorDef> = {
   },
 };
 
-const SQL_OPERATORS: Record<FilterFieldType, FilterOperatorId[]> = {
-  string: [
-    "eq",
-    "neq",
-    "contains",
-    "contains_ci",
-    "not_contains",
-    "starts_with",
-    "ends_with",
-    "in",
-    "not_in",
-    "regex",
-    "not_regex",
-    "is_null",
-    "is_not_null",
-  ],
-  number: ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_null", "is_not_null"],
-  boolean: ["eq", "neq", "is_null", "is_not_null"],
-};
-
-const PROMQL_OPERATORS: FilterOperatorId[] = ["eq", "neq", "regex", "not_regex", "in", "not_in"];
-
 const NUMERIC_TYPES = new Set([
   "int8",
   "int16",
@@ -293,9 +270,6 @@ export const toFilterFieldType = (schemaType: string | undefined): FilterFieldTy
   return "string";
 };
 
-export const operatorsFor = (type: FilterFieldType, dialect: FilterDialect): FilterOperatorDef[] =>
-  (dialect === "promql" ? PROMQL_OPERATORS : SQL_OPERATORS[type]).map((id) => OPERATORS[id]);
-
 export const newFilterId = (): string => `f${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 
 export const emptyFilterGroup = (): FilterGroup => ({
@@ -319,10 +293,6 @@ export const countConditions = (node: FilterNode): number =>
   node.kind === "group"
     ? node.items.reduce((total, child) => total + countConditions(child), 0)
     : 1;
-
-/** How many group levels the tree has, the root included; a flat list is 1. */
-export const treeDepth = (group: FilterGroup): number =>
-  1 + Math.max(0, ...group.items.map((item) => (item.kind === "group" ? treeDepth(item) : 0)));
 
 const sqlValue = (value: string, type: FilterFieldType): string => {
   if (type === "number" && NUMBER_PATTERN.test(value.trim())) return value.trim();
@@ -443,31 +413,6 @@ export const splitPromRegexLiterals = (pattern: string): string[] | null => {
   return parts.length > 1 ? parts : null;
 };
 
-const conditionToPromMatcher = (condition: FilterCondition): string => {
-  const [first = ""] = condition.values;
-  const label = condition.field;
-  switch (condition.operator) {
-    case "neq":
-      return `${label}!="${promqlEscape(first)}"`;
-    case "regex":
-      return `${label}=~"${promqlEscape(first)}"`;
-    case "not_regex":
-      return `${label}!~"${promqlEscape(first)}"`;
-    case "in":
-    case "not_in": {
-      const alternation = condition.values.map(escapeRegExp).join("|");
-      return `${label}${condition.operator === "in" ? "=~" : "!~"}"${promqlEscape(alternation)}"`;
-    }
-    default:
-      return `${label}="${promqlEscape(first)}"`;
-  }
-};
-
-const flattenConditions = (node: FilterNode): FilterCondition[] => {
-  if (node.kind === "raw") return [];
-  return node.kind === "condition" ? [node] : node.items.flatMap(flattenConditions);
-};
-
 /** Builds a condition with a fresh id. */
 export const makeCondition = (
   field: string,
@@ -482,21 +427,6 @@ export const makeCondition = (
   operator,
   values,
 });
-
-/** PromQL label matchers for the complete conditions; connectors are ignored because PromQL ANDs every matcher. */
-export const filterTreeToPromMatchers = (root: FilterGroup): string[] =>
-  flattenConditions(root).filter(isConditionComplete).map(conditionToPromMatcher);
-
-/** Wraps a metric selector with the matchers, merging them into any matchers it already has. */
-export const applyPromMatchers = (metric: string, matchers: string[]): string => {
-  if (!matchers.length) return metric;
-  const open = metric.indexOf("{");
-  if (open === -1) return `${metric}{${matchers.join(", ")}}`;
-  const close = metric.lastIndexOf("}");
-  const existing = metric.slice(open + 1, close).trim();
-  const merged = existing ? [existing, ...matchers] : matchers;
-  return `${metric.slice(0, open)}{${merged.join(", ")}}${metric.slice(close + 1)}`;
-};
 
 const mapGroup = (group: FilterGroup, fn: (items: FilterNode[]) => FilterNode[]): FilterGroup => ({
   ...group,
@@ -681,19 +611,6 @@ export const liftAutoGroups = (root: FilterGroup, id: string): FilterGroup => {
       ? ungroupNode(tree, node.id)
       : tree;
   return lift(group.items.reduce(lift, root), group);
-};
-
-/** A node's position as indexes from the root, joined by `-`; used for stable test ids. */
-export const nodePath = (root: FilterGroup, id: string, prefix = ""): string | null => {
-  for (const [index, item] of root.items.entries()) {
-    const path = prefix ? `${prefix}-${index}` : String(index);
-    if (item.id === id) return path;
-    if (item.kind === "group") {
-      const found = nodePath(item, id, path);
-      if (found) return found;
-    }
-  }
-  return null;
 };
 
 // A bare `null` reads as a null check, so the text value is quoted on the chip.

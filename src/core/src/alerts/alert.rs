@@ -86,6 +86,7 @@ use crate::{
             render::slack as slack_render,
             secret_headers,
             send::{self, org_member_email},
+            servicenow::SignInRefused,
         },
     },
     auth::is_ofga_unsupported,
@@ -1490,6 +1491,17 @@ pub fn update_cron_expression(cron_exp: &str, now: u32) -> String {
 }
 
 /// `zo_alert_runs_suppressed_total`: one per run a downtime kept silent.
+/// The run stream `alert` writes its evaluations to: SIEM detections keep theirs apart.
+pub fn run_stream(alert: &Alert) -> &'static str {
+    use config::meta::self_reporting::usage::{SIEM_TRIGGERS_STREAM, TRIGGERS_STREAM};
+
+    if config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref()) {
+        SIEM_TRIGGERS_STREAM
+    } else {
+        TRIGGERS_STREAM
+    }
+}
+
 pub fn count_suppressed_run(org: &str, module: &str) {
     config::metrics::ALERT_RUNS_SUPPRESSED_TOTAL
         .with_label_values(&[org, module])
@@ -3610,6 +3622,7 @@ async fn build_chart_asset(
         current_value: ctx.alert_agg_value.parse().ok(),
         crit_threshold: ctx.alert_threshold_crit.parse().ok(),
         warn_threshold: ctx.alert_threshold_warn.parse().ok(),
+        runs: run_stream(alert),
     };
     let payload = tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -3746,6 +3759,7 @@ pub(crate) async fn send_http_notification(
     if jira::is_jira(endpoint) {
         return Err(send::SendError::Blocked(jira::UNSUPPORTED_SENDER.to_string()).into());
     }
+    let sign_in = config::meta::servicenow::signed(endpoint).map_err(send::SendError::Blocked)?;
     // The client's DNS guard never sees a literal IP, so the URL is checked here first.
     // `build_safe_destination_client` re-checks each connect and never follows a redirect.
     if let Err(e) = SsrfGuard::validate_destination_url_with_config_async(&endpoint.url).await {
@@ -3819,6 +3833,7 @@ pub(crate) async fn send_http_notification(
     };
     let resp_status = resp.status();
     let hide_body = config::utils::ssrf_guard::admitted_only_by_allowlist(&resp);
+    let refused = SignInRefused::of(sign_in, &resp, hide_body);
     let resp_body = resp.text().await.map_err(reqwest::Error::without_url)?;
     let logged_body = secret_headers::loggable(&resp_body);
 
@@ -3876,7 +3891,13 @@ pub(crate) async fn send_http_notification(
         );
     }
 
-    send_outcome(resp_status, &resp_body, hide_body)
+    match refused {
+        Some(refused) => Err(refused.into_error(send::SendError::Rejected {
+            status: resp_status,
+            body: None,
+        })),
+        None => send_outcome(resp_status, &resp_body, hide_body),
+    }
 }
 
 /// Send an email; with `text_body: None` it carries only the HTML part.

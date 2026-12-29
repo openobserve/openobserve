@@ -29,6 +29,8 @@
       "alertTemplatesToolbar.spec.js",
       "alerts-content-templates.spec.js",
       "alerts-destinations-prebuilt.spec.js",
+      "alerts-destination-stale-save.spec.js",
+      "alerts-destinations-usage-open-consumer.spec.js",
       "alerts-destinations-usage.spec.js",
       "alerts-metrics-notification.spec.js",
       "alerts-no-destination.spec.js",
@@ -98,7 +100,9 @@
     "browser": "chrome",
     "run_files": [
       "custom-charts.spec.js",
+      "dashboard-config-alert-list.spec.js",
       "dashboard-config-hostmap.spec.js",
+      "dashboard-custom-chart-context.spec.js",
       "dashboard-geoMap.spec.js",
       "dashboard-html-chart.spec.js",
       "dashboard-maps.spec.js",
@@ -122,6 +126,8 @@
       "dashboard-config-line-style.spec.js",
       "dashboard-config-markline.spec.js",
       "dashboard-config-tooltip-time-format.spec.js",
+      "dashboard-config-trellis.spec.js",
+      "dashboard-config-trellis-y-axis.spec.js",
       "dashboard-config-unit-locale.spec.js",
       "dashboard-legends-copy.spec.js",
       "dashboard-multi-y-axis.spec.js",
@@ -137,7 +143,6 @@
     "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
-      "dashboard-config-alert-list.spec.js",
       "dashboard-config-bar-gauge.spec.js",
       "dashboard-config-boxplot.spec.js",
       "dashboard-config-distribution.spec.js",
@@ -148,9 +153,7 @@
       "dashboard-config-logs.spec.js",
       "dashboard-config-promql.spec.js",
       "dashboard-config-state-timeline.spec.js",
-      "dashboard-config-sunburst.spec.js",
-      "dashboard-config-trellis.spec.js",
-      "dashboard-config-trellis-y-axis.spec.js"
+      "dashboard-config-sunburst.spec.js"
     ],
     "disabled": []
   },
@@ -178,6 +181,7 @@
       "dashboard-general-setting.spec.js",
       "dashboard-layout-edit-mode.spec.js",
       "dashboard-panel-data-view.spec.js",
+      "dashboard-panel-error-bar.spec.js",
       "dashboard-panel-live-preview.spec.js",
       "dashboard-panel-unsaved-changes.spec.js",
       "dashboard-print-layout.spec.js",
@@ -377,7 +381,8 @@
       "oselect-search-scroll-reset.spec.js",
       "navRailHeaderKeyboard.spec.js",
       "crossFeatureNavigation.spec.js",
-      "navRailLocale.spec.js"
+      "navRailLocale.spec.js",
+      "accessibilityPages.spec.js"
     ],
     "disabled": [
       {

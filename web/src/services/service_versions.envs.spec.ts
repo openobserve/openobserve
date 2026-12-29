@@ -5,7 +5,6 @@ import {
   inEnv,
   isExplicitEnv,
   NO_ENV,
-  otherEnvs,
   scopesInEnv,
 } from "./service_versions.envs";
 import { catalogMatches, chipEnv } from "@/plugins/traces/servicesCatalogVersions";
@@ -25,14 +24,9 @@ describe("scope env set", () => {
     expect(inEnv(scope("prod", ["prod", "staging"]), "staging")).toBe(true);
     expect(inEnv(scope("prod"), "staging")).toBe(false);
   });
-  it("lists the envs other than the pinned one", () => {
-    expect(otherEnvs(scope("prod", ["prod", "staging", "dev"]))).toEqual(["staging", "dev"]);
-    expect(otherEnvs(scope("prod"))).toEqual([]);
-  });
   it("reads the set a real producer sends on its scopes and version rows", () => {
     for (const row of [producer.two_env.services.services[0], producer.two_env.version]) {
       expect(envSet(row)).toEqual(["prod", "staging"]);
-      expect(otherEnvs(row)).toEqual(["staging"]);
       expect(inEnv(row, "staging")).toBe(true);
       expect(inEnv(row, "dev")).toBe(false);
     }

@@ -14,23 +14,16 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
-import {
-  convertServiceGraphToNetwork,
-  INFRA_ARROW_SIZE,
-  INFRA_EDGE_WIDTH,
-  STILL_EDGE_CAP,
-} from "@/utils/traces/convertTraceData";
+import { convertServiceGraphToNetwork } from "@/utils/traces/convertTraceData";
 import {
   createHoverScheduler,
   dedupeHoverEdges,
-  drawnLineStyles,
-  hoverLinks,
+  graphHoverPlan,
   hoverPath,
-  hoverTreeEdges,
-  hoverTreeNodes,
   treeBackEdges,
+  treeHoverPlan,
+  type HoverLookPlan,
 } from "./useGraphEdgeHover";
-import { TREE_EDGE, type TreeEdgeDatum } from "@/utils/traces/treeEdgeSeries";
 
 const edges = [
   { from: "a", to: "b", total_requests: 5 },
@@ -54,127 +47,8 @@ describe("dedupeHoverEdges", () => {
   });
 });
 
-describe("hoverLinks", () => {
-  it("writes dashed links next to the hovered node and faded ones elsewhere, at the edge width", () => {
-    expect(hoverLinks(dedupeHoverEdges(edges), "b")).toEqual([
-      {
-        source: "a",
-        target: "b",
-        tooltip: { show: false },
-        lineStyle: { width: 2, type: "dashed", opacity: 1 },
-      },
-      {
-        source: null,
-        target: "a",
-        tooltip: { show: false },
-        lineStyle: { width: 2, type: "solid", opacity: 0.15 },
-      },
-      {
-        source: "b",
-        target: "c",
-        tooltip: { show: false },
-        lineStyle: { width: 2, type: "dashed", opacity: 1 },
-      },
-    ]);
-    expect(hoverLinks([edges[0]], null)[0].lineStyle).toEqual({
-      width: 2,
-      type: "solid",
-      opacity: 0.6,
-    });
-  });
-
-  it("keeps an entity edge thinner than a call, hovered or not", () => {
-    const mixed = [
-      { from: "a", to: "b", total_requests: 5 },
-      { from: "a", to: "host:h", total_requests: 0, edge_kind: "runs_on" },
-    ];
-
-    for (const hovered of ["a", null]) {
-      expect(hoverLinks(mixed, hovered).map((l) => l.lineStyle.width)).toEqual([2, 1]);
-    }
-  });
-
-  it("draws an entity edge solid before, during and after a hover", () => {
-    const mixed = [
-      { from: "a", to: "b", total_requests: 5 },
-      { from: "a", to: "host:h", total_requests: 0, edge_kind: "runs_on" },
-    ];
-
-    expect(hoverLinks(mixed, null).map((l) => l.lineStyle.type)).toEqual(["solid", "solid"]);
-    expect(hoverLinks(mixed, "a").map((l) => l.lineStyle.type)).toEqual(["dashed", "solid"]);
-    expect(hoverLinks(mixed, "host:h").map((l) => l.lineStyle.type)).toEqual(["solid", "solid"]);
-    expect(hoverLinks(mixed, null).map((l) => l.lineStyle.type)).toEqual(["solid", "solid"]);
-  });
-
-  it("keeps an entity edge's small arrowhead, and leaves a call edge's to the series", () => {
-    const mixed = [
-      { from: "a", to: "b", total_requests: 5 },
-      { from: "a", to: "host:h", total_requests: 0, edge_kind: "runs_on" },
-    ];
-
-    for (const hovered of ["a", null]) {
-      const [call, entity] = hoverLinks(mixed, hovered) as Array<Record<string, unknown>>;
-      expect(entity.symbolSize).toEqual([0, INFRA_ARROW_SIZE]);
-      expect(call).not.toHaveProperty("symbolSize");
-    }
-  });
-
-  it("keeps a flow edge dashed and arrowless before, during and after a hover", () => {
-    const mixed = [
-      { from: "a", to: "b", total_requests: 5 },
-      { from: "w1", to: "w2", total_requests: 0, edge_kind: "flow" },
-      { from: "w1", to: "p", total_requests: 0, edge_kind: "member" },
-    ];
-
-    const bends = new Map([
-      ["w1|||w2", { curveness: 0.3 }],
-      ["w1|||p", { curveness: 0.2 }],
-    ]);
-    for (const hovered of [null, "w1", "w2", "a"]) {
-      const [call, flow, member] = hoverLinks(mixed, hovered, bends) as Array<Record<string, any>>;
-      expect(flow.lineStyle).toMatchObject({
-        width: INFRA_EDGE_WIDTH,
-        type: "dashed",
-        cap: STILL_EDGE_CAP,
-        curveness: 0.3,
-      });
-      expect(member.lineStyle).not.toHaveProperty("cap");
-      expect(member.lineStyle.curveness).toBe(0.2);
-      expect(call.lineStyle).not.toHaveProperty("curveness");
-      expect(flow.symbol).toEqual(["none", "none"]);
-      expect(member.lineStyle.type).toBe("solid");
-      expect(member.symbolSize).toEqual([0, INFRA_ARROW_SIZE]);
-      expect(member).not.toHaveProperty("symbol");
-    }
-  });
-
-  it("carries each drawn link's colour, width and bend through a hover and back", () => {
-    const calls = [
-      { from: "r", to: "a", total_requests: 5 },
-      { from: "a", to: "b", total_requests: 3 },
-      { from: "b", to: "a", total_requests: 3 },
-      { from: "r", to: "c", total_requests: 2 },
-      { from: "b", to: "c", total_requests: 2 },
-    ];
-    const nodes = ["r", "a", "b", "c"].map((id) => ({ id, label: id }));
-    const { links } = convertServiceGraphToNetwork(
-      { nodes, edges: calls },
-      "layered",
-      undefined,
-      true,
-    ).options.series[0] as any;
-    const styles = drawnLineStyles(links);
-
-    expect(hoverLinks(calls, null, styles).map((l) => l.lineStyle)).toEqual(
-      links.map((l: any) => l.lineStyle),
-    );
-    hoverLinks(calls, "a", styles).forEach((l, i) => {
-      const { color, width, curveness } = links[i].lineStyle;
-      expect(l.lineStyle).toMatchObject({ color, width, curveness });
-    });
-  });
-
-  it("dashes Tree View's own calls of a hovered node, shows the rest of its path still, and restores them", () => {
+describe("hover look", () => {
+  it("fades what is off a hovered node's Tree View path and dashes its own calls", () => {
     const calls = [
       { from: "r", to: "a", total_requests: 5 },
       { from: "a", to: "b", total_requests: 3 },
@@ -199,32 +73,40 @@ describe("hoverLinks", () => {
       1200,
       tree,
     ).options.series as any[];
-    const look = (data: TreeEdgeDatum[]) =>
-      data.map(({ value }) => [value[TREE_EDGE.DASHED], value[TREE_EDGE.OPACITY]]);
-    const path = hoverPath(calls, "a", treeBackEdges(drawn));
+    const symbols = graph.data.map(() => ({}));
+    const curves = drawn.map(() => [{}, {}]);
+    const nodeData = {
+      count: () => graph.data.length,
+      getId: (i: number) => graph.data[i].id,
+      getItemGraphicEl: (i: number) => ({ childAt: () => symbols[i] }),
+    };
+    const edgeData = {
+      getItemGraphicEl: (i: number) => ({ childAt: (k: number) => curves[i][k] }),
+    };
+    const plan: HoverLookPlan = new Map();
 
-    const hovered = hoverTreeEdges(drawn, "a", path);
-    expect(hovered.map(({ value }) => value.slice(0, 8))).toEqual(
-      drawn.map(({ value }: TreeEdgeDatum) => value.slice(0, 8)),
+    treeHoverPlan(
+      plan,
+      nodeData,
+      edgeData,
+      drawn,
+      "a",
+      hoverPath(calls, "a", treeBackEdges(drawn)),
     );
-    expect(look(hovered)).toEqual([
-      [1, 1],
-      [1, 1],
-      [1, 1],
-      [0, 1],
-      [0, 0.15],
-      [0, 0.15],
+
+    const look = (el: object) => plan.get(el as any)?.[1].style ?? null;
+    expect(curves.map(([curve]: object[]) => look(curve))).toEqual([
+      { opacity: 1, lineDash: "dashed" },
+      { opacity: 1, lineDash: "dashed" },
+      { opacity: 1, lineDash: "dashed" },
+      null,
+      { opacity: 0.15 },
+      { opacity: 0.15 },
     ]);
-    // Graph View's hover reaches only the hovered node's own calls.
-    expect(look(hoverTreeEdges(drawn, "a")).slice(3)).toEqual([
-      [0, 0.15],
-      [0, 0.15],
-      [0, 0.15],
-    ]);
-    const faded = hoverTreeNodes(graph.data, path).filter((n: any) => n.itemStyle.opacity < 1);
-    expect(faded.map((n: any) => n.id)).toEqual(["s"]);
-    expect(hoverTreeEdges(drawn, null)).toEqual(drawn);
-    expect(hoverTreeNodes(graph.data, null)).toEqual(graph.data);
+    const faded = graph.data.flatMap((n: any, i: number) =>
+      plan.has(symbols[i] as any) ? [[n.id, look(symbols[i])]] : [],
+    );
+    expect(faded).toEqual([["s", { opacity: 0.1 }]]);
   });
 
   it.each([
@@ -298,12 +180,49 @@ describe("hoverLinks", () => {
     },
   );
 
-  it("keeps each edge's own opacity at rest, and fades or lifts it the same on hover", () => {
-    const quiet = new Map([["b|||c", { opacity: 0.25 }]]);
-    const atRest = hoverLinks(dedupeHoverEdges(edges), null, quiet);
-    expect(atRest.map((l) => l.lineStyle.opacity)).toEqual([0.6, 0.6, 0.25]);
-    const hovered = hoverLinks(dedupeHoverEdges(edges), "a", quiet);
-    expect(hovered.map((l) => l.lineStyle.opacity)).toEqual([1, 1, 0.15]);
+  it("dashes a Graph View node's own calls under the series arrowhead and fades the rest", () => {
+    const links = [
+      ["a", "b", {}],
+      ["b", "c", {}],
+      ["a", "k", {}],
+      ["a", "c", { is_incident_link: true }],
+    ] as const;
+    const els = links.map(() => ({
+      line: {},
+      arrow: { shape: { x: -5, y: -5, width: 10, height: 10 } },
+    }));
+    const graphSeries = {
+      getEdgeData: () => ({ getRawDataItem: (i: number) => links[i][2] }),
+      getGraph: () => ({
+        eachEdge: (fn: (edge: unknown) => void) =>
+          links.forEach(([from, to], i) =>
+            fn({
+              node1: { id: from },
+              node2: { id: to },
+              dataIndex: i,
+              getGraphicEl: () => ({
+                childOfName: (name: string) =>
+                  name === "line" ? els[i].line : name === "toSymbol" ? els[i].arrow : undefined,
+              }),
+            }),
+          ),
+      }),
+    };
+    const plan: HoverLookPlan = new Map();
+
+    graphHoverPlan(plan, graphSeries, "a", new Map([["a|||k", "runs_on"]]), 15);
+
+    const look = (el: object) => plan.get(el as any)?.[1] ?? null;
+    expect(els.map(({ line }) => look(line))).toEqual([
+      { style: { opacity: 1, lineDash: "dashed" } },
+      { style: { opacity: 0.15 } },
+      { style: { opacity: 1 } },
+      null,
+    ]);
+    expect(look(els[0].arrow)).toEqual({
+      style: { opacity: 1 },
+      shape: { x: -7.5, y: -7.5, width: 15, height: 15 },
+    });
   });
 });
 
@@ -336,18 +255,23 @@ describe("createHoverScheduler", () => {
     expect(apply).toHaveBeenCalledTimes(1);
   });
 
-  it("applies again after the chart's links were replaced", () => {
+  it("applies again after the chart's links were replaced, dropping a hover still waiting", () => {
+    vi.useFakeTimers();
     const frames = manualFrames();
     const apply = vi.fn(() => true);
     const hover = createHoverScheduler(apply, frames.schedule, frames.cancel);
 
     hover.request(null);
     frames.run();
+    hover.request("old", 200);
     hover.reset();
+    vi.advanceTimersByTime(300);
+    frames.run();
     hover.request(null);
     frames.run();
+    vi.useRealTimers();
 
-    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply.mock.calls).toEqual([[null], [null]]);
   });
 
   it("retries a state it could not write", () => {
@@ -361,6 +285,35 @@ describe("createHoverScheduler", () => {
     frames.run();
 
     expect(apply).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a hover once the pointer rests, keeps it while another waits, and clears it after leaving", () => {
+    vi.useFakeTimers();
+    const frames = manualFrames();
+    const apply = vi.fn(() => true);
+    const hover = createHoverScheduler(apply, frames.schedule, frames.cancel);
+
+    hover.request("a", 200);
+    vi.advanceTimersByTime(150);
+    hover.nudge();
+    vi.advanceTimersByTime(150);
+    frames.run();
+    expect(apply).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(50);
+    frames.run();
+    hover.request(null, 200);
+    hover.request("b", 200);
+    vi.advanceTimersByTime(199);
+    hover.request("a", 200);
+    vi.advanceTimersByTime(300);
+    frames.run();
+    hover.request(null, 200);
+    hover.nudge();
+    vi.advanceTimersByTime(200);
+    frames.run();
+    vi.useRealTimers();
+
+    expect(apply.mock.calls).toEqual([["a"], [null]]);
   });
 
   it("drops a pending state on dispose", () => {

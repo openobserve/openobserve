@@ -17,6 +17,7 @@ import { reactive } from "vue";
 import type {
   ConditionGroup,
   ConditionTerm,
+  CountQuery,
   FindingView,
   RuleKind,
   RulePath,
@@ -283,10 +284,17 @@ export interface Effect {
 const perDay = (n: number, start: number, end: number) =>
   end > start ? (n * DAY_MICROS) / (end - start) : 0;
 
-/** What the counts cannot tell: whether a search was cut short, and whether Fleet rolled the change out. */
+/** The last hour of a count's span, or all of a shorter one. */
+export const lastHour = (query: CountQuery): CountQuery => ({
+  ...query,
+  start_time: Math.max(query.start_time, query.end_time - HOUR_MICROS),
+});
+
+/** What the two counts cannot tell; `recent` is the last hour of `after`, which judges a merge. */
 export interface Evidence {
   partial?: boolean;
   rolledOut?: boolean;
+  recent?: Measured;
 }
 
 /** The state of a 1a rule from its two counts; a whole stream gone silent is not a rule at work. */
@@ -301,9 +309,9 @@ export function effectOf(
   const stillThere = perDay(after.quantity, after.startTime, after.endTime);
   const totalBefore = perDay(before.total, before.startTime, before.endTime);
   const totalAfter = perDay(after.total, after.startTime, after.endTime);
+  const merge = kind === "aggregation";
   // Merged rows stay under fewer labels, so what a merge saves is the fall of all rows.
-  const [beforePerDay, afterPerDay] =
-    kind === "aggregation" ? [totalBefore, totalAfter] : [wantedGone, stillThere];
+  const [beforePerDay, afterPerDay] = merge ? [totalBefore, totalAfter] : [wantedGone, stillThere];
   const base: Effect = {
     state: "not_in_effect",
     beforePerDay,
@@ -314,14 +322,17 @@ export function effectOf(
   if (evidence.partial) return { ...base, state: "incomplete" };
   if (after.endTime - after.startTime < HOUR_MICROS) return { ...base, state: "too_early" };
   if (wantedGone <= 0) return { ...base, state: "no_baseline" };
-  // Traffic can fall for other reasons, so a merge is judged by the rows that arrive now.
-  const share = kind === "aggregation" ? totalAfter : wantedGone;
-  const gone = stillThere <= share * NEAR_ZERO;
+  // Rows that arrive without the labels prove a merge works, whatever arrived before its restart.
+  // The other kinds only see rows missing, which one hour can show by chance.
+  const recent = evidence.recent ?? after;
+  const gone = merge
+    ? recent.quantity <= recent.total * NEAR_ZERO
+    : stillThere <= wantedGone * NEAR_ZERO;
   if (!gone) return base;
   // A metric stream that stops looks the same as a sender that broke, unless Fleet shows the change.
   // A merge can leave under one row in a hundred, so only no row at all means it stopped.
-  const quiet = kind === "aggregation" ? 0 : totalBefore * NEAR_ZERO;
-  const silent = kind === "stream" ? !evidence.rolledOut : totalAfter <= quiet;
+  const quiet = merge ? recent.total === 0 : totalAfter <= totalBefore * NEAR_ZERO;
+  const silent = kind === "stream" ? !evidence.rolledOut : quiet;
   if (silent) return { ...base, state: "unknown" };
   const effect: Effect = {
     ...base,

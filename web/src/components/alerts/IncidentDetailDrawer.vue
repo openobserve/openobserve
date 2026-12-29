@@ -24,6 +24,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       }"
       :subtitle="t('alerts.incidents.incident')"
       title-overflow="visible"
+      trail-below
+      overflow-first
       tabs-below
       bleed
     >
@@ -198,22 +200,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </template>
 
+      <template v-if="incidentDetails && autoResolveShown" #actions-overflow>
+        <OButton
+          variant="outline"
+          size="sm"
+          icon-left="build"
+          data-test="incident-autoresolve-triage"
+          @click="triageWithAutoResolve"
+        >
+          {{
+            autoResolveLiveRunId
+              ? t("autoresolve.incident.viewRun")
+              : t("autoresolve.incident.triage")
+          }}
+        </OButton>
+      </template>
       <template #actions>
         <template v-if="incidentDetails">
-          <OButton
-            v-if="autoResolveShown"
-            variant="outline"
-            size="sm"
-            icon-left="build"
-            data-test="incident-autoresolve-triage"
-            @click="triageWithAutoResolve"
-          >
-            {{
-              autoResolveLiveRunId
-                ? t("autoresolve.incident.viewRun")
-                : t("autoresolve.incident.triage")
-            }}
-          </OButton>
           <OButton
             v-if="incidentDetails.status === 'open'"
             variant="primary"
@@ -579,10 +582,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                     class="text-accent hover:underline"
                                     data-test="incident-overview-service-link"
                                     ><ServiceNameLabel
+                                      class="max-w-full"
                                       :service-key="service.key"
                                       :display-name="service.display"
                                   /></router-link>
                                   <ServiceNameLabel
+                                    class="max-w-full"
                                     v-else
                                     :service-key="service.key"
                                     :display-name="service.display"
@@ -617,10 +622,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                         class="text-accent hover:underline"
                                         data-test="incident-overview-service-link"
                                         ><ServiceNameLabel
+                                          class="max-w-full"
                                           :service-key="service.key"
                                           :display-name="service.display"
                                       /></router-link>
                                       <ServiceNameLabel
+                                        class="max-w-full"
                                         v-else
                                         :service-key="service.key"
                                         :display-name="service.display"
@@ -677,6 +684,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Activity Tab Content -->
               <IncidentTimeline
                 v-if="activeTab === 'activity'"
+                class="wrap-anywhere"
                 :org-id="store.state.selectedOrganization.identifier"
                 :incident-id="incidentDetails?.id || ''"
                 :visible="activeTab === 'activity'"
@@ -689,9 +697,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
 
               <!-- Alert Triggers Tab Content -->
-              <div v-if="activeTab === 'alertTriggers'" class="flex flex-1 overflow-hidden">
+              <div
+                v-if="activeTab === 'alertTriggers'"
+                class="flex flex-1 overflow-hidden max-lg:flex-col max-lg:overflow-y-auto @max-4xl/page:flex-col @max-4xl/page:overflow-y-auto"
+              >
                 <!-- Left Section: Alert Triggers Table -->
-                <div class="flex flex-1 flex-col overflow-hidden pe-2 pt-4">
+                <div
+                  class="flex flex-1 flex-col overflow-hidden pe-2 pt-4 max-lg:h-96 max-lg:flex-none max-lg:pe-0 @max-4xl/page:h-96 @max-4xl/page:flex-none @max-4xl/page:pe-0"
+                >
                   <div
                     :class="[
                       'border-card-glass-border rounded-default flex flex-1 flex-col overflow-hidden border',
@@ -708,7 +721,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
 
                 <!-- Right Section: Trigger Details -->
-                <div class="flex w-100 flex-shrink-0 flex-col pt-4">
+                <div
+                  class="flex w-100 flex-shrink-0 flex-col pt-4 max-lg:w-full @max-4xl/page:w-full"
+                >
                   <div
                     :class="[
                       'border-card-glass-border rounded-default flex flex-1 flex-col overflow-hidden border',
@@ -2155,30 +2170,6 @@ export default defineComponent({
       return Array.from(sources);
     });
 
-    // Correlation Type
-    const correlationType = computed(() => {
-      if (!incidentDetails.value?.correlation_reason) return "Unknown";
-
-      // The correlation_reason field contains the type
-      const reason = incidentDetails.value.correlation_reason.toLowerCase();
-      if (reason.includes("temporal")) {
-        return "Temporal";
-      } else if (reason.includes("spatial")) {
-        return "Spatial";
-      }
-      return incidentDetails.value.correlation_reason;
-    });
-
-    const correlationTooltip = computed(() => {
-      const type = correlationType.value;
-      if (type === "Temporal") {
-        return t("alerts.incidents.correlationTooltipTemporal");
-      } else if (type === "Spatial") {
-        return t("alerts.incidents.correlationTooltipSpatial");
-      }
-      return t("alerts.incidents.correlationTooltipDefault");
-    });
-
     // Fetch correlated telemetry streams
     const fetchCorrelatedStreams = async (force: boolean = false) => {
       if (!incidentDetails.value || correlationLocked.value) return;
@@ -3144,9 +3135,6 @@ export default defineComponent({
       ftsFields,
       incidentContextData,
       externalSources,
-      correlationType,
-      correlationTooltip,
-      getSemanticGroupDisplayName,
       refreshCorrelation,
       correlationLocked,
       correlationLockedReason,
@@ -3156,7 +3144,6 @@ export default defineComponent({
       resolveIncident,
       reopenIncident,
       isEditingTitle,
-      cancelTitleEdit,
       saveTitleEdit,
       triggerRca,
       editableStatus,
@@ -3173,7 +3160,6 @@ export default defineComponent({
       findingEndUs,
       shownTabs,
       findingFactsShown,
-      dimensionRows,
       tableTriggers,
       getStatusLabel,
       formatPeriod,

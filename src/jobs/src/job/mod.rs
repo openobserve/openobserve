@@ -744,6 +744,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
             roles::patch_sre_readonly_role_autobot(&org).await
         })
         .await;
+        patch_sre_readonly("sre_readonly_ai_put_v1", |org| async move {
+            roles::patch_sre_readonly_role_ai(&org).await
+        })
+        .await;
     }
 
     tokio::task::spawn(promql_self_consume::run());
@@ -830,8 +834,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
             "telemetry",
             config::get_config().common.telemetry_heartbeat,
             {
+                let feature_usage = openobserve_core::feature_usage::daily_counts().await;
                 common::meta::telemetry::Telemetry::new()
-                    .heart_beat("OpenObserve - heartbeat", None)
+                    .heart_beat("OpenObserve - heartbeat", feature_usage)
                     .await;
             }
         );

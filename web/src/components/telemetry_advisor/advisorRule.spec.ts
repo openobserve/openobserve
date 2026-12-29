@@ -23,6 +23,7 @@ import {
   effectOf,
   fromCondition,
   isComplete,
+  lastHour,
   regexErrorOf,
   toCondition,
   valueTarget,
@@ -237,6 +238,46 @@ describe("effect state", () => {
     const effect = effectOf("aggregation", week(700000, 700000), day(100, 100), unit);
     expect(effect.state).toBe("not_in_effect");
     expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  const recent = (total: number, quantity: number): Measured => ({
+    total,
+    quantity,
+    startTime: 11 * DAY - HOUR,
+    endTime: 11 * DAY,
+  });
+
+  it("does not hold rows from before the Collector restarted against a merge", () => {
+    const evidence = { recent: recent(400, 0) };
+    const effect = effectOf("aggregation", week(70000, 70000), day(436, 24), unit, evidence);
+    expect(effect.state).toBe("in_effect");
+    expect(effect.afterPerDay).toBe(436);
+    expect(effect.savedBytesPerDay).toBe((10000 - 436) * unit);
+  });
+
+  it("reports a merge that one of two Collectors does not run", () => {
+    const evidence = { recent: recent(220, 200) };
+    const effect = effectOf("aggregation", week(70000, 70000), day(5300, 4800), unit, evidence);
+    expect(effect.state).toBe("not_in_effect");
+  });
+
+  it("does not call a merge in effect once the metric went silent", () => {
+    const evidence = { recent: recent(0, 0) };
+    const effect = effectOf("aggregation", week(7000, 7000), day(100, 0), unit, evidence);
+    expect(effect.state).toBe("unknown");
+    expect(effect.savedBytesPerDay).toBeNull();
+  });
+
+  it("does not take an hour without a rare row for a working drop rule", () => {
+    const evidence = { recent: recent(40, 0) };
+    const effect = effectOf("rows", week(7000, 70), day(1000, 10), unit, evidence);
+    expect(effect.state).toBe("not_in_effect");
+  });
+
+  it("starts the last hour no earlier than the change", () => {
+    const query = { sql: "s", start_time: 0, end_time: 3 * HOUR };
+    expect(lastHour(query)).toEqual({ ...query, start_time: 2 * HOUR });
+    expect(lastHour({ ...query, end_time: HOUR / 2 }).start_time).toBe(0);
   });
 
   it("claims no saving for a merge that left as many rows", () => {

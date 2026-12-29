@@ -679,7 +679,6 @@ const normalizeLimit = (sql: string, maxLimit = 100): string => {
 defineExpose({
   form,
   streamRoute,
-  originalStreamRouting,
   isValidSqlQuery,
   validatingSqlQuery,
   isAggregationEnabled,
@@ -691,7 +690,6 @@ defineExpose({
   filteredColumns,
   originalStreamFields,
   isValidStreamName,
-  getDefaultStreamRoute,
   getDefaultPromqlCondition,
   updateStreamFields,
   updateStreamType,

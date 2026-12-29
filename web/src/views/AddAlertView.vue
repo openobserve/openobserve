@@ -297,7 +297,6 @@ export default defineComponent({
       isLoadingAlert,
       skeletonBars,
       loadFailed,
-      getDestinations,
       refreshDestinations,
       refreshTemplates,
       handleUpdateList,

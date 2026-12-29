@@ -14,14 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import type { LocatorCandidate } from "@/types/synthetics";
-import {
-  isFrameworkGeneratedId,
-  isFullyPositional,
-  isPositionalSelector,
-} from "./locatorStability";
-
-const c = (kind: LocatorCandidate["kind"], value: string): LocatorCandidate => ({ kind, value });
+import { isFrameworkGeneratedId, isPositionalSelector } from "./locatorStability";
 
 describe("isPositionalSelector", () => {
   it("recognises every positional shape the generator emits", () => {
@@ -40,30 +33,6 @@ describe("isPositionalSelector", () => {
 
   it("treats `nth` inside recorded text as content, not an index", () => {
     expect(isPositionalSelector('internal:text="10th anniversary"i')).toBe(false);
-  });
-});
-
-describe("isFullyPositional", () => {
-  it("is true only when the recorder could not identify the element at all", () => {
-    expect(
-      isFullyPositional([
-        c("test_attribute", '[data-test="row"] >> nth=1'),
-        c("css", "div >> internal:has-text=/^Acme$/ >> nth=0"),
-      ]),
-    ).toBe(true);
-  });
-
-  it("is false when any candidate is unambiguous", () => {
-    expect(
-      isFullyPositional([
-        c("test_attribute", '[data-test="row"] >> nth=1'),
-        c("role", 'internal:role=button[name="Save"i]'),
-      ]),
-    ).toBe(false);
-  });
-
-  it("is false for an empty bundle — nothing to report", () => {
-    expect(isFullyPositional([])).toBe(false);
   });
 });
 

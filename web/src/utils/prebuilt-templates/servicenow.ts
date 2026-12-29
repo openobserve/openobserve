@@ -12,9 +12,43 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { raw } from "@/types/i18n";
+import {
+  hasRef,
+  isSingleRef,
+  mentionsSecrets,
+  REFUSED_FIELD_KEY,
+  secretRef,
+} from "@/components/secrets/secretRefs";
+import { raw, type I18nKey } from "@/types/i18n";
 
 import { PrebuiltConfig, PrebuiltType } from "./types";
+
+/** How a ServiceNow request signs in: a typed Basic header, a password ref or an API key ref. */
+export type ServiceNowSignIn = "typed" | "basic" | "api_key";
+
+export interface ServiceNowSignInIssue {
+  field: string;
+  messageKey: I18nKey;
+  params?: Record<string, unknown>;
+}
+
+interface SignedParts {
+  headers: Record<string, string>;
+  metadata: Record<string, string>;
+}
+
+const API_KEY_HEADER = "x-sn-apikey";
+
+const SIGN_IN_HEADERS = ["authorization", API_KEY_HEADER];
+
+/** The credential fields each sign-in reads. */
+const SIGN_IN_FIELDS: Record<ServiceNowSignIn, readonly string[]> = {
+  typed: ["username", "password"],
+  basic: ["username", "password"],
+  api_key: ["apiKeySecret"],
+};
+
+const ALL_SIGN_IN_FIELDS: readonly string[] = ["username", "password", "apiKeySecret"];
 
 const isValidServiceNowIncidentUrl = (url: string): boolean => {
   try {
@@ -49,6 +83,139 @@ const isValidServiceNowIncidentUrl = (url: string): boolean => {
     // If URL parsing fails, the URL is not valid
     return false;
   }
+};
+
+const text = (value: unknown): string => String(value ?? "").trim();
+
+export const isServiceNowApiKeyHeader = (name: string): boolean =>
+  name.trim().toLowerCase() === API_KEY_HEADER;
+
+/** The sign-in a request uses; without the secret store it is always the typed one. [pure] */
+export const servicenowSignIn = (
+  credentials: Record<string, unknown>,
+  storeSignIn: boolean,
+): ServiceNowSignIn => {
+  if (!storeSignIn) return "typed";
+  if (credentials.authMethod === "api_key") return "api_key";
+  return mentionsSecrets(text(credentials.password)) ? "basic" : "typed";
+};
+
+/** Whether the server says what to check when ServiceNow refuses this sign-in. [pure] */
+export const servicenowExplains = (signIn: ServiceNowSignIn, statusCode?: number): boolean =>
+  signIn !== "typed" && [401, 403, 429].includes(statusCode ?? 0);
+
+/** Whether `field` is read by this sign-in; fields unrelated to signing in always are. [pure] */
+export const servicenowUsesField = (signIn: ServiceNowSignIn, field: string): boolean =>
+  !ALL_SIGN_IN_FIELDS.includes(field) || SIGN_IN_FIELDS[signIn].includes(field);
+
+const basicIssues = (username: string, password: string): ServiceNowSignInIssue[] => {
+  const issues: ServiceNowSignInIssue[] = [];
+  if (!hasRef(password)) {
+    issues.push({
+      field: "password",
+      messageKey: "secrets.ref.error.refTypo",
+      params: { example: secretRef("NAME") },
+    });
+  } else if (!isSingleRef(password)) {
+    issues.push({
+      field: "password",
+      messageKey: "alerts.prebuiltDestinations.servicenowSecretAlone",
+    });
+  }
+  if (mentionsSecrets(username)) {
+    issues.push({ field: "username", messageKey: REFUSED_FIELD_KEY });
+  } else if (username.includes(":")) {
+    issues.push({
+      field: "username",
+      messageKey: "alerts.prebuiltDestinations.servicenowUsernameColon",
+    });
+  }
+  return issues;
+};
+
+/** The sign-in fields the server would refuse, beyond the plain required checks. [pure] */
+export const servicenowSignInIssues = (
+  signIn: ServiceNowSignIn,
+  credentials: Record<string, unknown>,
+): ServiceNowSignInIssue[] => {
+  switch (signIn) {
+    case "typed":
+      return [];
+    case "basic":
+      return basicIssues(text(credentials.username), text(credentials.password));
+    case "api_key":
+      return isSingleRef(text(credentials.apiKeySecret))
+        ? []
+        : [
+            {
+              field: "apiKeySecret",
+              messageKey: "alerts.prebuiltDestinations.servicenowSecretRequired",
+            },
+          ];
+  }
+};
+
+const signInParts = (
+  signIn: ServiceNowSignIn,
+  credentials: Record<string, unknown>,
+): SignedParts => {
+  switch (signIn) {
+    case "typed": {
+      const { username, password } = credentials;
+      if (!username || !password) return { headers: {}, metadata: {} };
+      return {
+        headers: { Authorization: `Basic ${btoa(`${username}:${password}`)}` },
+        metadata: {},
+      };
+    }
+    case "basic":
+      return {
+        headers: {},
+        metadata: {
+          servicenow_auth: "basic",
+          servicenow_username: text(credentials.username),
+          servicenow_password: text(credentials.password),
+        },
+      };
+    case "api_key":
+      return {
+        headers: { [API_KEY_HEADER]: text(credentials.apiKeySecret) },
+        metadata: { servicenow_auth: "api_key" },
+      };
+  }
+};
+
+/** `request` with this sign-in added; a secret sign-in also drops any other sign-in header. [pure] */
+export const servicenowMergeSignIn = (
+  signIn: ServiceNowSignIn,
+  credentials: Record<string, unknown>,
+  request: SignedParts,
+): SignedParts => {
+  const parts = signInParts(signIn, credentials);
+  const kept = Object.entries(request.headers).filter(
+    ([name]) => signIn === "typed" || !SIGN_IN_HEADERS.includes(name.trim().toLowerCase()),
+  );
+  return {
+    headers: { ...Object.fromEntries(kept), ...parts.headers },
+    metadata: { ...request.metadata, ...parts.metadata },
+  };
+};
+
+/** The sign-in fields of a saved destination; one without `servicenow_auth` opens as basic. [pure] */
+export const servicenowSavedCredentials = (
+  metadata: Record<string, unknown>,
+  headers: Record<string, string>,
+): Record<string, string> => {
+  if (metadata.servicenow_auth === "api_key") {
+    const saved = Object.entries(headers).find(([name]) => isServiceNowApiKeyHeader(name));
+    return { authMethod: "api_key", apiKeySecret: saved?.[1] ?? "" };
+  }
+  if (metadata.servicenow_auth !== "basic") return { authMethod: "basic" };
+  return {
+    authMethod: "basic",
+    username: text(metadata.servicenow_username),
+    password: text(metadata.servicenow_password),
+  };
 };
 
 /**
@@ -122,12 +289,27 @@ export const servicenowConfig: PrebuiltConfig = {
         },
     },
     {
+      key: "authMethod",
+      labelKey: "alerts.prebuiltDestinations.servicenowSignIn",
+      type: "select",
+      required: false,
+      defaultValue: "basic",
+    },
+    {
+      key: "apiKeySecret",
+      labelKey: "alerts.prebuiltDestinations.servicenowSignInApiKey",
+      type: "password",
+      required: false,
+    },
+    {
       key: "assignmentGroup",
       labelKey: "alerts.prebuiltDestinations.servicenowAssignmentGroup",
       type: "text",
       required: false,
       hintKey: "alerts.prebuiltDestinations.servicenowAssignmentGroupHelp",
       persistInMetadata: true,
+      // Without a value the template would send its own placeholder as the group.
+      defaultValue: "",
     },
     {
       key: "resolutionCode",

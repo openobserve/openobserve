@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
         <textarea
           v-model="jsonString"
+          :aria-label="t('synthetics.locations.importJsonLabel')"
           class="rounded-default border-input-border bg-input-bg min-h-0 w-full flex-1 resize-none border p-3 font-mono text-sm"
           :placeholder="t('synthetics.locations.importPlaceholder')"
           data-test="synthetics-locations-import-json-input"
@@ -69,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <input
             ref="fileInputRef"
             type="file"
+            :aria-label="t('synthetics.locations.uploadFile')"
             accept=".json"
             class="hidden"
             @change="handleFileChange"
@@ -138,7 +140,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { defineComponent, ref } from "vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -164,7 +165,6 @@ export default defineComponent({
   setup(_props, { emit }) {
     const { t } = useI18nTyped();
     const store = useStore();
-    const router = useRouter();
 
     const jsonString = ref("");
     const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -299,8 +299,6 @@ export default defineComponent({
 
     return {
       t,
-      store,
-      router,
       jsonString,
       fileInputRef,
       isImporting,

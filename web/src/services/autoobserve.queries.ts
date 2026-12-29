@@ -19,12 +19,16 @@ import autoobserve, {
   type AutoObserveCoverage,
   type AutoObserveCoverageView,
   type AutoObserveIncidentList,
+  type AutoObserveMode,
+  type AutoObserveModeView,
   type AutoObservePagingSettings,
+  type AutoObserveReview,
   type AutoObserveSuggestionList,
 } from "./autoobserve";
 import { autoobserveKeys } from "./autoobserve.querykeys";
 import autoobserveDecisions, { type StepJudgementRequest } from "./autoobserveDecisions";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
+import { queryClient } from "@/composables/query/queryClient";
 import type { IssuesRange } from "@/components/autoobserve/v2/autoobserveRoute";
 import {
   PAGED_POLL_MS,
@@ -39,6 +43,8 @@ export const autoobserveCoverageQuery = (org: string, view: AutoObserveCoverageV
     queryKey: autoobserveKeys.coverage(org, view),
     queryFn: async (): Promise<AutoObserveCoverage> => (await autoobserve.coverage(org, view)).data,
     staleTime: LIVE_STALE_TIME,
+    // Megabytes of rows no view mutates, so deep reactive proxies over them only cost time.
+    shallow: true,
   });
 
 // One page of proposed suggestions in the panel's rank order; total counts every proposed one.
@@ -132,6 +138,30 @@ export const autoobservePagingQuery = (org: string) =>
     retryOnMount: false,
   });
 
+// Null when the server has no mode route (an older or open-source server), so the section stays hidden.
+export const autoobserveModeQuery = (org: string) =>
+  queryOptions({
+    queryKey: autoobserveKeys.modeSettings(org),
+    queryFn: async (): Promise<AutoObserveModeView | null> => {
+      try {
+        return (await autoobserve.modeSettings(org)).data;
+      } catch (error) {
+        if ((error as { response?: { status?: number } }).response?.status === 404) return null;
+        throw error;
+      }
+    },
+    staleTime: LIVE_STALE_TIME,
+  });
+
+// The server's default window is the last 28 days.
+export const autoobserveReviewQuery = (org: string) =>
+  queryOptions({
+    queryKey: autoobserveKeys.review(org),
+    queryFn: async (): Promise<AutoObserveReview> => (await autoobserve.review(org)).data,
+    staleTime: LIVE_STALE_TIME,
+    retry: false,
+  });
+
 // Polls while a listed analysis is live or a listed context still owes a write; otherwise the stale time decides.
 export const autoobserveIncidentsPageQuery = (org: string, limit: number, offset: number) =>
   queryOptions({
@@ -187,4 +217,36 @@ export const stepJudgementMutation = (org: string) =>
     mutationFn: async (body: StepJudgementRequest) =>
       (await autoobserveDecisions.decide(org, body)).data,
     meta: { invalidates: [autoobserveKeys.incidents(org)], silentError: true },
+  });
+
+// Every write answers the whole view, so it lands in the cache without a second read;
+// a slower answer from an older revision never replaces a newer one.
+const storeModeView = (org: string) => (view: AutoObserveModeView) =>
+  queryClient.setQueryData<AutoObserveModeView | null>(
+    autoobserveKeys.modeSettings(org),
+    (cached) => (cached && cached.revision > view.revision ? cached : view),
+  );
+
+// The page prints a failed write in the section, so no shared toast.
+export const setAutoobserveModeMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (body: { mode: AutoObserveMode; revision: number }) =>
+      (await autoobserve.setMode(org, body)).data,
+    onSuccess: storeModeView(org),
+    meta: { silentError: true },
+  });
+
+export const pauseAutoobserveMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (reason: string) =>
+      (await autoobserve.pauseChanges(org, reason ? { reason } : {})).data,
+    onSuccess: storeModeView(org),
+    meta: { silentError: true },
+  });
+
+export const resumeAutoobserveMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async () => (await autoobserve.resumeChanges(org)).data,
+    onSuccess: storeModeView(org),
+    meta: { silentError: true },
   });

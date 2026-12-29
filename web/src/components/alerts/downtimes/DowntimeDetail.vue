@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       dataTest: 'downtime-detail-back',
     }"
     tabs-below
+    trail-below
     title-data-test="downtime-detail-title"
   >
     <template #title>
@@ -188,7 +189,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template v-if="downtime.reason">{{ downtime.reason }}</template>
             </ODescriptionItem>
             <ODescriptionItem :label="t('alerts.downtimes.columns.createdBy')">
-              <span class="inline-flex items-center gap-2">
+              <span class="inline-flex max-w-full flex-wrap items-center gap-x-2">
                 <OUserCell :value="downtime.created_by" />
                 <OTimeCell :value="downtime.created_at" unit="us" mode="date" />
               </span>
@@ -320,6 +321,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template v-else>
+        <SiemRunsNote v-if="canReadSiemRuns" class="mb-2" />
         <OTable
           :data="suppressedRows"
           :columns="suppressedColumns"
@@ -417,6 +419,8 @@ import { useOrgId } from "@/composables/query";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { foldersQuery, optionalFoldersQuery } from "@/services/common.queries";
 import { alertHistoryQuery } from "@/services/alerts.queries";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import {
   cancelDowntimeMutation,
   downtimeDetailQuery,
@@ -490,6 +494,8 @@ const { t } = useI18nTyped();
 const route = useRoute();
 const router = useRouter();
 const orgId = useOrgId();
+// Security detections record their runs in Security's own stream, which this page does not read.
+const { canEnter: canReadSiemRuns } = useSecurityAccess();
 const { toast } = useToast();
 
 const id = computed(() => String(route.params.id ?? ""));

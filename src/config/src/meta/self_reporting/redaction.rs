@@ -29,8 +29,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     health::HEALTH_STREAM,
     usage::{
-        AUDIT_STREAM, DATA_RETENTION_USAGE_STREAM, ERROR_STREAM, STATS_STREAM, TRIGGERS_STREAM,
-        USAGE_STREAM,
+        AUDIT_STREAM, DATA_RETENTION_USAGE_STREAM, ERROR_STREAM, SIEM_TRIGGERS_STREAM,
+        STATS_STREAM, TRIGGERS_STREAM, USAGE_STREAM,
     },
 };
 use crate::{get_config, meta::stream::StreamType, utils::time::now_micros};
@@ -517,7 +517,7 @@ pub fn is_self_reporting_stream(org_id: &str, stream_name: &str, stream_type: St
     }
     match stream_name {
         // Written into the customer's own org, so these are exempt wherever they appear.
-        REDACTION_EVIDENCE_STREAM | USAGE_STREAM | TRIGGERS_STREAM => true,
+        REDACTION_EVIDENCE_STREAM | USAGE_STREAM | TRIGGERS_STREAM | SIEM_TRIGGERS_STREAM => true,
         // Written only to the meta org; the same name under a customer org is their data.
         AUDIT_STREAM
         | ERROR_STREAM
@@ -710,7 +710,12 @@ mod tests {
 
     #[test]
     fn a_per_org_self_reporting_stream_is_exempt_in_every_org() {
-        for stream in [REDACTION_EVIDENCE_STREAM, USAGE_STREAM, TRIGGERS_STREAM] {
+        for stream in [
+            REDACTION_EVIDENCE_STREAM,
+            USAGE_STREAM,
+            TRIGGERS_STREAM,
+            SIEM_TRIGGERS_STREAM,
+        ] {
             assert!(is_self_reporting_stream("acme", stream, StreamType::Logs));
             assert!(is_self_reporting_stream(
                 crate::META_ORG_ID,

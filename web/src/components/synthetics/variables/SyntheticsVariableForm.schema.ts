@@ -64,8 +64,6 @@ export const makeSyntheticsVariableFormSchema = (
       }
     });
 
-export type SyntheticsVariableForm = z.infer<ReturnType<typeof makeSyntheticsVariableFormSchema>>;
-
 /** Environment names become OpenFGA object ids, so `_` is reserved for its wildcards. */
 export const ENVIRONMENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -87,7 +85,3 @@ export const makeSyntheticsEnvironmentFormSchema = (
     description: z.string().max(4096).optional().default(""),
   });
 };
-
-export type SyntheticsEnvironmentForm = z.infer<
-  ReturnType<typeof makeSyntheticsEnvironmentFormSchema>
->;

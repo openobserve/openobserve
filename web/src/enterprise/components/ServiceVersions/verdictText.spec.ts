@@ -3,7 +3,7 @@ import type { CompareResponse, VerdictSummary } from "@/services/service_version
 import en from "@/locales/languages/en-US.json";
 import producer from "@/test/unit/fixtures/serviceVersions/producer.json";
 import {
-  compareState,
+  noVerdict,
   leadingVerdict,
   noteKeys,
   verdictChanged,
@@ -237,7 +237,8 @@ describe("the catalog verdict chip and the compare drawer agree on every catalog
     const chip = verdict({ ...value, deploy_key: "d" });
     const compare = result(chip, chip);
     expect(verdictCode(chip)).toBe(state);
-    expect(compareState(compare, { deployKind: "deploy" })).toBe(verdictCode(chip));
+    expect(noVerdict(compare, { deployKind: "deploy" })).toBeFalsy();
+    expect(verdictCode(leadingVerdict(compare)!)).toBe(verdictCode(chip));
   });
   it("pre_existing", () => {
     const chip = verdict({ state: "pre_existing", verdict: undefined, deploy_key: "pre" });
@@ -250,7 +251,7 @@ describe("the catalog verdict chip and the compare drawer agree on every catalog
     compare.arms.b = { ...compare.arms.b, version: "" };
     expect(verdictCode(chip)).toBe("pre_existing");
     expect(verdictCode(leadingVerdict(compare)!)).toBe("first_version");
-    expect(compareState(compare, { deployKind: "pre_existing" })).toBe("pre_existing");
+    expect(noVerdict(compare, { deployKind: "pre_existing" })).toBe("pre_existing");
   });
 });
 describe("a version seen before is never a First version", () => {

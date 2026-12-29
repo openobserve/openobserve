@@ -439,7 +439,7 @@ describe("usePrebuiltDestinations", () => {
       });
     });
 
-    it("refuses a ServiceNow login holding a ref before sending, since it is base64-encoded here", async () => {
+    it("refuses a ServiceNow password ref before sending on an OSS build, which has no store", async () => {
       const { testDestination } = usePrebuiltDestinations();
       const result = await testDestination("servicenow", {
         instanceUrl: "https://acme.service-now.com/api/now/table/incident",
@@ -447,6 +447,17 @@ describe("usePrebuiltDestinations", () => {
         password: "{{secrets.SNOW_PASSWORD}}",
       });
       expect(result.success).toBe(false);
+      expect(result.error).toBe("This field can't hold a secret.");
+      expect(mockDestTest).not.toHaveBeenCalled();
+    });
+
+    it("refuses a ServiceNow username holding a ref before sending", async () => {
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("servicenow", {
+        instanceUrl: "https://acme.service-now.com/api/now/table/incident",
+        username: "{{secrets.SNOW_USER}}",
+        password: "typed",
+      });
       expect(result.error).toBe("This field can't hold a secret.");
       expect(mockDestTest).not.toHaveBeenCalled();
     });
@@ -491,6 +502,24 @@ describe("usePrebuiltDestinations", () => {
       expect(lastTestResult.value?.success).toBe(false);
     });
 
+    it.each([
+      ["insecure_transport", "A secret is sent only over https."],
+      [undefined, "server text"],
+      ["some_new_code", "server text"],
+    ])("a Test refused with secret_error %s shows %s", async (secret_error, text) => {
+      mockGetSystemTemplates.mockResolvedValue({ data: [] });
+      mockDestTest.mockRejectedValue(
+        Object.assign(new Error("Request failed with status code 400"), {
+          response: { status: 400, data: { message: "server text", secret_error } },
+        }),
+      );
+
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("slack", makeSlackCredentials());
+
+      expect(result).toMatchObject({ success: false, error: text });
+    });
+
     it("sets isTestInProgress to false even when an error is thrown", async () => {
       mockDestTest.mockRejectedValue(new Error("timeout"));
 
@@ -512,6 +541,39 @@ describe("usePrebuiltDestinations", () => {
       const callArg = mockDestTest.mock.calls[0][0];
       expect(callArg.data.type).toBe("email");
       expect(Array.isArray(callArg.data.recipients)).toBe(true);
+    });
+
+    it.each(["ops", undefined])("tests every type under the saved name %s", async (name) => {
+      mockDestTest.mockResolvedValue({ data: { success: true } });
+      mockJiraSetup.mockResolvedValue({ data: { key: "OPS-1", url: "https://jira/OPS-1" } });
+      mockGetByName.mockResolvedValue({ data: { name: "raw", type: "http", body: "{}" } });
+      const { testDestination, testCustomDestination } = usePrebuiltDestinations();
+      const jira = {
+        deployment: "data_center",
+        url: "https://jira.example.com",
+        token: "t",
+        projectKey: "OPS",
+        issueTypeId: "1",
+      };
+
+      await testDestination("slack", makeSlackCredentials(), undefined, name);
+      await testDestination("email", { recipients: "a@example.com" }, undefined, name);
+      await testDestination("jira", jira, undefined, name);
+      await testCustomDestination({
+        url: "https://hooks.example.com/in",
+        method: "post",
+        headers: {},
+        skipTlsVerify: false,
+        template: "raw",
+        name,
+      });
+
+      expect(mockDestTest.mock.calls.map(([request]) => request.destination_name)).toEqual([
+        name,
+        name,
+        name,
+      ]);
+      expect(mockJiraSetup.mock.calls.map((call) => call[2])).toEqual([name]);
     });
 
     it("clears a stale test result on demand", async () => {
@@ -1089,6 +1151,7 @@ describe("usePrebuiltDestinations", () => {
           issue_type_id: "10004",
           fields: { customfield_10020: { id: "10101" } },
         }),
+        undefined,
       );
       expect(mockDestTest).not.toHaveBeenCalled();
       expect(result).toMatchObject({
@@ -1104,12 +1167,13 @@ describe("usePrebuiltDestinations", () => {
       });
       const { testDestination } = usePrebuiltDestinations();
       const saved = { ...jiraCloud, token: "", savedDestination: "jira-ops" };
-      const result = await testDestination("jira", saved);
+      const result = await testDestination("jira", saved, undefined, "jira-ops");
 
       expect(result).toMatchObject({ success: true });
       expect(mockJiraSetup).toHaveBeenCalledWith(
         "test-org",
         expect.objectContaining({ action: "test_issue", token: "", destination: "jira-ops" }),
+        "jira-ops",
       );
     });
 

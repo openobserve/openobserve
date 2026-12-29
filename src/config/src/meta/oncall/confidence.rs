@@ -33,7 +33,10 @@ use super::{
         status_rank,
     },
 };
-use crate::meta::alerts::rca_steering::STEER_ID_PREFIX;
+use crate::meta::{
+    ai::tool_glob::{as_agent_tool_glob, glob_matches},
+    alerts::rca_steering::STEER_ID_PREFIX,
+};
 
 pub const COMPARE_SERVICE_VERSIONS: &str = "CompareServiceVersions";
 
@@ -923,36 +926,6 @@ fn compile_rules(rules: &[ToolClassRule]) -> Result<Vec<CompiledRule>, String> {
             })
         })
         .collect()
-}
-
-/// `glob` with the agent's character rule for tool names, since a part's name went through it;
-/// the agent replaces each UTF-16 code unit.
-fn as_agent_tool_glob(glob: &str) -> String {
-    glob.encode_utf16()
-        .map(|unit| match u8::try_from(unit).map(char::from) {
-            Ok(c) if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '*') => c,
-            _ => '_',
-        })
-        .collect()
-}
-
-/// `*` is any run of characters, the rest literal, the whole name.
-fn glob_matches(glob: &str, name: &str) -> bool {
-    let parts: Vec<&str> = glob.split('*').collect();
-    let [first, .., last] = parts.as_slice() else {
-        return glob == name;
-    };
-    if !name.starts_with(first) || name.len() < first.len() + last.len() {
-        return false;
-    }
-    let mut at = first.len();
-    for middle in &parts[1..parts.len() - 1] {
-        match name[at..].find(middle) {
-            Some(found) => at += found + middle.len(),
-            None => return false,
-        }
-    }
-    name.len() - last.len() >= at && name.ends_with(last)
 }
 
 /// Server names are `[a-z0-9-]` only, so the server ends at the first `_`; servers the operator
@@ -3480,11 +3453,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_s_wide_character_is_two_underscores_as_the_agent_writes_it() {
-        assert_eq!(as_agent_tool_glob("a.é*😀_b-9"), "a__*___b-9");
-    }
-
-    #[test]
     fn a_part_name_splits_only_at_a_known_toolset() {
         let names: ToolsetNames = [
             "datadog",
@@ -3597,22 +3565,6 @@ mod tests {
             bad.names().split("t_x").is_some(),
             "a toolset with bad rules is still known"
         );
-    }
-
-    #[test]
-    fn globs_match_the_whole_name() {
-        for (glob, name, want) in [
-            ("*", "anything", true),
-            ("query_*", "query_prometheus", true),
-            ("*tempo*", "search_tempo_traces", true),
-            ("get-entity-*", "get-entity-by-id", true),
-            ("a*a", "a", false),
-            ("query_*", "my_query_x", false),
-            ("exact", "exact", true),
-            ("exact", "exactly", false),
-        ] {
-            assert_eq!(glob_matches(glob, name), want, "{glob} {name}");
-        }
     }
 
     const PASSED: [(&str, &str); 4] = [

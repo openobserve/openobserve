@@ -343,6 +343,8 @@ pub async fn save_in(
                     return Err(DestinationError::SecretRef("ref_typo"));
                 }
                 check_url_refs(&endpoint.url)?;
+                config::meta::servicenow::check(endpoint)
+                    .map_err(DestinationError::ServiceNowSignIn)?;
                 // Validate the URL (incl. DNS) before saving, so a fire never reaches an
                 // internal service through a destination saved with a malicious URL.
                 if let Err(e) =
@@ -1374,6 +1376,290 @@ mod tests {
         assert!(
             msg.contains("ingest-pipe"),
             "should name the pipeline: {msg}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_servicenow_sign_in_is_refused_before_the_write() {
+        meta_store().await;
+        let (org_id, name) = ("test_org_sn_sign_in", "sn");
+        let padded = ("X-SN-ApiKey ".to_string(), "{{secrets.K}}".to_string());
+        for (method, headers, expected) in [
+            ("basic", None, "servicenow_username"),
+            ("api_key", Some([padded].into()), "spaces"),
+        ] {
+            let mut dest = http_destination(org_id, name, "https://acme.service-now.invalid/x");
+            if let Module::Alert {
+                destination_type: DestinationType::Http(endpoint),
+                ..
+            } = &mut dest.module
+            {
+                endpoint.destination_type = Some("servicenow".into());
+                endpoint
+                    .metadata
+                    .insert("servicenow_auth".into(), method.into());
+                endpoint.headers = headers;
+            }
+            let refused = save("", dest, true).await.unwrap_err();
+            assert!(
+                matches!(&refused, DestinationError::ServiceNowSignIn(why)
+                    if why.contains(expected)),
+                "{refused:?}"
+            );
+            let stored = infra::table::destinations::get(org_id, name).await;
+            assert!(stored.unwrap().is_none(), "nothing was written");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn every_servicenow_sender_gets_the_basic_credential_the_store_resolved() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, fetch_audits, licensed, local_secret, save_destination_refs,
+        };
+
+        use crate::alerts::notifications::{secret_headers, test_send};
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("sn_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "SN_PW", "pw-1234").await;
+        let mut dest = http_destination(&org, "sn", "https://acme.service-now.invalid/incident");
+        let Module::Alert {
+            destination_type, ..
+        } = &mut dest.module
+        else {
+            unreachable!()
+        };
+        let DestinationType::Http(endpoint) = destination_type else {
+            unreachable!()
+        };
+        endpoint.destination_type = Some("servicenow".into());
+        endpoint.metadata = [
+            ("servicenow_auth", "basic"),
+            ("servicenow_username", "abcd"),
+            ("servicenow_password", "{{secrets.SN_PW}}"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+        let (endpoint, sn) = (endpoint.clone(), destination_type.clone());
+        save_destination_refs(&org, &dest).await;
+
+        let credential = config::utils::base64::encode("abcd:pw-1234");
+        let sent = |endpoint: &Endpoint| {
+            let headers = endpoint.headers.clone().unwrap_or_default();
+            assert_eq!(headers["Authorization"], format!("Basic {credential}"));
+            assert!(!endpoint.metadata.contains_key("servicenow_password"));
+            Ok(format!("saw {credential}"))
+        };
+        let fired = secret_headers::send_resolved(&org, "sn", &sn, async |sn| match sn {
+            DestinationType::Http(endpoint) => sent(endpoint),
+            _ => unreachable!(),
+        });
+        assert_eq!(licensed(fired).await.unwrap(), "saw [REDACTED]");
+        let closed = secret_headers::send_endpoint(&org, "sn", &endpoint, async |e| sent(e));
+        assert_eq!(licensed(closed).await.unwrap(), "saw [REDACTED]");
+
+        // An unsaved form names no row, so the saver's use right is what lets it resolve.
+        let form = licensed(as_admin(async {
+            secret_headers::check_unsent(&org, "u", "", &sn).await?;
+            secret_headers::resolve_send_type(&org, "", &sn).await
+        }));
+        let (form, values) = form.await.unwrap().expect("a resolved form");
+        let body = test_send::render_form_body(
+            &org,
+            r#"{"who":"{servicenow_username}","pw":"{servicenow_password}"}"#,
+            &sn,
+            &form,
+        );
+        assert_eq!(body, r#"{"who":"abcd","pw":"{servicenow_password}"}"#);
+        let DestinationType::Http(form) = form else {
+            unreachable!()
+        };
+        sent(&form).unwrap();
+        let shown = values.redactor().redact("abcd:pw-1234");
+        assert_eq!(shown, "[REDACTED]");
+
+        let spec = config::meta::alerts::content_spec::ContentSpec {
+            title: "t".into(),
+            body: "b".into(),
+            ..Default::default()
+        };
+        let kind = config::meta::alerts::notification_kind::NotificationKind::Alert;
+        let tested = test_send(&org, "u", "sn", &sn, &spec, kind);
+        let (tested, audits) = licensed(fetch_audits(as_admin(tested))).await;
+        let why = tested.expect_err("the host does not exist").to_string();
+        assert!(!why.contains("not resolved"), "{why}");
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["slot"], "metadata.servicenow_password");
+    }
+
+    /// Answers as the ServiceNow Table API does: 401 unless signed in the way its path names.
+    #[cfg(feature = "enterprise")]
+    fn table_api(head: &str) -> String {
+        let signed = |name: &str, value: &str| {
+            head.lines().any(|line| {
+                line.split_once(": ")
+                    .is_some_and(|(n, v)| n.eq_ignore_ascii_case(name) && v == value)
+            })
+        };
+        let basic = format!("Basic {}", config::utils::base64::encode("abcd:p:w-1234"));
+        let allowed = match head.split('/').nth(1) {
+            Some("basic") => signed("authorization", &basic),
+            Some("key") => signed("x-sn-apikey", "k-1234") && !head.contains("authorization"),
+            _ => false,
+        };
+        let (status, body) = match (allowed, head.split(' ').next()) {
+            (false, _) => ("401 Unauthorized", r#"{"error":{},"status":"failure"}"#),
+            (true, Some("POST")) => ("201 Created", r#"{"result":{"sys_id":"a1"}}"#),
+            (true, _) => ("200 OK", r#"{"result":[{"sys_id":"a1"}]}"#),
+        };
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_stored_servicenow_secret_signs_the_alert_and_the_resolve_on_the_wire() {
+        use config::meta::alerts::{
+            content_spec::ContentSpec, notification_kind::NotificationKind,
+        };
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_member, licensed, local_secret, meta_store, save_destination_refs,
+        };
+
+        use crate::{
+            alerts::{
+                alert::send_http_notification,
+                notifications::{
+                    platform::{Platform, send_resolve},
+                    secret_headers,
+                    test_send::{TestSendError, test_send},
+                },
+            },
+            ssrf_test_support::{isolated, reply_server},
+        };
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_stored_servicenow_secret_signs_the_alert_and_the_resolve_on_the_wire"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ],
+            || async {
+                if !meta_store().await {
+                    return;
+                }
+                let org = format!("sn_{}", config::ider::ksuid().to_lowercase());
+                local_secret(&org, "GOOD_PW", "p:w-1234").await;
+                local_secret(&org, "BAD_PW", "wrong-1234").await;
+                local_secret(&org, "GOOD_KEY", "k-1234").await;
+                let (base, heads) = reply_server(table_api).await;
+                let spec = ContentSpec {
+                    title: "{alert_name}".into(),
+                    body: "{alert_name}".into(),
+                    ..Default::default()
+                };
+                let basic = |secret: &str| {
+                    let metadata = [
+                        ("servicenow_auth", "basic".to_string()),
+                        ("servicenow_username", "abcd".to_string()),
+                        ("servicenow_password", format!("{{{{secrets.{secret}}}}}")),
+                    ];
+                    metadata.map(|(k, v)| (k.to_string(), v)).into()
+                };
+                let key = [("servicenow_auth".to_string(), "api_key".to_string())].into();
+                let key_header = (
+                    "X-SN-ApiKey".to_string(),
+                    "{{secrets.GOOD_KEY}}".to_string(),
+                );
+                for (name, path, metadata, headers, refused) in [
+                    ("pw", "basic", basic("GOOD_PW"), None, None),
+                    ("key", "key", key, Some([key_header].into()), None),
+                    (
+                        "bad",
+                        "basic",
+                        basic("BAD_PW"),
+                        None,
+                        Some("username and password"),
+                    ),
+                ] {
+                    let mut dest =
+                        http_destination(&org, name, "https://acme.service-now.invalid/incident");
+                    let Module::Alert {
+                        destination_type, ..
+                    } = &mut dest.module
+                    else {
+                        unreachable!()
+                    };
+                    let DestinationType::Http(endpoint) = destination_type else {
+                        unreachable!()
+                    };
+                    endpoint.destination_type = Some("servicenow".into());
+                    endpoint.metadata = metadata;
+                    endpoint.headers = headers;
+                    let endpoint = endpoint.clone();
+                    save_destination_refs(&org, &dest).await;
+                    infra::table::destinations::put(dest).await.unwrap();
+                    let stored = DestinationType::Http(endpoint.clone());
+                    let tested = test_send(
+                        &org,
+                        "u@example.com",
+                        name,
+                        &stored,
+                        &spec,
+                        NotificationKind::Alert,
+                    );
+                    let tested = licensed(as_member(tested)).await.unwrap_err();
+                    // An unsigned test stops before it reaches the `.invalid` host.
+                    assert!(
+                        matches!(tested, TestSendError::DispatchFailed(_)),
+                        "{name}: {tested:?}"
+                    );
+                    assert!(!tested.to_string().contains("Not sent"), "{name}: {tested}");
+                    heads.lock().unwrap().clear();
+
+                    // The store refuses plain http, so only the last hop is turned to the stand-in.
+                    let local = |e: &Endpoint| Endpoint {
+                        url: format!("{base}/{path}/incident"),
+                        ..e.clone()
+                    };
+                    let fired = secret_headers::send_endpoint(&org, name, &endpoint, async |e| {
+                        send_http_notification(&local(e), "{}".into()).await
+                    });
+                    let fired = licensed(fired).await.map_err(|e| e.to_string());
+                    let closed = secret_headers::send_endpoint(&org, name, &endpoint, async |e| {
+                        send_resolve(Platform::ServiceNow, &local(e), "ep-1").await
+                    });
+                    let closed = licensed(closed).await.map_err(|e| e.to_string());
+
+                    for outcome in [&fired, &closed] {
+                        match refused {
+                            None => assert!(outcome.is_ok(), "{name}: {outcome:?}"),
+                            Some(why) => {
+                                let error = outcome.as_ref().unwrap_err();
+                                assert!(error.contains(why), "{name}: {error}");
+                                assert!(!error.contains("wrong-1234"), "{error}");
+                            }
+                        }
+                    }
+                    let methods: Vec<String> = heads
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|head| head.split(' ').next().unwrap_or_default().to_string())
+                        .collect();
+                    let expected: &[&str] = match refused {
+                        None => &["POST", "GET", "PATCH"],
+                        Some(_) => &["POST", "GET"],
+                    };
+                    assert_eq!(methods, expected, "{name}");
+                }
+            },
         );
     }
 

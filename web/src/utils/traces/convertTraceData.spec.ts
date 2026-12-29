@@ -15,7 +15,6 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  convertTraceData,
   convertTimelineData,
   convertTraceServiceMapData,
   convertServiceGraphToNetwork,
@@ -29,128 +28,6 @@ import { buildSyntheticServiceGraph } from "./__fixtures__/syntheticServiceGraph
 import { TREE_EDGE, TREE_LOOP_REACH, treeEdgeRenderer } from "./treeEdgeSeries";
 
 describe("convertTraceData", () => {
-  describe("convertTraceData", () => {
-    it("should convert trace data with UTC timezone", () => {
-      const props = {
-        data: [
-          {
-            x: [1609459200000, 1609459260000, 1609459320000], // timestamps
-            y: [100, 150, 200], // duration values in ms
-          },
-        ],
-      };
-      const timezone = "UTC";
-
-      const result = convertTraceData(props, timezone);
-
-      expect(result).toHaveProperty("options");
-      expect(result.options).toHaveProperty("series");
-      expect(result.options.series).toHaveLength(1);
-      expect(result.options.series[0].data).toHaveLength(3);
-      expect(result.options.series[0].data[0]).toEqual([1609459200000, 100]);
-      expect(result.options.series[0].data[1]).toEqual([1609459260000, 150]);
-      expect(result.options.series[0].data[2]).toEqual([1609459320000, 200]);
-    });
-
-    it("should convert trace data with non-UTC timezone", () => {
-      const props = {
-        data: [
-          {
-            x: [1609459200000],
-            y: [100],
-          },
-        ],
-      };
-      const timezone = "America/New_York";
-
-      const result = convertTraceData(props, timezone);
-
-      expect(result).toHaveProperty("options");
-      expect(result.options.series[0].data).toHaveLength(1);
-      // The timestamp should be converted to the specified timezone
-      expect(result.options.series[0].data[0][1]).toBe(100);
-    });
-
-    it("should handle empty data arrays", () => {
-      const props = {
-        data: [
-          {
-            x: [],
-            y: [],
-          },
-        ],
-      };
-      const timezone = "UTC";
-
-      const result = convertTraceData(props, timezone);
-
-      expect(result.options.series[0].data).toHaveLength(0);
-    });
-
-    it("should handle missing y values with default 0", () => {
-      const props = {
-        data: [
-          {
-            x: [1609459200000, 1609459260000],
-            y: [100], // Only one y value
-          },
-        ],
-      };
-      const timezone = "UTC";
-
-      const result = convertTraceData(props, timezone);
-
-      expect(result.options.series[0].data).toHaveLength(2);
-      expect(result.options.series[0].data[0]).toEqual([1609459200000, 100]);
-      expect(result.options.series[0].data[1]).toEqual([1609459260000, 0]); // Default to 0
-    });
-
-    it("should have correct chart configuration", () => {
-      const props = {
-        data: [{ x: [1609459200000], y: [100] }],
-      };
-      const timezone = "UTC";
-
-      const result = convertTraceData(props, timezone);
-
-      expect(result.options.backgroundColor).toBe("transparent");
-      expect(result.options.xAxis.type).toBe("time");
-      expect(result.options.yAxis.type).toBe("value");
-      expect(result.options.series[0].type).toBe("scatter");
-      expect(result.options.series[0].symbolSize).toBe(5);
-      expect(result.options.series[0].itemStyle.color).toBe("#7A80C2");
-    });
-
-    it("should have tooltip configuration", () => {
-      const props = {
-        data: [{ x: [1609459200000], y: [100] }],
-      };
-      const timezone = "UTC";
-
-      const result = convertTraceData(props, timezone);
-
-      expect(result.options.tooltip.show).toBe(true);
-      expect(result.options.tooltip.trigger).toBe("axis");
-      expect(result.options.tooltip).toHaveProperty("formatter");
-    });
-
-    it("should handle undefined data array", () => {
-      const props = {
-        data: [
-          {
-            x: undefined,
-            y: undefined,
-          },
-        ],
-      };
-      const timezone = "UTC";
-
-      const result = convertTraceData(props, timezone);
-
-      expect(result.options.series[0].data).toHaveLength(0);
-    });
-  });
-
   describe("convertTimelineData", () => {
     it("should convert timeline data correctly", () => {
       const props = {

@@ -129,6 +129,7 @@ const props = withDefaults(defineProps<SelectProps>(), {
   collapsibleGroups: false,
   pinSelectedInGroups: false,
   creatable: false,
+  selectAllChecked: undefined,
   labelKey: DEFAULT_OPTION_LABEL,
   valueKey: DEFAULT_OPTION_VALUE,
   iconKey: undefined,
@@ -710,21 +711,24 @@ const allSelected = computed(() => {
   return all.every((o: NormalizedOption) => selectedValues.value.includes(o.value));
 });
 
+const selectAllOn = computed(() => props.selectAllChecked ?? allSelected.value);
+
 const partiallySelected = computed(() => {
-  if (allSelected.value) return false;
+  if (selectAllOn.value) return false;
   return selectableOptions.value.some((o: NormalizedOption) =>
     selectedValues.value.includes(o.value),
   );
 });
 
 function toggleAllSelections() {
-  if (allSelected.value) {
+  if (selectAllOn.value) {
     emit("update:modelValue", []);
   } else {
     emit(
       "update:modelValue",
       selectableOptions.value.map((o: NormalizedOption) => o.value),
     );
+    emit("select-all");
   }
 }
 
@@ -817,11 +821,14 @@ const listboxScrollEl = ref<HTMLElement | null>(null);
 //     open, so typing always goes straight to the filter.
 const highlightedIndex = ref(-1);
 
-// Indices into filteredOptions the arrow keys land on: selectable items, plus action headers.
+// Indices into filteredOptions the arrow keys land on: selectable items, plus the headers that do something.
 const navigableIndices = computed(() =>
   filteredOptions.value
     .map((opt, i) => ({ opt, i }))
-    .filter(({ opt }) => isActionHeader(opt) || (!opt.header && !opt.disabled))
+    .filter(
+      ({ opt }) =>
+        isActionHeader(opt) || isCollapsibleHeader(opt) || (!opt.header && !opt.disabled),
+    )
     .map(({ i }) => i),
 );
 
@@ -884,8 +891,8 @@ function scrollHighlightedIntoView() {
 }
 
 function expandKeyTarget(key: string, opt: NormalizedOption): NormalizedOption | undefined {
-  if (opt.expandable) {
-    const expanded = isExpanded(opt.value);
+  if (opt.expandable || isCollapsibleHeader(opt)) {
+    const expanded = opt.header ? !isGroupCollapsed(opt.label) : isExpanded(opt.value);
     const toggles =
       key === "Enter" || (key === "ArrowRight" && !expanded) || (key === "ArrowLeft" && expanded);
     return toggles ? opt : undefined;
@@ -894,14 +901,15 @@ function expandKeyTarget(key: string, opt: NormalizedOption): NormalizedOption |
   return filteredOptions.value.find((o) => toRekaString(o.value) === opt.parentKey);
 }
 
-// Enter toggles an expandable row, Right expands it, Left collapses it (or its row from a nested option).
+// Enter toggles an expandable row or a collapsible header, Right expands it, Left collapses it (or its row from a nested option).
 function handleExpandKey(e: KeyboardEvent): boolean {
   if (isSearching.value) return false;
   const opt = filteredOptions.value[highlightedIndex.value];
   const target = opt ? expandKeyTarget(e.key, opt) : undefined;
   if (!target) return false;
   e.preventDefault();
-  toggleExpanded(target.value);
+  if (target.header) toggleGroup(target.label);
+  else toggleExpanded(target.value);
   // Runs after the filteredOptions watcher has reset the highlight.
   nextTick(() => {
     highlightedIndex.value = filteredOptions.value.indexOf(target);
@@ -917,6 +925,11 @@ function isRichHeader(opt: NormalizedOption): boolean {
 
 function isActionHeader(opt: NormalizedOption): boolean {
   return opt.header && Boolean(opt.headerAction);
+}
+
+// A search shows every group open, so its headers have nothing to toggle then.
+function isCollapsibleHeader(opt: NormalizedOption): boolean {
+  return props.collapsibleGroups && opt.header && !isRichHeader(opt) && !isSearching.value;
 }
 
 // Rows outside the virtual window are not in the DOM, so scrollIntoView alone cannot reach them.
@@ -1399,6 +1412,7 @@ const fieldWidthClass = computed(() => {
     ]"
   >
     <!-- Label -->
+    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- a label click opens the list; the trigger it names opens from the keyboard -->
     <label
       v-if="(label || $slots.tooltip) && labelPosition !== 'inside'"
       :id="labelId"
@@ -1630,10 +1644,11 @@ const fieldWidthClass = computed(() => {
             :trap-focus="false"
             :disable-outside-pointer-events="false"
             :hide-when-detached="true"
+            :collision-padding="lgUp ? 0 : 8"
             :data-test="parentDataTest ? `${parentDataTest}-popover` : undefined"
             @open-auto-focus="handlePopoverOpenAutoFocus"
             :class="[
-              'z-10001 min-w-(--reka-popover-trigger-width)',
+              'z-10001 min-w-(--reka-popover-trigger-width) max-lg:max-w-[calc(100vw-1rem)]',
               'flex flex-col overflow-hidden',
               'rounded-default shadow-overlay border border-transparent',
               'bg-select-content-bg',
@@ -1680,7 +1695,7 @@ const fieldWidthClass = computed(() => {
                   role="checkbox"
                   tabindex="0"
                   :aria-label="t('components.select.toggleAllOptions')"
-                  :aria-checked="allSelected ? 'true' : partiallySelected ? 'mixed' : 'false'"
+                  :aria-checked="selectAllOn ? 'true' : partiallySelected ? 'mixed' : 'false'"
                   :class="[
                     'relative flex w-full shrink-0 items-center gap-2',
                     'py-1.5 ps-3 pe-3 text-sm',
@@ -1700,14 +1715,14 @@ const fieldWidthClass = computed(() => {
                     :class="[
                       'flex shrink-0 items-center justify-center',
                       'rounded-checkbox size-3.5 border transition-colors',
-                      allSelected
+                      selectAllOn
                         ? 'bg-checkbox-checked-bg border-checkbox-checked-border'
                         : 'bg-checkbox-bg border-checkbox-border',
                     ]"
                     aria-hidden="true"
                   >
                     <svg
-                      v-if="allSelected"
+                      v-if="selectAllOn"
                       xmlns="http://www.w3.org/2000/svg"
                       viewBox="0 0 12 12"
                       fill="none"
@@ -1788,12 +1803,18 @@ const fieldWidthClass = computed(() => {
                          renders each flex as a sibling, so a real ListboxGroup
                          can't wrap its items. Render a plain styled header
                          instead of misusing ListboxGroup/Label ARIA roles. -->
+                      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- arrows reach the header from the search input and Enter toggles it -->
                       <div
                         v-else-if="filteredOptions[vRow.index].header"
                         :class="[
                           'text-select-item-text flex h-full w-full px-3 py-1 text-xs font-bold select-none',
                           collapsibleGroups
-                            ? 'bg-surface-subtle cursor-pointer items-center gap-1'
+                            ? [
+                                vRow.index === highlightedIndex
+                                  ? 'bg-select-item-hover-bg'
+                                  : 'bg-surface-subtle',
+                                'cursor-pointer items-center gap-1',
+                              ]
                             : 'bg-select-content-bg pointer-events-none',
                           groupHeaderClass,
                         ]"
@@ -1816,6 +1837,7 @@ const fieldWidthClass = computed(() => {
                       </div>
 
                       <!-- Not a ListboxItem, so Reka can never select it; mousedown.prevent keeps focus in the search input. -->
+                      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- arrows reach the row from the search input and Enter toggles it -->
                       <div
                         v-else-if="filteredOptions[vRow.index].expandable"
                         :data-test="parentDataTest ? `${parentDataTest}-expand` : undefined"
@@ -1848,6 +1870,7 @@ const fieldWidthClass = computed(() => {
                            Checkbox clicks (marked by @pointerdown on the checkbox span)
                            fall through to Reka for normal toggle. Row/label clicks replace
                            the whole selection with just this item and close the dropdown. -->
+                      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- Enter in the search input picks the highlighted option -->
                       <div
                         v-else
                         class="contents"

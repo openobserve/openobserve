@@ -19,7 +19,6 @@ import { gt } from "@/types/i18n";
 import {
   applyGraphCollapse,
   GROUP_PREFIX,
-  groupKind,
   type GEdge,
   type GNode,
 } from "@/utils/traces/applyGraphCollapse";
@@ -398,7 +397,7 @@ describe("foldIncidentNeighbours", () => {
     const before = ids(foldIncidentNeighbours(g, options())).filter(isFoldId).sort();
     const after = ids(foldIncidentNeighbours(reordered, options())).filter(isFoldId).sort();
     expect(after).toEqual(before);
-    for (const id of before) expect(groupKind(id)).toBe("fold");
+    for (const id of before) expect(id.startsWith(`${GROUP_PREFIX}fold__`)).toBe(true);
   });
 
   it("leaves a fold's members unfolded when a service already holds its id", () => {

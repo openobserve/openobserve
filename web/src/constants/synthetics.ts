@@ -285,7 +285,6 @@ export const VALUE_LABEL_KEYS: Record<string, I18nKey> = {
  * ever shorten the step — which is why the editor says so rather than leaving the
  * below-default warning looking like a malfunction (SE-20).
  */
-export const MIN_STEP_TIMEOUT_MS = 100;
 export const MAX_STEP_TIMEOUT_MS = 60000;
 
 // ── Settle budget (spec P3.3, P3.4.3) ────────────────────────────────────
@@ -297,11 +296,6 @@ export const MAX_SETTLE_BUDGET_MS = 60000;
 
 /** Mirrors the server's MAX_ENVIRONMENTS_PER_CHECK — job volume is envs × locations × devices. */
 export const MAX_CHECK_ENVIRONMENTS = 5;
-
-// ── Value field widths ───────────────────────────────────────────────────
-export const VALUE_WIDTH_MAP: Record<string, string> = {
-  wait: "w-50!",
-};
 
 // ── Check type picker cards ───────────────────────────────────────────────
 

@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
-import { ToString, byString, deepKeys } from "./json";
+import { ToString, byString } from "./json";
 
 describe("JSON Utilities", () => {
   describe("ToString", () => {
@@ -189,137 +189,6 @@ describe("JSON Utilities", () => {
     it("should strip leading dots from path", () => {
       expect(byString(testObject, ".a2")).toBe("334");
       expect(byString(testObject, ".a1.b2")).toBe("1");
-    });
-  });
-
-  describe("deepKeys", () => {
-    it("should return empty array for non-objects", () => {
-      expect(deepKeys("string")).toEqual([]);
-      expect(deepKeys(123)).toEqual([]);
-      expect(deepKeys(null)).toEqual([]);
-      expect(deepKeys(undefined)).toEqual([]);
-      expect(deepKeys(true)).toEqual([]);
-    });
-
-    it("should return keys for simple objects", () => {
-      const simple = { a: "1", b: "2", c: "3" };
-      const keys = deepKeys(simple);
-      expect(keys).toContain("a");
-      expect(keys).toContain("b");
-      expect(keys).toContain("c");
-      expect(keys).toHaveLength(3);
-    });
-
-    it("should return nested keys with dot notation", () => {
-      const nested = {
-        a: {
-          b: {
-            c: "value",
-          },
-        },
-        d: "direct",
-      };
-      const keys = deepKeys(nested);
-      expect(keys).toContain("a.b.c");
-      expect(keys).toContain("d");
-    });
-
-    it("should handle objects with array values", () => {
-      const withArray = {
-        items: ["a", "b", "c"],
-        settings: {
-          theme: "dark",
-        },
-      };
-      const keys = deepKeys(withArray);
-      expect(keys).toContain("items");
-      expect(keys).toContain("settings.theme");
-    });
-
-    it("should handle empty objects", () => {
-      const empty = {};
-      expect(deepKeys(empty)).toEqual([]);
-    });
-
-    it("should handle objects with empty nested objects", () => {
-      const withEmpty = {
-        a: {},
-        b: "value",
-        c: {
-          d: {},
-        },
-      };
-      const keys = deepKeys(withEmpty);
-      expect(keys).toContain("a");
-      expect(keys).toContain("b");
-      expect(keys).toContain("c.d");
-    });
-
-    it("should handle objects with null/undefined values", () => {
-      const withNulls = {
-        a: null,
-        b: undefined,
-        c: {
-          d: null,
-          e: "value",
-        },
-      };
-      const keys = deepKeys(withNulls);
-      expect(keys).toContain("a");
-      expect(keys).toContain("b");
-      expect(keys).toContain("c.e");
-    });
-
-    it("should handle deeply nested objects", () => {
-      const deepNested = {
-        level1: {
-          level2: {
-            level3: {
-              level4: {
-                value: "deep",
-              },
-            },
-          },
-        },
-      };
-      const keys = deepKeys(deepNested);
-      expect(keys).toContain("level1.level2.level3.level4.value");
-    });
-
-    it("should handle mixed data types", () => {
-      const mixed = {
-        string: "text",
-        number: 42,
-        boolean: true,
-        array: [1, 2, 3],
-        object: {
-          nested: "value",
-        },
-        nullValue: null,
-      };
-      const keys = deepKeys(mixed);
-      expect(keys).toContain("string");
-      expect(keys).toContain("number");
-      expect(keys).toContain("boolean");
-      expect(keys).toContain("array");
-      expect(keys).toContain("object.nested");
-      expect(keys).toContain("nullValue");
-    });
-
-    it("should handle objects with length property", () => {
-      const withLength = {
-        data: "test",
-        length: 4,
-        nested: {
-          length: 0,
-          value: "nested",
-        },
-      };
-      const keys = deepKeys(withLength);
-      expect(keys).toContain("data");
-      expect(keys).toContain("length");
-      expect(keys).toContain("nested.length");
-      expect(keys).toContain("nested.value");
     });
   });
 });
