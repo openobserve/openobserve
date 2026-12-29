@@ -43,7 +43,7 @@ export interface TurnFailures {
   calls: FailedSpan[];
 }
 
-/** Rows one failed-span query reads; the counts come from the turn summaries, never from these rows. */
+/** Failed spans one query reads at least; a chunk's limit is never below its turns' failed-span count. */
 export const FAILED_SPANS_LIMIT = 500;
 
 const ROOT_SQL = "(reference_parent_span_id IS NULL OR reference_parent_span_id = '')";
@@ -56,6 +56,7 @@ export function failedSpansSql(
   stream: string,
   traceIds: string[],
   columns: ReadonlySet<string>,
+  limit = FAILED_SPANS_LIMIT,
 ): string {
   const errorText = spanErrorTextSql(columns) ?? "''";
   const isRoot = columns.has("reference_parent_span_id")
@@ -71,7 +72,7 @@ export function failedSpansSql(
     FROM ${quoteStream(stream)}
     WHERE span_status = 'ERROR' AND trace_id IN (${traceIds.map(sqlLiteral).join(",")})
     ORDER BY start_time ASC
-    LIMIT ${FAILED_SPANS_LIMIT}
+    LIMIT ${limit}
   `);
 }
 

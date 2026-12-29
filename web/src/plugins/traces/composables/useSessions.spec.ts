@@ -1000,3 +1000,27 @@ describe("useSessions — cancelAll", () => {
     expect(mockCancelAll).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("useSessions — fetchTurnFailedSpans", () => {
+  it("reads every failed span of a long session, however many there are", async () => {
+    // 120 turns of 9 failed calls and a failed last LLM call: 1,200 rows, more than one query's floor.
+    const turns = Array.from({ length: 120 }, (_, i) => ({
+      traceId: `t${String(i).padStart(3, "0")}`,
+      status: "error" as const,
+      failedCalls: 9,
+    }));
+    mockExecuteQuery.mockImplementation(async (sql: string) => {
+      const ids = [...sql.matchAll(/'(t\d{3})'/g)].map((m) => m[1]);
+      expect(ids.length * 10).toBeLessThanOrEqual(Number(/LIMIT (\d+)/.exec(sql)![1]));
+      return ids.flatMap((id) =>
+        Array.from({ length: 10 }, (_, n) => ({ trace_id: id, span_id: `${id}-${n}` })),
+      );
+    });
+
+    const { fetchTurnFailedSpans } = useSessions();
+    const spans = await fetchTurnFailedSpans("llm", turns, 1000, 2000, new Set());
+
+    expect(mockExecuteQuery.mock.calls.length).toBeGreaterThan(1);
+    expect(spans).toHaveLength(1200);
+  });
+});

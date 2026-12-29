@@ -24,7 +24,12 @@ import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { compactSql } from "../config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { unpricedFields } from "../llmDataTrust.utils";
-import { failedSpansSql, toFailedSpan, type FailedSpan } from "../utils/turnFailures";
+import {
+  FAILED_SPANS_LIMIT,
+  failedSpansSql,
+  toFailedSpan,
+  type FailedSpan,
+} from "../utils/turnFailures";
 
 export interface SessionDetail {
   sessionId: string;
@@ -677,15 +682,26 @@ export function useSessions() {
   /** The failed spans of the given turns, read when the session opens; `columns` are the stream's text columns. */
   async function fetchTurnFailedSpans(
     streamName: string,
-    traceIds: string[],
+    turns: Pick<SessionTraceRow, "traceId" | "status" | "failedCalls">[],
     startTime: number,
     endTime: number,
     columns: ReadonlySet<string>,
   ): Promise<FailedSpan[]> {
-    if (!streamName || !traceIds.length || !startTime || !endTime) return [];
-    const sql = failedSpansSql(streamName, traceIds, columns);
-    const rows = await executeQuery(sql, startTime, endTime);
-    return (rows || []).map(toFailedSpan);
+    if (!streamName || !turns.length || !startTime || !endTime) return [];
+    // A turn's failed spans are its failed calls plus the span that failed it, so no chunk is cut.
+    const chunks = chunkTurnsBySpans(
+      turns.map((tr) => ({
+        traceId: tr.traceId,
+        spanCount: tr.failedCalls + (tr.status === "error" ? 1 : 0),
+      })),
+      FAILED_SPANS_LIMIT,
+    );
+    const pages = await Promise.all(
+      chunks.map(({ traceIds, limit }) =>
+        executeQuery(failedSpansSql(streamName, traceIds, columns, limit), startTime, endTime),
+      ),
+    );
+    return pages.flatMap((rows) => (rows || []).map(toFailedSpan));
   }
 
   /** Cancels the list fetch and every request of this instance; the list keeps its previous rows. */

@@ -1747,9 +1747,8 @@ impl LatestSessionSort {
     }
 }
 
-/// What the Status sort ranks a session by, as its badge reads: 2 failed, 1 failed calls
-/// only, 0 clean. Whether a turn's last LLM call failed needs its trace grouped, which the
-/// page query does not do, so the failed sessions are read first.
+/// The Status sort's rank: 2 failed, 1 failed calls only, 0 clean. A last-call failure needs
+/// per-trace grouping, which the page query lacks, so the failed sessions are read first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StatusRank {
     /// The window's failed sessions.

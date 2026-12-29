@@ -2054,27 +2054,29 @@ function streamTextColumns(stream: string): Promise<Set<string>> {
       .then((schema: { schema?: { name: string; type?: string }[] } | null) =>
         textColumns(schema?.schema ?? []),
       )
-      .catch(() => new Set<string>());
+      .catch((e) => {
+        // A failed read is not kept, so the next load reads the schema and the error text again.
+        if (streamColumns?.columns === columns) streamColumns = null;
+        throw e;
+      });
     streamColumns = { stream, columns };
   }
   return streamColumns.columns;
 }
 
 async function loadFailedSpans() {
-  const pending = traces.value
-    .filter(
-      (tr) =>
-        (tr.status === "error" || tr.failedCalls > 0) && !failedSpansRequested.has(tr.traceId),
-    )
-    .map((tr) => tr.traceId);
-  if (!pending.length) return;
+  const turns = traces.value.filter(
+    (tr) => (tr.status === "error" || tr.failedCalls > 0) && !failedSpansRequested.has(tr.traceId),
+  );
+  if (!turns.length) return;
+  const pending = turns.map((tr) => tr.traceId);
   for (const id of pending) failedSpansRequested.add(id);
   const gen = spanGen;
   try {
     const columns = await streamTextColumns(streamName.value);
     const rows = await fetchTurnFailedSpans(
       streamName.value,
-      pending,
+      turns,
       sessionEvaluationRange.value.startTime,
       sessionEvaluationRange.value.endTime,
       columns,

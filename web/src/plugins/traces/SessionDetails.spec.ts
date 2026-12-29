@@ -10,6 +10,7 @@ const mockFetchSession = vi.fn();
 const mockFetchTurnDetail = vi.fn();
 const mockFetchSessionSpans = vi.fn();
 const mockFetchTurnFailedSpans = vi.fn();
+const mockGetStream = vi.fn();
 const mockCancelAll = vi.fn();
 const mockMappingGet = vi.fn();
 const mockStripHarness = vi.fn();
@@ -61,7 +62,7 @@ vi.mock("./composables/useSessions", () => ({
 
 vi.mock("@/composables/useStreams", () => ({
   default: vi.fn(() => ({
-    getStream: vi.fn(async () => ({ schema: [{ name: "status_message", type: "Utf8" }] })),
+    getStream: mockGetStream,
   })),
 }));
 
@@ -319,6 +320,7 @@ beforeEach(() => {
   });
   mockFetchSessionSpans.mockResolvedValue([makeSpan()]);
   mockFetchTurnFailedSpans.mockResolvedValue([]);
+  mockGetStream.mockResolvedValue({ schema: [{ name: "status_message", type: "Utf8" }] });
   mockMappingGet.mockRejectedValue(new Error("not enterprise"));
 });
 
@@ -1522,7 +1524,9 @@ describe("SessionDetails — failed calls", () => {
     const wrapper = await mountComponent();
 
     // Only turns that failed or have failed calls are read.
-    expect(mockFetchTurnFailedSpans.mock.calls[0][1]).toEqual(["trace-xyz"]);
+    expect(
+      mockFetchTurnFailedSpans.mock.calls[0][1].map((tr: { traceId: string }) => tr.traceId),
+    ).toEqual(["trace-xyz"]);
     const row = wrapper.find(turnRowSelector());
     expect(row.classes()).toContain("bg-surface-base");
     const strip = wrapper.get('[data-test="session-turn-failed-calls-trace-xyz"]');
@@ -1584,5 +1588,25 @@ describe("SessionDetails — failed calls", () => {
     await flushPromises();
     expect(wrapper.find(turnRowSelector("with-calls")).exists()).toBe(true);
     expect(wrapper.find(turnRowSelector("clean")).exists()).toBe(false);
+  });
+});
+
+describe("SessionDetails — failed calls after a failed schema read", () => {
+  it("reads the schema again on the next load instead of keeping the failure", async () => {
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ failedCalls: 1 }),
+      traces: [makeTrace({ failedCalls: 1 })],
+    });
+    mockGetStream.mockRejectedValueOnce(new Error("schema 503"));
+    const wrapper = await mountComponent();
+    expect(mockFetchTurnFailedSpans).not.toHaveBeenCalled();
+
+    await wrapper.get('[data-test="session-detail-refresh-btn"]').trigger("click");
+    await flushPromises();
+    await flushPromises();
+
+    expect(mockGetStream).toHaveBeenCalledTimes(2);
+    const columns = mockFetchTurnFailedSpans.mock.calls[0][4] as Set<string>;
+    expect([...columns]).toEqual(["status_message"]);
   });
 });
