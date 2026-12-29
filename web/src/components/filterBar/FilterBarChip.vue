@@ -70,12 +70,15 @@ const fieldLabel = computed<I18nText>(() => {
     : t("filterBar.chooseField");
 });
 
-const operatorLabel = computed<I18nText | undefined>(() =>
-  condition.value?.field
-    ? (bar?.operatorName(condition.value.operator) ??
-      operatorName(condition.value.operator, props.dialect, t))
-    : undefined,
-);
+const operatorLabel = computed<I18nText | undefined>(() => {
+  const node = condition.value;
+  if (!node?.field) return undefined;
+  if (node.isSpelling) {
+    const { is, not } = node.isSpelling;
+    return raw((node.operator === "neq" ? `${is} ${not}` : is).toLowerCase());
+  }
+  return bar?.operatorName(node.operator) ?? operatorName(node.operator, props.dialect, t);
+});
 
 const valueLabel = computed<I18nText | undefined>(() => {
   const node = condition.value;

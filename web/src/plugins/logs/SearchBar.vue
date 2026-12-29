@@ -1912,12 +1912,12 @@ import {
   mergeDeep,
   b64DecodeUnicode,
   getImageURL,
-  useLocalInterestingFields,
   timestampToTimezoneDate,
   b64EncodeUnicode,
   b64DecodeUnicodeSafe,
   buildDateTimeObject,
 } from "@/utils/zincutils";
+import { sqlSourcesFromAst } from "@/utils/logs/sqlSources";
 
 import savedviewsService from "@/services/saved_views";
 
@@ -1936,7 +1936,6 @@ import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
 import { searchFoundRows } from "@/utils/logs/searchOutcome";
-import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
   looksLikeSqlStatement,
@@ -2997,37 +2996,6 @@ export default defineComponent({
       getSuggestions();
     };
 
-    const getColumnNames = (parsedSQL: any) => {
-      const columnData = parsedSQL?.columns;
-      let columnNames = [];
-      for (const item of columnData) {
-        if (item.expr.type === "column_ref") {
-          columnNames.push(item.expr.column?.expr?.value);
-        } else if (item.expr.type === "aggr_func") {
-          if (
-            item.expr.args?.expr &&
-            Object.prototype.hasOwnProperty.call(item.expr.args.expr, "column")
-          ) {
-            columnNames.push(item.expr.args?.expr?.column?.value);
-          } else if (item.expr.args?.expr?.value) {
-            columnNames.push(item.expr.args?.expr?.value);
-          }
-        } else if (item.expr.type === "function") {
-          item.expr.args.value.map((val) => {
-            if (val.type === "column_ref") {
-              columnNames.push(val.column?.expr?.value);
-            }
-          });
-        }
-      }
-
-      if (parsedSQL?._next) {
-        columnNames = [...new Set([...columnNames, ...getColumnNames(parsedSQL._next)])];
-      }
-
-      return columnNames;
-    };
-
     const sqlStatementLookup = {
       hasStream: () => true,
       fieldsOf: (name: string) => {
@@ -3093,65 +3061,11 @@ export default defineComponent({
           searchObj.meta.sqlMode === true &&
           Object.hasOwn(parsedSQL, "from") &&
           isStreamFetched(searchObj.data.stream.streamType) &&
-          isStreamExists(value, searchObj.data.stream.streamType)
+          sqlSourcesFromAst(parsedSQL).sources.some((s) =>
+            isStreamExists(s, searchObj.data.stream.streamType),
+          )
         ) {
           setSelectedStreams(value);
-          // onStreamChange(value);
-        }
-        if (parsedSQL != undefined && parsedSQL?.columns?.length > 0) {
-          const columnNames = getColumnNames(parsedSQL);
-
-          searchObj.data.stream.interestingFieldList = [];
-
-          const defaultInterestingFields = new Set(
-            store.state?.zoConfig?.default_quick_mode_fields || [],
-          );
-
-          for (const col of columnNames) {
-            if (!searchObj.data.stream.interestingFieldList.includes(col) && col != "*") {
-              // searchObj.data.stream.interestingFieldList.push(col);
-              const localInterestingFields: any = useLocalInterestingFields();
-              let localFields: any = {};
-              if (localInterestingFields.value != null) {
-                localFields = localInterestingFields.value;
-              }
-              for (const stream of searchObj.data.stream?.selectedStreamFields || []) {
-                if (
-                  stream.name == col &&
-                  // A VRL-derived column must not be stored, nor persisted, as interesting.
-                  isSchemaBackedField(stream) &&
-                  !searchObj.data.stream.interestingFieldList.includes(col) &&
-                  col !== store.state.zoConfig?.timestamp_column
-                ) {
-                  const interestingFieldsCopy = [...searchObj.data.stream.interestingFieldList];
-
-                  searchObj.data.stream.interestingFieldList.push(col);
-
-                  if (!defaultInterestingFields.has(col)) {
-                    interestingFieldsCopy.push(col);
-                  }
-
-                  localFields[
-                    searchObj.organizationIdentifier + "_" + searchObj.data.stream.selectedStream[0]
-                  ] = interestingFieldsCopy;
-                }
-              }
-              useLocalInterestingFields(localFields);
-            }
-          }
-
-          // Add timestamp column to the interesting field list, as it is default interesting field
-          searchObj.data.stream.interestingFieldList.unshift(
-            store.state.zoConfig?.timestamp_column,
-          );
-
-          for (const item of searchObj.data.stream?.selectedStreamFields || []) {
-            if (searchObj.data.stream.interestingFieldList.includes(item.name)) {
-              item.isInterestingField = true;
-            } else {
-              item.isInterestingField = false;
-            }
-          }
         }
       }
       if (
@@ -3168,10 +3082,11 @@ export default defineComponent({
         if (
           (Object.hasOwn(parsedSQL, "from") || Object.hasOwn(parsedSQL, "select")) &&
           isStreamFetched(searchObj.data.stream.streamType) &&
-          isStreamExists(value, searchObj.data.stream.streamType)
+          sqlSourcesFromAst(parsedSQL).sources.some((s) =>
+            isStreamExists(s, searchObj.data.stream.streamType),
+          )
         ) {
           setSelectedStreams(value);
-          // onStreamChange(value);
         }
       }
 
@@ -3185,48 +3100,35 @@ export default defineComponent({
             console.log(e, "Logs: Error while parsing query");
           }
 
-          if (parsedQuery?.from?.length > 0) {
-            //this condition is to handle the with queries so for WITH queries the table name is not present in the from array it will be there in the with array
-            //the table which is there in from array is the temporary array
-            const tableName: string = !parsedQuery.with
-              ? parsedQuery.from[0].table || parsedQuery.from[0].expr?.ast?.from?.[0]?.table
-              : "";
-            if (
-              !searchObj.data.stream.selectedStream.includes(tableName) &&
-              tableName !== streamName
-            ) {
-              let streamFound = false;
-              searchObj.data.stream.selectedStream = [];
+          const queryStreams = sqlSourcesFromAst(parsedQuery).sources;
+          if (queryStreams.length > 0) {
+            const available = new Set(
+              (searchObj.data.streamResults.list ?? []).map(
+                (stream: { name: string }) => stream.name,
+              ),
+            );
+            const matched = queryStreams.filter((name) => available.has(name));
+            const current = searchObj.data.stream.selectedStream ?? [];
+            const matchesCurrent =
+              matched.length > 0
+                ? matched.length === current.length &&
+                  matched.every((name) => current.includes(name))
+                : current.length === 0 && queryStreams[0] === streamName;
+
+            if (!matchesCurrent) {
               searchObj.data.filterErrMsg = "";
-
-              streamName = tableName;
-              searchObj.data.streamResults.list.forEach((stream) => {
-                if (stream.name == streamName) {
-                  streamFound = true;
-                  let itemObj = {
-                    label: stream.name,
-                    value: stream.name,
-                  };
-
-                  // searchObj.data.stream.selectedStream = itemObj;
-                  searchObj.data.stream.selectedStream.push(itemObj.value);
-                  onStreamChange(searchObj.data.query, { origin: "editor" });
-                }
-              });
-
-              // Distinct from "no stream picked yet" (LogsNoStreamState): the
-              // query names a specific stream, and the frontend already has the
-              // full stream list, so it can tell the user which name is wrong
-              // instead of falling back to the generic "select a stream" empty
-              // state (which reads as if nothing was ever typed).
-              if (streamFound == false) {
+              if (matched.length > 0) {
+                searchObj.data.stream.selectedStream = [...matched];
+                streamName = matched[0];
+                onStreamChange(searchObj.data.query, { origin: "editor" });
+              } else {
+                // Distinct from "no stream picked yet": tell the user which typed stream name is missing.
+                streamName = queryStreams[0];
                 searchObj.data.stream.selectedStream = [];
                 searchObj.data.stream.selectedStreamFields = [];
-                if (tableName) {
-                  searchObj.data.filterErrMsg = t("logs.searchBar.streamNotFoundInQuery", {
-                    stream: tableName,
-                  });
-                }
+                searchObj.data.filterErrMsg = t("logs.searchBar.streamNotFoundInQuery", {
+                  stream: queryStreams[0],
+                });
               }
             }
           }

@@ -432,12 +432,6 @@ const useLogs = (t: TranslateFn) => {
   const restoreUrlQueryParams = async (_dashboardPanelData: any = null) => {
     searchObj.shouldIgnoreWatcher = true;
     const queryParams: any = router.currentRoute.value.query;
-    // Allow SQL mode queries without stream param (will be auto-detected from SQL)
-    if (!queryParams.stream && queryParams.sql_mode !== "true") {
-      searchObj.shouldIgnoreWatcher = false;
-      return;
-    }
-
     // A link that names only a stream (Command K) keeps the range in force instead of a NaN one.
     if (queryParams.period || (queryParams.from && queryParams.to)) {
       const date = {
@@ -454,6 +448,16 @@ const useLogs = (t: TranslateFn) => {
         queryParams.to = date.endTime;
       }
       searchObj.data.datetime = date;
+    }
+
+    if (queryParams.quick_mode !== undefined) {
+      searchObj.meta.quickMode = queryParams.quick_mode == "false" ? false : true;
+    }
+
+    // Allow SQL mode queries without stream param (will be auto-detected from SQL)
+    if (!queryParams.stream && queryParams.sql_mode !== "true") {
+      searchObj.shouldIgnoreWatcher = false;
+      return;
     }
 
     if (queryParams.query) {
@@ -698,7 +702,12 @@ const useLogs = (t: TranslateFn) => {
       }
       let expression = `${quotedField} ${operator} ${sqlLiteral(field_value)}`;
 
-      if (isNumericType(fieldType)) {
+      const isNumericLiteral = (value: string | number | boolean): boolean =>
+        typeof value === "number"
+          ? Number.isFinite(value)
+          : typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value.trim());
+
+      if (isNumericType(fieldType) && isNumericLiteral(field_value)) {
         expression = `${quotedField} ${operator} ${field_value}`;
       } else if (isBooleanType(fieldType)) {
         operator = action == "include" ? "is" : "is not";

@@ -81,4 +81,45 @@ describe("SearchBar — query references a stream that doesn't exist", () => {
 
     expect(wrapper.vm.searchObj.data.filterErrMsg).toBe("");
   });
+
+  it("selects the real stream of a WITH query when another stream was selected", () => {
+    wrapper.vm.searchObj.data.streamResults = { list: [{ name: "a" }, { name: "b" }] };
+    wrapper.vm.searchObj.data.stream.selectedStream = ["b"];
+    wrapper.vm.searchObj.meta.sqlMode = true;
+
+    wrapper.vm.updateQueryValue('WITH c AS (SELECT * FROM "a") SELECT * FROM c');
+
+    expect(wrapper.vm.searchObj.data.stream.selectedStream).toEqual(["a"]);
+    expect(wrapper.vm.searchObj.data.filterErrMsg).toBe("");
+  });
+
+  it("selects the real stream of a WITH query when no stream is selected", () => {
+    wrapper.vm.searchObj.data.streamResults = { list: [{ name: "a" }] };
+    wrapper.vm.searchObj.data.stream.selectedStream = [];
+
+    wrapper.vm.updateQueryValue('WITH c AS (SELECT * FROM "a") SELECT * FROM c');
+
+    expect(wrapper.vm.searchObj.data.stream.selectedStream).toEqual(["a"]);
+  });
+
+  it("selects both streams of a typed JOIN query", () => {
+    wrapper.vm.searchObj.data.streamResults = { list: [{ name: "a" }, { name: "b" }] };
+    wrapper.vm.searchObj.data.stream.selectedStream = ["a"];
+
+    wrapper.vm.updateQueryValue('SELECT * FROM "a" JOIN "b" ON "a".id = "b".id');
+
+    expect(wrapper.vm.searchObj.data.stream.selectedStream).toEqual(["a", "b"]);
+  });
+
+  it("keeps starred fields untouched while typing SQL in quick mode", () => {
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.meta.sqlMode = true;
+    wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "level" }, { name: "code" }];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["_timestamp", "level"];
+
+    wrapper.vm.updateQueryValue('SELECT code FROM "logs"');
+
+    expect(wrapper.vm.searchObj.data.stream.interestingFieldList).toEqual(["_timestamp", "level"]);
+  });
 });

@@ -1422,6 +1422,48 @@ describe("Use Logs Composable", () => {
 
       expect(wrapper.vm.getFilterExpressionByFieldType("code", "", action)).toBe(expression);
     });
+
+    it("quotes a formatted timestamp string on a numeric _timestamp field", () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      setupStreamSchema("_timestamp", "Int64");
+
+      expect(
+        wrapper.vm.getFilterExpressionByFieldType(
+          "_timestamp",
+          "2026-12-29 08:16:20.069",
+          "exclude",
+        ),
+      ).toBe("_timestamp != '2026-12-29 08:16:20.069'");
+      expect(
+        wrapper.vm.getFilterExpressionByFieldType("_timestamp", 1700000000000000, "exclude"),
+      ).toBe("_timestamp != 1700000000000000");
+    });
+
+    it("keeps a numeric literal unquoted on a numeric field", () => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      setupStreamSchema("code", "Int64");
+
+      expect(wrapper.vm.getFilterExpressionByFieldType("code", "500", "exclude")).toBe(
+        "code != 500",
+      );
+    });
+  });
+
+  describe("restoreUrlQueryParams without stream or query (#18680)", () => {
+    it("restores period and quick_mode even when stream and query are absent", async () => {
+      wrapper.vm.router.currentRoute.value.query = { period: "6h", quick_mode: "false" };
+      wrapper.vm.searchObj.meta.quickMode = true;
+
+      await wrapper.vm.restoreUrlQueryParams();
+
+      expect(wrapper.vm.searchObj.data.datetime).toEqual({
+        startTime: NaN,
+        endTime: NaN,
+        relativeTimePeriod: "6h",
+        type: "relative",
+      });
+      expect(wrapper.vm.searchObj.meta.quickMode).toBe(false);
+    });
   });
 });
 

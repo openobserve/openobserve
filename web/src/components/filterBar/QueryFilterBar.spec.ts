@@ -248,6 +248,13 @@ describe("QueryFilterBar", () => {
     expect(segment("level", "value").text()).toBe("(empty), warn");
   });
 
+  it("shows boolean IS / IS NOT with its real operator instead of = / !=", async () => {
+    mountBar({ modelValue: parseSqlFilter("flag is not true AND ok is true")! });
+    await flushPromises();
+    expect(segment("flag", "operator").text()).toBe("is not");
+    expect(segment("ok", "operator").text()).toBe("is");
+  });
+
   it("tells the host when Enter itself turned the text into a chip, after the tree update", async () => {
     const order: string[] = [];
     const state = mountBar({
