@@ -32,9 +32,16 @@ enum LockerStore {
 
 impl Locker {
     /// Fails with [`Error::LockLost`] once the lock is released, taken over or expired.
+    pub fn ensure_held(&self) -> Result<()> {
+        match &self.0 {
+            LockerStore::Nats(locker) => locker.owned_revision().map(|_| ()),
+        }
+    }
+
+    /// The fencing token of Service Signals. To check the lock, use [`Self::ensure_held`].
     pub async fn owned_revision(&self) -> Result<u64> {
         match &self.0 {
-            LockerStore::Nats(locker) => locker.owned_revision().await,
+            LockerStore::Nats(locker) => locker.owned_revision(),
         }
     }
 

@@ -134,7 +134,7 @@ impl Held {
     async fn is_owned(&self) -> bool {
         match self {
             Self::Local(_) | Self::Distributed(None) => true,
-            Self::Distributed(Some(locker)) => locker.owned_revision().await.is_ok(),
+            Self::Distributed(Some(locker)) => locker.ensure_held().is_ok(),
         }
     }
 }

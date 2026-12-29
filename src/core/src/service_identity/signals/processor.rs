@@ -105,7 +105,7 @@ pub(super) struct Ownership<'a> {
 impl Ownership<'_> {
     pub(super) async fn check(&self) -> Result<(), anyhow::Error> {
         if let Some(lock) = self.lock {
-            lock.owned_revision().await?;
+            lock.ensure_held()?;
         }
         Ok(())
     }

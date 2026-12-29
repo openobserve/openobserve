@@ -731,7 +731,7 @@ impl Locker {
     }
 
     /// Answers from what the keep-alive last wrote, without asking NATS.
-    pub(crate) async fn owned_revision(&self) -> Result<u64> {
+    pub(crate) fn owned_revision(&self) -> Result<u64> {
         let ended = *self.released.borrow() || *self.lost.borrow();
         self.lease
             .as_ref()
@@ -1397,7 +1397,7 @@ mod tests {
         ));
         let revision = bucket.update(&encoded, value, 0).await.unwrap();
         a.lease = Some(watch::channel(Lease { revision, expires }).1);
-        let old_generation = a.owned_revision().await.unwrap();
+        let old_generation = a.owned_revision().unwrap();
         let stale = config::meta::service_identity::AliasRow {
             alias_key: "same-window".into(),
             org_id: "fence".into(),
@@ -1416,12 +1416,12 @@ mod tests {
             canonical: "z".into(),
             ..stale.clone()
         };
-        assert_eq!(a.owned_revision().await.unwrap(), old_generation);
+        assert_eq!(a.owned_revision().unwrap(), old_generation);
         tokio::time::sleep(remaining(expires)).await;
-        assert!(a.owned_revision().await.is_err());
+        assert!(a.owned_revision().is_err());
         let mut b = Locker::new(&key);
         b.lock(5).await.unwrap();
-        let generation = b.owned_revision().await.unwrap();
+        let generation = b.owned_revision().unwrap();
         assert!(generation > old_generation);
         for conn in
             crate::table::service_versions::sqlite_and_postgres_for_tests("alias_fence_takeover")
@@ -1490,7 +1490,7 @@ mod tests {
         assert!(!*a.lost_signal().borrow());
         let mut stale_writes = 0;
         for _ in ["signals", "detail", "pods", "aliases", "offset"] {
-            if a.owned_revision().await.is_ok() {
+            if a.owned_revision().is_ok() {
                 stale_writes += 1;
             }
         }
@@ -1662,15 +1662,15 @@ mod tests {
         let key = format!("/held/{}", ider::generate());
         let (mut holder, mut other) = (Locker::new(&key), Locker::new(&key));
         assert!(holder.try_lock().await.unwrap());
-        let first = holder.owned_revision().await.unwrap();
+        let first = holder.owned_revision().unwrap();
         tokio::time::sleep(Duration::from_secs(LOCK_LEASE_SECS as u64 + 1)).await;
-        assert!(holder.owned_revision().await.unwrap() > first);
+        assert!(holder.owned_revision().unwrap() > first);
         assert!(!other.try_lock().await.unwrap());
         let err = other.lock(1).await.unwrap_err().to_string();
         let expected = format!("nats lock for key: /locker{key}, acquire timeout in 1s");
         assert!(err.contains(&expected), "{err}");
         holder.unlock().await.unwrap();
-        assert!(holder.owned_revision().await.is_err());
+        assert!(holder.owned_revision().is_err());
         assert!(!*holder.lost_signal().borrow());
     }
 
@@ -1682,14 +1682,14 @@ mod tests {
         for (ours, kept) in [(true, true), (false, false)] {
             let mut holder = Locker::new(&format!("/conflict/{}", ider::generate()));
             holder.lock(5).await.unwrap();
-            let revision = holder.owned_revision().await.unwrap();
+            let revision = holder.owned_revision().unwrap();
             let (bucket, encoded) = stored_at(&holder).await;
             // Ours stands for a renewal that landed although its answer never came back.
             let writer = if ours { &holder.lock_id } else { "another" };
             let (value, _) = new_lock_value(writer);
             let next = bucket.update(&encoded, value, revision).await.unwrap();
             tokio::time::sleep(LOCK_RENEW_INTERVAL + Duration::from_millis(500)).await;
-            assert_eq!(holder.owned_revision().await.ok(), kept.then_some(next));
+            assert_eq!(holder.owned_revision().ok(), kept.then_some(next));
             assert_eq!(*holder.lost_signal().borrow(), !kept);
             holder.unlock().await.unwrap();
             let mut next = Locker::new(&holder.key["/locker".len()..]);
@@ -1727,7 +1727,7 @@ mod tests {
         signal.expect("never lost").unwrap();
         let late = now_micros() - expires;
         assert!((0..300_000).contains(&late), "{late} us after the expiry");
-        assert!(holder.owned_revision().await.is_err());
+        assert!(holder.owned_revision().is_err());
     }
 
     #[tokio::test]
@@ -1797,7 +1797,7 @@ mod tests {
             let key = format!("/run/{}", ider::generate());
             let mut holder = Locker::new(&key);
             holder.lock(5).await.unwrap();
-            let revision = holder.owned_revision().await.unwrap();
+            let revision = holder.owned_revision().unwrap();
             let (bucket, encoded) = stored_at(&holder).await;
             let lock = Some(dist_lock::Locker::from(holder));
             let work = async {
@@ -2190,7 +2190,7 @@ mod tests {
             lock.lease = expires.map(|expires| watch::channel(Lease { revision, expires }).1);
             lock.released.send_replace(released);
             lock.lost.send_replace(lost);
-            let found = lock.owned_revision().await;
+            let found = lock.owned_revision();
             let case = format!("{expires:?} {released} {lost}");
             assert_eq!(matches!(found, Err(Error::LockLost(_))), !owned, "{case}");
             assert_eq!(found.ok(), owned.then_some(7), "{case}");
@@ -2255,7 +2255,7 @@ mod tests {
             .1,
         );
         let lock = Some(dist_lock::Locker::from(locker));
-        let work = async { anyhow::Ok(lock.as_ref().unwrap().owned_revision().await?) };
+        let work = async { anyhow::Ok(lock.as_ref().unwrap().ensure_held()?) };
         let error = lock.run(work).await.unwrap_err();
         assert!(
             matches!(error.downcast_ref(), Some(Error::LockLost(_))),

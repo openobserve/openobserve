@@ -91,7 +91,7 @@ impl Fence {
             || self.outer.as_deref().is_some_and(|outer| outer.holds(path))
     }
 
-    async fn check(&self) -> anyhow::Result<()> {
+    fn check(&self) -> anyhow::Result<()> {
         let mut next = Some(self);
         while let Some(fence) = next {
             if fence.lost.load(std::sync::atomic::Ordering::SeqCst) {
@@ -102,8 +102,7 @@ impl Fence {
                 .iter()
                 .filter_map(|lease| lease.as_ref().as_ref())
             {
-                let lost = *locker.lost().borrow();
-                if lost || locker.owned_revision().await.is_err() {
+                if locker.ensure_held().is_err() {
                     log::warn!(
                         "[SSO] the writer lock {} was lost before a commit",
                         locker.key()
@@ -128,7 +127,7 @@ pub fn email_domain(email: &str) -> Option<String> {
 /// so a stalled holder never commits after another writer took its lock; outside one, a no-op.
 pub async fn fence() -> anyhow::Result<()> {
     match FENCE.try_with(Arc::clone) {
-        Ok(fence) => fence.check().await,
+        Ok(fence) => fence.check(),
         Err(_) => Ok(()),
     }
 }
