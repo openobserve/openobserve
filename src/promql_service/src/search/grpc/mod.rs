@@ -307,7 +307,19 @@ async fn plan_search_groups(req: &cluster_rpc::MetricsQueryRequest) -> Result<Ve
 
     // 2. generate search group with max records stream
     let start_ts = std::time::Instant::now();
-    let cut = request_cut(req, &plan.window);
+    // no cut without streaming, or with an `@` pin on the WAL
+    let cut = if config::get_config()
+        .search
+        .feature_metrics_streaming_agg_enabled
+        && !query.query_exemplars
+        && !query.query_data
+        && !req.is_super_cluster
+        && plan.window.pinned.is_none()
+    {
+        wal_cut(start, end, step, micros(plan.window.ahead), wal_head())
+    } else {
+        None
+    };
     let memory_limit = memory_budget().quota(MemoryConsumer::DataFusionPool);
     let group_step = grouping_step(step, query.query_exemplars);
     let ranges = generate_search_groups(memory_limit, plan.files, start, end, group_step, cut)
@@ -496,28 +508,6 @@ async fn instant_need_wal(
         wal_start_time = wal_probe::wal_start_time(trace_id, &req.org_id, &streams).await;
     }
     Ok(window.reaches(query.end, request_floor(wal_start_time)))
-}
-
-/// Where the request splits off the WAL head, so that the older part can stream.
-fn request_cut(req: &cluster_rpc::MetricsQueryRequest, window: &SelectorWindow) -> Option<i64> {
-    let query = req.query.as_ref().unwrap();
-    // no cut without streaming, or with an `@` pin on the WAL
-    let streams = config::get_config()
-        .search
-        .feature_metrics_streaming_agg_enabled
-        && !query.query_exemplars
-        && !query.query_data
-        && !req.is_super_cluster;
-    if !streams || window.pinned.is_some() {
-        return None;
-    }
-    wal_cut(
-        query.start,
-        query.end,
-        query.step,
-        micros(window.ahead),
-        wal_head(),
-    )
 }
 
 /// The grid-aligned cut before the WAL head, `None` when the range does not straddle it.
@@ -1053,28 +1043,6 @@ mod tests {
                 "{query}"
             );
         }
-    }
-
-    #[test]
-    fn test_only_a_streaming_request_is_cut_at_the_wal_head() {
-        let window = selector_window(&promql::parse("m").unwrap());
-        let start = wal_head() - second_micros(3600);
-        let req = cluster_rpc::MetricsQueryRequest {
-            query: Some(stmt(start, now_micros(), second_micros(1))),
-            ..Default::default()
-        };
-        assert!(request_cut(&req, &window).is_some());
-
-        // `data` materializes the raw samples, so a cut gains it nothing
-        let mut data_req = req.clone();
-        data_req.query.as_mut().unwrap().query_data = true;
-        assert_eq!(request_cut(&data_req, &window), None);
-
-        let super_cluster_req = cluster_rpc::MetricsQueryRequest {
-            is_super_cluster: true,
-            ..req
-        };
-        assert_eq!(request_cut(&super_cluster_req, &window), None);
     }
 
     fn stmt(start: i64, end: i64, step: i64) -> cluster_rpc::MetricsQueryStmt {
