@@ -66,41 +66,26 @@ test.describe('Logs says how many rows of a page are not shown', () => {
     const droppedOnPage1 = Array.from({ length: PAGE_SIZE }, (_, k) => DROP_TOTAL - 1 - k).filter(
       (i) => i % 4 === 0,
     ).length;
-    await rows.expectChip(
-      `${droppedOnPage1} rows not shown`,
-      `${droppedOnPage1} rows were dropped by the VRL function`,
-    );
+    await rows.expectChip(`${droppedOnPage1} rows not shown`, `${droppedOnPage1} rows were dropped by the VRL function`);
   });
 
   test('A page of only all-NULL rows says so', async ({ page }) => {
     const rows = new LogsRowsNotShownPage(page);
     await rows.reportNullRows({ nullRows: PAGE_SIZE, hideHits: true });
-    await rows.open({
-      org: ORG,
-      stream: DROP_STREAM,
-      sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC`,
-    });
+    await rows.open({ org: ORG, stream: DROP_STREAM, sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC` });
     await rows.expectEmptyPageText('Every row on this page had only NULL values.');
   });
 
   test('A page with some all-NULL rows counts them in the chip', async ({ page }) => {
     const rows = new LogsRowsNotShownPage(page);
     await rows.reportNullRows({ nullRows: 10, hideHits: false });
-    await rows.open({
-      org: ORG,
-      stream: DROP_STREAM,
-      sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC`,
-    });
+    await rows.open({ org: ORG, stream: DROP_STREAM, sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC` });
     await rows.expectChip('10 rows not shown', '10 rows had only NULL values');
   });
 
   test('A query without a VRL or NULL rows shows no chip', async ({ page }) => {
     const rows = new LogsRowsNotShownPage(page);
-    await rows.open({
-      org: ORG,
-      stream: DROP_STREAM,
-      sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC`,
-    });
+    await rows.open({ org: ORG, stream: DROP_STREAM, sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC` });
     await rows.expectNoChip();
   });
 });
