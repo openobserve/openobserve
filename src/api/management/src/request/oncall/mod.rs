@@ -949,7 +949,7 @@ pub(crate) async fn acknowledge_page(
                     .map_err(|e| internal_error("page read", &e))?
                     .ok_or_else(|| MetaHttpResponse::not_found("Response not found"))?
             }
-            _ => escalation::acknowledge_as(org_id, response_id, actor)
+            _ => escalation::acknowledge_from(org_id, response_id, actor, source)
                 .await
                 .map_err(to_response)?,
         };
@@ -972,6 +972,13 @@ fn hand_off_source(
         Some(_) => config::meta::alerts::ack::AckSource::Mobile,
         None => config::meta::alerts::ack::AckSource::Oncall,
     }
+}
+
+/// Each person once, in order; one on call twice under two spellings is one person. [pure][no-fail]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn people_once(emails: impl Iterator<Item = String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    emails.filter(|e| seen.insert(e.to_lowercase())).collect()
 }
 
 /// Clears the problem's ack for a hand-off; with `seen`, a page that moved answers 409 unchanged.
@@ -6009,7 +6016,7 @@ pub async fn list_my_teams(
             let (on_call_now, whos_on_call, resolved) = match slots {
                 Ok(slots) => {
                     let mine = slots.iter().any(|s| s.user_email.eq_ignore_ascii_case(me));
-                    let names: Vec<String> = slots.iter().map(|s| s.user_email.clone()).collect();
+                    let names = people_once(slots.into_iter().map(|s| s.user_email));
                     (Some(mine), names, true)
                 }
                 Err(e) => {
@@ -6728,6 +6735,13 @@ mod tests {
         };
         assert_eq!(hand_off_source(Some(&app)), AckSource::Mobile);
         assert_eq!(hand_off_source(None), AckSource::Oncall);
+    }
+
+    /// O3: a person on two rotations is listed once, as first written.
+    #[test]
+    fn test_people_once_keeps_the_first_of_each_person() {
+        let emails = ["Ana@o2.ai", "bo@o2.ai", "ana@o2.ai", "bo@o2.ai"].map(String::from);
+        assert_eq!(people_once(emails.into_iter()), ["Ana@o2.ai", "bo@o2.ai"]);
     }
 
     /// A typed refusal keeps its own status even when its text says "unique".

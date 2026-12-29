@@ -195,7 +195,7 @@ const stubs = {
   },
   OnCallDeliveryLedger: {
     name: "OnCallDeliveryLedger",
-    props: ["records", "total", "loading"],
+    props: ["records", "total", "loading", "events", "teamNames", "upToDate"],
     template: "<div />",
   },
   OnCallReachAlarm: {
@@ -1745,7 +1745,7 @@ describe("OnCallResponseDetail — what the payload already knew", () => {
           rung_micros: 0,
           recipients: [],
           chased: false,
-          deduplicated: true,
+          deduplicated: false,
           response: {},
         }),
       );
@@ -1754,6 +1754,29 @@ describe("OnCallResponseDetail — what the payload already knew", () => {
       await flushPromises();
 
       expect(String(toastSpy.mock.calls.at(-1)![0].message)).toContain("reached nobody");
+    });
+
+    /// W9: a repeat paged nobody new, even though the answer names the step's people.
+    it("says a repeat paged nobody new", async () => {
+      const wrapper = await renderWith();
+      service.escalateNow.mockResolvedValue(
+        axiosReply({
+          escalated_to: "rung",
+          rung_micros: 0,
+          recipients: ["ana@o2.ai"],
+          chased: false,
+          deduplicated: true,
+          response: {},
+        }),
+      );
+
+      await wrapper.find('[data-test="oncall-response-escalate-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(toastSpy).toHaveBeenLastCalledWith({
+        variant: "info",
+        message: "Already escalated a moment ago. Nobody new was paged.",
+      });
     });
 
     /// `ladder_exhausted` is a 200 on purpose — "there is nobody above you" is
@@ -2571,6 +2594,80 @@ describe("OnCallResponseDetail — responding", () => {
       expect(wrapper.find('[data-test="oncall-promote-title"]').exists()).toBe(false);
       reactive(routeState).params.responseId = "resp_1";
       await flushPromises();
+    });
+
+    /// W6: a phone's report is only matched to sends read after it, whichever answer lands first.
+    describe("the sends behind a phone's report", () => {
+      const receipt = {
+        kind: "device_receipt",
+        at: 60,
+        actor: "ana@o2.ai",
+        body: "Rang on Pixel 8",
+        devices: [{ registration_id: "reg_1", device_name: "Pixel 8", status: "rang" }],
+      };
+      const sends = (...ats: number[]) =>
+        axiosReply({ total: ats.length, deliveries: ats.map((at) => ({ kind: "delivery", at })) });
+      const withReceipt = () =>
+        service.getResponse.mockResolvedValue(
+          axiosReply({ response: record(), events: [receipt] }),
+        );
+      const ledgerOf = (wrapper: VueWrapper) =>
+        wrapper.findComponent({ name: "OnCallDeliveryLedger" });
+      const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+      it("are read again with the record", async () => {
+        service.listDeliveries.mockResolvedValue(sends(10));
+        const wrapper = await renderWith();
+        await later();
+        withReceipt();
+        service.listDeliveries.mockResolvedValue(sends(10, 50));
+
+        await (wrapper.vm as unknown as DetailVm).refreshRecord();
+        await flushPromises();
+
+        expect(ledgerOf(wrapper).props("records")).toHaveLength(2);
+        expect(ledgerOf(wrapper).props("upToDate")).toBe(true);
+      });
+
+      it("are not up to date while their own re-read is out, or once it failed", async () => {
+        service.listDeliveries.mockResolvedValue(sends(10));
+        const wrapper = await renderWith();
+        await later();
+        withReceipt();
+        let fail: (e: unknown) => void = () => {};
+        service.listDeliveries.mockImplementationOnce(
+          () => new Promise((_, reject) => (fail = reject)),
+        );
+
+        const pending = (wrapper.vm as unknown as DetailVm).refreshRecord();
+        await flushPromises();
+        expect(ledgerOf(wrapper).props("events")).toHaveLength(1);
+        expect(ledgerOf(wrapper).props("upToDate")).toBe(false);
+
+        fail({ response: { status: 500, data: {} } });
+        await pending;
+        await flushPromises();
+        expect(ledgerOf(wrapper).props("records")).toHaveLength(1);
+        expect(ledgerOf(wrapper).props("upToDate")).toBe(false);
+      });
+
+      it("are asked for again when the answer in flight predates the report", async () => {
+        const slow = deferredReply();
+        service.listDeliveries.mockReturnValueOnce(slow.promise as never);
+        const wrapper = await renderWith();
+        await later();
+        withReceipt();
+        service.listDeliveries.mockResolvedValue(sends(10, 50));
+
+        const pending = (wrapper.vm as unknown as DetailVm).refreshRecord();
+        await flushPromises();
+        slow.answer({ total: 1, deliveries: [{ kind: "delivery", at: 10 }] });
+        await pending;
+        await flushPromises();
+
+        expect(ledgerOf(wrapper).props("records")).toHaveLength(2);
+        expect(ledgerOf(wrapper).props("upToDate")).toBe(true);
+      });
     });
 
     /// N1: a record re-read that fails after the view moved on says nothing on the new page.

@@ -806,12 +806,12 @@ async fn register(
     if let Some(key) = &plan.key_to_seal {
         plan.device.payload_key = seal_payload_key(master_key, key).map_err(key_error)?;
     }
-    if !oncall_push_devices::upsert_in_session(&plan.device).await? {
+    let Some(device) = oncall_push_devices::upsert_in_session(&plan.device).await? else {
         return Ok(Err(RegisterError::SessionEnded));
-    }
+    };
     let mut actions = vec![RegisterAction::Publish];
     actions.extend(plan.notices.into_iter().map(RegisterAction::Email));
-    Ok(Ok((plan.device, actions)))
+    Ok(Ok((device, actions)))
 }
 
 #[cfg(any(feature = "enterprise", test))]

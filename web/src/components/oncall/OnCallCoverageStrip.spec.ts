@@ -18,8 +18,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import OnCallCoverageStrip from "@/components/oncall/OnCallCoverageStrip.vue";
 import i18n from "@/locales";
-import type { Rotation } from "@/ts/interfaces/oncall";
+import type { OnCallPosition, Rotation } from "@/ts/interfaces/oncall";
 import { MICROS_PER_WEEK } from "@/ts/interfaces/oncall";
+import { resolveHolder } from "@/utils/oncall";
 
 // Mutable per case, so the phone tests can switch while every other test stays desktop.
 const mockViewport = vi.hoisted(() => ({ mdUp: true, lgUp: true }));
@@ -72,9 +73,22 @@ function bandsOf(wrapper: any) {
   return tracks[0]?.bands ?? [];
 }
 
-function render(rotations: Rotation[], unreachable: string[] = []) {
+/// The server's answer when nobody is on leave: whoever each rotation holds.
+const heldBy = (rotations: Rotation[]): OnCallPosition[] =>
+  rotations.flatMap((r) => {
+    const { member } = resolveHolder(r, FROM, "UTC");
+    return member
+      ? [{ rotation_id: r.id, rotation_name: r.name, rule: "Base", user_email: member }]
+      : [];
+  });
+
+function render(
+  rotations: Rotation[],
+  unreachable: string[] = [],
+  onCallNow: OnCallPosition[] = heldBy(rotations),
+) {
   return mount(OnCallCoverageStrip, {
-    props: { rotations, timezone: "UTC", days: 14, fromMicros: FROM, unreachable },
+    props: { rotations, timezone: "UTC", days: 14, fromMicros: FROM, unreachable, onCallNow },
     global: { plugins: [i18n], stubs },
   });
 }
@@ -97,6 +111,77 @@ describe("OnCallCoverageStrip", () => {
       global: { plugins: [i18n], stubs },
     });
     expect(wrapper.find('[data-test="oncall-coverage-zone"]').text()).toBe("Times in Asia/Kolkata");
+  });
+
+  describe("on call now (W8)", () => {
+    const both = [rotation(["ana@o2.ai"]), rotation(["dan@o2.ai"], {}, "Secondary")];
+    const on = (rotation_id: string, rotation_name: string, user_email: string) => ({
+      rotation_id,
+      rotation_name,
+      user_email,
+      rule: "Base",
+    });
+    const now = (wrapper: ReturnType<typeof render>) =>
+      wrapper.find('[data-test="oncall-coverage-now"]').text();
+
+    /// The server's answer covers leave and cover shifts, which the rotations here do not.
+    it("names who the server says is on call, not who the rotation says", () => {
+      const text = now(
+        render(
+          both,
+          [],
+          [
+            on("rot_primary", "Primary", "ana@o2.ai"),
+            on("rot_secondary", "Secondary", "carol@o2.ai"),
+          ],
+        ),
+      );
+      expect(text).toContain("Primary: ana@o2.ai");
+      expect(text).toContain("Secondary: carol@o2.ai");
+      expect(text).not.toContain("dan@o2.ai");
+    });
+
+    it("names every holder by their rotation's own name", () => {
+      const text = now(
+        render(
+          both,
+          [],
+          [
+            on("rot_primary", "EMEA", "ana@o2.ai"),
+            on("rot_secondary", "APAC", "dan@o2.ai"),
+            on("rot_new", "Database", "carol@o2.ai"),
+          ],
+        ),
+      );
+      for (const label of ["EMEA: ana@o2.ai", "APAC: dan@o2.ai", "Database: carol@o2.ai"])
+        expect(text).toContain(label);
+      expect(text).not.toMatch(/Primary|Secondary/);
+    });
+
+    /// The server leaves out a rotation with nobody, so the word follows the rotation's place in the team.
+    it.each([
+      ["rot_primary", "Primary: dan@o2.ai"],
+      ["rot_secondary", "Secondary: dan@o2.ai"],
+      ["rot_new", "On call nowdan@o2.ai"],
+    ])("labels a holder of the unnamed rotation %s by its position", (id, label) => {
+      expect(now(render(both, [], [on(id, "", "dan@o2.ai")]))).toContain(label);
+    });
+
+    it("says nobody, and no covered sentence, when the server says nobody", () => {
+      const wrapper = render([rotation(["ana@o2.ai"])], [], []);
+      expect(wrapper.find('[data-test="oncall-coverage-now-nobody"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="oncall-coverage-summary"]').exists()).toBe(false);
+    });
+
+    it.each([[[]], [["carol@o2.ai"]]])(
+      "does not say nobody is on call while the server names a cover shift, unreachable: %j",
+      (unreachable) => {
+        const wrapper = render([rotation([])], unreachable, [
+          on("rot_primary", "Primary", "carol@o2.ai"),
+        ]);
+        expect(wrapper.find('[data-test="oncall-coverage-summary"]').exists()).toBe(false);
+      },
+    );
   });
 
   /// A covered fortnight is ONE band, not 336 hourly slivers the browser has to

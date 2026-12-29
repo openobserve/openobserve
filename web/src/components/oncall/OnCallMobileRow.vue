@@ -62,17 +62,28 @@ import {
 } from "@/services/oncall.queries";
 import type { DeviceView } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { deviceTestResultKey, pairingRefusalOf } from "@/utils/oncall";
+import { deviceTestResultKey, pairingRefusalOf, testPolls } from "@/utils/oncall";
+
+const TEST_POLL_MS = 5_000;
+const TEST_WAIT_MS = 120_000;
 
 const { t } = useI18nTyped();
 const store = useStore();
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const open = ref(false);
 const testing = ref<string | null>(null);
+/** Each tested phone's install id, and until when the list is read again for it. */
+const waits = ref<Record<string, number>>({});
 
-const devicesRead = useQuery(() =>
-  Object.assign(myDevicesQuery(orgId.value), { enabled: !!orgId.value }),
-);
+const devicesRead = useQuery(() => {
+  const pending = waits.value;
+  return {
+    ...myDevicesQuery(orgId.value),
+    enabled: !!orgId.value,
+    refetchInterval: (query: { state: { data?: DeviceView[] } }) =>
+      testPolls(pending, query.state.data ?? [], Date.now()) ? TEST_POLL_MS : false,
+  };
+});
 const devices = computed(() => devicesRead.data.value ?? []);
 
 const testWrite = useMutation(() => testMyDeviceMutation(orgId.value));
@@ -83,6 +94,9 @@ async function sendTest(device: DeviceView) {
   testing.value = device.install_id;
   try {
     const { data } = await testWrite.mutateAsync(device.install_id);
+    if (data.relay_status === "accepted") {
+      waits.value = { ...waits.value, [device.install_id]: Date.now() + TEST_WAIT_MS };
+    }
     toast({
       variant: data.relay_status === "accepted" ? "success" : "error",
       message: t(deviceTestResultKey(data.relay_status), { device: name }),
@@ -110,4 +124,11 @@ async function remove(device: DeviceView) {
     toast({ variant: "error", message: t("oncall.deviceRemoveFailed", { device: name }) });
   }
 }
+
+/// Forced by the page's refresh, so a phone never shows a stale status.
+async function refresh() {
+  await devicesRead.refetch();
+}
+
+defineExpose({ refresh });
 </script>

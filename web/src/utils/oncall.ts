@@ -37,6 +37,7 @@ import type {
   PromoteSeverity,
   ResponseEventKind,
   Contact,
+  DeliveryRecord,
   DeviceView,
   PushedDevice,
   PushSummary,
@@ -2143,59 +2144,88 @@ export function kindLabelKey(kind: string): I18nKey {
 /** Within this many days a coming sign-out is worth saying (MD-22). */
 const SIGN_OUT_WARN_DAYS = 14;
 
+/** `platform` of an iPhone or iPad; twin of device.rs `IOS`. */
+const IOS = 1;
+
+/** `ring_through` of a phone that never rings out loud; twin of device.rs `RING_NEVER`. */
+const RING_NEVER = 3;
+
+/** A phone's status on a push the push service took. */
+const PUSH_ACCEPTED = "accepted";
+
+/** How the engine opens the line of a run a joining alert started; twin of response.rs `new_alert_note`. */
+const NEW_ALERT_REPAGED = "A new alert joined after nobody answered";
+
 /** The plain line for each `disabled_reason` the server writes; any other reads "Not reachable". */
 const UNREACHABLE_KEYS: Record<string, string> = {
   app_removed: "oncall.deviceUnreachableAppRemoved",
   replaced: "oncall.deviceUnreachableReplaced",
 };
 
-/** A phone's status chip: the first of not reachable, not verified, not loud, else verified. [pure] */
+type PhoneState = Pick<DeviceView, "enabled" | "verified_at" | "disabled_reason" | "not_loud">;
+
+/** Whether the server has turned the phone off, so no page and no test is sent to it. [pure] */
+export function phoneOff(view: Pick<DeviceView, "enabled" | "disabled_reason">): boolean {
+  return !view.enabled || !!view.disabled_reason;
+}
+
+/** A phone's status chip: off, not verified, or verified; a quiet phone has none, its `reachLine` says it all. [pure] */
 export function deviceStatus(
-  view: Pick<DeviceView, "verified_at" | "disabled_reason" | "not_loud">,
+  view: PhoneState,
   t: TranslateFn,
-): { label: I18nText; variant: BadgeVariant } {
-  if (view.disabled_reason) {
-    const key = UNREACHABLE_KEYS[view.disabled_reason] ?? "oncall.deviceUnreachable";
+): { label: I18nText; variant: BadgeVariant } | null {
+  if (phoneOff(view)) {
+    const key = UNREACHABLE_KEYS[view.disabled_reason ?? ""] ?? "oncall.deviceUnreachable";
     return { label: t(key), variant: "error-soft" };
   }
   if (!view.verified_at) return { label: t("oncall.deviceUnverified"), variant: "amber-soft" };
-  if (view.not_loud) return { label: t("oncall.deviceNotLoud"), variant: "warning-soft" };
+  if (view.not_loud) return null;
   return { label: t("oncall.deviceVerified"), variant: "success-soft" };
 }
 
-/** Which pages ring the phone out loud, from its `ring_through`. [pure] */
-export function ringThroughLine(ringThrough: number, t: TranslateFn): I18nText | null {
-  switch (ringThrough) {
-    case 1:
-      return t("oncall.deviceRingsP1P2");
-    case 2:
-      return t("oncall.deviceRingsAll");
-    case 3:
-      return t("oncall.deviceRingsNever");
-    default:
-      return null;
-  }
+/** What a page does on this phone, in one statement; nothing for a phone that gets no pages. [pure] */
+export function reachLine(
+  view: PhoneState & Pick<DeviceView, "platform" | "ring_through" | "critical_alerts" | "health">,
+  t: TranslateFn,
+): I18nText | null {
+  if (phoneOff(view) || !view.verified_at) return null;
+  if (!view.not_loud) return ringThroughLine(view.ring_through, t);
+  if (notificationsOff(view.health)) return t("oncall.deviceNotificationsOff");
+  if (view.ring_through === RING_NEVER) return ringThroughLine(view.ring_through, t);
+  if (view.platform === IOS && !view.critical_alerts) return t("oncall.deviceNotCritical");
+  return t("oncall.deviceNotLoud");
 }
 
 /** Signed out, signing out within 14 days, or nothing worth saying. [pure] */
 export function signOutLine(
-  signsOutAt: number | null,
+  view: PhoneState & Pick<DeviceView, "signs_out_at">,
   nowMicros: number,
   t: TranslateFn,
 ): I18nText | null {
-  if (signsOutAt === null) return t("oncall.deviceSignedOut");
-  return soonSignOut(signsOutAt, nowMicros, t);
+  if (phoneOff(view)) return null;
+  if (view.signs_out_at !== null) return soonSignOut(view.signs_out_at, nowMicros, t);
+  const rings = !!view.verified_at && !view.not_loud;
+  return rings ? t("oncall.deviceSignedOut") : t("oncall.memberSignedOut");
 }
 
 /** "Not seen for N days" on a stale phone, N in whole days; nothing otherwise. [pure] */
 export function staleLine(
-  view: Pick<DeviceView, "stale" | "last_seen_at">,
+  view: Pick<DeviceView, "enabled" | "disabled_reason" | "stale" | "last_seen_at">,
   nowMicros: number,
   t: TranslateFn,
 ): I18nText | null {
-  if (!view.stale || view.last_seen_at == null) return null;
+  if (phoneOff(view) || !view.stale || view.last_seen_at == null) return null;
   const days = Math.floor((nowMicros - view.last_seen_at) / MICROS_PER_DAY);
   return t("oncall.deviceNotSeenFor", { n: days }, days);
+}
+
+/** Whether a tested phone in `phones` can still turn up as verified; `waits` is install id to deadline. [pure] */
+export function testPolls(
+  waits: Record<string, number>,
+  phones: Pick<DeviceView, "install_id" | "verified_at">[],
+  nowMs: number,
+): boolean {
+  return phones.some((p) => !p.verified_at && nowMs < (waits[p.install_id] ?? 0));
 }
 
 /** A member's one phone flag: not loud, signed out, stale, then a sign-out within 14 days. [pure] */
@@ -2223,13 +2253,109 @@ export function pushHint(
   return n === 0 ? null : t("oncall.policyPushHint", { n, m: members.length });
 }
 
+/** What a phone itself reported about a push. */
+export type PhoneReport = "rang" | "delivered";
+
+/** What `device` reported for the push in `row`; `loadedUntil` is how far `records` is complete. [pure] */
+export function phoneReport(
+  row: DeliveryRecord,
+  device: PushedDevice,
+  records: DeliveryRecord[],
+  events: OnCallResponseEvent[],
+  loadedUntil: number,
+): PhoneReport | null {
+  if (device.status !== PUSH_ACCEPTED) return null;
+  const run = row.ladder_run ?? 1;
+  const isPhone = (d: PushedDevice) => d.registration_id === device.registration_id;
+  // The server ties a report to the phone's latest push before it.
+  const nextPush = Math.min(
+    ...records
+      .filter((r) => r.at > row.at && (r.ladder_run ?? 1) === run)
+      .filter((r) => r.devices?.some((d) => isPhone(d) && d.status === PUSH_ACCEPTED))
+      .map((r) => r.at),
+  );
+  const reported = events
+    .filter((e) => e.kind === "device_receipt" && (e.ladder_run ?? 1) === run)
+    .filter((e) => e.at >= row.at && e.at < nextPush && e.at <= loadedUntil)
+    .flatMap((e) => (e.devices ?? []).filter(isPhone).map((d) => d.status));
+  if (reported.includes("rang")) return "rang";
+  return reported.includes("delivered") ? "delivered" : null;
+}
+
 /** One phone's answer to a push, by name; the registration id is never shown. [pure] */
-export function pushedDeviceLine(device: PushedDevice, t: TranslateFn): I18nText {
-  const status =
-    device.status === "accepted"
-      ? t("oncall.deliveryDeviceSent")
-      : t("oncall.deliveryDeviceNotSent");
-  return t("oncall.deliveryDevice", { device: raw(device.device_name), status });
+export function pushedDeviceLine(
+  device: PushedDevice,
+  reported: PhoneReport | null,
+  t: TranslateFn,
+): I18nText {
+  return t("oncall.deliveryDevice", {
+    device: raw(device.device_name),
+    status: t(pushedStatusKey(device, reported)),
+  });
+}
+
+function pushedStatusKey(device: PushedDevice, reported: PhoneReport | null): I18nKey {
+  if (reported === "rang") return "oncall.deliveryDeviceRang";
+  if (reported === "delivered") return "oncall.deliveryDeviceDelivered";
+  return device.status === PUSH_ACCEPTED
+    ? "oncall.deliveryDeviceSent"
+    : "oncall.deliveryDeviceNotSent";
+}
+
+/** Why a ladder run started, from the line the server tagged with it; "Paging run N" when none says. [pure] */
+export function runStartLine(
+  run: number,
+  events: Pick<OnCallResponseEvent, "kind" | "body" | "ladder_run">[],
+  teamNames: string[],
+  nameOf: (who: string) => string,
+  t: TranslateFn,
+): I18nText {
+  if (run === 1) return t("oncall.deliveriesRunFirst");
+  for (const { kind, body } of events.filter((e) => e.ladder_run === run)) {
+    const to = kind === "handoff" ? handedTo(body, teamNames) : null;
+    if (to) return t("oncall.tlHandedOff", { to: raw(nameOf(to)) });
+    if (kind === "state" && body.endsWith(" unacknowledged"))
+      return t("oncall.deliveriesRunUnacked");
+    if (kind === "sys" && body.startsWith(NEW_ALERT_REPAGED))
+      return t("oncall.deliveriesRunNewAlert");
+  }
+  return t("oncall.deliveriesRun", { run });
+}
+
+/** Who a hand-off line names: an email, or the one team that fits; null when a ": " leaves it open. [pure] */
+function handedTo(body: string, teamNames: string[]): string | null {
+  const rest = body.match(/^.+? handed off to ([^]+)$/)?.[1];
+  if (!rest) return null;
+  const email = rest.match(/^[^\s:]+@[^\s:]+(?=: |$)/);
+  if (email) return email[0];
+  const fits = teamNames.filter((name) => rest === name || rest.startsWith(`${name}: `));
+  if (fits.length === 1) return fits[0];
+  return fits.length === 0 && !rest.includes(": ") ? rest : null;
+}
+
+/** Which pages ring a loud phone, from its `ring_through`. [pure] */
+function ringThroughLine(ringThrough: number, t: TranslateFn): I18nText | null {
+  switch (ringThrough) {
+    case 1:
+      return t("oncall.deviceRingsP1P2");
+    case 2:
+      return t("oncall.deviceRingsAll");
+    case RING_NEVER:
+      return t("oncall.deviceRingsNever");
+    default:
+      return null;
+  }
+}
+
+/** Twin of device.rs `health_notifications_off`: only a v1 report naming `notifications` counts. [pure] */
+function notificationsOff(health: string | null | undefined): boolean {
+  if (!health) return false;
+  try {
+    const report = JSON.parse(health);
+    return report?.v === 1 && !!report.failing?.includes?.("notifications");
+  } catch {
+    return false;
+  }
 }
 
 function soonSignOut(signsOutAt: number, nowMicros: number, t: TranslateFn): I18nText | null {
@@ -2387,6 +2513,7 @@ export function timelineSentence(
       // The actor already leads the line, so the sentence starts at the verb.
       const takeover = body.match(/ acknowledged, taking over from (.+)$/);
       if (takeover) line = t("oncall.tlAckedTakeover", { from: raw(ctx.nameOf(takeover[1])) });
+      else if (body.endsWith(" acknowledged from the mobile app")) line = t("oncall.tlAckedMobile");
       else if (/acknowledged$/.test(body)) line = t("oncall.tlAcked");
       break;
     }

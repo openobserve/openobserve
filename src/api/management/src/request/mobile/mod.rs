@@ -36,6 +36,8 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(any(feature = "enterprise", test))]
 use common::meta::user::TokenValidationResponse;
 #[cfg(feature = "enterprise")]
+use config::meta::audit::{ActorKind, ChangeAction, Channel, ObjectType};
+#[cfg(feature = "enterprise")]
 use config::meta::oncall::pairing::MAX_MOBILE_CALL_BODY_BYTES;
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::oncall::pairing::{
@@ -59,7 +61,7 @@ use config::{
 };
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::auditor::{
-    AuditMessage, MobileAudit, Protocol, ResponseMeta,
+    AuditFieldsV2, AuditMessage, MobileAudit, Protocol, ResponseMeta,
 };
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::auth::mobile::MobileAuth;
@@ -336,6 +338,8 @@ struct AppRouteAudit {
     registration_id: Option<String>,
     /// The session acted on; `None` before one exists.
     session_id: Option<String>,
+    /// Whether the call acknowledged a page, which only endpoint 12 can.
+    acknowledged: bool,
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -360,6 +364,7 @@ impl AppRouteAudit {
             )),
             registration_id: None,
             session_id,
+            acknowledged: false,
         }
     }
 
@@ -378,6 +383,7 @@ impl AppRouteAudit {
             )),
             registration_id: None,
             session_id,
+            acknowledged: false,
         }
     }
 
@@ -392,6 +398,7 @@ impl AppRouteAudit {
             device: None,
             registration_id: None,
             session_id: Some(session.id.clone()),
+            acknowledged: false,
         }
     }
 
@@ -401,12 +408,14 @@ impl AppRouteAudit {
         session: &MobileSession,
         ask: &PhoneAckRequest,
         org_id: String,
+        acknowledged: bool,
     ) -> Self {
         let sent = !org_id.is_empty();
         Self {
             org_id,
             target: sent.then(|| ask.response_id.clone()),
             registration_id: sent.then(|| ask.registration_id.clone()),
+            acknowledged,
             ..Self::session(MobileAuditEvent::Acknowledge(outcome), session)
         }
     }
@@ -436,6 +445,8 @@ struct PhoneAckDone {
     org_id: String,
     /// `None` leaves no record.
     event: Option<&'static str>,
+    /// Whether this call is what acknowledged the page.
+    changed: bool,
     response: Response,
 }
 
@@ -604,7 +615,7 @@ pub async fn refresh_token(ip: Option<Extension<RealIp>>, req: Request) -> Respo
         (status = 204, description = "Recorded, or nothing to record"),
         (status = 400, description = "`invalid_request`", content_type = "application/json", body = PairingError),
         (status = 401, description = "`invalid_token`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
-        (status = 403, description = "`not_pushed`", content_type = "application/json", body = config::meta::oncall::PhoneRefusal),
+        (status = 403, description = "`not_pushed`, or `test_expired` for this phone's own test over ten minutes old", content_type = "application/json", body = config::meta::oncall::PhoneRefusal),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -888,7 +899,7 @@ async fn receipts_call(req: Request) -> Response {
         Err(resp) => return resp,
     };
     let test = match &receipt.target {
-        ReceiptTarget::Test(test_id) => test_claims(test_id, now).await,
+        ReceiptTarget::Test(test_id) => test_claims(test_id).await,
         ReceiptTarget::Page(_) => None,
     };
     let write = |org: String, response_id: String, entry: ResponseEvent| async move {
@@ -905,12 +916,12 @@ async fn receipts_call(req: Request) -> Response {
     }
 }
 
-/// What a test id names, when it verifies under `DeviceTest`; the id itself is never logged.
+/// What a genuine `DeviceTest` id names, expired or not; the id itself is never logged.
 #[cfg(feature = "enterprise")]
-async fn test_claims(test_id: &str, now: i64) -> Option<TestClaims> {
-    use o2_enterprise::enterprise::oncall::token::{TokenPurpose, verify};
+async fn test_claims(test_id: &str) -> Option<TestClaims> {
+    use o2_enterprise::enterprise::oncall::token::{TokenPurpose, read};
 
-    let claims = verify(test_id, TokenPurpose::DeviceTest, now).await.ok()?;
+    let claims = read(test_id, TokenPurpose::DeviceTest).await.ok()?;
     Some(TestClaims {
         org_id: claims.org_id,
         user_email: claims.user_email,
@@ -950,7 +961,7 @@ async fn acknowledge_call(req: Request, write: &impl AsyncFn(AuditMessage)) -> R
         move |org: String, problem: Option<Problem>, verb: Verb, source: AckSource| async move {
             acknowledge_page(&org, rid, problem.as_ref(), actor, verb, source)
                 .await
-                .map(drop)
+                .map(|ack| ack["changed"].as_bool().unwrap_or(true))
         };
     let done = phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await;
     record_acknowledge(&session, &ask, done, &call, write).await
@@ -967,7 +978,7 @@ async fn record_acknowledge(
 ) -> Response {
     let named = done
         .event
-        .map(|event| AppRouteAudit::acknowledge(event, session, ask, done.org_id));
+        .map(|event| AppRouteAudit::acknowledge(event, session, ask, done.org_id, done.changed));
     record(named, call, done.response.status(), write).await;
     done.response
 }
@@ -1486,7 +1497,7 @@ where
     S: Future<Output = Result<Option<PhoneRefusal>, Response>>,
     G: Future<Output = Result<Option<openobserve_core::alerts::ack::Problem>, Response>>,
     R: Future<Output = Result<config::meta::oncall::Response, Response>>,
-    A: Future<Output = Result<(), Response>>,
+    A: Future<Output = Result<bool, Response>>,
 {
     use config::meta::{alerts::ack::AckSource, oncall::ack_answer};
     use openobserve_core::alerts::ack::Verb;
@@ -1500,6 +1511,7 @@ where
         .as_ref()
         .map_or_else(|_| String::new(), |d| d.org_id.clone());
     let mut tried = false;
+    let mut changed = false;
     let answer: Result<PhoneAckAnswer, Response> = async {
         let org = device?.org_id;
         if let Some(refusal) = standing(org.clone()).await? {
@@ -1512,7 +1524,7 @@ where
         }
         // Set first: it saves group by group, so a failed one may still have changed the page.
         tried = true;
-        acknowledge(org.clone(), problem, Verb::Acknowledge, AckSource::Mobile).await?;
+        changed = acknowledge(org.clone(), problem, Verb::Acknowledge, AckSource::Mobile).await?;
         let after = read(org).await?;
         Ok(ack_answer(&after, &session.user_email).answer_after_ack())
     }
@@ -1520,6 +1532,7 @@ where
     PhoneAckDone {
         org_id,
         event: acknowledge_event(&answer, tried),
+        changed: changed && answer.is_ok(),
         response: answer.map_or_else(|resp| resp, |answer| Json(answer).into_response()),
     }
 }
@@ -1552,6 +1565,7 @@ fn receipt_response(decision: &ReceiptDecision) -> Response {
             StatusCode::NO_CONTENT.into_response()
         }
         ReceiptDecision::NotPushed => refused(PhoneRefusal::NOT_PUSHED),
+        ReceiptDecision::TestExpired => refused(PhoneRefusal::TEST_EXPIRED),
         ReceiptDecision::Invalid => coded(StatusCode::BAD_REQUEST, "invalid_request"),
     }
 }
@@ -1641,7 +1655,30 @@ fn app_route_audit(
         }),
         fleet_id: None,
         target: named.target.clone(),
-        v2: Default::default(),
+        v2: change_fields(named),
+    }
+}
+
+/// The audit columns the page route fills, for the app's own acknowledge only. [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn change_fields(named: &AppRouteAudit) -> AuditFieldsV2 {
+    match named.event {
+        MobileAuditEvent::Acknowledge(_) => AuditFieldsV2 {
+            actor_kind: Some(ActorKind::User),
+            actor: Some(named.user_email.clone()),
+            channel: Some(Channel::Api),
+            object_type: Some(ObjectType::OncallResponse.to_string()),
+            object_id: named.target.clone(),
+            action: named.acknowledged.then_some(ChangeAction::Ack),
+            ..Default::default()
+        },
+        MobileAuditEvent::Claimed
+        | MobileAuditEvent::Burned
+        | MobileAuditEvent::PickedUp
+        | MobileAuditEvent::SignedIn
+        | MobileAuditEvent::Refused(_)
+        | MobileAuditEvent::Refreshed
+        | MobileAuditEvent::SignedOut => AuditFieldsV2::default(),
     }
 }
 
@@ -2930,8 +2967,8 @@ pub(crate) mod tests {
             AppRouteAudit::login(Refused("invalid_credentials"), &login, None),
             AppRouteAudit::session(Refreshed, &session),
             AppRouteAudit::session(SignedOut, &session),
-            AppRouteAudit::acknowledge("still_paging", &session, &ask, "acme".into()),
-            AppRouteAudit::acknowledge("acknowledge_refused", &session, &ask, String::new()),
+            AppRouteAudit::acknowledge("still_paging", &session, &ask, "acme".into(), true),
+            AppRouteAudit::acknowledge("acknowledge_refused", &session, &ask, String::new(), false),
         ]
     }
 
@@ -3098,6 +3135,38 @@ pub(crate) mod tests {
             assert_eq!(mobile, want, "{why}");
             assert_eq!(row.delegated, None, "{why}");
         }
+    }
+
+    /// O6: an acknowledge from the notification fills the columns an in-app one fills.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_only_an_acknowledge_fills_the_change_columns() {
+        let call = AppCall::new(None, &HeaderMap::new());
+        let session = audit_session("ana@o2.ai");
+        let ask = PhoneAckRequest {
+            registration_id: "r_1".into(),
+            response_id: "p_1".into(),
+        };
+        let v2 = |named: &AppRouteAudit| app_route_audit(named, &call, StatusCode::OK, 7).v2;
+        for (org, acknowledged, object_id, action) in [
+            ("acme", true, Some("p_1"), Some(ChangeAction::Ack)),
+            ("acme", false, Some("p_1"), None),
+            ("", false, None, None),
+        ] {
+            let named = AppRouteAudit::acknowledge("any", &session, &ask, org.into(), acknowledged);
+            let want = AuditFieldsV2 {
+                actor_kind: Some(ActorKind::User),
+                actor: Some("ana@o2.ai".into()),
+                channel: Some(Channel::Api),
+                object_type: Some(ObjectType::OncallResponse.to_string()),
+                object_id: object_id.map(String::from),
+                action,
+                ..Default::default()
+            };
+            assert_eq!(v2(&named), want, "{org} {acknowledged}");
+        }
+        let refreshed = AppRouteAudit::session(MobileAuditEvent::Refreshed, &session);
+        assert_eq!(v2(&refreshed), AuditFieldsV2::default());
     }
 
     /// A5-R4: no record holds the code, the password, either token or the proof.
@@ -3294,6 +3363,7 @@ pub(crate) mod tests {
             let done = PhoneAckDone {
                 org_id: "acme".into(),
                 event,
+                changed: true,
                 response: StatusCode::ACCEPTED.into_response(),
             };
             let resp = record_acknowledge(&session, &ask, done, &call, &write).await;
@@ -3303,6 +3373,7 @@ pub(crate) mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].org_id, "acme");
         assert_eq!(rows[0].response_meta.http_response_code, 202);
+        assert_eq!(rows[0].v2.action, Some(ChangeAction::Ack));
     }
 
     /// Merge gate: while push is off, pair and login answer 403 `push_off` before reading the body.
@@ -3713,7 +3784,7 @@ pub(crate) mod tests {
         assert!(published.borrow().is_empty());
     }
 
-    /// A4-R9: only this registration's unexpired `confirmed` test id verifies, once, published.
+    /// A4-R9, O5: only this registration's unexpired `confirmed` test id verifies, once, published.
     #[tokio::test]
     async fn test_a_confirmed_test_verifies_the_registration_once() {
         if !meta_store().await {
@@ -3764,7 +3835,7 @@ pub(crate) mod tests {
                 test(ReceiptEvent::Confirmed),
                 Some(claims(&d.id)),
                 at + 11 * 60 * 1_000_000,
-                ReceiptDecision::NotPushed,
+                ReceiptDecision::TestExpired,
             ),
         ] {
             assert_eq!(
@@ -3775,6 +3846,12 @@ pub(crate) mod tests {
         }
         assert_eq!(verified().await, None);
         assert!(published.borrow().is_empty());
+        let (status, body) = answer_of(receipt_response(&ReceiptDecision::TestExpired)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body,
+            r#"{"code":"test_expired","message":"This test is too old. Send another one."}"#
+        );
 
         let confirmed = test(ReceiptEvent::Confirmed);
         let decision = record(&mine, &confirmed, at + 1, Some(claims(&d.id)), &published)
@@ -4042,6 +4119,7 @@ pub(crate) mod tests {
             reads: Vec<Option<&'a str>>,
             closed: bool,
             ack_fails: bool,
+            changes: bool,
             event: Option<&'a str>,
             want: (StatusCode, &'a str, Option<&'a str>),
             steps: &'a [&'a str],
@@ -4078,6 +4156,7 @@ pub(crate) mod tests {
             reads: vec![],
             closed: false,
             ack_fails: false,
+            changes: false,
             event: Some("acknowledge_refused"),
             want: (StatusCode::OK, "", None),
             steps: &[],
@@ -4140,6 +4219,7 @@ pub(crate) mod tests {
             },
             Case {
                 name: "unheld",
+                changes: true,
                 event: Some("acknowledged"),
                 reads: vec![None, Some(&me)],
                 want: (StatusCode::OK, "acknowledged", Some(&me)),
@@ -4148,6 +4228,7 @@ pub(crate) mod tests {
             },
             Case {
                 name: "still paging for other groups",
+                changes: true,
                 event: Some("still_paging"),
                 reads: vec![None, None],
                 want: (StatusCode::OK, "still_paging", None),
@@ -4228,7 +4309,7 @@ pub(crate) mod tests {
                 std::future::ready(if c.ack_fails {
                     Err(internal_error("ack", &"down"))
                 } else {
-                    Ok(())
+                    Ok(c.event != Some("already_acknowledged"))
                 })
             };
             let response_id = if c.pushed {
@@ -4243,8 +4324,8 @@ pub(crate) mod tests {
             let done = phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await;
             let want_org = if c.pushed { org.as_str() } else { "" };
             assert_eq!(
-                (done.event, done.org_id.as_str()),
-                (c.event, want_org),
+                (done.event, done.org_id.as_str(), done.changed),
+                (c.event, want_org, c.changes),
                 "{}",
                 c.name
             );

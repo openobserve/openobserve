@@ -478,7 +478,7 @@ pub(crate) mod tests {
         db
     }
 
-    fn session(id: &str, install: &str, access: &str, refresh: &str) -> MobileSession {
+    pub(crate) fn session(id: &str, install: &str, access: &str, refresh: &str) -> MobileSession {
         let device = SessionDevice::from(&claim(install, "k1"));
         MobileSession::issue(id, "Ana@o2.ai", &device, access, refresh, 10)
     }

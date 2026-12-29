@@ -33,14 +33,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OText>
         <OText variant="meta">{{ raw(osOf(device)) }}</OText>
         <OTag
-          :variant="deviceStatus(device, t).variant"
+          v-if="deviceStatus(device, t)"
+          :variant="deviceStatus(device, t)?.variant"
           size="sm"
           :data-test="`oncall-device-status-${device.install_id}`"
         >
-          {{ deviceStatus(device, t).label }}
+          {{ deviceStatus(device, t)?.label }}
         </OTag>
         <span v-if="!readonly" class="ms-auto flex items-center gap-1">
           <OButton
+            v-if="!phoneOff(device)"
             variant="outline"
             size="xs"
             :loading="busy === device.install_id"
@@ -60,11 +62,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </span>
       </div>
-      <OText v-if="ringThroughLine(device.ring_through, t)" variant="meta">
-        {{ ringThroughLine(device.ring_through, t) }}
+      <OText v-if="phoneOff(device) && !readonly" variant="meta">
+        {{ t("oncall.deviceOffHint") }}
       </OText>
-      <OText v-if="signOutLine(device.signs_out_at, nowMicros, t)" variant="meta">
-        {{ signOutLine(device.signs_out_at, nowMicros, t) }}
+      <OText
+        v-if="reachLine(device, t)"
+        variant="meta"
+        :class="{ 'text-status-warning-text': device.not_loud }"
+      >
+        {{ reachLine(device, t) }}
+      </OText>
+      <OText v-if="signOutLine(device, nowMicros, t)" variant="meta">
+        {{ signOutLine(device, nowMicros, t) }}
       </OText>
       <OText v-if="staleLine(device, nowMicros, t)" variant="meta">
         {{ staleLine(device, nowMicros, t) }}
@@ -107,7 +116,7 @@ import OText from "@/lib/core/Typography/OText.vue";
 import { useOnCallClock } from "@/composables/useOnCallClock";
 import type { DeviceView } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { deviceStatus, ringThroughLine, signOutLine, staleLine } from "@/utils/oncall";
+import { deviceStatus, phoneOff, reachLine, signOutLine, staleLine } from "@/utils/oncall";
 
 defineProps<{
   devices: DeviceView[];

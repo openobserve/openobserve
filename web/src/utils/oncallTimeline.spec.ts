@@ -53,6 +53,7 @@ describe("timelineSentence", () => {
     ],
     ["page", "nobody matched the whole team", "This step had nobody to page"],
     ["ack", "ana@o2.ai acknowledged", "Acknowledged"],
+    ["ack", "ana@o2.ai acknowledged from the mobile app", "Acknowledged from the mobile app"],
     // The actor heads the line already, so a takeover starts at the verb rather than naming them twice.
     [
       "ack",

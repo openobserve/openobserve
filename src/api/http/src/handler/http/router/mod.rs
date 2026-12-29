@@ -124,7 +124,8 @@ use crate::{
         },
         router::middlewares::{
             blocked_org_param, blocked_orgs_middleware, ingest_rejections_middleware,
-            memory_breaker_middleware, password_policy_middleware, root_only_middleware,
+            memory_breaker_middleware, oncall_no_store_middleware, password_policy_middleware,
+            root_only_middleware,
         },
     },
 };
@@ -4322,6 +4323,8 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
     {
         app = app.layer(middleware::from_fn(authz_calls_middleware));
     }
+    // Outside every `auth_middleware`, so a refusal carries it too.
+    app = app.layer(middleware::from_fn(oncall_no_store_middleware));
 
     // Apply base_uri if configured
     let mut outer = if cfg.common.base_uri.is_empty() || cfg.common.base_uri == "/" {

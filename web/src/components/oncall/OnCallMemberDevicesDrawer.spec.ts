@@ -91,7 +91,7 @@ describe("OnCallMemberDevicesDrawer", () => {
     const row = wrapper.find('[data-test="oncall-device"]').text();
     expect(row).toContain("Pixel 8");
     expect(row).toContain("Not verified: send a test and tap It rang");
-    expect(row).toContain("Rings for every page");
+    expect(row).not.toContain("Rings for every page");
     expect(row).toContain("Signed out of the app");
     expect(wrapper.findAll("button")).toHaveLength(0);
   });
@@ -108,6 +108,16 @@ describe("OnCallMemberDevicesDrawer", () => {
     expect(wrapper.find('[data-test="oncall-device-status-i_1"]').text()).toBe(
       "Not verified: send a test and tap It rang",
     );
+  });
+
+  /// W3: only the owner can remove a phone, so an admin is not told to.
+  it("does not tell an admin to remove a phone that is off", async () => {
+    service.listMemberDevices.mockResolvedValue(
+      axiosReply({ devices: [{ ...DEVICE, disabled_reason: "app_removed" }] }),
+    );
+    const row = (await render()).find('[data-test="oncall-device"]').text();
+    expect(row).toContain("Not reachable: the app was removed");
+    expect(row).not.toContain("Remove this phone");
   });
 
   it("reads nothing while closed", async () => {

@@ -67,6 +67,7 @@ const service = vi.mocked(oncallService);
 // The page's Refresh calls this through a template ref; the stub has to expose it or that call throws.
 const deliveriesRefresh = vi.fn().mockResolvedValue(undefined);
 const slackRefresh = vi.fn().mockResolvedValue(undefined);
+const phonesRefresh = vi.fn().mockResolvedValue(undefined);
 
 const stubs = {
   OPageLayout: {
@@ -139,7 +140,11 @@ const stubs = {
     methods: { refresh: vi.fn().mockResolvedValue(undefined) },
   },
   // Stubbed out: its dialog makes pairing calls; OnCallAddPhoneDialog's own spec covers them.
-  OnCallMobileRow: { name: "OnCallMobileRow", template: "<div data-test='oncall-mobile-row' />" },
+  OnCallMobileRow: {
+    name: "OnCallMobileRow",
+    template: "<div data-test='oncall-mobile-row' />",
+    methods: { refresh: phonesRefresh },
+  },
   // Stubbed out: it reads its own Slack endpoint; its own spec covers what it shows.
   OnCallSlackCard: {
     name: "OnCallSlackCard",
@@ -670,6 +675,21 @@ describe("OnCallMine", () => {
       const wrapper = render();
       await flushPromises();
       expect(wrapper.find('[data-test="oncall-slack-card"]').exists()).toBe(shown);
+    } finally {
+      store.state.zoConfig = saved;
+    }
+  });
+
+  /// W4: a phone verified since the page loaded shows after Refresh.
+  it("reads the phones again on Refresh", async () => {
+    const saved = store.state.zoConfig;
+    store.state.zoConfig = { ...saved, oncall_push_on: true };
+    try {
+      const wrapper = render();
+      await flushPromises();
+      await wrapper.find('[data-test="oncall-mine-refresh"]').trigger("click");
+      await flushPromises();
+      expect(phonesRefresh).toHaveBeenCalledTimes(1);
     } finally {
       store.state.zoConfig = saved;
     }

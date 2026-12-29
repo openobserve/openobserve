@@ -378,7 +378,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :admin="isAdmin"
             @license-denied="licenseDenied = $event"
           />
-          <OnCallMobileRow v-if="pushOn" />
+          <OnCallMobileRow v-if="pushOn" ref="phonesRef" />
           <OnCallSlackCard v-if="slackOffered" ref="slackRef" :admin="isAdmin" />
         </section>
       </div>
@@ -1029,6 +1029,7 @@ async function saveAway() {
 const refreshing = ref(false);
 const deliveriesRef = ref<{ refresh: () => Promise<void> } | null>(null);
 const phoneRef = ref<{ refresh: () => Promise<void> } | null>(null);
+const phonesRef = ref<{ refresh: () => Promise<void> } | null>(null);
 const slackRef = ref<{ refresh: () => Promise<void> } | null>(null);
 const setupRef = ref<{ refresh: () => Promise<void> } | null>(null);
 
@@ -1094,6 +1095,7 @@ async function refreshPage() {
       fetchMine(true),
       deliveriesRef.value?.refresh(),
       phoneRef.value?.refresh(),
+      phonesRef.value?.refresh(),
       slackRef.value?.refresh(),
       setupRef.value?.refresh(),
     ]);

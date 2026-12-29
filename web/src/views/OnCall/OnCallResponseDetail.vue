@@ -646,6 +646,9 @@
                       <OnCallDeliveryLedger
                         :records="deliveries"
                         :total="deliveriesTotal"
+                        :events="events"
+                        :team-names="Object.values(teamNamesById)"
+                        :up-to-date="deliveriesAskedAt >= eventsReadAt"
                         :loading="deliveriesLoading"
                       />
                     </div>
@@ -1089,6 +1092,8 @@ const router = useRouter();
 
 const response = ref<OnCallResponse | null>(null);
 const events = ref<OnCallResponseEvent[]>([]);
+/// Browser ms the events on screen were answered; the deliveries must have been asked for after it.
+const eventsReadAt = ref(0);
 const systemActivityCount = computed(
   () => events.value.filter((e) => !DEFAULT_ACTIVITY_KINDS.includes(e.kind)).length,
 );
@@ -1562,6 +1567,11 @@ function readGuard(readId = latestResponseRead): ReadGuard {
   return () => readId === latestResponseRead && !licenseDenied.value;
 }
 
+function recordReadAt(): number {
+  const { queryKey } = responseQuery(orgId.value, responseId.value);
+  return queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? Date.now();
+}
+
 // `force` reaches the record alone — it is the only thing a promote conflict moved.
 async function fetchResponse(force = false) {
   loading.value = true;
@@ -1574,6 +1584,7 @@ async function fetchResponse(force = false) {
     if (!isCurrent()) return;
     response.value = data?.response ?? null;
     events.value = data?.events ?? [];
+    eventsReadAt.value = recordReadAt();
     if (response.value && tabPickedFor !== response.value.id) {
       tabPickedFor = response.value.id;
       activeDetailTab.value = "overview";
@@ -1992,21 +2003,29 @@ async function fetchReport(isCurrent: ReadGuard) {
 // the page in front of them.
 const deliveries = ref<DeliveryRecord[]>([]);
 const deliveriesTotal = ref(0);
+const deliveriesAskedAt = ref(0);
 /// True until the first read answers, for the same reason as the history above.
 const deliveriesLoading = ref(true);
 
 /// The receipt beside the claim: the timeline says "paged ana", the ledger
 /// says whether the transport took it. A failure leaves the panel empty with
 /// its own empty state — the rest of the page still answers its questions.
-async function fetchDeliveries(isCurrent: ReadGuard) {
-  deliveriesLoading.value = true;
+/// `quiet` keeps the rows on screen while it reads and when it fails.
+async function fetchDeliveries(isCurrent: ReadGuard, quiet = false) {
+  const query = responseDeliveriesQuery(orgId.value, responseId.value);
+  if (!quiet) deliveriesLoading.value = true;
   try {
-    const ledger = await read(responseDeliveriesQuery(orgId.value, responseId.value), false);
+    let ledger = await read(query, false);
+    // The first answer may come from cache, or from a request sent before the record was read.
+    if (isCurrent() && ledger && ledger.askedAt < eventsReadAt.value) {
+      ledger = await read(query, true);
+    }
     if (!isCurrent()) return;
     deliveries.value = ledger?.deliveries ?? [];
     deliveriesTotal.value = ledger?.total ?? 0;
+    deliveriesAskedAt.value = ledger?.askedAt ?? 0;
   } catch {
-    if (!isCurrent()) return;
+    if (!isCurrent() || quiet) return;
     deliveries.value = [];
     deliveriesTotal.value = 0;
   } finally {
@@ -2110,6 +2129,9 @@ function escalateOutcome(result: EscalateResult | undefined): {
   if (result?.escalated_to === "ladder_exhausted") {
     return { variant: "info", message: t("oncall.escalateExhausted", { team: teamName.value }) };
   }
+  if (result?.escalated_to === "rung" && result.deduplicated) {
+    return { variant: "info", message: t("oncall.escalateRepeated") };
+  }
   const reached = result?.escalated_to === "rung" ? result.recipients : [];
   if (!reached.length) {
     // A rung that resolved to nobody is a real outcome and the one worth
@@ -2179,6 +2201,8 @@ async function refreshRecord() {
     if (!data?.response || id !== responseId.value || licenseDenied.value) return;
     response.value = data.response;
     events.value = data.events ?? [];
+    eventsReadAt.value = recordReadAt();
+    await fetchDeliveries(readGuard(), true);
   } catch (err: unknown) {
     if (id !== responseId.value || licenseDenied.value) return;
     toast({

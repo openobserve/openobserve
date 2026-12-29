@@ -807,6 +807,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // Any node, routers included, may create a default policy, which rings the app if push is on.
     #[cfg(feature = "enterprise")]
     infra::table::oncall_policies::set_push_gate(o2_enterprise::enterprise::oncall::push::push_on);
+    // Routers sign phones in, so they need the push setting too.
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::oncall::relay::log_push_setup();
 
     // Any node may cache a session it validated, routers included since they serve MCP, so every
     // node must hear the revocations.

@@ -274,6 +274,24 @@ describe("OnCallTeamDetail", () => {
     ]);
   });
 
+  // W8: the strip gets the on-call answer the page already read.
+  it("hands the coverage strip the server's on-call answer", async () => {
+    const carol = {
+      rotation_id: "rot_2",
+      rotation_name: "Secondary",
+      user_email: "carol@corp.com",
+    };
+    service.whoIsOnCall.mockResolvedValue(ok([carol]));
+    const wrapper = render();
+    await flushPromises();
+    wrapper.findComponent({ name: "OTabPanels" }).vm.$emit("update:modelValue", "overview");
+    await flushPromises();
+
+    expect(wrapper.findComponent({ name: "OnCallCoverageStrip" }).props("onCallNow")).toEqual([
+      carol,
+    ]);
+  });
+
   // S4: a test page is confirmed against who it would reach, then reported by count.
   describe("sending a test page from the ladder", () => {
     beforeEach(() => {

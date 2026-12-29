@@ -32,35 +32,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="oncall-coverage-now"
     >
       <span class="text-text-secondary text-xs">{{ t("oncall.onCallNow") }}</span>
-      <template v-if="current.primary">
-        <i18n-t
-          keypath="oncall.coveragePrimaryOnly"
-          tag="span"
-          scope="global"
-          data-test="oncall-coverage-now-primary"
+      <template v-if="holders.length">
+        <span
+          v-for="holder in holders"
+          :key="holder.rotationId"
+          class="min-w-0 break-words"
+          data-test="oncall-coverage-now-holder"
         >
-          <template #primary>
-            <OnCallPersonName
-              :email="current.primary"
-              data-test="oncall-coverage-now-primary-person"
-            />
-          </template>
-        </i18n-t>
-        <i18n-t
-          v-if="current.secondary"
-          keypath="oncall.coverageSecondaryOnly"
-          tag="span"
-          scope="global"
-          class="text-text-secondary"
-          data-test="oncall-coverage-now-secondary"
-        >
-          <template #secondary>
-            <OnCallPersonName
-              :email="current.secondary"
-              data-test="oncall-coverage-now-secondary-person"
-            />
-          </template>
-        </i18n-t>
+          <i18n-t v-if="holder.label" :keypath="holder.label.keypath" tag="span" scope="global">
+            <template #rotation>{{ holder.rotation }}</template>
+            <template #[holder.label.slot]>
+              <OnCallPersonName :email="holder.email" />
+            </template>
+          </i18n-t>
+          <OnCallPersonName v-else :email="holder.email" />
+        </span>
       </template>
       <span v-else class="text-status-error-text" data-test="oncall-coverage-now-nobody">
         {{ t("oncall.coverNobody") }}
@@ -72,6 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          WHEN, and a fortnight of green looks identical whether the hole is
          tomorrow or never. -->
     <p
+      v-if="summaryAgrees"
       class="text-xs"
       :class="firstGap ? 'text-status-warning-text' : 'text-text-secondary'"
       data-test="oncall-coverage-summary"
@@ -146,7 +133,7 @@ import type {
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OnCallPersonName from "@/components/oncall/OnCallPersonName.vue";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
-import type { Rotation } from "@/ts/interfaces/oncall";
+import type { OnCallPosition, Rotation } from "@/ts/interfaces/oncall";
 import { MICROS_PER_DAY } from "@/ts/interfaces/oncall";
 import type { I18nText } from "@/types/i18n";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -164,8 +151,17 @@ const props = withDefaults(
     fromMicros?: number | null;
     /** People a page would not reach; holding a shift does not make them cover. */
     unreachable?: string[];
+    /** The server's answer to who is on call now, in rotation order. */
+    onCallNow?: OnCallPosition[];
   }>(),
-  { rotations: () => [], timezone: "UTC", days: 14, fromMicros: null, unreachable: () => [] },
+  {
+    rotations: () => [],
+    timezone: "UTC",
+    days: 14,
+    fromMicros: null,
+    unreachable: () => [],
+    onCallNow: () => [],
+  },
 );
 
 const { t } = useI18nTyped();
@@ -328,8 +324,25 @@ const holderRuns = computed<HolderRun[]>(() => {
   return out;
 });
 
-// Same arithmetic that colors the first band, so this line can never disagree with the picture below it.
-const current = computed<Sample>(() => sampleAt(start.value));
+const ROTATION_LABEL = { slot: "person", keypath: "oncall.coverageRotationOnly" };
+
+/// What an unnamed rotation is called, by its place in the team; a third one has no word.
+const POSITION_LABELS = [
+  { slot: "primary", keypath: "oncall.coveragePrimaryOnly" },
+  { slot: "secondary", keypath: "oncall.coverageSecondaryOnly" },
+];
+
+// The server's answer, because the rotations alone miss leave and cover shifts.
+const holders = computed(() =>
+  props.onCallNow.map((position) => ({
+    rotationId: position.rotation_id,
+    rotation: raw(position.rotation_name),
+    email: position.user_email,
+    label: position.rotation_name
+      ? ROTATION_LABEL
+      : POSITION_LABELS[props.rotations.findIndex((r) => r.id === position.rotation_id)],
+  })),
+);
 
 /** Handover rows shown before a tooltip defers to the on-call-now line above. */
 const TOOLTIP_MAX_ROWS = 2;
@@ -428,7 +441,16 @@ const firstGap = computed<Run | null>(() => {
 });
 
 /// Cover the moment the strip starts, which is now.
-const coveredNow = computed(() => !isHole(runs.value[0]?.cover ?? "none"));
+const coverNow = computed<Cover>(() => runs.value[0]?.cover ?? "none");
+const coveredNow = computed(() => !isHole(coverNow.value));
+
+/// The sentence is worked out without leave and cover shifts, so it is dropped when the server says otherwise about now.
+const summaryAgrees = computed(() => {
+  const held = props.onCallNow.map((p) => p.user_email.toLowerCase());
+  const reachable = held.filter((email) => !unreachableSet.value.has(email));
+  const serverCover = coverOf(held.length, reachable.length);
+  return isHole(serverCover) ? serverCover === coverNow.value : coveredNow.value;
+});
 
 /// "Cover drops in 5d 3h — Fri 22 Aug 18:00, for 12h", or the calm version.
 ///

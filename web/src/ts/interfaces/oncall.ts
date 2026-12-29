@@ -727,6 +727,8 @@ export interface DeviceView {
   created_at: number;
   stale: boolean;
   not_loud: boolean;
+  /** The app's own health report as JSON text; absent until the app sent one. */
+  health?: string | null;
   /** Micros; `null` once the app is signed out. */
   signs_out_at: number | null;
 }
@@ -1127,6 +1129,8 @@ export interface OnCallResponseEvent {
    * spent, this one is not. Absent means the rung reached somebody.
    */
   delivered?: boolean | null;
+  /** `device_receipt` rows: the phone, and `delivered` or `rang` as its status. */
+  devices?: PushedDevice[];
 }
 
 /** A team's claim over part of the identity space. */
