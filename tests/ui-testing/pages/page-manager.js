@@ -61,6 +61,7 @@ import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js"
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
 import { AlertFormSectionsPage } from "./alertsPages/alertFormSectionsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
+import { AlertSourcesPage } from "./alertsPages/alertSourcesPage.js";
 import { IncidentMapPage } from "./alertsPages/incidentMapPage.js";
 import { AlertCalibrationPage } from "./alertsPages/alertCalibrationPage.js";
 import { SloListPage } from "./sloPages/sloListPage.js";
@@ -297,6 +298,7 @@ class PageManager {
     this.compositeAlertsPage = new CompositeAlertsPage(page);
     this.alertFormSections = new AlertFormSectionsPage(page);
     this.incidentsPage = new IncidentsPage(page);
+    this.alertSourcesPage = new AlertSourcesPage(page);
     this.incidentMapPage = new IncidentMapPage(page);
     this.alertCalibrationPage = new AlertCalibrationPage(page);
 
