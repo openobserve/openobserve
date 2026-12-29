@@ -3464,8 +3464,11 @@ export class LogsPage {
         const isSQL = await this.isSqlModeEnabled();
         if (isSQL) {
             // Toggle OFF: clear editor so auto-detection sets sqlMode = false
+            // A finishing search's field extraction sets loadingStream, which drops the clear's commit.
+            await this._waitForSearchAndStreamIdle();
             await this.setQueryEditorContent('');
             await this.waitForSearchQueryCommitted('');
+            await this._ensureSqlModeOffAfterClear();
             testLogger.info('clickSQLModeToggle: toggled OFF (editor cleared)');
             return;
         }
@@ -3492,6 +3495,31 @@ export class LogsPage {
         await this.waitForSearchQueryCommitted(sql);
         await this.expectSqlModeActive();
         testLogger.info(`clickSQLModeToggle: toggled ON — set SQL="${sql.substring(0, 80)}"`);
+    }
+
+    async _waitForSearchAndStreamIdle(timeout = 30000) {
+        await expect.poll(() => this._mutateSearchObj((searchObj) => ({
+            loadingStream: !!searchObj.loadingStream,
+            loading: !!searchObj.loading,
+        })), { timeout }).toEqual({ loadingStream: false, loading: false });
+    }
+
+    async _ensureSqlModeOffAfterClear(timeout = 20000) {
+        await expect(async () => {
+            if (await this._isSqlModeEnabledViaVue() === false) return;
+            // SearchBar turns SQL mode off for an empty query only on a user edit; a re-fired setValue() commit is not one.
+            testLogger.warn('clickSQLModeToggle: empty query committed but SQL mode still on; re-clearing as a user edit');
+            await this._waitForSearchAndStreamIdle();
+            await this.page.evaluate((selector) => {
+                const host = document.querySelector(selector);
+                const ed = (window.monaco?.editor?.getEditors?.() ?? []).find(e => host?.contains(e.getDomNode?.()));
+                if (!ed) throw new Error('Monaco editor not found for selector');
+                const model = ed.getModel();
+                ed.executeEdits('clickSQLModeToggle', [{ range: model.getFullModelRange(), text: ' ', forceMoveMarkers: true }]);
+                ed.executeEdits('clickSQLModeToggle', [{ range: model.getFullModelRange(), text: '', forceMoveMarkers: true }]);
+            }, this.queryEditor);
+            await expect.poll(() => this._isSqlModeEnabledViaVue(), { timeout: 3000 }).toBe(false);
+        }).toPass({ timeout, intervals: [500, 1000] });
     }
 
     async clickShowQueryToggle() {
