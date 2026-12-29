@@ -21509,7 +21509,10 @@
           "dimensionNotCounted": "カウント対象外",
           "dimensionNotCountedHint": "このスコアラーには、スコア設定に比較ポリシーがないため、値は報告されますが、改善または悪化として判定されることはなく、結果に影響を与えることはできません。カウント対象にするには、方向としきい値を指定してください。",
           "dimensionNoneCompared": "比較対象なし",
-          "dimensionNoneComparedHint": "両側で測定された行はありません。片方の実験でのみ実行された行には、移動元となるものがないため、どの方向にもカウントされません。"
+          "dimensionNoneComparedHint": "両側で測定された行はありません。片方の実験でのみ実行された行には、移動元となるものがないため、どの方向にもカウントされません。",
+          "noHealthyThreshold": "これらのスコアには健全しきい値がないため、どの行も悪化・改善を判定できません。",
+          "noHealthyThresholdDescription": "しきい値は、それを含むスコア設定バージョンで記録されたスコアにのみ適用されます。設定後、そのスコア設定を使う各スコアラーを開き、「最新バージョンを使用」を選んで保存してから、実験を再実行してください。",
+          "noHealthyThresholdAction": "健全しきい値を設定"
         },
         "rowDrawer": {
           "fallbackTitle": "比較の行",
@@ -22793,6 +22796,8 @@
       "authConfigured": "設定済み",
       "rangeLabel": "範囲:",
       "healthyLabel": "健全性:",
+      "scoreConfigVersionOutdated": "このスコアラーはスコア設定のバージョン {current} を記録しています。最新はバージョン {latest} です。",
+      "useLatestScoreConfigVersion": "最新バージョンを使用",
       "typeLabel": "型:",
       "promptVariablesLabel": "このプロンプト内の変数：",
       "identitySection": "アイデンティティ",

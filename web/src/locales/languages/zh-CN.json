@@ -21509,7 +21509,10 @@
           "dimensionNotCounted": "未计数",
           "dimensionNotCountedHint": "此评分器在其评分配置中没有比较策略，因此其值会被报告，但永远不会被评为改进或变差——而且它不能影响结果。为其指定方向和阈值即可将其计入。",
           "dimensionNoneCompared": "无比较项",
-          "dimensionNoneComparedHint": "没有行在两侧均被测量。仅在单个实验中运行的行没有可比较的基准，因此不计入任何方向。"
+          "dimensionNoneComparedHint": "没有行在两侧均被测量。仅在单个实验中运行的行没有可比较的基准，因此不计入任何方向。",
+          "noHealthyThreshold": "这些评分都没有健康阈值，因此无法判定任何行是退步还是改进。",
+          "noHealthyThresholdDescription": "阈值只适用于按包含它的评分配置版本记录的评分。设置后，请打开使用该配置的每个评分器，选择“使用最新版本”并保存，然后重新运行实验。",
+          "noHealthyThresholdAction": "设置健康阈值"
         },
         "rowDrawer": {
           "fallbackTitle": "对比行",
@@ -22793,6 +22796,8 @@
       "authConfigured": "已配置",
       "rangeLabel": "范围：",
       "healthyLabel": "健康：",
+      "scoreConfigVersionOutdated": "此评分器记录评分配置的版本 {current}，最新版本为 {latest}。",
+      "useLatestScoreConfigVersion": "使用最新版本",
       "typeLabel": "类型：",
       "promptVariablesLabel": "此提示中的变量：",
       "identitySection": "身份",

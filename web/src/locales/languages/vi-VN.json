@@ -21509,7 +21509,10 @@
           "dimensionNotCounted": "Không được tính",
           "dimensionNotCountedHint": "Bộ chấm điểm này không có chính sách so sánh trong Cấu hình Điểm của nó, vì vậy các giá trị của nó được báo cáo nhưng không bao giờ được đánh giá là cải thiện hay suy giảm — và nó không thể ảnh hưởng đến kết quả. Hãy cung cấp cho nó một hướng và một ngưỡng để nó được tính.",
           "dimensionNoneCompared": "Không có gì được so sánh",
-          "dimensionNoneComparedHint": "Không có hàng nào được đo ở cả hai phía. Một hàng chỉ chạy trong một thử nghiệm thì không có điểm xuất phát để so sánh, nên nó không được tính theo bất kỳ hướng nào."
+          "dimensionNoneComparedHint": "Không có hàng nào được đo ở cả hai phía. Một hàng chỉ chạy trong một thử nghiệm thì không có điểm xuất phát để so sánh, nên nó không được tính theo bất kỳ hướng nào.",
+          "noHealthyThreshold": "Không điểm nào trong số này có ngưỡng khỏe mạnh, nên không hàng nào có thể được đánh giá là giảm sút hay cải thiện.",
+          "noHealthyThresholdDescription": "Ngưỡng chỉ áp dụng cho các điểm được ghi theo phiên bản cấu hình điểm có ngưỡng đó. Sau khi đặt ngưỡng, hãy mở từng bộ chấm điểm dùng cấu hình này, chọn \"Dùng phiên bản mới nhất\" rồi lưu, sau đó chạy lại các thử nghiệm.",
+          "noHealthyThresholdAction": "Đặt ngưỡng khỏe mạnh"
         },
         "rowDrawer": {
           "fallbackTitle": "Hàng so sánh",
@@ -22793,6 +22796,8 @@
       "authConfigured": "đã cấu hình",
       "rangeLabel": "Phạm vi:",
       "healthyLabel": "Khỏe mạnh:",
+      "scoreConfigVersionOutdated": "Bộ chấm điểm này ghi phiên bản {current} của cấu hình điểm. Phiên bản mới nhất là {latest}.",
+      "useLatestScoreConfigVersion": "Dùng phiên bản mới nhất",
       "typeLabel": "Loại:",
       "promptVariablesLabel": "Các biến trong lời nhắc này:",
       "identitySection": "Định danh",
