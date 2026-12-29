@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div :class="['flex max-w-xl flex-col', sizeClass.copy]">
         <component
-          :is="isInlineCopy ? 'p' : 'h2'"
+          :is="isInlineCopy ? 'p' : headingTag"
           :class="['text-text-heading font-medium tracking-[-0.01em]', sizeClass.title]"
         >
           <slot name="title">{{ resolvedTitle }}</slot>
@@ -194,6 +194,8 @@ const props = withDefaults(
     illustration?: IllustrationName;
     /** Icon for the compact `inline` size (when no illustration). */
     icon?: IconName;
+    /** Use "h1" only where the empty state is the whole page and nothing else titles it. */
+    headingTag?: "h1" | "h2";
     /** Copy — overrides preset i18n when provided. */
     title?: I18nText;
     description?: I18nText;
@@ -227,7 +229,7 @@ const props = withDefaults(
     /** Tint the `inline` icon red for `error`, amber for `warning`; off keeps the grey circle. */
     toneIcon?: boolean;
   }>(),
-  { size: "block", actionId: "primary", secondaryActionId: "secondary" },
+  { size: "block", actionId: "primary", secondaryActionId: "secondary", headingTag: "h2" },
 );
 
 const emit = defineEmits<{

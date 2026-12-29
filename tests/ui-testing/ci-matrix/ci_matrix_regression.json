@@ -133,7 +133,9 @@
       "dashboard-3127-shortcut-behind-drawer.spec.js",
       "dashboard-16395-go-to-logs-aggregate-where.spec.js",
       "dashboard-16808-org-switch-by-id.spec.js",
+      "dashboard-18495-custom-chart-scroll.spec.js",
       "dashboard-16631-promql-table-drilldown-row.spec.js",
+      "dashboard-18523-drilldown-multiselect-new-tab.spec.js",
       "dashboard-16901-multi-query-empty-first.spec.js",
       "dashboard-16935-treemap.spec.js",
       "dashboard-2140-pin-after-move.spec.js",
@@ -152,7 +154,8 @@
       "dashboard-3294-bar-gauge-view-logs.spec.js",
       "dashboard-10458-tooltip-bucket-time.spec.js",
       "dashboard-17055-breakdown-series.spec.js",
-      "dashboard-17055-exports-links-defaults.spec.js"
+      "dashboard-17055-exports-links-defaults.spec.js",
+      "dashboard-16144-unknown-folder-fallback.spec.js"
     ],
     "disabled": []
   },
@@ -257,7 +260,8 @@
       "oss-enterprise-url-hidden-16461.spec.js",
       "oss-enterprise-feature-hidden-16805.spec.js",
       "org-switcher-ent1898-long-name-keeps-id.spec.js",
-      "datetime-3782-relative-range-clamp-msg.spec.js"
+      "datetime-3782-relative-range-clamp-msg.spec.js",
+      "iam-18394-users-load-error.spec.js"
     ],
     "disabled": []
   },
@@ -277,7 +281,8 @@
     "run_files": [
       "reports-regression-bugs.spec.js",
       "reports-list-refresh.spec.js",
-      "reports-18393-list-load-error.spec.js"
+      "reports-18393-list-load-error.spec.js",
+      "reports-18490-edit-locked-until-loaded.spec.js"
     ],
     "disabled": []
   },
@@ -327,7 +332,8 @@
       "pipeline-default-destination-guard.spec.js",
       "function-import-non-object-entry.spec.js",
       "function-import-rejection-prompt.spec.js",
-      "pipeline-17217-unknown-io-type-node.spec.js"
+      "pipeline-17217-unknown-io-type-node.spec.js",
+      "pipeline-18490-edit-locked-until-loaded.spec.js"
     ],
     "disabled": []
   },
@@ -341,7 +347,8 @@
       "slo-error-messages.spec.js",
       "slo-14273-form-overlay-exclusivity.spec.js",
       "slo-16546-import.spec.js",
-      "slo-16795-health-card-reclick.spec.js"
+      "slo-16795-health-card-reclick.spec.js",
+      "slo-18490-edit-locked-until-loaded.spec.js"
     ],
     "disabled": []
   },

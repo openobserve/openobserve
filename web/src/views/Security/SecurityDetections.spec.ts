@@ -18,6 +18,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { Router } from "vue-router";
 import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
+import securityCases from "@/services/securityCases";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
 import {
   RULE_ACCESS_KEY,
@@ -40,6 +41,10 @@ vi.mock("@/services/alerts", async (importOriginal) => {
   const { automockService } = await import("@/test/unit/helpers/mockService");
   return automockService(await importOriginal<typeof import("@/services/alerts")>());
 });
+vi.mock("@/services/securityCases", async (importOriginal) => {
+  const { automockService } = await import("@/test/unit/helpers/mockService");
+  return automockService(await importOriginal<typeof import("@/services/securityCases")>());
+});
 vi.mock("@/composables/security/useSecurityAccess", async () => {
   const f = await import("./__fixtures__/securityFixtures");
   return {
@@ -61,7 +66,7 @@ vi.mock("@/components/security/SecurityNewDetectionDialog.vue", () => ({
 vi.mock("@/components/security/SecurityTuningDrawer.vue", () => ({
   default: {
     name: "SecurityTuningDrawer",
-    props: ["open", "canAuthor", "canAdmin", "detectionNames"],
+    props: ["open", "canAuthor", "canAdmin", "detectionNames", "addAllowlist"],
     template: '<div data-test="tuning-drawer-stub" />',
   },
 }));
@@ -275,5 +280,109 @@ describe("SecurityDetections authoring access", () => {
     ).toBeUndefined();
     expect(w.find(sel("security-detection-drawer-toggle")).exists()).toBe(true);
     expect(w.find(sel("security-detection-drawer-delete")).exists()).toBe(false);
+  });
+});
+
+describe("SecurityDetections Command K picks", () => {
+  const dialog = (w: VueWrapper) => w.findComponent({ name: "SecurityNewDetectionDialog" });
+  const drawer = (w: VueWrapper) => w.findComponent({ name: "SecurityTuningDrawer" });
+  const pick = (action: string, intent: string) =>
+    `/security/detections?org_identifier=default&action=${action}&palette_intent=${intent}`;
+
+  it("opens the new detection dialog for a pick that arrives with the page, and drops the params", async () => {
+    const w = await mountView(pick("add", "a"));
+    expect(dialog(w).exists()).toBe(true);
+    expect(router.currentRoute.value.query).toEqual({ org_identifier: "default" });
+  });
+
+  it("opens the dialog again on a repeat pick after it was closed", async () => {
+    const w = await mountView();
+    await router.push(pick("add", "a"));
+    await settle();
+    expect(dialog(w).exists()).toBe(true);
+    (w.vm as unknown as { showNew: boolean }).showNew = false;
+    await router.push(pick("add", "b"));
+    await settle();
+    expect(dialog(w).exists()).toBe(true);
+  });
+
+  it("opens nothing for a user who cannot author, as the disabled button does", async () => {
+    triageOnly();
+    const w = await mountView(pick("add", "a"));
+    expect(dialog(w).exists()).toBe(false);
+  });
+
+  it("opens the tuning drawer on its new allowlist form for an allowlist pick", async () => {
+    const w = await mountView(pick("addAllowlist", "a"));
+    expect(drawer(w).props()).toMatchObject({ open: true, addAllowlist: true });
+    expect(router.currentRoute.value.query.action).toBeUndefined();
+  });
+
+  it("opens the plain tuning drawer from its button after an allowlist pick was closed", async () => {
+    const w = await mountView(pick("addAllowlist", "a"));
+    drawer(w).vm.$emit("update:open", false);
+    await settle();
+    await w.find('[data-test="security-detections-tuning"]').trigger("click");
+    expect(drawer(w).props()).toMatchObject({ open: true, addAllowlist: false });
+  });
+
+  it("opens no allowlist form for a user who cannot author", async () => {
+    triageOnly();
+    const w = await mountView(pick("addAllowlist", "a"));
+    expect(drawer(w).exists()).toBe(false);
+  });
+
+  it("opens nothing for a link without a nonce", async () => {
+    const w = await mountView("/security/detections?action=add");
+    expect(dialog(w).exists()).toBe(false);
+  });
+});
+
+describe("SecurityDetections false positive rate", () => {
+  const verdicts = (by_detection: Record<string, unknown>) =>
+    okResponse({ window: "30d", mtta: {}, mttr: {}, open: {}, closed: {}, by_detection });
+
+  it("shows each detection's rate over 30 days from five verdicts, and n too small below", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(
+      verdicts({
+        "alert-stop-logging": { fp: 2, tp: 3, benign: 0, total: 5, fp_rate: 0.4 },
+        "alert-access-key": { fp: 1, tp: 1, benign: 0, total: 2, fp_rate: 0.5 },
+      }) as never,
+    );
+    const w = await mountView();
+    expect(securityCases.stats).toHaveBeenCalledWith("default", "30d", true);
+    expect(w.find('[data-test="security-detections-fp-rate-alert-stop-logging"]').text()).toBe(
+      "40%",
+    );
+    expect(w.find('[data-test="security-detections-fp-rate-alert-access-key"]').text()).toBe(
+      "n too small",
+    );
+  });
+
+  it("sorts rates by value, ahead of detections with too few verdicts and those with none", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(
+      verdicts({
+        "alert-stop-logging": { fp: 0, tp: 6, benign: 0, total: 6, fp_rate: 0 },
+        "alert-access-key": { fp: 1, tp: 0, benign: 0, total: 1, fp_rate: 1 },
+      }) as never,
+    );
+    const w = await mountView();
+    const table = w.findComponent({ name: "OTable" });
+    const column = (table.props("columns") as any[]).find((c) => c.id === "fpRate");
+    expect(column.sortable).toBe(true);
+    const value = (id: string) =>
+      column.accessorFn((table.props("data") as any[]).find((r) => r.id === id));
+    expect(value("alert-stop-logging")).toBe(0);
+    expect(value("alert-access-key")).toBe(-1);
+    expect(column.accessorFn({ verdicts: null })).toBe(-2);
+  });
+
+  it("reads the verdicts again on refresh, as analysts may have closed cases since", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(verdicts({}) as never);
+    const w = await mountView();
+    expect(securityCases.stats).toHaveBeenCalledTimes(1);
+    await w.find('[data-test="security-detections-refresh"]').trigger("click");
+    await flushPromises();
+    expect(securityCases.stats).toHaveBeenCalledTimes(2);
   });
 });

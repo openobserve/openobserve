@@ -161,34 +161,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #toolbar>
                 <!-- Children of the toolbar row, so the chips can wrap below them; label queries read the table column. -->
                 <div class="contents">
-                  <OToggleGroup
-                    mobile-dropdown
-                    :model-value="activeTab"
-                    data-test="alert-list-tabs"
-                    @update:model-value="(v) => onAlertTabChange(v as string)"
+                  <div
+                    class="flex shrink-0 md:contents"
+                    :class="availableTags.length ? 'max-md:order-1' : ''"
                   >
-                    <template v-for="tab in alertTabs" :key="tab.value">
-                      <OToggleGroupItem
-                        :value="tab.value"
-                        size="sm"
-                        :icon-left="tab.icon"
-                        :icon-right="tab.locked ? 'lock' : undefined"
-                        :tooltip="tab.locked ? anomalyLockedReason : undefined"
-                        :title="lgUp || tab.locked ? undefined : tab.label"
-                        :aria-label="tab.label"
-                        :data-test="`alert-list-tab-${tab.value}`"
-                      >
-                        <span
-                          :class="
-                            tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
-                          "
-                          >{{ tab.label }}</span
+                    <OToggleGroup
+                      mobile-dropdown
+                      :model-value="activeTab"
+                      data-test="alert-list-tabs"
+                      @update:model-value="(v) => onAlertTabChange(v as string)"
+                    >
+                      <template v-for="tab in alertTabs" :key="tab.value">
+                        <OToggleGroupItem
+                          :value="tab.value"
+                          size="sm"
+                          :icon-left="tab.icon"
+                          :icon-right="tab.locked ? 'lock' : undefined"
+                          :tooltip="tab.locked ? anomalyLockedReason : undefined"
+                          :title="lgUp || tab.locked ? undefined : tab.label"
+                          :aria-label="tab.label"
+                          :data-test="`alert-list-tab-${tab.value}`"
                         >
-                      </OToggleGroupItem>
-                    </template>
-                  </OToggleGroup>
+                          <span
+                            :class="
+                              tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
+                            "
+                            >{{ tab.label }}</span
+                          >
+                        </OToggleGroupItem>
+                      </template>
+                    </OToggleGroup>
+                  </div>
                   <!-- flex-1 is basis-0, so below lg the full-width basis is what wraps the input before its scope chips spill. -->
-                  <div class="min-w-0 flex-1 md:min-w-48 md:max-lg:basis-full">
+                  <div
+                    class="min-w-0 flex-1 md:min-w-72 md:max-lg:basis-full"
+                    :class="availableTags.length ? 'max-md:basis-[calc(100%-5.5rem)]' : ''"
+                  >
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -241,7 +249,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :options="availableTags"
                     :placeholder="t('alerts.tagFilter')"
                     data-test="alert-list-tag-filter"
-                    class="min-w-0 md:w-52"
+                    class="min-w-0 max-md:order-1 max-md:flex-1 md:w-52"
                   />
                   <OStatStrip
                     :items="summaryStats"
@@ -652,7 +660,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
 
               <template #cell-folder_name="{ row }">
-                <div @click.stop="updateActiveFolderId(row.folder_name.id)">
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="focus-visible:ring-focus-ring-accent focus-visible:ring-2 focus-visible:ring-inset"
+                  @click.stop="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.enter.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.space.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                >
                   {{ row.folder_name.name }}
                 </div>
               </template>
@@ -1308,6 +1323,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @click="bulkToggleAlerts('resume')"
                   >{{ t("alerts.resume") }}</OButton
                 >
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- swallows pointer and key activation of the button inside while a bulk write runs; it has no action of its own -->
                 <span
                   v-if="downtimesEnabled"
                   class="contents"
@@ -1660,6 +1676,7 @@ import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
@@ -3707,6 +3724,12 @@ export default defineComponent({
         if (!props.row) {
           isUpdated.value = false;
           action = "Add Alert";
+          const requestedType = router.currentRoute.value.query.alert_type;
+          const keepRequested =
+            props.fromQuery &&
+            (requestedType === "scheduled" ||
+              requestedType === "realTime" ||
+              requestedType === "composite");
           await router.push({
             name: "alertList",
             query: {
@@ -3714,7 +3737,7 @@ export default defineComponent({
               action: "add",
               org_identifier: store.state.selectedOrganization.identifier,
               folder: activeFolderId.value,
-              alert_type: activeTab.value,
+              alert_type: keepRequested ? requestedType : activeTab.value,
             },
           });
         } else {
@@ -3746,6 +3769,11 @@ export default defineComponent({
         console.error("Navigation failed:", error);
       }
     };
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // The one handler for `?action=…` deep links (hard reload, bookmark, Back).
     // Named so tests can drive it without racing the router.
     const handleActionQuery = async (action: unknown) => {
@@ -3803,9 +3831,9 @@ export default defineComponent({
         }
       }
 
-      // Handle add action
-      if (action === "add") {
-        showAddUpdateFn({ row: undefined });
+      // A link cannot open the form its disabled New alert button refuses, and the list may not have read templates yet.
+      if (action === "add" && !noTemplatesKnown()) {
+        showAddUpdateFn({ row: undefined, fromQuery: true });
       }
 
       // Handle import action
@@ -3813,6 +3841,14 @@ export default defineComponent({
         showImportAlertDialog.value = true;
       }
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showAddAlertDialog.value || showImportAlertDialog.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
     let consumedAlertIntent = "";
     let consumingAlertIntent = false;
     watch(
@@ -5067,6 +5103,24 @@ export default defineComponent({
       selectedAlerts.value = [];
       allSelectedAlerts.value = false;
     });
+    // A tab picked from Command K arrives as a new `?tab=`; dropping it means the default.
+    watch(
+      () => router.currentRoute.value.query.tab,
+      (picked, previous) => {
+        // Another page's navigation must not make this list write its own tab into that URL.
+        if (router.currentRoute.value.name !== "alertList") return;
+        const tab = picked === undefined && previous !== undefined ? "all" : picked;
+        if (typeof tab !== "string" || tab === activeTab.value) return;
+        if (!alertTabs.value.some((candidate) => candidate.value === tab)) return;
+        if (
+          tab === "anomalyDetection" &&
+          !anomalyLicenseLocked.value &&
+          !isAnomalyDetectionEnabled.value
+        )
+          return;
+        void onAlertTabChange(tab);
+      },
+    );
     watch(activeTab, async (newVal) => {
       if (tagFilter.value.length) tagFilter.value = [];
       //here we are resetting the filterQuery when the activeTab is changed

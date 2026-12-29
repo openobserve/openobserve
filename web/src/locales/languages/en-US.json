@@ -1360,6 +1360,11 @@
     "unknownError": "Unknown error",
     "selectedLabel": "selected",
     "selectToFilter": "Select Filter",
+    "updatingCounts": "Updating counts…",
+    "refreshStaleCounts": "Counts are from an earlier run. Refresh counts",
+    "retryCountsRefresh": "Couldn't update counts. Retry",
+    "staleCountsAnnouncement": "{count} field has counts from an earlier run | {count} fields have counts from an earlier run",
+    "failedCountsAnnouncement": "Counts could not be updated for {count} field | Counts could not be updated for {count} fields",
     "clearSelection": "Clear selection",
     "includeModeHint": "Include mode (=)",
     "excludeModeHint": "Exclude mode (≠)",
@@ -1499,6 +1504,7 @@
     "shareLink": "Share Link",
     "downloadTable": "Download current page",
     "patternsPartialResult": "Patterns were built from part of the selected time range.",
+    "patternsVrlIgnored": "The VRL function is not applied. Patterns are built from the original logs.",
     "customRange": "Download results for custom range",
     "initialNumber": "Initial Number",
     "range": "No of Records",
@@ -1810,6 +1816,9 @@
     "histogramTitleWithScan": "Showing {start} to {end} out of {total} events in {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} to {end} out of {total} events",
     "recordsChipShort": "{start}–{end} of {total}",
+    "hiddenRowsChip": "{count} row not shown | {count} rows not shown",
+    "rowsDroppedByVrl": "{count} row was dropped by the VRL function. To get full pages, filter in the SQL WHERE instead. | {count} rows were dropped by the VRL function. To get full pages, filter in the SQL WHERE instead.",
+    "rowsAllNull": "{count} row had only NULL values. | {count} rows had only NULL values.",
     "tookChip": "{took} ms",
     "scanSize": "Scan Size",
     "deltaScanSize": "Delta Scan Size",
@@ -9621,6 +9630,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Failed to load dashboards for the selected folder.",
+      "folderNotFound": "This folder was not found. Showing the default folder.",
       "pleaseWait": "Please wait...",
       "copySuffix": "{title} - Copy",
       "duplicatedSuccessfully": "Dashboard Duplicated Successfully.",
@@ -10008,6 +10018,9 @@
       "functionErrorChip": "Function error",
       "functionErrorTitle": "VRL function failed",
       "functionErrorBody": "Rows the function failed on are shown untransformed.",
+      "queryFailedChip": "{count} query failed | {count} queries failed",
+      "queryFailedTitle": "Some queries failed",
+      "queryFailedBody": "The chart shows only the queries that returned results.",
       "returnLinksChip": "{count} return link | {count} return links",
       "returnLinksTitle": "Loops shown as return nodes",
       "returnLinksBody": "{count} link loops back to an earlier node, so it ends at a ↩ copy of that node. | {count} links loop back to earlier nodes, so each ends at a ↩ copy of its node.",
@@ -11700,6 +11713,7 @@
       "firstFailure": "First recorded failure",
       "lastFailure": "Last recorded failure",
       "lastSuccess": "Last recorded success",
+      "lastFired": "Last fired",
       "lastEdit": "Latest alert edit",
       "errorSample": "Error message",
       "queryTimeLimit": "Query time limit",
@@ -11873,7 +11887,9 @@
       "insufficientShortClearGaps": "Too few short clears to suggest a recovery hold",
       "candidateNotAboveCurrent": "The suggestion is not above the current setting, or removes no firing",
       "silenceExceedsCap": "The cooldown pauses every firing past the longest suggested wait, so none counts as short",
-      "responseSignalUnusable": "Too few responses recorded in the org to read a missing one"
+      "responseSignalUnusable": "Too few responses recorded in the org to read a missing one",
+      "noDeliveryPath": "No destination and no incident, so no one could answer its firings",
+      "superseded": "Another card for this alert already covers it"
     },
     "notChecked": {
       "title": "Definition not checked",
@@ -13369,9 +13385,9 @@
         "whyConfidence": "Why this confidence",
         "whyBand": "Why {band}",
         "nextLevel": "Next level",
-        "agentSuggests": "Agent suggests",
+        "agentSuggests": "Analysis recommends:",
         "pageAction": {
-          "page": "Page",
+          "page": "Page on-call",
           "downgrade": "Downgrade",
           "suppress": "Suppress"
         },
@@ -13431,13 +13447,14 @@
         "copyHeading": "{title} · incident analysis",
         "copyLink": "Link: {url}",
         "copyConfidence": "{band} confidence · {reason}",
-        "copySuggests": "Agent suggests: {action}",
+        "copySuggests": "Analysis recommends: {action}",
         "copyBlindSpots": "Blind spots: {list}",
         "runAt": "Run {number} · {time}",
         "servicesMore": "{list} and {count} more",
         "copyOpenFinding": "Open finding ({status}): {statement}",
         "copyTimes": "Times in {zone}",
-        "copyEvidence": "Evidence"
+        "copyEvidence": "Evidence",
+        "failedClassText": "{reason} No report was written; the incident's alerts and graph are unaffected."
       },
       "rcaSummary": {
         "loading": "Loading the analysis…",
@@ -15481,7 +15498,9 @@
     },
     "siemDetection": {
       "notice": "This alert is a Security detection. Its query is compiled from its Sigma rule, so the rule, stream and schedule are edited in Security, which keeps the rule and the query in step.",
-      "open": "Edit in Security"
+      "open": "Edit in Security",
+      "runsInSecurity": "Runs for Security detections are in Security.",
+      "openRuns": "Open in Security"
     },
     "form": {
       "warning": {
@@ -17274,7 +17293,7 @@
       "modeWorkspace": "Favorites",
       "workspace": {
         "emptyScratchpadTitle": "You have no favorites yet",
-        "emptyScratchpadDesc": "Add metrics to your favorites in Explore (the ★ on a card) to collect them here. When you want to keep them, Convert to a dashboard."
+        "emptyScratchpadDesc": "Add metrics to your favorites in Explore (the ★ on a card) to collect them here. To keep them, convert them to a dashboard."
       },
       "railsAriaLabel": "Metric filters",
       "filterByPrefix": "Filter by prefix",
@@ -17900,11 +17919,11 @@
         },
         "auto": {
           "label": "Auto",
-          "sentence": "AutoObserve keeps your alerting healthy on its own and tells you, with Undo: temporary alerts, incident toggles, holding noisy pages, fixing alert delivery. Changes to your data path (pipelines, collectors) need its confidence and a person's yes. Anything that could lose data always asks."
+          "sentence": "AutoObserve asks before every change, as in Ask. Acting on its own is not available yet."
         },
         "full": {
           "label": "Full autopilot",
-          "sentence": "AutoObserve also changes your data path when it is confident and the simulation is clean. Anything that could lose data still asks."
+          "sentence": "AutoObserve asks before every change, as in Auto. Changing your data path on its own is not available yet."
         }
       },
       "setBy": "Set to {mode} by {name} on {date}.",
@@ -19043,7 +19062,6 @@
     "openInTraces": "Open in Traces",
     "noLogsAvailableForService": "No Logs available for this service",
     "noCorrelatedLogsFound": "No correlated logs found for this span",
-    "noLogStreamForTrace": "No log stream has logs for this trace.",
     "openLogsTab": "Open Logs tab",
     "findingLogsForTrace": "Finding logs for this trace…",
     "noData": {
@@ -19602,6 +19620,7 @@
       "loadMoreFailed": "Could not load more spans of this trace"
     },
     "traceTree": {
+      "childCount": "{count} child | {count} children",
       "clickToExpand": "Click to expand",
       "clickToCollapse": "Click to collapse",
       "errorSpan": "Error Span",
@@ -21684,7 +21703,7 @@
         "title": "Top errors",
         "empty": "No errors in this window",
         "loadFailed": "Could not load the errors",
-        "noMessage": "No error message",
+        "failedSpan": "{span} failed (no error text)",
         "columns": {
           "message": "Error",
           "where": "Where",
@@ -23299,6 +23318,12 @@
       "jumpToData": "Jump to latest data",
       "openHistory": "Open search history",
       "selectedRange": "the selected range"
+    },
+    "vrlEmptyPage": {
+      "title": "No rows left on this page",
+      "description": "The VRL function dropped every row on this page. Other pages may still have rows.",
+      "singlePageDescription": "The VRL function dropped every row on this page.",
+      "allNullDescription": "Every row on this page had only NULL values."
     },
     "chunkedContent": {
       "loadMore": "Load more ({loaded}KB / {total}KB)",
@@ -26425,6 +26450,7 @@
       "anomalyDetectionClonedSuccessfully": "Anomaly detection cloned successfully",
       "errorWhileFetchingTemplates": "Error while fetching templates.",
       "errorWhileFetchingDestinations": "Error while fetching destinations.",
+      "closeOpenFormFirst": "Close the form that is open before starting another.",
       "failedToLoadAlertForEditing": "Failed to load alert for editing",
       "pleaseWaitWhileLoadingAlert": "Please wait while loading alert...",
       "errorWhilePullingAlerts": "Error while pulling alerts.",
@@ -26791,6 +26817,9 @@
     "newAlert": "New alert",
     "overRolling": "over rolling {window}",
     "searchPlaceholder": "Search SLO or tag, e.g. team:payments",
+    "searchAllFoldersPlaceholder": "Search SLO or tag across all folders",
+    "searchThisFolder": "This folder",
+    "searchAllFolders": "All folders",
     "loadFailed": "Could not load SLOs",
     "requestFailed": "Request failed ({code})",
     "saveFailed": "Could not save the SLO",
@@ -30519,6 +30548,11 @@
     "deviceTestDisabled": "{device} cannot get pages right now, so no test was sent",
     "deviceTestPushOff": "Mobile app paging is turned off for this deployment, so no test was sent",
     "deviceTestFailed": "Could not send a test to {device}",
+    "deviceTestUnavailable": "Test not sent to {device}: could not reach the push service. Try again in a few minutes. If it keeps failing, ask your OpenObserve admin.",
+    "deviceTestLicenseExpired": "Test not sent to {device}: this server's license for mobile push has expired. Ask your OpenObserve admin.",
+    "deviceTestRateLimited": "Test not sent to {device}: too many test pages. Wait a minute, then send another.",
+    "deviceTestTokenInvalid": "Test not sent: the push service refused {device}. Close and reopen the OpenObserve app on it, then send another test.",
+    "deviceTestNotSent": "Test not sent to {device}: this server can't send pushes yet. Ask your OpenObserve admin.",
     "deviceRemove": "Remove",
     "deviceRemoveAsk": "Remove {device}? It stops getting pages.",
     "deviceRemoved": "{device} removed",
@@ -31311,6 +31345,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} stream has {found} of {needed} days of history and is ready on {date}. | {count} streams have up to {found} of {needed} days of history; the first is ready on {date}.",
+        "foundUnderDay": "{count} stream has less than a day of history and is ready on {date}. | {count} streams have less than a day of history; the first is ready on {date}.",
         "retention": "{count} stream keeps less than {needed} days of data, so AutoObserve can't learn its usual level. | {count} streams keep less than {needed} days of data, so AutoObserve can't learn their usual level.",
         "noUsage": "{count} stream needs usage reporting before AutoObserve can learn it. | {count} streams need usage reporting before AutoObserve can learn them.",
         "learned": "Learned from {days} days of history.",
@@ -31348,7 +31383,8 @@
         "note": "A no-data alert for {name}, in a review list. Nothing is saved until you add it. | No-data alerts for the busiest {count}, in one review list. Nothing is saved until you add them.",
         "nextNote": "No-data alerts for the next {count} by traffic, in one review list. Nothing is saved until you add them.",
         "next": "Add alert for the next {count}"
-      }
+      },
+      "alertsOffKey": "Detector found, alerts off"
     },
     "homeLive": {
       "andMore": "{count} more",
@@ -31356,7 +31392,8 @@
       "cantSeeAction": "See coverage gaps",
       "allClearTitle": "No problems {within}",
       "allClearDesc": "AutoObserve watches {count} service and nothing needed you. | AutoObserve watches {count} services and nothing needed you.",
-      "allClearNone": "Nothing needed you."
+      "allClearNone": "Nothing needed you.",
+      "allClearPartial": "Nothing needed you, but AutoObserve only partly watches {count} service. | Nothing needed you, but AutoObserve only partly watches {count} services."
     },
     "title": "AutoObserve",
     "subtitle": "Send your data. OpenObserve finds the problems and tells you, with its best read on the cause. When it's quiet, it shows you what it checked and what it can't see.",
@@ -31591,7 +31628,10 @@
         "service": "By service",
         "place": "By place",
         "none": "Not grouped"
-      }
+      },
+      "trafficPerHour": "Events/h",
+      "coveringAlerts": "No alert covers a check yet | 1 alert covering some checks | {count} alerts covering some checks",
+      "trafficTooltip": "Events an hour in the streams this service owns. Streams it shares with other services are not counted."
     },
     "activity": {
       "before": "Before",
@@ -31601,8 +31641,8 @@
     "analysis": {
       "verdict": "Verdict",
       "unconfirmed": "Not confirmed yet",
-      "lasted": "Lasted {count} min",
-      "soFar": "{count} min so far",
+      "lasted": "Lasted {duration}",
+      "soFar": "{duration} so far",
       "checked": "What I checked",
       "verdicts": {
         "confirmed": "Confirmed",
@@ -31718,7 +31758,8 @@
       "page": {
         "unrouted": "Nobody was paged",
         "failed": "Paging failed",
-        "pending": "Page not confirmed yet"
+        "pending": "Page not confirmed yet",
+        "budgeted": "Not paged"
       },
       "logs": {
         "title": "See {stream}'s rows in Logs",
@@ -31767,7 +31808,8 @@
         "usual": "{stream}, usual level",
         "partialFailed": "Couldn't load {streams}, so it has no bars. | Couldn't load {streams}, so they have no bars.",
         "partialDenied": "You don't have permission to read {streams}, so it has no bars. | You don't have permission to read {streams}, so they have no bars.",
-        "usualFailed": "Couldn't load the usual level, so the healthy bars use the rows before it started or after it ended."
+        "usualFailed": "Couldn't load the usual level, so the healthy bars use the rows before it started or after it ended.",
+        "usualSlow": "Still reading the usual level…"
       },
       "timeline": {
         "detected": "AutoObserve noticed it",
@@ -31814,13 +31856,13 @@
       "triggersNote": "AutoObserve raised these firings itself, so they have no alert rule to open.",
       "usual": {
         "line": "Usual level",
-        "band": "Usual range",
-        "outside": "Outside the usual range",
+        "band": "AutoObserve flags outside this range",
+        "outside": "Flagged",
         "unavailable": "The usual level isn't available on this server.",
         "failed": "Couldn't load the usual level.",
-        "denied": "You don't have permission to read {stream}'s usual level.",
+        "denied": "You don't have permission to read the usual level of {stream}.",
         "presenceOnly": "AutoObserve watches only whether {stream} sends data, so it has no usual level.",
-        "warmup": "AutoObserve is still learning {stream}'s usual level.",
+        "warmup": "AutoObserve is still learning the usual level of {stream}.",
         "irregular": "{stream} is too irregular for a usual level.",
         "noData": "AutoObserve has no history for {stream} yet, so it has no usual level.",
         "approximate": "The usual level is approximate: some of its history is missing."
@@ -31901,7 +31943,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "No service is {state}",
-      "filterHidesSearch": "{count} service matches “{query}”, but it isn't {state} | {count} services match “{query}”, but none is {state}"
+      "filterHidesSearch": "{count} service matches “{query}”, but it isn't {state} | {count} services match “{query}”, but none is {state}",
+      "streamMore": "{name} and {count} more stream | {name} and {count} more streams"
     },
     "cell": {
       "noClass": "AutoObserve doesn't check this signal yet",
@@ -31911,9 +31954,12 @@
         "silent": "{signal}: {monitor} matches, but it notifies no one | {signal}: {monitor} match, but they notify no one",
         "blind": "{signal}: {monitor} matches, but it can't see its data | {signal}: {monitor} match, but they can't see their data",
         "unmapped": "{signal}: {monitor} may match, but its scope couldn't be tied to a service | {signal}: {monitor} may match, but their scope couldn't be tied to a service",
-        "none": "{signal}: no alert watches this"
+        "none": "{signal}: no alert watches this",
+        "alertsOff": "{signal}: {monitor} matches, but its alerts are off | {signal}: {monitor} match, but their alerts are off"
       },
-      "added": "Added"
+      "added": "Added",
+      "na": "n/a",
+      "noTraces": "This service sends no traces, so there is no latency to watch"
     },
     "drawer": {
       "moreChecks": "Other checks",
@@ -31996,7 +32042,10 @@
         "alertStreamGone": "{monitor} keeps failing because its stream doesn't exist",
         "alertFieldGone": "{monitor} keeps failing because a field it uses doesn't exist",
         "other": "I found something this page can't show yet",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} has its alerts turned off",
+        "silentAlertsOffNext": "Turn its alerts back on.",
+        "blindEmptyScopeFired": "{monitor} matched no rows lately"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32008,8 +32057,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "From the calibration run {ago}",
-      "neverFired": "Never fired",
-      "lastFired": "Last fired {time}",
+      "neverFired": "Never fired.",
+      "lastFired": "Last fired {time}.",
       "accept": "Accept",
       "dismiss": "Dismiss",
       "accepted": "Accepted in this preview; nothing was sent",
@@ -32128,7 +32177,6 @@
         "stream_drop": "{stream} ({type}) volume dropped sharply",
         "stream_rise": "{stream} ({type}) volume rose sharply"
       },
-      "opened": "Incident opened {when}",
       "openIncident": "Open incident",
       "viewAnalysis": "View analysis",
       "newFindings": "{count} new finding | {count} new findings",
@@ -32144,7 +32192,13 @@
         "notRunDetail": "No analysis has started. Open the incident to start one.",
         "disabledDetail": "AI analysis is turned off for this deployment.",
         "offOther": "Automatic analysis did not run for this incident.",
-        "failedDetail": "The analysis stopped before it finished. View it for details."
+        "failedDetail": "The analysis stopped before it finished. View it for details.",
+        "failure": {
+          "provider_out_of_credit": "The AI provider's account is out of credit, so the analysis stopped. An administrator can add credit, then run it again.",
+          "provider_unavailable": "The AI provider didn't respond, so the analysis stopped. Run it again in a few minutes.",
+          "timed_out": "The analysis ran out of time before it finished. Run it again to continue.",
+          "interrupted": "The analysis was interrupted before it finished. Run it again to continue."
+        }
       },
       "empty": {
         "title": "Nothing has paged anyone",
@@ -32157,7 +32211,9 @@
       "loading": "Loading paged findings…",
       "loaded": "Paged findings loaded",
       "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "routing": "Set up on-call routing",
+      "started": "Started {when}",
+      "openedLater": "Incident opened {gap} later"
     },
     "issues": {
       "searchPlaceholder": "Search what happened or a stream",
@@ -32166,7 +32222,7 @@
         "severity": "Severity",
         "status": "Status",
         "stream": "Stream",
-        "opened": "Opened",
+        "opened": "Started",
         "analysis": "Analysis",
         "page": "Who was paged"
       },
@@ -32181,7 +32237,8 @@
       "page": {
         "unrouted": "Nobody paged",
         "failed": "Paging failed",
-        "pending": "Not confirmed yet"
+        "pending": "Not confirmed yet",
+        "budgeted": "Not paged: daily page limit reached"
       },
       "today": "Today",
       "yesterday": "Yesterday",
@@ -32194,8 +32251,17 @@
         "offOther": "Automatic analysis did not run for these incidents.",
         "disabled": "AI analysis is turned off for this deployment.",
         "notRun": "No analysis has started. Open an incident to start one.",
-        "failed": "These analyses stopped before they finished. View one for details."
-      }
+        "failure": {
+          "provider_out_of_credit": "The AI provider's account is out of credit. An administrator can add credit, then run them again.",
+          "provider_unavailable": "The AI provider didn't respond. Run them again in a few minutes.",
+          "timed_out": "They ran out of time. Run them again to continue.",
+          "interrupted": "They were interrupted. Run them again to continue.",
+          "other": "View one for details."
+        },
+        "stopped": "{count} of {total} analyses stopped before they finished."
+      },
+      "missing": "That issue isn't available. It may have been deleted, or AutoObserve didn't open it.",
+      "missingFailed": "That issue couldn't be loaded."
     },
     "surfaces": {
       "changes": {
@@ -32271,7 +32337,8 @@
       "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
       "until": "Learning until {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "Learning {count} of {total} stream until {date} | Learning {count} of {total} streams until {date}"
     }
   },
   "autoobserve2": {
@@ -32876,7 +32943,7 @@
       "picked": "✓ Picked",
       "privateChannel": "Private",
       "alertRoutes": "{count} alert route posts here | {count} alert routes post here",
-      "lastDigest": "Last digest {when}: {counts}.",
+      "lastDigest": "Last digest {when} posted {counts}.",
       "lastDigestIn": "Last digest {when} in {channel}.",
       "lastDigestNoCounts": "Last digest {when}.",
       "openLastDigest": "Open last digest",
@@ -35011,7 +35078,7 @@
       "why": "{failed} of {total} run failed since {time} with {errorType}; the last good run was {lastGood}. | {failed} of {total} runs failed since {time} with {errorType}; the last good run was {lastGood}.",
       "whyNever": "{failed} of {total} run failed since {time}, so it cannot fire. | {failed} of {total} runs failed since {time}, so it cannot fire.",
       "whyCount": "{failed} of {total} run failed in the last calibration window. | {failed} of {total} runs failed in the last calibration window.",
-      "whyEmptyScope": "No rows matched its filters in the last {window}, so it cannot fire.",
+      "whyEmptyScope": "No rows matched its filters in the last {window}.",
       "whyNoDestination": "It fired {count} time in the last calibration window, and no one was notified. | It fired {count} times in the last calibration window, and no one was notified.",
       "nextNoDestination": "Choose who gets notified.",
       "nextNotifyFailed": "Check its destination.",
@@ -35022,7 +35089,8 @@
         "resource_timeout": "timeouts",
         "resource_memory": "out-of-memory errors",
         "other": "errors"
-      }
+      },
+      "whyEmptyScopeFired": "No rows matched its filters in the last {window}; it last fired {time}."
     },
     "note": {
       "reviewQuery": "Opens the alert editor at the query. Nothing is saved until you save.",
@@ -35036,7 +35104,7 @@
       "addHeartbeat": "Opens the alert form filled in from the job's own schedule. Nothing is saved until you save.",
       "reviewAndAdd": "Opens a list of {count} alert AutoObserve filled in. Nothing is saved until you click Add alerts. | Opens a list of {count} alerts AutoObserve filled in. Nothing is saved until you click Add alerts.",
       "chooseWho": "Opens the alert editor at who gets notified. Nothing is saved until you save.",
-      "openSourceLogs": "Opens Logs on {source}'s last rows, from 6 hours before it stopped.",
+      "openSourceLogs": "Opens Logs on the last rows of {source}, from 6 hours before it stopped.",
       "addSynthetic": "Opens the synthetic check form filled in. Nothing is saved until you save.",
       "setUpKubernetes": "Opens Kubernetes setup for its cluster."
     },
@@ -35169,7 +35237,8 @@
         "checking": "Checking {waiting} of {count} alert… | Checking {waiting} of {count} alerts…",
         "both": "Checking {checking} and measuring {measuring} of {count} alerts…",
         "skip": "Add now to skip it. | Add now to skip them."
-      }
+      },
+      "streamScope": "{stream}, only {scope}"
     },
     "decisions": {
       "reasons": {
@@ -35387,7 +35456,8 @@
         "missingAlert": "Missing alert",
         "notifiesNoOne": "Notifies no one",
         "stoppedSending": "Stopped sending",
-        "dataQuality": "Data quality"
+        "dataQuality": "Data quality",
+        "alertsOff": "Alerts off"
       },
       "traffic": {
         "handles": "It handles about {count} events an hour.",
@@ -35412,7 +35482,9 @@
       },
       "detail": {
         "noAlert": "{check}: no alert.",
-        "cantMeasure": "{check}: can't measure yet, {service} sends no traces."
+        "cantMeasure": "{check}: can't measure yet, {service} sends no traces.",
+        "alertsOff": "{check}: its detector's alerts are off.",
+        "notifiesNoOne": "{check}: its {monitor} notifies no one."
       },
       "coverage_gap": {
         "headline": "Nothing watches {service}",
@@ -35422,28 +35494,38 @@
         "groupAdded": "Added alerts for {count} service | Added alerts for {count} services",
         "groupHeadline": "Nothing watches {count} services",
         "groupTraffic": "They handle about {count} events an hour together.",
-        "groupNext": "Add the alert AutoObserve drafted. | Add the {count} alerts AutoObserve drafted, in one list grouped by team."
+        "groupNext": "Add the alert AutoObserve drafted. | Add the {count} alerts AutoObserve drafted, in one list grouped by team.",
+        "headlineAlertsOff": "Alerts are off for the detector on {service}",
+        "headlineNotifiesNoOne": "The {monitor} on {service} notifies no one",
+        "headlineQuiet": "Alerts are off or notify no one for {service}"
       },
       "no_absence_check": {
         "why": "Nothing alerts if {service} stops sending.",
         "why_weak": "Only {monitor} would notice, and it watches the whole stream.",
-        "why_blind": "{monitor} would notice, but it can't see {service}'s data.",
+        "why_blind": "{monitor} would notice, but it can't see the data from {service}.",
         "whySilent": "{monitor} would notice {service} stopping, but it notifies no one.",
         "next": "Add a no-data alert: it fires when {service} sends nothing for {minutes} minutes.",
         "nextSilent": "Give it someone to notify."
       },
       "coverage_lost": {
         "why": "Something changed in the alerts that watched it.",
-        "next": "Add it back, or check what changed in the alert that watched it."
+        "next": "Add it back, or check what changed in the alert that watched it.",
+        "removed": "The alert {alert} was removed or changed.",
+        "blind": "{alert} has had no data since {time}.",
+        "blindNever": "{alert} has had no data.",
+        "silent": "{alert} notifies no one.",
+        "weak": "{alert} no longer singles it out."
       },
       "blind_guardrail": {
         "nextStream": "Point it at the stream that replaced {detail}, or delete it.",
         "nextScope": "Check its filter: as written it matches nothing it should.",
-        "nextField": "Fix the field its query filters on."
+        "nextField": "Fix the field its query filters on.",
+        "lastFired": "It last fired {time}.",
+        "nextScopeFired": "Check that its filter still matches the rows it should."
       },
       "discovery_unusable": {
         "headline": "Only {good} of {active} services AutoObserve found are usable",
-        "why": "Most of their data has no service name, so the list of gaps is incomplete.",
+        "why": "The other service sends data only through streams that many services share, so AutoObserve can't tell its data apart. | The other {count} services send data only through streams that many services share, so AutoObserve can't tell their data apart.",
         "next": "Send service.name on your traces and logs."
       },
       "source_silence": {
@@ -35467,14 +35549,14 @@
           "unmapped": "{monitor} may watch {what}, but its scope couldn't be tied to this service. | {monitor} may watch {what}, but their scope couldn't be tied to this service."
         },
         "watchWhat": {
-          "errors": "{service}'s errors",
-          "latency": "{service}'s latency",
+          "errors": "errors on {service}",
+          "latency": "latency on {service}",
           "absence": "whether {service} stops sending"
         },
         "justAdded": "Added. AutoObserve counts it at its next check, within about 5 minutes. | Added. AutoObserve counts them at its next check, within about 5 minutes.",
-        "errorsWhy": "No alert watches {service}'s errors.",
+        "errorsWhy": "No alert watches errors on {service}.",
         "errorsNext": "Add an errors alert at 3 times its usual rate.",
-        "latencyWhy": "No alert watches {service}'s latency.",
+        "latencyWhy": "No alert watches latency on {service}.",
         "latencyNext": "Add a latency alert at 2 times its usual p95.",
         "latencyNoTraces": "Latency is charted from traces. {service} sends none.",
         "noMetrics": "No CPU or memory data arrives for {service}, so this can't be watched yet.",
@@ -35494,7 +35576,8 @@
           "pagedTeam": "Paged the on-call team",
           "unrouted": "Nobody was paged: no on-call team owned this service and the org had no default team.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
-          "pending": "Paging on-call: the on-call service hasn't confirmed the page yet."
+          "pending": "Paging on-call: the on-call service hasn't confirmed the page yet.",
+          "budgeted": "Not paged: the daily page limit was reached. AutoObserve opened and analysed this issue without paging anyone."
         },
         "nextRouting": "Set up on-call routing so the next incident pages someone.",
         "recoveredAt": "Back at {time}.",
@@ -35503,6 +35586,7 @@
           "why": "No data has arrived on {stream} ({type}) since {time}.",
           "whyMany": "{streams} have sent no data since {time}.",
           "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
+          "nextStillOut": "Check the sender or collector that writes it.",
           "nextMany": "One cause is likely, such as a shared collector.",
           "whyOne": "{stream} has sent no data since {time}.",
           "recovered": "{stream} ({type}) is sending data again. It stopped at {time}.",
@@ -35535,9 +35619,19 @@
           "headline": "{count} services have a much higher error rate than usual",
           "why": "{service} has had a much higher error rate than usual since {time}.",
           "next": "Check recent deploys of the service and the services it calls. The incident resolves once its error rate is back to usual.",
+          "nextStillOut": "Check recent deploys of the service and the services it calls.",
           "recovered": "{service} is back to its usual error rate. It rose at {time}.",
           "nextResolved": "Nothing to do now: the error rate is back to usual."
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} still checks the data, but its alerts are turned off, so it tells no one."
+      },
+      "monitorKind": {
+        "anomaly_detector": "detector",
+        "alert": "alert",
+        "slo": "SLO",
+        "other": "monitor"
       }
     },
     "threshold": {
@@ -36363,15 +36457,89 @@
     "title": "Search pages, resources, and actions",
     "placeholder": "Search names and IDs",
     "pages": "Pages",
+    "folders": "Folders",
     "actions": "Create",
+    "opensInMetaOrg": "Opens in the {org} organization",
+    "newScheduledAlert": "New scheduled alert",
+    "newRealtimeAlert": "New realtime alert",
+    "newAlertDestination": "New alert destination",
+    "newAlertTemplate": "New alert template",
+    "newPipelineDestination": "New pipeline destination",
+    "importPipeline": "Import pipeline",
+    "newOnCallTeam": "New on-call team",
+    "newCompositeAlert": "New composite alert",
+    "newIngestionToken": "New ingestion token",
+    "newDashboardFolder": "New dashboard folder",
+    "newAlertFolder": "New alert folder",
+    "newReportFolder": "New report folder",
+    "newRegexPattern": "New regex pattern",
+    "newOnCallRoutingRule": "New on-call routing rule",
+    "newExternalAlertSource": "New external alert source",
+    "newLlmProvider": "New LLM provider",
+    "newSecret": "New secret",
+    "newExternalVault": "New external vault",
+    "newSyntheticsToken": "New synthetics token",
+    "newSyntheticsLocation": "New synthetics location",
+    "importSyntheticsLocations": "Import synthetics locations",
+    "importRegexPattern": "Import regex pattern",
+    "linkDomain": "Link domain",
+    "addDomainMapping": "Add domain mapping",
+    "blockUsers": "Block users",
+    "addSlackWorkspace": "Add Slack workspace",
+    "newSyntheticsFolder": "New synthetics folder",
+    "newDowntimeFolder": "New downtime folder",
+    "newPromptFolder": "New prompt folder",
+    "importAlertDestination": "Import alert destination",
+    "importAlertTemplate": "Import alert template",
+    "newExperiment": "New experiment",
+    "newRemoteTask": "New remote task",
+    "newPrompt": "New prompt",
+    "addModelPricing": "Add model pricing",
+    "importModelPricing": "Import model pricing",
+    "newFunnel": "New funnel",
+    "newNamedEvent": "New named event",
+    "uploadSourceMaps": "Upload source maps",
+    "newSavedAutoresolve": "New saved autoresolve",
+    "newFleetConfiguration": "New fleet configuration",
+    "newScorer": "New scorer",
+    "newBanner": "New banner",
+    "newAnomalyAlert": "New anomaly detection alert",
+    "newBrowserCheck": "New browser check",
+    "newHttpCheck": "New HTTP / API check",
+    "newTcpCheck": "New TCP port check",
+    "newTlsCheck": "New SSL / TLS certificate check",
+    "newSshCheck": "New SSH check",
+    "importDashboard": "Import dashboard",
+    "importFunction": "Import function",
+    "importSlo": "Import SLO",
+    "newSloFolder": "New SLO folder",
+    "newStatusPage": "New status page",
+    "newSyntheticsVariable": "New synthetics variable",
+    "newDataset": "New dataset",
+    "importDataset": "Import dataset",
+    "newAnnotationQueue": "New annotation queue",
+    "newCostAlert": "New AI cost alert",
+    "newFleet": "New fleet",
+    "newEnrollmentToken": "New enrollment token",
+    "addCollector": "New collector install",
+    "importFleetConfiguration": "Import fleet configuration YAML",
+    "newDetection": "New detection",
+    "newAllowlist": "New allowlist",
+    "newIntelIndicator": "New threat intel indicator",
+    "importIntelFile": "Import threat intel file",
+    "importIntelFeed": "Import threat intel feed",
+    "importSemanticGroups": "Import semantic groups",
+    "createTemplateFirst": "Create an alert template first",
     "recent": "Recent visits",
     "localHistory": "Local history",
     "clearRecent": "Clear recent visits",
     "historyStorageUnavailable": "Recent visits cannot be saved",
+    "pagesLoading": "Loading pages…",
     "loading": "Searching…",
     "partial": "Some results are unavailable",
     "failed": "Search could not be completed",
     "offline": "You are offline. Recent visits are still available.",
+    "aiBudgetAlerts": "Budget alerts",
     "sourceUnavailable": "This resource type is currently unavailable",
     "emptyHelp": "Enter a name or ID to search resources",
     "askAutobot": "Ask @:{'brand.autobot'}: {question}",
@@ -36383,7 +36551,8 @@
     "hintOpen": "Open",
     "hintNewTab": "Open in new tab",
     "hintTypes": "Filter by type",
-    "hintClose": "Close"
+    "hintClose": "Close",
+    "fieldTelephonyAccount": "Phone provider account"
   },
   "alertStarter": {
     "dayTest": {

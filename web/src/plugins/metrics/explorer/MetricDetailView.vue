@@ -633,7 +633,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
             <div
               v-else
-              class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1"
+              class="grid grid-cols-3 gap-3 max-lg:grid-cols-2 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2"
               data-test="metrics-detail-related-grid"
             >
               <MetricChartTile

@@ -2787,6 +2787,14 @@ export class AlertDestinationsPage {
         return this.page.locator(`[data-test="dependency-impact-row-${name}"]`);
     }
 
+    async expectPopupPipelineLoaded(popup) {
+        await expect(popup.locator('[data-test="pipeline-node-output-remote-stream-node"]')).toBeVisible({ timeout: 30000 });
+    }
+
+    async expectPopupAlertTitle(popup, name) {
+        await expect(popup.locator('[data-test="alerts-alertdetail-title"]')).toHaveText(name, { timeout: 30000 });
+    }
+
     getDeleteEntityBtn(name) {
         return this.page.locator(`[data-test="dependency-impact-delete-${name}"]`);
     }

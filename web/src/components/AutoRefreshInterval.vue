@@ -44,7 +44,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="logs-search-bar-refresh-interval-btn-dropdown"
           :variant="isOn ? 'outline-primary' : variant"
           size="sm-toolbar"
-          :aria-label="triggerAriaLabel"
         >
           <div class="flex flex-nowrap items-center">
             <OIcon name="update" size="sm" class="me-1" />

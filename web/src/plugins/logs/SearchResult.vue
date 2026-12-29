@@ -54,7 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </OButton>
         <div
-          class="bg-warning text-text-inverse rounded-default min-w-0 flex-1 ps-2 text-left"
+          class="bg-status-warning-bg text-status-warning-text rounded-default min-w-0 flex-1 ps-2 text-left"
           v-if="searchObj.data.countErrorMsg != ''"
         >
           <SanitizedHtmlRenderer
@@ -86,6 +86,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span v-if="recordsChips.totalExact" class="sr-only"
                   >({{ recordsChips.totalExact }})</span
                 >
+              </OTag>
+              <OTag
+                v-if="hiddenRowsChip"
+                type="logsResultChip"
+                value="note"
+                class="tabular-nums max-md:hidden"
+                data-test="logs-result-hidden-rows-chip"
+              >
+                {{ hiddenRowsChip.label }}
+                <OTooltip>
+                  <template #content>
+                    <div class="flex flex-col gap-2">
+                      <span v-for="reason in hiddenRowsChip.reasons" :key="reason">{{
+                        reason
+                      }}</span>
+                    </div>
+                  </template>
+                </OTooltip>
+                <span class="sr-only">({{ hiddenRowsChip.reasons.join(" ") }})</span>
               </OTag>
               <OTag
                 type="logsResultChip"
@@ -247,6 +266,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 searchObj.meta.logsVisualizeToggle === 'logs'
               "
               data-test="logs-search-result-records-per-page"
+              :aria-label="t('search.recordsPerPage')"
               v-model="searchObj.meta.resultGrid.rowsPerPage"
               :options="rowsPerPageOptions"
               class="select-pagination min-w-[4.5rem]"
@@ -344,6 +364,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             searchObj.data.histogram.errorCode != -1
           "
         >
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse-only pin on a canvas bar; the field list includes or excludes the same values by keyboard -->
           <div
             v-if="histogramView.phase === 'chart'"
             ref="histogramChartWrap"
@@ -447,6 +468,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </span>
           </h6>
+          <!-- eslint-disable-next-line vuejs-accessibility/heading-has-content -- SanitizedHtmlRenderer renders the text -->
           <h6 class="text-center" v-else-if="searchObj.data.histogram.errorCode != -1">
             <SanitizedHtmlRenderer
               data-test="logs-search-histogram-error-message"
@@ -457,10 +479,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Pinned breakdown tooltip — teleported to body to avoid stacking context issues -->
         <Teleport to="body">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- click-away area; Escape closes the tooltip, which takes focus when it opens -->
           <div v-if="pinnedTooltip.visible" class="oo-pin-backdrop" @click="closePinnedTooltip" />
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to Escape bubbling from the buttons inside -->
           <div
             v-if="pinnedTooltip.visible"
-            class="oo-pin-tooltip bg-surface-base border-border-default text-text-heading border"
+            ref="pinnedTooltipRef"
+            class="oo-pin-tooltip bg-surface-base border-border-default text-text-heading border outline-none"
             :style="{
               top: pinnedTooltip.y + 'px',
               left: pinnedTooltip.x + 'px',
@@ -476,18 +501,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="oo-pin-tooltip__name">{{ row.displayLabel }}</span>
               <span class="oo-pin-tooltip__count">{{ formatCount(row.count) }}</span>
               <span class="oo-pin-tooltip__row-actions">
-                <span
-                  class="oo-pin-tooltip__action oo-pin-tooltip__action--include text-status-info-text"
+                <button
+                  type="button"
+                  :aria-label="raw(`${t('logs.searchResult.include')}: ${row.displayLabel}`)"
+                  class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--include text-status-info-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.include')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'include')"
-                  >=</span
                 >
-                <span
-                  class="oo-pin-tooltip__action oo-pin-tooltip__action--exclude text-status-error-text"
+                  =
+                </button>
+                <button
+                  type="button"
+                  :aria-label="raw(`${t('logs.searchResult.exclude')}: ${row.displayLabel}`)"
+                  class="oo-pin-tooltip__action focus-visible:ring-accent oo-pin-tooltip__action--exclude text-status-error-text focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   :title="t('logs.searchResult.exclude')"
                   @click.stop="applyPinnedFilter(row.rawValue, 'exclude')"
-                  >≠</span
                 >
+                  ≠
+                </button>
               </span>
             </div>
           </div>
@@ -535,6 +566,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                every cell can offer actions. -->
           <OContextMenu @update:open="onContextMenuOpenChange">
             <template #trigger>
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the menu repeats the cell toolbar, which focus-toolbar opens on the focused cell -->
               <div class="contents" @contextmenu.capture="handleTableContextMenu">
                 <OTable
                   v-show="!showTableSkeleton"
@@ -591,6 +623,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <!-- Empty slot opts out of OTable's default banner, which would shift the grid on every partition. -->
                   <template #loading-banner />
 
+                  <template v-if="emptyPage" #empty>
+                    <OEmptyState
+                      :preset="emptyPage === 'cancelled' ? 'search-cancelled' : undefined"
+                      illustration="logs"
+                      size="hero"
+                      :hide-action="true"
+                      :title="emptyPage === 'cancelled' ? undefined : t('logs.vrlEmptyPage.title')"
+                      :description="emptyPageDescription"
+                      data-test="logs-search-result-empty-page"
+                    />
+                  </template>
+
                   <!-- FTS-highlighted cell content; falls back to the plain value. -->
                   <template
                     v-for="col in tableColumns"
@@ -598,21 +642,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     #[`cell-${col.id}`]="{ row, value }"
                   >
                     <span
-                      v-if="logsCellHtml(col.id, row)"
+                      v-if="logsCellHtml(col.id, row, value)"
                       class="log-cell-html"
-                      :class="severityFieldTextClass(col.id, value)"
+                      :class="[
+                        severityFieldTextClass(col.id, value),
+                        logLineClass(col.id, row, value),
+                      ]"
                       :data-test="
                         col.id === logsTimestampCol ? 'log-row-timestamp-value' : undefined
                       "
-                      v-html="logsCellHtml(col.id, row)"
+                      v-html="logsCellHtml(col.id, row, value)"
                     />
                     <span
                       v-else
-                      :class="severityFieldTextClass(col.id, value)"
+                      :class="[
+                        severityFieldTextClass(col.id, value),
+                        logLineClass(col.id, row, value),
+                      ]"
                       :data-test="
                         col.id === logsTimestampCol ? 'log-row-timestamp-value' : undefined
                       "
-                      >{{ value }}</span
+                      >{{ plainCellValue(col.id, row, value) }}</span
                     >
                     <span
                       v-if="col.id === logsTimestampCol"
@@ -663,6 +713,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :column="column"
                         :row="row"
                         :value="value"
+                        :copy-value="logLineCopyText(column.id, row, value)"
                         :selected-stream-fields="searchObj.data.stream.selectedStreamFields"
                         :hide-search-term-actions="false"
                         :hide-ai="column.id === 'source'"
@@ -729,7 +780,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OContextMenuItem
                 icon-left="content-copy"
                 data-test="log-context-menu-copy-value"
-                @select="copyLogToClipboard(contextCell.value)"
+                @select="
+                  copyLogToClipboard(
+                    logLineCopyText(contextCell.columnId, contextCell.row, contextCell.value) ??
+                      contextCell.value,
+                  )
+                "
               >
                 {{ t("logs.cellActions.copy") }}
               </OContextMenuItem>
@@ -824,6 +880,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <div v-for="w in patternsWarnings" :key="w">{{ w }}</div>
           </div>
+          <OBanner
+            v-if="!patternsState?.loading && !patternsStale && patternsIgnoreVrl"
+            variant="info"
+            icon="info"
+            bar
+            dense
+            data-test="logs-patterns-vrl-ignored"
+          >
+            {{ t("search.patternsVrlIgnored") }}
+          </OBanner>
           <div
             v-if="patternsStale"
             role="status"
@@ -961,6 +1027,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { logsPageCount } from "@/utils/logs/pageCount";
+import { searchOutcome } from "@/utils/logs/searchOutcome";
 import { announceInto } from "@/utils/announceInto";
 import {
   computed,
@@ -979,7 +1046,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import { useLocalWrapContent } from "../../utils/zincutils";
 import { formatLargeNumber } from "@/utils/formatters";
@@ -998,6 +1065,7 @@ import {
   formatDate,
   formatCount,
 } from "@/utils/logs/convertLogData";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import SanitizedHtmlRenderer from "@/components/SanitizedHtmlRenderer.vue";
 import { useRouter } from "vue-router";
 import { useSearchAround } from "@/composables/useLogs/searchAround";
@@ -1083,6 +1151,7 @@ import {
 } from "@/composables/useLogs/freeTextSearch";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
 import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
+import { ESC, logLineBody, stripAnsi } from "@/utils/logs/ansi";
 import {
   severityFieldTextClass,
   severityIndicatorColor,
@@ -1110,6 +1179,7 @@ export default defineComponent({
   name: "SearchResult",
   components: {
     LogLineLinkPopover,
+    OBanner,
     ORefreshButton,
     OButton,
     ODrawer,
@@ -1427,6 +1497,19 @@ export default defineComponent({
       };
     });
 
+    const hiddenRowsChip = computed(() => {
+      const hidden = summaryView.value.parts?.hiddenRows;
+      if (!hidden) return null;
+
+      const { dropped, allNull } = hidden;
+      const count = dropped + allNull;
+      const reasons: I18nText[] = [];
+      if (dropped) reasons.push(t("search.rowsDroppedByVrl", { count: dropped }, dropped));
+      if (allNull) reasons.push(t("search.rowsAllNull", { count: allNull }, allNull));
+
+      return { label: t("search.hiddenRowsChip", { count }, count), reasons };
+    });
+
     // Derives structured chip data for patterns mode from raw stats.
     const patternChips = computed(() => {
       const stats = patternsState.value?.patterns?.statistics;
@@ -1437,7 +1520,7 @@ export default defineComponent({
       // extraction sample (capped at ~10K). Showing that read as "this window
       // holds 10K events" when it holds millions, and disagreed with the same
       // chip when arriving from the search page.
-      const totalEvents = patternWindowTotal.value ?? searchObj.data.queryResults?.total ?? null;
+      const totalEvents = patternWindowTotal.value ?? (searchObj.data.queryResults?.total || null);
       const totalEventsStr = totalEvents === null ? null : formatLargeNumber(totalEvents);
       const totalTimeMs =
         (searchObj.data.queryResults?.took || 0) + (stats.extraction_time_ms || 0);
@@ -1456,7 +1539,7 @@ export default defineComponent({
     const { searchAroundData } = useSearchAround();
     const { refreshPagination } = useSearchStream(t);
     const { refreshPartitionPagination, refreshJobPagination } = usePagination();
-    const { updatedLocalLogFilterField, fnParsedSQL } = logsUtils();
+    const { updatedLocalLogFilterField, fnParsedSQL, shouldAddFunctionToSearch } = logsUtils();
     const { extractFTSFields, filterHitsColumns, updateGridColumns } = useStreamFields();
 
     const { reorderSelectedFields, getFilterExpressionByFieldType, resolveDefaultColumns } =
@@ -1694,6 +1777,8 @@ export default defineComponent({
       chartResizeObserver.observe(el);
     });
 
+    const pinnedTooltipRef = ref<HTMLElement | null>(null);
+
     const closePinnedTooltip = () => {
       pinnedTooltip.value.visible = false;
       // Restore tooltip mouse tracking
@@ -1777,6 +1862,7 @@ export default defineComponent({
         timestamp,
         rows,
       };
+      void nextTick(() => pinnedTooltipRef.value?.focus({ preventScroll: true }));
 
       eChart.dispatchAction({ type: "hideTip" });
       eChart.setOption({ tooltip: { triggerOn: "none" } }, false);
@@ -2707,6 +2793,22 @@ export default defineComponent({
     });
 
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
+    const emptyPage = computed(() => {
+      if (searchObj.loading || searchOutcome(searchObj) !== "emptyPage") return null;
+      if (searchObj.meta.runCancelled?.logs) return "cancelled";
+
+      const { fetched_rows: fetched, null_rows: nulls } = searchObj.data.queryResults;
+      if (fetched > (nulls ?? 0)) return "dropped";
+      return fetched > 0 ? "allNull" : "empty";
+    });
+    const emptyPageDescription = computed(() => {
+      if (emptyPage.value === "allNull") return t("logs.vrlEmptyPage.allNullDescription");
+      if (emptyPage.value !== "dropped") return undefined;
+
+      return searchObj.data.queryResults.pagination?.length > 1
+        ? t("logs.vrlEmptyPage.description")
+        : t("logs.vrlEmptyPage.singlePageDescription");
+    });
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const isResultsSkeleton = computed(() => searchObj.loading && !hasResultRows.value);
     const isResultsStreaming = computed(() => searchObj.loading && hasResultRows.value);
@@ -2994,12 +3096,37 @@ export default defineComponent({
       const fe = patternsState.value?.patterns?.function_error;
       return Array.isArray(fe) ? fe.filter((m): m is string => typeof m === "string") : [];
     });
+    const patternsIgnoreVrl = computed(
+      () => !!patternsState.value?.patterns && shouldAddFunctionToSearch(),
+    );
 
     const logsTimestampCol = computed(() => store.state.zoConfig.timestamp_column || "_timestamp");
 
     // `source` (whole-row JSON) is not closable but still gets copy; AI stays on the timestamp cell.
     const showLogCellActions = (column: any, row: any) =>
       column.meta?.closable ? row[column.id] != null : column.id === "source";
+
+    // The text of a cell shown as an ANSI log line; null for every other cell.
+    const logLineText = (columnId: string, row: any, value: unknown): string | null => {
+      if (columnId === "source") return logLineBody(row);
+      return typeof value === "string" && value.includes(ESC) ? value : null;
+    };
+    const logLineClass = (columnId: string, row: any, value: unknown): string => {
+      if (logLineText(columnId, row, value) === null) return "";
+      return searchObj.meta.toggleSourceWrap ? "whitespace-pre-wrap" : "whitespace-pre";
+    };
+    // The source cell stands for the whole record, so it copies the record and not its line.
+    const logLineCopyText = (columnId: string, row: any, value: unknown): string | undefined => {
+      const line = columnId === "source" ? null : logLineText(columnId, row, value);
+      return line === null ? undefined : stripAnsi(line);
+    };
+    // whitespace-pre would break lines even with wrap off, making rows uneven in height.
+    const fitToRow = (text: string): string =>
+      searchObj.meta.toggleSourceWrap ? text : text.replace(/[\r\n]+/g, " ");
+    const plainCellValue = (columnId: string, row: any, value: unknown): unknown => {
+      const line = logLineText(columnId, row, value);
+      return line === null ? value : fitToRow(stripAnsi(line));
+    };
 
     // ── Right-click cell actions ──────────────────────────────────────────────
     // The cell the user last right-clicked, held as plain values (not the
@@ -3116,12 +3243,14 @@ export default defineComponent({
       return m;
     });
     const logsRowIndex = (row: any): number => logsHitIndexMap.value.get(row) ?? -1;
-    const logsCellHtml = (columnId: string, row: any): string | null => {
+    const logsCellHtml = (columnId: string, row: any, value?: unknown): string | null => {
       // The highlight cache is keyed by row position in the current hits, which stale rows no longer match.
       if (showStaleRows.value) return null;
       const idx = logsRowIndex(row);
       if (idx < 0) return null;
-      return (processedResults.value as any)[`${columnId}_${idx}`] ?? null;
+      const html = (processedResults.value as any)[`${columnId}_${idx}`];
+      if (!html) return null;
+      return logLineText(columnId, row, value) === null ? html : fitToRow(html);
     };
 
     const reprocessLogsHighlight = (clearCache: boolean) => {
@@ -3132,6 +3261,7 @@ export default defineComponent({
         searchObj.data.highlightQuery || "",
         100,
         selectedStreamFullTextSearchKeys.value,
+        true,
       );
     };
     // `immediate` so a mount with results already present still highlights them.
@@ -3299,6 +3429,9 @@ export default defineComponent({
       logsTimestampCol,
       showLogCellActions,
       logsCellHtml,
+      logLineClass,
+      logLineCopyText,
+      plainCellValue,
       logsRowIndex,
       logsRowKey,
       getLogRowStatusColor,
@@ -3313,6 +3446,7 @@ export default defineComponent({
       isFunctionErrorOpen,
       patternsWarnings,
       patternsStale,
+      patternsIgnoreVrl,
       functionErrorText,
       contextCell,
       contextCellIsStreamField,
@@ -3324,6 +3458,7 @@ export default defineComponent({
       histogramChart,
       histogramChartWrap,
       pinnedTooltip,
+      pinnedTooltipRef,
       closePinnedTooltip,
       onHistogramAreaClick,
       applyPinnedFilter,
@@ -3339,6 +3474,9 @@ export default defineComponent({
       noOfRecordsTitle,
       patternSummaryText,
       recordsChips,
+      hiddenRowsChip,
+      emptyPage,
+      emptyPageDescription,
       patternChips,
       rowsPerPageOptions,
       pageNumberInput,

@@ -25,6 +25,7 @@ const diagnostics = (functionErrors: string[]) => ({
   rowsCapped: false,
   partialReasons: [],
   functionErrors,
+  queryFailures: [] as string[],
 });
 
 describe("usePanelNotices", () => {
@@ -59,6 +60,7 @@ describe("usePanelNotices", () => {
     const notices = usePanelNotices(() => "UTC");
     notices.handlePanelDiagnosticsUpdate({
       ...diagnostics([VRL_ERROR]),
+      queryFailures: ["invalid promql query"],
       serverPartial: true,
       rowsCapped: true,
       partialReasons: ["Warn: results are capped to meet default limit"],
@@ -80,6 +82,7 @@ describe("usePanelNotices", () => {
       rowsCapped: true,
       serverPartialReasons: ["Warn: results are capped to meet default limit"],
       functionErrors: [VRL_ERROR],
+      queryFailures: ["invalid promql query"],
     });
 
     notices.resetNotices();

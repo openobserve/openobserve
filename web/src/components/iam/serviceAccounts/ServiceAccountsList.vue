@@ -139,13 +139,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <template #cell-roles="{ row }">
             <span
+              v-if="rbacAccess.allowed"
               :data-test="`service-accounts-roles-${row.email}`"
               class="text-text-secondary inline-flex min-w-0 items-center gap-1 truncate text-xs"
-              :class="{ 'cursor-pointer': !rbacAccess.allowed }"
-              :title="rbacAccess.allowed ? serviceAccountRolesText(row.email) : rbacAccess.message"
-              @click="!rbacAccess.allowed && openUpgradeDialog()"
+              :title="serviceAccountRolesText(row.email)"
               >{{ serviceAccountRolesText(row.email) }}
-              <OIcon v-if="!rbacAccess.allowed" name="lock" size="xs" class="lock-chip shrink-0" />
+            </span>
+            <span
+              v-else
+              :data-test="`service-accounts-roles-${row.email}`"
+              role="button"
+              tabindex="0"
+              class="text-text-secondary focus-visible:ring-focus-ring-accent rounded-default inline-flex min-w-0 cursor-pointer items-center gap-1 truncate text-xs focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :title="rbacAccess.message"
+              @click="openUpgradeDialog()"
+              @keydown.enter.stop.prevent="openUpgradeDialog()"
+              @keydown.space.stop.prevent="openUpgradeDialog()"
+              >{{ serviceAccountRolesText(row.email) }}
+              <OIcon name="lock" size="xs" class="lock-chip shrink-0" />
             </span>
           </template>
 
@@ -521,6 +532,7 @@ import { COL } from "@/lib/core/Table/OTable.types";
 import usePermissions from "@/composables/iam/usePermissions";
 import service_accounts from "@/services/service_accounts";
 import { useReo } from "@/services/reodotdev_analytics";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
@@ -991,6 +1003,13 @@ export default defineComponent({
         addUser({ row }, true);
       },
       { immediate: true },
+    );
+
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => addUser({}, false),
+      { routeName: () => router.currentRoute.value.name },
     );
 
     const redactToken = (token: string): string => {

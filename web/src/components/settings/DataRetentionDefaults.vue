@@ -19,6 +19,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     variant="plain"
     :title="t('settings.dataRetentionDefaults.title')"
     :description="t('settings.dataRetentionDefaults.about')"
+    data-field="data_retention"
+    data-field-for="retention_logs retention_metrics retention_traces retention_profiles"
     data-test="settings-data-retention-defaults"
   >
     <template v-if="!loading" #actions>
@@ -87,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :key="index"
       control-at="end"
       :name="`types[${index}].days`"
+      :data-field="`retention_${row.type}`"
       :error-data-test="`settings-data-retention-days-${index}-error`"
       :label="typeLabels[row.type]"
       :description="globalHelp(row.type)"

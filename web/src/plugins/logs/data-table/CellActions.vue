@@ -10,7 +10,7 @@
       :aria-label="t('logs.cellActions.copy')"
       class="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
       data-test="logs-cell-actions-copy-btn"
-      @click.prevent.stop="copyLogToClipboard(cellValue)"
+      @click.prevent.stop="copyLogToClipboard(copyValue ?? cellValue)"
     >
       <OIcon name="content-copy" size="xs" />
       <OTooltip :content="t('logs.cellActions.copy')" />
@@ -111,6 +111,11 @@ const props = defineProps({
   value: {
     type: null as unknown as PropType<unknown>,
     required: false,
+  },
+  /** Copied instead of the value when the cell shows different text, e.g. without ANSI codes. */
+  copyValue: {
+    type: String,
+    default: undefined,
   },
   /** The page a field door describes; defaults to the Logs search (correlated logs pass their own). */
   doorContext: {

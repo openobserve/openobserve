@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Main List View -->
     <OPageLayout
       overflow-first
+      fold-narrow
       v-if="!showImportModelPricingPage"
       icon="paid"
       bleed
@@ -172,7 +173,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
               <OSearchInput
                 v-model="filterQuery"
-                class="min-w-48 flex-1"
+                class="min-w-48 flex-1 max-md:min-w-32"
                 :placeholder="t('modelPricing.searchPlaceholder')"
               />
             </div>
@@ -556,6 +557,7 @@ import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { getImageURL } from "@/utils/zincutils";
@@ -1211,6 +1213,13 @@ function confirmDeleteSelected() {
     },
   };
 }
+
+watchPaletteAdd(
+  router,
+  () => router.currentRoute.value.query,
+  () => (showImportModelPricingPage.value = true),
+  { action: "import", routeName: () => router.currentRoute.value.name },
+);
 
 onBeforeMount(() => {
   fetchModels();

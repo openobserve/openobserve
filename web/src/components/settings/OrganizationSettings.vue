@@ -126,6 +126,7 @@
         <OSeparator class="mt-6 mb-4" />
         <CrossLinkManager
           v-model="crossLinks"
+          data-field="cross_links"
           :title="t('crossLinks.orgConfigTitle')"
           :subtitle="t('crossLinks.orgConfigSubtitle')"
         />

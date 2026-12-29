@@ -48,6 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }"
         :data-test="`thread-tool-${tool.span_id}`"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the chevron button inside is the keyboard control -->
         <div class="thread-tool-row text-text-secondary" @click="toggleTool(tool.span_id)">
           <OButton
             variant="ghost-muted"

@@ -17,9 +17,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="h-full">
     <div class="w-25 p-0 max-md:w-full">
-      <ul class="m-0 flex list-none flex-wrap p-0 max-md:flex-nowrap max-md:overflow-x-auto">
+      <ul
+        role="group"
+        class="m-0 flex list-none flex-wrap p-0 max-md:flex-nowrap max-md:overflow-x-auto"
+      >
         <li
-          class="w-12.5 max-md:shrink-0"
+          class="focus-visible:ring-focus-ring-accent w-12.5 focus-visible:ring-2 focus-visible:ring-inset max-md:shrink-0"
           v-for="(item, index) in ChartsArray"
           :key="index"
           :class="[
@@ -28,7 +31,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             selectedChartType === item.id ? 'bg-label-chip-url-bg' : '',
             isChartDisabled(item) ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
           ]"
-          @click="!isChartDisabled(item) && $emit('update:selectedChartType', item.id)"
+          @click="selectChart(item)"
+          role="button"
+          tabindex="0"
+          :aria-pressed="selectedChartType === item.id"
+          :aria-disabled="isChartDisabled(item) || undefined"
+          @keydown.enter.prevent="selectChart(item)"
+          @keydown.space.prevent="selectChart(item)"
           data-test="dashboard-addpanel-chart-selection-item"
           :data-test-selected="selectedChartType === item.id ? item.id : undefined"
         >
@@ -65,7 +74,7 @@ export default defineComponent({
   props: ["selectedChartType", "allowedchartstype"],
   emits: ["update:selectedChartType"],
 
-  setup(props) {
+  setup(props, { emit }) {
     const store = useStore();
     const { t } = useI18nTyped();
     // array of charts
@@ -273,6 +282,9 @@ export default defineComponent({
       }
       return false;
     };
+    const selectChart = (item: any) => {
+      if (!isChartDisabled(item)) emit("update:selectedChartType", item.id);
+    };
 
     return {
       ChartsArray: chartsArray,
@@ -280,6 +292,7 @@ export default defineComponent({
       dashboardPanelData,
       store,
       isChartDisabled,
+      selectChart,
     };
   },
   components: { OTooltip },

@@ -598,9 +598,9 @@
       "actionDesc": "Chạy lại cùng truy vấn đó"
     },
     "pageCancelled": {
-      "description": "Nothing was loaded. Refresh to load the page.",
+      "description": "Chưa tải được gì. Làm mới để tải trang.",
       "action": "Refresh",
-      "actionDesc": "Load the page again"
+      "actionDesc": "Tải lại trang"
     },
     "noOncallUnrouted": {
       "title": "Không có gì cần người phụ trách",
@@ -659,7 +659,7 @@
       "databaseMonitoring": "Giám sát cơ sở dữ liệu",
       "promptFolders": "Thư mục lời nhắc",
       "syntheticEnvironments": "Môi trường Synthetics",
-      "sourceMaps": "Source maps",
+      "sourceMaps": "Bản đồ nguồn",
       "alertFolders": "Thư mục cảnh báo",
       "serviceStreams": "Luồng dịch vụ",
       "fleetManagement": "Quản lý Fleet",
@@ -731,7 +731,7 @@
       "promptFolders": "thư mục lời nhắc",
       "syntheticEnvironments": "môi trường Synthetics",
       "serviceStreams": "luồng dịch vụ",
-      "sourceMaps": "source maps",
+      "sourceMaps": "bản đồ nguồn",
       "statusPages": "trang trạng thái",
       "alertFolders": "thư mục cảnh báo",
       "fleetManagement": "quản lý Fleet",
@@ -1148,18 +1148,18 @@
       "restoreMessage": "Bạn có thay đổi chưa lưu đối với {entity} này từ {date}.",
       "changedOnServer": "{entity} này đã bị thay đổi sau khi bản nháp của bạn được lưu. Lưu bản nháp sẽ thay thế những thay đổi đó.",
       "credentialsNotSaved": "Mật khẩu, token và các thông tin bí mật khác không được lưu trong bản nháp. Hãy nhập lại trước khi lưu.",
-      "changesNotKept": "Your change to the {fields} was not kept. Re-enter it before saving. | Your changes to the {fields} were not kept. Re-enter them before saving.",
-      "reenterField": "Re-enter this value: your change was not kept in the draft.",
-      "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
+      "changesNotKept": "Thay đổi của bạn đối với {fields} không được giữ lại. Hãy nhập lại trước khi lưu. | Các thay đổi của bạn đối với {fields} không được giữ lại. Hãy nhập lại trước khi lưu.",
+      "reenterField": "Nhập lại giá trị này: thay đổi của bạn không được giữ trong bản nháp.",
+      "reenterBeforeSave": "Hãy nhập lại các thay đổi không được giữ trong bản nháp trước khi lưu.",
       "headerField": "{name} header",
-      "extraParamField": "{name} extra parameter",
+      "extraParamField": "tham số bổ sung {name}",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "Mật khẩu của bạn đã thay đổi, vì vậy bạn đang được đăng xuất và {entity} này không thể được lưu. Các thay đổi của bạn đối với nó sẽ bị hủy bỏ.",
       "leaveMessageForcedUnnamed": "Mật khẩu của bạn đã thay đổi, vì vậy bạn đang được đăng xuất và các thay đổi chưa lưu ở đây không thể được lưu. Chúng sẽ bị hủy bỏ.",
-      "signOutDiscardsOthers": "Drafts are not kept when you sign out. | Signing out also discards {count} other unsaved draft in this browser. | Signing out also discards {count} other unsaved drafts in this browser.",
-      "changedOnServerInBrowser": "This {entity} was changed after your changes were kept in this browser. Saving them will replace those changes.",
-      "credentialsNotSavedInBrowser": "Passwords, tokens and other secrets are not kept in this browser. Re-enter them before saving.",
+      "signOutDiscardsOthers": "Bản nháp không được giữ lại khi bạn đăng xuất. | Đăng xuất cũng sẽ hủy {count} bản nháp chưa lưu khác trong trình duyệt này. | Đăng xuất cũng sẽ hủy {count} bản nháp chưa lưu khác trong trình duyệt này.",
+      "changedOnServerInBrowser": "{entity} này đã bị thay đổi sau khi các thay đổi của bạn được giữ trong trình duyệt này. Lưu chúng sẽ thay thế những thay đổi đó.",
+      "credentialsNotSavedInBrowser": "Mật khẩu, token và các thông tin bí mật khác không được lưu trong trình duyệt này. Hãy nhập lại trước khi lưu.",
       "urlField": "URL",
       "startingUrlField": "starting URL",
       "endpointUrlField": "endpoint URL",
@@ -1179,8 +1179,8 @@
       "keepDraft": "Giữ bản nháp",
       "keepFailed": "Không thể giữ bản nháp vì bộ nhớ trình duyệt này đã đầy hoặc không khả dụng. Hãy lưu {entity} hoặc hủy các thay đổi của bạn.",
       "keepFailedSignedOut": "Không thể giữ bản nháp vì bạn đã đăng xuất ở tab khác. Đăng nhập lại để lưu {entity}, hoặc hủy bỏ các thay đổi của bạn.",
-      "leaveMessageNoDraft": "Save the {entity} or discard your changes.",
-      "leaveMessageDiscardOnly": "This {entity} cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Lưu {entity} hoặc hủy bỏ các thay đổi của bạn.",
+      "leaveMessageDiscardOnly": "Không thể lưu {entity} này cho đến khi bạn đăng nhập lại. Hủy bỏ các thay đổi để đăng xuất, hoặc ở lại trang này.",
       "rowDot": "Bản nháp chưa lưu · {date}",
       "newDot": "{label} · bản nháp chưa lưu",
       "newDotDated": "{label} · bản nháp chưa lưu · {date}",
@@ -1198,29 +1198,29 @@
         "prompt": "prompt",
         "experiment": "thử nghiệm",
         "dashboard_settings": "bảng điều khiển",
-        "cipher_key": "cipher key",
+        "cipher_key": "khóa mã hóa",
         "ai_toolset": "@:{'brand.autobot'} toolset",
-        "announcement_banner": "announcement banner",
-        "status_page": "status page",
-        "rum_named_event": "named event",
+        "announcement_banner": "biểu ngữ thông báo",
+        "status_page": "trang trạng thái",
+        "rum_named_event": "sự kiện có tên",
         "iam_role": "role",
-        "oncall_policy": "escalation policy",
-        "oncall_schedule": "on-call schedule",
-        "regex_pattern": "regex pattern",
+        "oncall_policy": "chính sách leo thang",
+        "oncall_schedule": "lịch trực",
+        "regex_pattern": "mẫu regex",
         "model_pricing": "giá mô hình",
-        "remote_task": "remote task",
-        "eval_job": "evaluation job",
+        "remote_task": "tác vụ từ xa",
+        "eval_job": "công việc đánh giá",
         "eval_scorer": "scorer",
         "fleet_config": "cấu hình collector"
       },
-      "signOutTitle": "Sign out and discard drafts?",
-      "signOutMessage": "You have {count} unsaved draft in this browser. Signing out discards it. | You have {count} unsaved drafts in this browser. Signing out discards them.",
-      "signOutConfirm": "Sign out",
-      "continueEditing": "Continue editing",
-      "keepInBrowser": "Keep in this browser",
+      "signOutTitle": "Đăng xuất và hủy bỏ bản nháp?",
+      "signOutMessage": "Bạn có {count} bản nháp chưa lưu trong trình duyệt này. Đăng xuất sẽ hủy bản nháp đó. | Bạn có {count} bản nháp chưa lưu trong trình duyệt này. Đăng xuất sẽ hủy các bản nháp đó.",
+      "signOutConfirm": "Đăng xuất",
+      "continueEditing": "Tiếp tục chỉnh sửa",
+      "keepInBrowser": "Giữ trong trình duyệt này",
       "leaveMessageInBrowser": "Lưu {entity}, giữ các thay đổi của bạn trong trình duyệt này, hoặc hủy bỏ chúng.",
       "retentionInBrowser": "Các thay đổi được giữ trong trình duyệt này trong {days} ngày, hoặc cho đến khi bạn đăng xuất. Chỉ {max} bản mới nhất của mỗi loại được giữ lại.",
-      "dotUndated": "Unsaved draft",
+      "dotUndated": "Bản nháp chưa lưu",
       "changedOnServerRefused": "{entity} này đã bị thay đổi sau khi bản nháp của bạn được lưu, nên việc lưu bản nháp sẽ bị từ chối. Chọn \"Bắt đầu mới\" để chỉnh sửa phiên bản mới nhất.",
       "changedOnServerRefusedInBrowser": "{entity} này đã bị thay đổi sau khi các thay đổi của bạn được giữ trong trình duyệt này, nên việc lưu chúng sẽ bị từ chối. Chọn \"Bắt đầu mới\" để chỉnh sửa phiên bản mới nhất."
     },
@@ -1360,6 +1360,11 @@
     "unknownError": "Lỗi không xác định",
     "selectedLabel": "đã chọn",
     "selectToFilter": "Chọn bộ lọc",
+    "updatingCounts": "Đang cập nhật số đếm…",
+    "refreshStaleCounts": "Số đếm là từ lần chạy trước. Làm mới số đếm",
+    "retryCountsRefresh": "Không thể cập nhật số đếm. Thử lại",
+    "staleCountsAnnouncement": "{count} trường có số đếm từ lần chạy trước | {count} trường có số đếm từ lần chạy trước",
+    "failedCountsAnnouncement": "Không thể cập nhật số đếm cho {count} trường | Không thể cập nhật số đếm cho {count} trường",
     "clearSelection": "Xóa lựa chọn",
     "includeModeHint": "Chế độ bao gồm (=)",
     "excludeModeHint": "Chế độ loại trừ (≠)",
@@ -1499,6 +1504,7 @@
     "shareLink": "Chia sẻ liên kết",
     "downloadTable": "Tải trang hiện tại",
     "patternsPartialResult": "Các mẫu được xây dựng từ một phần của khoảng thời gian đã chọn.",
+    "patternsVrlIgnored": "Hàm VRL không được áp dụng. Các mẫu được xây dựng từ nhật ký gốc.",
     "customRange": "Tải xuống kết quả cho phạm vi tùy chỉnh",
     "initialNumber": "Số bắt đầu",
     "range": "Số bản ghi",
@@ -1810,13 +1816,16 @@
     "histogramTitleWithScan": "Hiển thị {start} đến {end} trong tổng số {total} sự kiện trong {took} ms. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} đến {end} trong tổng số {total} sự kiện",
     "recordsChipShort": "{start}–{end} trong {total}",
+    "hiddenRowsChip": "{count} hàng không hiển thị | {count} hàng không hiển thị",
+    "rowsDroppedByVrl": "Hàm VRL đã loại bỏ {count} hàng. Để có trang đầy đủ, hãy lọc trong SQL WHERE. | Hàm VRL đã loại bỏ {count} hàng. Để có trang đầy đủ, hãy lọc trong SQL WHERE.",
+    "rowsAllNull": "{count} hàng chỉ có giá trị NULL. | {count} hàng chỉ có giá trị NULL.",
     "tookChip": "{took} ms",
     "scanSize": "Kích thước quét",
     "deltaScanSize": "Kích thước quét Delta",
     "scannedSoFar": "Đã quét {size}",
     "quickModeHiddenFields": "Chế độ nhanh đang bật. Hàng này hiển thị {shown} trên {total} trường.",
     "turnOffQuickMode": "Tắt chế độ nhanh",
-    "quickModeColumnBlank": "This column will be blank because quick mode only fetches starred fields. Turn off quick mode or star the field to see its values.",
+    "quickModeColumnBlank": "Cột này sẽ trống vì chế độ nhanh chỉ tìm nạp các trường đã gắn sao. Tắt chế độ nhanh hoặc gắn sao cho trường để xem giá trị.",
     "resultsProgressLabel": "Tiến độ tìm kiếm",
     "histogramTitleError": "Lỗi khi tạo tiêu đề biểu đồ histogram.",
     "selectLogStream": "Chọn stream nhật ký",
@@ -2086,7 +2095,7 @@
     "searchNoMatches": "Không có kết quả khớp",
     "runQuery": "Chạy truy vấn",
     "runOptions": "Tùy chọn chạy",
-    "runNeedsProfileType": "Pick a stream and a profile type with data in this time range",
+    "runNeedsProfileType": "Chọn một stream và một loại profile có dữ liệu trong khoảng thời gian này",
     "timeSeriesTitle": "Giá trị profile theo thời gian",
     "breakdown": "Phân tách",
     "breakdownNone": "Không có",
@@ -4953,10 +4962,10 @@
     "roleAdmin": "Quản trị viên",
     "modules": {
       "descriptions": {
-        "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
+        "ai": "Trò chuyện với @:{'brand.autobot'}, dùng AI hỗ trợ truy vấn và chạy phân tích sự cố.",
         "ai_chat_share": "Chia sẻ cuộc trò chuyện trong tổ chức và mở cuộc trò chuyện mà người khác đã chia sẻ. Chỉ quản trị viên cho đến khi được cấp quyền.",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
-        "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
+        "ai_memory": "Đọc bộ nhớ của tổ chức và các bộ công cụ mà @:{'brand.autobot'} sử dụng. Tạo sẽ đề xuất chỉnh sửa để phê duyệt; Cập nhật sẽ áp dụng chỉnh sửa và phê duyệt đề xuất.",
+        "ai_toolsets": "Thêm và thay đổi các công cụ mà @:{'brand.autobot'} có thể dùng.",
         "autoobserve": "List và Get cho phép vai trò xem AutoObserve. Create cho phép vai trò phê duyệt, bỏ qua, hoàn tác và tạm dừng.",
         "llmObservability": "Truy vết, đánh giá và prompt cho các ứng dụng LLM của riêng bạn. Không phải {product}.",
         "mcp": "Kết nối các ứng dụng AI bên ngoài ({clients}) với tổ chức này qua MCP."
@@ -8084,8 +8093,8 @@
       "variablesSkipped": "{count} biến từ bản nháp không được thêm vì tên đã được sử dụng | {count} biến từ bản nháp không được thêm vì tên đã được sử dụng",
       "leaveTitle": "Rời đi khi còn thay đổi chưa lưu?",
       "leaveMessage": "Lưu panel, giữ các thay đổi của bạn dưới dạng bản nháp trong trình duyệt này, hoặc hủy bỏ chúng.",
-      "leaveMessageNoDraft": "Save the panel or discard your changes.",
-      "leaveMessageDiscardOnly": "This panel cannot be saved until you sign in again. Discard your changes to sign out, or stay on this page.",
+      "leaveMessageNoDraft": "Lưu panel hoặc hủy bỏ các thay đổi của bạn.",
+      "leaveMessageDiscardOnly": "Không thể lưu panel này cho đến khi bạn đăng nhập lại. Hủy bỏ các thay đổi để đăng xuất, hoặc ở lại trang này.",
       "keepDraft": "Giữ bản nháp",
       "addPanelDot": "Thêm panel · bản nháp chưa lưu",
       "panelDot": "Có thay đổi chưa lưu trong trình duyệt này",
@@ -9623,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Không thể tải bảng điều khiển cho thư mục đã chọn.",
+      "folderNotFound": "Không tìm thấy thư mục này. Đang hiển thị thư mục mặc định.",
       "pleaseWait": "Vui lòng chờ...",
       "copySuffix": "{title} - Sao chép",
       "duplicatedSuccessfully": "Sao chép bảng điều khiển thành công.",
@@ -10010,6 +10020,9 @@
       "functionErrorChip": "Lỗi function",
       "functionErrorTitle": "Function VRL thất bại",
       "functionErrorBody": "Các hàng mà function xử lý thất bại được hiển thị ở dạng chưa biến đổi.",
+      "queryFailedChip": "{count} truy vấn thất bại | {count} truy vấn thất bại",
+      "queryFailedTitle": "Một số truy vấn thất bại",
+      "queryFailedBody": "Biểu đồ chỉ hiển thị các truy vấn đã trả về kết quả.",
       "returnLinksChip": "{count} liên kết quay lại | {count} liên kết quay lại",
       "returnLinksTitle": "Vòng lặp hiển thị dưới dạng nút quay lại",
       "returnLinksBody": "{count} liên kết quay lại một nút trước đó nên kết thúc tại bản sao ↩ của nút đó. | {count} liên kết quay lại các nút trước đó nên mỗi liên kết kết thúc tại bản sao ↩ của nút tương ứng.",
@@ -10800,7 +10813,7 @@
     "agent": {
       "askOff": {
         "budget": "Tín dụng AI của tháng này đã hết, nên {product} không thể trả lời",
-        "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
+        "oss": "@:{'brand.autobot'} là một phần của OpenObserve Enterprise. Bản dựng Open Source này không có @:{'brand.autobot'} và không có sự cố.",
         "not_entitled": "{product} không thuộc gói này",
         "not_configured": "{product} chưa được thiết lập cho tổ chức này",
         "off_for_org": "{product} đang tắt cho tổ chức này",
@@ -11702,6 +11715,7 @@
       "firstFailure": "Lần thất bại được ghi nhận đầu tiên",
       "lastFailure": "Lần thất bại được ghi nhận gần nhất",
       "lastSuccess": "Lần thành công được ghi nhận gần nhất",
+      "lastFired": "Kích hoạt gần nhất",
       "lastEdit": "Chỉnh sửa cảnh báo gần nhất",
       "errorSample": "Thông báo lỗi",
       "queryTimeLimit": "Giới hạn thời gian truy vấn",
@@ -11875,7 +11889,9 @@
       "insufficientShortClearGaps": "Có quá ít lần hết kích hoạt ngắn để đề xuất thời gian giữ phục hồi",
       "candidateNotAboveCurrent": "Đề xuất không cao hơn cài đặt hiện tại hoặc không loại bỏ lần kích hoạt nào",
       "silenceExceedsCap": "Thời gian chờ tạm dừng mọi lần kích hoạt vượt quá thời gian chờ đề xuất dài nhất, nên không lần nào được tính là ngắn",
-      "responseSignalUnusable": "Có quá ít phản hồi được ghi nhận trong tổ chức để nhận ra phản hồi bị thiếu"
+      "responseSignalUnusable": "Có quá ít phản hồi được ghi nhận trong tổ chức để nhận ra phản hồi bị thiếu",
+      "noDeliveryPath": "Không có đích và không có sự cố, nên không ai có thể phản hồi các lần kích hoạt của nó",
+      "superseded": "Một thẻ khác cho cảnh báo này đã đề cập đến nó"
     },
     "notChecked": {
       "title": "Định nghĩa chưa được kiểm tra",
@@ -13371,7 +13387,7 @@
         "whyConfidence": "Vì sao có độ tin cậy này",
         "whyBand": "Vì sao {band}",
         "nextLevel": "Cấp tiếp theo",
-        "agentSuggests": "Agent gợi ý",
+        "agentSuggests": "Phân tích đề xuất:",
         "pageAction": {
           "page": "Gọi trực",
           "downgrade": "Hạ cấp",
@@ -13433,13 +13449,14 @@
         "copyHeading": "{title} · phân tích sự cố",
         "copyLink": "Liên kết: {url}",
         "copyConfidence": "Độ tin cậy {band} · {reason}",
-        "copySuggests": "Agent đề xuất: {action}",
+        "copySuggests": "Phân tích đề xuất: {action}",
         "copyBlindSpots": "Điểm mù: {list}",
         "runAt": "Lần chạy {number} · {time}",
         "servicesMore": "{list} và {count} mục khác",
         "copyOpenFinding": "Phát hiện chưa xử lý ({status}): {statement}",
         "copyTimes": "Thời gian theo {zone}",
-        "copyEvidence": "Bằng chứng"
+        "copyEvidence": "Bằng chứng",
+        "failedClassText": "{reason} Không có báo cáo nào được ghi; cảnh báo và biểu đồ của sự cố không bị ảnh hưởng."
       },
       "rcaSummary": {
         "loading": "Đang tải phân tích…",
@@ -13915,7 +13932,7 @@
       "suppressRepeats": "Chặn lặp lại",
       "keepFiringForInvalid": "Nhập 0 giây hoặc nhiều hơn",
       "keepFiringForTooLong": "Nhập tối đa 86400 giây (24 giờ)",
-      "targetRequiredNote": "Required. With no destination, this alert reaches no one.",
+      "targetRequiredNote": "Bắt buộc. Không có đích, cảnh báo này sẽ không đến được với ai.",
       "createsIncidentHelp": "Sự cố sẽ thông báo cho mọi người; cảnh báo này ngừng gửi tin nhắn riêng của nó.",
       "suppressRepeatsHelp": "Chỉ thông báo khi bắt đầu kích hoạt hoặc thay đổi mức độ; không lặp lại trong khi vẫn đang kích hoạt.",
       "suppressRepeatsHelpEach": "Theo {labels}: chỉ thông báo khi một mục bắt đầu kích hoạt hoặc thay đổi mức độ; không lặp lại.",
@@ -15483,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Cảnh báo này là một phát hiện Security. Truy vấn của nó được biên dịch từ quy tắc Sigma, vì vậy quy tắc, stream và lịch chạy được chỉnh sửa trong Security để giữ quy tắc và truy vấn luôn khớp nhau.",
-      "open": "Chỉnh sửa trong Security"
+      "open": "Chỉnh sửa trong Security",
+      "runsInSecurity": "Các lượt chạy cho phát hiện Bảo mật nằm trong Bảo mật.",
+      "openRuns": "Mở trong Bảo mật"
     },
     "form": {
       "warning": {
@@ -16936,7 +16955,7 @@
     "separator_placeholder": "Nhập dấu phân cách (ví dụ: {'|'}, \\n, \\t, dấu cách)",
     "separator_hint": "Chuỗi phân cách dùng giữa các bản ghi (cho phép khoảng trắng)",
     "templateDefaultOption": "Mặc định ({name})",
-    "templateUnifiedDefaultOption": "Unified default ({name})",
+    "templateUnifiedDefaultOption": "Mặc định hợp nhất ({name})",
     "templateHelp": "Để mặc định để sử dụng mẫu {type} tiêu chuẩn ({name}), hoặc chọn mẫu tùy chỉnh.",
     "loadingData": "Đang tải dữ liệu đích...",
     "loadFailed": "Không thể đọc đích đã lưu.",
@@ -17276,7 +17295,7 @@
       "modeWorkspace": "Yêu thích",
       "workspace": {
         "emptyScratchpadTitle": "Bạn chưa có mục yêu thích nào",
-        "emptyScratchpadDesc": "Thêm chỉ số vào mục yêu thích của bạn trong Explore (dấu ★ trên thẻ) để thu thập chúng ở đây. Khi bạn muốn giữ chúng, hãy Chuyển đổi thành bảng điều khiển."
+        "emptyScratchpadDesc": "Thêm chỉ số vào mục yêu thích trong Explore (dấu ★ trên thẻ) để gom chúng vào đây. Để giữ lại, hãy chuyển chúng thành bảng điều khiển."
       },
       "railsAriaLabel": "Bộ lọc chỉ số",
       "filterByPrefix": "Lọc theo tiền tố",
@@ -17902,11 +17921,11 @@
         },
         "auto": {
           "label": "Tự động",
-          "sentence": "AutoObserve tự duy trì hoạt động cảnh báo của bạn ổn định và cho bạn biết, kèm nút Hoàn tác: cảnh báo tạm thời, bật/tắt sự cố, tạm giữ các thông báo trực gây nhiễu, khắc phục việc gửi cảnh báo. Thay đổi đối với đường dẫn dữ liệu (pipeline, bộ thu thập) cần nó đủ tự tin và một người đồng ý. Bất cứ điều gì có thể làm mất dữ liệu luôn hỏi."
+          "sentence": "AutoObserve hỏi trước mọi thay đổi, như ở chế độ Hỏi. Việc tự hành động vẫn chưa được hỗ trợ."
         },
         "full": {
           "label": "Tự động hoàn toàn",
-          "sentence": "AutoObserve cũng thay đổi đường dẫn dữ liệu của bạn khi nó tự tin và mô phỏng không có lỗi. Bất cứ điều gì có thể làm mất dữ liệu vẫn sẽ hỏi."
+          "sentence": "AutoObserve hỏi trước mọi thay đổi, như ở chế độ Tự động. Việc tự thay đổi đường dẫn dữ liệu của bạn vẫn chưa được hỗ trợ."
         }
       },
       "setBy": "Được đặt thành {mode} bởi {name} vào {date}.",
@@ -19045,7 +19064,6 @@
     "openInTraces": "Mở trong Trace",
     "noLogsAvailableForService": "Không có Nhật ký nào cho dịch vụ này",
     "noCorrelatedLogsFound": "Không tìm thấy nhật ký tương quan nào cho span này",
-    "noLogStreamForTrace": "Không có stream nhật ký nào chứa nhật ký cho trace này.",
     "openLogsTab": "Mở tab Nhật ký",
     "findingLogsForTrace": "Đang tìm nhật ký cho trace này…",
     "noData": {
@@ -19604,6 +19622,7 @@
       "loadMoreFailed": "Không thể tải thêm span của trace này"
     },
     "traceTree": {
+      "childCount": "{count} con | {count} con",
       "clickToExpand": "Nhấp để mở rộng",
       "clickToCollapse": "Nhấp để thu gọn",
       "errorSpan": "Span lỗi",
@@ -19713,7 +19732,7 @@
     },
     "assistantSet": {
       "label": "Được đặt bởi @:{'brand.autobot'}",
-      "name": "{field} was set by @:{'brand.autobot'}",
+      "name": "{field} được @:{'brand.autobot'} thiết lập",
       "field": {
         "query": "Truy vấn",
         "stream": "stream",
@@ -19746,13 +19765,13 @@
     "headerKey": "Tên tiêu đề",
     "headerValue": "Giá trị tiêu đề",
     "addHeader": "Thêm tiêu đề",
-    "extraParams": "Extra parameters",
-    "extraParamKey": "Parameter name",
-    "extraParamValue": "Parameter value",
-    "addExtraParam": "Add extra parameter",
-    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
-    "extraParamNameRequired": "Enter a parameter name",
-    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
+    "extraParams": "Tham số bổ sung",
+    "extraParamKey": "Tên tham số",
+    "extraParamValue": "Giá trị tham số",
+    "addExtraParam": "Thêm tham số bổ sung",
+    "extraParamsHelp": "Các trường biểu mẫu bổ sung được gửi đến URL token trong mỗi yêu cầu token, ví dụ audience hoặc resource. Giá trị đã lưu bị ẩn. Hãy nhập lại nếu bạn thay đổi URL token hoặc URL điểm cuối.",
+    "extraParamNameRequired": "Nhập tên tham số",
+    "extraParamReserved": "Yêu cầu token tự đặt {name}. Hãy xóa tham số này.",
     "skillContentRequired": "Nội dung kỹ năng là bắt buộc",
     "skillContentLong": "Kỹ năng này dài ({chars} ký tự). Mỗi tin nhắn trò chuyện AI đều chứa toàn bộ kỹ năng, khiến mỗi tin nhắn chậm hơn và tốn kém hơn.",
     "chooseTools": "Chọn công cụ",
@@ -19793,8 +19812,8 @@
     "refreshNeedsUrl": "Nhập URL máy chủ, sau đó nhấp vào Kết nối.",
     "toolsListing": "Đang liệt kê công cụ của {server}…",
     "toolsAllOn": "Mọi công cụ đều bật vì chưa lưu danh sách công cụ.",
-    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
-    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
+    "toolNameTooLong": "Tên đầy đủ của công cụ dài hơn {max} ký tự nên @:{'brand.autobot'} không thể gọi nó.",
+    "toolsNoneOn": "Chưa có công cụ nào được bật. Kết nối để chọn những công cụ @:{'brand.autobot'} có thể dùng.",
     "viewAll": "Tất cả",
     "viewOn": "Bật",
     "viewOff": "Tắt",
@@ -19821,7 +19840,7 @@
     "setAll": "Đặt tất cả",
     "cannotUndo": "Không thể hoàn tác",
     "destructiveTitle": "Cho phép \"{tool}\" trong trò chuyện?",
-    "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
+    "destructiveBody": "@:{'brand.autobot'} có thể gọi nó khi bạn yêu cầu trong cuộc trò chuyện. Không thể hoàn tác thao tác này.",
     "keepOff": "Giữ tắt",
     "allowInChat": "Cho phép trong trò chuyện",
     "notOnServer": "Máy chủ không cung cấp",
@@ -21686,7 +21705,7 @@
         "title": "Lỗi hàng đầu",
         "empty": "Không có lỗi trong khoảng thời gian này",
         "loadFailed": "Không thể tải các lỗi",
-        "noMessage": "Không có thông báo lỗi",
+        "failedSpan": "{span} thất bại (không có nội dung lỗi)",
         "columns": {
           "message": "Lỗi",
           "where": "Vị trí",
@@ -23301,6 +23320,12 @@
       "jumpToData": "Chuyển đến dữ liệu mới nhất",
       "openHistory": "Mở lịch sử tìm kiếm",
       "selectedRange": "phạm vi đã chọn"
+    },
+    "vrlEmptyPage": {
+      "title": "Không còn hàng nào trên trang này",
+      "description": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này. Các trang khác có thể vẫn còn hàng.",
+      "singlePageDescription": "Hàm VRL đã loại bỏ tất cả các hàng trên trang này.",
+      "allNullDescription": "Tất cả các hàng trên trang này chỉ có giá trị NULL."
     },
     "chunkedContent": {
       "loadMore": "Tải thêm ({loaded}KB / {total}KB)",
@@ -25210,7 +25235,7 @@
         "restartConfig": "Cấu hình khởi động lại — sao chép lệnh thiết lập của agent này để chạy lại cài đặt / khởi động lại docker (ví dụ sau khi xoay vòng token)",
         "noAgents": "Chưa có agent nào đăng ký cho vị trí này.",
         "agentsUnavailable": "Các agent của vị trí này đã đăng ký với một cụm khác và không hiển thị ở đây.",
-        "loadFailed": "Could not load this location. Check your connection and try again.",
+        "loadFailed": "Không thể tải địa điểm này. Kiểm tra kết nối và thử lại.",
         "retry": "Retry",
         "checksTitle": "Các kiểm tra đang chạy từ vị trí này",
         "checkName": "Tên",
@@ -26427,6 +26452,7 @@
       "anomalyDetectionClonedSuccessfully": "Đã nhân bản phát hiện bất thường thành công",
       "errorWhileFetchingTemplates": "Lỗi khi tải các mẫu.",
       "errorWhileFetchingDestinations": "Lỗi khi tải đích.",
+      "closeOpenFormFirst": "Hãy đóng biểu mẫu đang mở trước khi bắt đầu biểu mẫu khác.",
       "failedToLoadAlertForEditing": "Không thể tải cảnh báo để chỉnh sửa",
       "pleaseWaitWhileLoadingAlert": "Vui lòng đợi trong khi tải cảnh báo...",
       "errorWhilePullingAlerts": "Lỗi khi lấy cảnh báo.",
@@ -27114,7 +27140,10 @@
       "minutes": "{count} phút | {count} phút",
       "hours": "{count} giờ | {count} giờ",
       "days": "{count} ngày | {count} ngày"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Tìm kiếm SLO hoặc thẻ trên tất cả thư mục",
+    "searchThisFolder": "Thư mục này",
+    "searchAllFolders": "Tất cả thư mục"
   },
   "solutionSwitcher": {
     "title": "Giải pháp",
@@ -27325,7 +27354,7 @@
       "reason": "Lý do",
       "ends": "Kết thúc",
       "endsValue": "{time} · còn {left}",
-      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "note": "Root hoạt động trong mọi tổ chức. @:{'brand.autobot'} không khả dụng trong phiên này.",
       "ended": "Phiên hỗ trợ đã kết thúc",
       "endedShort": "Đã kết thúc",
       "endedSub": "Đăng nhập để tiếp tục làm việc",
@@ -30291,7 +30320,7 @@
     "l0OnlySentence": "agent sẽ điều tra; mức ưu tiên này chỉ gọi trực nếu các cấp độ của bạn cho phép như vậy",
     "l0OffSentence": "@:{'brand.autoInvestigate'} không chạy; thông báo trực hoạt động đúng như khi không có phân loại AI",
     "l0BudgetRange": "Từ 30 đến 600 giây — máy chủ từ chối các giá trị ngoài khoảng này thay vì tự điều chỉnh",
-    "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
+    "l0BudgetInvalidNotSaved": "Thời gian giữ phải từ 30 đến 600 giây.",
     "l0AllowSuppress": "Chặn thông báo trực",
     "savePolicyFailed": "Không thể lưu chính sách",
     "state_triggered": "Đã kích hoạt",
@@ -30335,7 +30364,7 @@
     "channel_sms": "SMS",
     "channel_voice": "Cuộc gọi thoại",
     "channel_webhook": "Chat / webhook",
-    "channel_unknown": "Unknown channel",
+    "channel_unknown": "Kênh không xác định",
     "editOwnershipRule": "Chỉnh sửa quy tắc",
     "saveRule": "Lưu",
     "removeRule": "Xóa quy tắc",
@@ -30521,6 +30550,11 @@
     "deviceTestDisabled": "{device} hiện không thể nhận thông báo trực, nên chưa gửi thử",
     "deviceTestPushOff": "Tính năng gọi trực qua ứng dụng di động đã tắt cho triển khai này, nên chưa gửi thử",
     "deviceTestFailed": "Không thể gửi thử tới {device}",
+    "deviceTestUnavailable": "Không gửi được thông báo thử nghiệm đến {device}: không thể kết nối tới dịch vụ đẩy thông báo. Hãy thử lại sau vài phút. Nếu vẫn tiếp tục lỗi, hãy hỏi quản trị viên OpenObserve của bạn.",
+    "deviceTestLicenseExpired": "Không gửi được thông báo thử nghiệm đến {device}: giấy phép của máy chủ này cho tính năng thông báo đẩy di động đã hết hạn. Hãy hỏi quản trị viên OpenObserve của bạn.",
+    "deviceTestRateLimited": "Không gửi được thông báo thử nghiệm đến {device}: có quá nhiều thông báo trực thử nghiệm. Hãy đợi một phút rồi gửi thêm.",
+    "deviceTestTokenInvalid": "Không gửi được thông báo thử nghiệm: dịch vụ đẩy thông báo đã từ chối {device}. Hãy đóng và mở lại ứng dụng OpenObserve trên thiết bị đó, rồi gửi thêm một thông báo thử nghiệm.",
+    "deviceTestNotSent": "Không gửi được thông báo thử nghiệm đến {device}: máy chủ này chưa thể gửi thông báo đẩy. Hãy hỏi quản trị viên OpenObserve của bạn.",
     "deviceRemove": "Gỡ",
     "deviceRemoveAsk": "Gỡ {device}? Thiết bị sẽ ngừng nhận thông báo trực.",
     "deviceRemoved": "Đã gỡ {device}",
@@ -31049,7 +31083,7 @@
     "removeMemberTitlePerson": "Xóa {name}?",
     "removeLastMemberDeletesTeam": "Xóa {email} sẽ xóa nhóm {team}.",
     "removeLastMemberConfirm": "Gỡ thành viên và xóa nhóm",
-    "removeLastMemberBlocked": "{email} is the only member of {team}, and {team} can't be deleted now, so they can't be removed.",
+    "removeLastMemberBlocked": "{email} là thành viên duy nhất của {team} và hiện không thể xóa {team}, nên không thể xóa thành viên này.",
     "membersRequiredHint": "Thêm ít nhất một người",
     "teamDeletedWithLastMember": "{team} đã bị xóa cùng với thành viên cuối cùng của nhóm.",
     "leaveImpactDeletes": "Các nhóm trực đã bị xóa vì không còn ai khác trong đó: {teams}.",
@@ -31313,6 +31347,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} stream có {found} trong {needed} ngày lịch sử và sẵn sàng vào {date}. | {count} stream có tối đa {found} trong {needed} ngày lịch sử; stream đầu tiên sẵn sàng vào {date}.",
+        "foundUnderDay": "{count} stream có chưa đầy một ngày lịch sử và sẽ sẵn sàng vào {date}. | {count} stream có chưa đầy một ngày lịch sử; stream đầu tiên sẽ sẵn sàng vào {date}.",
         "retention": "{count} stream lưu giữ ít hơn {needed} ngày dữ liệu, nên AutoObserve không thể học mức thông thường của nó. | {count} stream lưu giữ ít hơn {needed} ngày dữ liệu, nên AutoObserve không thể học mức thông thường của chúng.",
         "noUsage": "{count} stream cần báo cáo mức sử dụng trước khi AutoObserve có thể học nó. | {count} stream cần báo cáo mức sử dụng trước khi AutoObserve có thể học chúng.",
         "learned": "Đã học từ {days} ngày lịch sử.",
@@ -31350,7 +31385,8 @@
         "note": "Một cảnh báo không có dữ liệu cho {name}, trong danh sách xem xét. Không có gì được lưu cho đến khi bạn thêm. | Cảnh báo không có dữ liệu cho {count} dịch vụ bận rộn nhất, trong một danh sách xem xét. Không có gì được lưu cho đến khi bạn thêm chúng.",
         "nextNote": "Cảnh báo không có dữ liệu cho {count} dịch vụ tiếp theo theo lưu lượng, trong một danh sách xem xét. Không có gì được lưu cho đến khi bạn thêm chúng.",
         "next": "Thêm cảnh báo cho {count} tiếp theo"
-      }
+      },
+      "alertsOffKey": "Đã tìm thấy bộ phát hiện, cảnh báo đang tắt"
     },
     "homeLive": {
       "andMore": "{count} mục nữa",
@@ -31358,7 +31394,8 @@
       "cantSeeAction": "Xem lỗ hổng bao phủ",
       "allClearTitle": "Không có vấn đề {within}",
       "allClearDesc": "AutoObserve theo dõi {count} dịch vụ và không có gì cần bạn xử lý. | AutoObserve theo dõi {count} dịch vụ và không có gì cần bạn xử lý.",
-      "allClearNone": "Không có gì cần bạn xử lý."
+      "allClearNone": "Không có gì cần bạn xử lý.",
+      "allClearPartial": "Không có gì cần bạn xử lý, nhưng AutoObserve chỉ theo dõi một phần {count} dịch vụ. | Không có gì cần bạn xử lý, nhưng AutoObserve chỉ theo dõi một phần {count} dịch vụ."
     },
     "title": "AutoObserve",
     "subtitle": "Gửi dữ liệu của bạn. OpenObserve tìm ra vấn đề và thông báo cho bạn, kèm theo đánh giá tốt nhất về nguyên nhân. Khi mọi thứ yên ắng, hệ thống cho bạn biết nó đã kiểm tra những gì và những gì nó không thể thấy.",
@@ -31593,7 +31630,10 @@
         "service": "Theo dịch vụ",
         "place": "Theo vị trí",
         "none": "Không nhóm"
-      }
+      },
+      "trafficPerHour": "Sự kiện/giờ",
+      "coveringAlerts": "Chưa có cảnh báo nào bao phủ kiểm tra nào | 1 cảnh báo bao phủ một số kiểm tra | {count} cảnh báo bao phủ một số kiểm tra",
+      "trafficTooltip": "Sự kiện mỗi giờ trong các stream mà dịch vụ này sở hữu. Các stream mà nó chia sẻ với các dịch vụ khác không được tính."
     },
     "activity": {
       "before": "Trước",
@@ -31603,8 +31643,8 @@
     "analysis": {
       "verdict": "Kết luận",
       "unconfirmed": "Chưa được xác nhận",
-      "lasted": "Kéo dài {count} phút",
-      "soFar": "{count} phút cho đến nay",
+      "lasted": "Kéo dài {duration}",
+      "soFar": "{duration} cho đến nay",
       "checked": "Những gì tôi đã kiểm tra",
       "verdicts": {
         "confirmed": "Đã xác nhận",
@@ -31720,7 +31760,8 @@
       "page": {
         "unrouted": "Không ai được gọi trực",
         "failed": "Gọi trực thất bại",
-        "pending": "Chưa xác nhận thông báo trực"
+        "pending": "Chưa xác nhận thông báo trực",
+        "budgeted": "Không gọi trực"
       },
       "logs": {
         "title": "Xem các bản ghi của {stream} trong Nhật ký",
@@ -31769,7 +31810,8 @@
         "usual": "{stream}, mức thông thường",
         "partialFailed": "Không thể tải {streams}, nên nó không có thanh nào. | Không thể tải {streams}, nên nó không có thanh nào.",
         "partialDenied": "Bạn không có quyền đọc {streams}, nên nó không có thanh nào. | Bạn không có quyền đọc {streams}, nên nó không có thanh nào.",
-        "usualFailed": "Không thể tải mức thông thường, nên các thanh bình thường dùng các dòng trước khi sự cố bắt đầu hoặc sau khi sự cố kết thúc."
+        "usualFailed": "Không thể tải mức thông thường, nên các thanh bình thường dùng các dòng trước khi sự cố bắt đầu hoặc sau khi sự cố kết thúc.",
+        "usualSlow": "Vẫn đang đọc mức bình thường…"
       },
       "timeline": {
         "detected": "AutoObserve đã phát hiện sự cố",
@@ -31816,13 +31858,13 @@
       "triggersNote": "AutoObserve đã tự phát sinh các lần kích hoạt này, nên chúng không có quy tắc cảnh báo nào để mở.",
       "usual": {
         "line": "Mức thông thường",
-        "band": "Phạm vi thông thường",
-        "outside": "Ngoài phạm vi thông thường",
+        "band": "AutoObserve gắn cờ khi ra ngoài phạm vi này",
+        "outside": "Đã gắn cờ",
         "unavailable": "Mức thông thường không khả dụng trên máy chủ này.",
         "failed": "Không thể tải mức thông thường.",
-        "denied": "Bạn không có quyền đọc mức thông thường của {stream}.",
+        "denied": "Bạn không có quyền đọc mức bình thường của {stream}.",
         "presenceOnly": "AutoObserve chỉ theo dõi liệu {stream} có gửi dữ liệu hay không, nên nó không có mức thông thường.",
-        "warmup": "AutoObserve vẫn đang học mức thông thường của {stream}.",
+        "warmup": "AutoObserve vẫn đang học mức bình thường của {stream}.",
         "irregular": "{stream} quá thất thường để xác định mức bình thường.",
         "noData": "AutoObserve chưa có lịch sử cho {stream}, nên chưa có mức bình thường.",
         "approximate": "Mức bình thường chỉ mang tính gần đúng: một phần lịch sử của nó bị thiếu."
@@ -31903,7 +31945,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "Không có dịch vụ nào ở trạng thái {state}",
-      "filterHidesSearch": "{count} dịch vụ khớp với “{query}”, nhưng nó không ở trạng thái {state} | {count} dịch vụ khớp với “{query}”, nhưng không có dịch vụ nào ở trạng thái {state}"
+      "filterHidesSearch": "{count} dịch vụ khớp với “{query}”, nhưng nó không ở trạng thái {state} | {count} dịch vụ khớp với “{query}”, nhưng không có dịch vụ nào ở trạng thái {state}",
+      "streamMore": "{name} và {count} stream khác | {name} và {count} stream khác"
     },
     "cell": {
       "noClass": "AutoObserve chưa kiểm tra tín hiệu này",
@@ -31913,9 +31956,12 @@
         "silent": "{signal}: {monitor} khớp, nhưng nó không thông báo cho ai | {signal}: {monitor} khớp, nhưng chúng không thông báo cho ai",
         "blind": "{signal}: {monitor} khớp, nhưng nó không thể thấy dữ liệu của mình | {signal}: {monitor} khớp, nhưng chúng không thể thấy dữ liệu của mình",
         "unmapped": "{signal}: {monitor} có thể khớp, nhưng không thể gắn phạm vi của nó với một dịch vụ | {signal}: {monitor} có thể khớp, nhưng không thể gắn phạm vi của chúng với một dịch vụ",
-        "none": "{signal}: không có cảnh báo nào theo dõi điều này"
+        "none": "{signal}: không có cảnh báo nào theo dõi điều này",
+        "alertsOff": "{signal}: {monitor} khớp, nhưng cảnh báo của nó đang tắt | {signal}: {monitor} khớp, nhưng cảnh báo của nó đang tắt"
       },
-      "added": "Đã thêm"
+      "added": "Đã thêm",
+      "na": "n/a",
+      "noTraces": "Dịch vụ này không gửi trace nào, nên không có độ trễ để theo dõi"
     },
     "drawer": {
       "moreChecks": "Các kiểm tra khác",
@@ -31998,7 +32044,10 @@
         "alertStreamGone": "{monitor} liên tục thất bại vì stream của nó không tồn tại",
         "alertFieldGone": "{monitor} liên tục thất bại vì một trường nó dùng không tồn tại",
         "other": "Tôi tìm thấy điều gì đó mà trang này chưa thể hiển thị",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} đang tắt cảnh báo",
+        "silentAlertsOffNext": "Bật lại cảnh báo của nó.",
+        "blindEmptyScopeFired": "Gần đây {monitor} không khớp dòng nào"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32010,8 +32059,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "Từ lần chạy hiệu chỉnh {ago}",
-      "neverFired": "Chưa bao giờ kích hoạt",
-      "lastFired": "Kích hoạt lần cuối {time}",
+      "neverFired": "Chưa từng kích hoạt.",
+      "lastFired": "Kích hoạt gần nhất vào {time}.",
       "accept": "Chấp nhận",
       "dismiss": "Bỏ qua",
       "accepted": "Đã chấp nhận trong bản xem trước này; chưa gửi gì cả",
@@ -32130,7 +32179,6 @@
         "stream_drop": "Lưu lượng của {stream} ({type}) đã giảm mạnh",
         "stream_rise": "Lưu lượng của {stream} ({type}) đã tăng mạnh"
       },
-      "opened": "Sự cố được mở {when}",
       "openIncident": "Mở sự cố",
       "viewAnalysis": "Xem phân tích",
       "newFindings": "{count} phát hiện mới | {count} phát hiện mới",
@@ -32146,7 +32194,13 @@
         "notRunDetail": "Chưa có phân tích nào bắt đầu. Mở sự cố để bắt đầu một phân tích.",
         "disabledDetail": "Tính năng phân tích AI đang tắt đối với triển khai này.",
         "offOther": "Phân tích tự động không chạy cho sự cố này.",
-        "failedDetail": "Phân tích đã dừng trước khi hoàn tất. Xem phân tích để biết chi tiết."
+        "failedDetail": "Phân tích đã dừng trước khi hoàn tất. Xem phân tích để biết chi tiết.",
+        "failure": {
+          "provider_out_of_credit": "Tài khoản của nhà cung cấp AI đã hết tín dụng, nên quá trình phân tích đã dừng. Quản trị viên có thể nạp thêm tín dụng, rồi chạy lại.",
+          "provider_unavailable": "Nhà cung cấp AI không phản hồi, nên quá trình phân tích đã dừng. Hãy chạy lại sau vài phút.",
+          "timed_out": "Quá trình phân tích đã hết thời gian trước khi hoàn tất. Hãy chạy lại để tiếp tục.",
+          "interrupted": "Quá trình phân tích đã bị gián đoạn trước khi hoàn tất. Hãy chạy lại để tiếp tục."
+        }
       },
       "empty": {
         "title": "Chưa ai được gọi trực",
@@ -32158,8 +32212,10 @@
       },
       "loading": "Đang tải các phát hiện từ gọi trực…",
       "loaded": "Đã tải các phát hiện từ gọi trực",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
-      "routing": "Set up on-call routing"
+      "subtitleWho": "Các phát hiện đã mở sự cố, ai đã được gọi trực và phân tích của sự cố.",
+      "routing": "Thiết lập định tuyến trực",
+      "started": "Bắt đầu {when}",
+      "openedLater": "Sự cố được mở sau {gap}"
     },
     "issues": {
       "searchPlaceholder": "Tìm sự việc đã xảy ra hoặc một stream",
@@ -32168,7 +32224,7 @@
         "severity": "Mức độ nghiêm trọng",
         "status": "Trạng thái",
         "stream": "Stream",
-        "opened": "Đã mở",
+        "opened": "Bắt đầu",
         "analysis": "Phân tích",
         "page": "Ai đã được gọi trực"
       },
@@ -32183,7 +32239,8 @@
       "page": {
         "unrouted": "Không ai được gọi trực",
         "failed": "Gọi trực thất bại",
-        "pending": "Chưa được xác nhận"
+        "pending": "Chưa được xác nhận",
+        "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày"
       },
       "today": "Hôm nay",
       "yesterday": "Hôm qua",
@@ -32196,8 +32253,17 @@
         "offOther": "Phân tích tự động không chạy cho các sự cố này.",
         "disabled": "Tính năng phân tích AI đang tắt đối với triển khai này.",
         "notRun": "Chưa có phân tích nào bắt đầu. Mở một sự cố để bắt đầu phân tích.",
-        "failed": "Các phân tích này đã dừng trước khi hoàn tất. Xem một phân tích để biết chi tiết."
-      }
+        "failure": {
+          "provider_out_of_credit": "Tài khoản của nhà cung cấp AI đã hết tín dụng. Quản trị viên có thể nạp thêm tín dụng, rồi chạy lại các phân tích đó.",
+          "provider_unavailable": "Nhà cung cấp AI không phản hồi. Hãy chạy lại các phân tích đó sau vài phút.",
+          "timed_out": "Các phân tích đã hết thời gian. Hãy chạy lại để tiếp tục.",
+          "interrupted": "Các phân tích đã bị gián đoạn. Hãy chạy lại để tiếp tục.",
+          "other": "Xem một mục để biết chi tiết."
+        },
+        "stopped": "{count} trong số {total} phân tích đã dừng trước khi hoàn tất."
+      },
+      "missing": "Vấn đề đó không khả dụng. Có thể nó đã bị xóa hoặc AutoObserve không mở nó.",
+      "missingFailed": "Không thể tải vấn đề đó."
     },
     "surfaces": {
       "changes": {
@@ -32220,15 +32286,15 @@
       "title": "Paging",
       "label": "Gọi trực khi một stream ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh",
       "description": "Thông báo trực được gửi đến đội trực sở hữu dịch vụ, nếu không thì đến đội mặc định của tổ chức. Sự giảm và tăng khối lượng của một stream hiển thị trên trang chủ AutoObserve dưới dạng các phát hiện và không bao giờ gọi trực.",
-      "routing": "On-call routing",
-      "unavailable": "Paging is turned off for this deployment.",
+      "routing": "Định tuyến trực",
+      "unavailable": "Tính năng gọi trực đã bị tắt cho bản triển khai này.",
       "denied": "{denied} {askAdmin}",
-      "loadFailed": "Couldn't load the paging setting. Refresh to try again.",
+      "loadFailed": "Không thể tải cài đặt gọi trực. Làm mới để thử lại.",
       "deniedTitle": "Bạn không có quyền xem cài đặt gọi trực",
       "deniedDesc": "Gọi trực được thiết lập một lần cho toàn bộ tổ chức. Hãy yêu cầu quản trị viên tổ chức cấp quyền truy cập.",
       "failedTitle": "Không thể tải cài đặt gọi trực",
       "failedDesc": "Đã xảy ra lỗi khi tải. Hãy thử lại sau giây lát.",
-      "later": "Who else AutoObserve notifies, and how far it acts on its own, will be set here once those controls exist.",
+      "later": "Việc AutoObserve thông báo thêm cho ai và tự hành động đến mức nào sẽ được đặt tại đây khi có các tùy chọn đó.",
       "sources": {
         "title": "Nguồn không bao giờ gọi trực",
         "helper": "AutoObserve vẫn ghi nhận khi các nguồn này dừng, giảm hoặc tăng, nhưng không bao giờ gọi trực cho ai vì chúng, và chúng không xuất hiện dưới dạng phát hiện. Sử dụng cho dữ liệu telemetry của môi trường thử nghiệm, staging và laptop.",
@@ -32266,14 +32332,15 @@
       }
     },
     "learning": {
-      "line": "Learning {count} stream. It is ready on {date}; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams. The first is ready on {date}; AutoObserve needs {days} days of history to judge a stream.",
-      "lineNoDate": "Learning {count} stream; AutoObserve needs {days} days of history to judge a stream. | Learning {count} streams; AutoObserve needs {days} days of history to judge a stream.",
-      "emptyTitle": "Learning your streams",
-      "emptyDesc": "AutoObserve needs {days} days of history to judge a stream. The stream is ready on {date}. | AutoObserve needs {days} days of history to judge a stream. The first of {count} streams is ready on {date}.",
-      "emptyDescNoDate": "AutoObserve needs {days} days of history to judge a stream. It is learning {count} stream now. | AutoObserve needs {days} days of history to judge a stream. It is learning {count} streams now.",
-      "until": "Learning until {date} · {streams}",
+      "line": "Đang học {count} stream. Sẽ sẵn sàng vào {date}; AutoObserve cần {days} ngày lịch sử để đánh giá một stream. | Đang học {count} stream. Stream đầu tiên sẽ sẵn sàng vào {date}; AutoObserve cần {days} ngày lịch sử để đánh giá một stream.",
+      "lineNoDate": "Đang học {count} stream; AutoObserve cần {days} ngày lịch sử để đánh giá một stream. | Đang học {count} stream; AutoObserve cần {days} ngày lịch sử để đánh giá một stream.",
+      "emptyTitle": "Đang học các stream của bạn",
+      "emptyDesc": "AutoObserve cần {days} ngày lịch sử để đánh giá một stream. Stream sẽ sẵn sàng vào {date}. | AutoObserve cần {days} ngày lịch sử để đánh giá một stream. Stream đầu tiên trong số {count} stream sẽ sẵn sàng vào {date}.",
+      "emptyDescNoDate": "AutoObserve cần {days} ngày lịch sử để đánh giá một stream. Hiện đang học {count} stream. | AutoObserve cần {days} ngày lịch sử để đánh giá một stream. Hiện đang học {count} stream.",
+      "until": "Đang học đến {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "Đang học {count} trong số {total} stream cho đến {date} | Đang học {count} trong số {total} stream cho đến {date}"
     }
   },
   "autoobserve2": {
@@ -32878,7 +32945,7 @@
       "picked": "✓ Đã chọn",
       "privateChannel": "Riêng tư",
       "alertRoutes": "{count} tuyến cảnh báo đăng tại đây | {count} tuyến cảnh báo đăng tại đây",
-      "lastDigest": "Bản tóm tắt gần nhất {when}: {counts}.",
+      "lastDigest": "Bản tóm tắt gần nhất {when} đã đăng {counts}.",
       "lastDigestIn": "Bản tóm tắt gần nhất {when} trong {channel}.",
       "lastDigestNoCounts": "Bản tóm tắt gần nhất {when}.",
       "openLastDigest": "Mở bản tóm tắt gần nhất",
@@ -35013,7 +35080,7 @@
       "why": "{failed} trên {total} lần chạy đã thất bại kể từ {time} với {errorType}; lần chạy tốt cuối cùng là {lastGood}. | {failed} trên {total} lần chạy đã thất bại kể từ {time} với {errorType}; lần chạy tốt cuối cùng là {lastGood}.",
       "whyNever": "{failed} trên {total} lần chạy đã thất bại kể từ {time}, nên nó không thể kích hoạt. | {failed} trên {total} lần chạy đã thất bại kể từ {time}, nên nó không thể kích hoạt.",
       "whyCount": "{failed} trên {total} lần chạy đã thất bại trong cửa sổ hiệu chỉnh gần nhất. | {failed} trên {total} lần chạy đã thất bại trong cửa sổ hiệu chỉnh gần nhất.",
-      "whyEmptyScope": "Không có dòng nào khớp với bộ lọc của nó trong {window} gần nhất, nên nó không thể kích hoạt.",
+      "whyEmptyScope": "Không có dòng nào khớp bộ lọc của nó trong {window} gần đây.",
       "whyNoDestination": "Nó đã kích hoạt {count} lần trong cửa sổ hiệu chỉnh gần nhất và không ai được thông báo. | Nó đã kích hoạt {count} lần trong cửa sổ hiệu chỉnh gần nhất và không ai được thông báo.",
       "nextNoDestination": "Chọn người nhận thông báo.",
       "nextNotifyFailed": "Kiểm tra đích của nó.",
@@ -35024,7 +35091,8 @@
         "resource_timeout": "hết thời gian chờ",
         "resource_memory": "lỗi hết bộ nhớ",
         "other": "lỗi"
-      }
+      },
+      "whyEmptyScopeFired": "Không có dòng nào khớp bộ lọc của nó trong {window} gần đây; lần kích hoạt gần nhất là {time}."
     },
     "note": {
       "reviewQuery": "Mở trình chỉnh sửa cảnh báo tại truy vấn. Không có gì được lưu cho đến khi bạn lưu.",
@@ -35038,7 +35106,7 @@
       "addHeartbeat": "Mở biểu mẫu cảnh báo đã được điền sẵn theo lịch của chính tác vụ. Không có gì được lưu cho đến khi bạn lưu.",
       "reviewAndAdd": "Mở danh sách {count} cảnh báo do AutoObserve điền sẵn. Không có gì được lưu cho đến khi bạn nhấn Thêm cảnh báo. | Mở danh sách {count} cảnh báo do AutoObserve điền sẵn. Không có gì được lưu cho đến khi bạn nhấn Thêm cảnh báo.",
       "chooseWho": "Mở trình chỉnh sửa cảnh báo tại phần người nhận thông báo. Không có gì được lưu cho đến khi bạn lưu.",
-      "openSourceLogs": "Mở Nhật ký trên các dòng cuối cùng của {source}, từ 6 giờ trước khi nó dừng.",
+      "openSourceLogs": "Mở Nhật ký trên các dòng cuối của {source}, từ 6 giờ trước khi nó dừng.",
       "addSynthetic": "Mở biểu mẫu kiểm tra tổng hợp đã được điền sẵn. Không có gì được lưu cho đến khi bạn lưu.",
       "setUpKubernetes": "Mở phần thiết lập Kubernetes cho cụm của nó."
     },
@@ -35171,7 +35239,8 @@
         "checking": "Đang kiểm tra {waiting} trong {count} cảnh báo… | Đang kiểm tra {waiting} trong {count} cảnh báo…",
         "both": "Đang kiểm tra {checking} và đo {measuring} trong {count} cảnh báo…",
         "skip": "Thêm ngay để bỏ qua. | Thêm ngay để bỏ qua."
-      }
+      },
+      "streamScope": "{stream}, chỉ {scope}"
     },
     "decisions": {
       "reasons": {
@@ -35213,15 +35282,15 @@
         "noEnd": "Đã bỏ qua: {title}.",
         "markedOne": "{title} đã được đánh dấu là báo cáo mong đợi.",
         "marked": "{count} cảnh báo đã được đánh dấu là báo cáo mong đợi. | {count} cảnh báo đã được đánh dấu là báo cáo mong đợi.",
-        "applied": "Applied to {title}.",
-        "appliedEditor": "Saved and recorded for {title}.",
-        "notRecorded": "Saved. This change was not recorded, so it can't be undone from AutoObserve."
+        "applied": "Đã áp dụng cho {title}.",
+        "appliedEditor": "Đã lưu và ghi nhận cho {title}.",
+        "notRecorded": "Đã lưu. Thay đổi này không được ghi nhận nên không thể hoàn tác từ AutoObserve."
       },
       "undone": {
         "one": "Đã hoàn tác: {title} được hiển thị lại.",
         "many": "Đã hoàn tác: {count} mục được hiển thị lại. | Đã hoàn tác: {count} mục được hiển thị lại.",
-        "applyOne": "Undone: {title} is back to how it was.",
-        "applyMany": "Undone: {count} change is back to how it was. | Undone: {count} changes are back to how they were."
+        "applyOne": "Đã hoàn tác: {title} đã trở lại như trước.",
+        "applyMany": "Đã hoàn tác: {count} thay đổi đã trở lại như trước. | Đã hoàn tác: {count} thay đổi đã trở lại như trước."
       },
       "error": {
         "changed": "Mục này đã thay đổi kể từ khi bạn mở. Làm mới và thử lại.",
@@ -35281,25 +35350,25 @@
         "next": "Trang sau"
       },
       "apply": {
-        "edit": "Edit in alert editor",
+        "edit": "Sửa trong trình chỉnh sửa cảnh báo",
         "button": "Apply",
         "where": "Folder {folder} · notifies {destinations}",
         "whereTeam": "Folder {folder} · team {team} · notifies {destinations}",
         "whereNoOne": "Thư mục {folder} · không thông báo cho ai",
         "whereTeamNoOne": "Thư mục {folder} · nhóm {team} · không thông báo cho ai",
-        "acknowledged": "{count} of the {of} acknowledged firings would no longer alert. Check it before applying.",
+        "acknowledged": "{count} trong {of} lần kích hoạt đã xác nhận sẽ không còn cảnh báo. Hãy kiểm tra trước khi áp dụng.",
         "acknowledgedFirst": "{count} trong {of} lần kích hoạt đã xác nhận sẽ không còn cảnh báo, lần đầu vào {first}. Hãy kiểm tra trước khi áp dụng.",
-        "note": "Only the settings above change; the rest of the alert stays as it is. You can undo it while nobody else has changed the alert.",
-        "changed": "This alert changed. Open it to review.",
+        "note": "Chỉ các cài đặt ở trên thay đổi; phần còn lại của cảnh báo giữ nguyên. Bạn có thể hoàn tác khi chưa có ai khác thay đổi cảnh báo.",
+        "changed": "Cảnh báo này đã thay đổi. Mở để xem lại.",
         "offerChanged": "Thay đổi được đề xuất đã được cập nhật. Hãy xem lại.",
         "reviewAgain": "Xem lại",
-        "loadFailed": "Couldn't check what this changes, so it can't be applied here. Edit it in the alert editor instead.",
-        "offline": "Apply isn't available here yet. Edit it in the alert editor; nothing changes until you save.",
-        "cardNote": "Shows what changes before anything is saved.",
-        "gone": "This suggestion is no longer available. Open the alert to review it."
+        "loadFailed": "Không thể kiểm tra mục này thay đổi gì nên không thể áp dụng tại đây. Thay vào đó, hãy sửa trong trình chỉnh sửa cảnh báo.",
+        "offline": "Chưa thể dùng Áp dụng tại đây. Hãy sửa trong trình chỉnh sửa cảnh báo; không có gì thay đổi cho đến khi bạn lưu.",
+        "cardNote": "Hiển thị những gì thay đổi trước khi lưu bất cứ thứ gì.",
+        "gone": "Đề xuất này không còn khả dụng. Mở cảnh báo để xem lại."
       },
       "applied": {
-        "title": "Applied changes",
+        "title": "Thay đổi đã áp dụng",
         "by": "by {actor} at {when}",
         "undoneBy": "được hoàn tác bởi {actor} lúc {when}",
         "undone": "Undone",
@@ -35389,7 +35458,8 @@
         "missingAlert": "Thiếu cảnh báo",
         "notifiesNoOne": "Không thông báo cho ai",
         "stoppedSending": "Ngừng gửi",
-        "dataQuality": "Chất lượng dữ liệu"
+        "dataQuality": "Chất lượng dữ liệu",
+        "alertsOff": "Cảnh báo đã tắt"
       },
       "traffic": {
         "handles": "Nó xử lý khoảng {count} sự kiện mỗi giờ.",
@@ -35414,7 +35484,9 @@
       },
       "detail": {
         "noAlert": "{check}: không có cảnh báo.",
-        "cantMeasure": "{check}: chưa thể đo, {service} không gửi trace nào."
+        "cantMeasure": "{check}: chưa thể đo, {service} không gửi trace nào.",
+        "alertsOff": "{check}: bộ phát hiện của nó đã tắt cảnh báo.",
+        "notifiesNoOne": "{check}: {monitor} của nó không thông báo cho ai."
       },
       "coverage_gap": {
         "headline": "Không có gì theo dõi {service}",
@@ -35424,28 +35496,38 @@
         "groupAdded": "Đã thêm cảnh báo cho {count} dịch vụ | Đã thêm cảnh báo cho {count} dịch vụ",
         "groupHeadline": "Không có gì theo dõi {count} dịch vụ",
         "groupTraffic": "Cùng nhau chúng xử lý khoảng {count} sự kiện mỗi giờ.",
-        "groupNext": "Thêm cảnh báo mà AutoObserve đã soạn. | Thêm {count} cảnh báo mà AutoObserve đã soạn, trong một danh sách nhóm theo nhóm."
+        "groupNext": "Thêm cảnh báo mà AutoObserve đã soạn. | Thêm {count} cảnh báo mà AutoObserve đã soạn, trong một danh sách nhóm theo nhóm.",
+        "headlineAlertsOff": "Bộ phát hiện trên {service} đang tắt cảnh báo",
+        "headlineNotifiesNoOne": "{monitor} trên {service} không thông báo cho ai",
+        "headlineQuiet": "Cảnh báo đang tắt hoặc không thông báo cho ai đối với {service}"
       },
       "no_absence_check": {
         "why": "Không có cảnh báo nào nếu {service} ngừng gửi.",
         "why_weak": "Chỉ {monitor} sẽ nhận ra, và nó theo dõi toàn bộ stream.",
-        "why_blind": "{monitor} sẽ nhận ra, nhưng nó không thấy dữ liệu của {service}.",
+        "why_blind": "{monitor} sẽ phát hiện, nhưng nó không thể thấy dữ liệu từ {service}.",
         "whySilent": "{monitor} sẽ nhận ra khi {service} ngừng, nhưng nó không thông báo cho ai.",
         "next": "Thêm cảnh báo không có dữ liệu: nó kích hoạt khi {service} không gửi gì trong {minutes} phút.",
         "nextSilent": "Chỉ định người nhận thông báo cho nó."
       },
       "coverage_lost": {
         "why": "Có gì đó đã thay đổi trong các cảnh báo theo dõi nó.",
-        "next": "Thêm lại, hoặc kiểm tra xem điều gì đã thay đổi trong cảnh báo theo dõi nó."
+        "next": "Thêm lại, hoặc kiểm tra xem điều gì đã thay đổi trong cảnh báo theo dõi nó.",
+        "removed": "Cảnh báo {alert} đã bị xóa hoặc thay đổi.",
+        "blind": "{alert} không có dữ liệu kể từ {time}.",
+        "blindNever": "{alert} không có dữ liệu.",
+        "silent": "{alert} không thông báo cho ai.",
+        "weak": "{alert} không còn chỉ ra riêng nó."
       },
       "blind_guardrail": {
         "nextStream": "Trỏ nó đến stream đã thay thế {detail}, hoặc xóa nó.",
         "nextScope": "Kiểm tra bộ lọc của nó: như hiện tại nó không khớp với thứ đáng lẽ phải khớp.",
-        "nextField": "Sửa trường mà truy vấn của nó lọc."
+        "nextField": "Sửa trường mà truy vấn của nó lọc.",
+        "lastFired": "Lần kích hoạt gần nhất là {time}.",
+        "nextScopeFired": "Hãy kiểm tra xem bộ lọc của nó có còn khớp với các dòng cần khớp hay không."
       },
       "discovery_unusable": {
         "headline": "Chỉ {good} trong {active} dịch vụ AutoObserve tìm thấy là dùng được",
-        "why": "Hầu hết dữ liệu của chúng không có tên dịch vụ, nên danh sách lỗ hổng chưa đầy đủ.",
+        "why": "Dịch vụ khác chỉ gửi dữ liệu qua các stream mà nhiều dịch vụ dùng chung, nên AutoObserve không thể phân biệt dữ liệu của nó. | {count} dịch vụ khác chỉ gửi dữ liệu qua các stream mà nhiều dịch vụ dùng chung, nên AutoObserve không thể phân biệt dữ liệu của chúng.",
         "next": "Gửi service.name trong trace và log của bạn."
       },
       "source_silence": {
@@ -35469,14 +35551,14 @@
           "unmapped": "{monitor} có thể theo dõi {what}, nhưng phạm vi của nó không gắn được với dịch vụ này. | {monitor} có thể theo dõi {what}, nhưng phạm vi của nó không gắn được với dịch vụ này."
         },
         "watchWhat": {
-          "errors": "lỗi của {service}",
-          "latency": "độ trễ của {service}",
+          "errors": "lỗi trên {service}",
+          "latency": "độ trễ trên {service}",
           "absence": "liệu {service} có ngừng gửi hay không"
         },
         "justAdded": "Đã thêm. AutoObserve sẽ tính nó ở lần kiểm tra tiếp theo, trong khoảng 5 phút. | Đã thêm. AutoObserve sẽ tính nó ở lần kiểm tra tiếp theo, trong khoảng 5 phút.",
-        "errorsWhy": "Không có cảnh báo nào theo dõi lỗi của {service}.",
+        "errorsWhy": "Không có cảnh báo nào theo dõi lỗi trên {service}.",
         "errorsNext": "Thêm cảnh báo lỗi ở mức 3 lần tốc độ thông thường.",
-        "latencyWhy": "Không có cảnh báo nào theo dõi độ trễ của {service}.",
+        "latencyWhy": "Không có cảnh báo nào theo dõi độ trễ trên {service}.",
         "latencyNext": "Thêm cảnh báo độ trễ ở mức 2 lần p95 thông thường.",
         "latencyNoTraces": "Độ trễ được vẽ biểu đồ từ trace. {service} không gửi trace nào.",
         "noMetrics": "Không có dữ liệu CPU hoặc bộ nhớ cho {service}, nên chưa thể theo dõi mục này.",
@@ -35493,41 +35575,43 @@
       "paged": {
         "page": {
           "paged": "Paged {team}",
-          "pagedTeam": "Paged the on-call team",
+          "pagedTeam": "Đã gọi nhóm trực",
           "unrouted": "Không ai được gọi trực: không có đội trực nào sở hữu dịch vụ này và tổ chức không có đội mặc định.",
-          "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
-          "pending": "Đang gọi trực: dịch vụ trực chưa xác nhận thông báo trực."
+          "failed": "Gọi trực thất bại: dịch vụ trực không chấp nhận thông báo trực. Mở sự cố để gọi trực ai đó theo cách thủ công.",
+          "pending": "Đang gọi trực: dịch vụ trực chưa xác nhận thông báo trực.",
+          "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày. AutoObserve đã mở và phân tích vấn đề này mà không gọi trực cho ai."
         },
         "nextRouting": "Thiết lập định tuyến trực để sự cố tiếp theo gọi trực cho ai đó.",
         "recoveredAt": "Đã trở lại lúc {time}.",
         "stream_silence": {
-          "headline": "{count} streams stopped sending data",
-          "why": "No data has arrived on {stream} ({type}) since {time}.",
-          "whyMany": "{streams} have sent no data since {time}.",
-          "next": "Check the sender or collector that writes it. The incident resolves once data arrives again.",
-          "nextMany": "One cause is likely, such as a shared collector.",
+          "headline": "{count} stream đã ngừng gửi dữ liệu",
+          "why": "Không có dữ liệu nào đến {stream} ({type}) kể từ {time}.",
+          "whyMany": "{streams} không gửi dữ liệu kể từ {time}.",
+          "next": "Kiểm tra bộ gửi hoặc collector ghi vào stream này. Sự cố sẽ được giải quyết khi có dữ liệu trở lại.",
+          "nextStillOut": "Kiểm tra bên gửi hoặc collector ghi dữ liệu này.",
+          "nextMany": "Có thể do một nguyên nhân chung, chẳng hạn một collector dùng chung.",
           "whyOne": "{stream} không gửi dữ liệu nào kể từ {time}.",
           "recovered": "{stream} ({type}) đang gửi dữ liệu trở lại. Nó đã dừng lúc {time}.",
           "recoveredMany": "{streams} đang gửi dữ liệu trở lại. Chúng đã dừng lúc {time}.",
           "recoveredSome": "Đang gửi trở lại: {streams}."
         },
         "stream_drop": {
-          "headline": "{count} streams dropped sharply",
-          "why": "{stream} ({type}) has received much less data than usual since {time}.",
-          "whyMany": "{streams} have received much less data than usual since {time}.",
-          "next": "Check whether a sender stopped or a filter changed.",
-          "nextMany": "One cause is likely, such as a shared collector or filter.",
+          "headline": "{count} stream giảm mạnh",
+          "why": "{stream} ({type}) nhận ít dữ liệu hơn nhiều so với bình thường kể từ {time}.",
+          "whyMany": "{streams} nhận ít dữ liệu hơn nhiều so với bình thường kể từ {time}.",
+          "next": "Kiểm tra xem có bộ gửi nào dừng hoặc bộ lọc nào thay đổi không.",
+          "nextMany": "Có thể do một nguyên nhân chung, chẳng hạn collector hoặc bộ lọc dùng chung.",
           "whyOne": "{stream} đã nhận ít dữ liệu hơn nhiều so với bình thường kể từ {time}.",
           "recovered": "{stream} ({type}) đã trở lại mức thông thường. Nó đã giảm lúc {time}.",
           "recoveredMany": "{streams} đã trở lại mức thông thường. Chúng đã giảm lúc {time}.",
           "recoveredSome": "Trở lại bình thường: {streams}."
         },
         "stream_rise": {
-          "headline": "{count} streams rose sharply",
-          "why": "{stream} ({type}) has received much more data than usual since {time}.",
-          "whyMany": "{streams} have received much more data than usual since {time}.",
-          "next": "Check for a retry loop or a new sender writing to it.",
-          "nextMany": "One cause is likely, such as a shared sender retrying.",
+          "headline": "{count} stream tăng mạnh",
+          "why": "{stream} ({type}) nhận nhiều dữ liệu hơn hẳn so với bình thường kể từ {time}.",
+          "whyMany": "{streams} nhận nhiều dữ liệu hơn hẳn so với bình thường kể từ {time}.",
+          "next": "Kiểm tra xem có vòng lặp thử lại hoặc bộ gửi mới đang ghi vào stream này không.",
+          "nextMany": "Có thể do một nguyên nhân chung, chẳng hạn một bộ gửi dùng chung đang thử lại.",
           "whyOne": "{stream} đã nhận nhiều dữ liệu hơn nhiều so với bình thường kể từ {time}.",
           "recovered": "{stream} ({type}) đã trở lại mức thông thường. Nó đã tăng lúc {time}.",
           "recoveredMany": "{streams} đã trở lại mức thông thường. Chúng đã tăng lúc {time}.",
@@ -35537,9 +35621,19 @@
           "headline": "{count} dịch vụ có tỷ lệ lỗi cao hơn nhiều so với bình thường",
           "why": "{service} có tỷ lệ lỗi cao hơn nhiều so với bình thường kể từ {time}.",
           "next": "Kiểm tra các lần triển khai gần đây của dịch vụ và các dịch vụ mà nó gọi. Sự cố sẽ được giải quyết khi tỷ lệ lỗi của nó trở lại bình thường.",
+          "nextStillOut": "Kiểm tra các lần triển khai gần đây của dịch vụ và các dịch vụ mà nó gọi.",
           "recovered": "{service} đã trở lại tỷ lệ lỗi bình thường. Tỷ lệ lỗi đã tăng lúc {time}.",
           "nextResolved": "Không cần làm gì lúc này: tỷ lệ lỗi đã trở lại bình thường."
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} vẫn kiểm tra dữ liệu, nhưng cảnh báo của nó đã bị tắt, nên nó không thông báo cho ai."
+      },
+      "monitorKind": {
+        "anomaly_detector": "bộ phát hiện",
+        "alert": "cảnh báo",
+        "slo": "SLO",
+        "other": "mục giám sát"
       }
     },
     "threshold": {
@@ -36365,15 +36459,89 @@
     "title": "Tìm trang, tài nguyên và thao tác",
     "placeholder": "Tìm tên và ID",
     "pages": "Trang",
+    "folders": "Thư mục",
     "actions": "Tạo",
+    "opensInMetaOrg": "Mở trong tổ chức {org}",
+    "newScheduledAlert": "Cảnh báo theo lịch mới",
+    "newRealtimeAlert": "Cảnh báo thời gian thực mới",
+    "newAlertDestination": "Đích cảnh báo mới",
+    "newAlertTemplate": "Mẫu cảnh báo mới",
+    "newPipelineDestination": "Đích pipeline mới",
+    "importPipeline": "Nhập pipeline",
+    "newOnCallTeam": "Nhóm trực mới",
+    "newCompositeAlert": "Cảnh báo tổng hợp mới",
+    "newIngestionToken": "Token tiếp nhận dữ liệu mới",
+    "newDashboardFolder": "Thư mục bảng điều khiển mới",
+    "newAlertFolder": "Thư mục cảnh báo mới",
+    "newReportFolder": "Thư mục báo cáo mới",
+    "newRegexPattern": "Mẫu regex mới",
+    "newOnCallRoutingRule": "Quy tắc định tuyến trực mới",
+    "newExternalAlertSource": "Nguồn cảnh báo bên ngoài mới",
+    "newLlmProvider": "Nhà cung cấp LLM mới",
+    "newSecret": "Secret mới",
+    "newExternalVault": "Vault bên ngoài mới",
+    "newSyntheticsToken": "Token Synthetics mới",
+    "newSyntheticsLocation": "Vị trí Synthetics mới",
+    "importSyntheticsLocations": "Nhập vị trí Synthetics",
+    "importRegexPattern": "Nhập mẫu regex",
+    "linkDomain": "Liên kết miền",
+    "addDomainMapping": "Thêm ánh xạ miền",
+    "blockUsers": "Chặn người dùng",
+    "addSlackWorkspace": "Thêm không gian làm việc Slack",
+    "newSyntheticsFolder": "Thư mục Synthetics mới",
+    "newDowntimeFolder": "Thư mục thời gian bảo trì mới",
+    "newPromptFolder": "Thư mục prompt mới",
+    "importAlertDestination": "Nhập đích cảnh báo",
+    "importAlertTemplate": "Nhập mẫu cảnh báo",
+    "newExperiment": "Thử nghiệm mới",
+    "newRemoteTask": "Tác vụ từ xa mới",
+    "newPrompt": "Prompt mới",
+    "addModelPricing": "Thêm giá mô hình",
+    "importModelPricing": "Nhập giá mô hình",
+    "newFunnel": "Phễu mới",
+    "newNamedEvent": "Sự kiện có tên mới",
+    "uploadSourceMaps": "Tải lên source map",
+    "newSavedAutoresolve": "AutoResolve đã lưu mới",
+    "newFleetConfiguration": "Cấu hình Fleet mới",
+    "newScorer": "Bộ chấm điểm mới",
+    "newBanner": "Biểu ngữ mới",
+    "newAnomalyAlert": "Cảnh báo phát hiện bất thường mới",
+    "newBrowserCheck": "Kiểm tra trình duyệt mới",
+    "newHttpCheck": "Kiểm tra HTTP / API mới",
+    "newTcpCheck": "Kiểm tra cổng TCP mới",
+    "newTlsCheck": "Kiểm tra chứng chỉ SSL / TLS mới",
+    "newSshCheck": "Kiểm tra SSH mới",
+    "importDashboard": "Nhập bảng điều khiển",
+    "importFunction": "Nhập hàm",
+    "importSlo": "Nhập SLO",
+    "newSloFolder": "Thư mục SLO mới",
+    "newStatusPage": "Trang trạng thái mới",
+    "newSyntheticsVariable": "Biến synthetics mới",
+    "newDataset": "Bộ dữ liệu mới",
+    "importDataset": "Nhập bộ dữ liệu",
+    "newAnnotationQueue": "Hàng đợi chú thích mới",
+    "newCostAlert": "Cảnh báo chi phí AI mới",
+    "newFleet": "Fleet mới",
+    "newEnrollmentToken": "Token đăng ký mới",
+    "addCollector": "Cài đặt collector mới",
+    "importFleetConfiguration": "Nhập cấu hình YAML của fleet",
+    "newDetection": "Phát hiện mới",
+    "newAllowlist": "Danh sách cho phép mới",
+    "newIntelIndicator": "Chỉ báo tình báo mối đe dọa mới",
+    "importIntelFile": "Nhập tệp tình báo mối đe dọa",
+    "importIntelFeed": "Nhập nguồn cấp tình báo mối đe dọa",
+    "importSemanticGroups": "Nhập nhóm ngữ nghĩa",
+    "createTemplateFirst": "Tạo mẫu cảnh báo trước",
     "recent": "Truy cập gần đây",
     "localHistory": "Lịch sử cục bộ",
     "clearRecent": "Xóa truy cập gần đây",
     "historyStorageUnavailable": "Không thể lưu lịch sử truy cập",
+    "pagesLoading": "Đang tải trang…",
     "loading": "Đang tìm…",
     "partial": "Một số kết quả không khả dụng",
     "failed": "Không thể hoàn tất tìm kiếm",
     "offline": "Bạn đang ngoại tuyến. Vẫn xem được truy cập gần đây.",
+    "aiBudgetAlerts": "Cảnh báo ngân sách",
     "sourceUnavailable": "Loại tài nguyên này hiện không khả dụng",
     "emptyHelp": "Nhập tên hoặc ID để tìm",
     "askAutobot": "Hỏi @:{'brand.autobot'}: {question}",
@@ -36385,7 +36553,8 @@
     "hintOpen": "Mở",
     "hintNewTab": "Mở trong tab mới",
     "hintTypes": "Lọc theo loại",
-    "hintClose": "Đóng"
+    "hintClose": "Đóng",
+    "fieldTelephonyAccount": "Tài khoản nhà cung cấp điện thoại"
   },
   "alertStarter": {
     "dayTest": {
@@ -37249,13 +37418,13 @@
   "autoInvestigate": {
     "greeting": "Chúng ta nên điều tra gì?",
     "greetingNamed": "Chúng ta nên điều tra gì, {name}?",
-    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "tagline": "@:{'brand.autoInvestigate'} truy vết một cảnh báo, sự cố hoặc đợt tăng đột biến lỗi về nguyên nhân trong nhật ký, trace và chỉ số của bạn.",
     "homeTagline": "Tôi là {product}. Tôi có thể truy vết một cảnh báo, sự cố hoặc đợt gia tăng lỗi về nguyên nhân của nó trong nhật ký, trace và chỉ số của bạn.",
     "placeholder": "Mô tả điều gì đã xảy ra, hoặc dán liên kết cảnh báo hoặc sự cố",
     "cards": {
       "whyAlertFired": {
         "title": "Tại sao cảnh báo của tôi kích hoạt?",
-        "description": "Pick an alert. @:{'brand.autobot'} checks the data behind it and explains the cause.",
+        "description": "Chọn một cảnh báo. @:{'brand.autobot'} kiểm tra dữ liệu phía sau và giải thích nguyên nhân.",
         "prompt": "Tại sao cảnh báo gần nhất của tôi kích hoạt?"
       },
       "investigateIncident": {
@@ -37380,7 +37549,7 @@
         "forbidden": "Vai trò của bạn không thể thực hiện thay đổi này. Hãy yêu cầu quản trị viên cấp quyền truy cập.",
         "grantRevoked": "Phê duyệt này không còn hợp lệ, vì vậy không có thay đổi nào được thực hiện.",
         "notAttempted": "Chưa thực hiện: lô đã được phê duyệt đã hết thời gian. Hãy yêu cầu lại phần còn lại.",
-        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "notConfigured": "Máy chủ này chưa bật tính năng cho @:{'brand.autobot'} thực hiện thay đổi, nên không có gì được thay đổi. Hãy yêu cầu quản trị viên bật.",
         "replayed": "Thay đổi này có thể đã được thực hiện; hãy kiểm tra trước khi yêu cầu lại.",
         "unknown": "Không thể thực hiện thay đổi này.",
         "unverified": "OpenObserve không thể xác minh phê duyệt của bạn, nên không có thay đổi nào được thực hiện."
@@ -37421,7 +37590,7 @@
         "failedItem": "{name} thất bại: {reason}",
         "failedRows": "Không có thay đổi nào.",
         "itemsName": "Kết quả của từng mục",
-        "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
+        "narrowed": "@:{'brand.autobot'} sẽ đề xuất lại {count} mục này để bạn phê duyệt",
         "open": "Mở {name} (mở trong thẻ mới)",
         "sending": "Đang gửi quyết định của bạn…",
         "stop": "Dừng",
@@ -37500,7 +37669,7 @@
       "recheckFailed": "Không thể kiểm tra thay đổi nên không có gì được ghi",
       "more": "Hành động khác",
       "revokeFailed": "Không thể thu hồi. Hãy thử lại.",
-      "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
+      "grantNotStored": "Đã phê duyệt một lần. @:{'brand.autobot'} sẽ hỏi lại vào lần sau.",
       "actionPhrase": {
         "create": "tạo {entity}",
         "pause": "tạm dừng {entity}",
@@ -37523,7 +37692,7 @@
         "credits": "Bạn có thể bật sử dụng AI trả phí cho {org} không? Thanh toán › Sử dụng trả phí: {link}",
         "enable": "Bạn có thể bật {product} cho {org} không?",
         "share_read": "Bạn có thể cấp cho tôi quyền chia sẻ cuộc trò chuyện ({whereToGrant}, Chia sẻ cuộc trò chuyện) trong {org} không?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "tool_policy": "@:{'brand.autobot'} không được phép chạy {tool} trong {org}. Bạn có thể xem lại quyền của @:{'brand.autobot'} không?",
         "agent_access": "Bạn có thể cho phép tôi dùng {agent} trong {product} cho {org} không?",
         "settings": "Bạn có thể thay đổi cài đặt {product} cho {org} không?"
       },
@@ -37536,7 +37705,7 @@
         "share_read": "Quyền chia sẻ cuộc trò chuyện cho {org}",
         "tool_policy": "Quyền của {product} cho {org}",
         "agent_access": "Quyền truy cập {agent} cho {org}",
-        "settings": "{product} settings for {org}"
+        "settings": "Cài đặt {product} cho {org}"
       },
       "title": "Hỏi quản trị viên",
       "withPrompt": "{message} Câu hỏi của tôi bắt đầu bằng: \"{prompt}\""
@@ -37562,7 +37731,7 @@
       },
       "managePaidUsage": "Quản lý sử dụng trả phí",
       "mode": {
-        "consentRequired": "Included credits are used up. Allow paid usage to keep using @:{'brand.autobot'}.",
+        "consentRequired": "Đã dùng hết tín dụng đi kèm. Cho phép sử dụng trả phí để tiếp tục dùng @:{'brand.autobot'}.",
         "exhaustedContract": "Tín dụng AI đã dùng hết. Liên hệ quản lý tài khoản của bạn.",
         "exhaustedContractMember": "Tín dụng AI đã dùng hết. Hãy yêu cầu quản trị viên tổ chức liên hệ quản lý tài khoản của bạn.",
         "exhaustedSubscribe": "Tín dụng AI đã dùng hết. Đăng ký để tiếp tục.",
@@ -37663,7 +37832,7 @@
       "recalled": "Đã thu hồi lời nhắc {n} trong {count}",
       "noAccess": "Bạn có thể đọc các cuộc trò chuyện của mình. Việc bắt đầu hoặc tiếp tục một cuộc trò chuyện cần quyền truy cập AI.",
       "replyHelper": "Trả lời sẽ từ chối yêu cầu",
-      "replyPlaceholder": "Reply to @:{'brand.autobot'}",
+      "replyPlaceholder": "Trả lời @:{'brand.autobot'}",
       "running": "Chờ câu trả lời này hoàn tất, hoặc dừng nó.",
       "sendEmpty": "Nhập tin nhắn hoặc thêm ngữ cảnh để gửi",
       "undo": "Hoàn tác",
@@ -37683,7 +37852,7 @@
         "showRunning": "Hiện các cuộc trò chuyện đang chạy",
         "creditsOut": "Đã dùng hết tín dụng AI",
         "managePaid": "Quản lý mức sử dụng trả phí",
-        "orgBusy": "@:{'brand.autobot'} is busy for your organization",
+        "orgBusy": "@:{'brand.autobot'} đang bận đối với tổ chức của bạn",
         "retry": "Thử lại",
         "micBlocked": "Micrô bị chặn",
         "howToAllow": "Cách cho phép",
@@ -37757,8 +37926,8 @@
         "vrl": "VRL · {count} dòng | VRL · {count} dòng"
       },
       "chipName": "{label}, {secondary}",
-      "disclosure": "Attached data is sent to @:{'brand.autobot'} and saved with this chat.",
-      "disclosureShared": "Attached data is sent to @:{'brand.autobot'}, saved with this chat and included in any share.",
+      "disclosure": "Dữ liệu đính kèm được gửi đến @:{'brand.autobot'} và lưu cùng cuộc trò chuyện này.",
+      "disclosureShared": "Dữ liệu đính kèm được gửi đến @:{'brand.autobot'}, lưu cùng cuộc trò chuyện này và được đưa vào mọi bản chia sẻ.",
       "field": {
         "alert": "Cảnh báo",
         "attachments": "Tệp đính kèm",
@@ -37957,7 +38126,7 @@
       "explainSeries": "Giải thích chuỗi này",
       "explainService": "Giải thích dịch vụ này",
       "explainSpan": "Giải thích span này",
-      "fix": "@:{'brand.askAutobot'} how to fix this",
+      "fix": "@:{'brand.askAutobot'} cách khắc phục lỗi này",
       "inChat": "Trong chat",
       "inChatRemove": "Trong chat. Xóa nó bằng × trong khay ngữ cảnh.",
       "lockedName": "{label}, đã khóa: hãy hỏi quản trị viên để được cấp quyền truy cập AI",
@@ -37977,8 +38146,8 @@
       },
       "tooltip": {
         "add": "Thêm vào chat",
-        "createRegex": "Write a regex pattern with @:{'brand.autobot'}",
-        "dockedAsk": "Open @:{'brand.autobot'} for this editor",
+        "createRegex": "Viết mẫu regex với @:{'brand.autobot'}",
+        "dockedAsk": "Mở @:{'brand.autobot'} cho trình chỉnh sửa này",
         "emptyResult": "Hỏi vì sao không có kết quả nào khớp",
         "explainAlert": "Giải thích cảnh báo này",
         "explainEdge": "Kiểm tra phụ thuộc này",
@@ -37989,7 +38158,7 @@
         "explainSpan": "Giải thích span này",
         "ingestion": "Đưa dữ liệu đầu tiên vào",
         "noStream": "Gửi dữ liệu đầu tiên",
-        "sidebarAsk": "Open @:{'brand.autobot'} with this function",
+        "sidebarAsk": "Mở @:{'brand.autobot'} với hàm này",
         "troubleshootAlert": "Hỏi vì sao cảnh báo này đã kích hoạt",
         "troubleshootQuery": "Sửa truy vấn này",
         "troubleshootSpan": "Hỏi vì sao span này bị lỗi"
@@ -38006,12 +38175,12 @@
       },
       "admission_busy": {
         "action": "Thử lại",
-        "title": "@:{'brand.autobot'} is busy starting another answer. Your message wasn't sent."
+        "title": "@:{'brand.autobot'} đang bận bắt đầu một câu trả lời khác. Tin nhắn của bạn chưa được gửi."
       },
       "agent_unavailable": {
         "action": "Thử lại",
         "body": "Các phát hiện cho đến nay vẫn được giữ ở trên.",
-        "title": "@:{'brand.autobot'} didn't respond. Nothing was changed.",
+        "title": "@:{'brand.autobot'} không phản hồi. Không có gì được thay đổi.",
         "titleAfterChange": "@:{'brand.autobot'} didn't respond."
       },
       "already_submitted": {
@@ -38023,14 +38192,14 @@
       },
       "approval_delivery_failed": {
         "action": "Gửi lại",
-        "title": "Your decision didn't reach @:{'brand.autobot'}. Nothing was changed."
+        "title": "Quyết định của bạn chưa đến được @:{'brand.autobot'}. Không có gì được thay đổi."
       },
       "approval_elsewhere": {
         "title": "Một tab khác đang chờ bạn phê duyệt trên cuộc trò chuyện này. Tin nhắn của bạn chưa được gửi."
       },
       "approval_expired": {
         "action": "Hỏi lại",
-        "title": "No answer in time, so @:{'brand.autobot'} didn't run this action."
+        "title": "Không có câu trả lời kịp thời nên @:{'brand.autobot'} đã không chạy hành động này."
       },
       "authorization_unavailable": {
         "action": "Thử lại",
@@ -38100,7 +38269,7 @@
         "action": "Mở vai trò IAM",
         "actionAdmin": "Mở vai trò IAM",
         "actionMember": "Hỏi quản trị viên",
-        "body": "This chat stays readable. An admin can grant access in IAM › Roles › @:{'brand.autobot'}.",
+        "body": "Cuộc trò chuyện này vẫn đọc được. Quản trị viên có thể cấp quyền tại IAM › Vai trò › @:{'brand.autobot'}.",
         "title": "Vai trò của bạn không còn có thể dùng {product}. Tin nhắn của bạn chưa được gửi."
       },
       "permission_denied_tool": {
@@ -38108,7 +38277,7 @@
         "actionAdmin": "Mở quyền @:{'brand.autobot'}",
         "actionMember": "Hỏi quản trị viên",
         "body": "Chính sách @:{'brand.autobot'} của tổ chức bạn chặn thao tác này.",
-        "title": "@:{'brand.autobot'} wasn't allowed to run {tool}."
+        "title": "@:{'brand.autobot'} không được phép chạy {tool}."
       },
       "persistence_failed": {
         "action": "Thử lưu lại",
@@ -38153,14 +38322,14 @@
         "title": "Cuộc trò chuyện này đã được đặt lại trên máy chủ. Tải lại để tiếp tục."
       },
       "resume_refused": {
-        "title": "This approval result was already sent to @:{'brand.autobot'}."
+        "title": "Kết quả phê duyệt này đã được gửi đến @:{'brand.autobot'}."
       },
       "service_account": {
-        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+        "title": "@:{'brand.autobot'} không khả dụng khi bạn đang thao tác bằng tài khoản dịch vụ."
       },
       "caller_invalid": {
-        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
-        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "title": "@:{'brand.autobot'} không thể xác nhận ai đã gửi yêu cầu này.",
+        "body": "Quản trị viên có thể tìm nguyên nhân trong nhật ký của @:{'brand.autobot'}.",
         "action": "Yêu cầu quản trị viên"
       },
       "session_expired": {
@@ -38202,7 +38371,7 @@
         "action": "Xem các gói",
         "actionAdmin": "Xem các gói",
         "actionMember": "Hỏi quản trị viên",
-        "body": "Subscribe to keep using @:{'brand.autobot'}.",
+        "body": "Đăng ký để tiếp tục dùng @:{'brand.autobot'}.",
         "title": "Tín dụng AI đi kèm đã dùng hết cho {org}."
       },
       "turn_busy": {
@@ -38329,7 +38498,7 @@
       "divider": "Cuộc trò chuyện của bạn bắt đầu tại đây",
       "failed": "Không thể tiếp tục cuộc trò chuyện này",
       "regionName": "Tiếp tục từ {title}",
-      "seedLost": "The shared chat is no longer available, so @:{'brand.autobot'} won't have its earlier messages.",
+      "seedLost": "Cuộc trò chuyện được chia sẻ không còn khả dụng, nên @:{'brand.autobot'} sẽ không có các tin nhắn trước đó.",
       "seedMissing": "Bản ghi cuộc trò chuyện được chia sẻ không khả dụng trên thiết bị này",
       "sendAnyway": "Vẫn gửi",
       "showTurns": "Hiển thị {count} lượt trò chuyện được chia sẻ | Hiển thị {count} lượt trò chuyện được chia sẻ",
@@ -38364,7 +38533,7 @@
         "title": "Bạn không có quyền truy cập các cuộc trò chuyện được chia sẻ trong tổ chức này"
       },
       "notConfigured": {
-        "body": "No agent target is configured for this deployment, so @:{'brand.autobot'} is off for everyone.",
+        "body": "Chưa cấu hình đích agent cho bản triển khai này, nên @:{'brand.autobot'} bị tắt với mọi người.",
         "setup": "Set up @:{'brand.autobot'}",
         "title": "{product} chưa được thiết lập"
       },
@@ -38383,7 +38552,7 @@
       },
       "tryAgain": "Thử lại",
       "unhealthy": {
-        "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
+        "body": "Dịch vụ @:{'brand.autobot'} không phản hồi. Thử lại sau vài phút.",
         "notice": "{product} không phản hồi. Tin nhắn cuối của bạn chưa được trả lời.",
         "title": "{product} hiện không khả dụng",
         "tooltip": "{product} hiện không khả dụng"
@@ -38391,7 +38560,7 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
+      "revoked": "Đã thu hồi phê duyệt. @:{'brand.autobot'} sẽ hỏi lại vào lần sau."
     },
     "header": {
       "announceFailed": "Câu trả lời thất bại: {title}.",
@@ -38596,10 +38765,10 @@
       "askAgain": "Hỏi lại",
       "edited": "Đã chỉnh sửa sau {product}",
       "provenance": "Về thay đổi này",
-      "restoredAssistant": "Restored the version from @:{'brand.autobot'}.",
+      "restoredAssistant": "Đã khôi phục phiên bản từ @:{'brand.autobot'}.",
       "restoredOriginal": "Đã khôi phục bản gốc của bạn.",
       "revert": "Hoàn nguyên",
-      "revertAi": "Revert to the version from @:{'brand.autobot'}",
+      "revertAi": "Quay về phiên bản từ @:{'brand.autobot'}",
       "revertMine": "Hoàn nguyên về bản gốc của tôi",
       "revertName": "Hoàn nguyên thay đổi của @:{'brand.autobot'}",
       "short": "AI",
@@ -38741,11 +38910,11 @@
       "unlisted": "{count} mục khác không có tên và được bao gồm | {count} mục khác không có tên và được bao gồm"
     },
     "policy": {
-      "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
+      "autoDeclined": "Bị từ chối bởi cài đặt an toàn của @:{'brand.autobot'}",
       "denied": "Bị chặn bởi chính sách: {tool}. {detail}",
       "deniedAdmin": "Quản trị viên có thể cho phép.",
       "deniedPlain": "Bị chặn bởi chính sách: {tool}.",
-      "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
+      "unreviewed": "@:{'brand.autobot'} đã thay đổi {count} {entity} mà không có bước xem xét.",
       "unreviewedAction": "Xem những gì đã thay đổi",
       "unreviewedActionName": "Xem những gì đã thay đổi (mở trong tab mới)"
     },
@@ -38765,7 +38934,7 @@
       "openRange": "Mở trong {explorer} · {range}"
     },
     "record": {
-      "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
+      "compacted": "@:{'brand.autobot'} đã tóm tắt ngữ cảnh trước đó lúc {time}",
       "theModel": "mô hình"
     },
     "scroll": {
@@ -38779,7 +38948,7 @@
         "levelRaw": "Lược đồ, dữ liệu tổng hợp và các dòng thô",
         "levelSchema": "Chỉ lược đồ"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} đang tắt trong bản triển khai này."
     },
     "runs": {
       "agent": {
@@ -39127,7 +39296,7 @@
     "toolsets": {
       "add": "Bộ công cụ mới",
       "clash": "Trùng tên",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "trùng tên bộ công cụ, hãy đổi tên bộ công cụ. Không thể cập nhật bộ nhớ @:{'brand.autobot'} từ agent cho đến khi được giải quyết",
       "columns": {
         "actions": "Thao tác",
         "kind": "Loại",
@@ -39139,15 +39308,15 @@
       "deleteMessage": "{product} và phân tích sự cố sẽ mất công cụ này từ câu trả lời tiếp theo.",
       "deleteTitle": "Xóa {name}?",
       "deleted": "Đã xóa {name}",
-      "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
+      "empty": "Thêm máy chủ MCP hoặc skill mà @:{'brand.autobot'} có thể dùng.",
       "emptyTitle": "Chưa có bộ công cụ nào",
       "enableFailed": "Không thể cập nhật {name}.",
       "form": {
         "added": "Đã thêm bộ công cụ",
-        "agentName": "@:{'brand.autobot'} calls this {agent}",
+        "agentName": "@:{'brand.autobot'} gọi mục này là {agent}",
         "back": "Quay lại bộ công cụ",
         "descriptionHelp": "Mô tả nó làm gì và khi nào nên dùng.",
-        "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
+        "descriptionLabel": "@:{'brand.autobot'} nên dùng công cụ này để làm gì",
         "editTitle": "Chỉnh sửa bộ công cụ",
         "enterAgain": "Nhập lại giá trị",
         "wholeNumber": "Nhập một số nguyên lớn hơn 0",
@@ -39157,8 +39326,8 @@
         "loadFailed": "Không thể tải bộ công cụ này.",
         "maskValue": "*** là cách bí mật đã lưu được gửi đi. Nhập giá trị thực.",
         "mcpSection": "Máy chủ MCP",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "nameClash": "Một bộ công cụ khác đã đến @:{'brand.autobot'} dưới tên {agent}",
+        "renameWarning": "Đổi tên sẽ chuyển bộ nhớ @:{'brand.autobot'} của bộ công cụ này sang tên mới. Có thể cần cập nhật bộ nhớ, vì các tham chiếu đến tên cũ có thể bị hỏng.",
         "newTitle": "Bộ công cụ mới",
         "reenterDestination": "Nhập lại mọi bí mật trước khi lưu URL đã thay đổi.",
         "reenterRefused": "Máy chủ đã bỏ các bí mật đã lưu cho thay đổi này. Hãy nhập lại mọi bí mật, rồi lưu.",
@@ -39182,7 +39351,7 @@
         "keep": "Giữ hiện tại",
         "keyLocked": "Thay thế giá trị để đổi tên",
         "removeHeader": "Xóa header {key}",
-        "removeExtraParam": "Remove parameter {key}",
+        "removeExtraParam": "Xóa tham số {key}",
         "replace": "Thay thế",
         "show": "Hiển thị giá trị",
         "unchanged": "Không thay đổi",
@@ -39390,7 +39559,7 @@
         }
       },
       "whatCanYouDo": "Bạn có thể làm gì?",
-      "capabilities": "What @:{'brand.autobot'} can help with",
+      "capabilities": "@:{'brand.autobot'} có thể giúp gì",
       "tagline": "Tôi là {product}. Tôi có thể viết {sql}, {vrl} và {promql} cho bạn, đồng thời hướng dẫn bạn xem nhật ký, trace, chỉ số và sự cố của bạn."
     },
     "rca": {
@@ -39405,7 +39574,7 @@
       }
     },
     "oncall": {
-      "continue": "Continue in @:{'brand.autobot'}"
+      "continue": "Tiếp tục trong @:{'brand.autobot'}"
     },
     "autoobserve": {
       "askChip": "Hỏi AutoObserve · {name}",
@@ -39598,7 +39767,7 @@
     "auto": "Tự động",
     "off": "Tắt",
     "empty": "Chưa lưu gì.",
-    "notesEmpty": "Notes are empty.",
+    "notesEmpty": "Ghi chú đang trống.",
     "conflict": "Ai đó đã lưu bản sửa đổi {rev} trong khi bạn đang chỉnh sửa. Văn bản hiện tại:",
     "reapply": "Giữ văn bản của tôi",
     "takeCurrent": "Dùng văn bản hiện tại",
@@ -39661,7 +39830,7 @@
     "sizeOutOfRange": "Nhập kích thước từ {min} đến {max} KiB",
     "sizeHint": "Đã dùng {size} trên {max}",
     "placeholder": "Chưa lưu gì. Viết ghi chú để AI đọc trong mọi cuộc trò chuyện.",
-    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
+    "placeholderCleared": "Ghi chú đang trống. Viết ghi chú để AI đọc trong mọi cuộc trò chuyện.",
     "modeHint": {
       "default": "Dùng mặc định: AI đề xuất thay đổi và quản trị viên phê duyệt.",
       "inherit": "Dùng cài đặt bộ nhớ của tổ chức.",

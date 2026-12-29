@@ -42,7 +42,8 @@ import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
 import { useAssistantName } from "@/composables/assistant";
 import { copyToClipboard } from "@/utils/clipboard";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import type { CardSubstitutions } from "./content/renderMarkdown";
 import { b64EncodeStandard } from "@/utils/zincutils";
 import config from "@/aws-exports";
@@ -69,6 +70,7 @@ const props = defineProps<{
 const { t } = useI18nTyped();
 const store = useStore();
 const router = useRouter();
+const route = useRoute();
 const { generate, generating, error: genError, credential } = useMcpCredential();
 const assistantName = useAssistantName();
 const deepLinkNoteId = useId();
@@ -358,6 +360,16 @@ Authentication: OAuth (sign in when prompted)`,
 ];
 
 const selectedClient = ref("claudeCode");
+// Command K opens a named client; an unknown id leaves the current pick alone.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "client",
+  (id) => {
+    if (CLIENTS.some((c) => c.id === id)) selectedClient.value = String(id);
+  },
+  { immediate: true, routeName: () => route.name },
+);
 const activeClient = computed(
   () => CLIENTS.find((c) => c.id === selectedClient.value) ?? CLIENTS[0],
 );

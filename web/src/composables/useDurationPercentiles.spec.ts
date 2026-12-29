@@ -290,7 +290,7 @@ describe("useDurationPercentiles", () => {
       expect(callArg.org_id).toBe("default");
     });
 
-    it("should reset percentiles to null before each fetch", async () => {
+    it("should keep the percentiles shown until the next fetch ends", async () => {
       // Simulate a successful fetch that populates percentiles
       mockFetchQueryDataWithHttpStream.mockImplementationOnce((_payload: any, handlers: any) => {
         handlers.data(_payload, {
@@ -308,8 +308,10 @@ describe("useDurationPercentiles", () => {
       await flushPromises();
       expect(percentiles.value.p50).toBe(200);
 
-      // Second fetch — percentiles reset to null before new data arrives
       fetchPercentiles(BASE_PAYLOAD);
+      expect(percentiles.value.p50).toBe(200);
+      const [payload, handlers] = mockFetchQueryDataWithHttpStream.mock.calls[1];
+      handlers.complete(payload, {});
       expect(percentiles.value).toEqual({
         p25: null,
         p50: null,
@@ -355,7 +357,7 @@ describe("useDurationPercentiles", () => {
   });
 
   describe("on search_response_hits response", () => {
-    it("should populate percentiles and set isLoading to false", async () => {
+    it("should paint the first percentiles at once and stay loading until the request ends", async () => {
       const hits = [{ p25: 100, p50: 200, p75: 300, p95: 400, p99: 500 }];
 
       mockFetchQueryDataWithHttpStream.mockImplementationOnce((_payload: any, handlers: any) => {
@@ -377,7 +379,7 @@ describe("useDurationPercentiles", () => {
         p99: 500,
         max: null,
       });
-      expect(isLoading.value).toBe(false);
+      expect(isLoading.value).toBe(true);
     });
 
     it("should keep percentiles null when hits array is empty", async () => {
@@ -454,6 +456,60 @@ describe("useDurationPercentiles", () => {
     });
   });
 
+  describe("a second fetch over percentiles already shown", () => {
+    const hit = (p50: number) => ({
+      type: "search_response_hits",
+      content: { results: { hits: [{ p50 }] } },
+    });
+    const start = () => {
+      const composable = useDurationPercentiles(gt);
+      const settled = vi.fn();
+      composable.fetchPercentiles(BASE_PAYLOAD, settled);
+      const first = mockFetchQueryDataWithHttpStream.mock.calls[0][1];
+      first.data({}, hit(1));
+      first.complete({}, {});
+      expect(settled).toHaveBeenCalledTimes(1);
+      composable.fetchPercentiles({ ...BASE_PAYLOAD, startTime: 5 }, settled);
+      const second = mockFetchQueryDataWithHttpStream.mock.calls[1][1];
+      return { composable, first, second, settled };
+    };
+
+    it("keeps the old ones until the whole request ends", () => {
+      const { composable, second, settled } = start();
+      expect(composable.isLoading.value).toBe(true);
+      second.data({}, hit(2));
+      expect(composable.percentiles.value.p50).toBe(1);
+      second.complete({}, {});
+      expect(composable.percentiles.value.p50).toBe(2);
+      expect(composable.isLoading.value).toBe(false);
+      expect(settled).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the old ones when it fails after an answer", () => {
+      const { composable, second, settled } = start();
+      second.data({}, hit(2));
+      second.error({}, new Error("boom"));
+      expect(composable.percentiles.value.p50).toBe(1);
+      expect(composable.errMsg.value).toBe("Failed to load percentiles");
+      expect(settled).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows none once it ends without any", () => {
+      const { composable, second } = start();
+      second.complete({}, {});
+      expect(composable.percentiles.value.p50).toBeNull();
+    });
+
+    it("ignores an answer that comes after it was cancelled", () => {
+      const { composable, second, settled } = start();
+      composable.cancelFetch();
+      second.data({}, hit(2));
+      second.complete({}, {});
+      expect(composable.percentiles.value.p50).toBe(1);
+      expect(settled).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("cancelFetch", () => {
     it("should call cancelStreamQueryBasedOnRequestId and set isLoading to false", async () => {
       const { fetchPercentiles, cancelFetch, isLoading } = useDurationPercentiles(gt);
@@ -465,6 +521,26 @@ describe("useDurationPercentiles", () => {
 
       expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledOnce();
       expect(isLoading.value).toBe(false);
+    });
+
+    it("should drop the numbers of a request cut short, and keep a finished request's", () => {
+      const { fetchPercentiles, cancelFetch, percentiles } = useDurationPercentiles(gt);
+      const answer = (p50: number) => ({
+        type: "search_response_hits",
+        content: { results: { hits: [{ p50 }] } },
+      });
+      fetchPercentiles(BASE_PAYLOAD);
+      const [, first] = mockFetchQueryDataWithHttpStream.mock.calls.at(-1)!;
+      first.data({}, answer(1));
+      expect(percentiles.value.p50).toBe(1);
+      cancelFetch();
+      expect(percentiles.value.p50).toBeNull();
+      fetchPercentiles(BASE_PAYLOAD);
+      const [, second] = mockFetchQueryDataWithHttpStream.mock.calls.at(-1)!;
+      second.data({}, answer(2));
+      second.complete({}, {});
+      cancelFetch();
+      expect(percentiles.value.p50).toBe(2);
     });
 
     it("should not call cancelStreamQueryBasedOnRequestId when no request is in-flight", () => {

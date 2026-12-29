@@ -11,10 +11,11 @@
 -->
 <template>
   <div class="flex flex-col gap-1.5">
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drop target for the grip inside, which also moves the message with Up and Down -->
     <div
       v-for="(message, index) in variant.messages"
       :key="message.id"
-      class="border-border-default rounded-default focus-within:border-input-border-focus group relative flex items-start gap-1.5 border px-1.5 py-1"
+      class="border-border-default rounded-default focus-within:border-input-border-focus group relative flex items-start gap-1.5 border px-1.5 py-1 max-md:flex-wrap"
       :class="[dragIndex === index ? 'opacity-50' : '', dropIndex === index ? 'border-accent' : '']"
       :draggable="canMove(index) && isDragArmed(message.id)"
       :data-test="`ai-playground-message-${message.role}`"
@@ -29,11 +30,13 @@
       <OIcon
         name="drag-indicator"
         size="sm"
-        aria-hidden="true"
-        class="text-text-secondary w-3 shrink-0 self-center opacity-0 transition-opacity duration-150"
+        v-bind="gripKeys(index)"
+        class="text-text-secondary focus-visible:ring-accent rounded-default w-3 shrink-0 self-center opacity-0 transition-opacity duration-150 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
         :class="canMove(index) ? 'cursor-grab group-hover:opacity-50 hover:opacity-100' : ''"
         :data-test="`ai-playground-message-drag-${message.id}`"
         @mousedown="canMove(index) && armDrag(message.id)"
+        @keydown.up.prevent="moveByKey($event, index, index - 1)"
+        @keydown.down.prevent="moveByKey($event, index, index + 1)"
       >
         <OTooltip :content="t('aiObservability.playground.dragMessage')" />
       </OIcon>
@@ -78,14 +81,14 @@
 
       <div
         v-if="message.readonly"
-        class="text-text-secondary min-w-0 flex-1 py-0.5 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"
+        class="text-text-secondary min-w-0 flex-1 py-0.5 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap max-md:order-1 max-md:basis-full"
       >
         {{ message.content }}
         <OTooltip :content="t('aiObservability.playground.readonlyMessage')" />
       </div>
       <div
         v-if="!message.readonly"
-        class="min-w-0 flex-1"
+        class="min-w-0 flex-1 max-md:order-1 max-md:basis-full"
         :class="
           message.role === 'tool'
             ? 'grid grid-cols-1 gap-1.5 @min-[28rem]/variant:grid-cols-[minmax(7.5rem,12.5rem)_minmax(0,1fr)]'
@@ -161,7 +164,7 @@
         variant="ghost-muted"
         size="icon-xs"
         icon-left="close"
-        class="mt-0.5"
+        class="mt-0.5 max-md:ms-auto"
         :disabled="message.role === 'system'"
         focusable-unavailable
         :aria-label="t('aiObservability.playground.removeMessage')"
@@ -231,7 +234,7 @@ import useDragHandle from "@/composables/useDragHandle";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OTemplateTextarea from "@/lib/forms/TemplateInput/OTemplateTextarea.vue";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import type { TemplateSuggestion } from "@/lib/forms/TemplateInput/OTemplateInput.types";
 import {
@@ -364,6 +367,25 @@ function onDrop(index: number) {
   endDrag();
   if (from === null || !canMove(index) || from === index) return;
   emit("move", from, index);
+}
+
+const gripKeys = (index: number) =>
+  canMove(index)
+    ? {
+        role: "button",
+        tabindex: 0,
+        label: t("aiObservability.playground.dragMessage"),
+        "aria-keyshortcuts": "ArrowUp ArrowDown",
+      }
+    : {};
+
+async function moveByKey(event: KeyboardEvent, from: number, to: number) {
+  const grip = event.currentTarget as HTMLElement;
+  if (!canMove(from) || !canMove(to) || to >= props.variant.messages.length) return;
+  emit("move", from, to);
+  // Moving the row in the DOM drops its focus.
+  await nextTick();
+  grip.focus();
 }
 
 function endDrag() {
