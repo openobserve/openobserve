@@ -2142,6 +2142,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :min="0"
           step="any"
           :max="MAX_LINE_THICKNESS"
+          :error="!!lineThicknessError"
           :error-message="lineThicknessError"
           @update:model-value="setLineThickness"
           @blur="
@@ -2874,6 +2875,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           type="number"
           :label="t('dashboard.gaugeMaxValue')"
           :placeholder="t('dashboard.hundredPlaceholder')"
+          :error="!!gaugeRangeError"
           :error-message="gaugeRangeError"
           @update:model-value="
             (value: any) =>
