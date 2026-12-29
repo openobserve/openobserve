@@ -2222,6 +2222,22 @@ describe("OTable", () => {
       await wrapper.setProps({ paginationBordered: false });
       expect(pager().classes()).not.toContain("border-t");
     });
+
+    it("keeps the pager in view only when stickyPagination asks for it", async () => {
+      wrapper = mount(OTable, {
+        props: { data: makeRows(5), columns: makeColumns(), pageSize: 2 },
+      });
+      const pager = () => wrapper.find('[data-test="o2-table-pagination-bottom"]');
+      const root = () => wrapper.find('[data-test="o2-table-root"]');
+      expect(pager().classes()).not.toContain("sticky");
+      expect(root().classes()).toContain("overflow-hidden");
+
+      await wrapper.setProps({ stickyPagination: true });
+      expect(pager().classes()).toEqual(expect.arrayContaining(["sticky", "bottom-0"]));
+      // `overflow-hidden` would make the table its own scroller, and the pager would stick to that.
+      expect(root().classes()).not.toContain("overflow-hidden");
+      expect(root().classes()).toContain("overflow-clip");
+    });
   });
 
   // ── Pagination: none ───────────────────────────────────────

@@ -1676,7 +1676,11 @@ defineExpose({
       'flex flex-col',
       // Delegated-scroll tables must not clip, or the horizontally-overflowing
       // table is swallowed and the grid loses its bottom scrollbar.
-      isDelegatedScroll ? 'overflow-visible' : 'overflow-hidden',
+      isDelegatedScroll
+        ? 'overflow-visible'
+        : props.stickyPagination
+          ? 'min-h-0 overflow-clip'
+          : 'overflow-hidden',
       props.fillHeight ? 'h-full' : 'h-auto',
     ]"
   >
@@ -2279,6 +2283,7 @@ defineExpose({
         :stale="staleDimmed"
         :selected-count="selection.selectedCount.value"
         :bordered="props.paginationBordered"
+        :class="props.stickyPagination ? 'bg-surface-base sticky bottom-0 z-30' : undefined"
         :range-hidden="showError"
         @update:page-size="pagination.setPageSize"
         @first-page="pagination.firstPage"
