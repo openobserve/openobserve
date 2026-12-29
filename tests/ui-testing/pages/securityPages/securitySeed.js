@@ -2,6 +2,7 @@ const { expect } = require('@playwright/test');
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
 const { ingestBase } = require('../../playwright-tests/utils/ingest-url.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('../../playwright-tests/utils/ingest-retry.js');
 const FleetSeed = require('../fleetPages/fleetSeed.js');
 
 const SECURITY_PREFIX = 'sec_auto_';
@@ -40,9 +41,12 @@ class SecuritySeed extends FleetSeed {
   async ingestLogonFailure(suffix, { actor, message }) {
     const stream = this.streamName(suffix);
     const row = { ...OCSF_LOGON_FAILURE, actor: { user: { name: actor } }, message };
-    const resp = await this.page.request.post(
-      `${ingestBase(process.env.ZO_BASE_URL)}/api/${getOrgIdentifier()}/${stream}/_json`,
-      { headers: getAuthHeaders(), data: [row] },
+    const resp = await ingestWithRetry(
+      () => this.page.request.post(
+        `${ingestBase(process.env.ZO_BASE_URL)}/api/${getOrgIdentifier()}/${stream}/_json`,
+        { headers: getAuthHeaders(), data: [row] },
+      ),
+      { label: `ingest ${stream}`, deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS },
     );
     if (resp.status() !== 200) throw new Error(`ingest ${stream}: ${resp.status()} ${await resp.text()}`);
     this.streams.push(stream);
