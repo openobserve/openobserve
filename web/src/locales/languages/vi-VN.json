@@ -14595,8 +14595,8 @@
           "sourceLabel": "Được AutoObserve đề xuất cho {service}"
         },
         "assistant": {
-          "label": "Tạo bằng AI",
-          "toast": "Được AI soạn thảo từ “{sourceLabel}”. Không có gì được lưu cho đến khi bạn lưu."
+          "label": "Tạo bằng @:{'brand.autobot'}",
+          "toast": "Được @:{'brand.autobot'} soạn thảo từ “{sourceLabel}”. Không có gì được lưu cho đến khi bạn lưu."
         }
       },
       "warnings": {
@@ -26819,6 +26819,9 @@
     "newAlert": "Cảnh báo mới",
     "overRolling": "trong cửa sổ trượt {window}",
     "searchPlaceholder": "Tìm kiếm SLO hoặc thẻ, ví dụ: team:payments",
+    "searchAllFoldersPlaceholder": "Tìm kiếm SLO hoặc thẻ trên tất cả thư mục",
+    "searchThisFolder": "Thư mục này",
+    "searchAllFolders": "Tất cả thư mục",
     "loadFailed": "Không thể tải SLO",
     "requestFailed": "Yêu cầu thất bại ({code})",
     "saveFailed": "Không thể lưu SLO",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} phút | {count} phút",
       "hours": "{count} giờ | {count} giờ",
       "days": "{count} ngày | {count} ngày"
-    },
-    "searchAllFoldersPlaceholder": "Tìm kiếm SLO hoặc thẻ trên tất cả thư mục",
-    "searchThisFolder": "Thư mục này",
-    "searchAllFolders": "Tất cả thư mục"
+    }
   },
   "solutionSwitcher": {
     "title": "Giải pháp",
@@ -36571,19 +36571,19 @@
       "failedReason": "Không thể kiểm tra: {reason}"
     },
     "shell": {
-      "aiDescription": "Mô tả cảnh báo; bạn xem lại trước khi lưu",
-      "createWithAi": "Tạo bằng AI",
+      "aiDescription": "Mô tả bằng lời của bạn, sau đó xem lại",
+      "createWithAi": "Tạo bằng @:{'brand.autobot'}",
       "aiPrompt": "Tạo cảnh báo kích hoạt khi",
-      "dialogTitle": "Bắt đầu cảnh báo mới",
-      "libraryDescription": "Cảnh báo dựng sẵn phù hợp với dữ liệu của bạn",
-      "formName": "Biểu mẫu",
-      "formDescription": "Xây dựng từng bước",
+      "dialogTitle": "Cảnh báo mới",
+      "libraryDescription": "Chọn một cảnh báo có sẵn",
+      "formName": "Tạo từ đầu",
+      "formDescription": "Tự chọn dữ liệu và điều kiện",
       "anotherWay": "Bắt đầu theo cách khác",
       "resume": "Tiếp tục",
       "draftWaiting": "Bạn có một cảnh báo mới chưa được lưu.",
       "draftWaitingSince": "Bạn có một cảnh báo mới chưa được lưu từ {date}.",
       "addSelected": "Thêm {count} cảnh báo | Thêm {count} cảnh báo",
-      "library": "Thư viện"
+      "library": "Tạo từ thư viện"
     },
     "library": {
       "detailApply": "Áp dụng vào biểu mẫu",

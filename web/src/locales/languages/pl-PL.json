@@ -14595,8 +14595,8 @@
           "sourceLabel": "Zasugerowane przez AutoObserve dla {service}"
         },
         "assistant": {
-          "label": "Utwórz z AI",
-          "toast": "Utworzono szkic za pomocą AI na podstawie „{sourceLabel}”. Nic nie zostanie zapisane, dopóki nie zapiszesz."
+          "label": "Utwórz z @:{'brand.autobot'}",
+          "toast": "Utworzono szkic za pomocą @:{'brand.autobot'} na podstawie „{sourceLabel}”. Nic nie zostanie zapisane, dopóki nie zapiszesz."
         }
       },
       "warnings": {
@@ -36571,19 +36571,19 @@
       "failedReason": "Nie udało się przetestować: {reason}"
     },
     "shell": {
-      "aiDescription": "Opisz go; sprawdzisz go przed zapisaniem.",
-      "createWithAi": "Utwórz z AI",
+      "aiDescription": "Opisz go własnymi słowami, a następnie zweryfikuj",
+      "createWithAi": "Utwórz z @:{'brand.autobot'}",
       "aiPrompt": "Utwórz alert, który wyzwala się, gdy",
-      "dialogTitle": "Rozpocznij nowy alert",
-      "libraryDescription": "Gotowe alerty pasujące do Twoich danych",
-      "formName": "Formularz",
-      "formDescription": "Zbuduj go krok po kroku",
+      "dialogTitle": "Nowy alert",
+      "libraryDescription": "Wybierz gotowy alert",
+      "formName": "Utwórz od zera",
+      "formDescription": "Wybierz samodzielnie dane i warunki",
       "anotherWay": "Rozpocznij w inny sposób",
       "resume": "Wznów",
       "draftWaiting": "Masz nowy, niezapisany alert.",
       "draftWaitingSince": "Masz nowy, niezapisany alert z dnia {date}.",
       "addSelected": "Dodaj {count} alert | Dodaj {count} alertów",
-      "library": "Biblioteka"
+      "library": "Utwórz z biblioteki"
     },
     "library": {
       "detailApply": "Zastosuj do formularza",

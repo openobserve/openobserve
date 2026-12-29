@@ -14595,8 +14595,8 @@
           "sourceLabel": "Voorgesteld door AutoObserve voor {service}"
         },
         "assistant": {
-          "label": "Maken met AI",
-          "toast": "Opgesteld door AI op basis van “{sourceLabel}”. Er wordt niets opgeslagen totdat je opslaat."
+          "label": "Maken met @:{'brand.autobot'}",
+          "toast": "Opgesteld door @:{'brand.autobot'} op basis van “{sourceLabel}”. Er wordt niets opgeslagen totdat je opslaat."
         }
       },
       "warnings": {
@@ -26819,6 +26819,9 @@
     "newAlert": "Nieuw alarm",
     "overRolling": "over rollend {window}",
     "searchPlaceholder": "Zoek SLO of tag, bijv. team:payments",
+    "searchAllFoldersPlaceholder": "Zoek SLO of tag in alle mappen",
+    "searchThisFolder": "Deze map",
+    "searchAllFolders": "Alle mappen",
     "loadFailed": "Kon SLO's niet laden",
     "requestFailed": "Aanvraag mislukt ({code})",
     "saveFailed": "Kon de SLO niet opslaan",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} minuut | {count} minuten",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen"
-    },
-    "searchAllFoldersPlaceholder": "Zoek SLO of tag in alle mappen",
-    "searchThisFolder": "Deze map",
-    "searchAllFolders": "Alle mappen"
+    }
   },
   "solutionSwitcher": {
     "title": "Oplossing",
@@ -36571,19 +36571,19 @@
       "failedReason": "Kon niet testen: {reason}"
     },
     "shell": {
-      "aiDescription": "Beschrijf het; je controleert het voordat het wordt opgeslagen",
-      "createWithAi": "Maak met AI",
+      "aiDescription": "Beschrijf het in je eigen woorden en bekijk het daarna",
+      "createWithAi": "Maken met @:{'brand.autobot'}",
       "aiPrompt": "Maak een alarm dat afgaat wanneer",
-      "dialogTitle": "Start een nieuw alarm",
-      "libraryDescription": "Kant-en-klare alarmen die bij je gegevens passen",
-      "formName": "Het formulier",
-      "formDescription": "Bouw het stap voor stap",
+      "dialogTitle": "Nieuw alarm",
+      "libraryDescription": "Kies een kant-en-klaar alarm",
+      "formName": "Vanaf nul aanmaken",
+      "formDescription": "Kies zelf de gegevens en voorwaarden",
       "anotherWay": "Start op een andere manier",
       "resume": "Hervatten",
       "draftWaiting": "Je hebt een nieuw alarm dat niet is opgeslagen.",
       "draftWaitingSince": "Je hebt een nieuw alarm van {date} dat niet is opgeslagen.",
       "addSelected": "Voeg {count} alarm toe | Voeg {count} alarmen toe",
-      "library": "Bibliotheek"
+      "library": "Uit bibliotheek aanmaken"
     },
     "library": {
       "detailApply": "Toepassen op formulier",

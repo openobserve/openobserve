@@ -14595,8 +14595,8 @@
           "sourceLabel": "Предложено AutoObserve для {service}"
         },
         "assistant": {
-          "label": "Создать с помощью ИИ",
-          "toast": "Черновик создан ИИ на основе «{sourceLabel}». Ничего не сохраняется, пока вы не сохраните."
+          "label": "Создать с помощью @:{'brand.autobot'}",
+          "toast": "Черновик создан @:{'brand.autobot'} на основе «{sourceLabel}». Ничего не сохраняется, пока вы не сохраните."
         }
       },
       "warnings": {
@@ -26819,6 +26819,9 @@
     "newAlert": "Новое оповещение",
     "overRolling": "за скользящее окно {window}",
     "searchPlaceholder": "Поиск SLO или тега, напр. team:payments",
+    "searchAllFoldersPlaceholder": "Поиск SLO или тега по всем папкам",
+    "searchThisFolder": "Эта папка",
+    "searchAllFolders": "Все папки",
     "loadFailed": "Не удалось загрузить SLO",
     "requestFailed": "Ошибка запроса ({code})",
     "saveFailed": "Не удалось сохранить SLO",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} минута | {count} мин",
       "hours": "{count} час | {count} ч",
       "days": "{count} день | {count} дн."
-    },
-    "searchAllFoldersPlaceholder": "Поиск SLO или тега по всем папкам",
-    "searchThisFolder": "Эта папка",
-    "searchAllFolders": "Все папки"
+    }
   },
   "solutionSwitcher": {
     "title": "Решение",
@@ -36571,19 +36571,19 @@
       "failedReason": "Не удалось проверить: {reason}"
     },
     "shell": {
-      "aiDescription": "Опишите его; вы проверите перед сохранением",
-      "createWithAi": "Создать с помощью ИИ",
+      "aiDescription": "Опишите своими словами, затем проверьте",
+      "createWithAi": "Создать с помощью @:{'brand.autobot'}",
       "aiPrompt": "Создать оповещение, которое срабатывает, когда",
-      "dialogTitle": "Создать новое оповещение",
-      "libraryDescription": "Готовые оповещения, соответствующие вашим данным",
-      "formName": "Форма",
-      "formDescription": "Настройте шаг за шагом",
+      "dialogTitle": "Новое оповещение",
+      "libraryDescription": "Выберите готовое оповещение",
+      "formName": "Создать с нуля",
+      "formDescription": "Выберите данные и условия самостоятельно",
       "anotherWay": "Начать другим способом",
       "resume": "Продолжить",
       "draftWaiting": "У вас есть несохранённое новое оповещение.",
       "draftWaitingSince": "У вас есть несохранённое новое оповещение от {date}.",
       "addSelected": "Добавить выбранные оповещения ({count}) | Добавить выбранные оповещения ({count})",
-      "library": "Библиотека"
+      "library": "Создать из библиотеки"
     },
     "library": {
       "detailApply": "Применить к форме",

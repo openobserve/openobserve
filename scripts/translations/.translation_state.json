@@ -3789,17 +3789,17 @@
     },
     "shell": {
       "addSelected": "bd467a2684768a3d",
-      "aiDescription": "113912ab052c6996",
+      "aiDescription": "a491a91f079ec71a",
       "aiPrompt": "19fca60729f18664",
       "anotherWay": "8f37f6700416fbcc",
-      "createWithAi": "1c193418577e6203",
-      "dialogTitle": "5bdf78d80665ed03",
+      "createWithAi": "2893614dd00ac88a",
+      "dialogTitle": "a37e1cde334a2bdd",
       "draftWaiting": "f35e2d1f5ae8f464",
       "draftWaitingSince": "ef5eeedb211fda75",
-      "formDescription": "45d7d94a6b051fc0",
-      "formName": "ee439ee2b8db5768",
-      "library": "dc20b3d5d2cddf82",
-      "libraryDescription": "50a113be0a13f6b1",
+      "formDescription": "7509606e2bd7b62d",
+      "formName": "8e7519d5dd676a47",
+      "library": "0c7220e4b4d4d1d1",
+      "libraryDescription": "7e30d0460273ff19",
       "resume": "d640c7421da06661"
     },
     "whoToTell": {
@@ -7601,8 +7601,8 @@
           "toast": "78b0db3cd025cab3"
         },
         "assistant": {
-          "label": "1c193418577e6203",
-          "toast": "591e670d6dc0fb64"
+          "label": "2893614dd00ac88a",
+          "toast": "3a85d6e20ee81fd9"
         },
         "autoobserve": {
           "label": "936d0fd587203bc0",

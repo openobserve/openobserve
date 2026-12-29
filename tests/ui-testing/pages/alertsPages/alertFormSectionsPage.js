@@ -95,7 +95,7 @@ export class AlertFormSectionsPage {
 
     // ── Navigation ──────────────────────────────────────────────────────────
 
-    /** The folder's alert list, then its Add button and the starter's "The form" row. */
+    /** The folder's alert list, then its Add button and the starter's "Create from scratch" row. */
     async openNewFormFromList(folder = 'default') {
         await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&folder=${folder}`);
         await clearEditorDrafts(this.page);

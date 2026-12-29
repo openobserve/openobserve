@@ -14595,8 +14595,8 @@
           "sourceLabel": "Sugerida por AutoObserve para {service}"
         },
         "assistant": {
-          "label": "Crear con IA",
-          "toast": "Redactado por IA a partir de «{sourceLabel}». No se guarda nada hasta que guardes."
+          "label": "Crear con @:{'brand.autobot'}",
+          "toast": "Redactado por @:{'brand.autobot'} a partir de «{sourceLabel}». No se guarda nada hasta que guardes."
         }
       },
       "warnings": {
@@ -26819,6 +26819,9 @@
     "newAlert": "Nueva alerta",
     "overRolling": "sobre ventana móvil de {window}",
     "searchPlaceholder": "Buscar SLO o etiqueta, p. ej. team:payments",
+    "searchAllFoldersPlaceholder": "Buscar SLO o etiqueta en todas las carpetas",
+    "searchThisFolder": "Esta carpeta",
+    "searchAllFolders": "Todas las carpetas",
     "loadFailed": "No se pudieron cargar los SLOs",
     "requestFailed": "La solicitud falló ({code})",
     "saveFailed": "No se pudo guardar el SLO",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} minuto | {count} minutos",
       "hours": "{count} hora | {count} horas",
       "days": "{count} día | {count} días"
-    },
-    "searchAllFoldersPlaceholder": "Buscar SLO o etiqueta en todas las carpetas",
-    "searchThisFolder": "Esta carpeta",
-    "searchAllFolders": "Todas las carpetas"
+    }
   },
   "solutionSwitcher": {
     "title": "Solución",
@@ -36571,19 +36571,19 @@
       "failedReason": "No se pudo probar: {reason}"
     },
     "shell": {
-      "aiDescription": "Descríbela; la revisas antes de guardarla",
-      "createWithAi": "Crear con IA",
+      "aiDescription": "Descríbelo con tus propias palabras y revísalo",
+      "createWithAi": "Crear con @:{'brand.autobot'}",
       "aiPrompt": "Crea una alerta que se dispare cuando",
-      "dialogTitle": "Iniciar una nueva alerta",
-      "libraryDescription": "Alertas predefinidas que coinciden con tus datos",
-      "formName": "El formulario",
-      "formDescription": "Créala paso a paso",
+      "dialogTitle": "Nueva alerta",
+      "libraryDescription": "Elige una alerta prediseñada",
+      "formName": "Crear desde cero",
+      "formDescription": "Elige tú mismo los datos y las condiciones",
       "anotherWay": "Empezar de otra forma",
       "resume": "Reanudar",
       "draftWaiting": "Tienes una alerta nueva sin guardar.",
       "draftWaitingSince": "Tienes una alerta nueva sin guardar de {date}.",
       "addSelected": "Añadir {count} alerta | Añadir {count} alertas",
-      "library": "Biblioteca"
+      "library": "Crear desde la biblioteca"
     },
     "library": {
       "detailApply": "Aplicar al formulario",
