@@ -30,8 +30,8 @@ test.describe('SLO list search scope', { tag: ['@slo', '@sloSearchScope', '@all'
   let openFolderId;
 
   test.beforeAll(async ({ browser }, testInfo) => {
-    const wp = `${PREFIX}_w${testInfo.workerIndex}`;
     const stamp = Date.now();
+    const wp = `${PREFIX}_w${testInfo.workerIndex}_${stamp}`;
     const term = `scope${stamp}`;
     names = {
       wp,
