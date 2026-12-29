@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Échec du chargement des tableaux de bord pour le dossier sélectionné.",
+      "folderNotFound": "Ce dossier est introuvable. Affichage du dossier par défaut.",
       "pleaseWait": "Veuillez patienter...",
       "copySuffix": "{title} - Copie",
       "duplicatedSuccessfully": "Tableau de bord dupliqué avec succès.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Cette alerte est une détection Sécurité. Sa requête est compilée à partir de sa règle Sigma : la règle, le flux et la planification se modifient donc dans Sécurité, qui maintient la règle et la requête synchronisées.",
-      "open": "Modifier dans Sécurité"
+      "open": "Modifier dans Sécurité",
+      "runsInSecurity": "Les exécutions pour les détections de sécurité se trouvent dans Sécurité.",
+      "openRuns": "Ouvrir dans Sécurité"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} minute | {count} minutes",
       "hours": "{count} heure | {count} heures",
       "days": "{count} jour | {count} jours"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Rechercher un SLO ou une étiquette dans tous les dossiers",
+    "searchThisFolder": "Ce dossier",
+    "searchAllFolders": "Tous les dossiers"
   },
   "solutionSwitcher": {
     "title": "Solution",

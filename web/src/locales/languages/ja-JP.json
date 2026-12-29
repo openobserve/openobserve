@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "選択したフォルダのダッシュボードの読み込みに失敗しました。",
+      "folderNotFound": "このフォルダが見つかりませんでした。デフォルトのフォルダを表示しています。",
       "pleaseWait": "お待ちください...",
       "copySuffix": "{title} - コピー",
       "duplicatedSuccessfully": "ダッシュボードが正常に複製されました。",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
-      "open": "セキュリティで編集"
+      "open": "セキュリティで編集",
+      "runsInSecurity": "Security 検出の実行は Security にあります。",
+      "openRuns": "Security で開く"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count}分 | {count}分",
       "hours": "{count}時間 | {count}時間",
       "days": "{count}日 | {count}日"
-    }
+    },
+    "searchAllFoldersPlaceholder": "すべてのフォルダでSLOまたはタグを検索",
+    "searchThisFolder": "このフォルダ",
+    "searchAllFolders": "すべてのフォルダ"
   },
   "solutionSwitcher": {
     "title": "ソリューション",

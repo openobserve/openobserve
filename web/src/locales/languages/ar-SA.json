@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "فشل في تحميل لوحات المعلومات للمجلد المحدد.",
+      "folderNotFound": "لم يتم العثور على هذا المجلد. جارٍ عرض المجلد الافتراضي.",
       "pleaseWait": "يرجى الانتظار...",
       "copySuffix": "{title} - نسخة",
       "duplicatedSuccessfully": "تم تكرار لوحة المعلومات بنجاح.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "هذا التنبيه اكتشاف من Security. يُترجَم استعلامه من قاعدة Sigma الخاصة به، لذا تُحرَّر القاعدة والتدفق والجدولة في Security، مما يُبقي القاعدة والاستعلام متطابقين.",
-      "open": "التحرير في Security"
+      "open": "التحرير في Security",
+      "runsInSecurity": "تشغيلات اكتشافات الأمان موجودة في الأمان.",
+      "openRuns": "فتح في الأمان"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} دقيقة | {count} من الدقائق",
       "hours": "{count} ساعة | {count} من الساعات",
       "days": "{count} يوم | {count} من الأيام"
-    }
+    },
+    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
+    "searchThisFolder": "هذا المجلد",
+    "searchAllFolders": "جميع المجلدات"
   },
   "solutionSwitcher": {
     "title": "الحل",

@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Impossibile caricare le dashboard per la cartella selezionata.",
+      "folderNotFound": "Questa cartella non è stata trovata. Viene mostrata la cartella predefinita.",
       "pleaseWait": "Attendere prego...",
       "copySuffix": "{title} - Copia",
       "duplicatedSuccessfully": "Dashboard duplicata con successo.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Questo avviso è un rilevamento di Sicurezza. La sua query è compilata dalla regola Sigma, quindi regola, stream e pianificazione si modificano in Sicurezza, che mantiene allineate regola e query.",
-      "open": "Modifica in Sicurezza"
+      "open": "Modifica in Sicurezza",
+      "runsInSecurity": "Le esecuzioni per i rilevamenti di Security sono in Security.",
+      "openRuns": "Apri in Security"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} minuto | {count} minuti",
       "hours": "{count} ora | {count} ore",
       "days": "{count} giorno | {count} giorni"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Cerca SLO o tag in tutte le cartelle",
+    "searchThisFolder": "Questa cartella",
+    "searchAllFolders": "Tutte le cartelle"
   },
   "solutionSwitcher": {
     "title": "Soluzione",

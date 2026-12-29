@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Falha ao carregar dashboards para a pasta selecionada.",
+      "folderNotFound": "Esta pasta não foi encontrada. A mostrar a pasta predefinida.",
       "pleaseWait": "Aguarde...",
       "copySuffix": "{title} - Cópia",
       "duplicatedSuccessfully": "Dashboard duplicado com sucesso.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Este alerta é uma deteção de Segurança. A consulta é compilada a partir da regra Sigma, por isso a regra, o stream e o agendamento são editados em Segurança, que mantém a regra e a consulta alinhadas.",
-      "open": "Editar em Segurança"
+      "open": "Editar em Segurança",
+      "runsInSecurity": "As execuções das deteções de Segurança estão em Segurança.",
+      "openRuns": "Abrir em Segurança"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} minuto | {count} minutos",
       "hours": "{count} hora | {count} horas",
       "days": "{count} dia | {count} dias"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Pesquisar SLO ou etiqueta em todas as pastas",
+    "searchThisFolder": "Esta pasta",
+    "searchAllFolders": "Todas as pastas"
   },
   "solutionSwitcher": {
     "title": "Solução",

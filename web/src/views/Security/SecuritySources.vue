@@ -360,6 +360,15 @@ const planRows = computed<{ key: string; label: I18nText; value: I18nText }[]>((
           : t("siem.sources.previewFunctionCreate", { name: p.function_name }),
     },
     { key: "pipeline", label: t("siem.sources.previewPipeline"), value: pipeline },
+    ...(p.overwrites?.length
+      ? [
+          {
+            key: "overwrites",
+            label: t("siem.sources.previewOverwrites"),
+            value: raw(p.overwrites.map((m) => `${m.column} → ${m.moves_to}`).join(", ")),
+          },
+        ]
+      : []),
   ];
 });
 

@@ -9630,6 +9630,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "โหลดแดชบอร์ดของโฟลเดอร์ที่เลือกล้มเหลว",
+      "folderNotFound": "ไม่พบโฟลเดอร์นี้ กำลังแสดงโฟลเดอร์เริ่มต้น",
       "pleaseWait": "โปรดรอสักครู่...",
       "copySuffix": "{title} - สำเนา",
       "duplicatedSuccessfully": "ทำสำเนาแดชบอร์ดสำเร็จ",
@@ -15497,7 +15498,9 @@
     },
     "siemDetection": {
       "notice": "การแจ้งเตือนนี้เป็นการตรวจจับของ Security คิวรีของการแจ้งเตือนถูกคอมไพล์จากกฎ Sigma ดังนั้นกฎ สตรีม และกำหนดเวลาจะต้องแก้ไขใน Security ซึ่งช่วยให้กฎและคิวรีสอดคล้องกันเสมอ",
-      "open": "แก้ไขใน Security"
+      "open": "แก้ไขใน Security",
+      "runsInSecurity": "การทำงานของการตรวจจับด้านความปลอดภัยอยู่ใน Security",
+      "openRuns": "เปิดใน Security"
     },
     "form": {
       "warning": {
@@ -27135,7 +27138,10 @@
       "minutes": "{count} นาที | {count} นาที",
       "hours": "{count} ชั่วโมง | {count} ชั่วโมง",
       "days": "{count} วัน | {count} วัน"
-    }
+    },
+    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
+    "searchThisFolder": "โฟลเดอร์นี้",
+    "searchAllFolders": "โฟลเดอร์ทั้งหมด"
   },
   "solutionSwitcher": {
     "title": "โซลูชัน",

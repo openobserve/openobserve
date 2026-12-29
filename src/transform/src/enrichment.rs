@@ -15,12 +15,12 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, RwLock},
 };
 
 use async_trait::async_trait;
 use config::{RwHashMap, stats::MemorySize, utils::time::parse_str_to_time};
-use vector_enrichment::{Case, IndexHandle, Table};
+use vector_enrichment::{Case, Condition, Error as TableError, IndexHandle, Table};
 use vrl::value::{KeyString, ObjectMap, Value};
 
 pub static ENRICHMENT_TABLES: LazyLock<RwHashMap<String, StreamTable>> =
@@ -77,6 +77,95 @@ impl Table for StreamTable {
 
     fn index_fields(&self) -> Vec<(Case, Vec<String>)> {
         Vec::new()
+    }
+
+    fn needs_reload(&self) -> bool {
+        false
+    }
+}
+
+/// A process-wide table whose contents can be swapped under programs already compiled against it.
+#[derive(Clone, Default)]
+pub struct SwappableTable {
+    inner: Arc<RwLock<Option<Box<dyn Table + Send + Sync>>>>,
+}
+
+impl SwappableTable {
+    pub fn set(&self, table: Box<dyn Table + Send + Sync>) {
+        *self.inner.write().unwrap_or_else(|e| e.into_inner()) = Some(table);
+    }
+
+    pub fn clear(&self) {
+        *self.inner.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+}
+
+impl Table for SwappableTable {
+    fn find_table_row<'a>(
+        &self,
+        case: Case,
+        condition: &'a [Condition<'a>],
+        select: Option<&[String]>,
+        wildcard: Option<&Value>,
+        index: Option<IndexHandle>,
+    ) -> Result<ObjectMap, TableError> {
+        match self
+            .inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            Some(table) => table.find_table_row(case, condition, select, wildcard, index),
+            None => Err(TableError::NoRowsFound),
+        }
+    }
+
+    fn find_table_rows<'a>(
+        &self,
+        case: Case,
+        condition: &'a [Condition<'a>],
+        select: Option<&[String]>,
+        wildcard: Option<&Value>,
+        index: Option<IndexHandle>,
+    ) -> Result<Vec<ObjectMap>, TableError> {
+        match self
+            .inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            Some(table) => table.find_table_rows(case, condition, select, wildcard, index),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    // Tables swapped in later must ignore the handle, as the MaxMind tables do.
+    fn add_index(&mut self, case: Case, fields: &[&str]) -> Result<IndexHandle, TableError> {
+        match self
+            .inner
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            Some(table) => table.add_index(case, fields),
+            None => Ok(IndexHandle(0)),
+        }
+    }
+
+    fn index_fields(&self) -> Vec<(Case, Vec<String>)> {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|table| table.index_fields())
+            .unwrap_or_default()
     }
 
     fn needs_reload(&self) -> bool {

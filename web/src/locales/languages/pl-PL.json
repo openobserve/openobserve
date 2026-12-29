@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Nie udało się załadować pulpitów dla wybranego folderu.",
+      "folderNotFound": "Nie znaleziono tego folderu. Wyświetlany jest folder domyślny.",
       "pleaseWait": "Proszę czekać...",
       "copySuffix": "{title} - Kopia",
       "duplicatedSuccessfully": "Pulpit został pomyślnie zduplikowany.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Ten alert jest detekcją Bezpieczeństwa. Jego zapytanie jest kompilowane z reguły Sigma, więc regułę, strumień i harmonogram edytuje się w Bezpieczeństwie, co utrzymuje zgodność reguły i zapytania.",
-      "open": "Edytuj w Bezpieczeństwie"
+      "open": "Edytuj w Bezpieczeństwie",
+      "runsInSecurity": "Uruchomienia detekcji Security są w Security.",
+      "openRuns": "Otwórz w Security"
     },
     "form": {
       "warning": {
@@ -26816,6 +26819,9 @@
     "newAlert": "Nowy alert",
     "overRolling": "w przesuwnym oknie {window}",
     "searchPlaceholder": "Szukaj SLO lub tagu, np. team:payments",
+    "searchAllFoldersPlaceholder": "Szukaj SLO lub tagu we wszystkich folderach",
+    "searchThisFolder": "Ten folder",
+    "searchAllFolders": "Wszystkie foldery",
     "loadFailed": "Nie udało się wczytać SLO",
     "requestFailed": "Żądanie nie powiodło się ({code})",
     "saveFailed": "Nie udało się zapisać SLO",
