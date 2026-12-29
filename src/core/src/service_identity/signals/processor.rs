@@ -276,8 +276,10 @@ pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
         tick_locked(now, &ownership).await
     };
     let result = lock.run(tick).await;
-    // Another node now writes the windows, so this disk's state is stale from here on.
-    if lock.as_ref().is_some_and(|lock| *lock.lost().borrow()) {
+    if let Err(e) = &result
+        && let Some(infra::errors::Error::LockLost(_)) = e.downcast_ref()
+    {
+        // Another node now writes the windows, so this disk's state is stale from here on.
         super::snapshot::forget(|_| false);
         FAILURES.lock().expect("service signals failures").clear();
     }

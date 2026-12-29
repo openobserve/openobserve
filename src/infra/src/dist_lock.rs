@@ -31,6 +31,7 @@ enum LockerStore {
 }
 
 impl Locker {
+    /// Fails with [`Error::LockLost`] once the lock is released, taken over or expired.
     pub async fn owned_revision(&self) -> Result<u64> {
         match &self.0 {
             LockerStore::Nats(locker) => locker.owned_revision().await,

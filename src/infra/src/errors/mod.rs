@@ -139,7 +139,7 @@ pub enum Error {
     OtherError(#[from] anyhow::Error),
     #[error("Expired Trial Period")]
     TrialPeriodExpired,
-    #[error("dist lock {0} was lost before the work under it finished")]
+    #[error("dist lock {0} is not held any more")]
     LockLost(String),
     #[error("QueueError# {0}")]
     QueueError(#[from] QueueError),

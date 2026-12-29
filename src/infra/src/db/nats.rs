@@ -738,7 +738,7 @@ impl Locker {
             .map(|lease| *lease.borrow())
             .filter(|lease| !ended && lease.expires > now_micros())
             .map(|lease| lease.revision)
-            .ok_or_else(|| self.error("the lock is not held any more"))
+            .ok_or_else(|| Error::LockLost(self.key.clone()))
     }
 
     /// Returns once the key is purged; the release goes on when the caller stops waiting for it.
@@ -2191,11 +2191,9 @@ mod tests {
             lock.released.send_replace(released);
             lock.lost.send_replace(lost);
             let found = lock.owned_revision().await;
-            assert_eq!(
-                found.ok(),
-                owned.then_some(7),
-                "{expires:?} {released} {lost}"
-            );
+            let case = format!("{expires:?} {released} {lost}");
+            assert_eq!(matches!(found, Err(Error::LockLost(_))), !owned, "{case}");
+            assert_eq!(found.ok(), owned.then_some(7), "{case}");
         }
     }
 
@@ -2243,6 +2241,26 @@ mod tests {
             assert_eq!(started.load(Ordering::SeqCst), u64::from(!lost_before));
             assert!(!finished && *released.borrow());
         }
+    }
+
+    #[tokio::test]
+    async fn test_run_reports_a_lost_lock_that_the_work_finds_first() {
+        let mut locker = Locker::new("/run/expired");
+        let expires = now_micros() - 1;
+        locker.lease = Some(
+            watch::channel(Lease {
+                revision: 7,
+                expires,
+            })
+            .1,
+        );
+        let lock = Some(dist_lock::Locker::from(locker));
+        let work = async { anyhow::Ok(lock.as_ref().unwrap().owned_revision().await?) };
+        let error = lock.run(work).await.unwrap_err();
+        assert!(
+            matches!(error.downcast_ref(), Some(Error::LockLost(_))),
+            "{error}"
+        );
     }
 
     #[tokio::test]
