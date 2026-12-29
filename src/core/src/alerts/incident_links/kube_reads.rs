@@ -18,12 +18,17 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use config::meta::promql::value::{InstantValue, LabelsExt, RangeValue};
+use config::meta::{
+    promql::value::{InstantValue, LabelsExt, RangeValue},
+    stream::StreamType,
+};
+use futures::future::try_join_all;
 use o2_enterprise::enterprise::alerts::incident_map::{
-    flows::{Flows, parse_flows, q_flows},
+    flows::{FLOW_STREAM, FLOWS_MAX, Flows, parse_flows, q_flows},
     kube::{
-        NodeKey, PodKey, UnhealthyNodes, UnhealthyPods, WorkloadKey, WorkloadName,
-        parse_unhealthy_nodes, parse_unhealthy_pods, q_unhealthy_nodes, q_unhealthy_pods,
+        NodeKey, PodKey, UNHEALTHY_POD_STREAMS, UNHEALTHY_PODS_MAX, UnhealthyNodes, UnhealthyPods,
+        WorkloadKey, WorkloadName, instant_rows, parse_unhealthy_nodes, parse_unhealthy_pods,
+        q_unhealthy_nodes, q_unhealthy_pods,
     },
     kube_facts::{KubeFound, PodAsk},
     pods::{
@@ -36,7 +41,7 @@ use o2_enterprise::enterprise::alerts::incident_map::{
 };
 use promql_service::search::CallerKind;
 
-use super::reads::{complete, series_bytes, take};
+use super::reads::{columns_of, complete, run_sql, series_bytes, take};
 use crate::traces::service_graph::v4::read::{instant_fetched, range_fetched};
 
 pub(super) async fn read_unhealthy(
@@ -127,13 +132,31 @@ pub(super) async fn read_flow_pairs(
     if scope.budget.is_spent() {
         return Err("flow read past the read budget".to_string());
     }
-    let query = q_flows(workloads, scope.windows.flow_secs)?;
-    Ok(parse_flows(&instant(scope, &query).await?))
+    gate(scope)?;
+    let has = within(columns_of(scope.org, FLOW_STREAM, StreamType::Metrics))
+        .await
+        .map_err(|e| format!("flow schema: {e}"))?;
+    let Some(sql) = q_flows(workloads, has)? else {
+        return Ok(parse_flows(&[]));
+    };
+    let rows = sql_rows(scope, (sql, scope.windows.flow_secs), FLOWS_MAX + 1).await?;
+    Ok(parse_flows(&rows))
 }
 
+/// I4: one SQL per health rule, all at once.
 async fn read_unhealthy_pods(scope: &ReadScope<'_>) -> Result<UnhealthyPods, String> {
-    let rows = instant(scope, &q_unhealthy_pods(health_secs(scope))).await?;
-    Ok(parse_unhealthy_pods(&rows))
+    gate(scope)?;
+    let schemas = UNHEALTHY_POD_STREAMS.map(|s| columns_of(scope.org, s, StreamType::Metrics));
+    let schemas = within(try_join_all(schemas))
+        .await
+        .map_err(|e| format!("kubernetes schemas: {e}"))?;
+    let has = |stream: &str, column: &str| {
+        let mut streams = UNHEALTHY_POD_STREAMS.iter().zip(&schemas);
+        streams.any(|(s, has)| *s == stream && has(column))
+    };
+    let rules = q_unhealthy_pods(health_secs(scope), has).into_iter();
+    let reads = rules.map(|query| sql_rows(scope, query, UNHEALTHY_PODS_MAX + 1));
+    Ok(parse_unhealthy_pods(&try_join_all(reads).await?.concat()))
 }
 
 async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, String> {
@@ -144,16 +167,20 @@ async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, S
 /// I3: the pods a selector names, with whether `kube_pod_status_phase` reported for each.
 async fn read_pods(scope: &ReadScope<'_>, selector: PodSelector<'_>) -> Result<Pods, String> {
     let secs = health_secs(scope);
-    let info = instant(scope, &q_pod_info(selector, secs)?).await?;
+    let info = q_pod_info(selector, secs)?;
+    if let PodSelector::Named { namespaces, names } = selector {
+        let phase = q_pod_phase((namespaces, names), secs)?;
+        let (info, phase) = tokio::try_join!(instant(scope, &info), instant(scope, &phase))?;
+        return Ok(parse_pods(&info, &phase));
+    }
+    let info = instant(scope, &info).await?;
     let found = parse_pods(&info, &[]);
     let (namespaces, names) = names_of(found.pods.keys());
     if names.is_empty() {
         return Ok(found);
     }
     let phase = instant(scope, &q_pod_phase((&namespaces, &names), secs)?).await?;
-    let mut pods = parse_pods(&info, &phase);
-    pods.complete &= found.complete;
-    Ok(pods)
+    Ok(parse_pods(&info, &phase))
 }
 
 /// I3: the workload of each of `pods`, through `kube_pod_owner` and `kube_replicaset_owner`.
@@ -340,6 +367,24 @@ fn service_names(endpoints: &[RangeValue]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// One SQL over the metrics of the last `secs` before the window's end, as instant rows.
+async fn sql_rows(
+    scope: &ReadScope<'_>,
+    (sql, secs): (String, i64),
+    size: usize,
+) -> Result<Vec<InstantValue>, String> {
+    gate(scope)?;
+    let end = scope.windows.health.1;
+    let window = ((end - secs * 1_000_000, end), size);
+    let hits = within(run_sql(scope, (sql, StreamType::Metrics), window))
+        .await
+        .map_err(|e| format!("kubernetes read: {e}"))?;
+    let rows = instant_rows(&hits);
+    let bytes = rows.iter().map(|r| series_bytes(&r.labels)).sum();
+    take("kubernetes read", scope.budget, bytes)?;
+    Ok(rows)
+}
+
 /// One instant read at the window's end.
 async fn instant(scope: &ReadScope<'_>, query: &str) -> Result<Vec<InstantValue>, String> {
     gate(scope)?;
@@ -384,8 +429,11 @@ fn gate(scope: &ReadScope<'_>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use o2_enterprise::enterprise::alerts::incident_map::reads::{
-        Allowed, Budget, Reader, Rows, Windows,
+    use datafusion::arrow::datatypes::Schema;
+    use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache, insert_latest};
+    use o2_enterprise::enterprise::alerts::incident_map::{
+        kube::WorkloadKind,
+        reads::{Allowed, Budget, Reader, Rows, Windows},
     };
     use tokio::sync::Semaphore;
 
@@ -438,6 +486,36 @@ mod tests {
             name: "a".to_string(),
         };
         assert!(read_owners_of_pods(&scope, &[pod]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_flow_read_without_the_kubernetes_gate_fails_before_it_queries() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let mut scope = scope_with(false, (&budget, &limiter, &rows));
+        scope.allowed.flows = true;
+        let orders = WorkloadKey {
+            cluster: "c1".to_string(),
+            namespace: "shop".to_string(),
+            kind: WorkloadKind::Deployment,
+            name: "orders".to_string(),
+        };
+        let refused = read_flow_pairs(&scope, &[orders]).await.unwrap_err();
+        assert!(refused.starts_with("kubernetes monitoring"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn an_org_without_the_health_streams_has_no_unhealthy_pod_and_the_read_is_whole() {
+        let mut cached = STREAM_SCHEMAS_LATEST.write().await;
+        for stream in UNHEALTHY_POD_STREAMS {
+            let key = format!("no-kube/metrics/{stream}");
+            insert_latest(&mut cached, key, SchemaCache::new(Schema::empty()));
+        }
+        drop(cached);
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let mut scope = scope_with(true, (&budget, &limiter, &rows));
+        scope.org = "no-kube";
+        let found = read_unhealthy_pods(&scope).await.unwrap();
+        assert!(found.pods.is_empty() && found.complete);
     }
 
     #[tokio::test]
