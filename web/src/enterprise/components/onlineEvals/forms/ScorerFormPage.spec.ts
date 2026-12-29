@@ -429,8 +429,11 @@ describe("ScorerFormPage", () => {
     });
 
     it("keeps the pinned version when the scorer is saved without choosing the latest", async () => {
-      wrapper = createWrapper({ mode: "edit", row: pinnedRow, scoreConfigVersions: versions });
+      // Before the versions fetch lands, the cache holds only the latest version.
+      const latestOnly = { sc1: [versions.sc1[0]] };
+      wrapper = createWrapper({ mode: "edit", row: pinnedRow, scoreConfigVersions: latestOnly });
       await flushPromises();
+      expect(wrapper.find('[data-test="scorer-form-score-config-outdated"]').exists()).toBe(true);
       await submit(wrapper);
 
       const [, , payload] = vi.mocked(onlineEvalsService.scorers.update).mock.calls[0];

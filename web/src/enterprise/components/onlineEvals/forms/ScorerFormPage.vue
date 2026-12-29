@@ -1524,11 +1524,8 @@ async function prepareSelectedScoreConfigVersion(keepSelectedVersion: boolean) {
   const latestVersion = versions?.[0]?.version;
   if (!latestVersion) return;
 
-  const currentVersion = formValues.value.producesScoreConfigVersion;
-  const selectedVersionExists =
-    Array.isArray(versions) && versions.some((c) => String(c.version) === currentVersion);
-
-  if (!keepSelectedVersion || !currentVersion || !selectedVersionExists) {
+  // The cached list holds only the latest version until the fetch lands, so a pin missing from it is not stale.
+  if (!keepSelectedVersion || !formValues.value.producesScoreConfigVersion) {
     form.setFieldValue("producesScoreConfigVersion", String(latestVersion));
   }
 }
