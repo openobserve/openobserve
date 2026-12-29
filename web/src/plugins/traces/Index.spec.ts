@@ -8789,6 +8789,20 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(wrapper.vm.storesExtraFieldsInAll).toBe(false);
     });
 
+    it("counts no column the server keeps on its own as stored in _all", async () => {
+      await mountSql();
+      const base = mockStreamList.list.find((st: any) => st.name === "default");
+      const column = (name: string) => ({ name, type: "Utf8" });
+      mockGetStream.mockResolvedValueOnce({
+        ...base,
+        schema: ["service_name", "session_id", "folder_type"].map(column),
+        uds_schema: ["service_name", "session_id"].map(column),
+        settings: { ...base.settings, defined_schema_fields: ["service_name"] },
+      });
+      await wrapper.vm.extractFields();
+      expect(mockSearchObj.data.stream.fieldsInAll).toEqual({ folder_type: "Utf8" });
+    });
+
     it("marks a row-limit cut when the server says it was cut", async () => {
       await mountSql();
       const { handlers } = await runSql(grouped);
