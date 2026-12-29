@@ -1610,9 +1610,8 @@ pub async fn accept_invitation(
 
     use crate::db::org_users::get_cached_user_org;
 
-    let user_email = user_email.to_lowercase();
-    let user_email = user_email.as_str();
-    let invite = pending_invitation(user_email, invite_token).await?;
+    let invitee = user_email.to_lowercase();
+    let invite = pending_invitation(&invitee, invite_token).await?;
     let invite_role = UserRole::from_str(&invite.role)
         .map_err(|_| anyhow::anyhow!("Invalid role: {}", invite.role))?;
     if !invite_role.is_member_role() {
@@ -1625,10 +1624,14 @@ pub async fn accept_invitation(
         Some(org) => org,
         None => return Err(anyhow::anyhow!("Organization doesn't exist")),
     };
-    refuse_free_org_limit(&org_id, user_email, exempt).await?;
+    refuse_free_org_limit(&org_id, &invitee, exempt).await?;
+
+    // The org_users foreign key and OpenFGA ids are case-sensitive, so both take the users row's
+    // spelling; read before the claim, so a failed read leaves the invitation usable.
+    let stored_email = db::user::get_user_record(user_email).await?.email;
 
     // The database decides: a declined, revoked, accepted or expired invitation changes no row.
-    if !org_invites::claim(invite_token, user_email, OrgInviteStatus::Accepted).await? {
+    if !org_invites::claim(invite_token, &invitee, OrgInviteStatus::Accepted).await? {
         return Err(anyhow::anyhow!(INVITE_NO_LONGER_VALID));
     }
 
@@ -1639,7 +1642,7 @@ pub async fn accept_invitation(
 
     org_users::add(
         &org_id,
-        user_email,
+        &stored_email,
         invite_role,
         &generate_random_string(16),
         Some(format!("rum{}", generate_random_string(16))),
@@ -1647,13 +1650,13 @@ pub async fn accept_invitation(
     .await
     .map_err(|e| anyhow::anyhow!("Failed to add user to org : {e}"))?;
 
-    o2_openfga::authorizer::authz::add_user_to_org(&org_id, user_email, &invite.role).await;
+    o2_openfga::authorizer::authz::add_user_to_org(&org_id, &stored_email, &invite.role).await;
 
     enqueue_cloud_event(CloudEvent {
         org_id: org.identifier.clone(),
         org_name: org.name.clone(),
         org_type: org.org_type.clone(),
-        user: Some(user_email.to_string()),
+        user: Some(invitee),
         event: EventType::UserJoined,
         subscription_type: None,
         stream_name: None,
@@ -2244,6 +2247,63 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn test_accept_invitation_joins_under_the_stored_email_spelling() {
+        for key in [
+            "O2_STRIPE_SECRET_KEY",
+            "O2_STRIPE_WEBHOOK_SECRET",
+            "O2_AZURE_TENANT_ID",
+            "O2_AZURE_CLIENT_ID",
+            "O2_AZURE_CLIENT_SECRET",
+        ] {
+            // SAFETY: placeholders the Cloud config demands before it loads; no test reads them.
+            unsafe { std::env::set_var(key, "test-placeholder") };
+        }
+        infra_db::create_table().await.unwrap();
+        infra::db_init().await.unwrap();
+        infra_table::migrate().await.unwrap();
+        o2_enterprise::enterprise::cloud::migrate().await.unwrap();
+        let now = Utc::now().timestamp_micros();
+        for (case, respell) in [
+            ("exact", str::to_string as fn(&str) -> String),
+            ("lower", |email| email.to_lowercase()),
+            ("upper", |email| email.to_uppercase()),
+        ] {
+            let org = format!("invitecase{case}{now}");
+            let stored = format!("Invite.{case}-{now}@Example.com");
+            check_and_create_org_without_ofga(&org).await.unwrap();
+            db::user::add(&config::meta::user::DBUser {
+                email: stored.clone(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                organizations: vec![],
+                is_external: true,
+                password_ext: None,
+            })
+            .await
+            .unwrap();
+            let invites = org_invites::add_many(
+                &UserRole::Editor.to_string(),
+                "inviter@example.com",
+                &org,
+                now + 3_600_000_000,
+                vec![stored.to_lowercase()],
+            )
+            .await
+            .unwrap();
+
+            accept_invitation(&respell(&stored), &invites[0].1, true)
+                .await
+                .unwrap();
+            let member = infra_table::org_users::get(&org, &stored).await.unwrap();
+            assert_eq!(member.email, stored, "{case}");
+            assert_eq!(member.role, UserRole::Editor, "{case}");
+        }
     }
 
     #[tokio::test]

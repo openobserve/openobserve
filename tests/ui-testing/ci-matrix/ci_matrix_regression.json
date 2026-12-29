@@ -99,7 +99,8 @@
       "alerts-834-835-promql-editor.spec.js",
       "alerts-3566-import-tz-offset-and-zero-threshold.spec.js",
       "alerts-3479-overview-box-filters.spec.js",
-      "alerts-16687-firing-bookmark-all-folders.spec.js"
+      "alerts-16687-firing-bookmark-all-folders.spec.js",
+      "alerts-18545-alert-sources-ent.spec.js"
     ],
     "disabled": []
   },
@@ -134,6 +135,7 @@
       "dashboard-3127-shortcut-behind-drawer.spec.js",
       "dashboard-16395-go-to-logs-aggregate-where.spec.js",
       "dashboard-16808-org-switch-by-id.spec.js",
+      "dashboard-18495-custom-chart-scroll.spec.js",
       "dashboard-16631-promql-table-drilldown-row.spec.js",
       "dashboard-18523-drilldown-multiselect-new-tab.spec.js",
       "dashboard-16901-multi-query-empty-first.spec.js",

@@ -3143,7 +3143,7 @@ export class AlertsPage {
     // Methods for comprehensive testing of PromQL alert creation and validation
     // These support the Sentinel-compliant test pattern (no raw selectors in spec files)
 
-    /** Opens the blank alert form: Add opens the starter menu, whose "The form" row leads to the editor. */
+    /** Opens the blank alert form: Add opens the starter menu, whose "Create from scratch" row leads to the editor. */
     async clickAddAlertButton() {
         await openNewAlertForm(this.page);
     }

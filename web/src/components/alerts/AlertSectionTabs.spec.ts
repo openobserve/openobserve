@@ -23,6 +23,7 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { makeAlertSectionRouter } from "@/test/unit/helpers/alertSectionRouter";
 import { queryClient } from "@/composables/query/queryClient";
+import config from "@/aws-exports";
 
 // A router with just the sibling routes: the app router pulls in every view and
 // runs the real auth guard, neither of which this component depends on.
@@ -174,6 +175,26 @@ describe("AlertSectionTabs", () => {
     expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toContain("Alert Library");
   });
 
+  it("drops the alert-owned tabs when custom_hide_menus lists 'alertList', like the rail", async () => {
+    await router.push({ name: "home" });
+    store.state.zoConfig.custom_hide_menus = "alertList";
+    expect(mountTabs().findAll('[role="tab"]')).toHaveLength(0);
+  });
+
+  it.each([
+    ["alertList", "alertList"],
+    ["alertList", "alertDestinations"],
+    ["alertList", "alertTemplates"],
+    ["alertList", "alertLibrary"],
+    ["alertLibrary", "alertLibrary"],
+  ])("keeps the current page's tab when %s is hidden and %s is opened", async (menu, page) => {
+    store.state.zoConfig.custom_hide_menus = menu;
+    await router.push({ name: page });
+    await flushPromises();
+    const current = mountTabs().find(`[data-test="alert-section-tab-${page}"]`);
+    expect(current.attributes("aria-selected")).toBe("true");
+  });
+
   describe("license", () => {
     afterEach(() => {
       delete store.state.zoConfig.features;
@@ -197,8 +218,9 @@ describe("AlertSectionTabs", () => {
       expect(wrapper.find('[data-test$="-lock"]').exists()).toBe(false);
     });
 
-    it("drops the alert-owned tabs when alerts is hidden, keeping destinations and templates", () => {
+    it("drops the alert-owned tabs when alerts is hidden, keeping destinations and templates", async () => {
       store.state.zoConfig.features = { alerts: "hidden" };
+      await router.push({ name: "alertDestinations" });
       const wrapper = mountTabs();
       expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toEqual([
         "Notification Destinations",
@@ -223,6 +245,105 @@ describe("AlertSectionTabs", () => {
         name: "alertDestinations",
         query: { org_identifier: store.state.selectedOrganization.identifier },
       });
+    });
+  });
+
+  describe("external alert sources tab", () => {
+    const original = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+
+    beforeEach(() => {
+      config.isEnterprise = "true";
+      config.isCloud = "false";
+      store.state.zoConfig.incidents_enabled = true;
+    });
+
+    afterEach(() => {
+      Object.assign(config, original);
+      delete store.state.zoConfig.incidents_enabled;
+      delete store.state.zoConfig.features;
+    });
+
+    const tab = (wrapper: ReturnType<typeof mountTabs>) =>
+      wrapper.find('[data-test="alert-section-tab-alertSources"]');
+
+    it("is the fifth and last tab", () => {
+      const wrapper = mountTabs();
+      expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual([
+        "All Alerts",
+        "Notification Destinations",
+        "Destination Templates",
+        "Alert Library",
+        "External Alert Sources",
+      ]);
+      expect(tab(wrapper).attributes("aria-label")).toBe("External Alert Sources");
+    });
+
+    it("shows on a cloud build", () => {
+      config.isEnterprise = "false";
+      config.isCloud = "true";
+      expect(tab(mountTabs()).exists()).toBe(true);
+    });
+
+    it.each([
+      ["an OSS build", () => (config.isEnterprise = "false")],
+      ["incidents off", () => (store.state.zoConfig.incidents_enabled = false)],
+      [
+        "incidents hidden by the license",
+        () => (store.state.zoConfig.features = { incidents: "hidden" }),
+      ],
+      [
+        "incidentList in custom_hide_menus",
+        () => (store.state.zoConfig.custom_hide_menus = "incidentList"),
+      ],
+      [
+        "alertSources in custom_hide_menus",
+        () => (store.state.zoConfig.custom_hide_menus = "alertSources"),
+      ],
+    ])("is hidden with %s", (_case, arrange) => {
+      arrange();
+      expect(tab(mountTabs()).exists()).toBe(false);
+    });
+
+    it("is the only tab left on its page when alertList is hidden", async () => {
+      store.state.zoConfig.custom_hide_menus = "alertList";
+      await router.push({ name: "alertSources" });
+      await flushPromises();
+      const tabs = mountTabs().findAll('[role="tab"]');
+      expect(tabs.map((t) => t.text())).toEqual(["External Alert Sources"]);
+    });
+
+    it.each(["incidentList", "alertSources"])(
+      "keeps its tab on its own page when %s is hidden",
+      async (menu) => {
+        store.state.zoConfig.custom_hide_menus = menu;
+        await router.push({ name: "alertSources" });
+        await flushPromises();
+        expect(tab(mountTabs()).attributes("aria-selected")).toBe("true");
+      },
+    );
+
+    it("stays, with a lock, when incidents is license-locked and its runtime flag off", () => {
+      store.state.zoConfig.features = { incidents: "locked" };
+      store.state.zoConfig.incidents_enabled = false;
+      const wrapper = mountTabs();
+      expect(wrapper.find('[data-test="alert-section-tab-alertSources-lock"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="alert-section-tab-alertList-lock"]').exists()).toBe(false);
+    });
+
+    it("outlives a hidden alerts feature", () => {
+      store.state.zoConfig.features = { alerts: "hidden" };
+      expect(tab(mountTabs()).exists()).toBe(true);
+    });
+
+    it("is selected and navigates by route name", async () => {
+      const push = vi.spyOn(router, "push");
+      await tab(mountTabs()).trigger("mousedown");
+      expect(push).toHaveBeenCalledWith({
+        name: "alertSources",
+        query: { org_identifier: store.state.selectedOrganization.identifier },
+      });
+      await flushPromises();
+      expect(tab(mountTabs()).attributes("aria-selected")).toBe("true");
     });
   });
 });

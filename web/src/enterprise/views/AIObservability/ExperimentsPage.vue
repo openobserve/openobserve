@@ -49,6 +49,7 @@
           :datasets="datasets"
           cancellable
           shortcut-id="aiExperimentsRefresh"
+          :refresh-count="shortcutRefreshes"
           @new="openCreate"
           @refresh="refresh(true)"
           @cancel="cancel"
@@ -77,7 +78,8 @@ import ExperimentBrowser from "@/enterprise/components/AIObservability/Experimen
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import llmDatasetsService, { type LlmDataset } from "@/services/llm-datasets.service";
+import type { LlmDataset } from "@/services/llm-datasets.service";
+import { llmDatasetsQuery } from "@/services/llm-datasets.service.queries";
 import type { LlmExperiment } from "@/services/llm-experiments.service";
 import { experimentsListQuery } from "@/services/llm-experiments.queries";
 import { experimentKeys } from "@/services/llm-experiments.querykeys";
@@ -130,13 +132,15 @@ onBeforeUnmount(cancel);
 
 // Bumped by every refresh and by Cancel, so only the latest refresh lands.
 let refreshRun = 0;
-let datasetsRead: AbortController | null = null;
+const shortcutRefreshes = ref(0);
 
 useShortcuts([
   {
     id: "aiExperimentsRefresh",
     handler: () => {
-      if (!isInputFocused()) refresh(true);
+      if (isInputFocused()) return;
+      shortcutRefreshes.value += 1;
+      refresh(true);
     },
   },
 ]);
@@ -145,18 +149,24 @@ useShortcuts([
 async function refresh(force = false) {
   if (!orgId.value) return;
   const mine = ++refreshRun;
-  datasetsRead?.abort();
-  const controller = new AbortController();
-  datasetsRead = controller;
   loading.value = true;
   try {
-    if (force) {
-      await queryClient.invalidateQueries({ queryKey: experimentKeys.all(orgId.value) });
-    }
     const opts = experimentsListQuery(orgId.value);
+    // Cached: only names are read here, and the server counts every dataset's items to answer.
+    const datasetOpts = llmDatasetsQuery(orgId.value);
+    if (force) {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: experimentKeys.all(orgId.value) }),
+        queryClient.invalidateQueries({
+          queryKey: datasetOpts.queryKey,
+          exact: true,
+          refetchType: "none",
+        }),
+      ]);
+    }
     const [list, sets] = await Promise.all([
       queryClient.fetchQuery(opts),
-      llmDatasetsService.list(orgId.value, controller.signal),
+      queryClient.fetchQuery(datasetOpts),
     ]);
     if (mine !== refreshRun) return;
     [experiments.value, datasets.value] = [list, sets];
@@ -177,10 +187,9 @@ async function refresh(force = false) {
 // A cancelled list read reverts to the rows it had.
 function cancel() {
   refreshRun++;
-  datasetsRead?.abort();
-  datasetsRead = null;
   loading.value = false;
   void queryClient.cancelQueries({ queryKey: experimentsListQuery(orgId.value).queryKey });
+  void queryClient.cancelQueries({ queryKey: llmDatasetsQuery(orgId.value).queryKey, exact: true });
 }
 
 function openExperiment(experimentId: string) {
