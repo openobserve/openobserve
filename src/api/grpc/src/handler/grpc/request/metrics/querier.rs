@@ -68,12 +68,7 @@ impl Metrics for MetricsQuerier {
             metrics::GRPC_INCOMING_REQUESTS
                 .with_label_values(&["/metrics/query", "500", org_id, stream_type, "", ""])
                 .inc();
-            let message = if let errors::Error::ErrorCode(code) = err {
-                code.to_json()
-            } else {
-                err.to_string()
-            };
-            Status::internal(message)
+            error_status(err)
         })?;
 
         let time = start.elapsed().as_secs_f64();
@@ -115,10 +110,12 @@ impl Metrics for MetricsQuerier {
         let cap = std::cmp::max(2, config::get_config().limit.cpu_num);
         let (tx, rx) = mpsc::channel::<Result<MetricsQueryResponse, Status>>(cap);
         tokio::task::spawn(async move {
-            let result = promql_service::search::grpc::data(&req, registration.tracker(), tx).await;
+            let result = SearchService::grpc::data(&req, registration.tracker(), &tx).await;
             drop(registration);
             if let Err(e) = result {
-                log::error!("[gRPC:metrics:data] get data error: req:{req:?}, error:{e:?}")
+                log::error!("[gRPC:metrics:data] get data error: req:{req:?}, error:{e:?}");
+                // a stream that just ends reads as complete; the send fails only if the reader left
+                let _ = tx.send(Err(error_status(e))).await;
             }
         });
 
@@ -161,6 +158,15 @@ fn register_follower(
     (req, registration)
 }
 
+fn error_status(err: errors::Error) -> Status {
+    let message = if let errors::Error::ErrorCode(code) = err {
+        code.to_json()
+    } else {
+        err.to_string()
+    };
+    Status::internal(message)
+}
+
 fn query_and_trace_id(req: &MetricsQueryRequest) -> Result<(&MetricsQueryStmt, String), Status> {
     let Some(query) = req.query.as_ref() else {
         return Err(Status::invalid_argument("metrics request has no query"));
@@ -177,6 +183,8 @@ fn is_path_segment(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use futures::StreamExt;
+
     use super::*;
     use crate::handler::grpc::cluster_rpc::Job;
 
@@ -209,6 +217,28 @@ mod tests {
                 panic!("a request without a query and a job must be rejected");
             };
             assert_eq!(status.code(), tonic::Code::InvalidArgument);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_data_ends_a_failed_stream_with_the_error() {
+        for end in [0, 60_000_000] {
+            let req = MetricsQueryRequest {
+                org_id: "org".to_string(),
+                job: Some(Job::default()),
+                query: Some(MetricsQueryStmt {
+                    query: "sum(".to_string(),
+                    end,
+                    step: 15_000_000,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let stream = MetricsQuerier.data(Request::new(req)).await.unwrap();
+            let items: Vec<_> = stream.into_inner().collect().await;
+            assert_eq!(items.len(), 1);
+            let status = items[0].as_ref().unwrap_err();
+            assert_eq!(status.code(), tonic::Code::Internal);
         }
     }
 
