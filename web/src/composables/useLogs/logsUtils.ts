@@ -113,6 +113,24 @@ export const removeFieldFromWhereAST = (whereNode: any, fieldName: string): any 
   return whereNode;
 };
 
+interface QueryBranch {
+  where?: unknown;
+  _next?: QueryBranch | null;
+}
+
+export const hasWhereInAnyBranch = (branch: QueryBranch | null | undefined): boolean =>
+  !!branch && (!!branch.where || hasWhereInAnyBranch(branch._next));
+
+/** Drops `fieldName`'s conditions from the WHERE of every UNION branch. */
+export const removeFieldFromQueryAST = <T extends QueryBranch>(
+  branch: T,
+  fieldName: string,
+): T => ({
+  ...branch,
+  where: removeFieldFromWhereAST(branch.where, fieldName),
+  ...(branch._next && { _next: removeFieldFromQueryAST(branch._next, fieldName) }),
+});
+
 interface WhereTree {
   operator?: string;
   left?: WhereTree & { type?: string; column?: unknown };
