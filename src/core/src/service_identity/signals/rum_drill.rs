@@ -148,8 +148,12 @@ impl Searcher for LiveSearch {
             let request = search::Request::new(sql, range.0, range.1)
                 .with_size(size as i64)
                 .with_timeout(SECTION_TIMEOUT.as_secs() as i64);
-            let input =
-                SearchInput::internal(config::ider::generate(), &org, StreamType::Logs, request);
+            let input = SearchInput::internal(
+                config::ider::generate_trace_id(),
+                &org,
+                StreamType::Logs,
+                request,
+            );
             let response = search_service::search(input).await?;
             anyhow::ensure!(!response.is_partial, "partial RUM drill search");
             Ok(response.hits)

@@ -418,7 +418,12 @@ fn sql_input(
             ..Default::default()
         });
     }
-    SearchInput::internal(config::ider::generate(), org, StreamType::Traces, req)
+    SearchInput::internal(
+        config::ider::generate_trace_id(),
+        org,
+        StreamType::Traces,
+        req,
+    )
 }
 
 pub(super) fn complete(read: &str, warnings: &[String]) -> Result<(), String> {

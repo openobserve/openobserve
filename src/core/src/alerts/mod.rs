@@ -39,12 +39,10 @@ use search::utils::is_permissable_function_error;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
-use crate::{
-    search::{
-        grpc_search::{grpc_search, grpc_search_multi},
-        input::SearchInput,
-    },
-    service::setup_tracing_with_trace_id,
+use crate::search::{
+    cluster::span_in_trace,
+    grpc_search::{grpc_search, grpc_search_multi},
+    input::SearchInput,
 };
 
 pub mod ack;
@@ -160,11 +158,10 @@ impl QueryConditionExt for QueryCondition {
     ) -> Result<TriggerEvalResults, anyhow::Error> {
         let trace_id = trace_id.unwrap_or_else(ider::generate_trace_id);
         // create context with trace_id
-        let eval_span = setup_tracing_with_trace_id(
-            &trace_id,
+        let eval_span = span_in_trace(
             tracing::info_span!("service:alerts:evaluate_scheduled"),
-        )
-        .await;
+            &trace_id,
+        );
 
         let mut eval_results = TriggerEvalResults {
             end_time,
@@ -442,6 +439,7 @@ impl QueryConditionExt for QueryCondition {
                 search_type,
                 search_event_context.clone(),
             )
+            .instrument(eval_span.clone())
             .await?;
             let exact = count_resp.0;
             eval_results.query_took = Some(count_resp.1);

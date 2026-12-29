@@ -1104,7 +1104,7 @@ async fn run_rollup_search(
     end_time: i64,
 ) -> Result<Vec<Value>, anyhow::Error> {
     let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300);
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let resp = grpc_search(SearchInput::internal(
         &trace_id,
         org_id,

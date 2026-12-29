@@ -57,8 +57,10 @@ use infra::errors::Error;
 pub use searcher::QueryPhase;
 use searcher::Searcher;
 pub use searcher::{LeaderInfo, QueryRegistration, QueryTracker};
+use tracing::{Instrument, info_span};
 
 use crate::{
+    cluster::span_in_trace,
     input::{SearchInput, SearchMode},
     partition::{
         by_time::{row_partitions, time_step},
@@ -72,21 +74,23 @@ use crate::{
 pub static SEARCH_SERVER: Lazy<Searcher> = Lazy::new(Searcher::new);
 
 /// The one-shot search: the whole window as one search, returned as that search shaped it.
-#[tracing::instrument(name = "service:search:search", skip_all)]
 pub async fn search(mut input: SearchInput) -> Result<Response, Error> {
     input.mode = SearchMode::WholeWindow;
-    collect_chunks(input).await
+    let span = span_in_trace(info_span!("service:search:search"), &input.trace_id);
+    collect_chunks(input).instrument(span).await
 }
 
 /// The window searched partition by partition and folded into one response.
-#[tracing::instrument(name = "service:search:search_by_partitions", skip_all)]
 pub async fn search_by_partitions(mut input: SearchInput) -> Result<Response, Error> {
     input.mode = SearchMode::FoldedPartitions;
-    collect_chunks(input).await
+    let span = span_in_trace(
+        info_span!("service:search:search_by_partitions"),
+        &input.trace_id,
+    );
+    collect_chunks(input).instrument(span).await
 }
 
 /// The one-shot multi search: every query over its whole window, folded into one response.
-#[tracing::instrument(name = "service:search:search_multi", skip_all)]
 pub async fn search_multi(
     mut inputs: Vec<SearchInput>,
     per_query_response: bool,
@@ -95,7 +99,11 @@ pub async fn search_multi(
     for input in &mut inputs {
         input.mode = SearchMode::WholeWindow;
     }
-    collect_multi(inputs, per_query_response, post_vrl).await
+    let trace_id = inputs.first().map_or("", |input| &input.trace_id);
+    let span = span_in_trace(info_span!("service:search:search_multi"), trace_id);
+    collect_multi(inputs, per_query_response, post_vrl)
+        .instrument(span)
+        .await
 }
 
 /// Cuts `window` of one stream into newest-first windows sized by the data it holds there, as a

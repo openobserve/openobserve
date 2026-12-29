@@ -83,7 +83,7 @@ pub async fn get_agent_signals(
         .with_size(10000)
         .with_timeout(30);
 
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, req);
     match search_service::search(input).await {
         Ok(resp) => MetaHttpResponse::json(serde_json::json!({ "signals": resp.hits })),
@@ -341,7 +341,7 @@ async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm) -> ArmAggregate {
         .with_size(10000)
         .with_timeout(30);
 
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
     match search_service::search(input).await {
         Ok(resp) => aggregate_cost_hits(&resp.hits),
@@ -390,7 +390,7 @@ async fn fetch_arm_failures(
         .with_size(10000)
         .with_timeout(30);
 
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, req);
     match search_service::search(input).await {
         Ok(resp) => aggregate_failure_hits(&resp.hits),

@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use chrono::{DateTime, Datelike, TimeZone, Utc};
-use common::meta::grpc::{MetadataMap, set_parent_or_trace_id};
 use config::{
     meta::{search, stream::StreamType},
     utils::{json, time::now_micros},
@@ -51,13 +50,8 @@ impl Search for Searcher {
         &self,
         req: Request<SearchRequest>,
     ) -> Result<Response<SearchResponse>, Status> {
-        let parent_cx = opentelemetry::global::get_text_map_propagator(|prop| {
-            prop.extract(&MetadataMap(req.metadata()))
-        });
-
         let start = std::time::Instant::now();
         let mut req = req.into_inner();
-        set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
 
         let request = json::from_slice::<search::Request>(&req.request)
             .map_err(|e| Status::internal(format!("failed to parse search request: {e}")))?;
@@ -114,12 +108,7 @@ impl Search for Searcher {
         &self,
         req: Request<SearchRequest>,
     ) -> Result<Response<SearchResponse>, Status> {
-        let parent_cx = opentelemetry::global::get_text_map_propagator(|prop| {
-            prop.extract(&MetadataMap(req.metadata()))
-        });
-
         let req = req.into_inner();
-        set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
 
         let mut request =
             json::from_slice::<search::MultiStreamRequest>(&req.request).map_err(|e| {

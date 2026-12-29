@@ -744,7 +744,7 @@ async fn run_search(
     let req = Request::new(query.sql.clone(), start_time, end_time)
         .with_size(rows as i64)
         .with_timeout(timeout_secs);
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let input = SearchInput::internal(&trace_id, org, query.stream_type, req);
     let resp = search_service::search(input).await?;
     Ok((resp.hits, resp.is_partial))

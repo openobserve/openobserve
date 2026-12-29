@@ -901,7 +901,7 @@ pub(super) async fn run_stats_search(
 
     // The caller's identity carries the role-derived query-range limit and the attribution of
     // every search task and audit record; it does NOT authorize (see `can_read_stream`).
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
             .with_user_id(user_id)
@@ -925,7 +925,7 @@ pub(super) async fn run_trace_search(
         rollup::dbm_search_request(sql, start_time, end_time, rollup::SEARCH_SIZE as i64, 300);
 
     // Identity carries range limits and attribution, not authorization; see `run_stats_search`.
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
             .with_cache(CacheMode::from_flags(use_cache, false))
@@ -1656,7 +1656,7 @@ pub(super) async fn run_events_search(
     // for why (query-range limits and attribution, NOT authorization). This
     // function still does not authorize itself: every handler that reaches it
     // must check the caller's read permission on `stream` first.
-    let trace_id = config::ider::generate();
+    let trace_id = config::ider::generate_trace_id();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
             .with_cache(CacheMode::Use)
