@@ -89,6 +89,8 @@ export interface HistogramTitleParts {
   scanLabel?: I18nText;
   /** Logs mode only — formatted size, may carry the same "+" suffix. */
   scanSize?: string;
+  /** Logs mode only — rows the page fetched but does not show, set only when there are any. */
+  hiddenRows?: { dropped: number; allNull: number };
 }
 
 export interface HistogramData {
@@ -247,6 +249,7 @@ const searchAggData = reactive(Object.assign({}, DEFAULT_SEARCH_AGG_DATA));
 type SearchPartition = {
   partition: number;
   chunks: Record<number, number>;
+  streamingAggs?: boolean;
 };
 
 const searchPartitionMap = reactive<Record<string, SearchPartition>>({});

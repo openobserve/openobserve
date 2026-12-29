@@ -40,7 +40,6 @@ use crate::{
             HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
         },
     },
-    streaming,
 };
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
@@ -66,14 +65,6 @@ pub async fn extract(
     stream_names: &[String],
 ) -> Result<Option<json::Value>, Error> {
     let config = mine::pattern_config(trace_id, org_id, stream_names, req.query.size).await;
-    // The miner reads the rows as searched; a result-array VRL would reshape every slice.
-    if req.query.query_fn.as_deref().is_some_and(|v| {
-        streaming::is_result_array_skip_vrl(
-            &config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()),
-        )
-    }) {
-        req.query.query_fn = None;
-    }
     if req.query.histogram_interval == 0
         && let Ok(Some(interval)) = full_range_histogram_interval(&req.query)
     {

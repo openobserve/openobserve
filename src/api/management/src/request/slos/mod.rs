@@ -43,7 +43,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct ListQuery {
-    /// Restrict to one folder. Absent lists every folder in the org.
+    /// Restrict to one folder. Absent lists every folder the user may list.
     pub folder: Option<String>,
 }
 
@@ -74,10 +74,11 @@ pub struct SloListResponse {
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization identifier"),
-        ("folder" = Option<String>, Query, description = "Filter by folder ID"),
+        ("folder" = Option<String>, Query, description = "Filter by folder ID. Absent lists every folder the user may list"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = SloListResponse),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -86,8 +87,36 @@ pub struct SloListResponse {
     )
 )]
 #[tracing::instrument(skip_all, fields(org_id = %org_id))]
-pub async fn list_slos(Path(org_id): Path<String>, Query(q): Query<ListQuery>) -> Response {
-    match openobserve_core::slo::service::list_with_status(&org_id, q.folder.as_deref()).await {
+pub async fn list_slos(
+    Path(org_id): Path<String>,
+    Query(q): Query<ListQuery>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    // The route check is skipped for a cross-folder read, so the handler is the only folder gate.
+    #[cfg(feature = "enterprise")]
+    let listable_folders = if q.folder.is_none() {
+        match openobserve_core::alerts::alert::listable_alert_folders(&org_id, &user_email.user_id)
+            .await
+        {
+            Ok(Some(folders)) if folders.is_empty() => {
+                return MetaHttpResponse::forbidden("Unauthorized Access");
+            }
+            Ok(folders) => folders,
+            Err(e) => return e.into(),
+        }
+    } else {
+        None
+    };
+    #[cfg(not(feature = "enterprise"))]
+    let listable_folders: Option<Vec<String>> = None;
+
+    match openobserve_core::slo::service::list_with_status(
+        &org_id,
+        q.folder.as_deref(),
+        listable_folders.as_deref(),
+    )
+    .await
+    {
         Ok(list) => MetaHttpResponse::json(SloListResponse {
             list: list
                 .into_iter()

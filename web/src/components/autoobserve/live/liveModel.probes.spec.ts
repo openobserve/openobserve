@@ -31,6 +31,11 @@ vi.mock("vue-router", async (importOriginal) => ({
 vi.mock("@/services/autoobserve", () => ({
   default: { coverage: vi.fn(), suggestions: vi.fn() },
 }));
+vi.mock("@/services/service_streams", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/service_streams")>();
+  const getServicesList = vi.fn(async () => ({ data: [] }));
+  return { ...actual, getServicesList, default: { ...actual.default, getServicesList } };
+});
 vi.mock("../insight/targets/scopeMatch", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   probeScopes: probes.probe,
@@ -77,7 +82,7 @@ afterEach(() => {
 });
 
 describe("the home page's match probes stop with the page", () => {
-  it("probes once coverage and both suggestion lists load, and cancels them on unmount or route leave", async () => {
+  it("probes once coverage, both suggestion lists and the service catalogue load, and cancels them on unmount or route leave", async () => {
     const wrapper = mount(Harness, { global: { plugins: [i18n, store] } });
     await flushPromises();
     expect(probes.probe).toHaveBeenCalledTimes(1);

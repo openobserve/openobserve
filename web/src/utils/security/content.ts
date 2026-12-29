@@ -16,6 +16,28 @@ export function installedBySigmaId(rows: DetectionRow[]): Map<string, DetectionR
   return map;
 }
 
+/** Per Sigma id, the streams a SIEM detection already runs it on; a two-stream rule installs per stream. */
+export function installedStreamsBySigmaId(rows: DetectionRow[]): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const id = row.meta.sigmaId;
+    const stream = String(row.alert.stream_name ?? "");
+    if (!row.meta.isSiem || !id || !stream) continue;
+    map.set(id, (map.get(id) ?? new Set<string>()).add(stream));
+  }
+  return map;
+}
+
+/** The streams no detection runs the rule on yet. */
+export function notInstalledOn(streams: string[], installed: Set<string> | undefined): string[] {
+  return installed ? streams.filter((stream) => !installed.has(stream)) : streams;
+}
+
+/** A rule some detection runs that still has ready streams without one, so it is also ready. */
+export function isPartlyInstalled(row: { installed: boolean; pending: string[] }): boolean {
+  return row.installed && row.pending.length > 0;
+}
+
 export interface StreamSchema {
   name: string;
   fields: string[];
@@ -53,10 +75,19 @@ export function ruleStreams(
 
 /** One definition for the Content counters: "ready" is always a subset of "applies". */
 export function ruleCounts(
-  rows: { streams: string[]; runnable: string[]; matched?: string[]; installed: boolean }[],
+  rows: {
+    streams: string[];
+    runnable: string[];
+    matched?: string[];
+    /** Ready streams with no detection of the rule yet; without it, any detection counts as installed. */
+    pending?: string[];
+    installed: boolean;
+  }[],
 ) {
+  const isReady = (r: (typeof rows)[number]) =>
+    r.pending ? r.pending.length > 0 : (r.matched ?? r.runnable).length > 0 && !r.installed;
   return {
-    ready: rows.filter((r) => (r.matched ?? r.runnable).length > 0 && !r.installed).length,
+    ready: rows.filter(isReady).length,
     installed: rows.filter((r) => r.installed).length,
     applies: rows.filter((r) => r.streams.length > 0).length,
   };

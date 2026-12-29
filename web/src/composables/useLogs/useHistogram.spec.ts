@@ -228,8 +228,13 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.data.queryResults.took = 42;
     });
 
-    it("includes the resolved scan label and size in logs mode", () => {
+    it("includes the scan size and the hidden rows in logs mode", () => {
       mockState.searchObj.meta.logsVisualizeToggle = "logs";
+      Object.assign(mockState.searchObj.data.queryResults, {
+        hits: [{}],
+        dropped_rows: 7,
+        null_rows: 3,
+      });
 
       expect(wrapper.vm.getHistogramTitleParts()).toEqual({
         start: 1,
@@ -238,11 +243,17 @@ describe("useHistogram Composable", () => {
         took: 42,
         scanLabel: "Scan Size",
         scanSize: "0 MB",
+        hiddenRows: { dropped: 7, allNull: 3 },
       });
+
+      // A page with no rows left explains itself in the table.
+      mockState.searchObj.data.queryResults.hits = [];
+      expect(wrapper.vm.getHistogramTitleParts()?.hiddenRows).toBeUndefined();
     });
 
-    it("omits the scan fields outside logs mode", () => {
+    it("omits the scan fields and the hidden rows outside logs mode", () => {
       mockState.searchObj.meta.logsVisualizeToggle = "visualize";
+      Object.assign(mockState.searchObj.data.queryResults, { dropped_rows: 7, null_rows: 3 });
 
       expect(wrapper.vm.getHistogramTitleParts()).toEqual({
         start: 1,
@@ -252,9 +263,10 @@ describe("useHistogram Composable", () => {
       });
     });
 
-    it("leaves the total open when the histogram failed and only the rows probe counted", () => {
+    it("leaves the total open when the histogram failed and only a full page is known", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
-      mockState.searchObj.data.queryResults.total = 101;
+      mockState.searchObj.data.queryResults.total = 100;
+      mockState.searchObj.data.queryResults.fetched_rows = 100;
       mockState.searchObj.data.histogram.errorMsg = "Error# 500";
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "100+" });
@@ -274,8 +286,15 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
       mockState.searchObj.data.queryResults.aggs = [{ zo_sql_num: 7400000 }];
       mockState.searchObj.data.queryResults.total = 7400000;
+      mockState.searchObj.data.queryResults.fetched_rows = 100;
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "7.4M" });
+
+      // The page after a last page that was exactly full.
+      mockState.searchObj.data.queryResults.hits = [];
+      mockState.searchObj.data.queryResults.total = 100;
+      mockState.searchObj.data.resultGrid.currentPage = 2;
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ start: 0, end: 0, total: "100" });
     });
 
     it("carries the exact total beside the compact label once it is rounded", () => {
@@ -300,6 +319,15 @@ describe("useHistogram Composable", () => {
       });
     });
 
+    it("does not count the rows a VRL added", () => {
+      mockState.searchObj.data.queryResults.hits = Array.from({ length: 200 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.fetched_rows = 100;
+      mockState.searchObj.data.queryResults.total = 160;
+
+      expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100 });
+      expect(wrapper.vm.getHistogramTitleParts()?.total).toMatch(/^160/);
+    });
+
     it("has no exact total when the label is already exact", () => {
       expect(wrapper.vm.getHistogramTitleParts()?.totalExact).toBeUndefined();
     });
@@ -309,6 +337,7 @@ describe("useHistogram Composable", () => {
       mockState.searchObj.data.queryResults.aggs = undefined as any;
       mockState.searchObj.data.queryResults.total = 0;
       mockState.searchObj.data.queryResults.hits = Array.from({ length: 100 }, (_, i) => ({ i }));
+      mockState.searchObj.data.queryResults.fetched_rows = 100;
 
       expect(wrapper.vm.getHistogramTitleParts()).toMatchObject({ end: 100, total: "100+" });
     });

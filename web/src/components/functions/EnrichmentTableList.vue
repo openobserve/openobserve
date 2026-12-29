@@ -467,6 +467,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   }}
                 </span>
                 <span
+                  v-if="job.status === 'completed' && job.error_message"
+                  :data-test="`enrichment-url-jobs-item-${index}-note`"
+                  class="text-muted-foreground mt-2 block text-xs"
+                >
+                  {{ job.error_message }}
+                </span>
+                <span
                   v-if="job.status === 'failed'"
                   :data-test="`enrichment-url-jobs-item-${index}-error`"
                   class="text-status-error-text mt-2 block text-xs"
@@ -490,6 +497,7 @@ import { streamKeys } from "@/services/stream.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
 import { enrichmentTableStatusesQuery } from "@/services/jstransform.queries";
 import { computed, defineComponent, onBeforeMount, onMounted, ref, watch } from "vue";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { useListViewState } from "@/composables/useListViewState";
@@ -918,6 +926,17 @@ export default defineComponent({
         page: "Functions",
       });
     };
+
+    // A pick made while this list is open; arriving with one is read on mount above.
+    watchPaletteOption(
+      router,
+      () => router.currentRoute.value.query,
+      "action",
+      (action) => {
+        if (action === "add" && !showAddJSTransformDialog.value) showAddUpdateFn(null);
+      },
+      { routeName: () => router.currentRoute.value.name },
+    );
 
     const refreshList = () => {
       // A surviving `action` re-opens the form on the next mount, hiding the list.

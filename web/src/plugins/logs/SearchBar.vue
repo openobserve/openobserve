@@ -694,9 +694,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <ODropdownItem
               data-test="logs-search-bar-download-custom-range-btn"
-              :disabled="isDownloadDisabled || !!customRangeReason"
+              :disabled="!!customRangeReason"
               focusable-unavailable
-              :description="customRangeReason || downloadReason || customRangeNote"
+              :description="customRangeReason || customRangeNote"
               @select="toggleCustomDownloadDialog"
             >
               <template #icon-left>
@@ -1789,6 +1789,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('search.deleteSavedView')"
       message-keypath="search.deleteSavedViewConfirm"
       :message-name="deleteViewName"
+      :ok-label="t('common.delete')"
+      focus-cancel
       ok-variant="destructive"
       @update:ok="confirmDeleteSavedViews"
       @update:cancel="confirmDelete = false"
@@ -1870,6 +1872,7 @@ import {
   type RestoreTime,
 } from "@/utils/queryHistory/recentSearches";
 import { openRecentOnItsPage } from "@/utils/queryHistory/routes";
+import { useRecentSearchesIntent } from "@/composables/queryHistory/recentSearchesIntent";
 import {
   isUntouchedLogsQuery,
   logsExampleQueries,
@@ -1932,6 +1935,7 @@ import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
 import {
   appendConjunct,
@@ -2112,7 +2116,7 @@ export default defineComponent({
       this.deleteSavedViews();
     },
     toggleCustomDownloadDialog() {
-      if (this.blockWithReason(this.customRangeReason || this.downloadReason)) return;
+      if (this.blockWithReason(this.customRangeReason)) return;
       this.customDownloadDialog = true;
     },
     downloadRangeData() {
@@ -2928,7 +2932,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -3231,7 +3235,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -4639,6 +4643,9 @@ export default defineComponent({
     const customRangeReason = computed<I18nText | null>(() => {
       if (autoRun.searchAroundActive()) return t("search.autoRunSearchAroundActive");
       if (!searchObj.meta.executed?.complete) return queryRunReason.value;
+      if (!searchObj.data.stream.selectedStream?.length)
+        return t("logs.searchBar.selectStreamBeforeSchedule");
+      if (!searchFoundRows(searchObj)) return t("logs.searchBar.noDataToDownload");
       return null;
     });
     const downloadNote = computed<I18nText | null>(() =>
@@ -4647,7 +4654,7 @@ export default defineComponent({
         : null,
     );
     const customRangeNote = computed<I18nText | null>(() =>
-      !isDownloadDisabled.value && !customRangeReason.value && autoRun.engine.isResultsStale()
+      !customRangeReason.value && autoRun.engine.isResultsStale()
         ? t("search.queryActions.downloadsLastRun")
         : null,
     );
@@ -4788,6 +4795,7 @@ export default defineComponent({
       recentDrawerRef.value?.show(status);
       return true;
     };
+    useRecentSearchesIntent(router, openRecentSearches);
 
     const restoreRecent = (entry: QueryHistoryEntry, when: RestoreTime, run: boolean) => {
       const orgId = store.state.selectedOrganization.identifier;
@@ -4908,11 +4916,7 @@ export default defineComponent({
         // cancel all the visualize queries
         cancelVisualizeQueries();
 
-        if (
-          searchObj.meta.logsVisualizeDirtyFlag === true ||
-          !Object.hasOwn(searchObj.data?.queryResults, "hits") ||
-          searchObj.data?.queryResults?.hits?.length == 0
-        ) {
+        if (searchObj.meta.logsVisualizeDirtyFlag === true || !searchFoundRows(searchObj)) {
           if (searchObj.meta.sqlMode) {
             searchObj.data.queryResults.aggs = undefined;
           }
@@ -4924,15 +4928,7 @@ export default defineComponent({
         searchObj.meta.logsVisualizeToggle == "patterns"
       ) {
         // Switching from patterns to logs - check if we need to fetch logs
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        // console.log("[SearchBar] Switching patterns ? logs, hasLogs:", hasLogs);
-
-        // Reset pagination visibility when switching back to logs
-        searchObj.meta.resultGrid.showPagination = true;
-
-        if (!hasLogs) {
+        if (!searchFoundRows(searchObj)) {
           tabRunPending = "tab";
         }
       } else if (
@@ -5023,10 +5019,7 @@ export default defineComponent({
       if (tabRunPending) autoRun.request(tabRunPending);
 
       if (searchObj.meta.logsVisualizeToggle === "logs") {
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        if (hasLogs) {
+        if (searchFoundRows(searchObj)) {
           searchObj.data.histogram.chartParams.title = getHistogramTitle();
           searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
         }
@@ -5088,6 +5081,26 @@ export default defineComponent({
       () => isNonLogsStream.value && LOGS_ONLY_VIEWS.includes(searchObj.meta.logsVisualizeToggle),
       (stranded) => {
         if (stranded) onLogsVisualizeToggleUpdate("logs");
+      },
+      { immediate: true },
+    );
+
+    // A Command K view pick goes through the toolbar's own handler, so its guards still apply.
+    // The nonce goes first: the handler writes the URL from the current query and would carry it.
+    const ownRouteName = router.currentRoute?.value?.name;
+    watch(
+      () => {
+        const query = router.currentRoute?.value?.query ?? {};
+        return [query.logs_visualize_toggle, query.palette_intent] as const;
+      },
+      async ([view, picked]) => {
+        if (view === undefined || typeof picked !== "string") return;
+        if (router.currentRoute.value.name !== ownRouteName) return;
+        const { palette_intent: _intent, ...rest } = router.currentRoute.value.query;
+        await router.replace({ query: rest });
+        if (view !== searchObj.meta.logsVisualizeToggle && AWAY_TABS.includes(String(view))) {
+          onLogsVisualizeToggleUpdate(view);
+        }
       },
       { immediate: true },
     );

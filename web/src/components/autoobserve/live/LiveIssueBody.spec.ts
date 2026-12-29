@@ -23,6 +23,8 @@ import incidents from "@/services/incidents";
 import type { AutoObserveIncidentItem } from "@/services/autoobserve";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
+import IssueSignal from "./IssueSignal.vue";
+import { issueEndUs, issueStreams } from "./issueModel";
 import LiveIssueBody from "./LiveIssueBody.vue";
 
 const push = vi.fn();
@@ -152,13 +154,22 @@ const originalConfig = store.state.zoConfig;
 const originalEnterprise = config.isEnterprise;
 let wrappers: ReturnType<typeof mount>[] = [];
 
-const mountBody = async (it: AutoObserveIncidentItem = item(), initialTab = "overview") => {
+const mountBody = async (
+  it: AutoObserveIncidentItem = item(),
+  initialTab = "overview",
+  stubs: Record<string, boolean> = {},
+) => {
   const w = mount(LiveIssueBody, {
     props: { item: it, initialTab: initialTab as never },
     attachTo: document.body,
     global: {
       plugins: [i18n, store],
-      stubs: { IssueSignal: true, IncidentTimeline: true, IncidentAlertTriggersTable: true },
+      stubs: {
+        IssueSignal: true,
+        IncidentTimeline: true,
+        IncidentAlertTriggersTable: true,
+        ...stubs,
+      },
     },
   });
   wrappers.push(w);
@@ -229,20 +240,36 @@ describe("LiveIssueBody", () => {
       expect(Number(route.query.from)).toBe(US - 3_600_000_000);
     });
 
-    it("opening the drawer asks for the incident and its events once, and charts nothing extra", async () => {
-      const w = await mountBody(item({ members: [member("pay_api"), member("b", 2)] }));
+    it("opening the drawer from a list row reuses the row's usual level; analysis and graph share one more call", async () => {
+      const issue = item({ members: [member("pay_api"), member("b", 2)] });
+      const row = mount(IssueSignal, {
+        props: {
+          stream: issueStreams(issue)[0],
+          anchorUs: issue.finding.first_seen_at,
+          endUs: issueEndUs(issue),
+          active: issue.incident.status !== "resolved",
+        },
+        global: { plugins: [i18n, store] },
+      });
+      wrappers.push(row);
+      await flushPromises();
+      expect(vol.streams).toHaveBeenCalledTimes(1);
+      expect(vol.streams.mock.calls[0][1]).toEqual(["logs/pay_api"]);
+      const w = await mountBody(issue, "overview", { IssueSignal: false });
       expect(get).toHaveBeenCalledTimes(1);
       expect(getEvents).toHaveBeenCalledTimes(1);
-      expect(api.fetch).not.toHaveBeenCalled();
-      expect(vol.streams).not.toHaveBeenCalled();
-      await openTab(w, "analysis");
-      expect(api.fetch).toHaveBeenCalledTimes(2);
+      expect(api.fetch).toHaveBeenCalledTimes(1);
       expect(vol.streams).toHaveBeenCalledTimes(1);
-      expect(vol.streams.mock.calls[0][1]).toEqual(["logs/pay_api", "logs/b"]);
+      await openTab(w, "analysis");
+      expect(vol.streams).toHaveBeenCalledTimes(2);
+      expect(vol.streams.mock.calls[1][1]).toEqual(["logs/pay_api", "logs/b"]);
+      await openTab(w, "graph");
+      await w.get(sel("autoobserve-unfold-card-stream:logs/b")).trigger("click");
+      await flushPromises();
       await openTab(w, "overview");
       await openTab(w, "analysis");
       expect(api.fetch).toHaveBeenCalledTimes(2);
-      expect(vol.streams).toHaveBeenCalledTimes(1);
+      expect(vol.streams).toHaveBeenCalledTimes(2);
       expect(get).toHaveBeenCalledTimes(1);
     });
   });

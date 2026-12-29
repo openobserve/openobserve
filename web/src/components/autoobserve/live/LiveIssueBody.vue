@@ -155,6 +155,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :stream="unfoldCardStream(card, streams)"
           :anchor-us="item.finding.first_seen_at"
           :end-us="issueEndUs(item)"
+          :volume-streams="compared"
           :active="item.incident.status !== 'resolved'"
           size="card"
           data-test="autoobserve-unfold-signal"
@@ -441,6 +442,8 @@ const openUnfold = (cardId: string) => {
   tab.value = "graph";
 };
 
+// Graph cards share this call once Analysis has made it; the overview keeps the lead-only call the
+// Issues list and paged rows already made for the same window.
 const compared = computed(() =>
   analysisSeen.value && !service.value ? streams.value.slice(0, COMPARISON_CAP) : [],
 );

@@ -991,6 +991,7 @@ import {
   useRecentSearchesList,
 } from "@/composables/queryHistory/useRecentSearches";
 import { useRecentFilterSuggestions } from "@/composables/queryHistory/useRecentFilterSuggestions";
+import { useRecentSearchesIntent } from "@/composables/queryHistory/recentSearchesIntent";
 import {
   recentQueryList,
   recentsOpenAfterEdit,
@@ -1244,6 +1245,7 @@ export default defineComponent({
       recentDrawerRef.value?.show(status);
       return true;
     };
+    useRecentSearchesIntent(router, openRecentSearches);
 
     const applyRecentExample = (query: string) => {
       searchObj.data.editorValue = query;
@@ -2083,6 +2085,8 @@ export default defineComponent({
         title: t("search.deleteSavedView"),
         messageKeypath: "search.deleteSavedViewConfirm",
         messageName: view.view_name,
+        confirmLabel: t("common.delete"),
+        focusCancel: true,
         confirmVariant: "destructive",
       });
       if (!confirmed) return;
