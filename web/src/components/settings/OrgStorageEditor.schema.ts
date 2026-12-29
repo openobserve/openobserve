@@ -70,8 +70,13 @@ export const makeOrgStorageEditorSchema = (t: (_key: string) => string) =>
           require("service_account_name", "storage_settings.serviceAccountEmailRequired");
           {
             const sa = val.service_account_name.trim();
-            // A secret ref resolves to the email on the server, so only literal values are checked.
-            if (sa && !hasRef(sa) && !EMAIL_RE.test(sa)) {
+            if (hasRef(sa)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["service_account_name"],
+                message: t(REFUSED_FIELD_KEY),
+              });
+            } else if (sa && !EMAIL_RE.test(sa)) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ["service_account_name"],

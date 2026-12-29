@@ -24,7 +24,7 @@ pub mod watch;
 
 use std::{collections::HashMap, sync::LazyLock};
 
-pub use checks::{StorageProviderPolicy, enforce_checks};
+pub use checks::{StorageProviderPolicy, enforce_checks, validate_fields};
 use config::meta::secret_refs::mentions_secrets;
 pub use db::get_for_org;
 use infra::{

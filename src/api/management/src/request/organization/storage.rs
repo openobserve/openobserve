@@ -42,7 +42,7 @@ struct GetOrgStorageResponse {
 
 fn enforce_checks(provider: ProviderType, data: String) -> Result<String, anyhow::Error> {
     let cfg = o2_enterprise::enterprise::common::config::get_config();
-    openobserve_org_storage::enforce_checks(
+    let data = openobserve_org_storage::enforce_checks(
         provider,
         data,
         &openobserve_org_storage::StorageProviderPolicy {
@@ -51,7 +51,9 @@ fn enforce_checks(provider: ProviderType, data: String) -> Result<String, anyhow
             region: &cfg.org_storage.region,
             server_url: &cfg.org_storage.server_url,
         },
-    )
+    )?;
+    openobserve_org_storage::validate_fields(provider, &data)?;
+    Ok(data)
 }
 
 /// Store a key credential in db

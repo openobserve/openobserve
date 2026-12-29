@@ -445,7 +445,7 @@ describe("OrgStorageEditor", () => {
       expect(paths).toContain("service_account_name");
     });
 
-    it("rejects a service account that is not an email, but accepts an email or a secret ref", () => {
+    it("accepts a service account email and rejects a non-email or a secret ref", () => {
       const schema = makeOrgStorageEditorSchema((k: string) => k);
       const parse = (sa: string) =>
         schema.safeParse({
@@ -461,7 +461,15 @@ describe("OrgStorageEditor", () => {
         "storage_settings.serviceAccountEmailInvalid",
       );
       expect(parse("sa@my-project.iam.gserviceaccount.com").success).toBe(true);
-      expect(parse("{{secrets.gcp_sa}}").success).toBe(true);
+      for (const sa of [
+        "{{secrets.gcp_sa}}",
+        "{{secrets.gcp_sa}}@my-project.iam.gserviceaccount.com",
+      ]) {
+        const ref = parse(sa);
+        expect(ref.success ? [] : ref.error.issues.map((iss: any) => iss.message)).toEqual([
+          "secrets.ref.error.fieldRefused",
+        ]);
+      }
     });
 
     it("does not call create when the service account is not an email", async () => {
