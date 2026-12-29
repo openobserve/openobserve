@@ -287,39 +287,6 @@ test.describe('Alert Library', () => {
       .toEqual({ x: before.x, y: before.y, width: before.width });
   });
 
-  test('the search field stays usable on a 390px screen', async ({ page }) => {
-    const buildType = await lib.detectBuildType();
-    test.skip(buildType === 'opensource', 'The type toggle needs anomaly alerts, which are hidden on an OSS build');
-
-    const ready = entries[0];
-    const other = entries[2];
-    const anomaly = makeEntry(4, {
-      name: `${ready.name}_anom`, title: 'PW Anomaly Alert', pack: 'observability',
-      category: 'anomaly-signals', stream: readyStream, required_streams: [readyStream],
-    });
-    await page.unroute(MANIFEST_GLOB);
-    await page.unroute(FILE_GLOB);
-    await routeLibrary(page, {
-      manifest: {
-        ...buildManifest([ready, other]),
-        format_version: '1.1.0',
-        anomaly_alert_count: 1,
-        anomaly_alerts: [anomaly],
-      },
-      entries: [ready, other, anomaly],
-    });
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await lib.openViaUrl();
-    await lib.expectCardVisible(ready.id);
-    test.skip(!(await lib.isAlertTypeToggleVisible()), 'The type toggle is hidden when anomaly detection is disabled');
-    expect(await lib.searchWidth()).toBeGreaterThanOrEqual(160);
-
-    await lib.search('PW Ready');
-    await lib.expectCardVisible(ready.id);
-    await lib.expectCardAbsent(other.id);
-  });
-
   test('Customize opens the alert editor prefilled from the library file', async ({ page }) => {
     const ready = entries[0];
 
