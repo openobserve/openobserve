@@ -214,9 +214,16 @@ test.describe("Logs and Traces follow in-app links and history (#16952)", () => 
         new URL(page.url()).searchParams.get("query") ?? "",
         "the URL must not carry the previous filter",
       ).toBe("");
-      await pm.tracesPage.runSearch();
       await expect
         .poll(() => sent.length, {
+          timeout: 60000,
+          message: "The link must run its landing search",
+        })
+        .toBeGreaterThan(0);
+      const ran = pm.tracesPage.trackTraceSearchFilters(TRACES_STREAM);
+      await pm.tracesPage.runSearch();
+      await expect
+        .poll(() => ran.length, {
           timeout: 60000,
           message: "Run must send a traces search",
         })
