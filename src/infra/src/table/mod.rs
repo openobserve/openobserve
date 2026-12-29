@@ -69,7 +69,6 @@ pub mod enrichment_table_urls;
 pub mod enrichment_tables;
 pub mod entity;
 pub mod eval_job_states;
-pub mod evaluation_watermarks;
 pub mod external_alerts;
 pub mod external_identity_links;
 pub mod fleet_collectors;
