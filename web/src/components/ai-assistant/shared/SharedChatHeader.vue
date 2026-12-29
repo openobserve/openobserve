@@ -34,7 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div
-      class="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3 max-md:flex-col max-md:items-stretch"
+      class="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3 max-md:flex-col max-md:flex-nowrap max-md:items-stretch"
     >
       <div class="flex min-w-0 flex-1 flex-col gap-1">
         <h1
@@ -70,7 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        class="flex shrink-0 flex-wrap items-center gap-2 max-md:w-full"
+        class="flex shrink-0 flex-wrap items-center gap-2 max-md:w-full max-md:flex-nowrap max-md:justify-end"
         data-test="assistant-shared-actions"
       >
         <template v-if="viewer === 'checking'" />

@@ -1360,6 +1360,11 @@
     "unknownError": "Bilinmeyen hata",
     "selectedLabel": "seçili",
     "selectToFilter": "Filtre Seç",
+    "updatingCounts": "Sayımlar güncelleniyor…",
+    "refreshStaleCounts": "Sayımlar önceki bir çalıştırmadan geliyor. Sayımları yenile",
+    "retryCountsRefresh": "Sayımlar güncellenemedi. Tekrar dene",
+    "staleCountsAnnouncement": "{count} alanın sayımları önceki bir çalıştırmadan | {count} alanın sayımları önceki bir çalıştırmadan",
+    "failedCountsAnnouncement": "{count} alanın sayımları güncellenemedi | {count} alanın sayımları güncellenemedi",
     "clearSelection": "Seçimi temizle",
     "includeModeHint": "Dahil modu (=)",
     "excludeModeHint": "Hariç modu (≠)",
@@ -1499,6 +1504,7 @@
     "shareLink": "Bağlantıyı Paylaş",
     "downloadTable": "Mevcut sayfayı indir",
     "patternsPartialResult": "Desenler, seçilen zaman aralığının bir kısmından oluşturuldu.",
+    "patternsVrlIgnored": "VRL fonksiyonu uygulanmıyor. Desenler orijinal günlüklerden oluşturulur.",
     "customRange": "Özel aralık için sonuçları indir",
     "initialNumber": "İlk Numara",
     "range": "Kayıt Sayısı",
@@ -1810,6 +1816,9 @@
     "histogramTitleWithScan": "{start} - {end} / {total} olay, {took} ms içinde gösteriliyor. ({scanLabel}: {scanSize})",
     "recordsChip": "{start} - {end} / {total} olay",
     "recordsChipShort": "{start}–{end} / {total}",
+    "hiddenRowsChip": "{count} satır gösterilmiyor | {count} satır gösterilmiyor",
+    "rowsDroppedByVrl": "VRL fonksiyonu {count} satırı çıkardı. Tam sayfalar almak için bunun yerine SQL WHERE içinde filtreleyin. | VRL fonksiyonu {count} satırı çıkardı. Tam sayfalar almak için bunun yerine SQL WHERE içinde filtreleyin.",
+    "rowsAllNull": "{count} satırda yalnızca NULL değerleri vardı. | {count} satırda yalnızca NULL değerleri vardı.",
     "tookChip": "{took} ms",
     "scanSize": "Tarama Boyutu",
     "deltaScanSize": "Delta Tarama Boyutu",
@@ -9623,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Seçili klasör için panolar yüklenemedi.",
+      "folderNotFound": "Bu klasör bulunamadı. Varsayılan klasör gösteriliyor.",
       "pleaseWait": "Lütfen bekleyin...",
       "copySuffix": "{title} - Kopya",
       "duplicatedSuccessfully": "Pano başarıyla çoğaltıldı.",
@@ -10010,6 +10020,9 @@
       "functionErrorChip": "Fonksiyon hatası",
       "functionErrorTitle": "VRL fonksiyonu başarısız oldu",
       "functionErrorBody": "Fonksiyonun başarısız olduğu satırlar dönüştürülmeden gösterilir.",
+      "queryFailedChip": "{count} sorgu başarısız | {count} sorgu başarısız",
+      "queryFailedTitle": "Bazı sorgular başarısız oldu",
+      "queryFailedBody": "Grafik yalnızca sonuç döndüren sorguları gösterir.",
       "returnLinksChip": "{count} dönüş bağlantısı | {count} dönüş bağlantısı",
       "returnLinksTitle": "Döngüler dönüş düğümleri olarak gösterilir",
       "returnLinksBody": "{count} bağlantı önceki bir düğüme geri döndüğü için o düğümün ↩ kopyasında biter. | {count} bağlantı önceki düğümlere geri döndüğü için her biri kendi düğümünün ↩ kopyasında biter.",
@@ -11702,6 +11715,7 @@
       "firstFailure": "Kaydedilen ilk başarısızlık",
       "lastFailure": "Kaydedilen son başarısızlık",
       "lastSuccess": "Kaydedilen son başarı",
+      "lastFired": "Son tetiklenme",
       "lastEdit": "Son uyarı düzenlemesi",
       "errorSample": "Hata iletisi",
       "queryTimeLimit": "Sorgu süre sınırı",
@@ -11875,7 +11889,9 @@
       "insufficientShortClearGaps": "Bir toparlanma beklemesi önermek için çok az kısa düzelme var",
       "candidateNotAboveCurrent": "Öneri mevcut ayarın üzerinde değil veya hiçbir tetiklenmeyi kaldırmıyor",
       "silenceExceedsCap": "Bekleme süresi, önerilen en uzun beklemeyi aşan her tetiklenmeyi duraklatır; bu yüzden hiçbiri kısa sayılmaz",
-      "responseSignalUnusable": "Eksik bir yanıtı anlamak için kuruluşta kaydedilen yanıt çok az"
+      "responseSignalUnusable": "Eksik bir yanıtı anlamak için kuruluşta kaydedilen yanıt çok az",
+      "noDeliveryPath": "Hedef ve vaka yok, bu yüzden tetiklenmelerini yanıtlayacak kimse yok",
+      "superseded": "Bu uyarı için başka bir kart zaten bunu kapsıyor"
     },
     "notChecked": {
       "title": "Tanım kontrol edilmedi",
@@ -13371,9 +13387,9 @@
         "whyConfidence": "Neden bu güven",
         "whyBand": "Neden {band}",
         "nextLevel": "Sonraki seviye",
-        "agentSuggests": "Ajanın önerisi",
+        "agentSuggests": "Analiz şunu öneriyor:",
         "pageAction": {
-          "page": "Çağrı gönder",
+          "page": "Nöbetçiye çağrı gönder",
           "downgrade": "Seviye düşür",
           "suppress": "Bastır"
         },
@@ -13433,13 +13449,14 @@
         "copyHeading": "{title} · vaka analizi",
         "copyLink": "Bağlantı: {url}",
         "copyConfidence": "{band} güven · {reason}",
-        "copySuggests": "Aracı önerisi: {action}",
+        "copySuggests": "Analiz şunu öneriyor: {action}",
         "copyBlindSpots": "Kör noktalar: {list}",
         "runAt": "Çalıştırma {number} · {time}",
         "servicesMore": "{list} ve {count} tane daha",
         "copyOpenFinding": "Açık bulgu ({status}): {statement}",
         "copyTimes": "{zone} saat dilimindeki zamanlar",
-        "copyEvidence": "Kanıt"
+        "copyEvidence": "Kanıt",
+        "failedClassText": "{reason} Rapor yazılmadı; vakanın uyarıları ve grafiği etkilenmedi."
       },
       "rcaSummary": {
         "loading": "Analiz yükleniyor…",
@@ -15483,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Bu uyarı bir Security algılamasıdır. Sorgusu Sigma kuralından derlenir; bu nedenle kural, akış ve zamanlama, kuralı ve sorguyu uyumlu tutan Security bölümünde düzenlenir.",
-      "open": "Security'de düzenle"
+      "open": "Security'de düzenle",
+      "runsInSecurity": "Güvenlik algılamaları için çalıştırmalar Güvenlik bölümündedir.",
+      "openRuns": "Güvenlik'te Aç"
     },
     "form": {
       "warning": {
@@ -17276,7 +17295,7 @@
       "modeWorkspace": "Favoriler",
       "workspace": {
         "emptyScratchpadTitle": "Henüz favoriniz yok",
-        "emptyScratchpadDesc": "Metrikleri burada toplamak için Explore'da favorilerinize ekleyin (karttaki ★). Kalıcı hale getirmek istediğinizde Pano'ya dönüştürün."
+        "emptyScratchpadDesc": "Bunları burada toplamak için Keşfet'teki favorilerinize metrik ekleyin (karttaki ★). Saklamak için bunları bir gösterge panosuna dönüştürün."
       },
       "railsAriaLabel": "Metrik filtreleri",
       "filterByPrefix": "Ön eke göre filtrele",
@@ -17902,11 +17921,11 @@
         },
         "auto": {
           "label": "Otomatik",
-          "sentence": "AutoObserve, kendi başına uyarı sisteminizi sağlıklı tutar ve Geri Al ile size şunları bildirir: geçici uyarılar, vaka açma/kapama, gürültülü çağrıları bekletme, uyarı teslimatını düzeltme. Veri yolunuzdaki değişiklikler (işlem hatları, toplayıcılar) AutoObserve'ın kendinden emin olmasını ve bir kişinin onay vermesini gerektirir. Veri kaybına yol açabilecek her şey her zaman onay ister."
+          "sentence": "AutoObserve, Ask modunda olduğu gibi her değişiklikten önce sorar. Kendi başına hareket etme henüz kullanılamıyor."
         },
         "full": {
           "label": "Tam otopilot",
-          "sentence": "AutoObserve, kendinden emin olduğunda ve simülasyon temiz çıktığında veri yolunuzu da değiştirir. Veri kaybına yol açabilecek her şey yine de onay ister."
+          "sentence": "AutoObserve, Auto modunda olduğu gibi her değişiklikten önce sorar. Veri yolunuzu kendi başına değiştirme henüz kullanılamıyor."
         }
       },
       "setBy": "{name} tarafından {date} tarihinde {mode} olarak ayarlandı.",
@@ -19045,7 +19064,6 @@
     "openInTraces": "İzlerde Aç",
     "noLogsAvailableForService": "Bu hizmet için günlük yok",
     "noCorrelatedLogsFound": "Bu Span için ilişkili günlük bulunamadı",
-    "noLogStreamForTrace": "Bu iz için günlük içeren bir günlük akışı yok.",
     "openLogsTab": "Günlükler sekmesini aç",
     "findingLogsForTrace": "Bu iz için günlükler aranıyor…",
     "noData": {
@@ -19604,11 +19622,11 @@
       "loadMoreFailed": "Bu izin daha fazla span'ı yüklenemedi"
     },
     "traceTree": {
+      "childCount": "{count} alt öğe | {count} alt öğe",
       "clickToExpand": "Genişletmek için tıklayın",
       "clickToCollapse": "Daraltmak için tıklayın",
       "errorSpan": "Hata Span",
-      "httpStatus": "HTTP {status}",
-      "childCount": "{count} alt öğe | {count} alt öğe"
+      "httpStatus": "HTTP {status}"
     },
     "sessionDetails": {
       "missingSessionInfo": "URL'de eksik oturum id veya akış",
@@ -23303,6 +23321,12 @@
       "openHistory": "Arama geçmişini aç",
       "selectedRange": "Seçilen aralık"
     },
+    "vrlEmptyPage": {
+      "title": "Bu sayfada satır kalmadı",
+      "description": "VRL fonksiyonu bu sayfadaki tüm satırları çıkardı. Diğer sayfalarda hâlâ satır olabilir.",
+      "singlePageDescription": "VRL fonksiyonu bu sayfadaki tüm satırları çıkardı.",
+      "allNullDescription": "Bu sayfadaki tüm satırlarda yalnızca NULL değerleri vardı."
+    },
     "chunkedContent": {
       "loadMore": "Daha fazla yükle ({loaded}KB / {total}KB)",
       "showingChunk": "Toplam {total} parçadan {current} gösteriliyor"
@@ -26428,6 +26452,7 @@
       "anomalyDetectionClonedSuccessfully": "Anomali tespiti başarıyla kopyalandı",
       "errorWhileFetchingTemplates": "Şablonlar alınırken hata oluştu.",
       "errorWhileFetchingDestinations": "Hedefler getirilirken hata oluştu.",
+      "closeOpenFormFirst": "Başka bir form başlatmadan önce açık olan formu kapatın.",
       "failedToLoadAlertForEditing": "Uyarı düzenleme için yüklenemedi",
       "pleaseWaitWhileLoadingAlert": "Lütfen uyarı yüklenirken bekleyin...",
       "errorWhilePullingAlerts": "Uyarılar alınırken hata oluştu.",
@@ -27115,7 +27140,10 @@
       "minutes": "{count} dakika | {count} dakika",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Tüm klasörlerde SLO veya etiket ara",
+    "searchThisFolder": "Bu klasör",
+    "searchAllFolders": "Tüm klasörler"
   },
   "solutionSwitcher": {
     "title": "Çözüm",
@@ -30522,6 +30550,11 @@
     "deviceTestDisabled": "{device} şu anda çağrı alamıyor, bu nedenle test gönderilmedi",
     "deviceTestPushOff": "Bu dağıtım için mobil uygulama çağrı gönderme kapalı, bu nedenle test gönderilmedi",
     "deviceTestFailed": "{device} cihazına test gönderilemedi",
+    "deviceTestUnavailable": "Test {device} cihazına gönderilmedi: push hizmetine ulaşılamadı. Birkaç dakika sonra tekrar deneyin. Sorun devam ederse OpenObserve yöneticinize başvurun.",
+    "deviceTestLicenseExpired": "Test {device} cihazına gönderilmedi: bu sunucunun mobil push lisansının süresi doldu. OpenObserve yöneticinize başvurun.",
+    "deviceTestRateLimited": "Test {device} cihazına gönderilmedi: çok fazla test çağrısı gönderildi. Bir dakika bekleyip yeniden gönderin.",
+    "deviceTestTokenInvalid": "Test gönderilmedi: push hizmeti {device} cihazını reddetti. Üzerindeki OpenObserve uygulamasını kapatıp yeniden açın, ardından yeni bir test gönderin.",
+    "deviceTestNotSent": "Test {device} cihazına gönderilmedi: bu sunucu henüz push gönderemiyor. OpenObserve yöneticinize başvurun.",
     "deviceRemove": "Kaldır",
     "deviceRemoveAsk": "{device} kaldırılsın mı? Artık çağrı almaz.",
     "deviceRemoved": "{device} kaldırıldı",
@@ -31314,6 +31347,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} akış, {needed} günlük geçmişin {found} gününe sahip ve {date} tarihinde hazır. | {count} akış, {needed} günlük geçmişin en fazla {found} gününe sahip; ilki {date} tarihinde hazır.",
+        "foundUnderDay": "{count} akışın bir günden az geçmişi var ve {date} tarihinde hazır olacak. | {count} akışın bir günden az geçmişi var; ilki {date} tarihinde hazır olacak.",
         "retention": "{count} akış {needed} günden az veri tutuyor, bu yüzden AutoObserve olağan seviyesini öğrenemiyor. | {count} akış {needed} günden az veri tutuyor, bu yüzden AutoObserve olağan seviyelerini öğrenemiyor.",
         "noUsage": "{count} akışın AutoObserve tarafından öğrenilebilmesi için kullanım raporlaması gerekiyor. | {count} akışın AutoObserve tarafından öğrenilebilmesi için kullanım raporlaması gerekiyor.",
         "learned": "{days} günlük geçmişten öğrenildi.",
@@ -31351,7 +31385,8 @@
         "note": "{name} için veri yok uyarısı, bir inceleme listesinde. Siz ekleyene kadar hiçbir şey kaydedilmez. | En yoğun {count} için veri yok uyarıları, tek bir inceleme listesinde. Siz ekleyene kadar hiçbir şey kaydedilmez.",
         "nextNote": "Trafiğe göre sıradaki {count} için veri yok uyarıları, tek bir inceleme listesinde. Siz ekleyene kadar hiçbir şey kaydedilmez.",
         "next": "Sonraki {count} için uyarı ekle"
-      }
+      },
+      "alertsOffKey": "Algılayıcı bulundu, uyarılar kapalı"
     },
     "homeLive": {
       "andMore": "{count} tane daha",
@@ -31359,7 +31394,8 @@
       "cantSeeAction": "Kapsam boşluklarını gör",
       "allClearTitle": "{within} sorun yok",
       "allClearDesc": "AutoObserve {count} hizmeti izliyor ve hiçbir şey sizin müdahalenizi gerektirmedi. | AutoObserve {count} hizmeti izliyor ve hiçbir şey sizin müdahalenizi gerektirmedi.",
-      "allClearNone": "Müdahale gereken bir şey yok."
+      "allClearNone": "Müdahale gereken bir şey yok.",
+      "allClearPartial": "Sizin ilgilenmenizi gerektiren bir şey olmadı, ancak AutoObserve {count} hizmeti yalnızca kısmen izliyor. | Sizin ilgilenmenizi gerektiren bir şey olmadı, ancak AutoObserve {count} hizmeti yalnızca kısmen izliyor."
     },
     "title": "AutoObserve",
     "subtitle": "Verinizi gönderin. OpenObserve sorunları bulur ve en iyi neden değerlendirmesiyle birlikte size bildirir. Sessiz olduğunda, neleri kontrol ettiğini ve neleri göremediğini gösterir.",
@@ -31594,7 +31630,10 @@
         "service": "Hizmete göre",
         "place": "Konuma göre",
         "none": "Gruplandırılmadı"
-      }
+      },
+      "trafficPerHour": "Olay/sa",
+      "coveringAlerts": "Henüz hiçbir kontrolü kapsayan uyarı yok | Bazı kontrolleri kapsayan 1 uyarı | Bazı kontrolleri kapsayan {count} uyarı",
+      "trafficTooltip": "Bu hizmetin sahip olduğu akışlarda saatlik olay sayısı. Diğer hizmetlerle paylaştığı akışlar sayılmaz."
     },
     "activity": {
       "before": "Önce",
@@ -31604,8 +31643,8 @@
     "analysis": {
       "verdict": "Karar",
       "unconfirmed": "Henüz doğrulanmadı",
-      "lasted": "{count} dk sürdü",
-      "soFar": "şu ana kadar {count} dk",
+      "lasted": "{duration} sürdü",
+      "soFar": "Şu ana kadar {duration}",
       "checked": "Neleri kontrol ettim",
       "verdicts": {
         "confirmed": "Doğrulandı",
@@ -31721,7 +31760,8 @@
       "page": {
         "unrouted": "Kimseye çağrı gönderilmedi",
         "failed": "Çağrı gönderme başarısız",
-        "pending": "Çağrı henüz onaylanmadı"
+        "pending": "Çağrı henüz onaylanmadı",
+        "budgeted": "Çağrı gönderilmedi"
       },
       "logs": {
         "title": "{stream} akışının satırlarını Günlükler'de gör",
@@ -31770,7 +31810,8 @@
         "usual": "{stream}, olağan seviye",
         "partialFailed": "{streams} yüklenemedi, bu yüzden çubuğu yok. | {streams} yüklenemedi, bu yüzden çubukları yok.",
         "partialDenied": "{streams} okuma izniniz yok, bu yüzden çubuğu yok. | {streams} okuma izniniz yok, bu yüzden çubukları yok.",
-        "usualFailed": "Olağan seviye yüklenemedi, bu yüzden sağlıklı çubuklar başlamadan önceki veya bittikten sonraki satırları kullanıyor."
+        "usualFailed": "Olağan seviye yüklenemedi, bu yüzden sağlıklı çubuklar başlamadan önceki veya bittikten sonraki satırları kullanıyor.",
+        "usualSlow": "Normal seviye hâlâ okunuyor…"
       },
       "timeline": {
         "detected": "AutoObserve fark etti",
@@ -31817,13 +31858,13 @@
       "triggersNote": "Bu tetiklenmeleri AutoObserve kendisi oluşturdu, bu nedenle açılacak bir uyarı kuralı yok.",
       "usual": {
         "line": "Olağan seviye",
-        "band": "Olağan aralık",
-        "outside": "Olağan aralığın dışında",
+        "band": "AutoObserve bu aralığın dışını işaretler",
+        "outside": "İşaretlendi",
         "unavailable": "Bu sunucuda olağan seviye kullanılamıyor.",
         "failed": "Olağan seviye yüklenemedi.",
-        "denied": "{stream} akışının olağan seviyesini okuma izniniz yok.",
+        "denied": "{stream} akışının normal seviyesini okuma izniniz yok.",
         "presenceOnly": "AutoObserve yalnızca {stream} akışının veri gönderip göndermediğini izler, bu yüzden olağan seviyesi yok.",
-        "warmup": "AutoObserve hâlâ {stream} akışının olağan seviyesini öğreniyor.",
+        "warmup": "AutoObserve, {stream} akışının normal seviyesini hâlâ öğreniyor.",
         "irregular": "{stream}, olağan bir düzey için fazla düzensiz.",
         "noData": "AutoObserve'un {stream} için henüz geçmişi yok, bu yüzden olağan bir düzeyi yok.",
         "approximate": "Olağan düzey yaklaşıktır: geçmişinin bir kısmı eksik."
@@ -31904,7 +31945,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "Hiçbir hizmet {state} değil",
-      "filterHidesSearch": "{count} hizmet “{query}” ile eşleşiyor, ancak {state} değil | {count} hizmet “{query}” ile eşleşiyor, ancak hiçbiri {state} değil"
+      "filterHidesSearch": "{count} hizmet “{query}” ile eşleşiyor, ancak {state} değil | {count} hizmet “{query}” ile eşleşiyor, ancak hiçbiri {state} değil",
+      "streamMore": "{name} ve {count} akış daha | {name} ve {count} akış daha"
     },
     "cell": {
       "noClass": "AutoObserve bu sinyali henüz denetlemiyor",
@@ -31914,9 +31956,12 @@
         "silent": "{signal}: {monitor} eşleşiyor, ancak kimseye bildirim göndermiyor | {signal}: {monitor} eşleşiyor, ancak kimseye bildirim göndermiyorlar",
         "blind": "{signal}: {monitor} eşleşiyor, ancak verisini göremiyor | {signal}: {monitor} eşleşiyor, ancak verilerini göremiyorlar",
         "unmapped": "{signal}: {monitor} eşleşebilir, ancak kapsamı bir hizmete bağlanamadı | {signal}: {monitor} eşleşebilir, ancak kapsamları bir hizmete bağlanamadı",
-        "none": "{signal}: bunu izleyen uyarı yok"
+        "none": "{signal}: bunu izleyen uyarı yok",
+        "alertsOff": "{signal}: {monitor} eşleşmesi var, ancak uyarıları kapalı | {signal}: {monitor} eşleşmeleri var, ancak uyarıları kapalı"
       },
-      "added": "Eklendi"
+      "added": "Eklendi",
+      "na": "yok",
+      "noTraces": "Bu hizmet iz göndermiyor, bu yüzden izlenecek gecikme yok"
     },
     "drawer": {
       "moreChecks": "Diğer denetimler",
@@ -31999,7 +32044,10 @@
         "alertStreamGone": "{monitor} sürekli başarısız oluyor çünkü akışı mevcut değil",
         "alertFieldGone": "{monitor} sürekli başarısız oluyor çünkü kullandığı bir alan mevcut değil",
         "other": "Bu sayfanın henüz gösteremediği bir şey buldum",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} uyarıları kapalı",
+        "silentAlertsOffNext": "Uyarılarını yeniden açın.",
+        "blindEmptyScopeFired": "{monitor} son zamanlarda hiçbir satırla eşleşmedi"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32011,8 +32059,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "Kalibrasyon çalıştırmasından: {ago}",
-      "neverFired": "Hiç tetiklenmedi",
-      "lastFired": "Son tetiklenme: {time}",
+      "neverFired": "Hiç tetiklenmedi.",
+      "lastFired": "Son tetiklenme {time}.",
       "accept": "Kabul et",
       "dismiss": "Yoksay",
       "accepted": "Bu önizlemede kabul edildi; hiçbir şey gönderilmedi",
@@ -32131,7 +32179,6 @@
         "stream_drop": "{stream} ({type}) hacmi keskin şekilde düştü",
         "stream_rise": "{stream} ({type}) hacmi keskin şekilde arttı"
       },
-      "opened": "Vaka {when} açıldı",
       "openIncident": "Vakayı aç",
       "viewAnalysis": "Analizi görüntüle",
       "newFindings": "{count} yeni bulgu | {count} yeni bulgu",
@@ -32147,7 +32194,13 @@
         "notRunDetail": "Henüz hiçbir analiz başlatılmadı. Başlatmak için vakayı açın.",
         "disabledDetail": "Bu dağıtım için yapay zeka analizi kapalı.",
         "offOther": "Bu vaka için otomatik analiz çalışmadı.",
-        "failedDetail": "Analiz tamamlanmadan durdu. Ayrıntılar için görüntüleyin."
+        "failedDetail": "Analiz tamamlanmadan durdu. Ayrıntılar için görüntüleyin.",
+        "failure": {
+          "provider_out_of_credit": "Yapay zeka sağlayıcısının hesabında kredi kalmadı, bu yüzden analiz durdu. Bir yönetici kredi ekleyip yeniden çalıştırabilir.",
+          "provider_unavailable": "Yapay zeka sağlayıcısı yanıt vermedi, bu yüzden analiz durdu. Birkaç dakika içinde yeniden çalıştırın.",
+          "timed_out": "Analiz tamamlanmadan süresi doldu. Devam etmek için yeniden çalıştırın.",
+          "interrupted": "Analiz tamamlanmadan kesintiye uğradı. Devam etmek için yeniden çalıştırın."
+        }
       },
       "empty": {
         "title": "Henüz kimseye çağrı gönderilmedi",
@@ -32160,7 +32213,9 @@
       "loading": "Çağrı gönderilen bulgular yükleniyor…",
       "loaded": "Çağrı gönderilen bulgular yüklendi",
       "subtitleWho": "Vaka açan bulgular, kime çağrı gönderildiği ve analizi.",
-      "routing": "Nöbet yönlendirmesini ayarla"
+      "routing": "Nöbet yönlendirmesini ayarla",
+      "started": "{when} başladı",
+      "openedLater": "Vaka {gap} sonra açıldı"
     },
     "issues": {
       "searchPlaceholder": "Ne olduğunu veya bir akışı arayın",
@@ -32169,7 +32224,7 @@
         "severity": "Önem derecesi",
         "status": "Durum",
         "stream": "Akış",
-        "opened": "Açılma",
+        "opened": "Başladı",
         "analysis": "Analiz",
         "page": "Kime çağrı gönderildi"
       },
@@ -32184,7 +32239,8 @@
       "page": {
         "unrouted": "Kimseye çağrı gönderilmedi",
         "failed": "Çağrı gönderme başarısız",
-        "pending": "Henüz onaylanmadı"
+        "pending": "Henüz onaylanmadı",
+        "budgeted": "Çağrı gönderilmedi: günlük çağrı limitine ulaşıldı"
       },
       "today": "Bugün",
       "yesterday": "Dün",
@@ -32197,8 +32253,17 @@
         "offOther": "Bu vakalar için otomatik analiz çalışmadı.",
         "disabled": "Bu dağıtım için yapay zeka analizi kapalı.",
         "notRun": "Henüz hiçbir analiz başlatılmadı. Başlatmak için bir vaka açın.",
-        "failed": "Bu analizler tamamlanmadan durdu. Ayrıntılar için birini görüntüleyin."
-      }
+        "failure": {
+          "provider_out_of_credit": "Yapay zeka sağlayıcısının hesabında kredi kalmadı. Bir yönetici kredi ekleyip bunları yeniden çalıştırabilir.",
+          "provider_unavailable": "Yapay zeka sağlayıcısı yanıt vermedi. Birkaç dakika içinde bunları yeniden çalıştırın.",
+          "timed_out": "Süreleri doldu. Devam etmek için bunları yeniden çalıştırın.",
+          "interrupted": "Kesintiye uğradılar. Devam etmek için bunları yeniden çalıştırın.",
+          "other": "Ayrıntılar için birini görüntüleyin."
+        },
+        "stopped": "{total} analizden {count} tanesi tamamlanmadan durdu."
+      },
+      "missing": "Bu sorun kullanılamıyor. Silinmiş olabilir veya AutoObserve onu açmadı.",
+      "missingFailed": "Bu sorun yüklenemedi."
     },
     "surfaces": {
       "changes": {
@@ -32274,7 +32339,8 @@
       "emptyDescNoDate": "AutoObserve bir akışı değerlendirmek için {days} günlük geçmişe ihtiyaç duyar. Şu anda {count} akış öğreniliyor. | AutoObserve bir akışı değerlendirmek için {days} günlük geçmişe ihtiyaç duyar. Şu anda {count} akış öğreniliyor.",
       "until": "Öğrenme bitişi: {date} · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "{total} akıştan {count} tanesi {date} tarihine kadar öğreniliyor | {total} akıştan {count} tanesi {date} tarihine kadar öğreniliyor"
     }
   },
   "autoobserve2": {
@@ -32879,7 +32945,7 @@
       "picked": "✓ Seçildi",
       "privateChannel": "Özel",
       "alertRoutes": "{count} uyarı rotası buraya gönderir | {count} uyarı rotası buraya gönderir",
-      "lastDigest": "Son özet {when}: {counts}.",
+      "lastDigest": "Son özet {when} tarihinde yayınlandı: {counts}.",
       "lastDigestIn": "Son özet {when}, {channel} kanalında.",
       "lastDigestNoCounts": "Son özet {when}.",
       "openLastDigest": "Son özeti aç",
@@ -35014,7 +35080,7 @@
       "why": "{total} çalıştırmadan {failed} tanesi {time} tarihinden beri {errorType} ile başarısız oldu; son başarılı çalıştırma {lastGood} idi. | {total} çalıştırmadan {failed} tanesi {time} tarihinden beri {errorType} ile başarısız oldu; son başarılı çalıştırma {lastGood} idi.",
       "whyNever": "{total} çalıştırmadan {failed} tanesi {time} tarihinden beri başarısız oldu, bu yüzden tetiklenemiyor. | {total} çalıştırmadan {failed} tanesi {time} tarihinden beri başarısız oldu, bu yüzden tetiklenemiyor.",
       "whyCount": "{total} çalıştırmadan {failed} tanesi son kalibrasyon penceresinde başarısız oldu. | {total} çalıştırmadan {failed} tanesi son kalibrasyon penceresinde başarısız oldu.",
-      "whyEmptyScope": "Son {window} içinde filtreleriyle eşleşen satır olmadı, bu yüzden tetiklenemiyor.",
+      "whyEmptyScope": "Son {window} içinde filtreleriyle eşleşen satır olmadı.",
       "whyNoDestination": "Son kalibrasyon penceresinde {count} kez tetiklendi ve kimseye bildirim gönderilmedi. | Son kalibrasyon penceresinde {count} kez tetiklendi ve kimseye bildirim gönderilmedi.",
       "nextNoDestination": "Kimin bildirim alacağını seçin.",
       "nextNotifyFailed": "Hedefini kontrol edin.",
@@ -35025,7 +35091,8 @@
         "resource_timeout": "zaman aşımları",
         "resource_memory": "bellek yetersizliği hataları",
         "other": "hatalar"
-      }
+      },
+      "whyEmptyScopeFired": "Son {window} içinde filtreleriyle eşleşen satır olmadı; en son {time} tetiklendi."
     },
     "note": {
       "reviewQuery": "Uyarı düzenleyicisini sorguda açar. Kaydedene kadar hiçbir şey kaydedilmez.",
@@ -35039,7 +35106,7 @@
       "addHeartbeat": "Uyarı formunu işin kendi zamanlamasına göre doldurulmuş olarak açar. Kaydedene kadar hiçbir şey kaydedilmez.",
       "reviewAndAdd": "AutoObserve'un doldurduğu {count} uyarıdan oluşan bir liste açar. Uyarıları ekle'ye tıklayana kadar hiçbir şey kaydedilmez. | AutoObserve'un doldurduğu {count} uyarıdan oluşan bir liste açar. Uyarıları ekle'ye tıklayana kadar hiçbir şey kaydedilmez.",
       "chooseWho": "Uyarı düzenleyicisini kimin bildirim alacağı bölümünde açar. Kaydedene kadar hiçbir şey kaydedilmez.",
-      "openSourceLogs": "Günlükler'i {source} kaynağının son satırları üzerinde, durmasından 6 saat öncesinden başlayarak açar.",
+      "openSourceLogs": "Günlükler'i {source} öğesinin son satırlarında, durmasından 6 saat öncesinden itibaren açar.",
       "addSynthetic": "Sentetik kontrol formunu doldurulmuş olarak açar. Kaydedene kadar hiçbir şey kaydedilmez.",
       "setUpKubernetes": "Kubernetes kurulumunu kendi kümesi için açar."
     },
@@ -35172,7 +35239,8 @@
         "checking": "{count} uyarıdan {waiting} tanesi kontrol ediliyor… | {count} uyarıdan {waiting} tanesi kontrol ediliyor…",
         "both": "{count} uyarıdan {checking} tanesi kontrol ediliyor ve {measuring} tanesi ölçülüyor…",
         "skip": "Atlamak için şimdi ekle. | Atlamak için şimdi ekle."
-      }
+      },
+      "streamScope": "{stream}, yalnızca {scope}"
     },
     "decisions": {
       "reasons": {
@@ -35390,7 +35458,8 @@
         "missingAlert": "Eksik uyarı",
         "notifiesNoOne": "Kimseye bildirim göndermiyor",
         "stoppedSending": "Göndermeyi durdurdu",
-        "dataQuality": "Veri kalitesi"
+        "dataQuality": "Veri kalitesi",
+        "alertsOff": "Uyarılar kapalı"
       },
       "traffic": {
         "handles": "Saatte yaklaşık {count} olay işliyor.",
@@ -35415,7 +35484,9 @@
       },
       "detail": {
         "noAlert": "{check}: uyarı yok.",
-        "cantMeasure": "{check}: henüz ölçülemiyor, {service} hiç iz göndermiyor."
+        "cantMeasure": "{check}: henüz ölçülemiyor, {service} hiç iz göndermiyor.",
+        "alertsOff": "{check}: dedektörünün uyarıları kapalı.",
+        "notifiesNoOne": "{check}: {monitor} hiç kimseye bildirim göndermiyor."
       },
       "coverage_gap": {
         "headline": "{service} için hiçbir izleme yok",
@@ -35425,28 +35496,38 @@
         "groupAdded": "{count} hizmet için uyarı eklendi | {count} hizmet için uyarı eklendi",
         "groupHeadline": "{count} hizmet için hiçbir izleme yok",
         "groupTraffic": "Birlikte saatte yaklaşık {count} olay işliyorlar.",
-        "groupNext": "AutoObserve'un hazırladığı uyarıyı ekleyin. | AutoObserve'un hazırladığı {count} uyarıyı tek bir listede, takıma göre gruplanmış olarak ekleyin."
+        "groupNext": "AutoObserve'un hazırladığı uyarıyı ekleyin. | AutoObserve'un hazırladığı {count} uyarıyı tek bir listede, takıma göre gruplanmış olarak ekleyin.",
+        "headlineAlertsOff": "{service} üzerindeki dedektör için uyarılar kapalı",
+        "headlineNotifiesNoOne": "{service} üzerindeki {monitor} hiç kimseye bildirim göndermiyor",
+        "headlineQuiet": "{service} için uyarılar kapalı veya hiç kimseye bildirim göndermiyor"
       },
       "no_absence_check": {
         "why": "{service} göndermeyi durdurursa hiçbir uyarı tetiklenmez.",
         "why_weak": "Bunu yalnızca {monitor} fark eder, o da tüm akışı izliyor.",
-        "why_blind": "{monitor} fark eder, ancak {service} verilerini göremiyor.",
+        "why_blind": "{monitor} fark edebilirdi ancak {service} öğesinden gelen verileri göremiyor.",
         "whySilent": "{monitor} {service} durduğunda fark eder, ancak kimseye bildirim göndermiyor.",
         "next": "Veri yok uyarısı ekleyin: {service} {minutes} dakika boyunca hiçbir şey göndermezse tetiklenir.",
         "nextSilent": "Ona bildirim gönderecek birini tanımlayın."
       },
       "coverage_lost": {
         "why": "Onu izleyen uyarılarda bir şey değişti.",
-        "next": "Tekrar ekleyin veya onu izleyen uyarıda neyin değiştiğini kontrol edin."
+        "next": "Tekrar ekleyin veya onu izleyen uyarıda neyin değiştiğini kontrol edin.",
+        "removed": "{alert} uyarısı kaldırıldı veya değiştirildi.",
+        "blind": "{alert} için {time} tarihinden beri veri yok.",
+        "blindNever": "{alert} için veri yok.",
+        "silent": "{alert} hiç kimseye bildirim göndermiyor.",
+        "weak": "{alert} artık bunu ayırt etmiyor."
       },
       "blind_guardrail": {
         "nextStream": "Onu {detail} yerine geçen akışa yönlendirin veya silin.",
         "nextScope": "Filtresini kontrol edin: bu haliyle olması gereken hiçbir şeyle eşleşmiyor.",
-        "nextField": "Sorgusunun filtrelediği alanı düzeltin."
+        "nextField": "Sorgusunun filtrelediği alanı düzeltin.",
+        "lastFired": "En son {time} tetiklendi.",
+        "nextScopeFired": "Filtresinin hâlâ eşleşmesi gereken satırlarla eşleştiğini kontrol edin."
       },
       "discovery_unusable": {
         "headline": "AutoObserve'un bulduğu {active} hizmetten yalnızca {good} tanesi kullanılabilir",
-        "why": "Verilerinin çoğunda hizmet adı yok, bu yüzden boşluklar listesi eksik kalıyor.",
+        "why": "Diğer hizmet, verilerini yalnızca birçok hizmetin paylaştığı akışlar üzerinden gönderiyor; bu nedenle AutoObserve onun verilerini ayırt edemiyor. | Diğer {count} hizmet, verilerini yalnızca birçok hizmetin paylaştığı akışlar üzerinden gönderiyor; bu nedenle AutoObserve onların verilerini ayırt edemiyor.",
         "next": "İzlerinizde ve günlüklerinizde service.name gönderin."
       },
       "source_silence": {
@@ -35470,14 +35551,14 @@
           "unmapped": "{monitor} {what} izliyor olabilir, ancak kapsamı bu hizmete bağlanamadı. | {monitor} {what} izliyor olabilir, ancak kapsamları bu hizmete bağlanamadı."
         },
         "watchWhat": {
-          "errors": "{service} hataları",
-          "latency": "{service} gecikmesi",
+          "errors": "{service} üzerindeki hatalar",
+          "latency": "{service} üzerindeki gecikme",
           "absence": "{service} göndermeyi durdurup durdurmadığı"
         },
         "justAdded": "Eklendi. AutoObserve bir sonraki kontrolünde, yaklaşık 5 dakika içinde bunu sayar. | Eklendi. AutoObserve bir sonraki kontrolünde, yaklaşık 5 dakika içinde bunları sayar.",
-        "errorsWhy": "{service} hataları için hiçbir uyarı yok.",
+        "errorsWhy": "{service} üzerindeki hataları izleyen bir uyarı yok.",
         "errorsNext": "Olağan hızının 3 katında bir hata uyarısı ekleyin.",
-        "latencyWhy": "{service} gecikmesi için hiçbir uyarı yok.",
+        "latencyWhy": "{service} üzerindeki gecikmeyi izleyen bir uyarı yok.",
         "latencyNext": "Olağan p95 değerinin 2 katında bir gecikme uyarısı ekleyin.",
         "latencyNoTraces": "Gecikme izlerden grafiklenir. {service} hiç iz göndermiyor.",
         "noMetrics": "{service} için CPU veya bellek verisi gelmiyor, bu yüzden bu henüz izlenemiyor.",
@@ -35497,7 +35578,8 @@
           "pagedTeam": "Nöbetçi ekibe çağrı gönderildi",
           "unrouted": "Kimseye çağrı gönderilmedi: bu hizmetin sahibi olan bir nöbetçi ekip yoktu ve kuruluşun varsayılan ekibi yoktu.",
           "failed": "Çağrı gönderilemedi: nöbet hizmeti çağrıyı kabul etmedi. Birine elle çağrı göndermek için vakayı açın.",
-          "pending": "Nöbete çağrı gönderiliyor: nöbet hizmeti çağrıyı henüz onaylamadı."
+          "pending": "Nöbete çağrı gönderiliyor: nöbet hizmeti çağrıyı henüz onaylamadı.",
+          "budgeted": "Çağrı gönderilmedi: günlük çağrı sınırına ulaşıldı. AutoObserve bu sorunu hiç kimseye çağrı göndermeden açtı ve analiz etti."
         },
         "nextRouting": "Nöbet yönlendirmesini ayarlayın; böylece sonraki vaka birine çağrı gönderir.",
         "recoveredAt": "{time} itibarıyla geri döndü.",
@@ -35506,6 +35588,7 @@
           "why": "{time} tarihinden beri {stream} ({type}) akışına veri gelmedi.",
           "whyMany": "{streams}: {time} tarihinden beri veri gönderilmedi.",
           "next": "Ona yazan göndericiyi veya toplayıcıyı kontrol edin. Veri yeniden geldiğinde vaka çözülür.",
+          "nextStillOut": "Bunu yazan göndericiyi veya toplayıcıyı kontrol edin.",
           "nextMany": "Ortak bir toplayıcı gibi tek bir neden olması muhtemel.",
           "whyOne": "{stream}, {time} tarihinden beri veri göndermedi.",
           "recovered": "{stream} ({type}) yeniden veri gönderiyor. {time} tarihinde durmuştu.",
@@ -35538,9 +35621,19 @@
           "headline": "{count} hizmetin hata oranı normalden çok daha yüksek",
           "why": "{service} adlı hizmetin hata oranı {time} tarihinden beri normalden çok daha yüksek.",
           "next": "Hizmetin ve çağırdığı hizmetlerin son dağıtımlarını kontrol edin. Hata oranı normale döndüğünde vaka çözülür.",
+          "nextStillOut": "Hizmetin ve çağırdığı hizmetlerin son dağıtımlarını kontrol edin.",
           "recovered": "{service} normal hata oranına döndü. Hata oranı {time} tarihinde yükselmişti.",
           "nextResolved": "Şimdi yapılacak bir şey yok: hata oranı normale döndü."
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} verileri hâlâ kontrol ediyor, ancak uyarıları kapalı olduğundan hiç kimseye bildirim göndermiyor."
+      },
+      "monitorKind": {
+        "anomaly_detector": "dedektör",
+        "alert": "uyarı",
+        "slo": "SLO",
+        "other": "izleyici"
       }
     },
     "threshold": {
@@ -36366,15 +36459,89 @@
     "title": "Sayfa, kaynak ve eylem ara",
     "placeholder": "Ad ve kimlik ara",
     "pages": "Sayfalar",
+    "folders": "Klasörler",
     "actions": "Oluştur",
+    "opensInMetaOrg": "{org} kuruluşunda açılır",
+    "newScheduledAlert": "Yeni zamanlanmış uyarı",
+    "newRealtimeAlert": "Yeni gerçek zamanlı uyarı",
+    "newAlertDestination": "Yeni uyarı hedefi",
+    "newAlertTemplate": "Yeni uyarı şablonu",
+    "newPipelineDestination": "Yeni işlem hattı hedefi",
+    "importPipeline": "İşlem hattını içe aktar",
+    "newOnCallTeam": "Yeni nöbet ekibi",
+    "newCompositeAlert": "Yeni bileşik uyarı",
+    "newIngestionToken": "Yeni veri alımı token'ı",
+    "newDashboardFolder": "Yeni gösterge panosu klasörü",
+    "newAlertFolder": "Yeni uyarı klasörü",
+    "newReportFolder": "Yeni rapor klasörü",
+    "newRegexPattern": "Yeni regex deseni",
+    "newOnCallRoutingRule": "Yeni nöbet yönlendirme kuralı",
+    "newExternalAlertSource": "Yeni harici uyarı kaynağı",
+    "newLlmProvider": "Yeni LLM sağlayıcısı",
+    "newSecret": "Yeni gizli değer",
+    "newExternalVault": "Yeni harici kasa",
+    "newSyntheticsToken": "Yeni Sentetikler token'ı",
+    "newSyntheticsLocation": "Yeni Sentetikler konumu",
+    "importSyntheticsLocations": "Sentetikler konumlarını içe aktar",
+    "importRegexPattern": "Regex desenini içe aktar",
+    "linkDomain": "Alan adını bağla",
+    "addDomainMapping": "Alan adı eşlemesi ekle",
+    "blockUsers": "Kullanıcıları engelle",
+    "addSlackWorkspace": "Slack çalışma alanı ekle",
+    "newSyntheticsFolder": "Yeni Sentetikler klasörü",
+    "newDowntimeFolder": "Yeni bakım penceresi klasörü",
+    "newPromptFolder": "Yeni istem klasörü",
+    "importAlertDestination": "Uyarı hedefini içe aktar",
+    "importAlertTemplate": "Uyarı şablonunu içe aktar",
+    "newExperiment": "Yeni deney",
+    "newRemoteTask": "Yeni uzak görev",
+    "newPrompt": "Yeni istem",
+    "addModelPricing": "Model fiyatlandırması ekle",
+    "importModelPricing": "Model fiyatlandırmasını içe aktar",
+    "newFunnel": "Yeni huni",
+    "newNamedEvent": "Yeni adlandırılmış olay",
+    "uploadSourceMaps": "Kaynak haritalarını yükle",
+    "newSavedAutoresolve": "Yeni kayıtlı AutoResolve",
+    "newFleetConfiguration": "Yeni filo yapılandırması",
+    "newScorer": "Yeni puanlayıcı",
+    "newBanner": "Yeni banner",
+    "newAnomalyAlert": "Yeni anomali algılama uyarısı",
+    "newBrowserCheck": "Yeni tarayıcı kontrolü",
+    "newHttpCheck": "Yeni HTTP / API kontrolü",
+    "newTcpCheck": "Yeni TCP port kontrolü",
+    "newTlsCheck": "Yeni SSL / TLS sertifika kontrolü",
+    "newSshCheck": "Yeni SSH kontrolü",
+    "importDashboard": "Gösterge panosu içe aktar",
+    "importFunction": "Fonksiyon içe aktar",
+    "importSlo": "SLO içe aktar",
+    "newSloFolder": "Yeni SLO klasörü",
+    "newStatusPage": "Yeni durum sayfası",
+    "newSyntheticsVariable": "Yeni sentetik değişken",
+    "newDataset": "Yeni veri kümesi",
+    "importDataset": "Veri kümesi içe aktar",
+    "newAnnotationQueue": "Yeni annotasyon kuyruğu",
+    "newCostAlert": "Yeni yapay zeka maliyet uyarısı",
+    "newFleet": "Yeni filo",
+    "newEnrollmentToken": "Yeni kayıt token'ı",
+    "addCollector": "Yeni toplayıcı kurulumu",
+    "importFleetConfiguration": "Filo yapılandırması YAML içe aktar",
+    "newDetection": "Yeni algılama",
+    "newAllowlist": "Yeni izin listesi",
+    "newIntelIndicator": "Yeni tehdit istihbaratı göstergesi",
+    "importIntelFile": "Tehdit istihbaratı dosyası içe aktar",
+    "importIntelFeed": "Tehdit istihbaratı beslemesi içe aktar",
+    "importSemanticGroups": "Anlamsal grupları içe aktar",
+    "createTemplateFirst": "Önce bir uyarı şablonu oluşturun",
     "recent": "Son ziyaretler",
     "localHistory": "Yerel geçmiş",
     "clearRecent": "Son ziyaretleri temizle",
     "historyStorageUnavailable": "Ziyaretler kaydedilemiyor",
+    "pagesLoading": "Sayfalar yükleniyor…",
     "loading": "Aranıyor…",
     "partial": "Bazı sonuçlar kullanılamıyor",
     "failed": "Arama tamamlanamadı",
     "offline": "Çevrimdışısınız. Son ziyaretler kullanılabilir.",
+    "aiBudgetAlerts": "Bütçe uyarıları",
     "sourceUnavailable": "Bu kaynak türü şu anda kullanılamıyor",
     "emptyHelp": "Kaynak aramak için ad veya kimlik girin",
     "askAutobot": "@:{'brand.autobot'} ürününe sor: {question}",
@@ -36386,7 +36553,8 @@
     "hintOpen": "Aç",
     "hintNewTab": "Yeni sekmede aç",
     "hintTypes": "Türe göre filtrele",
-    "hintClose": "Kapat"
+    "hintClose": "Kapat",
+    "fieldTelephonyAccount": "Telefon sağlayıcı hesabı"
   },
   "alertStarter": {
     "dayTest": {

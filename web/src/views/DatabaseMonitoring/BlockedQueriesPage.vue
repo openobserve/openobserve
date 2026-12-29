@@ -58,7 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OToggleGroup
           v-model="perspective"
           class="shrink-0"
-          mobile-dropdown
+          mobile-dropdown="narrow"
           data-test="dbm-blocked-perspective"
         >
           <OToggleGroupItem value="waiting" size="sm" data-test="dbm-blocked-perspective-waiting">

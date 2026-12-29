@@ -5,7 +5,6 @@ import typescriptParser from "@typescript-eslint/parser";
 import vueParser from "vue-eslint-parser";
 import prettier from "eslint-plugin-prettier";
 import vuePrettierSkipFormatting from "@vue/eslint-config-prettier/skip-formatting";
-import cypress from "eslint-plugin-cypress";
 import vueI18n from "@intlify/eslint-plugin-vue-i18n";
 import vueA11y from "eslint-plugin-vuejs-accessibility";
 // Deep import: the plugin does not re-export its utils. It declares no `exports`
@@ -1010,15 +1009,6 @@ export default [
       "no-restricted-imports": "off",
       "@intlify/vue-i18n/no-missing-keys": "off",
       "local/no-missing-gt-keys": "off",
-    },
-  },
-  {
-    files: ["cypress/e2e/**/*.{cy,spec}.{js,ts,jsx,tsx}"],
-    plugins: {
-      cypress,
-    },
-    rules: {
-      ...cypress.configs.recommended.rules,
     },
   },
   // ── Stylesheets ──────────────────────────────────────────────────────────

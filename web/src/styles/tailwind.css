@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
 /* Clear Tailwind's built-in colour palette BEFORE our tokens load, so only
    registered design tokens generate colour utilities (see the file header). */
@@ -25,6 +25,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @source "../**/*.{vue,js,ts}";
+/* Tests name classes no page uses, and every rule found here ships in the first-load CSS. */
+@source not "../**/*.spec.ts";
+@source not "../**/__tests__/**";
+@source not "../test/**";
 
 /*
  * Light↔dark mode switch — soft curtain sweep (View Transitions API, started

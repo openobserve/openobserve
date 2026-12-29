@@ -22,6 +22,7 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OToggleGroupMenuScope from "./OToggleGroupMenuScope.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 
 const props = withDefaults(defineProps<ToggleGroupProps>(), {
   type: "single",
@@ -48,6 +49,7 @@ const rekaModelValue = computed(() => props.modelValue as AcceptableValue | Acce
 const hasLabel = computed(() => Boolean(slots.label) || props.label !== undefined);
 
 const { isMobile } = useBreakpoint();
+const narrowPage = props.mobileDropdown === "narrow" ? useNarrowPage() : isMobile;
 const attrs = useAttrs();
 const labelId = useId();
 // A description belongs to the group a screen reader enters, not to the layout wrapper around it.
@@ -59,7 +61,7 @@ const rootAttrs = computed(() => {
 const asDropdown = computed(
   () =>
     props.mobileDropdown &&
-    isMobile.value &&
+    narrowPage.value &&
     props.type === "single" &&
     props.orientation !== "vertical",
 );
@@ -372,6 +374,8 @@ provide(TOGGLE_GROUP_CONTEXT_KEY, context);
         'relative inline-flex items-stretch',
         orientation === 'vertical' ? 'flex-col' : 'flex-row',
         'bg-toggle-track-bg rounded-default p-0.5',
+        orientation !== 'vertical' &&
+          'max-md:max-w-full max-md:overflow-x-auto @max-4xl/page:max-w-full @max-4xl/page:overflow-x-auto',
       ]"
       v-bind="dragListeners"
       @update:model-value="

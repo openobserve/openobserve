@@ -289,10 +289,32 @@ describe("IssueSignal", () => {
       false,
     ],
     ["a failed read keeps the rows and says so in red, with Retry", "500", false, true],
+    [
+      "a failed shared read asks for this stream alone and still draws its usual line",
+      "shared-500",
+      true,
+      false,
+    ],
+    [
+      "a shared read that denies another stream still draws this one from it, with no second call",
+      "shared-200",
+      true,
+      false,
+    ],
   ])("%s", async (_name, answerKind, drawn, red) => {
+    const sharedStatus = answerKind.startsWith("shared-") ? Number(answerKind.slice(7)) : 0;
     if (answerKind === "volume") vol.streams.mockResolvedValue(volumeOk());
+    else if (sharedStatus === 200)
+      vol.streams.mockResolvedValue({ data: { ...volumeOk().data, denied: ["logs/b"] } });
+    else if (sharedStatus)
+      vol.streams.mockImplementation((_org: string, ids: string[]) =>
+        ids.length > 1
+          ? Promise.reject({ response: { status: sharedStatus } })
+          : Promise.resolve(volumeOk()),
+      );
     else vol.streams.mockRejectedValue({ response: { status: Number(answerKind) } });
-    const w = mountSignal({ size: "card" });
+    const shared = sharedStatus ? [lead, { ...lead, name: "b", lead: false }] : undefined;
+    const w = mountSignal({ size: "card", volumeStreams: shared });
     await flushPromises();
     answer(calls()[0], [{ t: iso(T0 - 900_000), n: 800 }]);
     await flushPromises();
@@ -309,9 +331,11 @@ describe("IssueSignal", () => {
       await flushPromises();
       expect(vol.streams).toHaveBeenCalledTimes(2);
     } else {
+      const asked = vol.streams.mock.calls.map((c) => (c[1] as string[]).length);
+      if (sharedStatus) expect(asked).toEqual(sharedStatus === 200 ? [2] : [2, 1]);
       mountSignal({ size: "card" });
       await flushPromises();
-      expect(vol.streams).toHaveBeenCalledTimes(1);
+      expect(vol.streams).toHaveBeenCalledTimes(shared ? 2 : 1);
     }
   });
 });

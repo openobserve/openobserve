@@ -556,7 +556,7 @@ describe("TraceDetailsSidebar", async () => {
         expect(pushSpy).not.toHaveBeenCalled();
         expect(notice().exists()).toBe(true);
         expect(notice().attributes("role")).toBe("status");
-        expect(notice().text()).toContain("No log stream has logs for this trace.");
+        expect(notice().text()).toContain("No correlated logs found for this span");
         expect(document.activeElement).toBe(viewLogsButton().element);
       });
 

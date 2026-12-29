@@ -17,12 +17,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPageLayout :title="t('iam.groups')" icon="group" bleed>
     <template #subtitle>
-      <span data-test="iam-groups-subtitle">
-        {{ t("iam.groupsPage.subtitle") }}
-      </span>
+      <OTruncatedText data-test="iam-groups-subtitle" class="leading-normal">{{
+        t("iam.groupsPage.subtitle")
+      }}</OTruncatedText>
     </template>
     <template #actions>
-      <OButton data-test="iam-groups-add-group-btn" variant="primary" size="sm" @click="addGroup">
+      <OButton
+        v-if="!showLoadError"
+        data-test="iam-groups-add-group-btn"
+        variant="primary"
+        size="sm"
+        @click="addGroup"
+      >
         {{ t("iam.addGroup") }}
       </OButton>
     </template>
@@ -122,6 +128,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #empty>
             <OEmptyState
+              v-if="showLoadError"
+              size="hero"
+              preset="load-error"
+              data-test="iam-groups-load-error"
+              @action="refreshGroups"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-groups"
               :filtered="!!filterQuery"
@@ -179,6 +193,7 @@ import { groupsQuery } from "@/services/iam.queries";
 import { ref, onBeforeMount, computed, watch } from "vue";
 import AddGroup from "./AddGroup.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
@@ -189,6 +204,7 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { cloneDeep } from "lodash-es";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 import { getGroup, updateGroup } from "@/services/iam";
 import users from "@/services/users";
@@ -392,6 +408,13 @@ const addGroup = () => {
   showAddGroup.value = true;
 };
 
+watchPaletteAdd(
+  router,
+  () => router.currentRoute.value.query,
+  () => (showAddGroup.value = true),
+  { routeName: () => router.currentRoute.value.name },
+);
+
 // After a group is created, route straight into EditGroup on the Roles tab so
 // the user can start assigning roles instead of being dropped back on the list
 // with an empty group.
@@ -452,6 +475,10 @@ const forbidden = computed(() => {
   const e: any = groupsList.error.value;
   return forbiddenState(e) || e?.status === 403;
 });
+// Without this, a failed read is indistinguishable from "no groups yet" and invites re-creating them.
+const showLoadError = computed(
+  () => !!groupsList.error.value && !forbidden.value && !rows.value.length,
+);
 // `force` for every reload that follows a write or an explicit refresh —
 // an "added" event means the server has something new to show.
 // Named handler: binding setupGroups straight to @click puts the MouseEvent
@@ -619,7 +646,7 @@ useShortcuts([
   {
     id: "iamGroupsAdd",
     handler: () => {
-      if (!isInputFocused()) addGroup();
+      if (!isInputFocused() && !showLoadError.value) addGroup();
     },
   },
   {

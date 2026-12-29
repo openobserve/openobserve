@@ -193,6 +193,11 @@ describe("RcaVerdictCard", () => {
       expect(shownBanners(wrapper)).toEqual(["rca-error-banner"]);
       expect(byTest(wrapper, "rca-error-reason").text()).toBe("Agent unavailable");
       expect(byTest(wrapper, "rca-error-details").exists()).toBe(false);
+      await wrapper.setProps({ failure: "timed_out" });
+      expect(byTest(wrapper, "rca-error-reason").text()).toBe(
+        "The analysis ran out of time before it finished. Run it again to continue.",
+      );
+      await wrapper.setProps({ failure: null });
       const menu = wrapper.findAll('[role="menuitem"]');
       expect(menu.map((item) => item.attributes("data-test"))).toEqual([
         "rca-retry-build",

@@ -50,8 +50,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
 
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <div class="flex flex-col gap-4 lg:col-span-2">
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:@max-4xl/page:grid-cols-1">
+      <div class="flex flex-col gap-4 lg:col-span-2 lg:@max-4xl/page:col-span-1">
         <OCard variant="glass">
           <OCardSection role="header" dense>
             <OSkeleton type="text" class="h-4 w-24" />

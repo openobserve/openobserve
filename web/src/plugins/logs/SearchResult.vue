@@ -54,7 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </OButton>
         <div
-          class="bg-warning text-text-inverse rounded-default min-w-0 flex-1 ps-2 text-left"
+          class="bg-status-warning-bg text-status-warning-text rounded-default min-w-0 flex-1 ps-2 text-left"
           v-if="searchObj.data.countErrorMsg != ''"
         >
           <SanitizedHtmlRenderer
@@ -86,6 +86,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span v-if="recordsChips.totalExact" class="sr-only"
                   >({{ recordsChips.totalExact }})</span
                 >
+              </OTag>
+              <OTag
+                v-if="hiddenRowsChip"
+                type="logsResultChip"
+                value="note"
+                class="tabular-nums max-md:hidden"
+                data-test="logs-result-hidden-rows-chip"
+              >
+                {{ hiddenRowsChip.label }}
+                <OTooltip>
+                  <template #content>
+                    <div class="flex flex-col gap-2">
+                      <span v-for="reason in hiddenRowsChip.reasons" :key="reason">{{
+                        reason
+                      }}</span>
+                    </div>
+                  </template>
+                </OTooltip>
+                <span class="sr-only">({{ hiddenRowsChip.reasons.join(" ") }})</span>
               </OTag>
               <OTag
                 type="logsResultChip"
@@ -247,6 +266,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 searchObj.meta.logsVisualizeToggle === 'logs'
               "
               data-test="logs-search-result-records-per-page"
+              :aria-label="t('search.recordsPerPage')"
               v-model="searchObj.meta.resultGrid.rowsPerPage"
               :options="rowsPerPageOptions"
               class="select-pagination min-w-[4.5rem]"
@@ -603,6 +623,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <!-- Empty slot opts out of OTable's default banner, which would shift the grid on every partition. -->
                   <template #loading-banner />
 
+                  <template v-if="emptyPage" #empty>
+                    <OEmptyState
+                      :preset="emptyPage === 'cancelled' ? 'search-cancelled' : undefined"
+                      illustration="logs"
+                      size="hero"
+                      :hide-action="true"
+                      :title="emptyPage === 'cancelled' ? undefined : t('logs.vrlEmptyPage.title')"
+                      :description="emptyPageDescription"
+                      data-test="logs-search-result-empty-page"
+                    />
+                  </template>
+
                   <!-- FTS-highlighted cell content; falls back to the plain value. -->
                   <template
                     v-for="col in tableColumns"
@@ -848,6 +880,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <div v-for="w in patternsWarnings" :key="w">{{ w }}</div>
           </div>
+          <OBanner
+            v-if="!patternsState?.loading && !patternsStale && patternsIgnoreVrl"
+            variant="info"
+            icon="info"
+            bar
+            dense
+            data-test="logs-patterns-vrl-ignored"
+          >
+            {{ t("search.patternsVrlIgnored") }}
+          </OBanner>
           <div
             v-if="patternsStale"
             role="status"
@@ -985,6 +1027,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { logsPageCount } from "@/utils/logs/pageCount";
+import { searchOutcome } from "@/utils/logs/searchOutcome";
 import { announceInto } from "@/utils/announceInto";
 import {
   computed,
@@ -1003,7 +1046,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 import { useLocalWrapContent } from "../../utils/zincutils";
 import { formatLargeNumber } from "@/utils/formatters";
@@ -1022,6 +1065,7 @@ import {
   formatDate,
   formatCount,
 } from "@/utils/logs/convertLogData";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import SanitizedHtmlRenderer from "@/components/SanitizedHtmlRenderer.vue";
 import { useRouter } from "vue-router";
 import { useSearchAround } from "@/composables/useLogs/searchAround";
@@ -1135,6 +1179,7 @@ export default defineComponent({
   name: "SearchResult",
   components: {
     LogLineLinkPopover,
+    OBanner,
     ORefreshButton,
     OButton,
     ODrawer,
@@ -1452,6 +1497,19 @@ export default defineComponent({
       };
     });
 
+    const hiddenRowsChip = computed(() => {
+      const hidden = summaryView.value.parts?.hiddenRows;
+      if (!hidden) return null;
+
+      const { dropped, allNull } = hidden;
+      const count = dropped + allNull;
+      const reasons: I18nText[] = [];
+      if (dropped) reasons.push(t("search.rowsDroppedByVrl", { count: dropped }, dropped));
+      if (allNull) reasons.push(t("search.rowsAllNull", { count: allNull }, allNull));
+
+      return { label: t("search.hiddenRowsChip", { count }, count), reasons };
+    });
+
     // Derives structured chip data for patterns mode from raw stats.
     const patternChips = computed(() => {
       const stats = patternsState.value?.patterns?.statistics;
@@ -1462,7 +1520,7 @@ export default defineComponent({
       // extraction sample (capped at ~10K). Showing that read as "this window
       // holds 10K events" when it holds millions, and disagreed with the same
       // chip when arriving from the search page.
-      const totalEvents = patternWindowTotal.value ?? searchObj.data.queryResults?.total ?? null;
+      const totalEvents = patternWindowTotal.value ?? (searchObj.data.queryResults?.total || null);
       const totalEventsStr = totalEvents === null ? null : formatLargeNumber(totalEvents);
       const totalTimeMs =
         (searchObj.data.queryResults?.took || 0) + (stats.extraction_time_ms || 0);
@@ -1481,7 +1539,7 @@ export default defineComponent({
     const { searchAroundData } = useSearchAround();
     const { refreshPagination } = useSearchStream(t);
     const { refreshPartitionPagination, refreshJobPagination } = usePagination();
-    const { updatedLocalLogFilterField, fnParsedSQL } = logsUtils();
+    const { updatedLocalLogFilterField, fnParsedSQL, shouldAddFunctionToSearch } = logsUtils();
     const { extractFTSFields, filterHitsColumns, updateGridColumns } = useStreamFields();
 
     const { reorderSelectedFields, getFilterExpressionByFieldType, resolveDefaultColumns } =
@@ -2735,6 +2793,22 @@ export default defineComponent({
     });
 
     const hasResultRows = computed(() => (searchObj.data.queryResults?.hits?.length ?? 0) > 0);
+    const emptyPage = computed(() => {
+      if (searchObj.loading || searchOutcome(searchObj) !== "emptyPage") return null;
+      if (searchObj.meta.runCancelled?.logs) return "cancelled";
+
+      const { fetched_rows: fetched, null_rows: nulls } = searchObj.data.queryResults;
+      if (fetched > (nulls ?? 0)) return "dropped";
+      return fetched > 0 ? "allNull" : "empty";
+    });
+    const emptyPageDescription = computed(() => {
+      if (emptyPage.value === "allNull") return t("logs.vrlEmptyPage.allNullDescription");
+      if (emptyPage.value !== "dropped") return undefined;
+
+      return searchObj.data.queryResults.pagination?.length > 1
+        ? t("logs.vrlEmptyPage.description")
+        : t("logs.vrlEmptyPage.singlePageDescription");
+    });
     // First paint has nothing to show, so the skeleton is right; once rows exist we switch to `streaming` so partial results stay on screen.
     const isResultsSkeleton = computed(() => searchObj.loading && !hasResultRows.value);
     const isResultsStreaming = computed(() => searchObj.loading && hasResultRows.value);
@@ -3022,6 +3096,9 @@ export default defineComponent({
       const fe = patternsState.value?.patterns?.function_error;
       return Array.isArray(fe) ? fe.filter((m): m is string => typeof m === "string") : [];
     });
+    const patternsIgnoreVrl = computed(
+      () => !!patternsState.value?.patterns && shouldAddFunctionToSearch(),
+    );
 
     const logsTimestampCol = computed(() => store.state.zoConfig.timestamp_column || "_timestamp");
 
@@ -3369,6 +3446,7 @@ export default defineComponent({
       isFunctionErrorOpen,
       patternsWarnings,
       patternsStale,
+      patternsIgnoreVrl,
       functionErrorText,
       contextCell,
       contextCellIsStreamField,
@@ -3396,6 +3474,9 @@ export default defineComponent({
       noOfRecordsTitle,
       patternSummaryText,
       recordsChips,
+      hiddenRowsChip,
+      emptyPage,
+      emptyPageDescription,
       patternChips,
       rowsPerPageOptions,
       pageNumberInput,

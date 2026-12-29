@@ -15,6 +15,8 @@
 
 //! Response records and their timelines.
 
+use std::collections::HashMap;
+
 use config::{
     ider,
     meta::oncall::{
@@ -423,6 +425,15 @@ pub async fn list_open(
 pub async fn count_open(org_id: &str, filter: &ResponseFilter<'_>) -> Result<u64, errors::Error> {
     let client = get_orm_client_rw().await;
     Ok(open_query(org_id, filter).count(client).await?)
+}
+
+/// Pages opened since `since`, across orgs.
+pub async fn count_opened_since(
+    db: &sea_orm::DatabaseConnection,
+    since: i64,
+) -> Result<u64, sea_orm::DbErr> {
+    let opened = sea_orm::Condition::all().add(oncall_responses::Column::OpenedAt.gte(since));
+    super::count_rows::<oncall_responses::Entity>(db, opened).await
 }
 
 fn open_query(org_id: &str, filter: &ResponseFilter<'_>) -> Select<oncall_responses::Entity> {
@@ -1276,6 +1287,86 @@ pub async fn history_for_source(
         .collect())
 }
 
+/// [history_for_source] with limit 1 for many sources in one query per chunk, keyed by source; a
+/// newest record this build cannot decode leaves its source out, as there.
+pub async fn latest_for_sources(
+    org_id: &str,
+    subject_type: SubjectType,
+    source_ids: &[String],
+) -> Result<HashMap<String, Response>, errors::Error> {
+    latest_for_sources_in(get_orm_client_rw().await, org_id, subject_type, source_ids).await
+}
+
+pub async fn latest_for_sources_in<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    subject_type: SubjectType,
+    source_ids: &[String],
+) -> Result<HashMap<String, Response>, errors::Error> {
+    use oncall_responses::Column;
+    use sea_orm::sea_query::{
+        Alias, Asterisk, CaseStatement, Func, Order, OverStatement, Query, WindowStatement,
+    };
+
+    let rank = Alias::new("source_rank");
+    let mut newest: HashMap<String, oncall_responses::Model> = HashMap::new();
+    for chunk in source_ids.chunks(PAGE_SUBJECTS_PER_QUERY) {
+        let prefixes: Vec<String> = chunk.iter().map(|id| format!("{id}#")).collect();
+        let any = prefixes
+            .iter()
+            .fold(sea_orm::Condition::any(), |any, prefix| {
+                any.add(Column::SubjectId.starts_with(prefix))
+            });
+        // Ranked per source in the database, so a long paging history never leaves it. Exact
+        // `substr` equality, as SQLite's LIKE ignores case and KSUIDs differ only by case.
+        let source =
+            chunk
+                .iter()
+                .zip(&prefixes)
+                .fold(CaseStatement::new(), |case, (id, prefix)| {
+                    let head = Func::cust(Alias::new("substr"))
+                        .arg(Expr::col(Column::SubjectId))
+                        .arg(1)
+                        .arg(prefix.chars().count() as i32);
+                    case.case(Expr::expr(head).eq(prefix.as_str()), id.clone())
+                });
+        let mut lane = WindowStatement::new();
+        lane.add_partition_by(source.into())
+            .order_by(Column::OpenedAt, Order::Desc)
+            .order_by(Column::Id, Order::Desc);
+        let ranked = Query::select()
+            .column(Asterisk)
+            .expr_window_as(Func::cust(Alias::new("ROW_NUMBER")), lane, rank.clone())
+            .from(oncall_responses::Entity)
+            .and_where(Column::OrgId.eq(org_id))
+            .and_where(Column::SubjectType.eq(subject_type.to_i32()))
+            .cond_where(any)
+            .to_owned();
+        let query = Query::select()
+            .column(Asterisk)
+            .from_subquery(ranked, Alias::new("ranked"))
+            .and_where(Expr::col(rank.clone()).eq(1))
+            .to_owned();
+        let statement = client.get_database_backend().build(&query);
+        for row in oncall_responses::Model::find_by_statement(statement)
+            .all(client)
+            .await?
+        {
+            let source = chunk
+                .iter()
+                .zip(&prefixes)
+                .find(|(_, prefix)| row.subject_id.starts_with(prefix.as_str()));
+            if let Some((id, _)) = source {
+                newest.entry(id.clone()).or_insert(row);
+            }
+        }
+    }
+    Ok(newest
+        .into_iter()
+        .filter_map(|(id, row)| Some((id, to_response(row)?)))
+        .collect())
+}
+
 /// The newest `limit` records of these exact subject ids that went to a team after `since`, on
 /// the primary; exact ids keep each query on the unique subject index.
 pub async fn team_pages_of(
@@ -1317,6 +1408,22 @@ pub async fn team_page(org_id: &str, id: &str) -> Result<Option<TeamPage>, error
         .one(get_orm_client_rw().await)
         .await?;
     Ok(row.map(team_page_of_row))
+}
+
+/// [team_page] for many records, on the primary in bounded batches; absent ids are left out.
+pub async fn team_pages(org_id: &str, ids: &[String]) -> Result<Vec<TeamPage>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let mut pages = Vec::new();
+    for chunk in ids.chunks(PAGE_SUBJECTS_PER_QUERY) {
+        let rows: Vec<TeamPageRow> = team_page_columns()
+            .filter(oncall_responses::Column::OrgId.eq(org_id))
+            .filter(oncall_responses::Column::Id.is_in(chunk.iter().map(String::as_str)))
+            .into_tuple()
+            .all(client)
+            .await?;
+        pages.extend(rows.into_iter().map(team_page_of_row));
+    }
+    Ok(pages)
 }
 
 /// Acknowledges a record. Returns `None` if it is gone, else the record and whether this call
@@ -2345,6 +2452,51 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn each_source_reads_its_newest_record_and_an_undecodable_newest_hides_it() {
+        use sea_orm::{Database, Schema};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        db.execute(
+            backend.build(&Schema::new(backend).create_table_from_entity(oncall_responses::Entity)),
+        )
+        .await
+        .unwrap();
+        let incident = SubjectType::Incident.to_i32();
+        let resolved = ResponseState::Resolved.to_i32();
+        for (id, subject_type, subject_id, opened_at, state) in [
+            ("a1", incident, "inc-a#1", 100, resolved),
+            ("a2", incident, "inc-a#2", 200, resolved),
+            ("ab1", incident, "inc-ab#1", 150, resolved),
+            ("c1", incident, "inc-c#1", 100, resolved),
+            ("c2", incident, "inc-c#2", 300, 99),
+            ("d1", SubjectType::Alert.to_i32(), "inc-d#1", 100, resolved),
+            ("A1", incident, "INC-A#1", 500, resolved),
+        ] {
+            let mut row = model();
+            (row.id, row.subject_type, row.subject_id) =
+                (id.into(), subject_type, subject_id.into());
+            (row.opened_at, row.state) = (opened_at, state);
+            oncall_responses::ActiveModel::from(row)
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+        let sources = ["inc-a", "INC-A", "inc-ab", "inc-c", "inc-d", "inc-none"].map(String::from);
+        let latest = latest_for_sources_in(&db, "default", SubjectType::Incident, &sources)
+            .await
+            .unwrap();
+        let got: std::collections::BTreeMap<&str, &str> = latest
+            .iter()
+            .map(|(source, r)| (source.as_str(), r.id.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            std::collections::BTreeMap::from([("INC-A", "A1"), ("inc-a", "a2"), ("inc-ab", "ab1")])
+        );
+    }
+
     fn model() -> oncall_responses::Model {
         oncall_responses::Model {
             id: "resp_1".into(),
@@ -3183,5 +3335,32 @@ mod tests {
             Some(&600),
             "no stored run is the first run"
         );
+    }
+
+    #[tokio::test]
+    async fn pages_count_from_the_cutoff_across_orgs() {
+        use sea_orm::{Database, Schema};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        db.execute(
+            backend.build(&Schema::new(backend).create_table_from_entity(oncall_responses::Entity)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(count_opened_since(&db, 0).await.unwrap(), 0);
+        for (id, opened_at) in [("a", 99), ("b", 100), ("c", 101)] {
+            let row = oncall_responses::Model {
+                id: id.into(),
+                org_id: id.into(),
+                opened_at,
+                ..model()
+            };
+            oncall_responses::ActiveModel::from(row)
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+        assert_eq!(count_opened_since(&db, 100).await.unwrap(), 2);
     }
 }

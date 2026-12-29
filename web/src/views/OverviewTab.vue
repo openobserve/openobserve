@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div
       v-if="showOverviewCards"
-      class="grid grid-cols-[1.15fr_1fr] gap-3 max-lg:grid-cols-1"
+      class="grid grid-cols-[1.15fr_1fr] gap-3 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
       data-test="overview-alerts-health-grid"
     >
       <OverviewAlertsCard
@@ -129,7 +129,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-for="inc in incidents"
           :key="inc.id"
-          class="group bg-surface-panel border-b-border-default flex items-center gap-3 border-s-[0.1875em] border-b-[0.0625em] px-3 py-2 last:border-b-0"
+          class="group bg-surface-panel border-b-border-default flex items-center gap-3 border-s-[0.1875em] border-b-[0.0625em] px-3 py-2 last:border-b-0 max-md:flex-wrap max-md:gap-y-1"
           :class="incidentRowClass(inc.severity)"
         >
           <span class="flex shrink-0 items-center" :class="incidentIconClass(inc.severity)">
@@ -143,7 +143,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </svg>
           </span>
-          <div class="min-w-0 flex-1">
+          <div class="min-w-0 flex-1 max-md:basis-[calc(100%-2rem)]">
             <div class="text-text-body flex flex-wrap items-center gap-1 text-sm">
               <OTag type="severity" :value="(inc.severity || 'p4').toLowerCase()" />
               {{ inc.title || t("overview.untitledIncident") }}
@@ -159,7 +159,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </div>
           </div>
-          <div class="flex w-48 shrink-0 items-center gap-[0.3rem] whitespace-nowrap">
+          <div
+            class="flex w-48 shrink-0 items-center gap-[0.3rem] whitespace-nowrap max-md:ms-7 max-md:w-auto max-md:flex-1"
+          >
             <span class="text-text-secondary min-w-[4.5rem] text-xs">{{
               relativeTime_(inc.first_alert_at)
             }}</span>
@@ -242,7 +244,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div
       v-if="showOverviewCards"
-      class="grid grid-cols-[2fr_1fr] gap-3 max-lg:grid-cols-1"
+      class="grid grid-cols-[2fr_1fr] gap-3 max-lg:grid-cols-1 @max-4xl/page:grid-cols-1"
       data-test="overview-streams-limit-grid"
     >
       <OverviewTopStreamsCard
@@ -684,6 +686,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="hidden h-0 basis-full max-sm:order-3 max-sm:block" aria-hidden="true" />
             </div>
           </div>
+          <SiemRunsNote v-if="canReadSiemRuns" class="mt-2" />
         </section>
         <OverviewSkeleton v-else-if="isSectionPending('recentEvents')" section="recentEvents" />
         <OverviewSectionError
@@ -793,6 +796,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { alertHistoryQuery } from "@/services/alerts.queries";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import { incidentsQuery } from "@/services/incidents.queries";
 import { serviceTopologyQuery } from "@/services/service_graph.queries";
 import { queryClient } from "@/composables/query/queryClient";
@@ -871,6 +876,8 @@ const ServiceGraphNodeSidePanel = defineAsyncComponent(
 
 const { t } = useI18nTyped();
 const store = useStore();
+// Security detections record their runs in Security's own stream, which this page does not read.
+const { canEnter: canReadSiemRuns } = useSecurityAccess();
 const router = useRouter();
 
 const emit = defineEmits<{ sendToAiChat: [payload: AiChatHandoff] }>();

@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { markStreamPick } from "@/components/commandPalette/resourceRoutes";
+import { markStreamPick } from "@/components/commandPalette/streamPick";
 import { useLogsHistoryRestore } from "./useLogsHistoryRestore";
 
 const Stub = { template: "<div />" };

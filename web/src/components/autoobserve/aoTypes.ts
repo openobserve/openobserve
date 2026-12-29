@@ -86,6 +86,8 @@ export interface CoverageCell {
 export interface EngineCellInfo {
   state: I18nText;
   stateKey: AutoObserveCellState;
+  /** A silent cell whose detector has its alerts turned off, not one without a destination. */
+  alertsOff?: boolean;
   detectorKind?: I18nText;
   monitors: EngineMonitor[];
 }
@@ -133,7 +135,13 @@ export interface LiveIdentity {
   serviceName: string;
   cluster: string | null;
   namespace: string | null;
-  streams: { type: string; name: string; learning_until?: number | null }[];
+  streams: {
+    type: string;
+    name: string;
+    learning_until?: number | null;
+    /** The fields the service's own records name it in on this stream. */
+    serviceFields?: readonly string[];
+  }[];
   /** Events an hour over the service's own streams; null or absent when unknown. */
   trafficPerHour?: number | null;
 }

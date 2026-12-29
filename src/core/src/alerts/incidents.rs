@@ -134,6 +134,18 @@ static INCIDENT_TURN_LOCKS: std::sync::LazyLock<Vec<std::sync::Arc<tokio::sync::
 static SIEM_ENTITY_LOCKS: LazyLock<Vec<tokio::sync::Mutex<()>>> =
     LazyLock::new(|| (0..64).map(|_| tokio::sync::Mutex::new(())).collect());
 
+/// A finish for a close the case has since moved past: reopened, or closed again.
+#[derive(Debug)]
+struct StaleResolution;
+
+impl std::fmt::Display for StaleResolution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The case was reopened or closed again since this close")
+    }
+}
+
+impl std::error::Error for StaleResolution {}
+
 /// Service Discovery correlation result
 struct ServiceDiscoveryResult {
     group_values: HashMap<String, String>,
@@ -302,6 +314,7 @@ pub(crate) enum FenceStep {
     Lookup,
     Join,
     Open,
+    LinkRecovery,
     OncallRecovery,
     StatusEvent,
     Analysis,
@@ -314,6 +327,7 @@ impl FenceStep {
             Self::Lookup => "looking up the open incident",
             Self::Join => "joining the incident",
             Self::Open => "opening the incident",
+            Self::LinkRecovery => "ending the firing",
             Self::OncallRecovery => "recovering on-call",
             Self::StatusEvent => "recording the status event",
             Self::Analysis => "stopping or starting the analysis",
@@ -1718,9 +1732,10 @@ pub async fn correlate_alert_to_incident(
             && history_before.is_some_and(|cutoff| {
                 detection::predates(std::slice::from_ref(result_row), cutoff)
             });
-        let entity = siem
+        let mut entity = siem
             .then(|| cases::keyed_entity(result_row, role, &group_by))
             .flatten();
+        resolve_bare_accounts(&alert.org_id, std::iter::once(&mut entity)).await;
         let named: Vec<&cases::Entity> = entity.iter().collect();
         record_entity_evaluations(alert, &named, triggered_at).await;
         let correlated = retry_resolved_join(siem, || {
@@ -1755,7 +1770,9 @@ pub async fn correlate_alert_to_incident(
         .group_window_micros();
     // One case per entity and window, so old and current evidence never share a case.
     let mut merged: Option<CorrelatedIncident> = None;
-    let parts = cases::case_partitions(notify_rows, role, &group_by, group_window, history_before);
+    let mut parts =
+        cases::case_partitions(notify_rows, role, &group_by, group_window, history_before);
+    resolve_bare_accounts(&alert.org_id, parts.iter_mut().map(|p| &mut p.entity)).await;
     let named: Vec<&cases::Entity> = parts.iter().filter_map(|p| p.entity.as_ref()).collect();
     record_entity_evaluations(alert, &named, triggered_at).await;
     for part in &parts {
@@ -2008,6 +2025,45 @@ async fn record_entity_evaluations(
     }
 }
 
+/// Resolves bare accounts against the qualified ones open cases name, read only when one is bare.
+async fn resolve_bare_accounts<'a>(
+    org_id: &str,
+    entities: impl Iterator<Item = &'a mut Option<o2_enterprise::enterprise::security::cases::Entity>>,
+) {
+    use o2_enterprise::enterprise::security::cases;
+
+    let mut named: Option<Vec<(&'static str, String)>> = None;
+    for slot in entities {
+        let Some(entity) = slot.take() else {
+            continue;
+        };
+        if !cases::resolvable(&entity) {
+            *slot = Some(entity);
+            continue;
+        }
+        if named.is_none() {
+            // The primary: a replica missing a second directory's case would guess the directory.
+            let open = infra::table::alert_incidents::find_correlation_candidates_with(
+                infra::db::get_orm_client_rw().await,
+                org_id,
+                infra::table::alert_incidents::CaseFilter::OnlyCases,
+            )
+            .await
+            .inspect_err(|e| log::warn!("[incidents] {org_id} open cases unreadable: {e}"))
+            .unwrap_or_default();
+            named = Some(
+                open.iter()
+                    .flat_map(|c| cases::case_entities(&c.group_values))
+                    .collect(),
+            );
+        }
+        *slot = Some(cases::resolve_entity(
+            entity,
+            named.as_deref().unwrap_or_default(),
+        ));
+    }
+}
+
 /// How a firing on `entity` groups. An Automatic one decides under its detection's turn, so a
 /// firing ahead of it that opened the entity's case is seen and no second case opens.
 async fn decide_case_grouping(
@@ -2016,12 +2072,13 @@ async fn decide_case_grouping(
     entity: Option<&o2_enterprise::enterprise::security::cases::Entity>,
     settings: &o2_enterprise::enterprise::security::cases::CaseSettings,
     evaluated_at: i64,
+    crowded: bool,
 ) -> GroupingDecision {
     use o2_enterprise::enterprise::security::cases::{self, CaseGrouping};
 
     let (org_id, attrs) = (alert.org_id.as_str(), alert.context_attributes.as_ref());
     let capped = settings.overflow_cases_per_hour > 0;
-    let automatic = cases::CaseOptions::of_attributes(attrs).grouping.is_none();
+    let automatic = cases::chosen_grouping(attrs, settings).is_none();
     let Some(entity) = entity.filter(|_| automatic) else {
         let grouping = cases::case_grouping(attrs, entity, settings, None);
         let opens = entity.is_some() && grouping == CaseGrouping::Entity;
@@ -2041,7 +2098,7 @@ async fn decide_case_grouping(
         };
         turn = Some(taken);
     }
-    let history = entity_history(org_id, key, entity, evaluated_at).await;
+    let history = entity_history(org_id, key, entity, evaluated_at, crowded).await;
     let grouping = cases::case_grouping(attrs, Some(entity), settings, history.as_ref());
     let mut decision = match turn {
         Some(turn) if grouping == CaseGrouping::Entity => GroupingDecision {
@@ -2060,12 +2117,14 @@ async fn decide_case_grouping(
             GroupingDecision::taking(grouping, promoted, promoted && capped, org_id, key).await
         }
     };
-    decision.counted = history.filter(|_| decision.promoted).map(|h| {
-        config::meta::alerts::incidents::PromotionCount {
+    // A second detection, not a count, promoted it, so there is no count to show.
+    let counted = |h: &cases::EntityHistory| !h.other_detection || settings.promotes(h);
+    decision.counted = history
+        .filter(|h| decision.promoted && counted(h))
+        .map(|h| config::meta::alerts::incidents::PromotionCount {
             evaluations: h.evaluations,
             span_secs: h.last_fired_at.saturating_sub(h.first_fired_at) / 1_000_000,
-        }
-    });
+        });
     decision
 }
 
@@ -2076,6 +2135,7 @@ async fn entity_history(
     key: &str,
     entity: &o2_enterprise::enterprise::security::cases::Entity,
     evaluated_at: i64,
+    other_detection: bool,
 ) -> Option<o2_enterprise::enterprise::security::cases::EntityHistory> {
     use o2_enterprise::enterprise::security::cases;
 
@@ -2110,7 +2170,102 @@ async fn entity_history(
         open_case: open
             .iter()
             .any(|case| cases::match_key(&case.group_values) == own),
+        other_detection,
     })
+}
+
+/// Whether another detection evaluated `entity`, or another's open case names it, within `window`.
+async fn another_detection_on(
+    alert: &Alert,
+    key: &str,
+    entity: &o2_enterprise::enterprise::security::cases::Entity,
+    (evaluated_at, span): (i64, (i64, i64)),
+    window: i64,
+) -> bool {
+    let org_id = alert.org_id.as_str();
+    // The primary, so a firing recorded or filed just ahead in this scheduler pass counts.
+    let client = infra::db::get_orm_client_rw().await;
+    let around = (
+        evaluated_at.saturating_sub(window),
+        evaluated_at.saturating_add(window),
+    );
+    let evaluated = infra::table::security_entity_evaluations::another_detection_with(
+        client,
+        org_id,
+        key,
+        (entity.kind(), entity.value.as_str()),
+        around,
+    )
+    .await
+    .inspect_err(|e| log::warn!("[incidents] {org_id}/{key} other detections unreadable: {e}"));
+    if evaluated.unwrap_or(false) {
+        return true;
+    }
+    another_case_names(client, alert, key, entity, span, window)
+        .await
+        .inspect_err(|e| log::warn!("[incidents] {org_id}/{key} open cases unreadable: {e}"))
+        .unwrap_or(false)
+}
+
+/// Whether another detection's case, or a roll-up without `key`, names `entity` near `span`.
+async fn another_case_names<C: sea_orm::ConnectionTrait>(
+    client: &C,
+    alert: &Alert,
+    key: &str,
+    entity: &o2_enterprise::enterprise::security::cases::Entity,
+    span: (i64, i64),
+    window: i64,
+) -> Result<bool, anyhow::Error> {
+    use o2_enterprise::enterprise::security::cases;
+
+    let org_id = alert.org_id.as_str();
+    let naming: Vec<(String, bool)> =
+        infra::table::alert_incidents::find_correlation_candidates_with(
+            client,
+            org_id,
+            infra::table::alert_incidents::CaseFilter::OnlyCases,
+        )
+        .await?
+        .into_iter()
+        .filter_map(|c| {
+            if cases::rolled_up_listing(&c.group_values, entity) {
+                return Some((c.id, true));
+            }
+            let dims = cases::match_key(&c.group_values);
+            let keyed = dims.get(entity.key) == Some(&entity.value);
+            let other = dims.get(cases::DETECTION_KEY).is_some_and(|k| k != key);
+            (keyed && other).then_some((c.id, false))
+        })
+        .collect();
+    if naming.is_empty() {
+        return Ok(false);
+    }
+    let alert_id = alert.get_unique_key();
+    let mut alerts = crate::db::alerts::alert::cached_alert_ids(org_id, |id, cached| {
+        id != alert_id && cases::detection_key(cached.context_attributes.as_ref(), id) == key
+    })
+    .await;
+    alerts.push(alert_id);
+    let mut own = std::collections::HashSet::new();
+    for id in &alerts {
+        own.extend(
+            infra::table::alert_incidents::open_incident_ids_holding_alert_with(client, org_id, id)
+                .await?,
+        );
+    }
+    let others = naming
+        .iter()
+        .filter(|(id, roll_up)| !(*roll_up && own.contains(id)))
+        .map(|(id, _)| id);
+    for id in others {
+        if let Some(case) = infra::table::alert_incidents::get_with(client, org_id, id).await?
+            && case.status != "resolved"
+            && cases::within_window(&case, span, window)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `entity` is the security case's grouping entity; the overflow partition passes `None`.
@@ -2184,6 +2339,8 @@ async fn correlate_rows(
     let mut case_options = None;
     let mut overflow_limit = None;
     let mut detection_turn = None;
+    let mut entity_turn = None;
+    let mut crowded = false;
     let mut keeps_roll_ups = false;
     // B-29: a P1 alert must open a P1 incident, not the eval_level default.
     // `alert.priority` is the operator's stated urgency, so when it's set it
@@ -2231,31 +2388,43 @@ async fn correlate_rows(
         severity = raised;
         let (first_event_at, last_event_at) =
             cases::event_span(evidence).unwrap_or((triggered_at, triggered_at));
-        if let (Some(entity), Some(window)) = (entity.as_ref(), settings.group_window_micros()) {
-            entity_guard = Some(siem_entity_lock(&alert.org_id, entity).lock().await);
-            let urgent = matches!(
-                severity,
-                Some(
-                    config::meta::alerts::incidents::IncidentSeverity::P1
-                        | config::meta::alerts::incidents::IncidentSeverity::P2
-                )
-            );
-            entity_case = find_entity_case(
-                &alert.org_id,
-                entity,
-                (first_event_at, last_event_at),
-                window,
-                urgent,
-                &cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key()),
-            )
-            .await?;
-        }
         let attrs = alert.context_attributes.as_ref();
         let key = cases::detection_key(attrs, &alert.get_unique_key());
         let options = cases::CaseOptions::of_attributes(attrs);
+        if let (Some(entity), Some(window)) = (entity.as_ref(), settings.group_window_micros()) {
+            entity_guard = Some(siem_entity_lock(&alert.org_id, entity).lock().await);
+            let span = (first_event_at, last_event_at);
+            if options.grouping.is_none() {
+                // Before the detection's turn, so find-or-create is one step and never deadlocks.
+                entity_turn = CaseTurn::take(&alert.org_id, &entity_turn_key(entity)).await;
+                crowded = entity_turn.is_some()
+                    && another_detection_on(alert, &key, entity, (triggered_at, span), window)
+                        .await;
+            }
+            let urgent = crowded
+                || matches!(
+                    severity,
+                    Some(
+                        config::meta::alerts::incidents::IncidentSeverity::P1
+                            | config::meta::alerts::incidents::IncidentSeverity::P2
+                    )
+                );
+            let found =
+                find_entity_case(&alert.org_id, entity, span, window, urgent, crowded, &key);
+            entity_case = match found.await {
+                Ok(found) => found,
+                Err(e) => {
+                    if let Some(turn) = entity_turn.take() {
+                        turn.release().await;
+                    }
+                    return Err(e);
+                }
+            };
+        }
         // Another detection's open case on the entity takes the firing, so nothing is decided.
         let decided = entity.as_ref().filter(|_| entity_case.is_none());
-        let decision = decide_case_grouping(alert, &key, decided, &settings, triggered_at).await;
+        let decision =
+            decide_case_grouping(alert, &key, decided, &settings, triggered_at, crowded).await;
         let grouping = decision.grouping;
         let turn_lost = decision.turn_lost;
         detection_turn = decision.turn;
@@ -2283,7 +2452,7 @@ async fn correlate_rows(
         };
         listed_entity = rolled;
         case_options = Some(options);
-        keeps_roll_ups = options.grouping.is_none();
+        keeps_roll_ups = cases::chosen_grouping(attrs, &settings).is_none();
         let promoted = decision.promoted && !rolls_up;
         let rule_title = detection_rule_title(alert);
         case_title = Some(cases::case_title(&rule_title, entity.as_ref()));
@@ -2411,13 +2580,21 @@ async fn correlate_rows(
     if let Some(turn) = detection_turn {
         turn.release().await;
     }
-    let correlation = correlation?;
+    let correlation = match correlation {
+        Ok(correlation) => correlation,
+        Err(e) => {
+            if let Some(turn) = entity_turn {
+                turn.release().await;
+            }
+            return Err(e);
+        }
+    };
     let outcome = correlation.outcome;
     if let Some(limit) = overflow_limit {
         record_overflow(&alert.org_id, outcome.incident_id(), alert, limit).await;
     }
-    // An Automatic detection's earlier firings on a promoted entity stay in its detection's case.
-    if !keeps_roll_ups
+    // An Automatic detection's earlier firings stay in its roll-up unless another one fires too.
+    if (!keeps_roll_ups || crowded)
         && let (Some(entity), Some(window), Some(activity)) = (
             subject.case_entity.as_ref(),
             subject.siem_case_window,
@@ -2430,8 +2607,12 @@ async fn correlate_rows(
             entity,
             (activity.first_event_at, activity.last_event_at),
             window,
+            crowded,
         )
         .await;
+    }
+    if let Some(turn) = entity_turn {
+        turn.release().await;
     }
     // A reopened ops incident also reports `NewIncidentCreated`; only a created one opened as a
     // case.
@@ -2993,6 +3174,26 @@ pub(crate) async fn budgeted_page(
     Ok(Some(serde_json::from_slice(&row.value)?))
 }
 
+/// [budgeted_page] for many incidents in one primary read, by incident id.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn budgeted_pages(
+    org_id: &str,
+    incident_ids: &[String],
+) -> anyhow::Result<HashMap<String, BudgetedPage>> {
+    let ids: HashMap<String, &String> = incident_ids
+        .iter()
+        .map(|id| (budgeted_key(id), id))
+        .collect();
+    let keys: Vec<String> = ids.keys().cloned().collect();
+    let mut pages = HashMap::new();
+    for row in infra::table::kv_store::get_many_primary(org_id, &keys).await? {
+        if let Some(id) = ids.get(&row.key) {
+            pages.insert((*id).clone(), serde_json::from_slice(&row.value)?);
+        }
+    }
+    Ok(pages)
+}
+
 /// Never empty: an open incident with no group values is joined by any later dimensional alert.
 /// `service` is a service finding's (service, engine entity id); a stream finding has neither.
 pub fn finding_dimensions(
@@ -3044,14 +3245,29 @@ pub async fn resolve_finding_firing(
     let turns = &ClusterIncidentTurns;
     let recovery =
         recover_finding_firing(org_id, subject_id, triggered_at, recovered_at, turns).await?;
-    let Some((resolved, repairs)) = recovery else {
+    recovery.map_or(Ok(ResolveOutcome::NotFound), outcome_of)
+}
+
+/// [resolve_finding_firing] for the heal sweep, on the incident as read inside its status turn: one
+/// a person reopened is left alone (NotFound), and a resolved one only has its link ended.
+#[cfg(feature = "enterprise")]
+pub async fn heal_finding_firing(
+    org_id: &str,
+    incident_id: &str,
+    subject_id: &str,
+    triggered_at: i64,
+    recovered_at: i64,
+) -> Result<ResolveOutcome, anyhow::Error> {
+    let turns = &ClusterIncidentTurns;
+    let turn = turns.take(org_id, incident_id).await?;
+    let (firing, fence) = ((subject_id, triggered_at), turn.fence.as_ref());
+    let healed = heal_in_turn(org_id, incident_id, firing, recovered_at, fence).await;
+    turn.end().await;
+    let Some((incident, done)) = healed? else {
         return Ok(ResolveOutcome::NotFound);
     };
-    Ok(if finished(resolved, repairs.as_ref())? {
-        ResolveOutcome::Resolved
-    } else {
-        ResolveOutcome::Kept
-    })
+    tell_kept_open(org_id, &incident, &done, recovered_at, turns).await;
+    outcome_of(done.outcome())
 }
 
 /// The on-call recovery a muted [resolve_alert_firing] skipped, over the recent resolved incidents.
@@ -3145,6 +3361,11 @@ fn siem_entity_lock(
     &SIEM_ENTITY_LOCKS[(hasher.finish() % SIEM_ENTITY_LOCKS.len() as u64) as usize]
 }
 
+/// The [CaseTurn] key of one entity, apart from every detection key.
+fn entity_turn_key(entity: &o2_enterprise::enterprise::security::cases::Entity) -> String {
+    format!("security_entity/{}/{}", entity.kind(), entity.value)
+}
+
 /// The open security case with exactly `group_values` this firing joins, else what a new one links.
 /// A promoted firing reads the primary, where its decision saw the entity's case or none.
 async fn find_open_siem_case(
@@ -3203,20 +3424,26 @@ async fn find_open_siem_case(
     recur_or_reopen(org_id, resolved, group_values, firing, options).await
 }
 
-/// Another detection's open case on `entity` this firing joins, per `cases::pick_entity_case`.
+/// Another detection's open case on `entity` this firing joins; a `crowded` one joins any.
 async fn find_entity_case(
     org_id: &str,
     entity: &o2_enterprise::enterprise::security::cases::Entity,
     span: (i64, i64),
     window: i64,
     urgent: bool,
+    crowded: bool,
     detection_key: &str,
 ) -> Result<Option<String>, anyhow::Error> {
     use o2_enterprise::enterprise::security::cases;
 
-    let client = infra::db::get_orm_client_ro().await;
+    let client = if crowded {
+        infra::db::get_orm_client_rw().await
+    } else {
+        infra::db::get_orm_client_ro().await
+    };
     let mut open = Vec::new();
-    for candidate in infra::table::alert_incidents::find_correlation_candidates(
+    for candidate in infra::table::alert_incidents::find_correlation_candidates_with(
+        client,
         org_id,
         infra::table::alert_incidents::CaseFilter::OnlyCases,
     )
@@ -3230,6 +3457,9 @@ async fn find_entity_case(
         {
             open.push(incident);
         }
+    }
+    if crowded {
+        return Ok(cases::pick_entity_case(open, entity, span, window, true).map(|c| c.id));
     }
     let others: Vec<String> = open
         .iter()
@@ -3290,19 +3520,23 @@ async fn open_detection_case(
         .map(|case| case.id))
 }
 
-/// Pulls `entity` out of open roll-ups into its P1/P2 case, so one entity is one case.
+/// Pulls `entity` out of open roll-ups into its P1/P2 case, or any case of a `crowded` entity.
 async fn absorb_roll_ups(
     org_id: &str,
     case_id: &str,
     entity: &o2_enterprise::enterprise::security::cases::Entity,
     span: (i64, i64),
     window: i64,
+    crowded: bool,
 ) {
     use o2_enterprise::enterprise::security::cases;
 
-    let case = match infra::table::alert_incidents::get(org_id, case_id).await {
+    // The primary throughout: the case was just written there and a replica may not show it yet.
+    let client = infra::db::get_orm_client_rw().await;
+    let case = match infra::table::alert_incidents::get_with(client, org_id, case_id).await {
         Ok(Some(case))
-            if case.status != "resolved" && matches!(case.severity.as_str(), "P1" | "P2") =>
+            if case.status != "resolved"
+                && (crowded || matches!(case.severity.as_str(), "P1" | "P2")) =>
         {
             case
         }
@@ -3312,7 +3546,8 @@ async fn absorb_roll_ups(
             return;
         }
     };
-    let candidates = match infra::table::alert_incidents::find_correlation_candidates(
+    let candidates = match infra::table::alert_incidents::find_correlation_candidates_with(
+        client,
         org_id,
         infra::table::alert_incidents::CaseFilter::OnlyCases,
     )
@@ -3328,23 +3563,24 @@ async fn absorb_roll_ups(
         if candidate.id == case.id || !cases::rolled_up_listing(&candidate.group_values, entity) {
             continue;
         }
-        let roll_up = match infra::table::alert_incidents::get(org_id, &candidate.id).await {
-            Ok(Some(roll_up))
-                if roll_up.security_case
-                    && roll_up.status != "resolved"
-                    && cases::within_window(&roll_up, span, window) =>
-            {
-                roll_up
-            }
-            Ok(_) => continue,
-            Err(e) => {
-                log::error!(
-                    "[incidents] could not read roll-up {org_id}/{}: {e}",
-                    candidate.id
-                );
-                continue;
-            }
-        };
+        let roll_up =
+            match infra::table::alert_incidents::get_with(client, org_id, &candidate.id).await {
+                Ok(Some(roll_up))
+                    if roll_up.security_case
+                        && roll_up.status != "resolved"
+                        && cases::within_window(&roll_up, span, window) =>
+                {
+                    roll_up
+                }
+                Ok(_) => continue,
+                Err(e) => {
+                    log::error!(
+                        "[incidents] could not read roll-up {org_id}/{}: {e}",
+                        candidate.id
+                    );
+                    continue;
+                }
+            };
         if let Err(e) = absorb_roll_up(org_id, &case, &roll_up, entity).await {
             log::error!(
                 "[incidents] could not move {} from roll-up {org_id}/{} into {}: {e}",
@@ -3365,47 +3601,92 @@ async fn absorb_roll_up(
 ) -> Result<(), anyhow::Error> {
     use o2_enterprise::enterprise::security::cases;
 
-    let links = infra::table::alert_incidents::get_incident_alerts(&roll_up.id).await?;
-    let only_entity = cases::case_entities(&roll_up.group_values).len() <= 1;
+    let links = infra::table::alert_incidents::get_incident_alerts_rw(&roll_up.id).await?;
+    // A whole-roll-up merge only when no firing in it names another entity.
+    let only_entity = cases::case_entities(&roll_up.group_values).len() <= 1
+        && links.iter().all(|l| firing_names(l, entity) != Some(false));
     if only_entity {
-        let closed = infra::table::alert_incidents::merge_cases(
+        let merged = infra::table::alert_incidents::merge_cases(
             org_id,
             &case.id,
             std::slice::from_ref(&roll_up.id),
             None,
         )
         .await?;
+        let before = case
+            .severity
+            .parse::<config::meta::alerts::incidents::IncidentSeverity>()
+            .ok();
+        if let (Some(from), Some(to)) = (
+            before,
+            cases::most_severe(before, roll_up.severity.parse().ok()),
+        ) {
+            announce_severity_change(
+                org_id,
+                &case.id,
+                from,
+                to,
+                SYSTEM_USER_EMAIL,
+                case.muted_by_downtime_id.is_some(),
+            )
+            .await;
+        }
         let why = format!(
-            "Merged into {}: its only entity, {}, has a higher-priority case",
+            "Merged into {}: its only entity, {}, has its own case",
             case.id, entity.display
         );
-        for id in closed {
-            for event in [
-                IncidentEvent::resolved(None),
-                IncidentEvent::verdict(
-                    SYSTEM_USER_EMAIL,
-                    config::meta::alerts::incidents::CaseVerdict::Duplicate,
-                    &why,
-                ),
-            ] {
-                if let Err(e) = infra::table::incident_events::append(org_id, &id, event).await {
-                    log::error!(
-                        "[incidents] could not record the close of roll-up {org_id}/{id}: {e}"
-                    );
-                }
+        for id in merged.closed {
+            if let Err(e) = record_roll_up_close(org_id, &id, merged.resolved_at, &why).await {
+                log::error!("[incidents] could not record the close of roll-up {org_id}/{id}: {e}");
             }
         }
     } else {
-        // Links are per firing, not per entity, so each detection joins once at its latest firing.
-        let mut seen = std::collections::HashSet::new();
-        for link in links.iter().filter(|l| seen.insert(l.alert_id.clone())) {
+        // The entity's own firings leave the roll-up, so a later promotion never takes them.
+        let own: Vec<(String, i64)> = links
+            .iter()
+            .filter(|l| firing_names(l, entity) == Some(true))
+            .map(|l| (l.alert_id.clone(), l.alert_fired_at))
+            .collect();
+        infra::table::alert_incidents::move_entity_firings(
+            org_id,
+            &case.id,
+            &roll_up.id,
+            &own,
+            cases::ENTITY_REASON,
+            |dims| cases::unlist_entity(dims, entity),
+        )
+        .await?;
+        let before = case
+            .severity
+            .parse::<config::meta::alerts::incidents::IncidentSeverity>()
+            .ok();
+        let moved = links
+            .iter()
+            .filter(|l| firing_names(l, entity) == Some(true))
+            .filter_map(|l| l.severity.as_deref()?.parse().ok())
+            .fold(before, |at, s| cases::most_severe(at, Some(s)));
+        if let (Some(from), Some(to)) = (before, moved) {
+            announce_severity_change(
+                org_id,
+                &case.id,
+                from,
+                to,
+                SYSTEM_USER_EMAIL,
+                case.muted_by_downtime_id.is_some(),
+            )
+            .await;
+        }
+        let unattributed = entity_evidence(&links, entity)
+            .into_iter()
+            .filter(|l| firing_names(l, entity).is_none());
+        for link in unattributed {
             let first = infra::table::alert_incidents::FirstAlert {
                 alert_id: &link.alert_id,
                 alert_name: &link.alert_name,
                 alert_kind: &link.alert_kind,
                 correlation_reason: cases::ENTITY_REASON,
                 labels: link.labels.as_deref(),
-                row_labels: None,
+                row_labels: link.row_labels.as_deref(),
                 severity: link.severity.as_deref(),
             };
             infra::table::alert_incidents::add_labelled_alert_to_incident(
@@ -3415,13 +3696,17 @@ async fn absorb_roll_up(
             )
             .await?;
         }
-        infra::table::alert_incidents::update_group_values(org_id, &roll_up.id, |dims| {
-            cases::unlist_entity(dims, entity)
-        })
-        .await?;
     }
-    let mut seen = std::collections::HashSet::new();
-    for link in links.iter().filter(|l| seen.insert(l.alert_id.clone())) {
+    let joined = if only_entity {
+        let mut seen = std::collections::HashSet::new();
+        links
+            .iter()
+            .filter(|l| seen.insert(l.alert_id.clone()))
+            .collect()
+    } else {
+        entity_evidence(&links, entity)
+    };
+    for link in joined {
         let detection =
             match crate::db::alerts::alert::get_alert_from_cache(org_id, &link.alert_id).await {
                 Some((_, alert)) => CaseDetection {
@@ -3465,6 +3750,81 @@ async fn absorb_roll_up(
     }
     retitle_growing_case(org_id, case, entity).await;
     Ok(())
+}
+
+/// Records a closed roll-up's resolve event and its duplicate verdict against the merge's close.
+async fn record_roll_up_close(
+    org_id: &str,
+    id: &str,
+    resolved_at: i64,
+    why: &str,
+) -> Result<(), anyhow::Error> {
+    let resolved =
+        infra::table::incident_events::append(org_id, id, IncidentEvent::resolved(None)).await;
+    let recorded = infra::table::alert_incidents::record_verdict(
+        org_id,
+        id,
+        resolved_at,
+        SYSTEM_USER_EMAIL,
+        config::meta::alerts::incidents::CaseVerdict::Duplicate,
+        why,
+    )
+    .await?;
+    if !recorded {
+        log::warn!("[incidents] roll-up {org_id}/{id} was reopened before its merge verdict");
+    }
+    Ok(resolved?)
+}
+
+/// Each detection's latest firing on `entity`; a detection whose firings carry no entity labels
+/// joins at its latest firing, and one whose firings name only other entities does not join.
+fn entity_evidence<'a>(
+    links: &'a [infra::table::entity::alert_incident_alerts::Model],
+    entity: &o2_enterprise::enterprise::security::cases::Entity,
+) -> Vec<&'a infra::table::entity::alert_incident_alerts::Model> {
+    let names =
+        |link: &infra::table::entity::alert_incident_alerts::Model| firing_names(link, entity);
+    let mut alerts: Vec<&str> = Vec::new();
+    for link in links {
+        if !alerts.contains(&link.alert_id.as_str()) {
+            alerts.push(&link.alert_id);
+        }
+    }
+    alerts
+        .into_iter()
+        .filter_map(|alert| {
+            let own: Vec<_> = links.iter().filter(|l| l.alert_id == alert).collect();
+            let latest = |keep: &dyn Fn(Option<bool>) -> bool| {
+                own.iter()
+                    .copied()
+                    .filter(|l| keep(names(l)))
+                    .max_by_key(|l| l.alert_fired_at)
+            };
+            latest(&|named| named == Some(true)).or_else(|| {
+                own.iter()
+                    .all(|l| names(l).is_none())
+                    .then(|| latest(&|_| true))
+                    .flatten()
+            })
+        })
+        .collect()
+}
+
+/// Whether a firing's labels name `entity`; `None` when they name no entity, so it is unknown.
+fn firing_names(
+    link: &infra::table::entity::alert_incident_alerts::Model,
+    entity: &o2_enterprise::enterprise::security::cases::Entity,
+) -> Option<bool> {
+    use o2_enterprise::enterprise::security::cases;
+
+    let labels: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(link.labels.as_deref()?).ok()?;
+    let named = cases::all_entities(&labels);
+    (!named.is_empty()).then(|| {
+        named
+            .iter()
+            .any(|e| e.kind() == entity.kind() && e.value == entity.value)
+    })
 }
 
 /// An entity a rolled-up case absorbs, so analysts and suppressions can name it; with `notes`,
@@ -5307,10 +5667,37 @@ async fn resolve_firing(
     onset: Option<i64>,
     turns: &dyn IncidentTurns,
 ) -> Result<FiringResolve, anyhow::Error> {
+    let published = end_firing(org_id, incident_id, alert_id, recovered_at, onset).await?;
+    let mut done = FiringResolve {
+        unpublished: !published,
+        ..FiringResolve::default()
+    };
+
+    if is_security_case(org_id, incident_id).await? {
+        return Ok(done);
+    }
+
+    // The follow-up steps run inside the turn, so a reopen cannot land before or between them.
+    let turn = turns.take(org_id, incident_id).await?;
+    let fence = turn.fence.as_ref();
+    let repair = onset.is_some();
+    let settled = settle_resolution(org_id, incident_id, muted, repair, fence).await;
+    turn.end().await;
+    done.incident = settled?;
+    Ok(done)
+}
+
+/// Writes when the alert's firings recovered and tells the other regions; false when that failed.
+async fn end_firing(
+    org_id: &str,
+    incident_id: &str,
+    alert_id: &str,
+    recovered_at: i64,
+    onset: Option<i64>,
+) -> Result<bool, anyhow::Error> {
     // A retried recovery must not close a firing that started after the onset it is about.
     let (id, at) = (incident_id, recovered_at);
     infra::table::alert_incidents::resolve_firings_fired_by(id, alert_id, onset, at).await?;
-    let mut done = FiringResolve::default();
 
     // Published even when no row here changed: the receiver's replica may still be behind.
     #[cfg(feature = "enterprise")]
@@ -5328,21 +5715,9 @@ async fn resolve_firing(
         .await
     {
         log::error!("[SUPER_CLUSTER] Failed to publish incident resolve_alert: {e}");
-        done.unpublished = true;
+        return Ok(false);
     }
-
-    if is_security_case(org_id, incident_id).await? {
-        return Ok(done);
-    }
-
-    // The follow-up steps run inside the turn, so a reopen cannot land before or between them.
-    let turn = turns.take(org_id, incident_id).await?;
-    let fence = turn.fence.as_ref();
-    let repair = onset.is_some();
-    let settled = settle_resolution(org_id, incident_id, muted, repair, fence).await;
-    turn.end().await;
-    done.incident = settled?;
-    Ok(done)
+    Ok(true)
 }
 
 /// A case is an analyst's to close; the marker decides, since an alert can change kind later.
@@ -5396,6 +5771,42 @@ async fn settle_resolution(
     )
 }
 
+/// [heal_finding_firing]'s reads and writes, inside the incident's status turn; None when the
+/// incident is gone or was reopened.
+#[cfg(feature = "enterprise")]
+async fn heal_in_turn(
+    org_id: &str,
+    incident_id: &str,
+    (subject_id, triggered_at): (&str, i64),
+    recovered_at: i64,
+    fence: &dyn TurnFence,
+) -> Result<Option<(infra::table::entity::alert_incidents::Model, FiringResolve)>, anyhow::Error> {
+    use config::meta::alerts::incidents::IncidentEventType;
+
+    // The primary: a reopen writes its status and its event inside the turn this one waited out.
+    let Some(incident) = infra::table::alert_incidents::get_rw(org_id, incident_id).await? else {
+        return Ok(None);
+    };
+    let resolved = incident.status == "resolved";
+    let events = infra::table::incident_events::get_rw(org_id, incident_id).await?;
+    let reopened = |e: &IncidentEvent| matches!(e.event_type, IncidentEventType::Reopened { .. });
+    if !resolved && events.iter().any(reopened) {
+        return Ok(None);
+    }
+    fence.before(FenceStep::LinkRecovery).await?;
+    let onset = Some(triggered_at);
+    let published = end_firing(org_id, incident_id, subject_id, recovered_at, onset).await?;
+    let mut done = FiringResolve {
+        unpublished: !published,
+        ..FiringResolve::default()
+    };
+    // A resolved incident's page and notices were settled when it closed.
+    if !resolved && !incident.security_case {
+        done.incident = settle_resolution(org_id, incident_id, false, true, fence).await?;
+    }
+    Ok(Some((incident, done)))
+}
+
 /// [resolve_finding_firing] with what the resolve's follow-up steps did; None when no incident
 /// holds the firing.
 #[cfg(feature = "enterprise")]
@@ -5415,12 +5826,24 @@ async fn recover_finding_firing(
     let (id, at) = (&incident.id, recovered_at);
     let onset = Some(triggered_at);
     let done = resolve_firing(org_id, id, subject_id, at, false, onset, turns).await?;
+    tell_kept_open(org_id, &incident, &done, recovered_at, turns).await;
+    Ok(Some(done.outcome()))
+}
+
+/// Notes on an incident its owner keeps that the data is back.
+#[cfg(feature = "enterprise")]
+async fn tell_kept_open(
+    org_id: &str,
+    incident: &infra::table::entity::alert_incidents::Model,
+    done: &FiringResolve,
+    recovered_at: i64,
+    turns: &dyn IncidentTurns,
+) {
     if matches!(done.incident, IncidentAfter::Owned) && quiet_enabled() {
         let kind = incident.group_values.get(FINDING_KIND_DIMENSION);
         let kind = kind.and_then(|k| k.as_str());
-        note_kept_open(org_id, id, recovered_at, kind, turns).await;
+        note_kept_open(org_id, &incident.id, recovered_at, kind, turns).await;
     }
-    Ok(Some(done.outcome()))
 }
 
 /// Z3's note, under the incident's turn so recoveries landing together write it once; only logged.
@@ -5461,6 +5884,18 @@ fn finished(resolved: bool, repairs: Option<&Repairs>) -> Result<bool, anyhow::E
         anyhow::bail!("recovery left unfinished: {}", unfinished.join(", "));
     }
     Ok(resolved)
+}
+
+/// A recovery's answer to the engine; an unfinished one is an error, so it is retried.
+#[cfg(feature = "enterprise")]
+fn outcome_of(
+    (resolved, repairs): (bool, Option<Repairs>),
+) -> Result<ResolveOutcome, anyhow::Error> {
+    Ok(if finished(resolved, repairs.as_ref())? {
+        ResolveOutcome::Resolved
+    } else {
+        ResolveOutcome::Kept
+    })
 }
 
 /// [open_finding_incident] with its seams; attempts at one finding take turns across the cluster.
@@ -6077,7 +6512,8 @@ async fn find_or_create_incident(
         _ => None,
     };
     let exact = match (exact, subject.entity_case.as_deref()) {
-        (None, Some(id)) => infra::table::alert_incidents::get(org_id, id)
+        // Selected on the primary, so read there: a replica may not show the case yet.
+        (None, Some(id)) => infra::table::alert_incidents::get_rw(org_id, id)
             .await?
             .filter(|case| case.status != "resolved"),
         (exact, _) => exact,
@@ -7035,10 +7471,11 @@ async fn incident_with_alerts<F>(
 where
     F: Future<Output = Result<bool, AuthzUnavailable>>,
 {
-    let incident = match infra::table::alert_incidents::get(org_id, incident_id).await? {
+    let mut incident = match infra::table::alert_incidents::get(org_id, incident_id).await? {
         Some(i) => i,
         None => return Ok(None),
     };
+    fill_run_failures(std::iter::once(&mut incident)).await;
 
     let incident_alerts = infra::table::alert_incidents::get_incident_alerts(incident_id).await?;
 
@@ -7341,10 +7778,20 @@ fn keeps_stored_count(security_case: bool, stored: i32, links: i32) -> bool {
     security_case && stored > links && links > 0
 }
 
+/// A failed fill only leaves an old run's failure unnamed, so the read still answers.
+pub(crate) async fn fill_run_failures<'a>(
+    incidents: impl IntoIterator<Item = &'a mut infra::table::entity::alert_incidents::Model>,
+) {
+    if let Err(e) = infra::table::rca_runs::fill_failures(incidents).await {
+        log::warn!("[incidents] old runs' failures left unnamed: {e}");
+    }
+}
+
 /// Incident rows as the list shows them, with their firing counts from the junction table.
 pub async fn incidents_with_counts(
-    incidents: Vec<infra::table::entity::alert_incidents::Model>,
+    mut incidents: Vec<infra::table::entity::alert_incidents::Model>,
 ) -> Result<Vec<Incident>, anyhow::Error> {
+    fill_run_failures(incidents.iter_mut()).await;
     // Get actual alert counts from junction table (source of truth)
     let incident_ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
     let cases: Vec<(String, String)> = incidents
@@ -8565,9 +9012,29 @@ async fn change_status_as(
     }
     // A reopen waits out a resolve's follow-up steps, so none of them acts on the reopened one.
     let turn = ClusterIncidentTurns.take(org_id, incident_id).await?;
-    let changed = change_status_in(org_id, incident_id, status, user_id, quiet, &turn).await;
+    let changed = change_status_in(org_id, incident_id, status, user_id, quiet, &turn, None).await;
     turn.end().await;
     changed
+}
+
+/// Runs the follow-up steps of the close that set `resolved_at`, under the incident's status turn;
+/// `None` when the case was reopened or closed again since, and nothing is done.
+pub async fn finish_resolution(
+    org_id: &str,
+    incident_id: &str,
+    user_id: &str,
+    resolved_at: i64,
+) -> Result<Option<Incident>, anyhow::Error> {
+    let turn = ClusterIncidentTurns.take(org_id, incident_id).await?;
+    let at = Some(resolved_at);
+    let changed =
+        change_status_in(org_id, incident_id, "resolved", user_id, false, &turn, at).await;
+    turn.end().await;
+    match changed {
+        Ok((incident, _)) => Ok(Some(incident)),
+        Err(e) if e.downcast_ref::<StaleResolution>().is_some() => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// [change_status_as]'s write and follow-up steps, inside the incident's status turn.
@@ -8578,9 +9045,18 @@ async fn change_status_in(
     user_id: &str,
     quiet: bool,
     turn: &IncidentTurn,
+    expected: Option<i64>,
 ) -> Result<(Incident, Repairs), anyhow::Error> {
     // Read before the resolve clears it, so resolving a muted incident still notifies nobody.
     let before = infra::table::alert_incidents::get_rw(org_id, incident_id).await?;
+    // Checked under the turn, so no reopen can slip between the check and the close.
+    if expected.is_some()
+        && !before
+            .as_ref()
+            .is_some_and(|m| m.status == "resolved" && m.resolved_at == expected)
+    {
+        return Err(StaleResolution.into());
+    }
     let muted_before = reads_mute_before(
         status,
         o2_enterprise::enterprise::common::config::get_config()
@@ -9818,6 +10294,7 @@ mod tests {
         };
 
         use infra::table::entity::alert_incidents as incident_rows;
+        use o2_enterprise::enterprise::autoobserve::ports::{SearchPage, SearchPort};
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
         use super::super::*;
@@ -9830,6 +10307,8 @@ mod tests {
         const TITLE: &str = "checkout (logs) stopped sending data";
         const ONSET: i64 = 1_793_784_600_000_000;
         const QUARTER_HOUR: i64 = 900_000_000;
+        const HOUR: i64 = 4 * QUARTER_HOUR;
+        const DAY: i64 = 24 * HOUR;
         /// A re-onset inside the cohort gap, so the finding's open incident still takes it.
         const NEXT_ONSET: i64 = ONSET + 300_000_000;
         const BACK: i64 = ONSET + 4 * QUARTER_HOUR;
@@ -11900,6 +12379,351 @@ mod tests {
             );
         }
 
+        /// Usage reads of one org's `checkout` stream, by when its rows were ingested; None fails.
+        struct Ingested(String, Option<Vec<(i64, i64)>>);
+
+        #[async_trait::async_trait]
+        impl SearchPort for Ingested {
+            async fn sql(
+                &self,
+                _: &str,
+                sql: &str,
+                (from, to): (i64, i64),
+                _: (i64, i64),
+            ) -> anyhow::Result<SearchPage> {
+                let Some(spans) = &self.1 else {
+                    anyhow::bail!("usage is unreadable");
+                };
+                let usage = sql.contains("FROM \"usage\"") && sql.contains(&self.0);
+                let bits = spans
+                    .iter()
+                    .flat_map(|&(at, end)| (at..end).step_by(QUARTER_HOUR as usize));
+                let hits = bits
+                    .filter(|b| usage && (from..to).contains(b))
+                    .map(|b| {
+                        serde_json::json!({
+                            "b": b, "stream_type": "logs", "stream_name": "checkout", "r": 1,
+                        })
+                    })
+                    .collect();
+                Ok(SearchPage {
+                    hits,
+                    is_partial: false,
+                })
+            }
+
+            async fn promql(
+                &self,
+                _: &str,
+                _: &str,
+                _: i64,
+                _: i64,
+                _: i64,
+            ) -> anyhow::Result<serde_json::Value> {
+                anyhow::bail!("no promql here")
+            }
+        }
+
+        /// An open incident of one silent stream whose newest stored row is dated `newest`.
+        async fn silent_member(newest: i64) -> (String, String) {
+            use config::meta::stream::{StreamStats, StreamType};
+            use o2_enterprise::enterprise::autoobserve::{
+                names::decision_kinds::STREAM_SILENCE, plugins::stream::finding_id,
+            };
+
+            let (org, pager) = (new_org(), Pager::default());
+            let entity = "logs/checkout";
+            let subject_id = format!("autoobserve:{}", finding_id(&org, STREAM_SILENCE, entity));
+            let f = FindingIncident {
+                subject_id,
+                ..finding(&org, ONSET)
+            };
+            let id = open(&f, &pager).await.unwrap();
+            let cached = infra::schema::SchemaCache::new(arrow_schema::Schema::empty());
+            let mut schemas = infra::schema::STREAM_SCHEMAS_LATEST.write().await;
+            schemas.insert(format!("{org}/{entity}"), cached);
+            drop(schemas);
+            let stats = StreamStats {
+                doc_time_max: newest,
+                ..Default::default()
+            };
+            infra::cache::stats::set_stream_stats(&org, "checkout", StreamType::Logs, stats);
+            (org, id)
+        }
+
+        #[tokio::test]
+        async fn a_member_heals_only_once_its_stream_really_flows_again() {
+            use crate::autoobserve::incidents::{HealCursors, heal_pass, heal_resolve};
+
+            let _db = store().await;
+            let now = ONSET + 10 * DAY;
+            let old = ONSET + 61 * DAY;
+            let before = (ONSET - DAY, ONSET);
+            let row = |at: i64| (at, at + QUARTER_HOUR);
+            let later = ONSET + 2 * DAY;
+            let soon = ONSET + 20 * HOUR;
+            // (case, now, newest row's own date, ingested, status by a person, member's recovery)
+            for (case, now, newest, ingested, touched, want) in [
+                (
+                    "flowing again",
+                    now,
+                    now,
+                    Some(vec![before, (BACK, now)]),
+                    None,
+                    Some(BACK),
+                ),
+                (
+                    "a stray row, then flowing",
+                    now,
+                    now,
+                    Some(vec![before, row(BACK), (later, now)]),
+                    None,
+                    Some(later),
+                ),
+                (
+                    "back for four hours, stopped for days, then flowing",
+                    now,
+                    now,
+                    Some(vec![before, (BACK, BACK + 4 * HOUR), (later, now)]),
+                    None,
+                    Some(later),
+                ),
+                (
+                    "flowing for four hours after days of silence",
+                    now,
+                    now,
+                    Some(vec![before, (now - 4 * HOUR, now)]),
+                    None,
+                    Some(now - 4 * HOUR),
+                ),
+                ("still silent", now, ONSET, Some(vec![before]), None, None),
+                (
+                    "a row stored before the stop, dated ahead, then a backfill",
+                    soon,
+                    soon + 3 * HOUR,
+                    Some(vec![before, (soon - 4 * HOUR, soon)]),
+                    None,
+                    None,
+                ),
+                (
+                    "the same once the row's date has come",
+                    soon,
+                    soon - HOUR,
+                    Some(vec![before, (soon - 4 * HOUR, soon)]),
+                    None,
+                    None,
+                ),
+                (
+                    "a stray row dated ahead, then a backfill",
+                    now,
+                    now - HOUR,
+                    Some(vec![before, row(now - 10 * HOUR), (now - 4 * HOUR, now)]),
+                    None,
+                    None,
+                ),
+                (
+                    "one stray row",
+                    now,
+                    now - HOUR,
+                    Some(vec![before, row(now - HOUR)]),
+                    None,
+                    None,
+                ),
+                (
+                    "two stray rows far apart",
+                    now,
+                    now - HOUR,
+                    Some(vec![before, row(BACK), row(now - HOUR)]),
+                    None,
+                    None,
+                ),
+                (
+                    "rows backfilled into the gap",
+                    now,
+                    ONSET + DAY,
+                    Some(vec![before, (now - 4 * HOUR, now)]),
+                    None,
+                    None,
+                ),
+                (
+                    "a row stored before the stop, dated ahead of now",
+                    now,
+                    now + DAY,
+                    Some(vec![before]),
+                    None,
+                    None,
+                ),
+                (
+                    "a row stored before the stop, whose date has come",
+                    now,
+                    now - HOUR,
+                    Some(vec![before]),
+                    None,
+                    None,
+                ),
+                (
+                    "no stop at the onset here",
+                    now,
+                    now,
+                    Some(vec![(ONSET - DAY, now)]),
+                    None,
+                    None,
+                ),
+                (
+                    "nothing known from before the onset",
+                    now,
+                    now,
+                    Some(vec![(later, now)]),
+                    None,
+                    None,
+                ),
+                ("usage unreadable", now, now, None, None, None),
+                (
+                    "resolved long ago, its page left open",
+                    now,
+                    now,
+                    Some(vec![before, (BACK, now)]),
+                    Some("resolved"),
+                    Some(BACK),
+                ),
+                (
+                    "resolved, last alerted over 60 days ago",
+                    old,
+                    old,
+                    Some(vec![before, (BACK, old)]),
+                    Some("resolved"),
+                    None,
+                ),
+                (
+                    "reopened by a person",
+                    now,
+                    now,
+                    Some(vec![before, (BACK, now)]),
+                    Some("open"),
+                    None,
+                ),
+            ] {
+                let (org, id) = silent_member(newest).await;
+                if touched == Some("open") {
+                    update_status(&org, &id, "resolved", PERSON).await.unwrap();
+                    update_status(&org, &id, "open", PERSON).await.unwrap();
+                } else if let Some(resolved) = touched {
+                    // The bare row: a person's resolve would settle the page itself.
+                    infra::table::alert_incidents::update_status(&org, &id, resolved)
+                        .await
+                        .unwrap();
+                }
+                let search = Ingested(org.clone(), ingested);
+                let pass = || async {
+                    let mut cursors = HealCursors::default();
+                    heal_pass(now, 10_000, &search, &mut cursors, heal_resolve).await
+                };
+                pass().await.unwrap();
+                assert_eq!(links_resolved_at(&id).await, [want], "{case}");
+                let healed = want.is_some() && touched.is_none();
+                assert_eq!(resolved_by_system(&org, &id).await, healed, "{case}");
+                let closed = if healed { "resolved" } else { "open" };
+                assert_eq!(status(&org, &id).await, touched.unwrap_or(closed), "{case}");
+                let again = pass().await.unwrap();
+                assert_eq!(again, 0, "{case}: a second pass heals nothing");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_heal_cut_short_after_its_link_is_written_finishes_on_a_later_pass() {
+            use infra::table::alert_incidents::HealFiring;
+
+            use crate::autoobserve::incidents::{HealCursors, heal_pass, heal_resolve};
+
+            let _db = store().await;
+            let now = ONSET + 2 * DAY;
+            let flowing = Some(vec![(ONSET - DAY, ONSET), (BACK, now)]);
+            // The empty org matches every org's usage: both incidents of a row share the ledger.
+            let search = Ingested(String::new(), flowing);
+            // (closed when read, a person reopens it before the heal acts, link, status)
+            for (closed, raced, link, want) in [
+                (false, false, Some(BACK), "resolved"),
+                (false, true, Some(BACK), "open"),
+                (true, true, None, "open"),
+            ] {
+                let (org, id) = silent_member(now).await;
+                let (other_org, other) = silent_member(now).await;
+                let links = infra::table::alert_incidents::get_incident_alerts(&other).await;
+                let again = FindingIncident {
+                    subject_id: links.unwrap().remove(0).alert_id,
+                    ..finding(&other_org, NEXT_ONSET)
+                };
+                assert_eq!(open(&again, &Pager::default()).await.unwrap(), other);
+                let mine = |f: &HealFiring| f.org_id == org || f.org_id == other_org;
+                let mut cursors = HealCursors::default();
+                if closed {
+                    infra::table::alert_incidents::update_status(&org, &id, "resolved")
+                        .await
+                        .unwrap();
+                    // The turn's lease lapses between its reads and the link write.
+                    let links = infra::table::alert_incidents::get_incident_alerts(&id).await;
+                    let subject = links.unwrap().remove(0).alert_id;
+                    let lapsed = LeaseWatch {
+                        key: id.clone(),
+                        lost: Some(tokio::sync::watch::channel(true).1),
+                    };
+                    let late = heal_in_turn(&org, &id, (&subject, ONSET), BACK, &lapsed).await;
+                    assert!(late.is_err(), "a lapsed turn writes nothing");
+                    assert_eq!(links_resolved_at(&id).await, [None]);
+                } else {
+                    // A shared store holds other tests' incidents; only this row's are healed here.
+                    let cut = |f: HealFiring, back| async move {
+                        if !mine(&f) {
+                            return Ok(ResolveOutcome::NotFound);
+                        }
+                        let link = infra::table::alert_incidents::resolve_firings_fired_by;
+                        link(&f.incident_id, &f.alert_id, Some(f.alert_fired_at), back).await?;
+                        anyhow::bail!("the link publish failed")
+                    };
+                    let healed = heal_pass(now, 10_000, &search, &mut cursors, cut).await;
+                    assert_eq!(healed.unwrap(), 0);
+                    assert_eq!(links_resolved_at(&id).await, [Some(BACK)]);
+                    assert!(!resolved_by_system(&org, &id).await, "cut short before it");
+                }
+                let (mut healed, mut unread) = (0, [true, true]);
+                while unread.contains(&true) {
+                    let acted = std::sync::Mutex::new(Vec::new());
+                    let retry = |f: HealFiring, back| {
+                        let (org, id, acted) = (&org, &id, &acted);
+                        async move {
+                            if !mine(&f) {
+                                return Ok(ResolveOutcome::NotFound);
+                            }
+                            acted.lock().unwrap().push(f.org_id.clone());
+                            if raced && f.org_id == *org {
+                                update_status(org, id, "resolved", PERSON).await?;
+                                update_status(org, id, "open", PERSON).await?;
+                            }
+                            heal_resolve(f, back).await
+                        }
+                    };
+                    healed += heal_pass(now, 1, &search, &mut cursors, retry)
+                        .await
+                        .unwrap();
+                    let acted = acted.into_inner().unwrap();
+                    assert!(
+                        acted.len() <= 1 + usize::from(closed),
+                        "one firing of each scope a pass"
+                    );
+                    let others = acted.iter().filter(|o| **o == other_org).count();
+                    assert!(others <= 1, "a pass stops within an incident");
+                    unread[0] &= cursors.open.is_some();
+                    unread[1] &= cursors.closed.is_some();
+                }
+                let row = (closed, raced);
+                let others = 1 + usize::from(closed);
+                assert_eq!(healed, others + usize::from(!raced), "{row:?}");
+                assert_eq!(links_resolved_at(&id).await, [link], "{row:?}");
+                assert_eq!(status(&org, &id).await, want, "{row:?}");
+                assert_eq!(status(&other_org, &other).await, "resolved", "{row:?}");
+            }
+        }
+
         #[tokio::test]
         async fn a_retry_after_a_cut_short_resolve_runs_its_follow_up_steps_again() {
             let _db = store().await;
@@ -13136,6 +13960,18 @@ mod tests {
             related_detections(&open, &entity, "sigma:own").len() + 1,
             MAX_RISK_RELATED_DETECTIONS
         );
+    }
+
+    #[test]
+    fn test_a_bare_account_resolves_against_the_primary() {
+        let text = include_str!("incidents.rs");
+        let start = text
+            .find("async fn resolve_bare_accounts<")
+            .expect("function");
+        let body = &text[start..];
+        let body = &body[..body.find("\n}\n").expect("function end")];
+        assert!(body.contains("find_correlation_candidates_with("), "{body}");
+        assert!(body.contains("get_orm_client_rw()"), "{body}");
     }
 
     #[test]
@@ -14792,6 +15628,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         }
     }
 
@@ -15937,7 +16776,7 @@ mod tests {
         let shared = roll_up(vec![entity.clone(), other.clone()], "office-macro").await;
         let elsewhere = roll_up(vec![other.clone()], "rare-dns").await;
 
-        absorb_roll_ups(&org, &case.id, &entity, (HOUR, HOUR), 2 * HOUR).await;
+        absorb_roll_ups(&org, &case.id, &entity, (HOUR, HOUR), 2 * HOUR, false).await;
 
         let only = get_rw(&org, &only).await.unwrap().unwrap();
         assert_eq!(
@@ -16313,6 +17152,7 @@ mod tests {
             (false, 11 * HOUR, Some(12 * HOUR), false),
         ] {
             let org = format!("case_recur_{}", config::ider::ksuid());
+            store_case_settings(&org, legacy_case_settings()).await;
             let attrs: &[(&str, &str)] = if reopen {
                 &[("siem_case_reopen", "true")]
             } else {
@@ -16538,6 +17378,7 @@ mod tests {
         const HOUR: i64 = 3_600_000_000;
         let _db = db().await;
         let org = format!("case_digest_{}", config::ider::ksuid());
+        store_case_settings(&org, legacy_case_settings()).await;
         // P2 on external addresses: one case for the detection, listing each address.
         let alert = siem_alert(&org, "Noisy scan", "high", &[]);
         let mut case = String::new();
@@ -16737,6 +17578,201 @@ mod tests {
         assert_eq!(titles[0], "Brute force");
     }
 
+    /// A second Automatic detection on an entity opens its one case; the first and third join.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_second_detection_on_an_entity_gives_it_one_case() {
+        use o2_enterprise::enterprise::security::cases::CaseSettings;
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        const MINUTE: i64 = 60_000_000;
+        let _db = db().await;
+        let org = format!("case_crowd_{}", config::ider::ksuid());
+        store_case_settings(
+            &org,
+            CaseSettings {
+                default_grouping: None,
+                ..Default::default()
+            },
+        )
+        .await;
+        let detections = [
+            siem_alert(&org, "Mimikatz", "high", &[]),
+            siem_alert(&org, "Lsass dump", "medium", &[]),
+            siem_alert(&org, "Shadow copy delete", "low", &[]),
+        ];
+        cache_detections(&org, &detections).await;
+        let [mimikatz, lsass, shadow] = &detections;
+        let rolled = fire_on_ip(mimikatz, "10.0.2.21", 10 * HOUR).await;
+        let own = fire_on_ip(lsass, "10.0.2.21", 10 * HOUR + MINUTE).await;
+        let joined = fire_on_ip(shadow, "10.0.2.21", 10 * HOUR + 2 * MINUTE).await;
+        let alone = fire_on_ip(mimikatz, "10.9.9.9", 10 * HOUR + 3 * MINUTE).await;
+        assert_ne!(rolled, own);
+        assert_eq!(own, joined, "the third detection joins the entity's case");
+        assert_ne!(alone, own);
+        let status = |id: String| {
+            let org = org.clone();
+            async move {
+                let case = infra::table::alert_incidents::get(&org, &id).await;
+                let case = case.unwrap().unwrap();
+                (case.status, case.alert_count)
+            }
+        };
+        assert_eq!(
+            status(rolled).await.0,
+            "resolved",
+            "the first detection's roll-up of just this entity folds in"
+        );
+        assert_eq!(status(own.clone()).await, ("open".to_string(), 3));
+        assert_eq!(status(alone).await.0, "open");
+        let kept = infra::table::alert_incidents::get(&org, &own).await;
+        assert_eq!(
+            kept.unwrap().unwrap().severity,
+            "P2",
+            "the high detection's roll-up keeps its priority in the medium one's case"
+        );
+    }
+
+    #[test]
+    fn a_promotion_moves_only_the_entitys_own_firings() {
+        use o2_enterprise::enterprise::security::cases;
+
+        let link = |alert: &str, at: i64, labels: Option<&str>| {
+            infra::table::entity::alert_incident_alerts::Model {
+                incident_id: "roll".into(),
+                alert_id: alert.into(),
+                alert_fired_at: at,
+                alert_name: alert.into(),
+                alert_kind: "scheduled".into(),
+                correlation_reason: None,
+                created_at: at,
+                resolved_at: None,
+                labels: labels.map(str::to_string),
+                severity: Some("P3".into()),
+                row_labels: None,
+            }
+        };
+        let links = [
+            link("scan", 11, Some(r#"{"host":"y"}"#)),
+            link("scan", 10, Some(r#"{"host":"x"}"#)),
+            link("dump", 12, None),
+        ];
+        let host = |name: &str| {
+            let row = serde_json::json!({ "host": name });
+            cases::all_entities(row.as_object().unwrap()).remove(0)
+        };
+        let moved = |name: &str| -> Vec<(String, i64)> {
+            entity_evidence(&links, &host(name))
+                .into_iter()
+                .map(|l| (l.alert_id.clone(), l.alert_fired_at))
+                .collect()
+        };
+        assert_eq!(
+            moved("x"),
+            [("scan".to_string(), 10), ("dump".to_string(), 12)]
+        );
+        assert_eq!(
+            moved("z"),
+            [("dump".to_string(), 12)],
+            "y's firing stays with y"
+        );
+    }
+
+    /// An org without stored settings files a host's attack chain, live or backfilled, as one case.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_attack_chain_on_one_host_is_one_case_live_or_backfilled() {
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        const MINUTE: i64 = 60_000_000;
+        let _db = db().await;
+        let chain = [
+            ("Office spawns encoded PowerShell", "medium"),
+            ("Mimikatz", "medium"),
+            ("Lsass dump", "medium"),
+            ("Shadow copy delete", "low"),
+            ("Scheduled task persistence", "low"),
+        ];
+        for backfill in [false, true] {
+            let org = format!("case_chain_{}", config::ider::ksuid());
+            let detections: Vec<Alert> = chain
+                .iter()
+                .map(|(title, level)| siem_alert(&org, title, level, &[]))
+                .collect();
+            cache_detections(&org, &detections).await;
+            let now = 48 * HOUR;
+            let mut cases = std::collections::BTreeSet::new();
+            for (i, alert) in detections.iter().enumerate() {
+                let step = i64::try_from(i).unwrap();
+                let fired = if backfill {
+                    let at = now - 20 * HOUR + step * 4 * HOUR;
+                    fire_on(
+                        alert,
+                        ("hostname", "WIN-FIN-07"),
+                        at,
+                        (now, Some(now - HOUR)),
+                    )
+                    .await
+                } else {
+                    let at = now + step * MINUTE;
+                    fire_on(alert, ("hostname", "WIN-FIN-07"), at, (at, None)).await
+                };
+                cases.insert(fired);
+            }
+            assert_eq!(cases.len(), 1, "backfill {backfill}: one case for the host");
+            let other = fire_on(&detections[1], ("hostname", "WIN-HR-02"), now, (now, None)).await;
+            assert!(!cases.contains(&other), "another host has its own case");
+            let id = cases.into_iter().next().unwrap();
+            let case = infra::table::alert_incidents::get(&org, &id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(case.status, "open");
+            assert_eq!(
+                case.alert_count,
+                i32::try_from(chain.len()).unwrap(),
+                "backfill {backfill}"
+            );
+        }
+    }
+
+    /// A bare account joins the one qualified account of its name, and neither of two.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_bare_account_joins_only_the_one_qualified_account_of_its_name() {
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        for directories in [vec!["CORP\\alice"], vec!["CORP\\alice", "alice@other.com"]] {
+            let org = format!("case_bare_{}", config::ider::ksuid());
+            let detections = [
+                siem_alert(&org, "Password spray", "medium", &[]),
+                siem_alert(&org, "Impossible travel", "medium", &[]),
+            ];
+            cache_detections(&org, &detections).await;
+            let mut qualified = Vec::new();
+            for (i, account) in directories.iter().enumerate() {
+                let at = 10 * HOUR + i64::try_from(i).unwrap();
+                qualified.push(fire_on(&detections[0], ("user", account), at, (at, None)).await);
+            }
+            let at = 10 * HOUR + 60_000_000;
+            let bare = fire_on(&detections[1], ("user", "alice"), at, (at, None)).await;
+            if directories.len() == 1 {
+                assert_eq!(bare, qualified[0], "the one qualified alice");
+            } else {
+                assert_ne!(qualified[0], qualified[1], "two directories, two cases");
+                assert!(
+                    !qualified.contains(&bare),
+                    "a bare alice of two directories is neither"
+                );
+            }
+        }
+    }
+
     /// An Automatic detection's entity gets its own case, at any priority, at the evaluation that
     /// makes five over two hours; earlier firings stay in the detection's case and later ones join.
     #[cfg(feature = "enterprise")]
@@ -16751,6 +17787,7 @@ mod tests {
         let _db = db().await;
         for (level, severity) in [("high", "P2"), ("medium", "P3")] {
             let org = format!("case_promote_{}", config::ider::ksuid());
+            store_case_settings(&org, legacy_case_settings()).await;
             // Two alerts of one rule are one detection; the promotion links the other's case.
             let rule = [("sigma_id", "web-scan")];
             let (early, late) = (
@@ -16824,7 +17861,7 @@ mod tests {
         let settings = common::meta::organization::OrganizationSetting {
             security_cases: CaseSettings {
                 overflow_cases_per_hour: 1,
-                ..Default::default()
+                ..legacy_case_settings()
             },
             ..Default::default()
         };
@@ -16857,6 +17894,7 @@ mod tests {
         // no entity case and reopens none: it files under the detection's case.
         for reopen in [false, true] {
             let org = format!("case_promote_lost_{}", config::ider::ksuid());
+            store_case_settings(&org, legacy_case_settings()).await;
             let alert = siem_alert(&org, "Web scan", "high", &[]);
             let mut landed = Vec::new();
             for i in 0..5 {
@@ -16955,6 +17993,7 @@ mod tests {
         const HOUR: i64 = 3_600_000_000;
         let _db = db().await;
         let org = format!("case_promote_turn_{}", config::ider::ksuid());
+        store_case_settings(&org, legacy_case_settings()).await;
         let alert = siem_alert(&org, "Web scan", "high", &[]);
         let key = cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key());
         let scanner = [("ip", "203.0.113.4")];
@@ -17009,6 +18048,7 @@ mod tests {
         const HOUR: i64 = 3_600_000_000;
         let _db = db().await;
         let org = format!("case_why_{}", config::ider::ksuid());
+        store_case_settings(&org, legacy_case_settings()).await;
         let live = |alert: &Alert| {
             let key = db::alerts::alert::cache_alert_key(&org, &alert.get_unique_key());
             let alert = alert.clone();
@@ -17289,6 +18329,73 @@ mod tests {
             .to_string()
     }
 
+    /// Stores the org's case settings, as the Security settings route saves them.
+    #[cfg(feature = "enterprise")]
+    async fn store_case_settings(
+        org: &str,
+        settings: o2_enterprise::enterprise::security::cases::CaseSettings,
+    ) {
+        common::infra::config::ORGANIZATION_SETTING
+            .write()
+            .await
+            .insert(
+                format!("{}/{org}", db::organization::ORG_SETTINGS_KEY_PREFIX),
+                common::meta::organization::OrganizationSetting {
+                    security_cases: settings,
+                    ..Default::default()
+                },
+            );
+    }
+
+    /// Settings as stored before the org default existed: Automatic, with a two-hour window.
+    #[cfg(feature = "enterprise")]
+    fn legacy_case_settings() -> o2_enterprise::enterprise::security::cases::CaseSettings {
+        o2_enterprise::enterprise::security::cases::CaseSettings {
+            default_grouping: None,
+            group_window_minutes: 120,
+            ..Default::default()
+        }
+    }
+
+    /// Caches `alerts` as the org's detections, so a case lookup can tell their keys apart.
+    #[cfg(feature = "enterprise")]
+    async fn cache_detections(org: &str, alerts: &[Alert]) {
+        for alert in alerts {
+            common::infra::config::ALERTS.write().await.insert(
+                db::alerts::alert::cache_alert_key(org, &alert.get_unique_key()),
+                (Default::default(), std::sync::Arc::new(alert.clone())),
+            );
+        }
+    }
+
+    /// The case a firing on `field` = `value` lands in; a `history_before` makes it a backfill's.
+    #[cfg(feature = "enterprise")]
+    async fn fire_on(
+        alert: &Alert,
+        (field, value): (&str, &str),
+        at: i64,
+        (evaluated_at, history_before): (i64, Option<i64>),
+    ) -> String {
+        let rows = entity_rows(field, &[value], at);
+        let correlated = correlate_alert_to_incident(
+            alert,
+            &rows[0],
+            &rows,
+            evaluated_at,
+            None,
+            None,
+            None,
+            history_before,
+        )
+        .await;
+        correlated
+            .unwrap()
+            .unwrap()
+            .outcome
+            .incident_id()
+            .to_string()
+    }
+
     #[cfg(feature = "enterprise")]
     fn siem_alert(org: &str, title: &str, level: &str, attrs: &[(&str, &str)]) -> Alert {
         use svix_ksuid::{Ksuid, KsuidLike};
@@ -17379,6 +18486,7 @@ mod tests {
             (None, "hostname", &hosts[..], &[][..], 1),
         ] {
             let org = format!("case_rollup_{}", config::ider::ksuid());
+            store_case_settings(&org, legacy_case_settings()).await;
             let mut alert = siem_alert(&org, "Noisy scan", level.unwrap_or("low"), attrs);
             if level.is_none() {
                 alert.context_attributes = None;
@@ -17478,6 +18586,7 @@ mod tests {
         const HOUR: i64 = 3_600_000_000;
         let _db = db().await;
         let org = format!("case_backfill_{}", config::ider::ksuid());
+        store_case_settings(&org, legacy_case_settings()).await;
         let mut alert = Alert::default();
         alert.id = Some(Ksuid::new(None, None));
         alert.org_id = org.clone();

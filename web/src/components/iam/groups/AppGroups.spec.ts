@@ -742,3 +742,153 @@ describe("list view state", () => {
     });
   });
 });
+
+describe("AppGroups - list load failure", () => {
+  let wrapper: any;
+
+  const presets = () =>
+    wrapper.findAllComponents({ name: "OEmptyState" }).map((e: any) => e.props("preset"));
+
+  const mountPage = async () => {
+    wrapper = mount(AppGroups, { global: { provide: { store }, plugins: [i18n, router] } });
+    await flushPromises();
+  };
+
+  beforeEach(async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    mockGroupsState.groups = [] as any;
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockReset();
+  });
+
+  afterEach(async () => {
+    wrapper?.unmount();
+    vi.restoreAllMocks();
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockReset();
+  });
+
+  it("shows the load-error state, not the empty state, when the list fails with 500", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValue({
+      response: { status: 500, data: { message: "OpenFGA store not initialized yet" } },
+    });
+    await mountPage();
+    expect(presets()).toContain("load-error");
+    expect(presets()).not.toContain("no-groups");
+    expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(true);
+  });
+
+  it("does not offer a create action while the list failed to load", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValue({ response: { status: 500 } });
+    await mountPage();
+    expect(wrapper.find('[data-test="iam-groups-add-group-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="o2-empty-state-action-create"]').exists()).toBe(false);
+  });
+
+  const retryWithRefetchHeld = async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValueOnce({ response: { status: 500 } });
+    await mountPage();
+    let refetch!: { resolve: (v: any) => void; reject: (e: any) => void };
+    vi.mocked(getGroups).mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        refetch = { resolve, reject };
+      }) as any,
+    );
+    await wrapper.find('[data-test="o2-empty-state-action-retry"]').trigger("click");
+    await flushPromises();
+    return { getGroups, refetch };
+  };
+
+  it("shows loading while a Retry refetch is pending, then the rows once it succeeds", async () => {
+    const { getGroups, refetch } = await retryWithRefetchHeld();
+    expect(getGroups).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-test="o2-table"]').attributes("data-test-loading")).toBe("true");
+    expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(false);
+    refetch.resolve(createMockAxiosResponse(["admin", "dev"]) as any);
+    await flushPromises();
+    await vi.waitFor(() => expect(wrapper.vm.rows).toHaveLength(2), { timeout: 4000 });
+    expect(presets()).not.toContain("load-error");
+    expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="iam-groups-add-group-btn"]').exists()).toBe(true);
+  });
+
+  it("brings the load error back when the Retry refetch fails again", async () => {
+    const { refetch } = await retryWithRefetchHeld();
+    refetch.reject({ response: { status: 500 } });
+    await flushPromises();
+    await vi.waitFor(
+      () => expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(true),
+      { timeout: 4000 },
+    );
+  });
+
+  it("ignores the n create shortcut while the load error is shown", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValue({ response: { status: 500 } });
+    await mountPage();
+    expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    await flushPromises();
+    expect(wrapper.vm.showAddGroup).toBe(false);
+  });
+
+  it("keeps the rows and hides the load error when a refetch fails with rows on screen", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockResolvedValueOnce(createMockAxiosResponse(["admin", "dev"]) as any);
+    vi.mocked(getGroups).mockRejectedValue({ response: { status: 500 } });
+    await mountPage();
+    expect(wrapper.vm.rows).toHaveLength(2);
+    await wrapper.find('[data-test="iam-groups-refresh-btn"]').trigger("click");
+    await flushPromises();
+    expect(getGroups).toHaveBeenCalledTimes(2);
+    expect(wrapper.vm.rows).toHaveLength(2);
+    expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="iam-groups-add-group-btn"]').exists()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    await flushPromises();
+    expect(wrapper.vm.showAddGroup).toBe(true);
+  });
+
+  it("shows the load-error state without a create action on a network error with no response", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValue(new Error("Network Error"));
+    await mountPage();
+    expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-empty-state-action-retry"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="iam-groups-add-group-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="o2-empty-state-action-create"]').exists()).toBe(false);
+  });
+
+  it("shows the load-error state with Retry when the permission service is unavailable (503)", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValue({
+      response: { status: 503, headers: { "x-o2-authz": "unavailable" } },
+    });
+    await mountPage();
+    expect(wrapper.find('[data-test="iam-groups-load-error"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-empty-state-action-retry"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-table-forbidden"]').exists()).toBe(false);
+  });
+
+  it("keeps the no-access state on 403", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValue({ response: { status: 403, data: { message: "no" } } });
+    await mountPage();
+    expect(wrapper.find('[data-test="o2-table-forbidden"]').exists()).toBe(true);
+    expect(presets()).not.toContain("load-error");
+    expect(presets()).not.toContain("no-groups");
+  });
+
+  it("keeps the empty state with its create action when the list loads empty", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockResolvedValue(createMockAxiosResponse([]) as any);
+    await mountPage();
+    expect(presets()).toContain("no-groups");
+    expect(presets()).not.toContain("load-error");
+    expect(wrapper.find('[data-test="iam-groups-add-group-btn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-empty-state-action-create"]').exists()).toBe(true);
+  });
+});

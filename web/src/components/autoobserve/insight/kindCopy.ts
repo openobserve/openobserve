@@ -15,16 +15,21 @@
 
 import { liveQuery } from "@/components/autoobserve/v2/autoobserveRoute";
 import type { RouteLocationRaw } from "vue-router";
-import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
+import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import type {
   AutoObserveCell,
+  AutoObserveCellState,
   AutoObserveCoverageRow,
+  AutoObserveEvidence,
+  AutoObserveQuality,
+  AutoObserveQuietReason,
   AutoObserveIncidentItem,
   AutoObserveIncidentMember,
   AutoObserveServiceFindingKind,
   AutoObserveSuggestion,
 } from "@/services/autoobserve";
 import { NAMES_SHOWN, formatWhen, placeLabels, placeOf } from "../live/liveCopy";
+import { pageOutcomeCopy, type PageTone } from "../live/incidentsCopy";
 import {
   heartbeatAlert,
   noDataAlert,
@@ -33,11 +38,11 @@ import {
 import { draftTarget } from "./targets/alertDraft";
 import { logsForSources } from "./targets/logsTargets";
 import { notifyOf, teamOf } from "./targets/ownership";
-import { usuallyFor, wasPassed, type BulkKind, type BulkRow } from "./bulk/useBulkReview";
+import { wasPassed, type BulkKind, type BulkRow } from "./bulk/useBulkReview";
 import { addedNote, serviceKeyOf, useRecentlyCreated } from "./bulk/useRecentlyCreated";
 import { noMatchLine } from "./bulk/bulkCopy";
-import { knownMatch } from "./targets/scopeMatch";
-import type { ServiceScope } from "./bulk/bulkTargets";
+import { knownMatch, knownRate } from "./targets/scopeMatch";
+import { serviceFieldKey, type ServiceScope } from "./bulk/bulkTargets";
 import { insightCtaLabel, type AiFinding, type CtaAction } from "./insightCta";
 import {
   destinationsTarget,
@@ -46,11 +51,15 @@ import {
   type InsightTone,
   type InsightZone,
   type TypedAction,
+  windowText,
 } from "./insightCopy";
 
 /** What the page already holds that a CTA can prefill from: the coverage rows with each service's streams. */
 export interface CtaContext {
   rows?: AutoObserveCoverageRow[];
+  quality?: AutoObserveQuality | null;
+  /** Each service's own name fields per stream, from `serviceFieldsOf`. */
+  serviceFields?: ReadonlyMap<string, readonly string[]>;
 }
 
 /** A kind's own copy and actions; a field left out keeps what the list row already says. */
@@ -69,7 +78,7 @@ export interface KindCopy {
 
 /** Who a paged finding reached; `routing` asks for the on-call routing CTA. */
 export interface PageLine {
-  tone: "neutral" | "pending" | "warning" | "error";
+  tone: PageTone;
   text: I18nText;
   routing: boolean;
 }
@@ -180,13 +189,34 @@ const rowStream = (row: AutoObserveCoverageRow) => streamOf(row, "logs") ?? stre
 const draftStream = (row: AutoObserveCoverageRow, kind: BulkKind) =>
   kind === "latency" ? streamOf(row, "traces")! : rowStream(row)!;
 
-const scopeOf = (row: AutoObserveCoverageRow, stream: { type: string; name: string }) => ({
-  service: row.service_name,
-  ...(rowLabel.has(row) ? { label: rowLabel.get(row) } : {}),
-  cluster: row.cluster,
-  namespace: row.namespace,
-  stream,
-});
+type ServiceFields = ReadonlyMap<string, readonly string[]> | undefined;
+
+const scopeOf = (
+  row: AutoObserveCoverageRow,
+  stream: { type: string; name: string },
+  fields?: ServiceFields,
+) => {
+  const serviceFields = fields?.get(serviceFieldKey(row.service_name, stream));
+  return {
+    service: row.service_name,
+    ...(rowLabel.has(row) ? { label: rowLabel.get(row) } : {}),
+    cluster: row.cluster,
+    namespace: row.namespace,
+    stream,
+    ...(serviceFields?.length ? { serviceFields } : {}),
+  };
+};
+
+/** The stream's rows an hour that name this service, once the probe counted them; a shared stream's total overstates it. */
+const trafficOf = (
+  s: AutoObserveSuggestion,
+  row: AutoObserveCoverageRow | null,
+  fields?: ServiceFields,
+): number | null => {
+  const stream = row ? rowStream(row) : null;
+  const probed = row && stream ? knownRate(s.org, scopeOf(row, stream, fields)) : undefined;
+  return probed ?? num(s.evidence.traffic_per_hour);
+};
 
 /** The service's own alerts coverage matched on any check, including ones that lost to another monitor. */
 const alertIdsOf = (row: AutoObserveCoverageRow): string[] => {
@@ -231,13 +261,19 @@ interface DraftSplit {
 const NO_DRAFTS: DraftSplit = { open: [], added: [], unmatched: [] };
 
 /** A service's drafts split into those still to add, those added here that no pass has counted yet, and those that match no rows. */
-const draftsOf = (org: string, row: AutoObserveCoverageRow, missing: GapClass[]): DraftSplit => {
+const draftsOf = (
+  org: string,
+  row: AutoObserveCoverageRow,
+  missing: GapClass[],
+  fields?: ServiceFields,
+): DraftSplit => {
   const key = serviceKeyOf(org, row.service_name, row.cluster, row.namespace);
   const all = allDraftsOf(row, missing);
   const added = all.filter((kind) => recently.has(key, kind));
   const unmatched = all.filter(
     (kind) =>
-      !added.includes(kind) && knownMatch(org, scopeOf(row, draftStream(row, kind))) === "none",
+      !added.includes(kind) &&
+      knownMatch(org, scopeOf(row, draftStream(row, kind), fields)) === "none",
   );
   const open = all.filter((kind) => !added.includes(kind) && !unmatched.includes(kind));
   return { open, added, unmatched };
@@ -251,28 +287,37 @@ const addedChip = (t: TranslateFn): NonNullable<KindCopy["chip"]> => ({
 const bulkKey = (row: AutoObserveCoverageRow, kind: BulkKind): string =>
   `${row.service_id}:${kind}`;
 
-const bulkRow = (row: AutoObserveCoverageRow, kind: BulkKind): BulkRow => ({
+const bulkRow = (row: AutoObserveCoverageRow, kind: BulkKind, fields?: ServiceFields): BulkRow => ({
   key: bulkKey(row, kind),
   kind,
-  scope: scopeOf(row, draftStream(row, kind)),
-  usually: usuallyFor(kind, row.traffic_per_hour),
+  scope: scopeOf(row, draftStream(row, kind), fields),
+  usually: null,
   ...ownership(row.service_name),
   ...(alertIdsOf(row).length ? { alertIds: alertIdsOf(row) } : {}),
   ...(kind === "latency" ? { inputs: { durationField: "duration", p95Ms: null } } : {}),
 });
 
-const addOne = (t: TranslateFn, row: AutoObserveCoverageRow): InsightCta | null => {
+const addOne = (
+  t: TranslateFn,
+  row: AutoObserveCoverageRow,
+  fields?: ServiceFields,
+): InsightCta | null => {
   const stream = rowStream(row);
   const own = ownership(row.service_name);
   const target = stream
-    ? draftTarget(scopeOf(row, stream), (s) => noDataAlert(s, own), own.team.folderId)
+    ? draftTarget(scopeOf(row, stream, fields), (s) => noDataAlert(s, own), own.team.folderId)
     : null;
   return target ? ctaOf(t, "addAlert", target, t("insight.note.addAlert")) : null;
 };
 
-const draftCta = (t: TranslateFn, row: AutoObserveCoverageRow, drafts: BulkKind[]) => {
-  if (drafts.length === 1 && drafts[0] === "no_data") return addOne(t, row);
-  const rows = drafts.map((kind) => bulkRow(row, kind));
+const draftCta = (
+  t: TranslateFn,
+  row: AutoObserveCoverageRow,
+  drafts: BulkKind[],
+  fields?: ServiceFields,
+) => {
+  if (drafts.length === 1 && drafts[0] === "no_data") return addOne(t, row, fields);
+  const rows = drafts.map((kind) => bulkRow(row, kind, fields));
   return ctaOf(
     t,
     drafts.length === 1 ? "addAlert" : "reviewAndAddAlerts",
@@ -293,14 +338,57 @@ const draftCta = (t: TranslateFn, row: AutoObserveCoverageRow, drafts: BulkKind[
 const trafficWhy = (
   t: TranslateFn,
   locale: string,
-  s: AutoObserveSuggestion,
+  traffic: number | null,
   key: "handles" | "usually",
 ): string => {
-  const traffic = num(s.evidence.traffic_per_hour);
   return traffic === null
     ? ""
     : ` ${t(`insight.kind.traffic.${key}`, { count: count(traffic, locale) })}`;
 };
+
+const QUIET_HEADLINE: Record<AutoObserveQuietReason | "unknown", I18nKey> = {
+  alerting_off: "insight.kind.coverage_gap.headlineAlertsOff",
+  no_destination: "insight.kind.coverage_gap.headlineNotifiesNoOne",
+  undeliverable: "insight.kind.coverage_gap.headlineNotifiesNoOne",
+  unknown: "insight.kind.coverage_gap.headlineQuiet",
+};
+
+const MONITOR_WORD: Record<string, I18nKey> = {
+  anomaly_detector: "insight.kind.monitorKind.anomaly_detector",
+  alert: "insight.kind.monitorKind.alert",
+  slo: "insight.kind.monitorKind.slo",
+};
+
+const monitorWord = (t: TranslateFn, kind: string | undefined): I18nText =>
+  t(MONITOR_WORD[kind ?? ""] ?? "insight.kind.monitorKind.other");
+
+/** The quiet monitor a gap's silent cells name, and the detector to open when its alerts are off. */
+const silentMonitor = (
+  evidence: AutoObserveEvidence[],
+): {
+  reason: AutoObserveQuietReason | undefined;
+  kind: string;
+  open: AutoObserveEvidence | null;
+} | null => {
+  if (!evidence.length) return null;
+  const named = evidence.find((e) => e.quiet_reason) ?? evidence[0];
+  const reason = named.quiet_reason;
+  const open =
+    reason === "alerting_off"
+      ? (evidence.find((e) => e.quiet_reason === reason && e.monitor_kind === "anomaly_detector") ??
+        null)
+      : null;
+  return { reason, kind: named.monitor_kind, open };
+};
+
+const detectorTarget = (org: string, monitor: AutoObserveEvidence): InsightTarget => ({
+  type: "route",
+  to: {
+    name: "editAnomalyDetection",
+    params: { anomaly_id: monitor.monitor_id },
+    query: { org_identifier: org },
+  },
+});
 
 const classWords = (t: TranslateFn, missing: GapClass[], form: "why" | "ai") =>
   missing.map((c) => String(t(`insight.kind.classes.${form}.${c}`)));
@@ -314,17 +402,32 @@ const gapCopy = (
   const service = serviceOf(s);
   const cells = cellsOf(s);
   const missing = GAP_CLASSES.filter((c) => cells[c]?.state !== "covered");
+  const silent = missing.filter((c) => cells[c]?.state === "silent");
   const row = rowOf(t, s, ctx);
-  const split = row ? draftsOf(s.org, row, missing) : NO_DRAFTS;
+  const split = row
+    ? draftsOf(
+        s.org,
+        row,
+        missing.filter((c) => !silent.includes(c)),
+        ctx.serviceFields,
+      )
+    : NO_DRAFTS;
+  const quiet = silentMonitor(silent.flatMap((c) => cells[c]?.evidence ?? []));
   const drafts = split.open;
   // Every draft was just added, so the card says so instead of offering them again.
   const added = !drafts.length && split.added.length > 0;
   const traces = row ? !!streamOf(row, "traces") : true;
   const latencyBlocked = missing.includes("latency") && !traces;
   const stream = row ? rowStream(row) : null;
-  const why = raw(
-    `${t("insight.kind.coverage_gap.why", { classes: listOf(zone.locale, classWords(t, missing, "why"), "disjunction") })}${trafficWhy(t, zone.locale, s, "handles")}`,
-  );
+  const traffic = trafficOf(s, row, ctx.serviceFields);
+  const unwatched = missing.filter((c) => !silent.includes(c));
+  const detail = gapDetail(t, missing, latencyBlocked, service, cells);
+  // A check whose detector is quiet has an alert, so only the checks with none are "no alert".
+  const why = unwatched.length
+    ? raw(
+        `${t("insight.kind.coverage_gap.why", { classes: listOf(zone.locale, classWords(t, unwatched, "why"), "disjunction") })}${trafficWhy(t, zone.locale, traffic, "handles")}`,
+      )
+    : detail;
   const nextParts = [
     drafts.length
       ? String(t("insight.kind.coverage_gap.next", { count: drafts.length }, drafts.length))
@@ -336,21 +439,27 @@ const gapCopy = (
         )
       : "",
   ].filter(Boolean);
+  const detector = quiet?.open ? ctaOf(t, "openAlert", detectorTarget(s.org, quiet.open)) : null;
   const cta = added
     ? null
     : row && drafts.length
-      ? draftCta(t, row, drafts)
-      : ctaOf(t, "openService", serviceRoute(s));
+      ? draftCta(t, row, drafts, ctx.serviceFields)
+      : (detector ?? ctaOf(t, "openService", serviceRoute(s)));
   const secondary = [
+    ...(detector && cta !== detector ? [detector] : []),
     ...(cta?.action === "openService" ? [] : [ctaOf(t, "openService", serviceRoute(s))]),
     ...(latencyBlocked ? [setUpTraces(t, s)] : []),
   ];
-  const traffic = num(s.evidence.traffic_per_hour);
   return {
     chip: added ? addedChip(t) : { label: t("insight.kind.chip.notWatched"), tone: "gap" },
-    headline: t("insight.kind.coverage_gap.headline", { service: raw(service) }),
+    headline: quiet
+      ? t(QUIET_HEADLINE[quiet.reason ?? "unknown"], {
+          service: raw(service),
+          monitor: monitorWord(t, quiet.kind),
+        })
+      : t("insight.kind.coverage_gap.headline", { service: raw(service) }),
     why,
-    whyDetail: gapDetail(t, missing, latencyBlocked, service),
+    whyDetail: detail,
     next: !added && nextParts.length ? raw(nextParts.join(" ")) : null,
     cta,
     note: added ? addedNote(t, split.added.length) : null,
@@ -392,17 +501,21 @@ const gapDetail = (
   missing: GapClass[],
   latencyBlocked: boolean,
   service: string,
+  cells: Partial<Record<GapClass, AutoObserveCell>>,
 ): I18nText =>
   raw(
     missing
-      .map((c) =>
-        c === "latency" && latencyBlocked
-          ? t("insight.kind.detail.cantMeasure", {
-              check: t(`insight.kind.classes.name.${c}`),
-              service: raw(service),
-            })
-          : t("insight.kind.detail.noAlert", { check: t(`insight.kind.classes.name.${c}`) }),
-      )
+      .map((c) => {
+        const check = t(`insight.kind.classes.name.${c}`);
+        if (c === "latency" && latencyBlocked)
+          return t("insight.kind.detail.cantMeasure", { check, service: raw(service) });
+        if (cells[c]?.state !== "silent") return t("insight.kind.detail.noAlert", { check });
+        const off = cells[c]?.evidence.some((e) => e.quiet_reason === "alerting_off");
+        return t(off ? "insight.kind.detail.alertsOff" : "insight.kind.detail.notifiesNoOne", {
+          check,
+          monitor: monitorWord(t, cells[c]?.evidence[0]?.monitor_kind),
+        });
+      })
       .join(" "),
   );
 
@@ -488,12 +601,12 @@ const noAbsenceCopy = (
   const monitor = monitorOf(cell);
   if (cell?.state === "silent" && monitor) return silentCheckCopy(t, s, monitor);
   const row = rowOf(t, s, ctx);
-  const add = row ? addOne(t, row) : null;
+  const add = row ? addOne(t, row, ctx.serviceFields) : null;
   const params = { service: raw(service), monitor: raw(monitor?.monitor_name ?? "") };
   const lead =
     (cell?.state === "weak" || cell?.state === "blind") && monitor
       ? String(t(`insight.kind.no_absence_check.why_${cell.state}`, params))
-      : `${t("insight.kind.no_absence_check.why", params)}${trafficWhy(t, zone.locale, s, "usually")}`;
+      : `${t("insight.kind.no_absence_check.why", params)}${trafficWhy(t, zone.locale, num(s.evidence.traffic_per_hour), "usually")}`;
   return {
     chip: { label: t("insight.kind.chip.missingAlert"), tone: "gap" },
     why: raw(lead),
@@ -537,6 +650,23 @@ const silentCoverageCopy = (
 ): Partial<KindCopy> => {
   const monitor = str(s.evidence.monitor_name);
   const review = actions.find((a) => a.type === "review_alert");
+  const id = s.subject.key_dims.entity_id;
+  // A detector's destinations live in its own editor, so it opens there whatever made it quiet.
+  const detector =
+    s.subject.kind === "anomaly_detector" && id
+      ? ctaOf(t, "openAlert", detectorTarget(s.org, { monitor_id: id } as AutoObserveEvidence))
+      : null;
+  if (s.evidence.quiet_reason === "alerting_off")
+    return {
+      chip: { label: t("insight.kind.chip.alertsOff"), tone: "gap" },
+      cta: detector,
+      ai: {
+        kind: s.kind,
+        subject: monitor,
+        request: t("insight.ai.silent.ask", { monitor: raw(monitor) }),
+        facts: [["Alert", monitor]],
+      },
+    };
   return {
     chip: { label: t("insight.kind.chip.notifiesNoOne"), tone: "gap" },
     cta:
@@ -547,7 +677,7 @@ const silentCoverageCopy = (
             destinationsTarget(review.alert_id, str(s.evidence.alert_name) || monitor),
             t("insight.note.chooseWho"),
           )
-        : null,
+        : detector,
     ai: {
       kind: s.kind,
       subject: monitor,
@@ -557,13 +687,59 @@ const silentCoverageCopy = (
   };
 };
 
-const lostCopy = (t: TranslateFn, s: AutoObserveSuggestion, ctx: CtaContext): Partial<KindCopy> => {
+const LOST_STATE: Partial<Record<AutoObserveCellState, I18nKey>> = {
+  silent: "insight.kind.coverage_lost.silent",
+  weak: "insight.kind.coverage_lost.weak",
+  unmapped: "insight.kind.coverage_lost.weak",
+};
+
+/** One sentence per alert that used to cover a lost class, from that alert's state now. */
+const lostWhy = (
+  t: TranslateFn,
+  zone: InsightZone,
+  lost: Record<string, { was_covered_by?: string[] }>,
+  row: AutoObserveCoverageRow | null,
+): I18nText => {
+  const cells = Object.values(row?.cells ?? {});
+  // Without the row's full evidence an absent alert proves nothing, so the generic line stays.
+  if (!cells.some((cell) => cell?.all_evidence)) return t("insight.kind.coverage_lost.why");
+  const now = new Map(
+    cells.flatMap((cell) => (cell?.all_evidence ?? []).map((e) => [e.monitor_id, e] as const)),
+  );
+  const ids = [...new Set(Object.values(lost).flatMap((l) => l.was_covered_by ?? []))];
+  const lines = ids.map((id) => {
+    const e = now.get(id);
+    if (!e) return String(t("insight.kind.coverage_lost.removed", { alert: raw(id) }));
+    const alert = raw(e.monitor_name || id);
+    if (e.state === "blind")
+      return String(
+        e.last_data_at
+          ? t("insight.kind.coverage_lost.blind", {
+              alert,
+              time: formatWhen(e.last_data_at / 1000, zone.locale, zone.timeZone),
+            })
+          : t("insight.kind.coverage_lost.blindNever", { alert }),
+      );
+    const key = LOST_STATE[e.state];
+    return key ? String(t(key, { alert })) : "";
+  });
+  const text = lines.filter(Boolean).join(" ");
+  return text ? raw(text) : t("insight.kind.coverage_lost.why");
+};
+
+const lostCopy = (
+  t: TranslateFn,
+  zone: InsightZone,
+  s: AutoObserveSuggestion,
+  ctx: CtaContext,
+): Partial<KindCopy> => {
   const service = serviceOf(s);
-  const lost = Object.keys((s.evidence.lost ?? {}) as object);
+  const lostBy = (s.evidence.lost ?? {}) as Record<string, { was_covered_by?: string[] }>;
+  const lost = Object.keys(lostBy);
   const row = rowOf(t, s, ctx);
-  const add = lost.includes("absence") && row ? addOne(t, row) : null;
+  const add = lost.includes("absence") && row ? addOne(t, row, ctx.serviceFields) : null;
   return {
-    why: t("insight.kind.coverage_lost.why"),
+    why: lostWhy(t, zone, lostBy, row),
     whyDetail: null,
     next: t("insight.kind.coverage_lost.next"),
     cta: add ?? ctaOf(t, "openService", serviceRoute(s)),
@@ -590,6 +766,7 @@ const BLIND_NEXT: Record<string, string> = {
 
 const blindCopy = (
   t: TranslateFn,
+  zone: InsightZone,
   s: AutoObserveSuggestion,
   actions: TypedAction[],
 ): Partial<KindCopy> => {
@@ -597,10 +774,30 @@ const blindCopy = (
   const key = typeof reason === "string" ? reason : (Object.keys(reason ?? {})[0] ?? "");
   const monitor = str(s.evidence.monitor_name);
   const detail = str(s.evidence.detail);
+  const fired = num(s.evidence.last_fired_at);
+  const time = fired ? formatWhen(fired / 1000, zone.locale, zone.timeZone) : "";
+  // A filter that matched before only went quiet; the sentence says so with the window searched.
+  const quietScope = key === "empty_scope" && !!fired;
+  const searched = num(s.evidence.searched_us);
+  const why =
+    quietScope && searched
+      ? {
+          why: t("insight.alert.whyEmptyScopeFired", {
+            window: windowText(searched / 1_000_000, zone.locale),
+            time: raw(time),
+          }),
+        }
+      : {};
   return {
     chip: { label: t("insight.chip.notWorking"), tone: "failure" },
-    whyDetail: null,
-    next: BLIND_NEXT[key] ? t(BLIND_NEXT[key], { detail: raw(detail) }) : null,
+    ...why,
+    whyDetail:
+      fired && !why.why ? t("insight.kind.blind_guardrail.lastFired", { time: raw(time) }) : null,
+    next: quietScope
+      ? t("insight.kind.blind_guardrail.nextScopeFired")
+      : BLIND_NEXT[key]
+        ? t(BLIND_NEXT[key], { detail: raw(detail) })
+        : null,
     cta: reviewOf(t, s, actions, "reviewAlert", t("insight.note.reviewQuery")),
     ai: {
       kind: s.kind,
@@ -615,13 +812,33 @@ const blindCopy = (
   };
 };
 
-const discoveryCopy = (t: TranslateFn, s: AutoObserveSuggestion): Partial<KindCopy> => ({
+// The route drops deleted services from its header, so the header counts beat the finding's.
+export const discoveryCounts = (
+  s: AutoObserveSuggestion,
+  quality: AutoObserveQuality | null | undefined,
+): { good: number; active: number } => ({
+  good: quality?.good ?? num(s.evidence.good) ?? 0,
+  active: quality?.active ?? num(s.evidence.active) ?? 0,
+});
+
+const discoveryCopy = (
+  t: TranslateFn,
+  s: AutoObserveSuggestion,
+  ctx: CtaContext,
+): Partial<KindCopy> => {
+  const { good, active } = discoveryCounts(s, ctx.quality);
+  return discoveryWords(t, s, good, active);
+};
+
+const discoveryWords = (
+  t: TranslateFn,
+  s: AutoObserveSuggestion,
+  good: number,
+  active: number,
+): Partial<KindCopy> => ({
   chip: { label: t("insight.kind.chip.dataQuality"), tone: "info" },
-  headline: t("insight.kind.discovery_unusable.headline", {
-    good: num(s.evidence.good) ?? 0,
-    active: num(s.evidence.active) ?? 0,
-  }),
-  why: t("insight.kind.discovery_unusable.why"),
+  headline: t("insight.kind.discovery_unusable.headline", { good, active }),
+  why: t("insight.kind.discovery_unusable.why", { count: Math.max(0, active - good) }),
   whyDetail: null,
   next: t("insight.kind.discovery_unusable.next"),
   cta: ctaOf(t, "setUpData", {
@@ -633,8 +850,8 @@ const discoveryCopy = (t: TranslateFn, s: AutoObserveSuggestion): Partial<KindCo
     subject: "service.name",
     request: t("insight.ai.discovery_unusable.ask"),
     facts: [
-      ["Usable services", String(num(s.evidence.good) ?? 0)],
-      ["Services found", String(num(s.evidence.active) ?? 0)],
+      ["Usable services", String(good)],
+      ["Services found", String(active)],
     ],
   },
 });
@@ -830,16 +1047,17 @@ export const gapNoDataReview = (
   all: AutoObserveCoverageRow[],
   gaps: AutoObserveCoverageRow[],
   size: number,
+  fields?: ServiceFields,
 ): InsightCta | null => {
   labelRows(t, all);
-  const splits = gaps.map((row) => ({ row, ...draftsOf(org, row, ["absence"]) }));
+  const splits = gaps.map((row) => ({ row, ...draftsOf(org, row, ["absence"], fields) }));
   const open = splits.filter((d) => d.open.length);
   const fresh = open.filter((d) => !wasPassed(org, COVERAGE_BATCH, bulkKey(d.row, "no_data")));
   const next = fresh.length < open.length || splits.some((d) => d.added.length > 0);
   // Once every gap was passed over, the list starts again from the busiest.
   const batch = (fresh.length ? fresh : open).slice(0, size);
   if (!batch.length) return null;
-  const rows = batch.map(({ row }) => bulkRow(row, "no_data"));
+  const rows = batch.map(({ row }) => bulkRow(row, "no_data", fields));
   const count = rows.length;
   const name = raw(rowLabel.get(batch[0].row) ?? batch[0].row.service_name);
   const target: InsightTarget = {
@@ -868,7 +1086,9 @@ export const gapDraftScopes = (
     const row = s.kind === "coverage_gap" ? rowOf(t, s, ctx) : null;
     if (!row) return [];
     const missing = GAP_CLASSES.filter((c) => cellsOf(s)[c]?.state !== "covered");
-    return allDraftsOf(row, missing).map((kind) => scopeOf(row, draftStream(row, kind)));
+    return allDraftsOf(row, missing).map((kind) =>
+      scopeOf(row, draftStream(row, kind), ctx.serviceFields),
+    );
   });
 
 /** The one card for many coverage gaps: three names and a count, one review list, Review services and Ask AI. */
@@ -882,7 +1102,7 @@ export const gapGroupCopy = (
   const drafted = gaps.map((s) => {
     const row = rowOf(t, s, ctx);
     const missing = GAP_CLASSES.filter((c) => cellsOf(s)[c]?.state !== "covered");
-    return { s, row, ...(row ? draftsOf(s.org, row, missing) : NO_DRAFTS) };
+    return { s, row, ...(row ? draftsOf(s.org, row, missing, ctx.serviceFields) : NO_DRAFTS) };
   });
   // A service with a just-added alert reads as watched on the coverage page, so the card stops counting it.
   const pending = drafted.filter((d) => !d.added.length);
@@ -893,9 +1113,12 @@ export const gapGroupCopy = (
     return groupAddedCopy(t, drafted.length, addedAlerts, all.named);
   }
   const { shown, named } = groupNames(t, zone, pending, left);
-  const traffic = pending.reduce((sum, { s }) => sum + (num(s.evidence.traffic_per_hour) ?? 0), 0);
+  const traffic = pending.reduce(
+    (sum, { s, row }) => sum + (trafficOf(s, row, ctx.serviceFields) ?? 0),
+    0,
+  );
   const rows = drafted.flatMap(({ row, open }) =>
-    row ? open.map((kind) => bulkRow(row, kind)) : [],
+    row ? open.map((kind) => bulkRow(row, kind, ctx.serviceFields)) : [],
   );
   // Two suggestions can resolve to one coverage row, and a review row's key must stay unique.
   const unique = [...new Map(rows.map((r) => [r.key, r])).values()];
@@ -985,24 +1208,8 @@ const pagedKindOf = (kind: string | null): PagedKind | null =>
   PAGED_KINDS.find((k) => k === kind) ?? null;
 
 const pageLine = (t: TranslateFn, item: AutoObserveIncidentItem): PageLine | null => {
-  switch (item.page?.outcome) {
-    case "paged":
-      return {
-        tone: "neutral",
-        text: item.page.team_name
-          ? t("insight.kind.paged.page.paged", { team: raw(item.page.team_name) })
-          : t("insight.kind.paged.page.pagedTeam"),
-        routing: false,
-      };
-    case "unrouted":
-      return { tone: "warning", text: t("insight.kind.paged.page.unrouted"), routing: true };
-    case "failed":
-      return { tone: "error", text: t("insight.kind.paged.page.failed"), routing: false };
-    case "pending":
-      return { tone: "pending", text: t("insight.kind.paged.page.pending"), routing: false };
-    default:
-      return null;
-  }
+  const copy = pageOutcomeCopy(t, item.page);
+  return copy && { tone: copy.tone, text: copy.sentence, routing: copy.routing };
 };
 
 /** A service finding's members carry no stream name, so its copy names only the lead service. */
@@ -1022,7 +1229,8 @@ const servicePagedCopy = (
           count: count(members.length, zone.locale),
         })
       : null;
-  if (item.incident.status === "resolved") {
+  const resolved = item.incident.status === "resolved";
+  if (resolved && members.every((m) => m.recovered_at != null)) {
     const backAt = Math.max(0, ...members.map((m) => m.recovered_at ?? 0));
     const at = backAt
       ? ` ${t("insight.kind.paged.recoveredAt", {
@@ -1039,7 +1247,14 @@ const servicePagedCopy = (
   const why = service
     ? t("insight.kind.paged.service_errors.why", { service: raw(service), time })
     : null;
-  const next = String(t("insight.kind.paged.service_errors.next"));
+  // Already resolved, so the open copy's "resolves once" promise is left out.
+  const next = String(
+    t(
+      resolved
+        ? "insight.kind.paged.service_errors.nextStillOut"
+        : "insight.kind.paged.service_errors.next",
+    ),
+  );
   return {
     headline,
     page,
@@ -1084,8 +1299,9 @@ export const pagedFindingCopy = (
   const headline = many
     ? t(`insight.kind.paged.${kind}.headline`, { count: count(members.length, zone.locale) })
     : null;
-  // A resolved incident has no next step, and its streams read as back, not stopped.
-  if (item.incident.status === "resolved") {
+  // Resolved reads as back only once every stream recovered; one still out keeps the open copy.
+  const resolved = item.incident.status === "resolved";
+  if (resolved && members.every((m) => m.recovered_at != null)) {
     const backAt = Math.max(0, ...members.map((m) => m.recovered_at ?? 0));
     const why = many
       ? t(`insight.kind.paged.${kind}.recoveredMany`, { streams: names(members), time })
@@ -1119,7 +1335,11 @@ export const pagedFindingCopy = (
     many && back.length && stopped.length
       ? raw(`${whyBase} ${t(`insight.kind.paged.${kind}.recoveredSome`, { streams: names(back) })}`)
       : whyBase;
-  const next = String(t(`insight.kind.paged.${kind}.${many ? "nextMany" : "next"}`));
+  const next = String(
+    resolved && !many && kind === "stream_silence"
+      ? t("insight.kind.paged.stream_silence.nextStillOut")
+      : t(`insight.kind.paged.${kind}.${many ? "nextMany" : "next"}`),
+  );
   return {
     headline,
     page,
@@ -1145,11 +1365,11 @@ export const kindCopy = (
     case "silent_coverage":
       return silentCoverageCopy(t, s, actions);
     case "coverage_lost":
-      return lostCopy(t, s, ctx);
+      return lostCopy(t, zone, s, ctx);
     case "blind_guardrail":
-      return blindCopy(t, s, actions);
+      return blindCopy(t, zone, s, actions);
     case "discovery_unusable":
-      return discoveryCopy(t, s);
+      return discoveryCopy(t, s, ctx);
     case "source_silence":
       return sourceCopy(t, zone, s, actions, nowMs);
     case "heartbeat_on_success":

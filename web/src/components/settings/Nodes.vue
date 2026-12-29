@@ -27,12 +27,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @update:model-value="(v: number) => (splitterModel = v)"
       :limits="[0, 250]"
       unit="px"
-      :horizontal="isMobile"
+      :horizontal="narrowPage"
       class="min-h-0 flex-1 overflow-hidden"
     >
       <template #before>
         <div
-          class="border-r4 border-border-default flex h-full flex-col border-e max-md:overflow-y-auto max-md:border-e-0 max-md:border-b"
+          class="border-r4 border-border-default flex h-full flex-col"
+          :class="narrowPage ? 'overflow-y-auto border-b' : 'border-e'"
         >
           <div class="sticky top-0 shrink-0 px-2">
             <div class="flex items-center justify-between p-2 text-sm font-medium">
@@ -40,13 +41,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("nodes.filter_header") }}
                 <OIcon name="filter-list" size="sm" />
               </span>
-              <OButton
-                variant="outline"
-                size="xs"
-                :class="filterApplied ? 'text-primary' : ''"
-                @click="clearAll()"
-                >{{ t("nodes.clear_all") }}</OButton
-              >
+              <span class="flex items-center gap-2">
+                <OButton
+                  variant="outline"
+                  size="xs"
+                  :class="filterApplied ? 'text-primary' : ''"
+                  @click="clearAll()"
+                  >{{ t("nodes.clear_all") }}</OButton
+                >
+                <OButton
+                  v-if="narrowPage"
+                  variant="primary"
+                  size="xs"
+                  data-test="nodes-apply-filter-narrow"
+                  @click="onApplyFilterClick"
+                  >{{ t("nodes.applyFilter") }}</OButton
+                >
+              </span>
             </div>
           </div>
 
@@ -157,6 +168,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :model-value="sectionOpen.nodetype"
                 @update:model-value="(v) => (sectionOpen.nodetype = v)"
                 :label="t('nodes.nodetype')"
+                data-field="node_type"
               >
                 <div class="px-1">
                   <OTable
@@ -207,6 +219,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :model-value="sectionOpen.cpu"
                 @update:model-value="(v) => (sectionOpen.cpu = v)"
                 :label="t('nodes.cpuusage')"
+                data-field="cpu_usage"
               >
                 <div class="px-1 pb-2">
                   <div class="ms-1 grid grid-cols-[1fr_auto_1fr] items-center gap-1 pe-2">
@@ -249,6 +262,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :model-value="sectionOpen.memory"
                 @update:model-value="(v) => (sectionOpen.memory = v)"
                 :label="t('nodes.memoryusage')"
+                data-field="memory_usage"
               >
                 <div class="px-1 pb-2">
                   <div class="ms-1 grid grid-cols-[1fr_auto_1fr] items-center gap-1 pe-2">
@@ -418,7 +432,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OCollapsible>
             </div>
           </div>
-          <div class="flex shrink-0 justify-end border-t px-2 py-2">
+          <div v-if="!narrowPage" class="flex shrink-0 justify-end border-t px-2 py-2">
             <OButton variant="primary" size="sm-action" @click="onApplyFilterClick">
               {{ t("nodes.applyFilter") }}
             </OButton>
@@ -564,7 +578,7 @@ import { useOrgId } from "@/composables/query/useOrgId";
 import { nodesQuery } from "@/services/common.queries";
 import analytics from "@/services/product_analytics";
 import { defineComponent, reactive, ref, computed, watch, nextTick } from "vue";
-import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -662,11 +676,11 @@ export default defineComponent({
     // 0 until the gated first read; the button renders that as "not yet refreshed".
     const lastUpdatedAt = nodesList.dataUpdatedAt;
     const splitterModel = ref(250);
-    const { isMobile } = useBreakpoint();
+    const narrowPage = useNarrowPage();
     watch(
-      isMobile,
-      (mobile) => {
-        splitterModel.value = mobile ? 180 : 250;
+      narrowPage,
+      (narrow) => {
+        splitterModel.value = narrow ? 136 : 250;
       },
       { immediate: true },
     );
@@ -1327,7 +1341,7 @@ export default defineComponent({
       onStatKeys,
       summaryStats,
       splitterModel,
-      isMobile,
+      narrowPage,
       getData,
       resultTotal,
       cpuUsage,

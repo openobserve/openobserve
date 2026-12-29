@@ -17,13 +17,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPageLayout
     bleed
+    :title-min-width="isMobile || !page ? 'content' : false"
     :title="header.title"
     :icon="page ? undefined : 'navigation'"
     :back="header.back"
     :subtitle="header.subtitle"
     :title-data-test="header.titleTest"
   >
-    <template #title-trail>
+    <template v-if="page || !isMobile" #title-trail>
       <OTag
         variant="purple-soft"
         size="xs"
@@ -78,6 +79,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="mx-auto flex max-w-[47.5rem] flex-col gap-6 px-4 pt-6 pb-12 sm:pt-8"
         :class="railShown ? '@min-[60rem]:max-w-[68rem] @min-[60rem]:px-6' : ''"
       >
+        <OTag
+          v-if="isMobile"
+          variant="purple-soft"
+          size="xs"
+          class="-mb-3 self-start"
+          :label="t('autoobserve2.demoTag')"
+          data-test="autoobserve-sample-tag"
+        />
         <!-- Below the breakpoint both columns dissolve into one ordered list, so suggestions follow the problems. -->
         <div
           class="grid grid-cols-1 gap-6 @min-[60rem]:items-start @min-[60rem]:justify-center @min-[60rem]:gap-8"
@@ -231,7 +240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </header>
         <div
-          class="bg-surface-base border-border-subtle rounded-surface flex min-h-0 flex-1 overflow-hidden border shadow-xs"
+          class="bg-surface-base border-border-subtle rounded-surface flex min-h-0 flex-1 overflow-hidden border shadow-xs max-lg:min-h-152"
         >
           <AutoObserveCoverageTab
             :key="coverageKey"
@@ -319,6 +328,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import useBreakpoint from "@/composables/useBreakpoint";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -402,6 +412,7 @@ const ISSUES_RANGE_WITHIN: Record<IssuesRange, I18nKey> = {
 };
 
 const { t, locale } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const route = useRoute();
 const router = useRouter();
 const { scenario, setScenario } = useScenario();

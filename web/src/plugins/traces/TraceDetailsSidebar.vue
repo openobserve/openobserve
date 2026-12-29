@@ -279,7 +279,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-model="activeTabModel"
         dense
         align="left"
-        class="min-w-0 shrink-0"
+        class="max-w-full min-w-0 shrink-0"
         data-test="trace-details-sidebar-tabs"
       >
         <!-- LLM Preview Tab (conditional - shown first for LLM traces) -->
@@ -801,7 +801,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="trace-details-sidebar-no-events"
           />
         </OTabPanel>
-        <OTabPanel name="error" class="h-full">
+        <OTabPanel name="error" class="@container/error-tab h-full">
           <TraceErrorTab
             :span="span"
             :search-query="searchQuery"
@@ -1906,7 +1906,7 @@ export default defineComponent({
         : "none";
       if (spanKey(props.span) !== clickedSpan) return;
       if (outcome === "none") {
-        logsNotice.value = { failed: false, text: t("traces.noLogStreamForTrace") };
+        logsNotice.value = { failed: false, text: t("traces.noCorrelatedLogsFound") };
       } else if (typeof outcome === "object") {
         const cause = valueErrorCause(t, outcome.error);
         logsNotice.value = {
@@ -3056,10 +3056,12 @@ export default defineComponent({
   th {
   }
 
-  th:first-child,
-  td:first-child {
-    width: 12.5rem;
-    min-width: 12.5rem;
+  @container error-tab (min-width: 40rem) {
+    th:first-child,
+    td:first-child {
+      width: 12.5rem;
+      min-width: 12.5rem;
+    }
   }
 
   th:nth-child(2),

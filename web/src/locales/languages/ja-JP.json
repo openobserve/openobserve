@@ -1360,6 +1360,11 @@
     "unknownError": "不明なエラー",
     "selectedLabel": "選択済み",
     "selectToFilter": "フィルターを選択",
+    "updatingCounts": "カウントを更新中…",
+    "refreshStaleCounts": "カウントは以前の実行のものです。カウントを更新",
+    "retryCountsRefresh": "カウントを更新できませんでした。リトライ",
+    "staleCountsAnnouncement": "{count} 個のフィールドのカウントは以前の実行のものです | {count} 個のフィールドのカウントは以前の実行のものです",
+    "failedCountsAnnouncement": "{count} 個のフィールドのカウントを更新できませんでした | {count} 個のフィールドのカウントを更新できませんでした",
     "clearSelection": "選択をクリア",
     "includeModeHint": "含むモード（=）",
     "excludeModeHint": "除外モード（≠）",
@@ -1499,6 +1504,7 @@
     "shareLink": "リンクを共有",
     "downloadTable": "現在のページをダウンロード",
     "patternsPartialResult": "パターンは選択した期間の一部から作成されました。",
+    "patternsVrlIgnored": "VRL 関数は適用されません。パターンは元のログから作成されます。",
     "customRange": "カスタム範囲の結果をダウンロード",
     "initialNumber": "初期番号",
     "range": "レコード数",
@@ -1810,6 +1816,9 @@
     "histogramTitleWithScan": "{start} から {end} まで、{total} 件のイベント中 {took} ms で表示しています。（{scanLabel}: {scanSize}）",
     "recordsChip": "{start} から {end} まで（{total} イベント中）",
     "recordsChipShort": "{start}–{end} / {total} 件",
+    "hiddenRowsChip": "{count} 行が非表示 | {count} 行が非表示",
+    "rowsDroppedByVrl": "VRL 関数により {count} 行が除外されました。ページ全体に行を表示するには、代わりに SQL の WHERE で絞り込んでください。 | VRL 関数により {count} 行が除外されました。ページ全体に行を表示するには、代わりに SQL の WHERE で絞り込んでください。",
+    "rowsAllNull": "{count} 行は NULL 値のみでした。 | {count} 行は NULL 値のみでした。",
     "tookChip": "{took} ms",
     "scanSize": "スキャンサイズ",
     "deltaScanSize": "デルタスキャンサイズ",
@@ -9623,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "選択したフォルダのダッシュボードの読み込みに失敗しました。",
+      "folderNotFound": "このフォルダが見つかりませんでした。デフォルトのフォルダを表示しています。",
       "pleaseWait": "お待ちください...",
       "copySuffix": "{title} - コピー",
       "duplicatedSuccessfully": "ダッシュボードが正常に複製されました。",
@@ -10010,6 +10020,9 @@
       "functionErrorChip": "関数エラー",
       "functionErrorTitle": "VRL 関数が失敗しました",
       "functionErrorBody": "関数が失敗した行は変換されずに表示されます。",
+      "queryFailedChip": "{count} 件のクエリが失敗 | {count} 件のクエリが失敗",
+      "queryFailedTitle": "一部のクエリが失敗しました",
+      "queryFailedBody": "グラフには結果を返したクエリのみが表示されます。",
       "returnLinksChip": "{count} 件の戻りリンク | {count} 件の戻りリンク",
       "returnLinksTitle": "ループは戻りノードとして表示",
       "returnLinksBody": "{count} 件のリンクが前のノードに戻るため、そのノードの ↩ コピーで終わります。 | {count} 件のリンクが前のノードに戻るため、それぞれのノードの ↩ コピーで終わります。",
@@ -11702,6 +11715,7 @@
       "firstFailure": "最初に記録された失敗",
       "lastFailure": "最後に記録された失敗",
       "lastSuccess": "最後に記録された成功",
+      "lastFired": "最終発火",
       "lastEdit": "最新のアラート編集",
       "errorSample": "エラーメッセージ",
       "queryTimeLimit": "クエリの時間制限",
@@ -11875,7 +11889,9 @@
       "insufficientShortClearGaps": "復旧ホールドを提案するには短い解消が少なすぎます",
       "candidateNotAboveCurrent": "提案が現在の設定を上回らないか、発火を1件も除去しません",
       "silenceExceedsCap": "クールダウンが推奨される最長の待機を超えるすべての発火を一時停止するため、短いと数えられる発火がありません",
-      "responseSignalUnusable": "組織で記録された対応が少なすぎて、欠けている対応を判断できません"
+      "responseSignalUnusable": "組織で記録された対応が少なすぎて、欠けている対応を判断できません",
+      "noDeliveryPath": "宛先もインシデントもないため、その発火に応答できる人がいません",
+      "superseded": "このアラートの別のカードがすでにカバーしています"
     },
     "notChecked": {
       "title": "定義が未確認",
@@ -13371,9 +13387,9 @@
         "whyConfidence": "この信頼度の理由",
         "whyBand": "なぜ {band} か",
         "nextLevel": "次のレベル",
-        "agentSuggests": "エージェントの提案",
+        "agentSuggests": "分析の推奨:",
         "pageAction": {
-          "page": "呼び出し",
+          "page": "オンコールを呼び出す",
           "downgrade": "ダウングレード",
           "suppress": "抑制"
         },
@@ -13433,13 +13449,14 @@
         "copyHeading": "{title} · インシデント分析",
         "copyLink": "リンク: {url}",
         "copyConfidence": "信頼度: {band} · {reason}",
-        "copySuggests": "エージェントの提案: {action}",
+        "copySuggests": "分析の推奨: {action}",
         "copyBlindSpots": "盲点: {list}",
         "runAt": "実行 {number} · {time}",
         "servicesMore": "{list} ほか {count} 件",
         "copyOpenFinding": "未解決の検出結果 ({status}): {statement}",
         "copyTimes": "{zone} の時刻",
-        "copyEvidence": "エビデンス"
+        "copyEvidence": "エビデンス",
+        "failedClassText": "{reason} レポートは作成されませんでした。インシデントのアラートとグラフには影響ありません。"
       },
       "rcaSummary": {
         "loading": "分析を読み込み中…",
@@ -15483,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
-      "open": "セキュリティで編集"
+      "open": "セキュリティで編集",
+      "runsInSecurity": "Security 検出の実行は Security にあります。",
+      "openRuns": "Security で開く"
     },
     "form": {
       "warning": {
@@ -17276,7 +17295,7 @@
       "modeWorkspace": "お気に入り",
       "workspace": {
         "emptyScratchpadTitle": "まだお気に入りはありません",
-        "emptyScratchpadDesc": "メトリクスをExploreのお気に入り（カードの★）に追加すると、ここに収集されます。保持したい場合は、ダッシュボードに変換してください。"
+        "emptyScratchpadDesc": "Explore（カードの ★）でメトリクスをお気に入りに追加すると、ここに集められます。保持するには、ダッシュボードに変換してください。"
       },
       "railsAriaLabel": "メトリクスフィルター",
       "filterByPrefix": "プレフィックスでフィルター",
@@ -17902,11 +17921,11 @@
         },
         "auto": {
           "label": "自動",
-          "sentence": "AutoObserve はアラートの健全性を自律的に維持し、元に戻す (Undo) 付きで伝えます: 一時的なアラート、インシデントの切り替え、ノイズの多い呼び出しの保留、アラート配信の修正。データパス (パイプライン、コレクター) への変更には、確信度と人の承認が必要です。データを失う可能性があるものは常に確認を求めます。"
+          "sentence": "AutoObserve は Ask と同様、変更のたびに確認します。自律的に動作することはまだできません。"
         },
         "full": {
           "label": "フルオートパイロット",
-          "sentence": "AutoObserve は、確信がありシミュレーションがクリーンな場合、データパスも変更します。データを失う可能性があるものは引き続き確認を求めます。"
+          "sentence": "AutoObserve は Auto と同様、変更のたびに確認します。データパスを自動で変更することはまだできません。"
         }
       },
       "setBy": "{date} に {name} が {mode} に設定しました。",
@@ -19045,7 +19064,6 @@
     "openInTraces": "トレースで開く",
     "noLogsAvailableForService": "このサービスで利用できるログはありません",
     "noCorrelatedLogsFound": "このスパンに関連するログは見つかりませんでした",
-    "noLogStreamForTrace": "このトレースのログを含むログストリームはありません。",
     "openLogsTab": "ログタブを開く",
     "findingLogsForTrace": "このトレースのログを検索中…",
     "noData": {
@@ -19604,11 +19622,11 @@
       "loadMoreFailed": "このトレースのスパンをこれ以上読み込めませんでした"
     },
     "traceTree": {
+      "childCount": "子 {count} 個 | 子 {count} 個",
       "clickToExpand": "クリックして展開",
       "clickToCollapse": "クリックして折りたたみ",
       "errorSpan": "エラースパン",
-      "httpStatus": "HTTP {status}",
-      "childCount": "子 {count} 個 | 子 {count} 個"
+      "httpStatus": "HTTP {status}"
     },
     "sessionDetails": {
       "missingSessionInfo": "URLにセッションIDまたはストリームがありません",
@@ -23303,6 +23321,12 @@
       "openHistory": "検索履歴を開く",
       "selectedRange": "選択した範囲"
     },
+    "vrlEmptyPage": {
+      "title": "このページに表示できる行はありません",
+      "description": "VRL 関数によりこのページのすべての行が除外されました。他のページには行が残っている可能性があります。",
+      "singlePageDescription": "VRL 関数によりこのページのすべての行が除外されました。",
+      "allNullDescription": "このページのすべての行が NULL 値のみでした。"
+    },
     "chunkedContent": {
       "loadMore": "さらに読み込む ({loaded}KB / {total}KB)",
       "showingChunk": "チャンク {current}/{total} を表示中"
@@ -26428,6 +26452,7 @@
       "anomalyDetectionClonedSuccessfully": "異常検知が正常に複製されました",
       "errorWhileFetchingTemplates": "テンプレートの取得中にエラーが発生しました。",
       "errorWhileFetchingDestinations": "宛先の取得中にエラーが発生しました。",
+      "closeOpenFormFirst": "別の操作を開始する前に、開いているフォームを閉じてください。",
       "failedToLoadAlertForEditing": "編集用のアラートを読み込めませんでした",
       "pleaseWaitWhileLoadingAlert": "アラートを読み込んでいます。お待ちください...",
       "errorWhilePullingAlerts": "アラートの取得中にエラーが発生しました。",
@@ -27115,7 +27140,10 @@
       "minutes": "{count}分 | {count}分",
       "hours": "{count}時間 | {count}時間",
       "days": "{count}日 | {count}日"
-    }
+    },
+    "searchAllFoldersPlaceholder": "すべてのフォルダでSLOまたはタグを検索",
+    "searchThisFolder": "このフォルダ",
+    "searchAllFolders": "すべてのフォルダ"
   },
   "solutionSwitcher": {
     "title": "ソリューション",
@@ -30522,6 +30550,11 @@
     "deviceTestDisabled": "{device} は現在呼び出しを受信できないため、テストは送信されませんでした",
     "deviceTestPushOff": "このデプロイではモバイルアプリの呼び出しが無効になっているため、テストは送信されませんでした",
     "deviceTestFailed": "{device} にテストを送信できませんでした",
+    "deviceTestUnavailable": "{device} にテストを送信できませんでした：プッシュサービスに到達できませんでした。数分後にもう一度お試しください。失敗が続く場合は、OpenObserve 管理者にお問い合わせください。",
+    "deviceTestLicenseExpired": "{device} にテストを送信できませんでした：このサーバーのモバイルプッシュのライセンスが期限切れです。OpenObserve 管理者にお問い合わせください。",
+    "deviceTestRateLimited": "{device} にテストを送信できませんでした：テスト呼び出しが多すぎます。1分待ってから、もう一度送信してください。",
+    "deviceTestTokenInvalid": "テストを送信できませんでした：プッシュサービスが {device} を拒否しました。そのデバイスで OpenObserve アプリを閉じて開き直し、もう一度テストを送信してください。",
+    "deviceTestNotSent": "{device} にテストを送信できませんでした：このサーバーはまだプッシュを送信できません。OpenObserve 管理者にお問い合わせください。",
     "deviceRemove": "削除",
     "deviceRemoveAsk": "{device} を削除しますか？呼び出しを受け取れなくなります。",
     "deviceRemoved": "{device} を削除しました",
@@ -31314,6 +31347,7 @@
     "coverageLive": {
       "learning": {
         "found": "{count} 件のストリームには {needed} 日中 {found} 日分の履歴があり、{date} に準備完了となります。 | {count} 件のストリームには最大 {needed} 日中 {found} 日分の履歴があり、最初のものは {date} に準備完了となります。",
+        "foundUnderDay": "{count} 件のストリームは履歴が1日未満で、最初のものは {date} に準備完了になります。 | {count} 件のストリームは履歴が1日未満で、最初のものは {date} に準備完了になります。",
         "retention": "{count} 件のストリームのデータ保持期間が {needed} 日未満のため、AutoObserve は通常の水準を学習できません。 | {count} 件のストリームのデータ保持期間が {needed} 日未満のため、AutoObserve はそれらの通常の水準を学習できません。",
         "noUsage": "{count} 件のストリームは AutoObserve が学習するために利用状況レポートが必要です。 | {count} 件のストリームは AutoObserve が学習するために利用状況レポートが必要です。",
         "learned": "{days} 日分の履歴から学習しました。",
@@ -31351,7 +31385,8 @@
         "note": "{name} に対するデータなしアラートをレビューリストに表示します。追加するまで保存されません。 | 最も忙しい {count} 件に対するデータなしアラートを 1 つのレビューリストに表示します。追加するまで保存されません。",
         "nextNote": "トラフィック順で次の {count} 件に対するデータなしアラートを 1 つのレビューリストに表示します。追加するまで保存されません。",
         "next": "次の {count} 件にアラートを追加"
-      }
+      },
+      "alertsOffKey": "検出器が見つかりましたが、アラートはオフです"
     },
     "homeLive": {
       "andMore": "さらに {count} 件",
@@ -31359,7 +31394,8 @@
       "cantSeeAction": "カバレッジのギャップを表示",
       "allClearTitle": "{within} に問題はありません",
       "allClearDesc": "AutoObserve は {count} 件のサービスを監視しており、対応が必要なものはありませんでした。 | AutoObserve は {count} 件のサービスを監視しており、対応が必要なものはありませんでした。",
-      "allClearNone": "対応が必要なものはありませんでした。"
+      "allClearNone": "対応が必要なものはありませんでした。",
+      "allClearPartial": "対応が必要なものはありませんでしたが、AutoObserve は {count} 件のサービスを部分的にしか監視していません。 | 対応が必要なものはありませんでしたが、AutoObserve は {count} 件のサービスを部分的にしか監視していません。"
     },
     "title": "AutoObserve",
     "subtitle": "データを送信してください。OpenObserve が問題を検出し、原因についての最善の見解とともに通知します。問題がないときは、チェックした内容と、確認できない内容を示します。",
@@ -31594,7 +31630,10 @@
         "service": "サービス別",
         "place": "場所別",
         "none": "グループ化なし"
-      }
+      },
+      "trafficPerHour": "イベント/時",
+      "coveringAlerts": "チェックをカバーするアラートはまだありません | 一部のチェックをカバーするアラート 1 件 | 一部のチェックをカバーするアラート {count} 件",
+      "trafficTooltip": "このサービスが所有するストリームにおける1時間あたりのイベント数。他のサービスと共有するストリームはカウントされません。"
     },
     "activity": {
       "before": "変更前",
@@ -31604,8 +31643,8 @@
     "analysis": {
       "verdict": "判定",
       "unconfirmed": "まだ確認されていません",
-      "lasted": "{count}分間継続",
-      "soFar": "これまで{count}分",
+      "lasted": "継続時間: {duration}",
+      "soFar": "{duration} 経過",
       "checked": "確認した内容",
       "verdicts": {
         "confirmed": "確認済み",
@@ -31721,7 +31760,8 @@
       "page": {
         "unrouted": "誰も呼び出されていません",
         "failed": "呼び出しに失敗しました",
-        "pending": "呼び出しはまだ確認されていません"
+        "pending": "呼び出しはまだ確認されていません",
+        "budgeted": "呼び出しなし"
       },
       "logs": {
         "title": "{stream} の行をログで表示",
@@ -31770,7 +31810,8 @@
         "usual": "{stream}、通常の水準",
         "partialFailed": "{streams} を読み込めなかったため、棒が表示されません。 | {streams} を読み込めなかったため、棒が表示されません。",
         "partialDenied": "{streams} を読み取る権限がないため、棒が表示されません。 | {streams} を読み取る権限がないため、棒が表示されません。",
-        "usualFailed": "通常の水準を読み込めなかったため、正常な棒は開始前または終了後の行を使用しています。"
+        "usualFailed": "通常の水準を読み込めなかったため、正常な棒は開始前または終了後の行を使用しています。",
+        "usualSlow": "通常レベルをまだ読み込み中…"
       },
       "timeline": {
         "detected": "AutoObserve が検知しました",
@@ -31817,13 +31858,13 @@
       "triggersNote": "これらの発火は AutoObserve 自身が発生させたため、開けるアラートルールはありません。",
       "usual": {
         "line": "通常の水準",
-        "band": "通常の範囲",
-        "outside": "通常の範囲外",
+        "band": "AutoObserve はこの範囲外をフラグします",
+        "outside": "フラグ済み",
         "unavailable": "このサーバーでは通常の水準を利用できません。",
         "failed": "通常の水準を読み込めませんでした。",
-        "denied": "{stream} の通常の水準を読み取る権限がありません。",
+        "denied": "{stream} の通常レベルを読み取る権限がありません。",
         "presenceOnly": "AutoObserve は {stream} がデータを送信しているかどうかのみを監視しているため、通常の水準はありません。",
-        "warmup": "AutoObserve は {stream} の通常の水準をまだ学習中です。",
+        "warmup": "AutoObserve は {stream} の通常レベルをまだ学習中です。",
         "irregular": "{stream} は変動が大きすぎて通常の水準を定められません。",
         "noData": "AutoObserve には {stream} の履歴がまだないため、通常の水準はありません。",
         "approximate": "通常の水準は概算です。履歴の一部が欠けています。"
@@ -31904,7 +31945,8 @@
       "bucketTwo": "2",
       "bucketOne": "1",
       "filterHides": "{state} のサービスはありません",
-      "filterHidesSearch": "「{query}」に一致するサービスが {count} 件ありますが、{state} のものはありません | 「{query}」に一致するサービスが {count} 件ありますが、{state} のものはありません"
+      "filterHidesSearch": "「{query}」に一致するサービスが {count} 件ありますが、{state} のものはありません | 「{query}」に一致するサービスが {count} 件ありますが、{state} のものはありません",
+      "streamMore": "{name} と他 {count} 件のストリーム | {name} と他 {count} 件のストリーム"
     },
     "cell": {
       "noClass": "AutoObserve はこのシグナルをまだチェックしていません",
@@ -31914,9 +31956,12 @@
         "silent": "{signal}: {monitor} は一致しますが、誰にも通知しません | {signal}: {monitor} は一致しますが、誰にも通知しません",
         "blind": "{signal}: {monitor} は一致しますが、そのデータを参照できません | {signal}: {monitor} は一致しますが、そのデータを参照できません",
         "unmapped": "{signal}: {monitor} は一致する可能性がありますが、そのスコープをサービスに紐付けられませんでした | {signal}: {monitor} は一致する可能性がありますが、そのスコープをサービスに紐付けられませんでした",
-        "none": "{signal}: これを監視するアラートはありません"
+        "none": "{signal}: これを監視するアラートはありません",
+        "alertsOff": "{signal}: {monitor} が一致していますが、アラートはオフです | {signal}: {monitor} が一致していますが、アラートはオフです"
       },
-      "added": "追加済み"
+      "added": "追加済み",
+      "na": "該当なし",
+      "noTraces": "このサービスはトレースを送信しないため、監視するレイテンシがありません"
     },
     "drawer": {
       "moreChecks": "その他のチェック",
@@ -31999,7 +32044,10 @@
         "alertStreamGone": "{monitor} はストリームが存在しないため失敗し続けています",
         "alertFieldGone": "{monitor} は使用するフィールドが存在しないため失敗し続けています",
         "other": "このページではまだ表示できないものを検出しました",
-        "quotedName": "“{name}”"
+        "quotedName": "“{name}”",
+        "silentAlertsOff": "{monitor} はアラートがオフになっています",
+        "silentAlertsOffNext": "アラートを再びオンにしてください。",
+        "blindEmptyScopeFired": "最近、{monitor} はどの行にも一致していません"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32011,8 +32059,8 @@
         "joined": "{first} {rest}"
       },
       "analysedAt": "キャリブレーション実行から {ago}",
-      "neverFired": "未発火",
-      "lastFired": "最終発火 {time}",
+      "neverFired": "発火したことがありません。",
+      "lastFired": "最終発火: {time}。",
       "accept": "採用",
       "dismiss": "閉じる",
       "accepted": "このプレビューで採用しました。何も送信されていません",
@@ -32131,7 +32179,6 @@
         "stream_drop": "{stream} ({type}) のボリュームが急減しました",
         "stream_rise": "{stream} ({type}) のボリュームが急増しました"
       },
-      "opened": "インシデントが {when} に作成されました",
       "openIncident": "インシデントを開く",
       "viewAnalysis": "分析を表示",
       "newFindings": "{count} 件の新しい検出結果 | {count} 件の新しい検出結果",
@@ -32147,7 +32194,13 @@
         "notRunDetail": "分析はまだ開始されていません。インシデントを開いて開始してください。",
         "disabledDetail": "このデプロイでは AI 分析が無効になっています。",
         "offOther": "このインシデントでは自動分析が実行されませんでした。",
-        "failedDetail": "分析は完了前に停止しました。詳細は分析をご確認ください。"
+        "failedDetail": "分析は完了前に停止しました。詳細は分析をご確認ください。",
+        "failure": {
+          "provider_out_of_credit": "AI プロバイダーのアカウントのクレジットが不足したため、分析が停止しました。管理者がクレジットを追加してから、もう一度実行できます。",
+          "provider_unavailable": "AI プロバイダーが応答しなかったため、分析が停止しました。数分後にもう一度実行してください。",
+          "timed_out": "分析は完了する前に時間切れになりました。続けるにはもう一度実行してください。",
+          "interrupted": "分析は完了する前に中断されました。続けるにはもう一度実行してください。"
+        }
       },
       "empty": {
         "title": "まだ誰も呼び出されていません",
@@ -32160,7 +32213,9 @@
       "loading": "呼び出しが発生した検出事項を読み込み中…",
       "loaded": "呼び出しが発生した検出事項を読み込みました",
       "subtitleWho": "インシデントになった検出結果、呼び出された相手、およびその分析です。",
-      "routing": "オンコールルーティングを設定"
+      "routing": "オンコールルーティングを設定",
+      "started": "開始 {when}",
+      "openedLater": "インシデントは {gap} 後に開始されました"
     },
     "issues": {
       "searchPlaceholder": "発生した事象またはストリームを検索",
@@ -32169,7 +32224,7 @@
         "severity": "重要度",
         "status": "ステータス",
         "stream": "ストリーム",
-        "opened": "発生日時",
+        "opened": "開始",
         "analysis": "分析",
         "page": "呼び出し先"
       },
@@ -32184,7 +32239,8 @@
       "page": {
         "unrouted": "呼び出しなし",
         "failed": "呼び出しに失敗しました",
-        "pending": "未確認"
+        "pending": "未確認",
+        "budgeted": "呼び出しなし: 1日の呼び出し上限に達しました"
       },
       "today": "今日",
       "yesterday": "昨日",
@@ -32197,8 +32253,17 @@
         "offOther": "これらのインシデントでは自動分析が実行されませんでした。",
         "disabled": "このデプロイでは AI 分析が無効になっています。",
         "notRun": "分析は開始されていません。インシデントを開いて開始してください。",
-        "failed": "これらの分析は完了前に停止しました。詳細は 1 つを開いて確認してください。"
-      }
+        "failure": {
+          "provider_out_of_credit": "AI プロバイダーのアカウントのクレジットが不足しています。管理者がクレジットを追加してから、もう一度実行できます。",
+          "provider_unavailable": "AI プロバイダーが応答しませんでした。数分後にもう一度実行してください。",
+          "timed_out": "分析が時間切れになりました。続けるにはもう一度実行してください。",
+          "interrupted": "分析が中断されました。続けるにはもう一度実行してください。",
+          "other": "詳細を確認するには、1つを表示してください。"
+        },
+        "stopped": "{total} 件中 {count} 件の分析が完了前に停止しました。"
+      },
+      "missing": "その問題は利用できません。削除されたか、AutoObserve が開かなかった可能性があります。",
+      "missingFailed": "その問題を読み込めませんでした。"
     },
     "surfaces": {
       "changes": {
@@ -32274,7 +32339,8 @@
       "emptyDescNoDate": "AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。現在 {count} 件のストリームを学習中です。 | AutoObserve がストリームを判定するには {days} 日分の履歴が必要です。現在 {count} 件のストリームを学習中です。",
       "until": "{date} まで学習中 · {streams}",
       "streams": "Learning {count} stream | Learning {count} streams",
-      "streamUntil": "until {date}"
+      "streamUntil": "until {date}",
+      "rowNote": "{total} 件中 {count} 件のストリームを {date} まで学習中 | {total} 件中 {count} 件のストリームを {date} まで学習中"
     }
   },
   "autoobserve2": {
@@ -32879,7 +32945,7 @@
       "picked": "✓ 選択済み",
       "privateChannel": "プライベート",
       "alertRoutes": "{count} 件のアラートルートがここに投稿します | {count} 件のアラートルートがここに投稿します",
-      "lastDigest": "前回のダイジェスト {when}: {counts}。",
+      "lastDigest": "前回のダイジェストは {when} に {counts} を投稿しました。",
       "lastDigestIn": "前回のダイジェスト {when} ({channel})。",
       "lastDigestNoCounts": "前回のダイジェスト {when}。",
       "openLastDigest": "前回のダイジェストを開く",
@@ -35014,7 +35080,7 @@
       "why": "{time} 以降、{errorType} により {total} 回中 {failed} 回の実行が失敗しました。最後に成功した実行は {lastGood} です。 | {time} 以降、{errorType} により {total} 回中 {failed} 回の実行が失敗しました。最後に成功した実行は {lastGood} です。",
       "whyNever": "{time} 以降、{total} 回中 {failed} 回の実行が失敗したため、発火できません。 | {time} 以降、{total} 回中 {failed} 回の実行が失敗したため、発火できません。",
       "whyCount": "直近のキャリブレーションウィンドウで、{total} 回中 {failed} 回の実行が失敗しました。 | 直近のキャリブレーションウィンドウで、{total} 回中 {failed} 回の実行が失敗しました。",
-      "whyEmptyScope": "直近の {window} でフィルターに一致する行がなかったため、発火できません。",
+      "whyEmptyScope": "直近 {window} でフィルターに一致する行はありませんでした。",
       "whyNoDestination": "直近のキャリブレーションウィンドウで {count} 回発火しましたが、誰にも通知されませんでした。 | 直近のキャリブレーションウィンドウで {count} 回発火しましたが、誰にも通知されませんでした。",
       "nextNoDestination": "通知先を選択してください。",
       "nextNotifyFailed": "宛先を確認してください。",
@@ -35025,7 +35091,8 @@
         "resource_timeout": "タイムアウト",
         "resource_memory": "メモリ不足エラー",
         "other": "エラー"
-      }
+      },
+      "whyEmptyScopeFired": "直近 {window} でフィルターに一致する行はありませんでした。最後に発火したのは {time} です。"
     },
     "note": {
       "reviewQuery": "アラートエディターをクエリの箇所で開きます。保存するまで何も保存されません。",
@@ -35039,7 +35106,7 @@
       "addHeartbeat": "ジョブ自身のスケジュールに基づいて入力済みのアラートフォームを開きます。保存するまで何も保存されません。",
       "reviewAndAdd": "AutoObserve が入力した {count} 件のアラートの一覧を開きます。「アラートを追加」をクリックするまで何も保存されません。 | AutoObserve が入力した {count} 件のアラートの一覧を開きます。「アラートを追加」をクリックするまで何も保存されません。",
       "chooseWho": "アラートエディターを通知先の箇所で開きます。保存するまで何も保存されません。",
-      "openSourceLogs": "{source} の最後の行を、停止する 6 時間前からログで開きます。",
+      "openSourceLogs": "{source} の最後の行を、停止の 6 時間前からログで開きます。",
       "addSynthetic": "入力済みの合成モニタリングチェックのフォームを開きます。保存するまで何も保存されません。",
       "setUpKubernetes": "対象クラスタの Kubernetes セットアップを開きます。"
     },
@@ -35172,7 +35239,8 @@
         "checking": "{count} 件のアラートのうち {waiting} 件を確認中… | {count} 件のアラートのうち {waiting} 件を確認中…",
         "both": "{count} 件のアラートのうち {checking} 件を確認し、{measuring} 件を測定中…",
         "skip": "今すぐ追加するとスキップされます。 | 今すぐ追加するとスキップされます。"
-      }
+      },
+      "streamScope": "{stream}、{scope} のみ"
     },
     "decisions": {
       "reasons": {
@@ -35390,7 +35458,8 @@
         "missingAlert": "アラート欠落",
         "notifiesNoOne": "通知先なし",
         "stoppedSending": "送信停止",
-        "dataQuality": "データ品質"
+        "dataQuality": "データ品質",
+        "alertsOff": "アラートオフ"
       },
       "traffic": {
         "handles": "1 時間あたり約 {count} 件のイベントを処理しています。",
@@ -35415,7 +35484,9 @@
       },
       "detail": {
         "noAlert": "{check}: アラートなし。",
-        "cantMeasure": "{check}: まだ測定できません。{service} はトレースを送信していません。"
+        "cantMeasure": "{check}: まだ測定できません。{service} はトレースを送信していません。",
+        "alertsOff": "{check}: その検出器のアラートがオフになっています。",
+        "notifiesNoOne": "{check}: その {monitor} は誰にも通知しません。"
       },
       "coverage_gap": {
         "headline": "{service} を監視しているものがありません",
@@ -35425,28 +35496,38 @@
         "groupAdded": "{count}件のサービスのアラートを追加しました | {count}件のサービスのアラートを追加しました",
         "groupHeadline": "{count}件のサービスが監視されていません",
         "groupTraffic": "これらは合計で1時間あたり約{count}件のイベントを処理しています。",
-        "groupNext": "AutoObserveが下書きしたアラートを追加します。 | AutoObserveが下書きした{count}件のアラートを、チームごとにグループ化した1つのリストで追加します。"
+        "groupNext": "AutoObserveが下書きしたアラートを追加します。 | AutoObserveが下書きした{count}件のアラートを、チームごとにグループ化した1つのリストで追加します。",
+        "headlineAlertsOff": "{service} の検出器のアラートがオフです",
+        "headlineNotifiesNoOne": "{service} の {monitor} は誰にも通知しません",
+        "headlineQuiet": "{service} のアラートがオフ、または誰にも通知されていません"
       },
       "no_absence_check": {
         "why": "{service}が送信を停止してもアラートは発火しません。",
         "why_weak": "気づくのは{monitor}だけですが、それはストリーム全体を監視しています。",
-        "why_blind": "{monitor}は気づくはずですが、{service}のデータを見ることができません。",
+        "why_blind": "{monitor} は気づくはずですが、{service} のデータを参照できません。",
         "whySilent": "{monitor}は{service}の停止に気づきますが、誰にも通知しません。",
         "next": "データなしアラートを追加します。{service}が{minutes}分間何も送信しない場合に発火します。",
         "nextSilent": "通知先を設定してください。"
       },
       "coverage_lost": {
         "why": "それを監視していたアラートに変更がありました。",
-        "next": "元に戻すか、監視していたアラートの変更内容を確認してください。"
+        "next": "元に戻すか、監視していたアラートの変更内容を確認してください。",
+        "removed": "アラート {alert} が削除または変更されました。",
+        "blind": "{alert} は {time} 以降データがありません。",
+        "blindNever": "{alert} にはデータがありません。",
+        "silent": "{alert} は誰にも通知しません。",
+        "weak": "{alert} はもはやこれを個別に検出しません。"
       },
       "blind_guardrail": {
         "nextStream": "{detail}を置き換えたストリームを指定するか、削除してください。",
         "nextScope": "フィルターを確認してください。現状のままでは一致すべきものに何も一致しません。",
-        "nextField": "クエリがフィルターしているフィールドを修正してください。"
+        "nextField": "クエリがフィルターしているフィールドを修正してください。",
+        "lastFired": "最後に発火したのは {time} です。",
+        "nextScopeFired": "フィルターが依然として対象の行に一致することを確認してください。"
       },
       "discovery_unusable": {
         "headline": "AutoObserveが見つけた{active}件のサービスのうち、使用できるのは{good}件のみです",
-        "why": "データのほとんどにサービス名がないため、ギャップの一覧は不完全です。",
+        "why": "他のサービスは多くのサービスが共有するストリーム経由でのみデータを送信しているため、AutoObserve はそのデータを区別できません。 | 他の {count} サービスは多くのサービスが共有するストリーム経由でのみデータを送信しているため、AutoObserve はそれらのデータを区別できません。",
         "next": "トレースとログでservice.nameを送信してください。"
       },
       "source_silence": {
@@ -35470,14 +35551,14 @@
           "unmapped": "{monitor}は{what}を監視している可能性がありますが、そのスコープをこのサービスに関連付けられませんでした。 | {monitor}は{what}を監視している可能性がありますが、それらのスコープをこのサービスに関連付けられませんでした。"
         },
         "watchWhat": {
-          "errors": "{service}のエラー",
-          "latency": "{service}のレイテンシ",
+          "errors": "{service} のエラー",
+          "latency": "{service} のレイテンシ",
           "absence": "{service}が送信を停止するか"
         },
         "justAdded": "追加しました。AutoObserveは次回のチェック（約5分以内）でこれをカウントします。 | 追加しました。AutoObserveは次回のチェック（約5分以内）でこれらをカウントします。",
-        "errorsWhy": "{service}のエラーを監視するアラートがありません。",
+        "errorsWhy": "{service} のエラーを監視するアラートはありません。",
         "errorsNext": "通常の3倍のレートでエラーアラートを追加します。",
-        "latencyWhy": "{service}のレイテンシを監視するアラートがありません。",
+        "latencyWhy": "{service} のレイテンシを監視するアラートはありません。",
         "latencyNext": "通常のp95の2倍でレイテンシアラートを追加します。",
         "latencyNoTraces": "レイテンシはトレースからグラフ化されますが、{service}はトレースを送信していません。",
         "noMetrics": "{service}のCPUデータやメモリデータが届いていないため、まだ監視できません。",
@@ -35497,7 +35578,8 @@
           "pagedTeam": "オンコールチームを呼び出しました",
           "unrouted": "誰も呼び出されませんでした。このサービスを所有するオンコールチームがなく、組織にデフォルトチームもありませんでした。",
           "failed": "呼び出しに失敗しました: オンコールサービスが呼び出しを受け付けませんでした。インシデントを開いて手動で呼び出してください。",
-          "pending": "オンコールを呼び出し中: オンコールサービスがまだ呼び出しを確認していません。"
+          "pending": "オンコールを呼び出し中: オンコールサービスがまだ呼び出しを確認していません。",
+          "budgeted": "呼び出しなし: 1 日の呼び出し上限に達しました。AutoObserve は誰も呼び出さずにこの問題を作成して分析しました。"
         },
         "nextRouting": "次のインシデントで誰かが呼び出されるように、オンコールルーティングを設定してください。",
         "recoveredAt": "{time} に復旧しました。",
@@ -35506,6 +35588,7 @@
           "why": "{time} 以降、{stream}（{type}）にデータが届いていません。",
           "whyMany": "{streams} は {time} 以降データを送信していません。",
           "next": "書き込み元の送信元またはコレクターを確認してください。データが再び届くとインシデントは解決されます。",
+          "nextStillOut": "書き込んでいる送信元またはコレクターを確認してください。",
           "nextMany": "共有コレクターなど、原因は 1 つである可能性が高いです。",
           "whyOne": "{stream} は {time} 以降データを送信していません。",
           "recovered": "{stream}（{type}）が再びデータを送信しています。{time} に停止していました。",
@@ -35538,9 +35621,19 @@
           "headline": "{count} 件のサービスでエラー率が通常より大幅に高くなっています",
           "why": "{service} は {time} 以降、エラー率が通常より大幅に高くなっています。",
           "next": "このサービスとその呼び出し先サービスの最近のデプロイを確認してください。エラー率が通常に戻ると、インシデントは解決します。",
+          "nextStillOut": "サービスの最近のデプロイと、そのサービスが呼び出すサービスを確認してください。",
           "recovered": "{service} のエラー率は通常に戻りました。上昇は {time} に始まりました。",
           "nextResolved": "今は何もする必要はありません。エラー率は通常に戻っています。"
         }
+      },
+      "silent_coverage": {
+        "whyAlertsOff": "{monitor} はデータを引き続きチェックしていますが、アラートがオフのため誰にも通知しません。"
+      },
+      "monitorKind": {
+        "anomaly_detector": "検出器",
+        "alert": "アラート",
+        "slo": "SLO",
+        "other": "モニター"
       }
     },
     "threshold": {
@@ -36366,15 +36459,89 @@
     "title": "ページ、リソース、操作を検索",
     "placeholder": "名前と ID を検索",
     "pages": "ページ",
+    "folders": "フォルダ",
     "actions": "作成",
+    "opensInMetaOrg": "{org} 組織で開きます",
+    "newScheduledAlert": "新規スケジュールアラート",
+    "newRealtimeAlert": "新規リアルタイムアラート",
+    "newAlertDestination": "新規アラート宛先",
+    "newAlertTemplate": "新規アラートテンプレート",
+    "newPipelineDestination": "新規パイプライン宛先",
+    "importPipeline": "パイプラインをインポート",
+    "newOnCallTeam": "新規オンコールチーム",
+    "newCompositeAlert": "新規複合アラート",
+    "newIngestionToken": "新規取り込みトークン",
+    "newDashboardFolder": "新規ダッシュボードフォルダ",
+    "newAlertFolder": "新規アラートフォルダ",
+    "newReportFolder": "新規レポートフォルダ",
+    "newRegexPattern": "新規正規表現パターン",
+    "newOnCallRoutingRule": "新規オンコールルーティングルール",
+    "newExternalAlertSource": "新規外部アラートソース",
+    "newLlmProvider": "新規 LLM プロバイダー",
+    "newSecret": "新規シークレット",
+    "newExternalVault": "新規外部ボルト",
+    "newSyntheticsToken": "新規合成モニタリングトークン",
+    "newSyntheticsLocation": "新規合成モニタリングロケーション",
+    "importSyntheticsLocations": "合成モニタリングロケーションをインポート",
+    "importRegexPattern": "正規表現パターンをインポート",
+    "linkDomain": "ドメインをリンク",
+    "addDomainMapping": "ドメインマッピングを追加",
+    "blockUsers": "ユーザーをブロック",
+    "addSlackWorkspace": "Slack ワークスペースを追加",
+    "newSyntheticsFolder": "新規合成モニタリングフォルダ",
+    "newDowntimeFolder": "新規ダウンタイムフォルダ",
+    "newPromptFolder": "新規プロンプトフォルダ",
+    "importAlertDestination": "アラート宛先をインポート",
+    "importAlertTemplate": "アラートテンプレートをインポート",
+    "newExperiment": "新規実験",
+    "newRemoteTask": "新規リモートタスク",
+    "newPrompt": "新規プロンプト",
+    "addModelPricing": "モデル料金を追加",
+    "importModelPricing": "モデル料金をインポート",
+    "newFunnel": "新規ファネル",
+    "newNamedEvent": "新規名前付きイベント",
+    "uploadSourceMaps": "ソースマップをアップロード",
+    "newSavedAutoresolve": "新規保存済み AutoResolve",
+    "newFleetConfiguration": "新規 Fleet 設定",
+    "newScorer": "新規スコアラー",
+    "newBanner": "新規バナー",
+    "newAnomalyAlert": "新規異常検知アラート",
+    "newBrowserCheck": "新規ブラウザチェック",
+    "newHttpCheck": "新規 HTTP / API チェック",
+    "newTcpCheck": "新規 TCP ポートチェック",
+    "newTlsCheck": "新規 SSL / TLS 証明書チェック",
+    "newSshCheck": "新しい SSH チェック",
+    "importDashboard": "ダッシュボードをインポート",
+    "importFunction": "関数をインポート",
+    "importSlo": "SLO をインポート",
+    "newSloFolder": "新しい SLO フォルダー",
+    "newStatusPage": "新しいステータスページ",
+    "newSyntheticsVariable": "新しい合成モニタリング変数",
+    "newDataset": "新しいデータセット",
+    "importDataset": "データセットをインポート",
+    "newAnnotationQueue": "新しいアノテーションキュー",
+    "newCostAlert": "新しい AI コストアラート",
+    "newFleet": "新しい Fleet",
+    "newEnrollmentToken": "新しい登録トークン",
+    "addCollector": "新しいコレクターのインストール",
+    "importFleetConfiguration": "Fleet 設定 YAML をインポート",
+    "newDetection": "新しい検出",
+    "newAllowlist": "新しい許可リスト",
+    "newIntelIndicator": "新しい脅威インテリジェンスインジケーター",
+    "importIntelFile": "脅威インテリジェンスファイルをインポート",
+    "importIntelFeed": "脅威インテリジェンスフィードをインポート",
+    "importSemanticGroups": "セマンティックグループをインポート",
+    "createTemplateFirst": "先にアラートテンプレートを作成してください",
     "recent": "最近のアクセス",
     "localHistory": "ローカル履歴",
     "clearRecent": "履歴を消去",
     "historyStorageUnavailable": "履歴を保存できません",
+    "pagesLoading": "ページを読み込み中…",
     "loading": "検索中…",
     "partial": "一部の結果は利用できません",
     "failed": "検索を完了できませんでした",
     "offline": "オフラインです。最近のアクセスは表示できます。",
+    "aiBudgetAlerts": "予算アラート",
     "sourceUnavailable": "この種類は現在利用できません",
     "emptyHelp": "名前または ID でリソースを検索",
     "askAutobot": "@:{'brand.autobot'} に質問: {question}",
@@ -36386,7 +36553,8 @@
     "hintOpen": "開く",
     "hintNewTab": "新しいタブで開く",
     "hintTypes": "タイプでフィルター",
-    "hintClose": "閉じる"
+    "hintClose": "閉じる",
+    "fieldTelephonyAccount": "電話プロバイダーアカウント"
   },
   "alertStarter": {
     "dayTest": {

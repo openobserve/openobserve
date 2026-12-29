@@ -25,7 +25,7 @@ POST /api/status_pages_public/{slug}/auth | browser-only password gate that sets
 POST /api/v2/{org_id}/ai/memory/agent_edits | internal write-back of o2-ai, needs the turn credential and the internal secret; rate-limit skip list
 POST /api/v2/{org_id}/ai/toolsets/evaluate | internal decision o2-ai asks for before a toolset tool runs, needs the turn credential and the internal secret; rate-limit skip list
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
-GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | timeline and comments of the incident detail page, not a public API
+GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/v2/{org_id}/alerts/incidents/{incident_id}/events/comment | timeline and comments of the incident detail page, not a public API
 DELETE /api/v2/{org_id}/alerts/incidents/{incident_id}/rca | incident RCA run control and live view of the incident page, not a public API
 POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca | incident RCA run control and live view of the incident page, not a public API
@@ -241,14 +241,15 @@ GET /api/{org_id}/security/allowlists | backend of the Security (SIEM) pages, no
 DELETE /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/allowlists/{list_id} | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/assignees | backend of the Security (SIEM) pages, not a public API
-GET /api/{org_id}/security/audit | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/audit | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/cases | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases/bulk | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/cases/by_alert | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/cases/merge | backend of the Security (SIEM) pages, not a public API
-GET /api/{org_id}/security/cases/search | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/search | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 GET /api/{org_id}/security/cases/settings | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/cases/settings | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/cases/stats | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/cases/{case_id}/escalate | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/detections/preview | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/detections/{alert_id} | backend of the Security (SIEM) pages, not a public API
@@ -257,19 +258,21 @@ GET /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Sec
 POST /api/{org_id}/security/detections/{alert_id}/exceptions | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | backend of the Security (SIEM) pages, not a public API
 PUT /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | backend of the Security (SIEM) pages, not a public API
-POST /api/{org_id}/security/entities | backend of the Security (SIEM) pages, not a public API
-POST /api/{org_id}/security/entities/detail | backend of the Security (SIEM) pages, not a public API
-POST /api/{org_id}/security/entities/graph | backend of the Security (SIEM) pages, not a public API
-POST /api/{org_id}/security/events/search | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/entities | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+POST /api/{org_id}/security/entities/detail | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+POST /api/{org_id}/security/entities/graph | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+POST /api/{org_id}/security/events/search | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+GET /api/{org_id}/security/intel/lists | MCP-only tool (openapi::mcp_spec), kept out of the public spec
+GET /api/{org_id}/security/intel/lists/{table}/indicators | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/intel/lists/{table}/indicators | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/lists/{table}/indicators/remove | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/intel/sightings | backend of the Security (SIEM) pages, not a public API
-POST /api/{org_id}/security/intel/sweep | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/intel/sweep | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/intel/validate | backend of the Security (SIEM) pages, not a public API
-GET /api/{org_id}/security/mitre/coverage | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/mitre/coverage | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 GET /api/{org_id}/security/sigma/catalog | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sigma/compile | backend of the Security (SIEM) pages, not a public API
-GET /api/{org_id}/security/sources | backend of the Security (SIEM) pages, not a public API
+GET /api/{org_id}/security/sources | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/{org_id}/security/sources/classify | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/sources/match | backend of the Security (SIEM) pages, not a public API
 GET /api/{org_id}/security/sources/types | backend of the Security (SIEM) pages, not a public API
@@ -282,7 +285,7 @@ POST /api/{org_id}/security/sources/{stream_name}/source_type | backend of the S
 GET /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
 POST /api/{org_id}/security/suppressions | backend of the Security (SIEM) pages, not a public API
 DELETE /api/{org_id}/security/suppressions/{suppression_id} | backend of the Security (SIEM) pages, not a public API
-POST /api/{org_id}/security/ueba | backend of the Security (SIEM) pages, not a public API
+POST /api/{org_id}/security/ueba | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 GET /api/{org_id}/service_identity/aliases | backend of the service identity settings pages, not a public API
 POST /api/{org_id}/service_identity/aliases | backend of the service identity settings pages, not a public API
 POST /api/{org_id}/service_identity/aliases/_undo | backend of the service identity settings pages, not a public API

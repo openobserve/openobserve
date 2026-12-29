@@ -618,7 +618,7 @@ defineExpose({ seekTo, play, pause, playbackState });
           />
         </div>
 
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-y-2">
           <div class="flex items-center gap-2">
             <button
               type="button"
@@ -661,7 +661,7 @@ defineExpose({ seekTo, play, pause, playbackState });
             />
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="ms-auto flex items-center gap-2">
             <OSwitch
               :model-value="skipInactivity"
               :label="t('rum.skipInactivity')"

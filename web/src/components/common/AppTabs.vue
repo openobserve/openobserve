@@ -82,7 +82,7 @@ const props = withDefaults(
     size?: ToggleGroupItemSize;
     // Tooltip shown when hovering an unsaved-changes dot (optional).
     dirtyTitle?: I18nText;
-    mobileDropdown?: boolean;
+    mobileDropdown?: boolean | "narrow";
   }>(),
   {
     show: true,

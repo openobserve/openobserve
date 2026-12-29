@@ -190,6 +190,25 @@ describe("pagedFindingCopy (W2)", () => {
     expect(c.next).toBe("One cause is likely, such as a shared collector.");
   });
 
+  const serviceItem = () => {
+    const i = item({ kind: "service_errors" });
+    i.finding = { ...i.finding, stream_type: null, stream_name: null, service: "gateway" };
+    i.members = [{ ...member(1), stream_type: null, stream_name: null }];
+    return i;
+  };
+
+  it.each([
+    ["a stopped stream", () => item({ members: 1 })],
+    ["a group with one stream back", () => recovered(item({ members: 3 }), [1])],
+    ["a service error", serviceItem],
+  ])("resolved with %s still out keeps the open copy without its resolve promise", (_, make) => {
+    const open = copy(make());
+    const c = copy(resolved(make()));
+    expect(c.why).toEqual(open.why);
+    expect(String(open.next)).toContain(String(c.next));
+    expect(String(c.next)).not.toMatch(/resolves once/);
+  });
+
   it("a resolved drop says the volume is back to usual", () => {
     const c = copy(resolved(item({ kind: "stream_drop" })));
     expect(c.why).toBe("ingest_a (logs) is back to its usual volume. It dropped at 9:12 AM.");

@@ -29,6 +29,12 @@ vi.mock("@/components/DateTimePickerDashboard.vue", () => ({
   },
 }));
 
+const narrow = vi.hoisted(() => ({ value: false }));
+vi.mock("@/composables/useNarrowPage", async () => {
+  const { computed } = await import("vue");
+  return { default: () => computed(() => narrow.value) };
+});
+
 vi.mock("@/aws-exports", () => ({
   default: {
     API_ENDPOINT: "http://localhost:5080",
@@ -122,7 +128,6 @@ describe("Billing Component", () => {
       expect(wrapper.vm.router).toBeDefined();
       expect(wrapper.vm.config).toBeDefined();
       expect(wrapper.vm.billingtab).toBeDefined();
-      expect(wrapper.vm.getImageURL).toBeDefined();
       expect(wrapper.vm.headerBasedOnRoute).toBeDefined();
       expect(wrapper.vm.isUsageRoute).toBeDefined();
     });
@@ -317,6 +322,20 @@ describe("Billing Component", () => {
       delete (config as { isCloud?: string }).isCloud;
     });
 
+    it("puts the tabs above the content on a narrow page, each id still once", async () => {
+      narrow.value = true;
+      const w = await mountAt("usage", "stripe", undefined);
+
+      const usage = w.findAll('[data-test="billing-tab-usage"]');
+      expect(usage).toHaveLength(1);
+      expect(w.findAll('[data-test="billing-tab-plans"]')).toHaveLength(1);
+      expect(usage[0].element.closest('[role="tablist"]')?.getAttribute("aria-orientation")).toBe(
+        "horizontal",
+      );
+      w.unmount();
+      narrow.value = false;
+    });
+
     it("hides the trial strip for an AWS-billed org", async () => {
       const w = await mountAt("usage", "aws", Date.now() * 1000 + 9 * DAY_US);
 
@@ -426,11 +445,6 @@ describe("Billing Component", () => {
     it("should expose config object", () => {
       expect(wrapper.vm.config).toBeDefined();
       expect(wrapper.vm.config.API_ENDPOINT).toBe("http://localhost:5080");
-    });
-
-    it("should expose getImageURL function", () => {
-      expect(typeof wrapper.vm.getImageURL).toBe("function");
-      expect(wrapper.vm.getImageURL("test-image.svg")).toBe("img:test-image.svg");
     });
 
     it("should have i18n translation function", () => {

@@ -121,7 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <!-- Right: dashboards table -->
       <div class="h-full min-w-0 flex-1 max-md:h-auto max-md:min-h-0">
-        <div class="bg-card-glass-bg flex h-full flex-col">
+        <div class="bg-card-glass-bg @container/dashboards-toolbar flex h-full flex-col">
           <PublicLinksTable
             v-if="showPublicLinks"
             ref="publicLinksTableRef"
@@ -168,8 +168,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <!-- Toolbar inside the table frame: scoped search (fills the bar) + refresh -->
               <template #toolbar>
-                <div class="flex flex-1 items-center gap-2 max-md:contents">
-                  <div class="min-w-0 flex-1 max-md:min-w-40">
+                <div class="flex min-w-60 flex-1 items-center gap-2 max-md:contents">
+                  <div class="min-w-0 flex-1 max-md:min-w-32">
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -196,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             icon-left="folder-outline"
                             data-test="dashboard-search-scope-current"
                             :title="t('dashboard.searchThisFolderTitle')"
-                            ><span class="max-md:hidden">{{
+                            ><span class="max-md:hidden @max-[42rem]/dashboards-toolbar:hidden">{{
                               t("dashboard.searchThisFolder")
                             }}</span></OToggleGroupItem
                           >
@@ -206,7 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             icon-left="search"
                             data-test="dashboard-search-across-folders-toggle"
                             :title="t('dashboard.searchAllFoldersTitle')"
-                            ><span class="max-md:hidden">{{
+                            ><span class="max-md:hidden @max-[42rem]/dashboards-toolbar:hidden">{{
                               t("dashboard.searchAllFolders")
                             }}</span></OToggleGroupItem
                           >
@@ -637,8 +637,10 @@ import {
   loadDashboardsByFolderId,
   getDashboard,
   getFoldersList,
+  getFoldersListByType,
 } from "../../utils/commons";
 import { dashboardsByFolderQuery } from "@/services/dashboards.queries";
+import { folderKeys } from "@/services/common.querykeys";
 import { reportsQuery } from "@/services/reports.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import AddFolder from "../../components/dashboards/AddFolder.vue";
@@ -807,7 +809,8 @@ export default defineComponent({
       router.replace({ query: { ...route.query, page: String(page) } });
     };
 
-    const { showPositiveNotification, showErrorNotification } = useNotifications();
+    const { showPositiveNotification, showErrorNotification, showWarningNotification } =
+      useNotifications();
 
     const {
       isHome,
@@ -853,9 +856,36 @@ export default defineComponent({
     const publicLinksTableRef = ref<{ refreshLinks: () => Promise<unknown> } | null>(null);
     // A pushed entry here would bring Back to the disabled public id, which bounces forward again.
     let replaceFolderRoute = false;
+    // A pending folder re-read can settle after the user left; it must not toast or route then.
+    let disposed = false;
+    // A failed first read leaves the list unknown, so the landing must not call its folder missing.
+    let folderListLoaded = true;
     const leavePublicLinks = () => {
       replaceFolderRoute = true;
       activeFolderId.value = "default";
+    };
+    const isListedFolder = (folderId: string) =>
+      (store.state.organizationData?.folders ?? []).some((f: any) => f.folderId === folderId);
+    // Dashboard-level access can reach a folder the list hides, so only an unlisted and empty folder can be gone.
+    const isUnlistedEmptyFolder = (folderId: string | null) =>
+      !!folderId &&
+      folderId !== "default" &&
+      !dashboardList.value.length &&
+      !isListedFolder(folderId);
+    // The cached list may predate a teammate's new folder, so it is re-read once before the folder is called gone.
+    const folderMissingAfterReread = async (folderId: string) => {
+      try {
+        await queryClient.invalidateQueries({
+          queryKey: folderKeys.list(store.state.selectedOrganization.identifier, "dashboards"),
+          exact: true,
+          refetchType: "none",
+        });
+        // Same query key, so the rail list shares the one request instead of issuing a second.
+        await Promise.all([getFoldersList(store), getFoldersListByType(store, "dashboards")]);
+      } catch {
+        return false;
+      }
+      return !isListedFolder(folderId);
     };
     const toggleFavorite = (row: any) => {
       const org = store.state.selectedOrganization?.identifier;
@@ -1050,6 +1080,7 @@ export default defineComponent({
       try {
         await getFoldersList(store);
       } catch {
+        folderListLoaded = false;
         // The empty rail stands in; the access boundary reports a 403.
       }
 
@@ -1132,11 +1163,31 @@ export default defineComponent({
         // Only a folder never opened this session spins.
         forbidden.value = false;
         const folderId = activeFolderId.value;
+        let fellBack = false;
         try {
           await loadDashboardsByFolderId(store, folderId, {
             apply: (rows) => (dashboardList.value = rows || []),
             loading,
           });
+          let gone = false;
+          if (
+            (folderListLoaded || switching) &&
+            activeFolderId.value === folderId &&
+            isUnlistedEmptyFolder(folderId)
+          ) {
+            // The load already cleared loading; keep the empty state hidden until the re-read settles.
+            loading.value = true;
+            gone = await folderMissingAfterReread(folderId as string);
+          }
+          if (disposed) return;
+          if (gone && activeFolderId.value === folderId) {
+            fellBack = true;
+            showWarningNotification(t("dashboard.dashboards.folderNotFound"));
+            // Opened from a row, the folder never reached the URL; replacing would drop the page the user came from.
+            replaceFolderRoute = route.query.folder === folderId;
+            activeFolderId.value = "default";
+            return;
+          }
           // A folder switched away from mid-flight must not stamp over the one now active.
           if (activeFolderId.value === folderId) stampFolders([folderId ?? "default"]);
         } catch (error) {
@@ -1150,12 +1201,15 @@ export default defineComponent({
             );
           }
         } finally {
-          loading.value = false;
+          // A newer folder's load owns the spinner once the user has moved on.
+          if (activeFolderId.value === folderId) loading.value = false;
+          // A superseded run must not re-add its query over the folder the user moved to.
+          const ownsPage = !fellBack && !disposed && activeFolderId.value === folderId;
           // The landing run is the return-from-detail restore, which keeps the saved cross-folder search.
           if (switching) searchAcrossFolders.value = false;
-          else if (searchAcrossFolders.value && searchQuery.value)
+          else if (ownsPage && searchAcrossFolders.value && searchQuery.value)
             void runAcrossFoldersSearch(searchQuery.value);
-          showFolder(baseQuery);
+          if (ownsPage) showFolder(baseQuery);
         }
       },
       { deep: true },
@@ -1252,6 +1306,7 @@ export default defineComponent({
 
     // Cleanup on component unmount
     onBeforeUnmount(() => {
+      disposed = true;
       cleanup();
     });
 

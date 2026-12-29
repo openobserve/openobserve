@@ -61,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
     <div class="flex h-[calc(100%-2.5rem)]!">
-      <div class="border-border-default flex h-25 flex-col border-t">
+      <div class="border-border-default flex h-25 w-full min-w-0 flex-col border-t">
         <b>{{ t("search.queryEditorLabel") }}</b>
         <CodeQueryEditor
           editor-id="logsStreamQueryEditor"

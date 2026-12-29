@@ -26,13 +26,15 @@ use config::{
         },
         audit::audit_ctx,
         oncall::{ResolutionCause, Response, SubjectType},
+        stream::StreamType,
     },
     utils::time::now_micros,
 };
 use infra::table::{
-    alert_incidents::CaseFilter,
+    alert_incidents::{CaseFilter, HealCursor, HealFiring, HealScope, firings_to_heal},
     entity::{alert_incident_alerts, alert_incidents},
     oncall_ownership::Landing,
+    oncall_responses::TeamPage,
     service_streams::ServiceRecord,
 };
 use o2_enterprise::enterprise::{
@@ -48,21 +50,30 @@ use o2_enterprise::enterprise::{
         decisions::{Action, Change, DecisionView},
         names::decision_kinds,
         outcomes::{self, OutcomeReport, OutcomeSource, OutcomeSubject},
-        page_routing::{catalogue, cohort_dimensions, compatible, stream_dimensions},
+        page_routing::{
+            catalogue, cohort_dimensions, cohort_dimensions_in, compatible, stream_dimensions,
+        },
         paging_enabled_for,
         plugins::stream::{PageSubject, cohort_title, finding_id, page_subject},
-        ports::{ActionRefused, InvestigationPort, Recovery, ResolveOutcome},
+        ports::{ActionRefused, InvestigationPort, Recovery, ResolveOutcome, SearchPort},
+        stream_series,
+        stream_silence::{
+            BIT_US, PRESENCE_RETENTION_DAYS, StreamLedger, USAGE_LAG_US, WIDTHS_US, bit_floor,
+            day_floor,
+        },
     },
+    oncall::routing::RoutingSnapshot,
     slack::insights::copy::reason_word,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::OnceCell;
 
 use super::ports::SearchAdapter;
 use crate::alerts::incidents::{
     AutoStart, BudgetedPage, FINDING_KIND_DIMENSION, FINDING_STREAM_NAME_DIMENSION,
-    FINDING_STREAM_TYPE_DIMENSION, FindingIncident, FindingPager, OncallPager,
-    autoobserve_page_team, budgeted_page, finding_dimensions, incidents_enabled,
-    open_finding_incident, resolve_finding_firing, start_automatic_rca,
+    FINDING_STREAM_TYPE_DIMENSION, FindingIncident, autoobserve_page_team, budgeted_pages,
+    finding_dimensions, heal_finding_firing, incidents_enabled, open_finding_incident,
+    resolve_finding_firing, start_automatic_rca,
 };
 
 /// Prefixes every finding's trigger id, so it can never equal an alert's id in `alert_id`.
@@ -74,12 +85,39 @@ pub const PAGE_PENDING_US: i64 = 2 * INTERVAL_SECS * 1_000_000;
 const UNROUTED_SCANNED: u64 = 500;
 const KEPT_OPEN: &str = "This incident stays open because someone acknowledged or was assigned it; \
                          resolve it when you are done.";
+const HOUR_US: i64 = 3_600_000_000;
+const DAY_US: i64 = 24 * HOUR_US;
+/// The engine keeps an open silence 60 days, so resolved incidents that alerted since then heal.
+const HEAL_RESOLVED_WITHIN_US: i64 = 60 * DAY_US;
+/// Most incidents, and most firings, of each scope one heal pass takes; the next takes the ones
+/// after.
+const HEAL_BATCH: u64 = 500;
+/// Judging widths in a row that make a stream back when all hold rows, and stopped when none does.
+const HEAL_HOLD_WIDTHS: i64 = 3;
+/// The stored rows' newest time may trail this far: a file's push and a stats refresh.
+const HEAL_STATS_LAG_US: i64 = 2 * HOUR_US;
+/// How far before its onset a stream may have last sent: a stop found after a quiet weekend.
+const HEAL_SEEN_BEFORE_US: i64 = 3 * DAY_US;
+/// Where the next heal pass resumes; a restart begins again at the oldest incidents.
+static HEAL_CURSORS: std::sync::Mutex<HealCursors> = std::sync::Mutex::new(HealCursors {
+    open: None,
+    closed: None,
+});
 
 /// A finding's decision kind, the key its issue is read by and its onset: a stream finding's entity
 /// id, or a service finding's own id (`SERVICE_ERRORS` rows are looked up by finding id).
 type IssueKey = (String, String, i64);
 /// One member's issue lookup: its incident's index and its key.
 type MemberIssue = (usize, IssueKey);
+/// A firing whose stored rows are recent, with its stream as (type, name).
+type Waiting = (HealFiring, (String, String));
+
+/// Where a heal pass resumes in the open and in the resolved incidents; None starts over.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HealCursors {
+    pub(crate) open: Option<HealCursor>,
+    pub(crate) closed: Option<HealCursor>,
+}
 
 /// P6 over main's incident path: the incident's own automatic analysis is the investigation.
 pub struct IncidentInvestigation;
@@ -291,6 +329,100 @@ impl RespondedAs {
     }
 }
 
+/// What one list request's page views share: each per-incident row read in one batch, the org's
+/// samples and team age read once, and routing inputs read on first use.
+struct PageReads<'a> {
+    org: &'a str,
+    records: HashMap<String, Response>,
+    budgeted: HashMap<String, BudgetedPage>,
+    spent: SpentReads,
+    unrouted: HashSet<String>,
+    staffed_since: Option<i64>,
+    now: i64,
+    routing: RouteInputs,
+}
+
+impl<'a> PageReads<'a> {
+    async fn load(
+        org: &'a str,
+        items: &[AutoObserveIncident],
+        oncall_on: bool,
+        now: i64,
+    ) -> anyhow::Result<Self> {
+        let ids: Vec<String> = items.iter().map(|i| i.incident.id.clone()).collect();
+        let unrouted = unrouted_samples(org).await?;
+        let staffed_since = if oncall_on {
+            first_team_at(org).await?
+        } else {
+            None
+        };
+        let records =
+            infra::table::oncall_responses::latest_for_sources(org, SubjectType::Incident, &ids)
+                .await?;
+        let budgeted = budgeted_pages(org, &ids).await?;
+        let spent = SpentReads::load(org, &budgeted).await?;
+        Ok(Self {
+            org,
+            records,
+            budgeted,
+            spent,
+            unrouted,
+            staffed_since,
+            now,
+            routing: RouteInputs::default(),
+        })
+    }
+}
+
+/// The pages that used a budget, with their incidents' links and rows, by record and incident id.
+#[derive(Default)]
+struct SpentReads {
+    pages: HashMap<String, TeamPage>,
+    links: HashMap<String, Vec<alert_incident_alerts::Model>>,
+    incidents: HashMap<String, alert_incidents::Model>,
+}
+
+impl SpentReads {
+    async fn load(org: &str, budgeted: &HashMap<String, BudgetedPage>) -> anyhow::Result<Self> {
+        let records: BTreeSet<String> = budgeted.values().map(|b| b.record_id.clone()).collect();
+        if records.is_empty() {
+            return Ok(Self::default());
+        }
+        let records: Vec<String> = records.into_iter().collect();
+        // Columns only, so a page whose state this build cannot decode is still named.
+        let pages: HashMap<String, TeamPage> =
+            infra::table::oncall_responses::team_pages(org, &records)
+                .await?
+                .into_iter()
+                .map(|p| (p.id.clone(), p))
+                .collect();
+        let sources: BTreeSet<String> = pages.values().map(|p| p.source_id().to_string()).collect();
+        let sources: Vec<String> = sources.into_iter().collect();
+        // The primary: a replica that lags the incident's links or row would title it empty.
+        let mut links: HashMap<String, Vec<alert_incident_alerts::Model>> = HashMap::new();
+        for link in infra::table::alert_incidents::incident_alerts_rw(&sources).await? {
+            links
+                .entry(link.incident_id.clone())
+                .or_default()
+                .push(link);
+        }
+        let incidents = infra::table::alert_incidents::get_many_rw(org, &sources).await?;
+        Ok(Self {
+            pages,
+            links,
+            incidents,
+        })
+    }
+}
+
+/// What deciding where an incident routes reads, the same for every incident of one org.
+#[derive(Default)]
+struct RouteInputs {
+    team: OnceCell<Option<String>>,
+    catalogue: OnceCell<Vec<ServiceRecord>>,
+    routing: OnceCell<RoutingSnapshot>,
+}
+
 /// The pure half of `start`: the subject the incident path correlates on, scoped by `records`.
 pub fn finding_incident(s: &PageSubject, org: &str, records: &[ServiceRecord]) -> FindingIncident {
     let dims = stream_dimensions(records, &s.stream_type, &s.stream_name);
@@ -337,12 +469,7 @@ pub async fn page_dimensions(
     streams: &[(String, String)],
     service: Option<&str>,
 ) -> HashMap<String, String> {
-    let mut dims = cohort_dimensions(org, streams).await;
-    if let Some(service) = service {
-        let key = config::meta::oncall::SERVICE_DIMENSION;
-        dims.insert(key.to_string(), service.to_string());
-    }
-    dims
+    with_service(cohort_dimensions(org, streams).await, service)
 }
 
 /// The org's AutoObserve incidents, newest first, with whether paging is on for it.
@@ -372,7 +499,7 @@ pub async fn list_with(
     now: i64,
 ) -> Result<AutoObserveIncidents, anyhow::Error> {
     let kind = AlertKind::AutoObserve.as_str();
-    let (rows, has_more) = infra::table::alert_incidents::list_by_alert_kind(
+    let (mut rows, has_more) = infra::table::alert_incidents::list_by_alert_kind(
         org,
         kind,
         only,
@@ -380,33 +507,20 @@ pub async fn list_with(
         u64::try_from(page.offset)?,
     )
     .await?;
-    let ids: Vec<String> = rows.iter().map(|(i, _)| i.id.clone()).collect();
-    let mut links: HashMap<String, Vec<alert_incident_alerts::Model>> = HashMap::new();
-    for link in infra::table::alert_incidents::links_with_alert_kind(&ids, kind).await? {
-        links
-            .entry(link.incident_id.clone())
-            .or_default()
-            .push(link);
-    }
+    crate::alerts::incidents::fill_run_failures(rows.iter_mut().map(|(i, _)| i)).await;
     let names = stream_names(org).await;
     let mut items: Vec<AutoObserveIncident> = rows
         .iter()
-        .map(|(i, l)| {
-            let held = links.get(&i.id).map_or(&[][..], Vec::as_slice);
-            let mut item = item_of(i, l);
+        .filter_map(|(i, held)| {
+            let mut item = item_of(i, held.first()?);
             item.members = members_of(held, &names);
             item.firings.extend(held.iter().map(firing_of));
-            item
+            Some(item)
         })
         .collect();
-    let unrouted = unrouted_samples(org).await?;
-    let staffed_since = if oncall_on {
-        first_team_at(org).await?
-    } else {
-        None
-    };
+    let reads = PageReads::load(org, &items, oncall_on, now).await?;
     for item in &mut items {
-        let (page, incident) = page_of(org, item, &unrouted, staffed_since, now).await?;
+        let (page, incident) = page_of(item, &reads).await?;
         item.page = Some(page);
         item.issue_incident = Some(incident);
     }
@@ -430,8 +544,10 @@ pub async fn attach_context(
     let keys: Vec<IssueKey> = members.iter().map(|(_, key)| key.clone()).collect();
     let (services, streams): (Vec<IssueKey>, Vec<IssueKey>) =
         keys.iter().cloned().partition(is_service_key);
-    let streams = issues_for(&SearchAdapter, org, &streams).await?;
-    let services = issues_by_finding(&SearchAdapter, org, &services).await?;
+    let (streams, services) = tokio::try_join!(
+        issues_for(&SearchAdapter, org, &streams),
+        issues_by_finding(&SearchAdapter, org, &services),
+    )?;
     let issues = in_key_order(&keys, streams, services)?;
     let grouped = per_incident(org, items, &members, issues);
     let found: Vec<IssueRef> = grouped.iter().flatten().cloned().collect();
@@ -624,6 +740,17 @@ pub fn recovery_of(org: &str, issue: &IssueRef, items: &[AutoObserveIncident]) -
     }
 }
 
+/// Resolves silent members whose stream sends again, which the engine's cursor can miss (F1).
+/// A resolve is safe to repeat, so scheduler nodes running it together agree.
+pub async fn heal_sending_members(now: i64) -> anyhow::Result<usize> {
+    let mut cursors = HEAL_CURSORS.lock().map(|c| c.clone()).unwrap_or_default();
+    let healed = heal_pass(now, HEAL_BATCH, &SearchAdapter, &mut cursors, heal_resolve).await;
+    if let Ok(mut saved) = HEAL_CURSORS.lock() {
+        *saved = cursors;
+    }
+    healed
+}
+
 /// `kind` is the incident's finding kind: a service finding recovers when its errors settle.
 pub(crate) fn kept_open_line(back_us: i64, kind: Option<&str>) -> String {
     let back = match kind {
@@ -634,6 +761,45 @@ pub(crate) fn kept_open_line(back_us: i64, kind: Option<&str>) -> String {
         Some(at) => format!("{back} since {} UTC. {KEPT_OPEN}", at.format("%H:%M")),
         None => format!("{back}. {KEPT_OPEN}"),
     }
+}
+
+/// One pass of [heal_sending_members]: at most `limit` firings of each scope from where `cursors`
+/// left off, which then point past them.
+pub(crate) async fn heal_pass<F, Fut>(
+    now: i64,
+    limit: u64,
+    search: &dyn SearchPort,
+    cursors: &mut HealCursors,
+    resolve: F,
+) -> anyhow::Result<usize>
+where
+    F: Fn(HealFiring, i64) -> Fut,
+    Fut: Future<Output = anyhow::Result<ResolveOutcome>>,
+{
+    let kind = AlertKind::AutoObserve.as_str();
+    let since = HealScope::ResolvedSince(now - HEAL_RESOLVED_WITHIN_US);
+    let mut healed = 0;
+    for (scope, at) in [
+        (HealScope::Open, &mut cursors.open),
+        (since, &mut cursors.closed),
+    ] {
+        let (firings, next) = firings_to_heal(kind, scope, at.clone(), limit).await?;
+        *at = next;
+        healed += heal_firings(now, search, firings, &resolve).await;
+    }
+    Ok(healed)
+}
+
+/// The production resolve of [heal_pass].
+pub(crate) async fn heal_resolve(f: HealFiring, back: i64) -> anyhow::Result<ResolveOutcome> {
+    heal_finding_firing(
+        &f.org_id,
+        &f.incident_id,
+        &f.alert_id,
+        f.alert_fired_at,
+        back,
+    )
+    .await
 }
 
 /// A link's finding id and the onset it fired at, the pair its issue is read by.
@@ -873,43 +1039,27 @@ async fn issue_incident_id(org: &str, issue_id: &str) -> anyhow::Result<Option<S
 
 /// The page view and, from the same record, the incident as an issue thread reads it.
 async fn page_of(
-    org: &str,
     item: &AutoObserveIncident,
-    unrouted: &HashSet<String>,
-    staffed_since: Option<i64>,
-    now: i64,
+    reads: &PageReads<'_>,
 ) -> anyhow::Result<(PageView, IssueIncident)> {
-    let record = OncallPager.record(org, &item.incident.id).await?;
-    let budgeted = budgeted_page(org, &item.incident.id).await?;
-    let held = budgeted.is_some();
-    let page = page_view(
-        org,
-        item,
-        record.as_ref(),
-        held,
-        unrouted,
-        staffed_since,
-        now,
-    )
-    .await?;
-    let spent = match &budgeted {
-        Some(budgeted) => spent_page(org, budgeted).await?,
+    let record = reads.records.get(&item.incident.id);
+    let budgeted = reads.budgeted.get(&item.incident.id);
+    let page = page_view(item, record, budgeted.is_some(), reads).await?;
+    let spent = match budgeted {
+        Some(budgeted) => spent_page(reads.org, budgeted, &reads.spent).await?,
         None => None,
     };
-    let incident = issue_incident(org, item, &page, record.as_ref(), spent);
+    let incident = issue_incident(reads.org, item, &page, record, spent);
     Ok((page, incident))
 }
 
 async fn page_view(
-    org: &str,
     item: &AutoObserveIncident,
     record: Option<&Response>,
     budgeted: bool,
-    unrouted: &HashSet<String>,
-    staffed_since: Option<i64>,
-    now: i64,
+    reads: &PageReads<'_>,
 ) -> anyhow::Result<PageView> {
-    let id = &item.incident.id;
+    let (org, id) = (reads.org, &item.incident.id);
     if let Some(team) = record.and_then(|r| r.team_id.clone()) {
         let team_name = infra::table::oncall_teams::get_cached(org, &team)
             .await?
@@ -921,15 +1071,24 @@ async fn page_view(
         });
     }
     // Paging ran when it opened, so a team added later never makes it pending or failed.
-    let staffed = staffed_since.is_some_and(|at| at <= item.incident.created_at);
+    let staffed = reads
+        .staffed_since
+        .is_some_and(|at| at <= item.incident.created_at);
     // A teamless record is how on-call keeps a page nobody owns: it woke no one.
     let outcome = if budgeted {
         PageOutcome::Budgeted
-    } else if !staffed || record.is_some() || unrouted.contains(id) {
+    } else if !staffed || record.is_some() || reads.unrouted.contains(id) {
         PageOutcome::Unrouted
-    } else if now - item.incident.created_at < PAGE_PENDING_US {
+    } else if reads.now - item.incident.created_at < PAGE_PENDING_US {
         PageOutcome::Pending
-    } else if routes_nowhere(org, &item.members, item.finding.service.as_deref()).await? {
+    } else if routes_nowhere(
+        org,
+        &reads.routing,
+        &item.members,
+        item.finding.service.as_deref(),
+    )
+    .await?
+    {
         PageOutcome::Unrouted
     } else {
         PageOutcome::Failed
@@ -942,10 +1101,12 @@ async fn page_view(
 }
 
 /// The page that used the budget; None once on-call no longer has its record.
-async fn spent_page(org: &str, budgeted: &BudgetedPage) -> anyhow::Result<Option<SpentPage>> {
-    // Columns only, so a page whose state this build cannot decode is still named.
-    let Some(page) = infra::table::oncall_responses::team_page(org, &budgeted.record_id).await?
-    else {
+async fn spent_page(
+    org: &str,
+    budgeted: &BudgetedPage,
+    reads: &SpentReads,
+) -> anyhow::Result<Option<SpentPage>> {
+    let Some(page) = reads.pages.get(&budgeted.record_id) else {
         return Ok(None);
     };
     let team_name = match &page.team_id {
@@ -955,16 +1116,18 @@ async fn spent_page(org: &str, budgeted: &BudgetedPage) -> anyhow::Result<Option
         None => None,
     };
     let incident_id = page.source_id();
-    // The primary: a replica that lags the incident's links or row would title it empty.
-    let links = infra::table::alert_incidents::get_incident_alerts_rw(incident_id).await?;
-    let members: HashSet<&str> = links
-        .iter()
+    let members: HashSet<&str> = reads
+        .links
+        .get(incident_id)
+        .into_iter()
+        .flatten()
         .filter(|l| l.alert_kind == AlertKind::AutoObserve.as_str())
         .map(|l| l.alert_id.as_str())
         .collect();
     // The incident keeps its first member's dimensions, the stream its post was titled by.
-    let stream_name = infra::table::alert_incidents::get_rw(org, incident_id)
-        .await?
+    let stream_name = reads
+        .incidents
+        .get(incident_id)
         .and_then(|i| {
             let name = i.group_values.get(FINDING_STREAM_NAME_DIMENSION)?;
             name.as_str().map(str::to_string)
@@ -986,19 +1149,43 @@ async fn spent_page(org: &str, budgeted: &BudgetedPage) -> anyhow::Result<Option
 /// Routing decided now, for an incident whose queue sample a later page of its path replaced.
 async fn routes_nowhere(
     org: &str,
+    inputs: &RouteInputs,
     members: &[MemberView],
     service: Option<&str>,
 ) -> anyhow::Result<bool> {
+    let team = inputs
+        .team
+        .get_or_try_init(|| autoobserve_page_team(org))
+        .await?;
+    // An explicit team wins before routing reads anything, as `routing::decide` does.
+    if team.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+        return Ok(false);
+    }
     let streams: Vec<(String, String)> = members
         .iter()
         .filter_map(|m| Some((m.stream_type.clone()?, m.stream_name.clone()?)))
         .collect();
-    let team = autoobserve_page_team(org).await?;
-    let dimensions = page_dimensions(org, &streams, service).await;
-    let routed =
-        o2_enterprise::enterprise::oncall::routing::decide(org, team.as_deref(), &dimensions)
-            .await?;
-    Ok(routed.team_id().is_none())
+    let records = inputs.catalogue.get_or_init(|| catalogue(org)).await;
+    let routing = inputs
+        .routing
+        .get_or_try_init(|| RoutingSnapshot::load(org))
+        .await?;
+    let dimensions = with_service(
+        cohort_dimensions_in(records, Some(routing), &streams),
+        service,
+    );
+    Ok(routing.decide(None, &dimensions).team_id().is_none())
+}
+
+fn with_service(
+    mut dims: HashMap<String, String>,
+    service: Option<&str>,
+) -> HashMap<String, String> {
+    if let Some(service) = service {
+        let key = config::meta::oncall::SERVICE_DIMENSION;
+        dims.insert(key.to_string(), service.to_string());
+    }
+    dims
 }
 
 /// A member's kind and lookup key: a service finding by its own id, a stream finding by its
@@ -1075,6 +1262,173 @@ async fn stream_names(org: &str) -> HashMap<String, (String, String)> {
     names
 }
 
+/// Resolves the firings whose stream is back; an org whose ledger cannot be read keeps its own.
+async fn heal_firings<F, Fut>(
+    now: i64,
+    search: &dyn SearchPort,
+    firings: Vec<HealFiring>,
+    resolve: &F,
+) -> usize
+where
+    F: Fn(HealFiring, i64) -> Fut,
+    Fut: Future<Output = anyhow::Result<ResolveOutcome>>,
+{
+    let mut by_org: HashMap<String, Vec<HealFiring>> = HashMap::new();
+    for f in firings {
+        by_org.entry(f.org_id.clone()).or_default().push(f);
+    }
+    let mut healed = 0;
+    for (org, firings) in by_org {
+        let streams = silence_streams(&org).await;
+        let (mut due, mut waiting) = (Vec::new(), Vec::<Waiting>::new());
+        let mut resent = HashSet::new();
+        for f in firings {
+            let id = f.alert_id.strip_prefix(SUBJECT_PREFIX);
+            let Some((stream_type, name)) = id.and_then(|id| streams.get(id)) else {
+                continue;
+            };
+            // A link written by a heal cut short leaves its incident open: resent once a pass.
+            if let Some(back) = f.resolved_at {
+                if resent.insert(f.incident_id.clone()) {
+                    due.push((f, back));
+                }
+                continue;
+            }
+            let stats = infra::cache::stats::get_stream_stats(&org, name, *stream_type);
+            // An older onset has outlived the ledger's history, so its return can't be dated.
+            let dated = f.alert_fired_at >= now - PRESENCE_RETENTION_DAYS * DAY_US;
+            if dated && stats.doc_time_max >= now - HEAL_STATS_LAG_US {
+                waiting.push((f, (stream_type.to_string(), name.clone())));
+            }
+        }
+        match returns_of(search, &org, &waiting, now).await {
+            Ok(backs) => due.extend(
+                waiting
+                    .into_iter()
+                    .zip(backs)
+                    .filter_map(|((f, _), back)| Some((f, back?))),
+            ),
+            Err(e) => log::warn!("[autoobserve] {org}: returns unread, its members wait: {e}"),
+        }
+        for (f, back) in due {
+            healed += usize::from(finish_heal(resolve, f, back).await);
+        }
+    }
+    healed
+}
+
+/// When each member's stream came back, from the engine's ledger, which counts rows by when they
+/// were ingested: a row's own date never moves it. None while in doubt.
+async fn returns_of(
+    search: &dyn SearchPort,
+    org: &str,
+    waiting: &[Waiting],
+    now: i64,
+) -> anyhow::Result<Vec<Option<i64>>> {
+    let end = bit_floor(now - USAGE_LAG_US);
+    let entity = |(t, n): &(String, String)| format!("{t}/{n}");
+    let (cluster, until) = (config::get_cluster_name(), day_floor(end) + DAY_US);
+    let mut members: Vec<&Waiting> = waiting.iter().collect();
+    // The last hours are a cheap read that rules out most streams before a whole outage is read.
+    let mut from = end - HEAL_HOLD_WIDTHS * judge_width();
+    let mut ledger = None;
+    for whole in [false, true] {
+        let Some(oldest) = members.iter().map(|(f, _)| f.alert_fired_at).min() else {
+            return Ok(vec![None; waiting.len()]);
+        };
+        if whole {
+            from = oldest - HEAL_SEEN_BEFORE_US;
+        }
+        let ids: BTreeSet<(String, String)> = members.iter().map(|(_, id)| id.clone()).collect();
+        let ids: Vec<(String, String)> = ids.into_iter().collect();
+        let days = (day_floor(from), until);
+        let read = stream_series::load(search, (org, &cluster), &ids, days, now).await?;
+        members.retain(|(_, id)| {
+            let stream = read.ledger.stream(&entity(id));
+            stream.is_some_and(|l| flows(l, end - HEAL_HOLD_WIDTHS * judge_width()))
+        });
+        ledger = Some(read.ledger);
+    }
+    let returned = |(f, id): &Waiting| {
+        let l = ledger.as_ref()?.stream(&entity(id))?;
+        returned_at(l, f.alert_fired_at, now)
+    };
+    Ok(waiting.iter().map(returned).collect())
+}
+
+/// Whether every judging width of the hold from `at` had rows ingested.
+fn flows(l: &StreamLedger, at: i64) -> bool {
+    let width = judge_width();
+    (0..HEAL_HOLD_WIDTHS).all(|i| l.any_in(at + i * width, at + (i + 1) * width))
+}
+
+fn judge_width() -> i64 {
+    WIDTHS_US.into_iter().max().unwrap_or(HOUR_US)
+}
+
+/// When the rows a stream now sends without a stop began; None unless they alone can have made its
+/// newest rows recent.
+fn returned_at(l: &StreamLedger, onset: i64, now: i64) -> Option<i64> {
+    let (end, hold) = (
+        bit_floor(now - USAGE_LAG_US),
+        HEAL_HOLD_WIDTHS * judge_width(),
+    );
+    // Without rows before the onset its history has expired, and rows right after it mean the stop
+    // was seen in another region: neither ledger can date this return.
+    let stopped =
+        l.any_in(onset - HEAL_SEEN_BEFORE_US, onset) && !l.any_in(onset, onset + 2 * BIT_US);
+    if !stopped || !flows(l, end - hold) {
+        return None;
+    }
+    let (mut back, mut quiet_from) = (None, onset);
+    for bit in l.present(onset, end, BIT_US) {
+        if back.is_none() || bit - quiet_from >= hold {
+            back = Some(bit);
+        }
+        quiet_from = bit + BIT_US;
+    }
+    // Ingestion refuses rows dated further ahead, so none stored before this is dated recently.
+    let ahead = config::get_config().limit.ingest_allowed_in_future_micro;
+    let reaches = bit_floor(now - HEAL_STATS_LAG_US - ahead);
+    back.filter(|back| !l.any_in(reaches, *back))
+}
+
+/// Resolves one heal; a failed one is found again next pass, by its open link or open incident.
+/// A resend heals only by closing the incident: its link was already written.
+async fn finish_heal<F, Fut>(resolve: &F, f: HealFiring, back: i64) -> bool
+where
+    F: Fn(HealFiring, i64) -> Fut,
+    Fut: Future<Output = anyhow::Result<ResolveOutcome>>,
+{
+    let (org, alert_id, resend) = (
+        f.org_id.clone(),
+        f.alert_id.clone(),
+        f.resolved_at.is_some(),
+    );
+    match resolve(f, back).await {
+        Ok(ResolveOutcome::Resolved) => true,
+        Ok(ResolveOutcome::Kept) => !resend,
+        Ok(ResolveOutcome::NotFound) => false,
+        Err(e) => {
+            log::warn!("[autoobserve] {org}: healing {alert_id} failed, retried next pass: {e}");
+            false
+        }
+    }
+}
+
+/// Each of the org's streams by its silence finding's id, the trigger id without its prefix.
+async fn silence_streams(org: &str) -> HashMap<String, (StreamType, String)> {
+    let streams = crate::autoobserve::ports::org_streams_now(org).await;
+    streams
+        .into_iter()
+        .map(|(stream_type, name)| {
+            let entity = format!("{stream_type}/{name}");
+            let id = finding_id(org, decision_kinds::STREAM_SILENCE, &entity);
+            (id, (stream_type, name))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use o2_enterprise::enterprise::autoobserve::{
@@ -1131,6 +1485,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         }
     }
 

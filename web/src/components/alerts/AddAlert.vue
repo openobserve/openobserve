@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             dataTest: 'add-alert-back-btn',
           }"
           title-overflow="visible"
+          :trail-below="isEditing"
         >
           <!-- The one place the name is set; a saved alert keeps its name. -->
           <template #title>
@@ -1076,6 +1077,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :expected-every-minutes="recentChecksExpectedEvery"
                 :saved-at="recentChecksSince"
                 :is-real-time="formData.is_real_time === 'true'"
+                :is-siem="!!siemDetectionId"
               />
             </div>
           </Teleport>
@@ -1083,10 +1085,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5"
+        class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5 max-md:flex-wrap"
         data-test="add-alert-footer"
       >
-        <div class="me-auto flex min-w-0 flex-1 items-center gap-4">
+        <div
+          class="me-auto flex min-w-0 flex-1 items-center gap-4 max-md:basis-full max-md:empty:hidden"
+        >
           <AlertUnsavedChanges
             v-if="isEditingAlert"
             :changes="unsavedChanges"
@@ -1191,6 +1195,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OInlineNotice
           v-else-if="nobodyTold && !silentAutoObserveDraft"
           variant="warning"
+          class="max-md:basis-full"
           :text="t('alertStarter.whoToTell.nobodyTold')"
           data-test="add-alert-nobody-told"
         />
@@ -2244,10 +2249,21 @@ export default defineComponent({
         // A failed read keeps the old version; Save then offers the conflict reload.
       }
     };
+    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
+    const siemDetectionId = computed(() => {
+      const attrs = props.modelValue?.context_attributes;
+      const marker = Array.isArray(attrs)
+        ? attrs.find((a: { key?: string }) => a?.key === "siem")?.value
+        : attrs?.siem;
+      return props.isUpdated && String(marker) === "true"
+        ? String(props.modelValue?.id ?? props.modelValue?.alert_id ?? "")
+        : "";
+    });
     const editHeader = useAlertEditHeader({
       alertId: () => (isEditingAlert.value ? editAlertId.value : ""),
       name: () => String(unsaved.baseline.value?.name ?? alertForm.formData.value?.name ?? ""),
       folderId: () => editFolderId.value,
+      isSiem: () => !!siemDetectionId.value,
       onEnabledSaving,
       onEnabledSaved,
     });
@@ -2751,16 +2767,6 @@ export default defineComponent({
       void showNameError();
     };
 
-    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
-    const siemDetectionId = computed(() => {
-      const attrs = props.modelValue?.context_attributes;
-      const marker = Array.isArray(attrs)
-        ? attrs.find((a: { key?: string }) => a?.key === "siem")?.value
-        : attrs?.siem;
-      return props.isUpdated && String(marker) === "true"
-        ? String(props.modelValue?.id ?? props.modelValue?.alert_id ?? "")
-        : "";
-    });
     const openInSecurity = () =>
       alertForm.router.push({
         path: "/security/detections",
