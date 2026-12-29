@@ -403,6 +403,16 @@ export class TracesRegressionPage {
     return raw ? Buffer.from(raw, "base64").toString("utf8") : "";
   }
 
+  /** Waits until the URL's query param holds `text`, which typing writes before any run. */
+  async expectUrlQueryText(text) {
+    await expect
+      .poll(() => this.urlQueryText(), {
+        timeout: 15000,
+        message: `the URL must hold the typed text "${text}" before it is run`,
+      })
+      .toBe(text);
+  }
+
   /** Opens the trace of the first result row. */
   async openFirstResultTrace() {
     await this.page
@@ -417,6 +427,12 @@ export class TracesRegressionPage {
     await this.page.locator('[data-test="trace-details-flame-graph-tab"]').click();
     await expect(
       this.page.locator('[data-test="flame-graph-view-chart-wrapper"] canvas').first(),
+    ).toBeVisible({ timeout: 30000 });
+  }
+
+  async expectResultRow(text) {
+    await expect(
+      this.page.locator(`${this.resultTable} tbody tr`).filter({ hasText: text }).first(),
     ).toBeVisible({ timeout: 30000 });
   }
 

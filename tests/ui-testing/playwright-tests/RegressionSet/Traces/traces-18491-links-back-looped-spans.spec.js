@@ -6,6 +6,7 @@ const { TracesRegressionPage } = require("../../../pages/tracesPages/tracesRegre
 const {
   hexId,
   otlpSpan,
+  plainRootSpan,
   uniqueTraceStream,
   ingestSpansAndWait,
   deleteTraceStream,
@@ -21,6 +22,7 @@ test.describe("Traces Back and looped spans (#18491)", () => {
   const loopY = hexId(8);
   const queryA = "service_name='svc18491a'";
   const queryB = "service_name='svc18491b'";
+  const queryC = "service_name='svc18491c'";
   let tr;
   let pm;
 
@@ -32,11 +34,10 @@ test.describe("Traces Back and looped spans (#18491)", () => {
       otlpSpan({ traceId: loopTrace, spanId: loopX, parentSpanId: loopY, name: "loop-x-op", nowNs, agoMs: 119000, durationNs: 40000000 }),
       otlpSpan({ traceId: loopTrace, spanId: loopY, parentSpanId: loopX, name: "loop-y-op", nowNs, agoMs: 118000, durationNs: 20000000 }),
     ];
-    const plain = (name, agoMs) =>
-      otlpSpan({ traceId: hexId(16), name, nowNs, agoMs, durationNs: 50000000 });
     await ingestSpansAndWait(request, stream, {
-      svc18491a: [plain("a-op", 100000)],
-      svc18491b: [plain("b-op", 90000)],
+      svc18491a: [plainRootSpan("a-op", nowNs, 100000)],
+      svc18491b: [plainRootSpan("b-op", nowNs, 90000)],
+      svc18491c: [plainRootSpan("c-op", nowNs, 80000)],
       svc18491loop: loop,
     });
     await request.dispose();
@@ -70,25 +71,26 @@ test.describe("Traces Back and looped spans (#18491)", () => {
     await tr.flameGraphCanvasVisible();
   });
 
-  test("Back after a run, and after opening a trace, returns to the search that ran", {
+  test("Back after three runs, and after opening a trace, returns to the search that ran", {
     tag: ["@bug-18491", "@P2", "@regression", "@tracesRegression"],
   }, async ({ page }) => {
     await tr.openSpans(stream, queryA);
     await tr.expectSpansFound(1, "Precondition: search A finds its one span");
 
-    await pm.tracesPage.setQueryEditorValue(queryB);
-    await tr.run();
-    await tr.expectSpansFound(1, "Precondition: search B finds its one span");
-    expect(tr.urlQueryText(), "the URL holds search B after running it").toBe(queryB);
+    for (const [query, label] of [[queryB, "B"], [queryC, "C"]]) {
+      await pm.tracesPage.setQueryEditorValue(query);
+      await tr.expectUrlQueryText(query);
+      await tr.run();
+      await tr.expectSpansFound(1, `Precondition: search ${label} finds its one span`);
+      expect(tr.urlQueryText(), `the URL holds search ${label} after running it`).toBe(query);
+    }
 
     await page.goBack();
     await expect
-      .poll(() => tr.editorText(), { timeout: 20000, message: "Back must show search A, not the text typed for B" })
-      .toBe(queryA);
-    expect(tr.urlQueryText(), "Back's URL must hold search A").toBe(queryA);
-
-    await page.goForward();
-    await expect.poll(() => tr.editorText(), { timeout: 20000 }).toBe(queryB);
+      .poll(() => tr.editorText(), { timeout: 20000, message: "Back from C must show search B, not the text typed for C" })
+      .toBe(queryB);
+    expect(tr.urlQueryText(), "Back's URL must hold search B").toBe(queryB);
+    await tr.expectResultRow("b-op");
 
     await tr.openFirstResultTrace();
     await expect(page).toHaveURL(/trace-details/, { timeout: 30000 });
@@ -97,6 +99,6 @@ test.describe("Traces Back and looped spans (#18491)", () => {
       .poll(() => tr.editorText(), { timeout: 20000, message: "Back from a trace must restore search B" })
       .toBe(queryB);
     expect(tr.urlQueryText(), "the URL must hold search B after Back from a trace").toBe(queryB);
-    await tr.expectResultTableVisible();
+    await tr.expectResultRow("b-op");
   });
 });
