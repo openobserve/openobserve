@@ -5,6 +5,7 @@ const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { getAuthHeaders } = require('../../utils/cloud-auth.js');
 const { ingestBase } = require('../../utils/ingest-url.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('../../utils/ingest-retry.js');
 const { BASE, ORG, createDashboard, deleteCreatedDashboards } = require('../../utils/dashboard-auto-run-fixtures.js');
 
 const METRIC = 'e2e_16631_pod_restarts';
@@ -21,10 +22,10 @@ async function ingestPodGauge(request) {
     _timestamp: now - (6 - i) * 30000,
     value: i + 1,
   }));
-  const res = await request.post(`${ingestBase(BASE)}/api/${ORG()}/ingest/metrics/_json`, {
+  const res = await ingestWithRetry(() => request.post(`${ingestBase(BASE)}/api/${ORG()}/ingest/metrics/_json`, {
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     data: rows,
-  });
+  }), { label: `ingest ${METRIC}`, deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS });
   expect(res.ok(), `Precondition: metrics ingest must succeed (HTTP ${res.status()})`).toBe(true);
   await expect.poll(async () => {
     const q = await request.get(`${BASE}/api/${ORG()}/prometheus/api/v1/query?query=${encodeURIComponent(METRIC)}`, { headers: getAuthHeaders() });
