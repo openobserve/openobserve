@@ -282,7 +282,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -343,6 +343,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("core/src/downtimes/values.rs", "run_search", Caller::Routed("downtimes::")),
     ("core/src/fleet.rs", "instant", Caller::Helper("fleet pipelines; request/fleet/mod.rs checks the licence")),
     ("core/src/fleet.rs", "search_audit", Caller::Exempt("fleet audit trail from the meta org audit stream; its route stays open")),
+    ("core/src/llm_evaluations/eval_jobs/trigger.rs", "search", Caller::Background("eval-job detection runs")),
     ("core/src/metrics/prom.rs", "get_label_values", Caller::Routed("promql::label_values")),
     ("core/src/metrics/prom.rs", "get_series", Caller::Routed("promql::label_values")),
     ("core/src/public_dashboards/mod.rs", "promql", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),
