@@ -576,10 +576,17 @@ describe("MainLayout — org switch on an org-scoped page", () => {
     } = {},
   ) => {
     const { blockLeave = false, currentOrg, picked = "other_org", urlOrg, dirty = false } = opts;
+    const pageLoads: unknown[] = [];
+    const Page = defineComponent({
+      setup() {
+        pageLoads.push(router.currentRoute.value.query.org_identifier);
+        return () => h("div");
+      },
+    });
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path, name: routeName, component: StubDiv },
+        { path, name: routeName, component: Page },
         { path: "/dashboards", name: "dashboards", component: StubDiv },
         { path: "/alerts", name: "alertList", component: StubDiv },
         { path: "/pipelines", name: "pipelines", component: StubDiv },
@@ -620,6 +627,13 @@ describe("MainLayout — org switch on an org-scoped page", () => {
     const orgBefore = store.state.selectedOrganization?.identifier;
     const dispatchSpy = vi.spyOn(store, "dispatch");
     const vm = wrapper.vm as any;
+    await flushPromises();
+    // The layout holds the page back until org settings and the full config land, which this harness never sends.
+    vm.isLoading = true;
+    vm.fullConfigSettled = true;
+    await flushPromises();
+    expect(pageLoads.length).toBeGreaterThan(0);
+    pageLoads.length = 0;
     vm.selectedOrg = { identifier: picked, label: picked };
     const dirtyPage = mount(
       defineComponent({
@@ -643,7 +657,7 @@ describe("MainLayout — org switch on an org-scoped page", () => {
     const resets = dispatchSpy.mock.calls.filter(([action]) => action === "logs/resetLogs").length;
     dispatchSpy.mockRestore();
     wrapper.unmount();
-    return { route, orgBefore, orgAfter, resets, pickerAfter, asked };
+    return { route, orgBefore, orgAfter, resets, pickerAfter, asked, pageLoads };
   };
 
   it.each([
@@ -688,11 +702,12 @@ describe("MainLayout — org switch on an org-scoped page", () => {
   it.each([["org_a"], [["org_a", "org_b"]]])(
     "re-picking the current org repairs a URL left on %j",
     async (urlOrg) => {
-      const { route, orgAfter, pickerAfter } = await switchOrgAt("somewhere", "/somewhere", {
-        currentOrg: "org_b",
-        picked: "org_b",
-        urlOrg,
-      });
+      const { route, orgAfter, pickerAfter, pageLoads } = await switchOrgAt(
+        "somewhere",
+        "/somewhere",
+        { currentOrg: "org_b", picked: "org_b", urlOrg },
+      );
+      expect(pageLoads).toEqual(["org_b"]);
       expect(route.name).toBe("somewhere");
       expect(route.query).toEqual({ org_identifier: "org_b" });
       expect(orgAfter).toBe("org_b");
@@ -714,12 +729,12 @@ describe("MainLayout — org switch on an org-scoped page", () => {
   it.each([[undefined], ["org_b"], [["org_b"]]])(
     "re-picking the current org does nothing and asks nothing when the URL org is %j",
     async (urlOrg) => {
-      const { route, asked, resets, pickerAfter } = await switchOrgAt("somewhere", "/somewhere", {
-        currentOrg: "org_b",
-        picked: "org_b",
-        urlOrg,
-        dirty: true,
-      });
+      const { route, asked, resets, pickerAfter, pageLoads } = await switchOrgAt(
+        "somewhere",
+        "/somewhere",
+        { currentOrg: "org_b", picked: "org_b", urlOrg, dirty: true },
+      );
+      expect(pageLoads).toEqual([]);
       expect(asked).toBe(false);
       expect(resets).toBe(0);
       expect(route.query.dashboard).toBe("d1");

@@ -14,10 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { isNavigationFailure, type RouteLocationRaw, type Router } from "vue-router";
+import { ref } from "vue";
 import type { Store } from "vuex";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { orgSwitchListRoute, orgSwitchPending } from "@/utils/orgScopedRoutes";
 import { useLocalOrganization } from "@/utils/zincutils";
+
+/** Counts repaired switches. Part of the page's key, as a repair must reload the page though the org stays the same. */
+export const organizationRepairs = ref(0);
 
 export interface OrganizationSwitchContext {
   store: Store<any>;
@@ -64,6 +68,9 @@ export async function switchOrganization(
 ): Promise<boolean> {
   const { name, query } = router.currentRoute.value;
   const listRoute = orgSwitchListRoute(name, query);
+  const repairing =
+    org.identifier === store.state.selectedOrganization?.identifier &&
+    !isCurrentOrganization({ store, router }, org.identifier);
   if (listRoute) {
     if (isCurrentOrganization({ store, router }, org.identifier)) return false;
     // Left before anything resets: the page's id is org-scoped and would fail to load in the new organization.
@@ -79,9 +86,18 @@ export async function switchOrganization(
   resetStreams();
   store.dispatch("logs/resetLogs");
   store.dispatch("setIsDataIngested", false);
-  if (!listRoute) void router.push(target);
+  let reloadPage = false;
+  if (!listRoute) {
+    const navigation = router.push(target);
+    if (repairing) {
+      // The reloaded page may read its org from the URL, so the URL has to be right first.
+      if (isNavigationFailure(await navigation)) return false;
+      reloadPage = router.currentRoute.value.name === name;
+    }
+  }
   useLocalOrganization(org);
   store.dispatch("setSelectedOrganization", { ...org });
+  if (reloadPage) organizationRepairs.value++;
   return true;
 }
 
