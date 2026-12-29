@@ -49,16 +49,14 @@ pub use tool::ToolExtractor;
 
 #[inline]
 fn parse_json_value(data: &json::Value) -> Option<HashMap<String, json::Value>> {
-    let mut val = if let Some(s) = data.as_str() {
+    let val = if let Some(s) = data.as_str() {
         // If it's a string, parse it as JSON
         json::from_str::<HashMap<String, json::Value>>(s)
     } else {
         // If it's already an object, deserialize it directly
         json::from_value::<HashMap<String, json::Value>>(data.clone())
-    }
-    .ok()?;
-    val.values_mut().for_each(json::drop_zero_sign);
-    Some(val)
+    };
+    val.ok()
 }
 
 #[cfg(test)]

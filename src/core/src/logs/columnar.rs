@@ -579,8 +579,7 @@ impl<'c, 'de> RecordState<'c, 'de> {
     }
 
     /// Takes a non-empty array or a too-deep object as the string flattening turns it into.
-    fn push_stringified(&mut self, mut value: json::Value) -> usize {
-        json::drop_zero_sign(&mut value);
+    fn push_stringified(&mut self, value: json::Value) -> usize {
         let bytes = estimate_json_bytes(&value);
         self.push_leaf(Leaf::Str(Cow::Owned(value.to_string())));
         bytes
@@ -1359,7 +1358,6 @@ mod tests {
             format!(r#"[{{"_timestamp":{TS},"NAÏVE":"u","_original":"skip me","ok":false}}]"#),
             format!(r#"[{{"_timestamp":{},"ratio":1e3}}]"#, TS / 1_000_000),
             format!(r#"[{{"_timestamp":{TS},"status":-0,"bytes":-0,"ratio":-0}}]"#),
-            format!(r#"[{{"_timestamp":{TS},"tags":[-0,{{"b":-0}}],"k8s":{{"labels":[-0]}}}}]"#),
         ];
         for body in &bodies {
             assert_same_as_json_path(&schema, body, 3);
