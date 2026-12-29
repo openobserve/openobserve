@@ -1242,7 +1242,10 @@ fn use_kv_watcher(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned};
+    use crate::{
+        dist_lock::LockExt,
+        table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned},
+    };
 
     /// The shared client dies with the runtime that opened it, so no test may open it on its own.
     static CLIENT_RUNTIME: Lazy<tokio::runtime::Runtime> =
@@ -1786,6 +1789,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_run_ends_when_another_node_has_the_key() {
+        if !live_nats().await {
+            return;
+        }
+        for stolen in [false, true] {
+            let key = format!("/run/{}", ider::generate());
+            let mut holder = Locker::new(&key);
+            holder.lock(5).await.unwrap();
+            let revision = holder.owned_revision().await.unwrap();
+            let (bucket, encoded) = stored_at(&holder).await;
+            let lock = Some(dist_lock::Locker::from(holder));
+            let work = async {
+                if stolen {
+                    let (value, _) = new_lock_value("another");
+                    bucket.update(&encoded, value, revision).await.unwrap();
+                    tokio::time::sleep(LOCK_RENEW_INTERVAL * 2).await;
+                }
+                Ok(())
+            };
+            let result: Result<()> = lock.run(work).await;
+            assert_eq!(matches!(result, Err(Error::LockLost(_))), stolen);
+            assert_eq!(result.is_ok(), !stolen);
+            // The key of a finished run is free at once, and the other node's lock is left alone.
+            assert_eq!(Locker::new(&key).lock(1).await.is_ok(), !stolen);
+        }
+    }
+
+    #[tokio::test]
     async fn native_a_first_attempt_that_fails_late_is_the_only_one() {
         if !live_nats().await {
             return;
@@ -2165,6 +2196,52 @@ mod tests {
                 owned.then_some(7),
                 "{expires:?} {released} {lost}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_run_gives_the_result_of_the_work_and_releases_the_lock() {
+        for expected in [Ok(7), Err("the job failed")] {
+            let locker = Locker::new("/run/done");
+            let (lost, released) = (locker.lost_signal(), locker.released.subscribe());
+            let lock = Some(dist_lock::Locker::from(locker));
+            let work = async {
+                tokio::task::yield_now().await;
+                assert_eq!(lock.as_ref().unwrap().key(), "/locker/run/done");
+                assert!(!*released.borrow());
+                expected.map_err(|e| anyhow::anyhow!(e))
+            };
+            let result = lock.run(work).await.map_err(|e| e.to_string());
+            assert_eq!(result, expected.map_err(str::to_string));
+            assert!(*released.borrow() && !*lost.borrow());
+        }
+        let local_mode: Option<dist_lock::Locker> = None;
+        let failed = local_mode.run(async { Err::<(), _>(Error::Unknown) }).await;
+        assert!(matches!(failed, Err(Error::Unknown)));
+    }
+
+    #[tokio::test]
+    async fn test_run_stops_the_work_once_the_lock_is_lost() {
+        for lost_before in [true, false] {
+            let locker = Locker::new("/run/lost");
+            let (lost, released) = (locker.lost.clone(), locker.released.subscribe());
+            let (started, mut finished) = (AtomicU64::new(0), false);
+            let lock = Some(dist_lock::Locker::from(locker));
+            if lost_before {
+                lost.send_replace(true);
+            }
+            let work = async {
+                started.fetch_add(1, Ordering::SeqCst);
+                lost.send_replace(true);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                finished = true;
+                anyhow::Ok(())
+            };
+            let error = lock.run(work).await.unwrap_err();
+            let key = "/locker/run/lost";
+            assert!(matches!(error.downcast_ref(), Some(Error::LockLost(k)) if k == key));
+            assert_eq!(started.load(Ordering::SeqCst), u64::from(!lost_before));
+            assert!(!finished && *released.borrow());
         }
     }
 

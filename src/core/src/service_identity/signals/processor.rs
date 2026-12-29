@@ -34,7 +34,7 @@ use config::{
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
 use futures::StreamExt;
-use infra::dist_lock;
+use infra::dist_lock::{self, LockExt};
 use o2_enterprise::enterprise::{
     common::config::get_config as get_o2_config,
     service_identity::{
@@ -98,14 +98,12 @@ pub struct WindowOutput {
 
 pub(super) struct Ownership<'a> {
     lock: Option<&'a dist_lock::Locker>,
-    lost: tokio::sync::watch::Receiver<bool>,
     pub(super) generation: i64,
     written_at: i64,
 }
 
 impl Ownership<'_> {
     pub(super) async fn check(&self) -> Result<(), anyhow::Error> {
-        ensure_owned(&self.lost)?;
         if let Some(lock) = self.lock {
             lock.owned_revision().await?;
         }
@@ -258,14 +256,10 @@ pub async fn process_service_signals() -> Result<(), anyhow::Error> {
 
 pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
     let lock = dist_lock::lock(db::service_signals::OFFSET_KEY, 0).await?;
-    let (_local_guard, local_lost) = tokio::sync::watch::channel(false);
-    let lost = lock.as_ref().map_or(local_lost, dist_lock::Locker::lost);
-    let claim = lost.clone();
-    let result = async {
+    let tick = async {
         let ownership = Ownership {
             written_at: now_micros(),
             lock: lock.as_ref(),
-            lost: lost.clone(),
             generation: match &lock {
                 Some(lock) => i64::try_from(lock.owned_revision().await?)?,
                 None => now_micros(),
@@ -279,18 +273,15 @@ pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
             &[],
         )
         .await?;
-        while_owned(lost, tick_locked(now, &ownership)).await
-    }
-    .await;
+        tick_locked(now, &ownership).await
+    };
+    let result = lock.run(tick).await;
     // Another node now writes the windows, so this disk's state is stale from here on.
-    if *claim.borrow() {
+    if lock.as_ref().is_some_and(|lock| *lock.lost().borrow()) {
         super::snapshot::forget(|_| false);
         FAILURES.lock().expect("service signals failures").clear();
     }
-    let unlock = dist_lock::unlock(&lock).await;
-    result?;
-    unlock?;
-    Ok(())
+    result
 }
 
 pub async fn process_org_window(
@@ -299,11 +290,9 @@ pub async fn process_org_window(
     start: i64,
     end: i64,
 ) -> Result<WindowOutput, anyhow::Error> {
-    let (_guard, lost) = tokio::sync::watch::channel(false);
     let ownership = Ownership {
         written_at: now_micros(),
         lock: None,
-        lost,
         generation: now_micros(),
     };
     let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
@@ -1390,23 +1379,6 @@ async fn per_window<T>(work: impl std::future::Future<Output = T>) -> T {
     out
 }
 
-fn ensure_owned(lost: &tokio::sync::watch::Receiver<bool>) -> Result<(), anyhow::Error> {
-    anyhow::ensure!(!*lost.borrow(), "service signals lease lost");
-    Ok(())
-}
-
-async fn while_owned<T>(
-    mut lost: tokio::sync::watch::Receiver<bool>,
-    work: impl std::future::Future<Output = Result<T, anyhow::Error>>,
-) -> Result<T, anyhow::Error> {
-    ensure_owned(&lost)?;
-    tokio::select! {
-        biased;
-        _ = lost.wait_for(|lost| *lost) => anyhow::bail!("service signals lease lost"),
-        result = work => result,
-    }
-}
-
 async fn learn_aliases(
     org: &str,
     pods: &[PodRow],
@@ -1653,10 +1625,8 @@ mod tests {
     #[test]
     fn learned_alias_window_uses_one_fenced_batch() {
         TEST_RUNTIME.block_on(async {
-            let (_sender, lost) = tokio::sync::watch::channel(false);
             let ownership = Ownership {
                 lock: None,
-                lost,
                 generation: 42,
                 written_at: 300,
             };
@@ -1716,37 +1686,6 @@ mod tests {
                 assert!(rows.iter().all(|row| row.canonical == "new-service"));
             }
         });
-    }
-
-    #[tokio::test]
-    async fn lost_lease_cancels_before_claim_and_mid_tick_writes() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let writes = AtomicUsize::new(0);
-        let (sender, lost) = tokio::sync::watch::channel(true);
-        let result = while_owned(lost, async {
-            writes.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await;
-        assert!(result.is_err());
-        let _guard = sender.subscribe();
-        sender.send(false).unwrap();
-        let lost = sender.subscribe();
-        let (started, processing) = tokio::sync::oneshot::channel();
-        let (_resume, paused) = tokio::sync::oneshot::channel::<()>();
-        let work = async {
-            started.send(()).unwrap();
-            paused.await.unwrap();
-            writes.fetch_add(3, Ordering::SeqCst);
-            Ok(())
-        };
-        let revoke = async {
-            processing.await.unwrap();
-            sender.send(true).unwrap();
-        };
-        let (result, ()) = tokio::join!(while_owned(lost, work), revoke);
-        assert!(result.is_err());
-        assert_eq!(writes.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
