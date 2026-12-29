@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
-  <div data-test="alert-triggers-table">
+  <div ref="root" data-test="alert-triggers-table">
     <OTable
       data-test="triggers-qtable"
       table-id="incidents-v8-firings"
@@ -34,8 +34,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       enable-column-resize
       persist-columns
       :show-global-filter="false"
-      :fill-height="false"
-      max-height="46rem"
       :empty-floor="false"
       :active-row-index="activeIndex"
       @row-click="(row: FiringRow) => $emit('select', row)"
@@ -47,9 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #empty>
         <div data-test="no-triggers-message" class="text-text-secondary py-8 text-center text-sm">
-          {{
-            filtered ? t("alerts.incidents.v8.alerts.noneInRange") : t("alerts.noTriggersLoaded")
-          }}
+          {{ range ? t("alerts.incidents.v8.alerts.noneInRange") : t("alerts.noTriggersLoaded") }}
         </div>
       </template>
 
@@ -84,21 +80,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTableSortParams } from "@/lib/core/Table/OTable.types";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { seriesSwatch } from "@/lib/data/SegmentedBar/OSegmentedBar.types";
 import { raw, useI18nTyped } from "@/types/i18n";
+import type { FiringSelection } from "../types";
 import { sortFirings, swatchSlot, type FiringRow, type FiringSort } from "./firingRows";
 
 const props = defineProps<{
   rows: FiringRow[];
   /** Key of the row the details show. */
   selected: string | null;
-  /** A picked time range is applied, so an empty list means none fired in it. */
-  filtered: boolean;
+  /** Key of the row the reader picked; without one the details follow the newest firing. */
+  picked: string | null;
+  /** The picked time range the rows are cut to. */
+  range: FiringSelection | null;
   zone: string;
 }>();
 
@@ -137,11 +136,22 @@ const activeIndex = computed(() => sorted.value.findIndex((row) => row.key === p
 
 const page = ref(1);
 const pageSize = ref(20);
-const showSelected = () => {
+const root = useTemplateRef<HTMLElement>("root");
+const showSelected = async () => {
   page.value = Math.floor(Math.max(0, activeIndex.value) / pageSize.value) + 1;
+  await nextTick();
+  const row = root.value?.querySelector<HTMLElement>('[data-active-row="true"]');
+  const box = row?.closest<HTMLElement>('[data-test="o2-table-scroll-container"]');
+  if (!row || !box) return;
+  const at = row.getBoundingClientRect();
+  const view = box.getBoundingClientRect();
+  // scrollIntoView would also move the page away from the timeline and ignore the sticky header.
+  const top = view.top + (box.querySelector("thead")?.offsetHeight ?? 0);
+  if (at.top < top) box.scrollTop -= top - at.top;
+  else if (at.bottom > view.bottom) box.scrollTop += at.bottom - view.bottom;
 };
-// A mark or a range can pick a row of another page.
-watch([() => props.selected, () => props.rows.length], showSelected, { immediate: true });
+// Only the reader's own picks turn the page: a new firing must not pull them back to the first one.
+watch([() => props.picked, () => props.range], showSelected, { immediate: true });
 
 const onSort = ({ column, order }: OTableSortParams) => {
   sort.value = { column: column === "alert_name" ? column : "alert_fired_at", order };

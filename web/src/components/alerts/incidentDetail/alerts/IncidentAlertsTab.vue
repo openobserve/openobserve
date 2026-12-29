@@ -64,7 +64,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OCardSection>
     </OCard>
 
-    <OCard variant="glass" class="shrink-0" data-test="incident-alerts-firings">
+    <!-- Side by side, the card takes the rest of the screen, so the pagination stays on its bottom edge. -->
+    <OCard
+      variant="glass"
+      class="shrink-0 xl:@4xl/page:min-h-96 xl:@4xl/page:flex-1"
+      data-test="incident-alerts-firings"
+    >
       <OCardSection role="header" dense class="flex flex-wrap items-baseline gap-x-2">
         <h2 class="text-text-heading m-0 text-sm font-semibold">
           {{ t("alerts.incidents.v8.alerts.allFirings") }}
@@ -79,14 +84,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OCardSection
         role="body"
         dense
-        class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start gap-3 max-xl:grid-cols-[minmax(0,1fr)] @max-4xl/page:grid-cols-[minmax(0,1fr)]"
+        class="grid grid-cols-[minmax(0,1fr)] items-start gap-3 xl:@4xl/page:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] xl:@4xl/page:grid-rows-[minmax(0,1fr)] xl:@4xl/page:items-stretch"
       >
         <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- hover only marks the firing on the timeline; selecting its row does the same -->
         <IncidentFiringsTable
-          class="min-w-0"
+          :key="incident.id"
+          class="flex max-h-[max(16rem,33dvh)] min-w-0 flex-col xl:@4xl/page:max-h-none"
           :rows="shownRows"
           :selected="selected?.key ?? null"
-          :filtered="!!range"
+          :picked="picked"
+          :range="range"
           :zone="live.zone"
           @select="picked = $event.key"
           @hover="hovered = $event"
@@ -94,7 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <div
           v-if="selected || !rows.length"
-          class="border-card-glass-border rounded-default flex min-w-0 flex-col border"
+          class="border-card-glass-border rounded-default flex min-w-0 flex-col overflow-y-auto border"
         >
           <div v-if="selected" class="p-3">
             <IncidentFiringDetails
@@ -116,7 +123,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 : t("alerts.incidents.alertDetailsHeader")
             }}
           </h3>
-          <div class="flex-1 overflow-auto p-3" data-test="incident-trigger-details-body">
+          <div
+            class="flex-auto shrink-0 overflow-x-auto p-3"
+            data-test="incident-trigger-details-body"
+          >
             <!-- A finding has no alert rule behind it, so the panel shows the finding. -->
             <IncidentFindingDetails
               v-if="finding.isFinding && !alerts.length"

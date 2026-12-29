@@ -192,6 +192,29 @@ describe("IncidentAlertsTab", () => {
     expect(names(wrapper)).toHaveLength(5);
   });
 
+  it("stays on the reader's page when a new firing arrives", async () => {
+    const triggers = Array.from({ length: 45 }, (_, index) => firing("a", index));
+    const wrapper = await mountTab({ triggers });
+    wrapper.findComponent(OTable).vm.$emit("update:current-page", 2);
+    await wrapper.setProps({ triggers: [...triggers, firing("a", 45)] });
+    await flushPromises();
+    expect(wrapper.findComponent(OTable).props("currentPage")).toBe(2);
+  });
+
+  it("scrolls the table, not the page, to a row picked on the timeline", async () => {
+    const wrapper = await mountTab();
+    const box = find(wrapper, "o2-table-scroll-container").element;
+    const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    measured.mockImplementation(function (this: Element) {
+      return this === box ? rect(100, 300) : rect(420, 460);
+    });
+    timeline(wrapper).vm.$emit("select", `a@${T0}`);
+    await flushPromises();
+    measured.mockRestore();
+    expect(box.scrollTop).toBe(160);
+  });
+
   it("sorts by name on request", async () => {
     const wrapper = await mountTab();
     wrapper.findComponent(OTable).vm.$emit("sort-change", { column: "alert_name", order: "asc" });
