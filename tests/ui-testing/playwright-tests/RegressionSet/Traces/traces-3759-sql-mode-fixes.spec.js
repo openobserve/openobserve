@@ -222,7 +222,7 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
       await expect(page).toHaveURL(new RegExp(`[?&]stream=${other}(&|$)`));
       await expect(pm.tracesPage.getToastMessage("not found")).toHaveCount(0);
 
-      await page.locator('[data-test="trace-details-back-btn"]').click();
+      await pm.tracesPage.clickTraceDetailsBack();
       await pm.tracesPage.expectSqlMode(true);
       await pm.tracesPage.expectQueryEditorValue(query);
       await expect(sqlMode.resultRows()).toHaveCount(5, { timeout: 30000 });
@@ -407,14 +407,14 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
   test(
     "B40 (ENT#3759, #17912): EXPLAIN ... LIMIT 1 shows its 2 plan rows with no First 1 row footer",
     { tag: tags("3759", "@P3") },
-    async ({ page }) => {
+    async () => {
       await pm.tracesPage.runSqlQuery(
         `EXPLAIN SELECT service_name FROM "${stream}" LIMIT 1`,
         null,
       );
       await expect(sqlMode.resultRows()).toHaveCount(2, { timeout: 30000 });
       await sqlMode.expectRowsCount("2 rows");
-      await expect(page.getByText(/First \d+ rows?/)).toHaveCount(0);
+      await expect(sqlMode.resultCap).toHaveCount(0);
 
       await pm.tracesPage.setQueryEditorValue(
         `SELECT service_name FROM "${stream}" LIMIT 2`,

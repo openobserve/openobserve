@@ -201,21 +201,20 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
         `WITH x AS (SELECT * FROM "${stream}") SELECT * FROM x`,
         `SELECT a.* FROM "${stream}" a, "${stream}" b WHERE a.span_id = b.span_id`,
       ];
+      const refusal = pm.tracesPage.getToastMessage(
+        "In SQL mode, put the condition in your WHERE clause",
+      );
       await fl.openSpans(stream, queries[0], { sql: true });
       for (const sql of queries) {
+        // An identical open toast absorbs the next one, so the last round's must be gone first.
+        await expect(refusal).toHaveCount(0, { timeout: 15000 });
         await pm.tracesPage.setQueryEditorValue(sql);
         await fl.run();
         if (!(await fl.valueRow("service_name", "cart").count())) {
           await fl.expandField("service_name");
         }
         await fl.toggleValue("service_name", "cart");
-        await expect(
-          pm.tracesPage
-            .getToastMessage(
-              "In SQL mode, put the condition in your WHERE clause",
-            )
-            .first(),
-        ).toBeVisible();
+        await expect(refusal.first()).toBeVisible();
         await expect(fl.valueCheckbox("service_name", "cart")).toHaveAttribute(
           "aria-checked",
           "false",
@@ -364,9 +363,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
         timeout: 20000,
       });
       const first = fl.groupRows().first();
-      const value = (
-        await first.locator('[data-test="traces-groups-value"]').innerText()
-      ).trim();
+      const value = (await fl.groupRowValue(first).innerText()).trim();
       expect(value).toMatch(/^\d+(\.\d+)?ms$/);
       await expect(fl.groupRowCell(first, "p50")).toHaveText(value);
 

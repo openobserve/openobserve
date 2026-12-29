@@ -249,6 +249,10 @@ export class TracesFieldListFixesPage {
       .then((texts) => texts.map((t) => t.trim()));
   }
 
+  groupRowValue(rowLocator) {
+    return rowLocator.locator('[data-test="traces-groups-value"]');
+  }
+
   groupRowCell(rowLocator, column) {
     return rowLocator.locator(`td[data-test="o2-table-cell-${column}"]`);
   }

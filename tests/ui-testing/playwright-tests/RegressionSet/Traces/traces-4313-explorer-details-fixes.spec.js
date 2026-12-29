@@ -17,7 +17,7 @@ const {
   fetchView,
   findViewIdByName,
 } = require("../../../pages/tracesPages/tracesExplorerFixesPage.js");
-const { streamFieldNames } = require("../../utils/traces-api.js");
+const { orgId, streamFieldNames } = require("../../utils/traces-api.js");
 const {
   ensureOrg,
   otherMemberOrg,
@@ -274,14 +274,12 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
       await pm.tracesPage.setQueryEditorValue("service_name='svc-b64-b'");
       await pm.tracesPage.clickRunQuery();
       await fx.expectCount("2 Spans Found");
-      await fx.routerPush(
-        `/?org_identifier=${process.env.ORGNAME || "default"}`,
-      );
+      await fx.routerPush(`/?org_identifier=${orgId()}`);
       await expect(page).not.toHaveURL(/\/traces/);
       const sent = fx.recordSearches();
       const nowUs = Date.now() * 1000;
       await fx.routerPush(
-        `/traces?org_identifier=${process.env.ORGNAME || "default"}&stream=${stream}&from=${nowUs - 15 * 60e6}&to=${nowUs + 60e6}`,
+        `/traces?org_identifier=${orgId()}&stream=${stream}&from=${nowUs - 15 * 60e6}&to=${nowUs + 60e6}`,
       );
       await fx.expectCount("5 Spans Found");
       await pm.tracesPage.expectQueryEditorValue("");
@@ -522,9 +520,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
       await fx.openRecentSearches();
       await fx.getRecentSearchRow(filter).click();
       await expect(page).toHaveURL(/[?&]tab=traces(&|$)/, { timeout: 15000 });
-      await expect(
-        page.locator('[data-test="traces-search-mode-traces-btn"]'),
-      ).toHaveAttribute("data-state", "on");
+      await pm.tracesPage.expectTracesModeActive();
       await fx.expectCount("1 trace with a matching span");
       await pm.tracesPage.expectQueryEditorValue(filter);
       await expect(
@@ -590,7 +586,7 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
       const otherOrg = isCloudEnvironment()
         ? await otherMemberOrg()
         : await ensureOrg(OTHER_ORG_NAME);
-      const org = process.env.ORGNAME || "default";
+      const org = orgId();
       await seedSpans(page.request, stream, [
         span({ service: "svc-b5", name: "op" }),
       ]);
