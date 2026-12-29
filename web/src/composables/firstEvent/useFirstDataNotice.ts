@@ -210,9 +210,11 @@ export function useFirstDataNotice(
   };
 
   const probeUserStreams = async (orgId: string): Promise<FirstDataStream[] | null> => {
+    const perType = await Promise.all(
+      USER_DATA_STREAM_TYPES.map((type) => userStreamsOfType(orgId, type)),
+    );
     const found: FirstDataStream[] = [];
-    for (const type of USER_DATA_STREAM_TYPES) {
-      const users = await userStreamsOfType(orgId, type);
+    for (const users of perType) {
       if (users === null) return null;
       found.push(...users.map(toFirstDataStream));
     }

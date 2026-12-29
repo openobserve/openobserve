@@ -210,6 +210,19 @@ describe("useFirstDataNotice", () => {
     ]);
   });
 
+  it("asks for every stream type at once, not one after the other", async () => {
+    writeFirstDataRecord(ORG, { lastVisit: 1, hadData: false });
+    const real = nameList.getMockImplementation()!;
+    nameList.mockImplementation(() => new Promise(() => {}));
+    try {
+      noticeOf();
+      await flushPromises();
+      expect(new Set(nameList.mock.calls.map((c) => c[1])).size).toBe(4);
+    } finally {
+      nameList.mockImplementation(real);
+    }
+  });
+
   it("sends no flag-off probes while only the bootstrap config is in, then follows the flag-on path", async () => {
     delete zoConfig.restricted_routes_on_empty_data;
     writeFirstDataRecord(ORG, { lastVisit: 1, hadData: false });

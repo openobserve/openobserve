@@ -81,6 +81,7 @@ const props = defineProps<{
   pivotMerge?: { hideContent: boolean; hideBorder: boolean } | null;
   /** Opt-in: the hover toolbar also opens on focus, with a roving tab stop and a touch kebab. */
   focusToolbar?: boolean;
+  isFirstVisibleCell?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -575,10 +576,9 @@ const TOOLBAR_CONTROLS =
 
 const focusCtx = inject(OTableFocusToolbarKey, null);
 const focusToolbarOn = computed(() => !!props.focusToolbar || !!focusCtx?.enabled.value);
-const isFirstVisibleCell = computed(() => props.row.getVisibleCells()[0]?.id === props.cell.id);
 // The touch kebab in the row's first cell; a v-for, not a v-if, so an empty list leaves the default render byte-identical.
 const rowMenus = computed(() =>
-  focusToolbarOn.value && hasCellActions.value && isFirstVisibleCell.value ? [props.cell.id] : [],
+  focusToolbarOn.value && hasCellActions.value && props.isFirstVisibleCell ? [props.cell.id] : [],
 );
 const cellTabIndex = computed(() => {
   if (!focusToolbarOn.value) return undefined;
@@ -593,14 +593,14 @@ if (focusToolbarOn.value) provide(OTableToolbarOwnerKey, () => cellEl.value);
 const tableOf = () => cellEl.value?.closest("table") ?? null;
 
 onMounted(() => {
-  if (focusToolbarOn.value && isFirstVisibleCell.value) focusCtx?.refresh(tableOf());
+  if (focusToolbarOn.value && props.isFirstVisibleCell) focusCtx?.refresh(tableOf());
 });
 
 onBeforeUnmount(() => {
   if (!focusToolbarOn.value) return;
   const table = tableOf();
   if (focusCtx?.current.value === props.cell.id) focusCtx.current.value = null;
-  if (isFirstVisibleCell.value) focusCtx?.refresh(table);
+  if (props.isFirstVisibleCell) focusCtx?.refresh(table);
 });
 
 // A popover a toolbar door opened (the locked gate's reason) lives in a portal; focus there is still the toolbar's.

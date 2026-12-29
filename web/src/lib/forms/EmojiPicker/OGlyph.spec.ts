@@ -1,7 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { mount, VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import OGlyph from "./OGlyph.vue";
 import { GLYPH_REGISTRY, glyphToken, resolveGlyph, isGlyphToken } from "./glyphRegistry";
 
@@ -139,24 +139,30 @@ describe("glyphRegistry", () => {
   // in a 14px square, so prefer the icon-only variant — in the logos collection
   // that is usually a `-icon` sibling. Measured from the rendered viewBox, so it
   // checks what actually ships rather than the import name.
-  it("should use icon-only marks, not wordmark lockups", () => {
+  it("should use icon-only marks, not wordmark lockups", async () => {
+    await import("./glyphRegistry.lazy");
     // Brands whose ONLY official mark is inherently wide — there is no
     // icon-only variant to switch to, so these are accepted as-is.
     const INHERENTLY_WIDE = new Set(["sqlite", "cloudflare", "saphana", "aws", "curl"]);
     const MAX_RATIO = 1.6;
 
     const offenders: string[] = [];
+    let measured = 0;
     for (const name of Object.keys(GLYPH_REGISTRY)) {
       if (INHERENTLY_WIDE.has(name)) continue;
       const w = mount(OGlyph, { props: { token: `o2:${name}` } });
+      await flushPromises();
       const svg = w.find("svg");
       // Image-backed glyphs render an <img>, so there is no viewBox to measure.
       const viewBox = svg.exists() ? svg.attributes("viewBox") : undefined;
       w.unmount();
       if (!viewBox) continue;
+      measured++;
       const [, , vw, vh] = viewBox.split(/\s+/).map(Number);
       if (vh > 0 && vw / vh > MAX_RATIO) offenders.push(`${name} (${(vw / vh).toFixed(2)})`);
     }
+    // Lazy glyphs show a box with no viewBox until loaded; that must not pass as measured.
+    expect(measured).toBeGreaterThan(50);
     expect(offenders).toEqual([]);
   });
 

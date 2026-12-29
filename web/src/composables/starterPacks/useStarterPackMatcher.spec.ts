@@ -205,6 +205,69 @@ describe("useStarterPackMatcher", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  describe("in a hidden tab", () => {
+    let visibility: DocumentVisibilityState;
+    const show = (next: DocumentVisibilityState) => {
+      visibility = next;
+      document.dispatchEvent(new Event("visibilitychange"));
+      return vi.advanceTimersByTimeAsync(0);
+    };
+    beforeEach(() => {
+      visibility = "visible";
+      vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("stops polling, then checks once and polls on when the tab is shown", async () => {
+      fake.columns = { kube_pod_status_phase: ["value"] };
+      const { api, wrapper } = setup(true);
+      await api.check();
+      await show("hidden");
+      await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+      expect(vi.getTimerCount()).toBe(0);
+
+      fake.metrics = ["kube_pod_status_phase"];
+      expect(api.state.value).toBe("none");
+      fake.forced = [];
+      await show("visible");
+      expect(api.state.value).toBe("matched");
+      const reads = fake.forced.length;
+      await show("visible");
+      expect(fake.forced).toHaveLength(reads);
+      wrapper.unmount();
+    });
+
+    it("keeps one poll timer after hiding and showing the tab repeatedly", async () => {
+      const { api, wrapper } = setup(true);
+      await api.check();
+      for (let i = 0; i < 3; i++) {
+        await show("hidden");
+        await vi.advanceTimersByTimeAsync(POLL_MS);
+        await show("visible");
+        expect(vi.getTimerCount()).toBe(1);
+      }
+      wrapper.unmount();
+    });
+
+    it("listens only while a poll is paused, and not after unmount", async () => {
+      const add = vi.spyOn(document, "addEventListener");
+      const remove = vi.spyOn(document, "removeEventListener");
+      const listeners = (spy: typeof add | typeof remove) =>
+        spy.mock.calls.filter(([type]) => type === "visibilitychange").map((call) => call[1]);
+      const { api, wrapper } = setup(true);
+      await api.check();
+      expect(listeners(add)).toEqual([]);
+      await show("hidden");
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      expect(listeners(add)).toHaveLength(1);
+      remove.mockClear();
+      wrapper.unmount();
+      expect(listeners(remove)).toEqual(listeners(add));
+      await show("visible");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
   it("drops a late answer and stops polling once unmounted", async () => {
     fake.logs = ["web"];
     const { api, wrapper } = setup(true);

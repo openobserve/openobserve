@@ -221,7 +221,6 @@ import {
   shallowRef,
   watch,
   type PropType,
-  type Ref,
   onBeforeUnmount,
   onMounted,
   onBeforeMount,
@@ -325,7 +324,7 @@ const store = useStore();
 
 let rrwebPlayer: any;
 
-const player = ref<any>();
+const player = shallowRef<any>();
 
 const playerRef = ref<HTMLElement | null>(null);
 
@@ -336,7 +335,7 @@ const session = shallowRef<any[]>([]);
 
 const playerContainerRef = ref<HTMLElement | null>(null);
 
-const worker: Ref<Worker | null> = ref(null);
+const worker = shallowRef<Worker | null>(null);
 
 const workerProcessId = ref(0);
 
@@ -361,7 +360,7 @@ let liveEnded = false;
 
 const sessionWidth = ref(0);
 const sessionHeight = ref(0);
-const resizeObserver = ref<ResizeObserver | null>(null);
+const resizeObserver = shallowRef<ResizeObserver | null>(null);
 
 const mode = ref<Mode>("paused");
 const playerBuilt = ref(false);

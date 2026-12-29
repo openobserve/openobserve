@@ -95,6 +95,24 @@ describe("OTableBodyCell focusToolbar", () => {
     expect(cells().map((c) => c.tabIndex)).toEqual([-1, -1, -1, 0]);
   });
 
+  it("marks the new first cell when the columns change on the same rows", async () => {
+    const table = render({ focusToolbar: true });
+    await flushPromises();
+    const first = () =>
+      [...document.querySelectorAll("td[data-o2-row-first]")].map((c) =>
+        c.getAttribute("data-test"),
+      );
+    expect(first()).toEqual(["o2-table-cell-name", "o2-table-cell-name"]);
+    await table.setProps({ columns: [columns[1]] });
+    await flushPromises();
+    expect(cells()).toHaveLength(2);
+    expect(first()).toEqual(["o2-table-cell-code", "o2-table-cell-code"]);
+    await table.setProps({ columns: [columns[1], columns[0]] });
+    await flushPromises();
+    expect(cells()).toHaveLength(4);
+    expect(first()).toEqual(["o2-table-cell-code", "o2-table-cell-code"]);
+  });
+
   it("opens the toolbar on focus, not only on hover", async () => {
     render({ focusToolbar: true });
     await flushPromises();
