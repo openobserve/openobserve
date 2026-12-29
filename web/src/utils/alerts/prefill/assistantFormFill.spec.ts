@@ -62,7 +62,6 @@ describe("an assistant proposal in the alert form", () => {
       suppress_repeats: true,
       recovery_destinations: ["r"],
       warning_destinations: ["w"],
-      workflows: ["wf"],
     };
     const trigger = {
       period: 60,

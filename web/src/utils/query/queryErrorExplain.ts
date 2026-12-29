@@ -25,6 +25,8 @@ export interface QueryErrorExplanation {
 export interface ExplainQueryErrorContext {
   /** The SQL the user ran; only pass it when the error was raised for this exact text. */
   query?: string;
+  /** The user's filter text, when the page wrapped it in its own SQL and that SQL raised the error. */
+  filter?: string;
   /** Stream to use in the "for example FROM …" hint. */
   streamName?: string;
 }
@@ -57,6 +59,14 @@ const TRAILING_KEYWORDS = new Set([
   "ELSE",
 ]);
 
+/** What a page can add right after the user's filter. */
+const APPENDED_TOKENS = new Set(["ORDER", "BY", "GROUP", ")"]);
+
+const QUOTED_TEXT = /'(?:[^']|'')*'|"(?:[^"]|"")*"/g;
+
+/** A bracket the user closed on an unfinished condition. */
+const UNFINISHED_IN_BRACKETS = /([=<>,]|\b(AND|OR|NOT|LIKE|IN\s*\())\s*\)/;
+
 const NUMERIC_ARROW_TYPE = /^(U?Int\d+|Float\d+|Decimal\d*)$/i;
 
 const quoted = (value: string) => `"${value}"`;
@@ -87,13 +97,15 @@ const unclosedBracket: Matcher = (text) => {
   return match ? syntax("queryError.explain.unclosedBracket", { char: match[1] }) : null;
 };
 
-const unexpectedEnd: Matcher = (text, ctx) => {
-  if (!/Expected: [^,]+, found: EOF/.test(text)) return null;
-  const keyword = trailingKeyword(ctx.query);
+function endsEarly(query: string | undefined): QueryErrorExplanation {
+  const keyword = trailingKeyword(query);
   return keyword
     ? syntax("queryError.explain.unexpectedEndAfter", { keyword })
     : syntax("queryError.explain.unexpectedEnd");
-};
+}
+
+const unexpectedEnd: Matcher = (text, ctx) =>
+  /Expected: [^,]+, found: EOF/.test(text) ? endsEarly(ctx.query) : null;
 
 const notAStatement: Matcher = (text) => {
   const match = text.match(/Expected: an SQL statement, found: (\S+?) at Line: \d+, Column: \d+/);
@@ -102,9 +114,27 @@ const notAStatement: Matcher = (text) => {
     : null;
 };
 
-const unexpectedToken: Matcher = (text) => {
+/** Whether the parser stopped at a word the page added, one the user's filter does not hold. */
+function isAppendedToken(token: string, filter: string): boolean {
+  const word = token.toUpperCase();
+  if (!APPENDED_TOKENS.has(word)) return false;
+  const bare = filter.replace(QUOTED_TEXT, " x ").toUpperCase();
+  if (word !== ")") return !bare.match(/\w+/g)?.includes(word);
+  if (UNFINISHED_IN_BRACKETS.test(bare)) return false;
+  // The filter's own brackets pair up; only one it closes too often is the user's.
+  let open = 0;
+  for (const char of bare) {
+    if (char === "(") open++;
+    else if (char === ")" && --open < 0) return false;
+  }
+  return true;
+}
+
+const unexpectedToken: Matcher = (text, ctx) => {
   const match = text.match(/Expected: [^\n]+?, found: (\S+?) at Line: \d+, Column: \d+/);
-  return match ? syntax("queryError.explain.unexpectedToken", { token: quoted(match[1]) }) : null;
+  if (!match) return null;
+  if (ctx.filter && isAppendedToken(match[1], ctx.filter)) return endsEarly(ctx.filter);
+  return syntax("queryError.explain.unexpectedToken", { token: quoted(match[1]) });
 };
 
 const unclosedQuote: Matcher = (text) =>

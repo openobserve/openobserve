@@ -29,13 +29,14 @@ limitations under the License.
     <!-- Discord Fields -->
     <template v-if="destinationType === 'discord'">
       <div class="w-1/2 py-1">
-        <OFormInput
+        <SecretRefFormInput
           name="credentials.webhookUrl"
+          kind="url"
           data-test="discord-webhook-url-input"
           :label="t('alerts.prebuiltDestinations.discordWebhookUrl')"
           required
-          :helpText="t('alerts.prebuiltDestinations.discordWebhookUrlHelp')"
-          tabindex="0"
+          :help-text="t('alerts.prebuiltDestinations.discordWebhookUrlHelp')"
+          :suggested-name="suggestedName('webhook')"
         />
       </div>
       <div class="w-1/2 py-1">
@@ -52,13 +53,14 @@ limitations under the License.
     <!-- MS Teams Fields -->
     <template v-if="destinationType === 'msteams'">
       <div class="w-1/2 py-1">
-        <OFormInput
+        <SecretRefFormInput
           name="credentials.webhookUrl"
+          kind="url"
           data-test="msteams-webhook-url-input"
           :label="t('alerts.prebuiltDestinations.msteamsWebhookUrl')"
           required
-          :helpText="t('alerts.prebuiltDestinations.msteamsWebhookUrlHelp')"
-          tabindex="0"
+          :help-text="t('alerts.prebuiltDestinations.msteamsWebhookUrlHelp')"
+          :suggested-name="suggestedName('webhook')"
         />
       </div>
     </template>
@@ -66,14 +68,15 @@ limitations under the License.
     <!-- PagerDuty Fields -->
     <template v-if="destinationType === 'pagerduty'">
       <div class="w-1/2 py-1">
-        <OFormInput
+        <SecretValueFormInput
           name="credentials.integrationKey"
           data-test="pagerduty-integration-key-input"
           :label="t('alerts.prebuiltDestinations.pagerdutyIntegrationKey')"
           required
-          type="password"
-          :helpText="t('alerts.prebuiltDestinations.pagerdutyIntegrationKeyHelp')"
+          :help-text="t('alerts.prebuiltDestinations.pagerdutyIntegrationKeyHelp')"
           tabindex="0"
+          :destination-url="pagerdutyUrl"
+          :suggested-name="suggestedName('routing_key')"
         />
       </div>
       <div class="w-1/2 py-1">
@@ -113,7 +116,39 @@ limitations under the License.
           tabindex="0"
         />
       </div>
-      <div class="w-1/2 py-1">
+      <div v-if="servicenowStoreSignIn" class="flex w-full flex-col gap-1 py-1">
+        <OText variant="label">{{ t("alerts.prebuiltDestinations.servicenowSignIn") }}</OText>
+        <OFormRadioGroup
+          name="credentials.authMethod"
+          :label="t('alerts.prebuiltDestinations.servicenowSignIn')"
+          orientation="horizontal"
+          data-test="servicenow-auth-method"
+        >
+          <ORadio
+            value="basic"
+            :label="t('alerts.prebuiltDestinations.servicenowSignInBasic')"
+            data-test="servicenow-auth-method-basic"
+          />
+          <ORadio
+            value="api_key"
+            :label="t('alerts.prebuiltDestinations.servicenowSignInApiKey')"
+            data-test="servicenow-auth-method-api-key"
+          />
+        </OFormRadioGroup>
+      </div>
+      <div v-if="servicenowUsesApiKey" key="servicenow-api-key" class="w-1/2 py-1">
+        <SecretValueFormInput
+          name="credentials.apiKeySecret"
+          data-test="servicenow-api-key-input"
+          :label="t('alerts.prebuiltDestinations.servicenowSignInApiKey')"
+          required
+          :placeholder="t('alerts.prebuiltDestinations.servicenowPickSecret')"
+          tabindex="0"
+          :destination-url="servicenowUrl"
+          :suggested-name="suggestedName('api_key')"
+        />
+      </div>
+      <div v-if="!servicenowUsesApiKey" key="servicenow-username" class="w-1/2 py-1">
         <OFormInput
           name="credentials.username"
           data-test="servicenow-username-input"
@@ -123,15 +158,17 @@ limitations under the License.
           tabindex="0"
         />
       </div>
-      <div class="w-1/2 py-1">
-        <OFormInput
+      <div v-if="!servicenowUsesApiKey" key="servicenow-password" class="w-1/2 py-1">
+        <SecretValueFormInput
           name="credentials.password"
           data-test="servicenow-password-input"
           :label="t('common.password')"
           required
-          type="password"
-          :helpText="t('alerts.prebuiltDestinations.servicenowPasswordHelp')"
+          :refuses-refs="!servicenowStoreSignIn"
+          :help-text="t('alerts.prebuiltDestinations.servicenowPasswordHelp')"
           tabindex="0"
+          :destination-url="servicenowUrl"
+          :suggested-name="suggestedName('password')"
         />
       </div>
       <div class="w-1/2 py-1">
@@ -248,10 +285,14 @@ limitations under the License.
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, inject, onMounted, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
+import config from "@/aws-exports";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OText from "@/lib/core/Typography/OText.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
+import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
+import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import SlackWebhookFields from "./SlackWebhookFields.vue";
@@ -260,6 +301,14 @@ import { useStore } from "vuex";
 import usersService from "@/services/users";
 import serviceAccountsService from "@/services/service_accounts";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
+import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import {
+  PAGERDUTY_EU_EVENTS_URL,
+  PAGERDUTY_US_EVENTS_URL,
+} from "@/utils/prebuilt-templates/pagerduty";
 
 // Presentational only: renders the active type's credential OForm* fields into
 // the parent AddDestination form (they carry `name="credentials.<key>"` and
@@ -286,6 +335,24 @@ defineEmits(["preview", "test"]);
 
 const { t } = useI18nTyped();
 const store = useStore();
+
+type FormState = { values: { name?: string; credentials?: Record<string, unknown> } };
+const form = inject(FORM_CONTEXT_KEY, null);
+const credentials = form?.useStore((s: FormState) => s.values.credentials ?? {});
+const nameStore = form?.useStore((s: FormState) => s.values.name);
+const suggestedName = (field: string) =>
+  suggestSecretName(String(nameStore?.value ?? "") || props.destinationType, field);
+
+// The routing key is a whole-value slot: the server sends it in the body to the region's events URL.
+const pagerdutyUrl = computed(() =>
+  credentials?.value?.euRegion ? PAGERDUTY_EU_EVENTS_URL : PAGERDUTY_US_EVENTS_URL,
+);
+
+const servicenowStoreSignIn = computed(() => config.isEnterprise === "true");
+const servicenowUsesApiKey = computed(
+  () => servicenowStoreSignIn.value && credentials?.value?.authMethod === "api_key",
+);
+const servicenowUrl = computed(() => String(credentials?.value?.instanceUrl ?? ""));
 
 // ── Email recipients picker ───────────────────────────────────────────────
 // Only real accounts can receive alert emails, so the field offers the org's

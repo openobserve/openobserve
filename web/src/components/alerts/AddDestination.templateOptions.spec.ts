@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import destination from "@/services/alert_destination";
 import usersService from "@/services/users";
 import AddDestination from "./AddDestination.vue";
 
@@ -28,7 +29,13 @@ vi.mock("vue-router", () => ({
   onBeforeRouteUpdate: vi.fn(),
 }));
 vi.mock("@/services/alert_destination", () => ({
-  default: { list: vi.fn(), create: vi.fn(), update: vi.fn(), test: vi.fn() },
+  default: {
+    list: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    test: vi.fn(),
+    getWithRevision: vi.fn(),
+  },
 }));
 vi.mock("@/services/users", () => ({ default: { orgUsers: vi.fn(), getRoles: vi.fn() } }));
 vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn() }) }));
@@ -48,8 +55,13 @@ const TEMPLATES = [
 
 let wrapper: VueWrapper<any> | null = null;
 
-const mountComp = (props: Record<string, any> = {}) =>
-  mount(AddDestination, {
+const mountComp = (props: Record<string, any> = {}) => {
+  if (props.destination)
+    vi.mocked(destination.getWithRevision).mockResolvedValue({
+      destination: props.destination,
+      revision: '"r0"',
+    });
+  return mount(AddDestination, {
     props: { templates: TEMPLATES, destination: null, isAlerts: true, ...props },
     global: {
       plugins: [i18n, store],
@@ -71,6 +83,7 @@ const mountComp = (props: Record<string, any> = {}) =>
       },
     },
   });
+};
 
 const getForm = (w: VueWrapper<any>) => w.findComponent({ name: "OForm" }).vm.form;
 

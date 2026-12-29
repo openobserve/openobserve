@@ -398,6 +398,7 @@ test.describe("Query Values variables - Custom SQL", { tag: ["@dashboards", "@da
 
   test("the public link form lists a custom variable's values for the link's time range", async ({ page }) => {
     const pm = new PageManager(page);
+    test.skip(!(await pm.apiCleanup.publicDashboardsEnabled()), "public dashboards are off on this server (public_dashboards_enabled=false, e.g. ZO_DISK_CACHE_ENABLED=false)");
     const qv = pm.dashboardQueryVariable;
     const id = await createDashboard([customSql(`SELECT DISTINCT service_name FROM "${S}"`)]);
     await qv.openDashboard(fx.dashboardUrl(id));

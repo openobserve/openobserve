@@ -42,6 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <SeriesAddMenu
             :names="seriesNameOptions"
             :used-names="usedSeriesNames"
+            :query-ran="queryRan"
             @add-name="addSeries('name', $event)"
             @add-regex="addSeries('regex')"
           />
@@ -72,6 +73,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     : t("dashboard.seriesFormattingBadgeName")
                 }}
               </span>
+              <OIcon
+                v-if="draftHasError(draft)"
+                name="error-outline"
+                size="sm"
+                :label="t('dashboard.seriesFormattingRuleHasError')"
+                :title="t('dashboard.seriesFormattingRuleHasError')"
+                class="text-status-error-text shrink-0"
+                :data-test="`series-override-row-${idx}-error`"
+              />
               <OTruncatedText
                 class="flex-1 text-sm font-semibold group-hover:pe-7"
                 :class="draft.value ? '' : 'text-text-secondary'"
@@ -104,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <template v-if="selectedSeries">
-          <div class="min-w-0 overflow-y-auto">
+          <div ref="seriesControlsRef" class="min-w-0 overflow-y-auto">
             <SeriesFormatControls
               :override="selectedSeries"
               :series-names="seriesNameOptions"
@@ -115,6 +125,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :panel-decimals="panelDecimals"
               :panel-line-width="panelLineWidth"
               :has-coloured-value-mappings="hasColouredValueMappings"
+              :query-ran="queryRan"
               @update="updateSelectedSeries"
             />
           </div>
@@ -174,6 +185,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="dashboard-series-format-add-empty"
                 :names="seriesNameOptions"
                 :used-names="usedSeriesNames"
+                :query-ran="queryRan"
                 @add-name="addSeries('name', $event)"
                 @add-regex="addSeries('regex')"
               />
@@ -384,7 +396,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, computed, watch, defineAsyncComponent, PropType } from "vue";
+import {
+  defineComponent,
+  ref,
+  computed,
+  watch,
+  defineAsyncComponent,
+  nextTick,
+  PropType,
+} from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -414,6 +434,7 @@ import { applyTableOptions } from "@/utils/dashboard/tableOptions";
 import { lineThicknessOf } from "@/utils/dashboard/promqlChartSeriesProps";
 import SeriesFormatControls from "./SeriesFormatControls.vue";
 import { valueMappingPatternErrors } from "./addPanel/valueMappingErrors";
+import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import {
   type SeriesOverrideDraft,
   type SeriesOverridePreviewSource,
@@ -423,6 +444,8 @@ import {
   isSeriesOverrideEntry,
   serializeSeriesOverrides,
   seriesPatternError,
+  seriesStyleErrors,
+  isDecimalsOutOfRange,
   toSeriesOverrideDraft,
   useSeriesOverridePreview,
   withSeriesOverrideEntries,
@@ -533,6 +556,7 @@ export default defineComponent({
     const seriesDrafts = ref<SeriesOverrideDraft[]>([]);
     const selectedSeriesIdx = ref<number>(-1);
     const chartPreviewRef = ref<HTMLElement | null>(null);
+    const seriesControlsRef = ref<HTMLElement | null>(null);
 
     const initFromProps = () => {
       if (isChartMode.value) {
@@ -745,6 +769,13 @@ export default defineComponent({
       baseNames.value ? baseMatchNames.value : props.seriesMatchNames,
     );
 
+    // An empty series list after a finished run means the query returned none, not that it never ran.
+    const queryRan = computed(() => {
+      const source = props.previewSource;
+      if (!source || source.loading || source.failed) return false;
+      return Array.isArray(source.data) && source.data.length > 0;
+    });
+
     const usedSeriesNames = computed(() =>
       seriesDrafts.value.filter((d) => d.matchBy === "name").map((d) => d.value),
     );
@@ -764,9 +795,17 @@ export default defineComponent({
         : t("dashboard.seriesFormattingPickSeries");
     };
 
+    // The selected rule renders on the next tick, so its field is looked up after it.
+    const focusSeriesField = async (selector: string) => {
+      await nextTick();
+      seriesControlsRef.value?.querySelector<HTMLElement>(selector)?.focus();
+    };
+
     const addSeries = (matchBy: SeriesDraftMatch, name = "") => {
       seriesDrafts.value.push(emptySeriesOverrideDraft(matchBy, name));
       selectedSeriesIdx.value = seriesDrafts.value.length - 1;
+      if (matchBy === "regex")
+        focusSeriesField('[data-test="dashboard-series-format-match-value-field"]');
     };
 
     const updateSelectedSeries = (changes: Partial<SeriesOverrideDraft>) => {
@@ -785,15 +824,24 @@ export default defineComponent({
       }
     };
 
-    // An invalid pattern can never match, so Save stays on the dialog and shows its error.
-    const saveSeriesOverrides = () => {
-      const invalidIdx = seriesDrafts.value.findIndex(
-        (d) =>
-          seriesPatternError(d) !== null ||
-          Object.keys(valueMappingPatternErrors(d.valueMappings, t)).length > 0,
+    // A state timeline shows value mappings but hides Decimals, so each is checked only where shown.
+    const draftHasError = (d: SeriesOverrideDraft) => {
+      const style = seriesStyleErrors(d, props.chartType);
+      const timeline = isRowTimeline(props.chartType);
+      return (
+        seriesPatternError(d) !== null ||
+        (!timeline && isDecimalsOutOfRange(d.decimals)) ||
+        (timeline && Object.keys(valueMappingPatternErrors(d.valueMappings, t)).length > 0) ||
+        style.lineWidth ||
+        style.fillOpacity
       );
+    };
+
+    const saveSeriesOverrides = () => {
+      const invalidIdx = seriesDrafts.value.findIndex(draftHasError);
       if (invalidIdx !== -1) {
         selectedSeriesIdx.value = invalidIdx;
+        focusSeriesField('[aria-invalid="true"]');
         return;
       }
       emit(
@@ -841,6 +889,7 @@ export default defineComponent({
       selectedSeriesIdx,
       selectedSeries,
       chartPreviewRef,
+      seriesControlsRef,
       seriesPreviewData,
       seriesNameOptions,
       seriesMatchNameOptions,
@@ -848,6 +897,8 @@ export default defineComponent({
       hasColouredValueMappings,
       panelLineWidth,
       seriesRowLabel,
+      draftHasError,
+      queryRan,
       addSeries,
       updateSelectedSeries,
       removeSeries,

@@ -21,7 +21,7 @@ use config::metrics;
 use datafusion::execution::SendableRecordBatchStream;
 use flight::{common::NodeMessages, encoder::FlightDataEncoder};
 use futures::{Stream, StreamExt};
-use search_service::work_group::DeferredLock;
+use search_service::admission::Admission;
 use tokio::{sync::mpsc, task::JoinSet};
 use tracing::info_span;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
@@ -37,7 +37,7 @@ pub struct FlightEncoderStreamBuilder {
     // query context
     trace_id: String,
     is_super: bool,
-    defer_lock: Option<DeferredLock>,
+    admission: Option<Admission>,
     session_guard: Option<SessionGuard>,
     start: std::time::Instant,
 }
@@ -48,7 +48,7 @@ impl FlightEncoderStreamBuilder {
             node_messages,
             trace_id: String::new(),
             is_super: false,
-            defer_lock: None,
+            admission: None,
             session_guard: Some(session_guard),
             start: std::time::Instant::now(),
         }
@@ -64,8 +64,8 @@ impl FlightEncoderStreamBuilder {
         self
     }
 
-    pub fn with_defer_lock(mut self, lock: Option<DeferredLock>) -> Self {
-        self.defer_lock = lock;
+    pub fn with_admission(mut self, admission: Option<Admission>) -> Self {
+        self.admission = admission;
         self
     }
 
@@ -129,7 +129,7 @@ impl FlightEncoderStreamBuilder {
                 span,
                 child_span,
                 tasks,
-                defer_lock: self.defer_lock,
+                admission: self.admission,
                 session_guard: self.session_guard,
             },
             log: EventLog::new(config::get_config().common.print_key_event),
@@ -168,7 +168,7 @@ struct StreamContext {
     /// per-partition encoder tasks; drained so panics fail the stream.
     tasks: JoinSet<()>,
     /// set only for super cluster follower leader.
-    defer_lock: Option<DeferredLock>,
+    admission: Option<Admission>,
     /// releases the wal locks and the datafusion file list of this request.
     session_guard: Option<SessionGuard>,
 }
@@ -352,8 +352,8 @@ impl Drop for FlightEncoderStream {
             .with_label_values(&["/search/flight/do_get", "200", "", "", "", ""])
             .inc();
 
-        // the defer only covers the work group slot, so it never gates the session release
-        drop(ctx.defer_lock.take());
+        // the admission only covers the work group slot, so it never gates the session release
+        drop(ctx.admission.take());
         drop(ctx.session_guard.take());
         log::info!(
             "[trace_id {trace_id}] flight->search: drop FlightEncoderStream, is_super: {is_super}",
@@ -399,7 +399,7 @@ mod tests {
         let b = make_builder();
         assert_eq!(b.trace_id, "");
         assert!(!b.is_super);
-        assert!(b.defer_lock.is_none());
+        assert!(b.admission.is_none());
         assert!(b.session_guard.is_some());
     }
 
@@ -422,9 +422,9 @@ mod tests {
     }
 
     #[test]
-    fn test_builder_with_defer_lock_none() {
-        let b = make_builder().with_defer_lock(None);
-        assert!(b.defer_lock.is_none());
+    fn test_builder_with_admission_none() {
+        let b = make_builder().with_admission(None);
+        assert!(b.admission.is_none());
     }
 
     #[test]

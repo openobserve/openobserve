@@ -73,9 +73,6 @@ pub enum FolderError {
     #[error("Folder contains synthetics. Please move/delete synthetics from folder.")]
     DeleteWithSynthetics,
 
-    /// An error that occurs when trying to delete a folder that contains workflows.
-    #[error("Folder contains workflows. Please move/delete workflows from folder.")]
-    DeleteWithWorkflows,
     /// An error that occurs when trying to delete a folder that contains prompts.
     #[error("Folder contains prompts. Please move/delete prompts from folder.")]
     DeleteWithPrompts,
@@ -280,7 +277,6 @@ pub async fn list_folders(
         FolderType::Alerts => OFGA_MODELS.get("alert_folders").unwrap().key,
         FolderType::Reports => OFGA_MODELS.get("report_folders").unwrap().key,
         FolderType::Synthetics => OFGA_MODELS.get("synthetic_folder").unwrap().key,
-        FolderType::Workflows => OFGA_MODELS.get("workflow_folder").unwrap().key,
         FolderType::Downtimes => OFGA_MODELS.get("downtime_folders").unwrap().key,
         FolderType::Prompts => OFGA_MODELS.get("prompt_folders").unwrap().key,
         FolderType::Fleets => OFGA_MODELS.get("fleets").unwrap().key,
@@ -408,18 +404,6 @@ pub async fn delete_folder(
                 }
             }
         }
-        FolderType::Workflows => {
-            // `folder_id` is the user-facing id from the URL; the workflows
-            // table stores the folder's primary key, so translate before
-            // counting. A missing folder falls through to the `exists` check
-            // below, which reports NotFound.
-            if let Some(folder_pk) =
-                table::folders::get_pk_by_name(org_id, folder_id, folder_type).await?
-                && table::workflows::count_by_folder(org_id, &folder_pk).await? > 0
-            {
-                return Err(FolderError::DeleteWithWorkflows);
-            }
-        }
         FolderType::Downtimes => {
             if let Some(folder_pk) =
                 table::folders::get_pk_by_name(org_id, folder_id, folder_type).await?
@@ -478,7 +462,6 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), FolderError> {
         FolderType::Alerts,
         FolderType::Reports,
         FolderType::Synthetics,
-        FolderType::Workflows,
         FolderType::Prompts,
         FolderType::Downtimes,
     ];
@@ -515,7 +498,6 @@ fn folder_type_ofga_name(folder_type: FolderType) -> &'static str {
         FolderType::Alerts => "alert_folders",
         FolderType::Reports => "report_folders",
         FolderType::Synthetics => "synthetic_folder",
-        FolderType::Workflows => "workflow_folder",
         FolderType::Downtimes => "downtime_folders",
         FolderType::Prompts => "prompt_folders",
         FolderType::Fleets => "fleets",
@@ -574,10 +556,6 @@ async fn permitted_folders(
         FolderType::Synthetics => (
             OFGA_MODELS.get("synthetic_folder").unwrap().key,
             OFGA_MODELS.get("synthetics").unwrap().key,
-        ),
-        FolderType::Workflows => (
-            OFGA_MODELS.get("workflow_folder").unwrap().key,
-            OFGA_MODELS.get("workflows").unwrap().key,
         ),
         FolderType::Downtimes => (
             OFGA_MODELS.get("downtime_folders").unwrap().key,
@@ -758,7 +736,6 @@ mod tests {
             enabled: Set(true),
             silence_seconds: Set(0),
             creates_incident: Set(false),
-            workflows: Set(serde_json::json!([])),
             priority: Set(None),
             tags: Set(None),
             owner: Set(None),

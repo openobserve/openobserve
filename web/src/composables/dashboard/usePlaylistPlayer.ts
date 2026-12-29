@@ -603,6 +603,4 @@ export const usePlaylistPlayer = (options: UsePlaylistPlayerOptions) => {
   };
 };
 
-export type PlaylistPlayer = ReturnType<typeof usePlaylistPlayer>;
-
 export default usePlaylistPlayer;

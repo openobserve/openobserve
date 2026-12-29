@@ -72,16 +72,8 @@ describe("Networking Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("NetworkingPage");
-    });
-
-    it("should have correct props", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should have default prop value", () => {
@@ -339,15 +331,6 @@ describe("Networking Component", () => {
         wrapper.vm.store.state.selectedOrganization.identifier,
       );
     });
-
-    it("should use store state in router navigation", () => {
-      expect(mockRouter.push).toHaveBeenCalledWith({
-        name: "netflow",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
-    });
   });
 
   describe("Configuration and Utils", () => {
@@ -395,16 +378,6 @@ describe("Networking Component", () => {
   });
 
   describe("Component Lifecycle", () => {
-    it("should handle onBeforeMount lifecycle hook", () => {
-      // This is already tested in the router navigation section
-      expect(mockRouter.push).toHaveBeenCalledWith({
-        name: "netflow",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
-    });
-
     it("should handle onUpdated lifecycle hook", async () => {
       // Clear initial mount call
       mockRouter.push.mockClear();

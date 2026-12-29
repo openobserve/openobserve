@@ -379,7 +379,7 @@ test.describe('IAM · Edit Role · enforcement', { tag: '@enterprise' }, () => {
     }, async ({ page, browser }) => {
         await openRole(R_ITEM);
         await pm.rolesPage.openModule('dfolder');
-        await pm.rolesPage.openNode(fMain);
+        await pm.rolesPage.openNode(fMain, F_MAIN);
 
         // The folder's dashboards load after the pane opens, so wait for ROWS rather
         // than for one slug — and if the expected row is absent, report the slugs that

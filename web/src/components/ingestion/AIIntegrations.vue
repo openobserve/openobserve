@@ -373,7 +373,6 @@ export default defineComponent({
       onIntegrationPicked,
       raw,
       t,
-      store,
       isDark,
       aiCategories,
       pickTab,

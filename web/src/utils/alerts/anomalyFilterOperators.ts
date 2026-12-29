@@ -39,8 +39,6 @@ export const ANOMALY_FILTER_OPERATORS = [
   raw("Is Not Null"),
 ] as const;
 
-export type AnomalyFilterOperator = (typeof ANOMALY_FILTER_OPERATORS)[number];
-
 /** Returns true when the operator requires a value input. */
 export const operatorNeedsValue = (op: string): boolean => op !== "Is Null" && op !== "Is Not Null";
 

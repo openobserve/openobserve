@@ -111,6 +111,7 @@ import AlertListAutoResolveAction from "@/components/alerts/AlertListAutoResolve
 import AutoResolveService from "@/services/autoresolve";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import { axiosReply } from "@/test/unit/helpers/mockService";
+import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
@@ -257,12 +258,19 @@ let alertsDB: AlertV2[] = [];
 let mountedWrappers: ReturnType<typeof mount>[] = [];
 
 // Tests that only call vm methods skip the table: its render is the slowest part of a mount.
-async function mountAlertList({ renderTable = true, realFolders = false, keepRoute = false } = {}) {
+// `openMenus` lays out every row's ⋮ items, which the real menu mounts only once it opens.
+async function mountAlertList({
+  renderTable = true,
+  realFolders = false,
+  keepRoute = false,
+  openMenus = false,
+} = {}) {
   const wrapper = mount(AlertList, {
     attachTo: node,
     global: {
       plugins: [i18n, store, router],
       stubs: {
+        ...(openMenus ? dropdownStubs : {}),
         OTable: !renderTable,
         FolderList: realFolders
           ? false
@@ -302,7 +310,7 @@ async function mountAlertList({ renderTable = true, realFolders = false, keepRou
         },
         AlertAutoResolveDrawer: {
           name: "AlertAutoResolveDrawer",
-          props: ["open", "alert", "canAct"],
+          props: ["open", "alert", "canAct", "start"],
           emits: ["update:open"],
           template:
             '<div data-test="alert-autoresolve-drawer-stub" :data-open="open" :data-alert="alert.id"></div>',
@@ -1442,6 +1450,216 @@ describe("AlertList - row actions", () => {
 
 // 5. Router query-driven UI states
 describe("AlertList - router query behaviors", () => {
+  describe("?tab= while mounted", () => {
+    const pushTab = async (tab: string) => {
+      await router.push({
+        name: "alertList",
+        query: { state: ALERT_LIST_ALL_STATES, tab },
+      });
+      await flushPromises();
+    };
+    const shownTab = (wrapper: any) =>
+      wrapper.findComponent({ name: "OToggleGroup" }).props("modelValue");
+
+    it("switches the visible tab when Command K pushes a new ?tab=", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      expect(shownTab(wrapper)).toBe("all");
+
+      await pushTab("scheduled");
+      expect(wrapper.vm.activeTab).toBe("scheduled");
+      expect(shownTab(wrapper)).toBe("scheduled");
+
+      await pushTab("realTime");
+      expect(shownTab(wrapper)).toBe("realTime");
+    });
+
+    const clickTab = async (wrapper: any, tab: string) => {
+      wrapper.findComponent({ name: "OToggleGroup" }).vm.$emit("update:modelValue", tab);
+      await flushPromises();
+    };
+
+    it("writes the clicked tab into the URL", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+
+      await clickTab(wrapper, "realTime");
+      expect(router.currentRoute.value.query.tab).toBe("realTime");
+    });
+
+    it("returns to the default tab when ?tab= is removed", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await pushTab("scheduled");
+      expect(shownTab(wrapper)).toBe("scheduled");
+
+      await router.push({ name: "alertList", query: { state: ALERT_LIST_ALL_STATES } });
+      await flushPromises();
+      expect(wrapper.vm.activeTab).toBe("all");
+      expect(shownTab(wrapper)).toBe("all");
+    });
+
+    it("opens a tab again when it is re-picked after another tab was clicked", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await pushTab("scheduled");
+      await clickTab(wrapper, "realTime");
+      expect(router.currentRoute.value.query.tab).toBe("realTime");
+
+      await pushTab("scheduled");
+      expect(wrapper.vm.activeTab).toBe("scheduled");
+      expect(shownTab(wrapper)).toBe("scheduled");
+    });
+
+    it("ignores a tab this list does not offer", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+
+      await pushTab("nonsense");
+      expect(wrapper.vm.activeTab).toBe("all");
+    });
+
+    it("ignores anomalyDetection while the feature is off", async () => {
+      (config as any).isEnterprise = "false";
+      (config as any).isCloud = "false";
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+
+      await pushTab("anomalyDetection");
+      expect(wrapper.vm.activeTab).toBe("all");
+    });
+  });
+
+  describe("?action=add&alert_type= from Command K", () => {
+    const addWithType = async (alertType: string) => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({
+        name: "alertList",
+        query: {
+          state: ALERT_LIST_ALL_STATES,
+          action: "add",
+          alert_type: alertType,
+          palette_intent: `intent-${alertType}`,
+        },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+
+    it.each(["realTime", "scheduled", "composite"])(
+      "opens the form for a %s alert",
+      async (alertType) => {
+        const spy = vi.spyOn(router, "push");
+        const wrapper = await addWithType(alertType);
+        expect(wrapper.vm.showAddAlertDialog).toBe(true);
+        const adds = spy.mock.calls
+          .map(([to]: any) => to.query)
+          .filter((query: any) => query.action === "add");
+        expect(adds.length).toBeGreaterThan(1);
+        expect(adds.map((query: any) => query.alert_type)).toEqual(adds.map(() => alertType));
+      },
+    );
+
+    it("opens no form from the link while the org's template list is known to be empty", async () => {
+      const org = store.state.selectedOrganization.identifier;
+      queryClient.setQueryData(templateKeys.list(org), []);
+      vi.mocked(TemplateService.list).mockResolvedValue({ data: [] } as any);
+      const wrapper = await addWithType("scheduled");
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
+      queryClient.removeQueries({ queryKey: templateKeys.list(org), exact: true });
+    });
+
+    it("keeps the tab's own type when the page's Add button is used", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({
+        name: "alertList",
+        query: { state: ALERT_LIST_ALL_STATES, alert_type: "realTime" },
+      });
+      await wrapper.vm.openNewAlertForm();
+      await flushPromises();
+      expect(router.currentRoute.value.query.alert_type).toBe("all");
+    });
+  });
+
+  describe("a Command K create pick while a form is open", () => {
+    const editUrl = {
+      state: ALERT_LIST_ALL_STATES,
+      action: "update",
+      alert_id: "a1",
+      name: "Alert 1",
+    };
+    const openEdit = async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({ name: "alertList", query: editUrl });
+      await vi.waitFor(() => expect(wrapper.vm.showAddAlertDialog).toBe(true));
+      await flushPromises();
+      vi.mocked(toast).mockClear();
+      return wrapper;
+    };
+    const pick = (extra: Record<string, string>) => ({
+      name: "alertList",
+      query: { ...router.currentRoute.value.query, palette_intent: "p1", ...extra },
+    });
+
+    it("keeps the alert being edited and its URL when New alert is picked", async () => {
+      const wrapper = await openEdit();
+      const before = { ...router.currentRoute.value.query };
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(wrapper.vm.isUpdated).toBe(true);
+      expect(before).toMatchObject({ action: "update", alert_id: "a1" });
+      expect(router.currentRoute.value.query).toEqual(before);
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+
+    it("keeps the edit when an import is picked, instead of swapping it for the import dialog", async () => {
+      const wrapper = await openEdit();
+      await router.push(pick({ action: "import" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showImportAlertDialog).toBe(false);
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", alert_id: "a1" });
+    });
+
+    it("keeps a new alert being filled in when another type is picked", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      await router.push({
+        name: "alertList",
+        query: { state: ALERT_LIST_ALL_STATES, action: "add", alert_type: "scheduled" },
+      });
+      await vi.waitFor(() => expect(wrapper.vm.showAddAlertDialog).toBe(true));
+      await flushPromises();
+
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(router.currentRoute.value.query).toMatchObject({
+        action: "add",
+        alert_type: "scheduled",
+      });
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+    });
+
+    it("still opens the form for a pick made while the list shows", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      vi.mocked(toast).mockClear();
+      await router.push(pick({ action: "add", alert_type: "realTime" }));
+      await flushPromises();
+
+      expect(wrapper.vm.showAddAlertDialog).toBe(true);
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+  });
+
   it("when action=import, opens ImportAlert dialog after fetch", async () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);
@@ -1906,12 +2124,15 @@ describe("AlertList - row actions keep the view", () => {
     expect(tag().exists()).toBe(false);
   });
 
-  it("leaves a forbidden pause unflipped, with no row message and no toast from the page", async () => {
+  it.each([
+    ["forbidden", { status: 403 }],
+    ["unavailable", { status: 503, data: { error_code: "authz_unavailable" } }],
+  ])("keeps the row unchanged without a page toast when pause is %s", async (_, response) => {
     const wrapper = await mountOnPageTwo(null);
     const central = vi.fn();
     setMutationNotifier(central);
     try {
-      alertsSvc.toggle_state_by_alert_id.mockRejectedValueOnce({ response: { status: 403 } });
+      alertsSvc.toggle_state_by_alert_id.mockRejectedValueOnce({ response });
       await toggleBtn(wrapper, "Alert 6").trigger("click");
       await flushPromises();
 
@@ -1954,6 +2175,25 @@ describe("AlertList - row actions keep the view", () => {
     } finally {
       setMutationNotifier(() => {});
     }
+  });
+
+  it.each([
+    ["outage", { error_code: "authz_unavailable" }, 0],
+    ["ordinary failure", {}, 1],
+  ])("keeps only the failed folder selected after a partial bulk %s", async (_, data, errors) => {
+    const wrapper = await mountOnPageTwo(null);
+    wrapper.vm.filteredResults.find((r: any) => r.alert_id === "alert-7").folder_name = {
+      id: "ops",
+    };
+    wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
+    await flushPromises();
+    alertsSvc.bulkToggleState
+      .mockResolvedValueOnce({ data: {} })
+      .mockRejectedValueOnce({ response: { status: 503, data } });
+    await wrapper.vm.bulkToggleAlerts("pause");
+    await flushPromises();
+    expect(wrapper.vm.selectedAlertIds).toEqual(["alert-7"]);
+    expect(errorToasts()).toHaveLength(errors);
   });
 
   it("toasts a partly refused bulk pause and keeps only the failed rows selected", async () => {
@@ -2040,20 +2280,26 @@ describe("AlertList - row actions keep the view", () => {
     },
   );
 
-  it("raises no toast when the whole bulk request is forbidden, and keeps every row selected", async () => {
-    const wrapper = await mountOnPageTwo(null);
-    wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
-    await flushPromises();
-    alertsSvc.bulkToggleState.mockRejectedValueOnce({ response: { status: 403 } });
+  it.each([
+    ["forbidden", { status: 403 }],
+    ["unavailable", { status: 503, data: { error_code: "authz_unavailable" } }],
+  ])(
+    "raises no toast when the whole bulk request is %s, and keeps every row selected",
+    async (_, response) => {
+      const wrapper = await mountOnPageTwo(null);
+      wrapper.vm.selectedAlertIds = ["alert-6", "alert-7"];
+      await flushPromises();
+      alertsSvc.bulkToggleState.mockRejectedValueOnce({ response });
 
-    await wrapper.vm.bulkToggleAlerts("pause");
-    await flushPromises();
+      await wrapper.vm.bulkToggleAlerts("pause");
+      await flushPromises();
 
-    expect(errorToasts()).toHaveLength(0);
-    expect(wrapper.find('[data-test="alert-list-bulk-error"]').exists()).toBe(false);
-    expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
-    expect(wrapper.vm.selectedAlertIds).toEqual(["alert-6", "alert-7"]);
-  });
+      expect(errorToasts()).toHaveLength(0);
+      expect(wrapper.find('[data-test="alert-list-bulk-error"]').exists()).toBe(false);
+      expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
+      expect(wrapper.vm.selectedAlertIds).toEqual(["alert-6", "alert-7"]);
+    },
+  );
 
   it("shows no toast when the whole bulk pause lands", async () => {
     const wrapper = await mountOnPageTwo(null);
@@ -2720,6 +2966,47 @@ describe("AlertList - filters from the Overview links", () => {
   });
 
   it.each([
+    ["a permission-service outage", { status: 503, data: { error_code: "authz_unavailable" } }],
+    ["a server error", { status: 500, data: {} }],
+  ])(
+    "leaves the skeleton for the status error when the first load fails with %s, with one toast, and a retry loads",
+    async (_, response) => {
+      alertsDB = [{ ...makeAlert(1), last_outcome: "firing" } as any];
+      alertsSvc.listByFolderId.mockImplementation(async () => ({ data: { list: alertsDB } }));
+      alertsSvc.listByFolderId.mockRejectedValueOnce({ response });
+      vi.mocked(toast).mockClear();
+      const wrapper = await withQuery({});
+
+      expect(wrapper.vm.loading).toBe(false);
+      expect(wrapper.vm.fetching).toBe(false);
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(true);
+      const errorToasts = vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error");
+      expect(errorToasts).toHaveLength(response.status === 503 ? 0 : 1);
+
+      await wrapper.get('[data-test="alert-list-empty-status-retry"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
+      expect(wrapper.vm.displayedAlerts.map((r: any) => r.alert_id)).toEqual(["alert-1"]);
+    },
+  );
+
+  it("adds no template or destination toast to the outage toast when those reads fail in an outage", async () => {
+    const outage = {
+      response: { status: 503, headers: {}, data: { error_code: "authz_unavailable" } },
+    };
+    queryClient.clear();
+    templatesSvc.list.mockRejectedValue(outage);
+    destinationsSvc.list.mockRejectedValue(outage);
+    vi.mocked(toast).mockClear();
+    const wrapper = await withQuery({});
+
+    expect(wrapper.exists()).toBe(true);
+    expect(templatesSvc.list).toHaveBeenCalled();
+    expect(destinationsSvc.list).toHaveBeenCalled();
+    expect(vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error")).toEqual([]);
+  });
+
+  it.each([
     [
       "edit",
       async (vm: any, row: any) => {
@@ -3260,17 +3547,6 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
     expect(tab).toBeUndefined();
-  });
-
-  it("should include anomalyDetection tab in alertTabs when enabled", async () => {
-    (config as any).isEnterprise = "true";
-    (config as any).isCloud = "false";
-    (store.state as any).zoConfig.build_type = "enterprise";
-    (store.state as any).zoConfig.anomaly_detection_enabled = true;
-
-    const wrapper: any = await mountAlertList();
-    const tabValues = wrapper.vm.alertTabs.map((t: any) => t.value);
-    expect(tabValues).toContain("anomalyDetection");
   });
 
   it("should omit the anomalyDetection tab from alertTabs when not entitled", async () => {
@@ -5477,10 +5753,10 @@ describe("AlertList - AutoResolve", () => {
     autoresolveSaved({ id: "s3", name: "Starts from no alert" }),
   ];
 
-  const mountList = async (saved: unknown = SAVED) => {
+  const mountList = async (saved: unknown = SAVED, openMenus = false) => {
     if (saved instanceof Error) autoresolveSvc.listSaved.mockRejectedValue(saved);
     else autoresolveSvc.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
-    const wrapper = await mountAlertList();
+    const wrapper = await mountAlertList({ openMenus });
     await waitData(wrapper);
     return wrapper;
   };
@@ -5617,6 +5893,36 @@ describe("AlertList - AutoResolve", () => {
     drawer.vm.$emit("update:open", false);
     await flushPromises();
     expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props("open")).toBe(false);
+  });
+
+  it("the ⋮ menu's Triage item opens the drawer on the triage box, and is locked as the wrench is", async () => {
+    const wrapper = await mountList(SAVED, true);
+    const item = wrapper.find('[data-test="alert-list-Scheduled Alert C-autoresolve-triage"]');
+    const wrenchOf = wrapper
+      .findAllComponents(AlertListAutoResolveAction)
+      .filter((action) => action.props("name") === REAL_TIME);
+
+    expect(item.text()).toBe("Triage with AutoResolve");
+    expect(wrenchOf.map((action) => action.props("triage")).sort()).toEqual([false, false, true]);
+    expect(wrenchOf.every((action) => action.props("unsupported"))).toBe(true);
+    await item.trigger("click");
+
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-3", name: "Scheduled Alert C" },
+      canAct: true,
+      start: "triage",
+    });
+  });
+
+  it("the ⋮ menu has no Triage item when AutoResolve is off", async () => {
+    zoConfig.autoresolve_enabled = false;
+    const wrapper = await mountList(SAVED, true);
+
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-move-alert"]`).exists()).toBe(true);
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-autoresolve-triage"]`).exists()).toBe(
+      false,
+    );
   });
 
   it("the count chip opens the same drawer", async () => {

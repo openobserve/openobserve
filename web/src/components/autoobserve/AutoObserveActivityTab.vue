@@ -118,7 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 <span class="text-text-secondary">{{ t("autoobserve.activityLive.waiting") }}</span>
               </td>
-              <td class="px-1.5 py-2">
+              <td class="px-1.5 py-2 max-lg:min-w-64 @max-4xl/page:min-w-64">
                 <span class="text-text-heading font-medium">{{ request.insight.headline }}</span>
                 <span v-if="request.insight.why" class="text-text-secondary block text-xs">{{
                   request.insight.why
@@ -188,7 +188,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     timeText(live.zone.value, change.at, live.now.value)
                   }}</span>
                 </td>
-                <td class="text-text-heading px-1.5 py-2">
+                <td class="text-text-heading px-1.5 py-2 max-lg:min-w-64 @max-4xl/page:min-w-64">
                   <span v-for="(shift, i) in change.shifts" :key="i" class="block text-xs">
                     <span class="text-text-secondary line-through">{{ shift.from }}</span>
                     →
@@ -241,6 +241,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <tr v-if="expanded[change.id]" class="border-table-row-divider border-b">
                 <td :colspan="COLUMNS.length" class="p-3">
                   <ChangeDetails
+                    class="max-lg:sticky max-lg:start-3 max-lg:max-w-[calc(100cqw-4rem)] @max-4xl/page:sticky @max-4xl/page:start-3 @max-4xl/page:max-w-[calc(100cqw-4rem)]"
                     :change="change"
                     :actors="live.actorsOf(change)"
                     :alert-href="live.alertHref(change)"

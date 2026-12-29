@@ -27,6 +27,8 @@ import { historyStatusOf } from "@/utils/alerts/ackState";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSiemRuns } from "@/composables/alerts/useSiemRuns";
 import { everyWords } from "@/utils/alerts/alertCopy";
 import {
   ksuidSeconds,
@@ -50,6 +52,8 @@ const props = withDefaults(
     savedAt?: number;
     /** A real-time alert lists only the matches that notified; it records no quiet checks. */
     isRealTime?: boolean;
+    /** A Security detection, whose runs are read from Security's run stream. */
+    isSiem?: boolean;
   }>(),
   {
     folderId: undefined,
@@ -57,6 +61,7 @@ const props = withDefaults(
     expectedEveryMinutes: undefined,
     savedAt: undefined,
     isRealTime: false,
+    isSiem: false,
   },
 );
 
@@ -67,10 +72,18 @@ const zone = useViewerTimezone();
 
 const nowMs = Date.now();
 
+const { mode } = useSiemRuns(() => props.isSiem);
+
 const historyQuery = useQuery(() =>
   Object.assign(
-    alertHistoryQuery(orgId.value, recentRunsParams(props.alertId, nowMs * 1000, props.limit)),
-    { enabled: !!orgId.value && !!props.alertId },
+    alertHistoryQuery(orgId.value, {
+      ...recentRunsParams(props.alertId, nowMs * 1000, props.limit),
+      ...(mode.value === "siem" ? { siem: true } : {}),
+    }),
+    {
+      enabled:
+        !!orgId.value && !!props.alertId && (mode.value === "plain" || mode.value === "siem"),
+    },
   ),
 );
 
@@ -138,8 +151,12 @@ const openRun = () =>
           : t("alerts.editMode.recentRuns.title")
       }}</span>
     </div>
+    <div v-if="mode === 'inSecurity'" class="px-3 py-2">
+      <SiemRunsNote :detection-id="alertId" />
+    </div>
+    <div v-else-if="mode === 'pending'" data-test="add-alert-recent-runs-pending" />
     <p
-      v-if="historyQuery.isError.value"
+      v-else-if="historyQuery.isError.value"
       class="text-text-secondary m-0 px-3 py-2 text-sm"
       data-test="add-alert-recent-runs-error"
     >

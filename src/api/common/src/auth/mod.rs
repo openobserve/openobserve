@@ -18,5 +18,7 @@ pub mod jwt;
 pub mod mobile;
 pub mod sso_binding;
 pub mod sso_identity;
+#[cfg(feature = "enterprise")]
+pub mod support_session;
 pub mod token;
 pub mod validator;

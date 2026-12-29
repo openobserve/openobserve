@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { isCloudEnvironment } from '../cloudPages/cloud-env.js';
 
 const SUB_TABS = ['overview', 'funnels', 'paths', 'retention', 'events'];
 // Only the Trends panel's renderer streams; every other analytics query uses _search.
@@ -12,6 +13,8 @@ const APP_PROBE_SQL = /AS app, COUNT/;
 const FACET_SQL = /AS value, COUNT\(DISTINCT session_id\) AS sessions/;
 // PathsFlow.vue's sankey series box: the canvas holds no DOM per box or band, so they are found by these offsets.
 const PATHS_SANKEY = { left: 8, right: 180, nodeWidth: 10 };
+// Panel load only: preset ranges over the shared Cloud _rumdata answer in 30-50 s, local in a few.
+export const PA_LOAD_TIMEOUT = isCloudEnvironment() ? 90000 : 30000;
 
 /** The analytics URL codec: base64url of the JSON definition with '.' padding (b64EncodeUnicode). */
 export function encodeDef(value) {
@@ -104,6 +107,7 @@ export class RumProductAnalyticsPage {
         this.eventSaveBtn = page.locator('[data-test="rum-analytics-event-editor-save-btn"]');
         this.addToDashboardDialog = page.locator('[data-test="add-to-dashboard-dialog"]');
         this.addToDashboardNotice = page.locator('[data-test="add-to-dashboard-notice"]');
+        this.addToDashboardTabTrigger = page.locator('[data-test="dashboard-dropdown-tab-selection-trigger"]');
 
         this.sessionViewerContext = page.locator('[data-test="session-viewer-analytics-context"]');
         this.sessionViewerEventsOnly = page.locator('[data-test="session-viewer-events-only"]');
@@ -136,6 +140,7 @@ export class RumProductAnalyticsPage {
         this.funnelEntryStart0 = page.locator('[data-test="rum-analytics-funnel-entry-start-0"]');
         this.funnelEntriesFailed = page.locator('[data-test="rum-analytics-funnel-entries-failed"]');
         this.funnelSavedName = page.locator('[data-test="rum-analytics-funnel-saved-name"]');
+        this.funnelSavedMissing = page.locator('[data-test="rum-analytics-funnel-saved-missing"]');
         this.funnelSaveBtn = page.locator('[data-test="rum-analytics-funnel-save-btn"]');
         this.funnelSaveBtnHolder = page.locator('span:has(> [data-test="rum-analytics-funnel-save-btn"])');
         this.tooltipBubble = page.locator('[data-test="o-tooltip-content"]');
@@ -294,7 +299,7 @@ export class RumProductAnalyticsPage {
 
     async rankedKeys(table) {
         const keys = this.page.locator(`[data-test^="rum-analytics-overview-${table}-table-row-"][data-test$="-key"]`);
-        await expect(keys.first()).toBeVisible({ timeout: 30000 });
+        await expect(keys.first()).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
         return (await keys.allInnerTexts()).map((s) => s.trim());
     }
 
@@ -341,7 +346,7 @@ export class RumProductAnalyticsPage {
     }
 
     /** Polls until the funnel shows exactly these counts, since each edit recomputes after a debounce. */
-    async expectFunnelCounts(expected, timeout = 30000) {
+    async expectFunnelCounts(expected, timeout = PA_LOAD_TIMEOUT) {
         await expect
             .poll(async () => {
                 if ((await this.page.locator('[data-test^="rum-analytics-funnel-step-"][data-test$="-count"]').count()) !== expected.length) {
@@ -569,13 +574,13 @@ export class RumProductAnalyticsPage {
     }
 
     async expectTopRankedRow(table, key, sessions) {
-        await expect(this.rankedRow(table, 0, 'key')).toHaveText(key, { timeout: 30000 });
-        await expect(this.rankedRow(table, 0, 'sessions')).toHaveText(String(sessions), { timeout: 30000 });
+        await expect(this.rankedRow(table, 0, 'key')).toHaveText(key, { timeout: PA_LOAD_TIMEOUT });
+        await expect(this.rankedRow(table, 0, 'sessions')).toHaveText(String(sessions), { timeout: PA_LOAD_TIMEOUT });
     }
 
     async expectRankedSessions(table, key, sessions) {
         const i = await this.rowIndexOf(table, key);
-        await expect(this.rankedRow(table, i, 'sessions')).toHaveText(String(sessions), { timeout: 30000 });
+        await expect(this.rankedRow(table, i, 'sessions')).toHaveText(String(sessions), { timeout: PA_LOAD_TIMEOUT });
     }
 
     trendSeries(i) {
@@ -656,8 +661,8 @@ export class RumProductAnalyticsPage {
     }
 
     async expectFlowRendered() {
-        await expect(this.pathsFlow.locator('canvas').first()).toBeVisible({ timeout: 30000 });
-        await expect(this.pathsTopTable).toBeVisible({ timeout: 30000 });
+        await expect(this.pathsFlow.locator('canvas').first()).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
+        await expect(this.pathsTopTable).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     }
 
     /** Vertical pixel runs (CSS px from the canvas top) at x in the Paths chart: opaque boxes, or any band with `minAlpha`. */

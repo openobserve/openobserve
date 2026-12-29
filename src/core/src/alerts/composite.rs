@@ -45,7 +45,6 @@ pub fn notification_alert(
         .clone()
         .and_then(|value| serde_json::from_value(value).ok());
     alert.creates_incident = definition.creates_incident;
-    alert.workflows = serde_json::from_value(definition.workflows.clone()).unwrap_or_default();
     alert.priority = definition
         .priority
         .and_then(config::meta::alerts::priority::AlertPriority::from_i32);
@@ -330,8 +329,7 @@ mod tests {
         let parent = h
             .add_composite(
                 composite(&format!("{{{visible}}} && {{{later_hidden}}}"))
-                    .destinations(["existing-destination"])
-                    .workflows(["existing-workflow"]),
+                    .destinations(["existing-destination"]),
             )
             .await;
         h.deny_child_read(&later_hidden);
@@ -340,7 +338,6 @@ mod tests {
             h.detail_as_user(&parent).await,
             h.preview_as_user(&parent).await,
             h.history_snapshot_as_user(&parent).await,
-            h.workflow_run_snapshot_as_user(&parent).await,
         ] {
             let hidden = snapshot.child(&later_hidden).expect("ID remains removable");
             assert!(!hidden.accessible);
@@ -354,10 +351,9 @@ mod tests {
         assert_eq!(delivered["child_states"][1]["alert_id"], later_hidden);
         assert!(delivered["child_states"][1].get("query").is_none());
         assert!(!delivered.to_string().contains("select classified"));
-        assert_eq!(h.workflow_invocations("existing-workflow"), 1);
 
         let error = h
-            .change_targets(&parent, ["new-destination"], ["new-workflow"])
+            .change_targets(&parent, ["new-destination"])
             .await
             .unwrap_err();
         assert_eq!(
@@ -366,7 +362,6 @@ mod tests {
         );
         let definition = h.composite_definition(&parent).await.unwrap();
         assert_eq!(definition.destinations, ["existing-destination"]);
-        assert_eq!(definition.workflows, ["existing-workflow"]);
     }
 
     #[tokio::test]
@@ -919,27 +914,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn incidents_workflows_and_history_keep_existing_enums_and_shared_resolution() {
+    async fn incidents_and_history_keep_existing_enums_and_shared_resolution() {
         let mut h = CompositeHarness::at(NOW).await;
         let a = h.add_child(child("a")).await;
         let b = h.add_child(child("b")).await;
         h.write_rollup(&a, AlertLevel::Critical, NOW).await;
         h.write_rollup(&b, AlertLevel::Critical, NOW).await;
         let parent = h
-            .add_composite(
-                composite(&format!("{{{a}}} && {{{b}}}"))
-                    .creates_incident(true)
-                    .workflows(["page-owner"]),
-            )
+            .add_composite(composite(&format!("{{{a}}} && {{{b}}}")).creates_incident(true))
             .await;
         h.evaluate(&parent).await;
 
         let incident = h.incident_for(&parent).await.unwrap();
         assert_eq!(incident.alert_kind, "internal");
         assert_eq!(incident.live_definition.alert_type, "composite");
-        let workflow = h.workflow_run_for(&parent).await.unwrap();
-        assert_eq!(workflow.entity_type, "alert");
-        assert_eq!(workflow.trigger_type, "alert_fired");
         let history = h.history_for(&parent).await;
         assert_eq!(history[0].alert_type, "composite");
         assert!(history[0].threshold.is_none());
@@ -950,7 +938,6 @@ mod tests {
         assert_eq!(after_delete.triggers[0].alert_id, parent);
         assert!(after_delete.triggers[0].definition_unavailable);
         assert!(after_delete.triggers[0].live_link.is_none());
-        assert!(h.workflow_associations(&parent).await.is_empty());
         assert!(h.transition_rows(&parent).await.is_empty());
     }
 

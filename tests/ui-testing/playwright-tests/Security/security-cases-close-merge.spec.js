@@ -58,7 +58,7 @@ test.describe('Security case queue', { tag: ['@security', '@enterprise', '@all']
     expect(await seed.caseStatus(keep.id)).toBe('open');
     expect(await seed.caseStatus(dup.id)).toBe('resolved');
     await sec.goto('cases', { case: keep.id });
-    await sec.expectTimeline([`Merged cases ${dup.id} into this case`]);
+    await sec.expectTimeline([`(${dup.id}) into this case`, `Reason: ${reason}`]);
     await sec.goto('cases', { case: dup.id });
     await sec.expectTimeline(['Verdict: duplicate', `Merged into ${keep.id}: ${reason}`]);
   });

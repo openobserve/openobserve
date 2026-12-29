@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::Arc;
+
 use config::{
     QUERY_WITH_NO_LIMIT, get_config,
     meta::{
@@ -33,9 +35,13 @@ use crate::{
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct ResolvedSearch {
+    /// Resolved once for the whole window; a partition only rebinds its window and size.
+    pub(crate) sql: Arc<Sql>,
+    /// The stream names, comma separated, for the usage row.
+    pub(crate) streams: String,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
-    /// The row count a folded search is cut back to.
+    /// The default limit, when the search fetches one row past it to report a cut.
     pub(crate) row_cap: Option<usize>,
 }
 
@@ -43,24 +49,38 @@ impl ResolvedSearch {
     /// Resolves `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         // The histogram interval follows the window, so the max query range cuts it first; SQL
-        // that does not parse skips the cut and fails in `parse_sql`.
+        // that does not parse skips the cut and fails in `resolve_sql`.
         let range_streams = resolve_stream_names(&input.req.query.sql).unwrap_or_default();
         let range_warning = apply_range_limit(input, &range_streams).await;
         let window = (input.req.query.start_time, input.req.query.end_time);
 
-        let (stream_names, row_cap) = parse_sql(input).await?;
-
-        resolve_input(input).await;
-
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
+        let mut sql = resolve_sql(input).await?;
 
+        let stream_names = sql.stream_names.iter().map(|s| s.stream_name());
+        let stream_names = stream_names.collect::<Vec<_>>();
+        let streams = stream_names.join(",");
         let query_fn = input.req.query.query_fn.as_deref();
-        let all_streams = stream_names.join(",");
+        let vrl = SearchVrl::new(query_fn, &input.org_id, stream_names);
+
+        // An array VRL runs once, on the complete result.
+        if input.mode == SearchMode::Partitions
+            && vrl.as_ref().is_some_and(SearchVrl::is_result_array)
+        {
+            input.mode = SearchMode::FoldedPartitions;
+        }
+
+        let row_cap = resolve_page(&mut input.req, sql.limit_clause);
+
+        resolve_input(input).await;
+        sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
+
         Ok(Self {
-            vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
+            sql: Arc::new(sql),
+            streams,
+            vrl,
             chunk_finish: ChunkFinish {
-                all_streams,
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
@@ -71,8 +91,6 @@ impl ResolvedSearch {
 
 /// What every chunk gets before it is sent, known once the search is planned.
 pub(crate) struct ChunkFinish {
-    /// Comma-joined stream names, for the usage rows of cached chunks.
-    pub(crate) all_streams: String,
     pub(crate) is_histogram_eligible: Option<bool>,
     /// The max query range's warning and the window it cut the search to; every chunk reports it.
     pub(crate) clamp: Option<(String, (i64, i64))>,
@@ -87,11 +105,8 @@ impl ChunkFinish {
     }
 }
 
-/// Parses the SQL once: fills in the search type, size and histogram interval, and returns the
-/// stream names and a folded search's row cap.
-async fn parse_sql(
-    input: &mut SearchInput,
-) -> Result<(Vec<String>, Option<usize>), infra::errors::Error> {
+/// Resolves the SQL, filling in the search type and histogram interval.
+async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = Sql::new(
@@ -107,40 +122,39 @@ async fn parse_sql(
         req.query.histogram_interval = interval;
     }
 
-    let default_limit = get_config().limit.query_default_limit;
-    let folded = input.mode == SearchMode::FoldedPartitions;
-    let whole_window = input.mode == SearchMode::WholeWindow;
-    // A folded search with no SQL LIMIT keeps the default limit, unless the caller asked for no
-    // cap.
-    let row_cap =
-        (folded && sql.limit <= 0 && sql.limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
-            .then_some(default_limit as usize);
-    match sql.limit {
-        n if n > 0 => req.query.size = n,
-        _ if folded => {
-            if let Some(cap) = row_cap {
-                req.query.size = cap as i64 + 1;
-            }
-        }
-        // A whole window keeps 0, so the engine still marks rows past the default limit capped.
-        0 if !whole_window => req.query.size = default_limit,
-        _ => {}
+    Ok(sql)
+}
+
+/// Fills in the page the search returns, and returns its row cap.
+fn resolve_page(req: &mut Request, sql_limit: Option<i64>) -> Option<usize> {
+    // The SQL's own LIMIT or OFFSET pages the result, so the request's page is ignored.
+    if let Some(limit) = sql_limit {
+        req.query.from = 0;
+        req.query.size = limit;
     }
 
-    let stream_names = sql.stream_names.iter().map(|s| s.stream_name()).collect();
-    Ok((stream_names, row_cap))
+    if req.query.size > 0 || req.query.size <= QUERY_WITH_NO_LIMIT {
+        return None;
+    }
+
+    // One row past the default limit shows that it cut rows off.
+    let default_limit = get_config().limit.query_default_limit;
+    req.query.size = default_limit + 1;
+    Some(default_limit as usize)
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
+    use config::{
+        QUERY_WITH_NO_LIMIT, get_config,
+        meta::search::{Request, Response},
+    };
 
-    use super::ChunkFinish;
+    use super::{ChunkFinish, resolve_page};
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
         let finish = ChunkFinish {
-            all_streams: String::new(),
             is_histogram_eligible: Some(true),
             clamp: Some(("clamped".to_string(), (5, 9))),
         };
@@ -149,5 +163,29 @@ mod tests {
         assert_eq!(res.is_histogram_eligible, Some(true));
         assert!(res.is_partial);
         assert_eq!(res.new_start_time, Some(5));
+    }
+
+    #[test]
+    fn the_page_follows_the_sql_limit_and_else_the_request() {
+        let resolve = |size: i64, sql_limit: Option<i64>| {
+            let mut req = Request::new("SELECT * FROM logs", 1, 2)
+                .with_from(50)
+                .with_size(size);
+            let row_cap = resolve_page(&mut req, sql_limit);
+            (req.query.from, req.query.size, row_cap)
+        };
+
+        assert_eq!(resolve(10, None), (50, 10, None));
+        assert_eq!(resolve(10, Some(100)), (0, 100, None));
+
+        let default = get_config().limit.query_default_limit;
+        let cap = Some(default as usize);
+        assert_eq!(resolve(-1, None), (50, default + 1, cap));
+        assert_eq!(resolve(0, None), (50, default + 1, cap));
+        // An OFFSET alone has a limit of 0.
+        assert_eq!(resolve(10, Some(0)), (0, default + 1, cap));
+
+        let every_row = (50, QUERY_WITH_NO_LIMIT, None);
+        assert_eq!(resolve(QUERY_WITH_NO_LIMIT, None), every_row);
     }
 }

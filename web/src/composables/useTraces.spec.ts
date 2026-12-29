@@ -18,6 +18,7 @@ import { nextTick } from "vue";
 import { createMemoryHistory, createRouter, useRouter } from "vue-router";
 import { flushPromises } from "@vue/test-utils";
 import { trackPendingNavigation } from "@/utils/pendingNavigation";
+import { isLLMTrace } from "@/utils/llmUtils";
 import i18nInstance from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
 
@@ -1338,6 +1339,29 @@ describe("useTraces", () => {
       expect(result.length).toBe(2);
     });
 
+    it("keeps a zero-usage trace with a prompt but no preview an LLM trace", () => {
+      const { formatTracesMetaData } = useTraces();
+      const trace = {
+        trace_id: "failed-call",
+        start_time: 1_000_000,
+        end_time: 2_000_000,
+        duration: 1000,
+        service_name: [],
+        spans: [1, 1],
+        first_event: { service_name: "svc", operation_name: "chat" },
+        gen_ai_usage_input_tokens: 0,
+        gen_ai_usage_output_tokens: 0,
+        gen_ai_usage_total_tokens: 0,
+        gen_ai_usage_cost: 0,
+        gen_ai_input_messages: null,
+      };
+
+      const [withPrompt] = formatTracesMetaData([{ ...trace, has_input_messages: true }]);
+      const [withoutPrompt] = formatTracesMetaData([{ ...trace, has_input_messages: false }]);
+      expect(isLLMTrace(withPrompt)).toBe(true);
+      expect(isLLMTrace(withoutPrompt)).toBe(false);
+    });
+
     it("maps trace_id, spans, errors correctly", () => {
       const { formatTracesMetaData } = useTraces();
       const traces = [
@@ -1750,44 +1774,24 @@ describe("useTraces", () => {
       vi.resetModules();
     });
 
-    it("should default serviceGraphVisualizationType to 'tree' when localStorage is empty", async () => {
-      localStorage.clear();
+    it.each([
+      [{}, "graph", "force"],
+      [{ serviceGraph_layoutType: "vertical" }, "graph", "force"],
+      [{ serviceGraph_visualizationType: "tree" }, "tree", "horizontal"],
+      [
+        { serviceGraph_visualizationType: "tree", serviceGraph_layoutType: "vertical" },
+        "tree",
+        "vertical",
+      ],
+    ])("starts from saved view %o as %s / %s", async (saved, viz, layout) => {
+      Object.entries(saved).forEach(([k, v]) => localStorage.setItem(k, v));
       vi.resetModules();
 
       const { default: freshUseTraces } = await import("./useTraces");
       const { searchObj } = freshUseTraces();
 
-      expect(searchObj.meta.serviceGraphVisualizationType).toBe("tree");
-    });
-
-    it("should read serviceGraphVisualizationType from localStorage when set", async () => {
-      localStorage.setItem("serviceGraph_visualizationType", "graph");
-      vi.resetModules();
-
-      const { default: freshUseTraces } = await import("./useTraces");
-      const { searchObj } = freshUseTraces();
-
-      expect(searchObj.meta.serviceGraphVisualizationType).toBe("graph");
-    });
-
-    it("should default serviceGraphLayoutType to 'horizontal' when localStorage is empty", async () => {
-      localStorage.clear();
-      vi.resetModules();
-
-      const { default: freshUseTraces } = await import("./useTraces");
-      const { searchObj } = freshUseTraces();
-
-      expect(searchObj.meta.serviceGraphLayoutType).toBe("horizontal");
-    });
-
-    it("should read serviceGraphLayoutType from localStorage when set", async () => {
-      localStorage.setItem("serviceGraph_layoutType", "vertical");
-      vi.resetModules();
-
-      const { default: freshUseTraces } = await import("./useTraces");
-      const { searchObj } = freshUseTraces();
-
-      expect(searchObj.meta.serviceGraphLayoutType).toBe("vertical");
+      expect(searchObj.meta.serviceGraphVisualizationType).toBe(viz);
+      expect(searchObj.meta.serviceGraphLayoutType).toBe(layout);
     });
   });
 

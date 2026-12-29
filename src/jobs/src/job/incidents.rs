@@ -17,13 +17,19 @@
 //!
 //! Handles periodic tasks for incident lifecycle management:
 //! - Auto-resolution of stale incidents
+//! - Recovery of silent AutoObserve members whose stream sends again
 //! - Purge of expired alert pair verdicts
 //! - Retention of ended and cancelled downtimes
 
 use config::spawn_pausable_job;
 #[cfg(feature = "enterprise")]
+use config::{cluster::LOCAL_NODE, meta::cluster::NodeStatus};
+#[cfg(feature = "enterprise")]
 use infra::table::alert_incidents::{AutoResolved, StaleSweepError};
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
+
+#[cfg(feature = "enterprise")]
+use super::{ai_factory::is_job_cluster, alert_transitions_reaper::elect};
 
 const DOWNTIMES_SWEEP_INTERVAL_SECS: u64 = 24 * 3600;
 const MICROS_PER_DAY: i64 = 86_400 * 1_000_000;
@@ -80,6 +86,19 @@ pub async fn run() -> Result<(), anyhow::Error> {
             },
             sleep_after
         );
+
+        if LOCAL_NODE.is_scheduler() {
+            spawn_pausable_job!(
+                "incidents_heal_members",
+                get_o2_config().incidents.cleanup_interval_secs,
+                {
+                    if leads_heal().await {
+                        heal_sending_members().await;
+                    }
+                },
+                sleep_after
+            );
+        }
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -94,7 +113,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
 #[cfg(feature = "enterprise")]
 async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
     use infra::table::alert_incidents::{StaleScope, auto_resolve_stale};
-    use openobserve_core::alerts::incidents::{announce_auto_resolved, flush_entity_digests};
+    use openobserve_core::alerts::incidents::flush_entity_digests;
 
     let config = get_o2_config();
     let threshold_minutes = config.incidents.auto_resolve_after_minutes;
@@ -112,9 +131,6 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
             &format!("no new alert for {threshold_minutes} minutes"),
         );
         resolved_count += ops.len();
-        for resolved in &ops {
-            announce_auto_resolved(resolved, false).await;
-        }
     }
 
     // Security cases never close on the global threshold, only on their org's own setting.
@@ -146,9 +162,6 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
             &format!("security case auto-closed after {days} days"),
         );
         resolved_count += cases.len();
-        for resolved in &cases {
-            announce_auto_resolved(resolved, true).await;
-        }
     }
 
     if resolved_count > 0 {
@@ -162,6 +175,31 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
     }
 
     Ok(())
+}
+
+/// Incidents replicate, so one scheduler node of the elected region heals for every region.
+#[cfg(feature = "enterprise")]
+async fn leads_heal() -> bool {
+    if !o2_enterprise::enterprise::license::check_features(&[
+        config::meta::feature::Feature::Incidents,
+    ]) {
+        return false;
+    }
+    let schedulers = infra::cluster::get_cached_nodes(|node| {
+        node.status == NodeStatus::Online && node.is_scheduler()
+    });
+    elect(schedulers.await, &LOCAL_NODE.uuid) && is_job_cluster("INCIDENTS::JOB").await
+}
+
+/// Resolves AutoObserve members whose stream sends again, so the stale sweep can close them.
+#[cfg(feature = "enterprise")]
+async fn heal_sending_members() {
+    let now = config::utils::time::now_micros();
+    match openobserve_core::autoobserve::incidents::heal_sending_members(now).await {
+        Ok(0) => {}
+        Ok(healed) => log::info!("[INCIDENTS::JOB] Healed {healed} members sending data again"),
+        Err(e) => log::error!("[INCIDENTS::JOB] Healing members sending again failed: {e}"),
+    }
 }
 
 /// A failed sweep still returns the resolves it committed before the error; they need rows too.
@@ -260,7 +298,6 @@ mod tests {
         let resolved = |id: &str| AutoResolved {
             org_id: "acme".to_string(),
             incident_id: id.to_string(),
-            muted_by_downtime_id: None,
         };
         let failed = StaleSweepError {
             resolved: vec![resolved("i2")],

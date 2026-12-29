@@ -21,6 +21,7 @@
 //      keys; only the rendered label says "database".
 
 import { expect } from '@playwright/test';
+import { getAuthHeaders } from '../../playwright-tests/utils/cloud-auth.js';
 
 /** Section keys used by DbmSectionTabs for tab + badge data-tests. */
 export const DBM_TABS = {
@@ -354,14 +355,7 @@ export class DatabaseMonitoringPage {
     const url =
       `${baseUrl}/api/${org}/db_monitoring/table_health` +
       `?start_time=${now - periodSeconds * 1e6}&end_time=${now}`;
-    // Basic auth explicitly: OpenObserve authenticates API calls with an
-    // Authorization header the SPA holds in local storage, NOT with a cookie,
-    // so `page.request` inherits nothing usable and every probe came back
-    // unauthorized — which surfaced as this test silently skipping rather than
-    // running. Same credentials the suite already logs in with.
-    const email = process.env['ZO_ROOT_USER_EMAIL'] || '';
-    const password = process.env['ZO_ROOT_USER_PASSWORD'] || '';
-    const auth = Buffer.from(`${email}:${password}`).toString('base64');
+    // The SPA's Authorization header is not a cookie, so page.request needs the suite's own auth headers.
     // Retry: this backend intermittently returns a search error under ingest
     // load (observed as EMFILE — "Too many open files" — while thousands of
     // tiny WAL parquet files were open). A single failed probe made the
@@ -372,7 +366,7 @@ export class DatabaseMonitoringPage {
       try {
         const res = await this.page.request.get(url, {
           timeout: 30000,
-          headers: { Authorization: `Basic ${auth}` },
+          headers: getAuthHeaders(),
         });
         if (res.ok()) {
           const body = await res.json();
@@ -618,8 +612,12 @@ export class DatabaseMonitoringPage {
     const res = await this.page.request.get(
       `${baseUrl}/api/${org}/db_monitoring/instances` +
         `?start_time=${now - periodSeconds * 1_000_000}&end_time=${now}`,
+      { headers: getAuthHeaders() },
     );
-    if (!res.ok()) return null;
+    if (!res.ok()) {
+      if (res.status() === 400 && /stream not found/i.test(await res.text())) return [];
+      return null;
+    }
     const body = await res.json().catch(() => null);
     return (body?.hits ?? []).map((h) => ({ system: h.db_system, instance: h.db_instance }));
   }
@@ -690,7 +688,7 @@ export class DatabaseMonitoringPage {
 
   /** A fingerprint the DATABASE reported — available with or without traces. */
   async firstServerQueryFingerprint({ periodSeconds = 3600 } = {}) {
-    const body = await this.dbmApi('server_queries', periodSeconds);
+    const body = await this.dbmApi('server_queries', periodSeconds, { strict: true });
     const hit = (body?.hits || []).find((h) => h && h.fingerprint);
     return hit ? String(hit.fingerprint) : '';
   }
@@ -704,7 +702,7 @@ export class DatabaseMonitoringPage {
    * `pgcs` lane instead of the `pg` one.
    */
   async orgHasClientVantage({ periodSeconds = 3600 } = {}) {
-    const body = await this.dbmApi('badges', periodSeconds);
+    const body = await this.dbmApi('badges', periodSeconds, { strict: true });
     const queries = body?.queries || {};
     return Boolean((queries.hits || []).length) || Number(queries.total) > 0;
   }
@@ -738,7 +736,7 @@ export class DatabaseMonitoringPage {
       { endpoint: 'activity', inst: 'db_instance', eng: 'db_system' },
     ];
     for (const c of candidates) {
-      const body = await this.dbmApi(c.endpoint, periodSeconds, { system: null });
+      const body = await this.dbmApi(c.endpoint, periodSeconds, { system: null, strict: true });
       const hit = (body?.hits || []).find((h) => h && h[c.inst]);
       if (hit) {
         return {
@@ -761,7 +759,7 @@ export class DatabaseMonitoringPage {
    * Read from the deadlocks feed, which names a database per event.
    */
   async firstNamespaceFromApi({ periodSeconds = 3600 } = {}) {
-    const body = await this.dbmApi('deadlocks', periodSeconds, { system: null });
+    const body = await this.dbmApi('deadlocks', periodSeconds, { system: null, strict: true });
     const hit = (body?.hits || []).find((h) => h && h.db_namespace);
     return hit ? String(hit.db_namespace) : '';
   }
@@ -784,15 +782,16 @@ export class DatabaseMonitoringPage {
       end_time: String(now),
       ...Object.fromEntries(Object.entries(params).filter(([, v]) => v)),
     });
-    const auth = Buffer.from(
-      `${process.env['ZO_ROOT_USER_EMAIL'] || ''}:${process.env['ZO_ROOT_USER_PASSWORD'] || ''}`,
-    ).toString('base64');
     try {
       const res = await this.page.request.get(
         `${baseUrl}/api/${org}/db_monitoring/${endpoint}?${qs}`,
-        { timeout: 30000, headers: { Authorization: `Basic ${auth}` } },
+        { timeout: 30000, headers: getAuthHeaders() },
       );
-      if (!res.ok()) return null;
+      if (!res.ok()) {
+        // An org no collector ever fed has no DBM stream: that is zero rows, not an unknown.
+        if (res.status() === 400 && /stream not found/i.test(await res.text())) return 0;
+        return null;
+      }
       const body = await res.json();
       if (typeof body.total === 'number') return body.total;
       return Array.isArray(body.hits) ? body.hits.length : null;
@@ -808,26 +807,37 @@ export class DatabaseMonitoringPage {
    * `{ system: null }` omits the filter entirely — required when the point of
    * the call is to DISCOVER which engine this org holds.
    */
-  async dbmApi(endpoint, periodSeconds = 3600, { system = 'postgresql' } = {}) {
+  async dbmApi(endpoint, periodSeconds = 3600, { system = 'postgresql', strict = false } = {}) {
     const org = process.env['ORGNAME'] || 'default';
     const baseUrl = (process.env['ZO_BASE_URL'] || '').replace(/\/+$/, '');
     const now = Date.now() * 1000;
-    const auth = Buffer.from(
-      `${process.env['ZO_ROOT_USER_EMAIL'] || ''}:${process.env['ZO_ROOT_USER_PASSWORD'] || ''}`,
-    ).toString('base64');
     const url =
       `${baseUrl}/api/${org}/db_monitoring/${endpoint}` +
       `?start_time=${now - periodSeconds * 1e6}&end_time=${now}` +
       (system ? `&system=${encodeURIComponent(system)}` : '');
+    let res;
     try {
-      const res = await this.page.request.get(url, {
+      res = await this.page.request.get(url, {
         timeout: 30000,
-        headers: { Authorization: `Basic ${auth}` },
+        headers: getAuthHeaders(),
       });
-      return res.ok() ? await res.json() : null;
-    } catch {
+    } catch (e) {
+      if (strict) throw new Error(`GET db_monitoring/${endpoint} failed: ${e.message}`);
       return null;
     }
+    if (res.ok()) {
+      try {
+        return await res.json();
+      } catch (e) {
+        if (strict) throw new Error(`GET db_monitoring/${endpoint} answered a non-JSON body: ${e.message}`);
+        return null;
+      }
+    }
+    if (!strict) return null;
+    const text = await res.text().catch(() => '');
+    // Strict probes decide skips, so only a missing DBM stream or column may read as empty; any other failure fails the test.
+    if (/stream not found|no field named/i.test(text)) return { hits: [] };
+    throw new Error(`GET db_monitoring/${endpoint} answered HTTP ${res.status()}: ${text.slice(0, 200)}`);
   }
 
   /**

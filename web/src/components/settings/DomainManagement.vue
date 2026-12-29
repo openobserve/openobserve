@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           control-at="end"
           :loading="!loaded"
           :label="t('settings.domainManagement.claimParserLabel')"
+          data-field="claim_parser"
           data-test="domain-management-claim-parser-row"
         >
           <template #description>
@@ -71,10 +72,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="plain"
         :title="t('settings.domainManagement.restrictionsTitle')"
         :description="t('settings.domainManagement.restrictionsDesc')"
+        data-field="domain_restrictions"
         data-test="domain-management-domain-restrictions-title"
       >
         <div class="flex flex-col gap-3">
-          <div>
+          <div data-field="new_domain">
             <label
               :for="NEW_DOMAIN_INPUT_ID"
               class="o-input-label text-compact text-input-label-text mb-1 block leading-tight font-medium"
@@ -255,9 +257,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OFormSection>
 
       <OFormSection
+        v-if="isMetaOrg"
         variant="plain"
         :title="t('settings.signInMethods.tab')"
         :description="t('settings.signInMethods.sectionDesc')"
+        data-field="sign_in_methods"
         data-test="domain-management-sign-in-methods-title"
       >
         <div class="h-144 overflow-hidden">
@@ -434,6 +438,7 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -517,6 +522,7 @@ const pendingRemoveEmail = ref<{
 const shownRemoveEmail = ref({ email: "", blocked: false });
 const store = useStore();
 const router = useRouter();
+const { isMetaOrg } = useIsMetaOrg();
 const logsLock = useLicenseLock("logs");
 
 // Domain settings live on the meta org, not the selected one.

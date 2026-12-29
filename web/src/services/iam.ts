@@ -58,11 +58,6 @@ export const getRoles = (org_identifier: string, options?: { targetOrg?: string 
   return http().get<string[]>(url);
 };
 
-export const getRole = (role_id: string, org_identifier: string) => {
-  const url = `/api/${org_identifier}/roles/${role_id}`;
-  return http().get(url);
-};
-
 export const deleteRole = (role_id: string, org_identifier: string) => {
   const url = `/api/${org_identifier}/roles/${role_id}`;
   return http().delete(url);
@@ -96,19 +91,6 @@ export const getRoleUsers = (role_name: string, org_identifier: string) => {
 };
 
 // ----------- Permissions -------------
-
-export const getResourcePermission = ({
-  role_name,
-  org_identifier,
-  resource,
-}: {
-  role_name: string;
-  org_identifier: string;
-  resource: string;
-}) => {
-  const url = `/api/${org_identifier}/roles/${role_name}/permissions/${resource}`;
-  return http().get(url);
-};
 
 export const getAllRolePermissions = ({
   role_name,

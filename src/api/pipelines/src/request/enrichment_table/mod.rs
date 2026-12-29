@@ -23,7 +23,7 @@ use config::{
     SIZE_IN_MB,
     utils::{schema::format_stream_name, ssrf_guard::SsrfGuard},
 };
-use enrichment_data::enrichment_table::{extract_multipart, save_enrichment_data};
+use enrichment_data::enrichment_table::{extract_multipart, save_enrichment_data_as};
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -46,6 +46,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("table_name" = String, Path, description = "Table name"),
+        ("security_list" = Option<bool>, Query, description = "Record a threat-intel-named table as a Security list, so the list rules apply to it"),
     ),
     responses(
         (status = StatusCode::CREATED, description = "Saved enrichment table", body = MetaHttpResponse),
@@ -78,31 +79,29 @@ pub async fn save_enrichment_table(
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
     #[cfg(feature = "enterprise")]
-    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
-        openobserve_core::security::try_intel_list_write_allowed(
-            &org_id,
-            &user_email.user_id,
-            &table_name,
-            "POST",
-        )
-        .await,
-        openobserve_core::security::INTEL_LIST_REFUSED,
-    ) {
-        return res;
-    }
-    #[cfg(feature = "enterprise")]
-    {
+    let authorized_existing = {
         let has_url_jobs =
             match db::enrichment_table::get_url_jobs_for_table(&org_id, &table_name).await {
                 Ok(jobs) => !jobs.is_empty(),
                 Err(e) => return MetaHttpResponse::internal_error(e.to_string()),
             };
+        let exists = match table_exists(&org_id, &table_name, has_url_jobs).await {
+            Ok(exists) => exists,
+            Err(res) => return res,
+        };
+        if let Err(res) = guard_intel_list(&org_id, &user_email.user_id, &table_name, exists).await
+        {
+            return res;
+        }
         if let Some(refused) =
-            upload_refusal(&org_id, &user_email.user_id, &table_name, has_url_jobs).await
+            upload_refusal(&org_id, &user_email.user_id, &table_name, exists).await
         {
             return refused;
         }
-    }
+        Some(exists)
+    };
+    #[cfg(not(feature = "enterprise"))]
+    let authorized_existing = None;
 
     // Reject if a URL enrichment already exists with this name
     // to prevent cross-type silent overwrite
@@ -160,10 +159,24 @@ pub async fn save_enrichment_table(
                 None => false,
             };
 
+            let security_list = match security_list_requested(&query, &table_name) {
+                Ok(requested) => requested,
+                Err(res) => return res,
+            };
+
             // Extract multipart data using axum's Multipart
             match extract_multipart(payload, append_data).await {
                 Ok(json_record) => {
-                    match save_enrichment_data(&org_id, &table_name, json_record, append_data).await
+                    // The rights were checked for the table as it was; the save re-checks it.
+                    match save_enrichment_data_as(
+                        &org_id,
+                        &table_name,
+                        json_record,
+                        append_data,
+                        authorized_existing,
+                        security_list,
+                    )
+                    .await
                     {
                         Ok(resp) => resp,
                         Err(e) => MetaHttpResponse::internal_error(e.to_string()),
@@ -237,6 +250,7 @@ pub struct EnrichmentTableUrlRequest {
         ("org_id" = String, Path, description = "Organization name"),
         ("table_name" = String, Path, description = "Table name"),
         ("append" = Option<bool>, Query, description = "Whether to append data to existing table (default: false)"),
+        ("security_list" = Option<bool>, Query, description = "Record a threat-intel-named table as a Security list, so the list rules apply to it"),
     ),
     request_body(
         content = EnrichmentTableUrlRequest,
@@ -260,7 +274,7 @@ pub async fn save_enrichment_table_from_url(
     Json(body): Json<EnrichmentTableUrlRequest>,
 ) -> Response {
     use config::meta::enrichment_table::{EnrichmentTableStatus, EnrichmentTableUrlJob};
-    use db::enrichment_table::{delete_url_job, get_url_jobs_for_table, save_url_job};
+    use db::enrichment_table::{get_url_jobs_for_table, save_url_jobs_as};
     use enrichment_data::enrichment_table::url_processor::trigger_url_job_processing;
 
     let request_body = body;
@@ -286,6 +300,11 @@ pub async fn save_enrichment_table_from_url(
 
     // Extract replace_failed from request body
     let replace_failed = request_body.replace_failed;
+    let security_list =
+        match security_list_requested(&query, &format_stream_name(table_name.trim().to_string())) {
+            Ok(requested) => requested,
+            Err(res) => return res,
+        };
 
     // ===== INPUT VALIDATION =====
     // We validate all inputs before doing any database operations to fail fast
@@ -309,23 +328,16 @@ pub async fn save_enrichment_table_from_url(
         if let Err(err_msg) = SsrfGuard::validate_url_with_config(&request_body.url) {
             return MetaHttpResponse::bad_request(err_msg);
         }
+        #[cfg(not(feature = "enterprise"))]
+        if config::meta::secret_refs::mentions_secrets(&request_body.url) {
+            return MetaHttpResponse::bad_request(
+                "A {{secrets.NAME}} reference in a URL needs the secret store",
+            );
+        }
     }
 
     // Format the table name to normalize it (lowercase, replace special chars)
     let table_name = format_stream_name(table_name.trim().to_string());
-    #[cfg(feature = "enterprise")]
-    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
-        openobserve_core::security::try_intel_list_write_allowed(
-            &org_id,
-            &user_email.user_id,
-            &table_name,
-            "POST",
-        )
-        .await,
-        openobserve_core::security::INTEL_LIST_REFUSED,
-    ) {
-        return res;
-    }
     if let Some(violation) = infra::file_list::stream_key_violation(
         &org_id,
         config::meta::stream::StreamType::EnrichmentTables,
@@ -349,11 +361,28 @@ pub async fn save_enrichment_table_from_url(
         }
     };
     #[cfg(feature = "enterprise")]
+    let authorized_existing =
+        match table_exists(&org_id, &table_name, !existing_jobs.is_empty()).await {
+            Ok(exists) => exists,
+            Err(res) => return res,
+        };
+    #[cfg(feature = "enterprise")]
+    if let Err(res) = guard_intel_list(
+        &org_id,
+        &user_email.user_id,
+        &table_name,
+        authorized_existing,
+    )
+    .await
+    {
+        return res;
+    }
+    #[cfg(feature = "enterprise")]
     if let Some(refused) = upload_refusal(
         &org_id,
         &user_email.user_id,
         &table_name,
-        !existing_jobs.is_empty(),
+        authorized_existing,
     )
     .await
     {
@@ -429,6 +458,10 @@ pub async fn save_enrichment_table_from_url(
     // 1. resume=true: Resume a specific failed job from last byte position
     // 2. retry=true: Retry all existing jobs from scratch (reset their state)
     // 3. Neither: Update mode - replace all jobs with this new URL
+
+    // Update mode without append replaces the table's jobs, in the same transaction as the save.
+    let replace_existing =
+        !resume && !retry && !replace_failed && !append_data && !existing_jobs.is_empty();
 
     let jobs_to_save: Vec<EnrichmentTableUrlJob> = if resume {
         // ===== SCENARIO 1: RESUME =====
@@ -540,20 +573,6 @@ pub async fn save_enrichment_table_from_url(
             table_name
         );
 
-        // Delete all existing job records if in replace mode
-        if !append_data
-            && !existing_jobs.is_empty()
-            && let Err(e) = delete_url_job(&org_id, &table_name).await
-        {
-            log::error!(
-                "[ENRICHMENT::URL] Failed to delete existing jobs for {}/{}: {}",
-                org_id,
-                table_name,
-                e
-            );
-            // Continue anyway - we'll create the new job
-        }
-
         vec![EnrichmentTableUrlJob::new(
             org_id.clone(),
             table_name.clone(),
@@ -562,14 +581,32 @@ pub async fn save_enrichment_table_from_url(
         )]
     };
 
+    #[cfg(feature = "enterprise")]
+    let user_id = user_email.user_id.as_str();
+    #[cfg(not(feature = "enterprise"))]
+    let user_id = "";
+
     // ===== CHECK RANGE REQUEST SUPPORT & PERSIST JOBS =====
-    // For each job, check Range support (if needed) and save to database
-    let mut saved_job_count = 0;
+    // For each job, check Range support (if needed), then save them all to the database
+    let mut jobs = Vec::with_capacity(jobs_to_save.len());
     for mut job in jobs_to_save {
         // Check Range support only for new jobs (not resume or retry)
         // Resume: already has cached value
         // Retry: already checked before, reuse the value
         if !resume && !retry {
+            // The probe resolves the URL's refs, so the caller's use right is checked first.
+            #[cfg(feature = "enterprise")]
+            if let Err(e) =
+                o2_enterprise::enterprise::secret_refs::enrichment_url::validate_unsaved(
+                    &org_id,
+                    user_id,
+                    &table_name,
+                    &job.url,
+                )
+                .await
+            {
+                return openobserve_core::http::secret_ref_response(e.as_str(), &e.to_string());
+            }
             let supports_range = {
                 use enrichment_data::enrichment_table::url_processor::check_range_support_for_url;
                 match check_range_support_for_url(&job.url, &org_id, &table_name).await {
@@ -600,21 +637,41 @@ pub async fn save_enrichment_table_from_url(
             job.supports_range = supports_range;
         }
 
-        // ===== PERSIST JOB TO DATABASE =====
-        // Save job to database before triggering processing.
-        // This ordering is critical - see comments in original single-job flow.
-        if let Err(e) = save_url_job(&job).await {
-            log::error!(
-                "[ENRICHMENT::URL] Failed to save job {} for {}/{}: {}",
-                job.id,
-                org_id,
-                table_name,
-                e
-            );
-            return MetaHttpResponse::internal_error("Failed to save job");
-        }
+        jobs.push(job);
+    }
 
-        saved_job_count += 1;
+    // ===== PERSIST JOBS TO DATABASE =====
+    // The probe above gives another request time to create or delete the list, so re-check it.
+    #[cfg(feature = "enterprise")]
+    let lock = match unchanged_list(&org_id, &table_name, authorized_existing).await {
+        Ok(lock) => lock,
+        Err(res) => return res,
+    };
+    let mut saved = save_url_jobs_as(user_id, &org_id, &table_name, &jobs, replace_existing).await;
+    // The feed reads the marker when it runs, so it is recorded before the job is triggered.
+    if saved.is_ok() && security_list {
+        saved = enrichment_data::enrichment_table::list_marker::mark(&org_id, &table_name).await;
+    }
+    #[cfg(feature = "enterprise")]
+    if let Some(lock) = lock {
+        lock.release().await;
+    }
+    if let Err(e) = saved {
+        #[cfg(feature = "enterprise")]
+        if let Some(code) = e.downcast_ref::<o2_enterprise::enterprise::secret_store::SecretError>()
+        {
+            return openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string());
+        }
+        log::error!(
+            "[ENRICHMENT::URL] Failed to save jobs for {}/{}: {}",
+            org_id,
+            table_name,
+            e
+        );
+        return MetaHttpResponse::internal_error("Failed to save job");
+    }
+    let saved_job_count = jobs.len();
+    for job in &jobs {
         log::info!(
             "[ENRICHMENT::URL] Saved job {} for {}/{} (URL: {})",
             job.id,
@@ -698,6 +755,31 @@ pub async fn get_all_enrichment_table_statuses(
     #[cfg(not(feature = "enterprise"))]
     let permitted_tables: Option<Vec<String>> = None;
 
+    // One list call, so the write check never loops per table; it ignores `list_only_permitted`
+    // because a reader must never see the literal URL.
+    #[cfg(feature = "enterprise")]
+    let writable_tables: Option<Vec<String>> = {
+        use o2_openfga::meta::mapping::OFGA_MODELS;
+
+        match db::authz::list_permitted_objects(
+            &org_id,
+            &_user_email.user_id,
+            "PUT",
+            OFGA_MODELS
+                .get("enrichment_tables")
+                .map_or("enrichment_tables", |model| model.key),
+        )
+        .await
+        {
+            Ok(table_list) => table_list,
+            Err(e) => {
+                return openobserve_core::authz::unavailable::list_error_response(&e);
+            }
+        }
+    };
+    #[cfg(not(feature = "enterprise"))]
+    let writable_tables: Option<Vec<String>> = None;
+
     // ===== FETCH ALL URL JOBS FOR THIS ORG =====
     // This returns all URL-based enrichment table jobs in a single query.
     // Much more efficient than N separate queries for N tables.
@@ -733,7 +815,10 @@ pub async fn get_all_enrichment_table_statuses(
                 Vec<config::meta::enrichment_table::EnrichmentTableUrlJob>,
             > = HashMap::new();
 
-            for job in filtered_jobs {
+            for mut job in filtered_jobs {
+                if !may_write(writable_tables.as_deref(), &org_id, &job.table_name) {
+                    job.url = reader_url(&job.url);
+                }
                 job_map
                     .entry(job.table_name.clone())
                     .or_insert_with(Vec::new)
@@ -753,28 +838,112 @@ pub async fn get_all_enrichment_table_statuses(
     }
 }
 
+/// The `security_list` flag the Security pages send, refused on a table without an intel name.
+fn security_list_requested(
+    query: &HashMap<String, String>,
+    table_name: &str,
+) -> Result<bool, Response> {
+    let requested = query
+        .get("security_list")
+        .is_some_and(|v| v.parse::<bool>().unwrap_or(false));
+    if requested && !enrichment_data::enrichment_table::write_lock::is_guarded(table_name) {
+        return Err(MetaHttpResponse::bad_request(format!(
+            "{table_name} is not a threat-intel list name"
+        )));
+    }
+    Ok(requested)
+}
+
+/// Whether the writable list (`None`: no RBAC filter) covers `table`.
+fn may_write(writable: Option<&[String]>, org_id: &str, table: &str) -> bool {
+    writable.is_none_or(|tables| {
+        tables.contains(&format!("enrichment_table:_all_{org_id}"))
+            || tables.contains(&format!("enrichment_table:{table}"))
+    })
+}
+
+/// A job URL as a reader without the write right sees it: the origin and the names of its refs,
+/// never the literal path, query or username.
+fn reader_url(url: &str) -> String {
+    // The fetcher's parser decides where the path starts (`\` too), so the origin comes from it.
+    let origin = match url::Url::parse(url).map(|parsed| parsed.origin()) {
+        Ok(origin @ url::Origin::Tuple(..)) => origin.ascii_serialization(),
+        _ => String::new(),
+    };
+    let names: Vec<String> = config::meta::secret_refs::parse_refs(url)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|token| format!("{{{{secrets.{}}}}}", token.name))
+        .collect();
+    if names.is_empty() {
+        origin
+    } else {
+        format!("{origin} ({})", names.join(", "))
+    }
+}
+
+/// Refuses creating or editing a threat-intel list without its Security grant, naming which.
+#[cfg(feature = "enterprise")]
+async fn guard_intel_list(
+    org_id: &str,
+    user_id: &str,
+    table_name: &str,
+    exists: bool,
+) -> Result<(), Response> {
+    use o2_enterprise::enterprise::security::intel::ListChange;
+
+    if !o2_enterprise::enterprise::security::intel::is_intel_list(table_name) {
+        return Ok(());
+    }
+    let change = if exists {
+        ListChange::Edit
+    } else {
+        ListChange::Create
+    };
+    openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::security::try_intel_list_write_allowed(
+            org_id,
+            user_id,
+            table_name,
+            change.method(),
+        )
+        .await,
+        change.refusal(),
+    )
+}
+
+/// A table with URL jobs exists before its first download lands any data.
+#[cfg(feature = "enterprise")]
+async fn table_exists(
+    org_id: &str,
+    table_name: &str,
+    has_url_jobs: bool,
+) -> Result<bool, Response> {
+    if has_url_jobs {
+        return Ok(true);
+    }
+    match infra::schema::get(
+        org_id,
+        table_name,
+        config::meta::stream::StreamType::EnrichmentTables,
+    )
+    .await
+    {
+        Ok(schema) => Ok(!schema.fields().is_empty()),
+        Err(e) => Err(MetaHttpResponse::internal_error(e.to_string())),
+    }
+}
+
 /// Refuses an upload unless the caller may edit the stored table, or create one when none exists.
 #[cfg(feature = "enterprise")]
 async fn upload_refusal(
     org_id: &str,
     user_id: &str,
     table_name: &str,
-    has_url_jobs: bool,
+    exists: bool,
 ) -> Option<Response> {
     use crate::request::{Target, allowed};
 
-    // A table with URL jobs exists before its first download lands any data.
-    let exists = has_url_jobs
-        || match infra::schema::get(
-            org_id,
-            table_name,
-            config::meta::stream::StreamType::EnrichmentTables,
-        )
-        .await
-        {
-            Ok(schema) => !schema.fields().is_empty(),
-            Err(e) => return Some(MetaHttpResponse::internal_error(e.to_string())),
-        };
     let (target, method) = if exists {
         (Target::One(table_name), "PUT")
     } else {
@@ -787,8 +956,77 @@ async fn upload_refusal(
     .err()
 }
 
+/// The lock a list's job save holds, once the list still exists as it did when authorized.
+#[cfg(feature = "enterprise")]
+async fn unchanged_list(
+    org_id: &str,
+    table_name: &str,
+    authorized_existing: bool,
+) -> Result<Option<enrichment_data::enrichment_table::write_lock::TableWriteLock>, Response> {
+    use enrichment_data::enrichment_table::{table_exists_now, write_lock::TableWriteLock};
+
+    if !o2_enterprise::enterprise::security::intel::is_intel_list(table_name) {
+        return Ok(None);
+    }
+    let wait = std::time::Duration::from_secs(30);
+    let lock = TableWriteLock::acquire_within(org_id, table_name, wait)
+        .await
+        .map_err(|e| {
+            MetaHttpResponse::service_unavailable(format!(
+                "Threat-intel list {table_name} is being written, try again: {e}"
+            ))
+        })?;
+    let changed = match table_exists_now(org_id, table_name).await {
+        Ok(exists) => (exists != authorized_existing).then(|| {
+            MetaHttpResponse::conflict(format!(
+                "Threat-intel list {table_name} was created or deleted while this request was \
+                 checked; nothing was saved, send it again"
+            ))
+        }),
+        Err(e) => Some(MetaHttpResponse::service_unavailable(format!(
+            "Threat-intel list {table_name} could not be checked, so nothing was saved: {e}"
+        ))),
+    };
+    match changed {
+        None => Ok(Some(lock)),
+        Some(res) => {
+            lock.release().await;
+            Err(res)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reader_without_the_write_right_sees_only_the_origin_and_ref_names() {
+        use super::reader_url;
+        assert_eq!(
+            reader_url("https://u:pw@data.example.com:8443/p/{{secrets.PATH}}?k={{secrets.KEY}}"),
+            "https://data.example.com:8443 ({{secrets.PATH}}, {{secrets.KEY}})"
+        );
+        assert_eq!(
+            reader_url("https://data.example.com/export.csv?sig=literal-sig-77"),
+            "https://data.example.com"
+        );
+        let shown = reader_url("https://data.example.com/{{secrets.KEY}}/private-path?x=1");
+        assert!(!shown.contains("private-path"), "{shown}");
+        assert!(!reader_url("not a url literal-77").contains("literal-77"));
+        let shown = reader_url("https://data.example.com\\private-path/{{secrets.KEY}}");
+        assert_eq!(shown, "https://data.example.com ({{secrets.KEY}})");
+    }
+
+    #[test]
+    fn the_write_right_is_read_from_one_list() {
+        use super::may_write;
+        let one = ["enrichment_table:geo".to_string()];
+        assert!(may_write(Some(&one), "acme", "geo"));
+        assert!(!may_write(Some(&one), "acme", "ips"));
+        let all = ["enrichment_table:_all_acme".to_string()];
+        assert!(may_write(Some(&all), "acme", "ips"));
+        assert!(may_write(None, "acme", "ips"), "no RBAC filter");
+    }
+
     use super::*;
 
     #[test]
@@ -839,7 +1077,7 @@ mod tests {
         use config::meta::stream::StreamType;
         use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache, insert_latest};
 
-        use super::super::upload_refusal;
+        use super::super::{table_exists, upload_refusal};
         use crate::request::{Target, tests::grant};
 
         /// The meta store CI configures through `ZO_META_STORE`, migrated once per binary.
@@ -870,6 +1108,17 @@ mod tests {
             refusal.map(|resp| resp.status())
         }
 
+        /// The refusal the upload handler gives, which judges existence before the rights.
+        async fn refusal(
+            org: &str,
+            user: &str,
+            table: &str,
+            has_url_jobs: bool,
+        ) -> Option<axum::response::Response> {
+            let exists = table_exists(org, table, has_url_jobs).await.ok().unwrap();
+            upload_refusal(org, user, table, exists).await
+        }
+
         #[tokio::test]
         async fn uploading_to_a_stored_table_needs_its_edit_right() {
             let schema = Schema::new(vec![Field::new("k", DataType::Utf8, true)]);
@@ -880,11 +1129,11 @@ mod tests {
             );
             let (creator, editor) = creator_and_editor("ur_stored");
             assert_eq!(
-                status(upload_refusal("ur_org1", &creator, "ur_stored", false).await),
+                status(refusal("ur_org1", &creator, "ur_stored", false).await),
                 Some(StatusCode::FORBIDDEN)
             );
             assert_eq!(
-                status(upload_refusal("ur_org1", &editor, "ur_stored", false).await),
+                status(refusal("ur_org1", &editor, "ur_stored", false).await),
                 None
             );
         }
@@ -893,11 +1142,11 @@ mod tests {
         async fn a_url_table_without_data_yet_is_a_stored_table() {
             let (creator, editor) = creator_and_editor("ur_url_only");
             assert_eq!(
-                status(upload_refusal("ur_org2", &creator, "ur_url_only", true).await),
+                status(refusal("ur_org2", &creator, "ur_url_only", true).await),
                 Some(StatusCode::FORBIDDEN)
             );
             assert_eq!(
-                status(upload_refusal("ur_org2", &editor, "ur_url_only", true).await),
+                status(refusal("ur_org2", &editor, "ur_url_only", true).await),
                 None
             );
         }
@@ -909,11 +1158,11 @@ mod tests {
             }
             let (creator, editor) = creator_and_editor("ur_new");
             assert_eq!(
-                status(upload_refusal("ur_org3", &creator, "ur_new", false).await),
+                status(refusal("ur_org3", &creator, "ur_new", false).await),
                 None
             );
             assert_eq!(
-                status(upload_refusal("ur_org3", &editor, "ur_new", false).await),
+                status(refusal("ur_org3", &editor, "ur_new", false).await),
                 Some(StatusCode::FORBIDDEN)
             );
         }

@@ -302,10 +302,10 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await searchAndOpenAnalyzeButton(page);
 
     // Holding the panel queries keeps Drill down's placeholders on screen to assert.
-    const release = await pm.logsPage.delayDrillDownPanelQueries(2000);
-    await pm.logsPage.clickAnalyzeDimensionsButton();
-    await expect(page.locator(pm.logsPage.drillDownLoading).first()).toBeVisible({ timeout: 10000 });
-    await release();
+    await pm.logsPage.holdDrillDownPanelQueries(async () => {
+      await pm.logsPage.clickAnalyzeDimensionsButton();
+      await expect(page.locator(pm.logsPage.drillDownLoading).first()).toBeVisible({ timeout: 10000 });
+    });
 
     // Wait for load to complete
     await pm.logsPage.waitForAnalysisDashboardLoad();

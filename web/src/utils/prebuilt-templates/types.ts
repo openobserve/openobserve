@@ -78,6 +78,8 @@ export interface CredentialField {
   validator?: (value: string) => CredentialValidatorResult;
   /** Explicitly opts a non-secret value into `credential_*` metadata. */
   persistInMetadata?: boolean;
+  /** Fallback for scalar fields when no value is stored. */
+  defaultValue?: string;
 }
 
 /**
@@ -140,6 +142,8 @@ export interface TestResult {
   issue?: { key: string; url: string };
   /** The test sent a generic sample, so it checked the connection and not the template. */
   genericSample?: boolean;
+  /** `error` says what to check, so it is shown in place of the general status message. */
+  explained?: boolean;
 }
 
 /**

@@ -1243,7 +1243,8 @@ async fn release_realtime_claim(
 
 /// The usage row of one realtime firing, before its outcome is known.
 fn realtime_run(alert: &Alert, module_key: &str, now: i64) -> TriggerData {
-    TriggerData {
+    let siem = config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref());
+    let row = TriggerData {
         _timestamp: now,
         org: alert.org_id.to_string(),
         module: TriggerDataType::Alert,
@@ -1265,7 +1266,8 @@ fn realtime_run(alert: &Alert, module_key: &str, now: i64) -> TriggerData {
         scheduler_trace_id: None,
         time_in_queue_ms: None,
         ..Default::default()
-    }
+    };
+    crate::alerts::scheduler::handlers::siem_marked(row, siem)
 }
 
 /// Claims the alert's silence, re-creating a missing job row once; a DB error fails open.
@@ -1347,16 +1349,11 @@ fn realtime_delivery(
     if let Err(e) = outcome {
         log::error!("Failed to send notification: {e}");
     }
-    if send_holds_silence(outcome) {
+    if outcome.is_ok() {
         Firing::Sent
     } else {
         Firing::SendFailed
     }
-}
-
-/// A license denial holds the window too, or every matching request writes a history row.
-fn send_holds_silence(outcome: &Result<NotificationOutcome, AlertError>) -> bool {
-    matches!(outcome, Ok(_) | Err(AlertError::FeatureNotLicensed(_)))
 }
 
 fn silenced_realtime_trigger(
@@ -1613,35 +1610,6 @@ mod tests {
         let token = claim_realtime_floor(key, 0, floor).unwrap();
         release_realtime_floor(key, token);
         assert!(claim_realtime_floor(key, 1, floor).is_some());
-    }
-
-    #[test]
-    fn test_a_license_denial_holds_the_silence_a_failed_send_does_not() {
-        let denied = Err(crate::alerts::alert::all_workflows_failed_error(
-            1,
-            1,
-            String::new(),
-        ));
-        let failed = Err(AlertError::SendNotificationError {
-            error_message: "http 500".to_string(),
-        });
-        assert!(send_holds_silence(&denied));
-        assert!(!send_holds_silence(&failed));
-        assert!(send_holds_silence(&Ok(NotificationOutcome::default())));
-
-        // A zero silence still floors, so a denial cannot write one row per request.
-        let alert = Alert::default();
-        assert_eq!(alert.trigger_condition.silence, 0);
-        let mut run = realtime_row();
-        record_realtime_delivery(&mut run, &denied);
-        assert_eq!(
-            run.error.as_deref(),
-            Some(crate::alerts::alert::WORKFLOWS_UNLICENSED_REASON)
-        );
-        assert_eq!(
-            alert.trigger_condition.effective_silence_micros(),
-            TriggerCondition::min_silence_micros()
-        );
     }
 
     #[test]
@@ -2404,5 +2372,18 @@ mod tests {
                 "{status:?}: {res:?}"
             );
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_realtime_run_of_a_siem_detection_is_a_siem_run() {
+        let mut alert = Alert::default();
+        assert_eq!(realtime_run(&alert, "k", 1).siem, None);
+        alert.context_attributes = Some(
+            [("siem".to_string(), "true".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(realtime_run(&alert, "k", 1).siem, Some(true));
     }
 }

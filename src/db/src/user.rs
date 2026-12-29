@@ -596,6 +596,8 @@ async fn store_record(
         log::error!("[SSO] releasing the unmade sign-up row of {email} failed: {e}");
     }
     added.map_err(|e| anyhow::anyhow!("Error adding user: {e}"))?;
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::support_session::user_added(&email).await;
     let _ = put_into_db_coordinator(&key, Bytes::new(), true, None).await;
     // A failed announce already untrusts this node's binding cache; the user row stays.
     if sign_up.is_some()

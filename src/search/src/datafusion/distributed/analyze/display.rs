@@ -27,11 +27,6 @@ impl<'a> DisplayableExecutionPlan<'a> {
     }
 
     pub fn indent(&self, verbose: bool) -> impl fmt::Display + 'a {
-        let format_type = if verbose {
-            DisplayFormatType::Verbose
-        } else {
-            DisplayFormatType::Default
-        };
         struct Wrapper<'a> {
             format_type: DisplayFormatType,
             plan: &'a dyn ExecutionPlan,
@@ -46,6 +41,12 @@ impl<'a> DisplayableExecutionPlan<'a> {
                 visit_plan(self.plan, &mut visitor)
             }
         }
+
+        let format_type = if verbose {
+            DisplayFormatType::Verbose
+        } else {
+            DisplayFormatType::Default
+        };
         Wrapper {
             format_type,
             plan: self.inner,

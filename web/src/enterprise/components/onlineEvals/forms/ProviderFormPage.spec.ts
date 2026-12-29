@@ -14,6 +14,7 @@ import ProviderFormPage from "./ProviderFormPage.vue";
 import onlineEvalsService from "@/services/online-evals.service";
 import analytics from "@/services/product_analytics";
 import i18n from "@/locales";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 vi.mock("@/services/online-evals.service", async (importOriginal) => {
@@ -160,6 +161,27 @@ describe("ProviderFormPage", () => {
     expect(oform(wrapper).form.state.isValid).toBe(true);
   });
 
+  describe("opened on a provider type from Command K", () => {
+    it("starts a new provider on the named type", () => {
+      wrapper = createWrapper({ providerType: "ollama" });
+      expect(oform(wrapper).form.state.values.providerType).toBe("ollama");
+    });
+
+    it("falls back to OpenAI for a type the form does not offer", () => {
+      wrapper = createWrapper({ providerType: "nope" });
+      expect(oform(wrapper).form.state.values.providerType).toBe("openai");
+    });
+
+    it("leaves an edited record on its own type", () => {
+      wrapper = createWrapper({
+        mode: "edit",
+        providerType: "ollama",
+        row: { id: "p", name: "Existing", provider_type: "anthropic", default_model: "m" },
+      });
+      expect(oform(wrapper).form.state.values.providerType).toBe("anthropic");
+    });
+  });
+
   describe("edit mode", () => {
     const row: any = {
       id: "prov-1",
@@ -284,5 +306,31 @@ describe("ProviderFormPage", () => {
         );
       });
     });
+  });
+});
+
+describe("ProviderFormPage secret refs", () => {
+  let wrapper: any;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (onlineEvalsService.providers.create as any).mockResolvedValue({});
+  });
+  afterEach(() => wrapper?.unmount());
+
+  it("saves a picked API key as a reference checked against the endpoint", async () => {
+    wrapper = createWrapper();
+    setField(wrapper, "name", "Prod OpenAI");
+    setField(wrapper, "defaultModel", "gpt-4o-mini");
+    setField(wrapper, "endpoint", "https://api.openai.com/v1");
+    await flushPromises();
+    const p = wrapper.findComponent(SecretPicker);
+    expect(p.props("dataTest")).toBe("provider-form-api-key-input-picker");
+    expect(p.props("destinationUrl")).toBe("https://api.openai.com/v1");
+    p.vm.$emit("pick", "OPENAI_KEY");
+    await submit(wrapper);
+    expect(onlineEvalsService.providers.create).toHaveBeenCalledWith(
+      "test-org",
+      expect.objectContaining({ authConfig: { api_key: "{{secrets.OPENAI_KEY}}" } }),
+    );
   });
 });

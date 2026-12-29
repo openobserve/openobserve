@@ -65,7 +65,8 @@ const props = defineProps<{
   savedAt: number;
   entityLabel: I18nText;
   title?: I18nText;
-  changedOnServer?: boolean;
+  /** "refused": the draft's save sends its revision, so the server refuses it rather than replacing. */
+  changedOnServer?: boolean | "refused";
   credentialsNotSaved?: boolean;
   notKeptFields?: I18nText[];
   /** The item has a server-side draft of its own, so the copy avoids the word "draft". */
@@ -97,15 +98,24 @@ const credentialsNote = computed(() => {
     : t("common.editorDraft.credentialsNotSaved");
 });
 
+const changedOnServerText = (entity: I18nText): I18nText => {
+  if (props.changedOnServer === "refused") {
+    return props.serverDraftItem
+      ? t("common.editorDraft.changedOnServerRefusedInBrowser", { entity })
+      : t("common.editorDraft.changedOnServerRefused", { entity });
+  }
+  return props.serverDraftItem
+    ? t("common.editorDraft.changedOnServerInBrowser", { entity })
+    : t("common.editorDraft.changedOnServer", { entity });
+};
+
 const notices = computed(() => {
   const entity = props.entityLabel;
   const list: { id: string; text: I18nText }[] = [];
   if (props.changedOnServer) {
     list.push({
       id: "editor-draft-changed-on-server",
-      text: props.serverDraftItem
-        ? t("common.editorDraft.changedOnServerInBrowser", { entity })
-        : t("common.editorDraft.changedOnServer", { entity }),
+      text: changedOnServerText(entity),
     });
   }
   if (props.credentialsNotSaved) {

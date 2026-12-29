@@ -364,18 +364,6 @@ describe("ErrorsDashboard", () => {
       // Assert
       expect(wrapper.vm.variablesData).toHaveProperty("values");
     });
-
-    it("allows direct modification of variablesData", () => {
-      // Arrange
-      wrapper = createWrapper();
-      const newData = { isVariablesLoading: false, values: ["test"] };
-
-      // Act
-      wrapper.vm.variablesData = newData;
-
-      // Assert
-      expect(wrapper.vm.variablesData).toEqual(newData);
-    });
   });
 
   describe("settings management", () => {

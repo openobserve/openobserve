@@ -17,8 +17,6 @@ import { escapeSqlString, histogramKeyToMicros, issueKey } from "@/utils/rum/err
 
 /** Max issue rows fetched per run (applied via the search payload size). */
 export const ISSUES_LIMIT = 200;
-/** Trend sparklines are fetched only for the top N issues by impact. */
-export const TREND_TOP_N = 20;
 /** Messages longer than this are dropped from the trends IN(...) list. */
 export const MAX_TREND_MESSAGE_LEN = 4096;
 

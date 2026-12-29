@@ -28,6 +28,7 @@ import { addVariable, editTab, updateDashboard } from "@/utils/commons";
 import { fillField } from "@/test/unit/helpers/fillField";
 import { dashboardSettingsBase } from "@/components/dashboards/settings/dashboardSettingsDraft";
 import type { DashboardSettingsDraft } from "@/components/dashboards/settings/dashboardSettingsDraft";
+import type { AnnotationSource } from "@/ts/interfaces/dashboard";
 import { byTest, inDialog } from "@/test/unit/helpers/draftDom";
 import DashboardSettings from "./DashboardSettings.vue";
 
@@ -44,6 +45,7 @@ interface FixtureDashboard {
   variables: { list: Record<string, unknown>[]; showDynamicFilters: boolean };
   tabs: FixtureTab[];
   defaultDatetimeDuration: { type: string; relativeTimePeriod: string };
+  annotationSources?: AnnotationSource[];
 }
 
 const db = vi.hoisted(() => ({
@@ -75,16 +77,23 @@ vi.mock("@/utils/commons", () => ({
 vi.mock("@/composables/dashboard/useDashboardSaveConflict", () => ({
   useDashboardSaveConflict: () => ({ isConflict: () => false, openConflict: vi.fn() }),
 }));
+const getStream = vi.hoisted(() => vi.fn());
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
-    getStreams: vi.fn(async () => ({ list: [] })),
-    getStream: vi.fn(async () => ({ schema: [] })),
+    getStreams: vi.fn(async () => ({ list: [{ name: "deploys" }] })),
+    getStream,
   }),
 }));
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
-vi.mock("@/components/dashboards/settings/AnnotationSettings.vue", () => ({
-  default: { name: "AnnotationSettings", template: "<div />" },
+// Monaco does not run under jsdom.
+vi.mock("@/components/QueryEditor.vue", () => ({
+  default: { name: "QueryEditor", props: ["query"], template: "<div />" },
 }));
+const annotationSearch = vi.hoisted(() => vi.fn());
+vi.mock("@/composables/useStreamingSearch", async () => {
+  const { streamSearchMock } = await import("@/test/unit/helpers/streamSearch");
+  return { default: () => streamSearchMock(annotationSearch) };
+});
 
 const scope: EditorDraftScope = {
   kind: "dashboard_settings",
@@ -121,6 +130,7 @@ const generalDraft = (title: string): DashboardSettingsDraft => ({
   },
   variable: null,
   tabRename: null,
+  annotation: null,
 });
 
 const store = createStore({
@@ -132,7 +142,7 @@ const store = createStore({
     selectedOrganization: { identifier: "test-org" },
     userInfo: { email: "me@x.io" },
     zoConfig: { min_auto_refresh_interval: 5 },
-    organizationData: { allDashboardData: {} },
+    organizationData: { allDashboardData: {}, organizationSettings: { scrape_interval: 15 } },
   },
 });
 
@@ -575,5 +585,207 @@ describe("DashboardSettings drafts", () => {
     expect(db.server.variables.list.map((v) => v.name)).toContain("env");
     expect(open.value).toBe(false);
     expect(readEditorDraft(scope)).toBeNull();
+  });
+
+  describe("annotation sources", () => {
+    const deploys: AnnotationSource = {
+      id: "deploys",
+      name: "Deploys",
+      color: "#34d399",
+      enabled: true,
+      mode: "builder",
+      streamType: "logs",
+      stream: "deploys",
+      filters: { filterType: "group", logicalOperator: "AND", conditions: [] },
+      title: "{service}",
+    };
+    const annotationTab = "dashboard-settings-annotation-tab";
+    const nameField = "dashboard-annotation-source-name";
+    const titleField = "dashboard-annotation-source-title";
+
+    beforeEach(() => {
+      annotationSearch.mockReset().mockResolvedValue([]);
+      getStream.mockReset().mockResolvedValue({ schema: [{ name: "service", type: "Utf8" }] });
+      db.server.annotationSources = [clone(deploys)];
+    });
+
+    const openAdd = async () => {
+      await openTab(annotationTab);
+      await click(byTest("dashboard-annotation-source-add"));
+    };
+    const openEdit = async () => {
+      await openTab(annotationTab);
+      await click(byTest("dashboard-annotation-source-edit-deploys"));
+    };
+
+    it("asks before closing over a new source, and Continue reopens its form", async () => {
+      await mountSettings();
+      await openAdd();
+      await fillField(nameField, "Releases");
+
+      await closeDrawer();
+      expect(byTest("editor-draft-leave-dialog")).not.toBeNull();
+      expect(open.value).toBe(true);
+      await leave("o-dialog-secondary-btn");
+      expect(draftData()).toMatchObject({
+        tab: "annotationSettings",
+        annotation: { sourceId: null, values: { name: "Releases" } },
+      });
+
+      await reopen();
+      await click(byTest("editor-draft-continue"));
+      expect(fieldValue(nameField)).toBe("Releases");
+    });
+
+    it("does not ask over a form that was only opened, or typed back to what is saved", async () => {
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "changed");
+      await fillField(titleField, "{service}");
+      await closeDrawer();
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+      expect(open.value).toBe(false);
+    });
+
+    it("does not ask after a look at Custom SQL, which fills in a query the source never saves", async () => {
+      await mountSettings();
+      await openEdit();
+      await click(byTest("dashboard-annotation-source-mode-sql"));
+      await click(byTest("dashboard-annotation-source-mode-builder"));
+      await closeDrawer();
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+      expect(open.value).toBe(false);
+    });
+
+    it("leave Save waits for the stream's fields before it checks the source", async () => {
+      let answer: (_result: object) => void = () => undefined;
+      getStream.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "{service} released");
+      await closeDrawer();
+      await leave("editor-draft-leave-save");
+      // Long enough for a check that did not wait to have sent its query.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(annotationSearch).not.toHaveBeenCalled();
+
+      answer({ schema: [{ name: "service", type: "Utf8" }] });
+      await vi.waitFor(() => expect(open.value).toBe(false));
+      expect(db.server.annotationSources?.[0].title).toBe("{service} released");
+    });
+
+    it("brings a source back without a panel that was deleted meanwhile", async () => {
+      const panel = (id: string) => ({ id, type: "line", title: id });
+      db.server.tabs = [
+        { tabId: "t1", name: "Overview", panels: [panel("p1")] },
+        { tabId: "t2", name: "Errors", panels: [panel("p2")] },
+      ] as FixtureDashboard["tabs"];
+      db.server.annotationSources = [{ ...clone(deploys), panels: ["p1", "p2"] }];
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "{service} released");
+      await openTab("dashboard-settings-general-tab");
+      db.server.tabs = db.server.tabs!.slice(0, 1);
+      await openTab(annotationTab);
+
+      expect(fieldValue(titleField)).toBe("{service} released");
+      await click(byTest("dashboard-annotation-source-save"));
+      await vi.waitFor(() => expect(updateDashboard).toHaveBeenCalledTimes(1));
+      expect(db.server.annotationSources?.[0].panels).toEqual(["p1"]);
+    });
+
+    it("keeps a source edit while another settings tab is shown", async () => {
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "{service} released");
+      await openTab("dashboard-settings-general-tab");
+      await openTab(annotationTab);
+      expect(fieldValue(titleField)).toBe("{service} released");
+      expect(fieldValue(nameField)).toBe("Deploys");
+    });
+
+    it("leave Save checks and saves the edited source, then closes", async () => {
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "{service} released");
+      await closeDrawer();
+      await leave("editor-draft-leave-save");
+
+      await vi.waitFor(() => expect(open.value).toBe(false));
+      expect(annotationSearch).toHaveBeenCalledTimes(1);
+      expect(db.server.annotationSources?.[0].title).toBe("{service} released");
+      expect(readEditorDraft(scope)).toBeNull();
+    });
+
+    it("leave Save stays on the form when the source does not validate", async () => {
+      await mountSettings();
+      await openAdd();
+      await fillField(nameField, "Releases");
+      await closeDrawer();
+      await leave("editor-draft-leave-save");
+
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Title is required"));
+      expect(updateDashboard).not.toHaveBeenCalled();
+      expect(open.value).toBe(true);
+      expect(fieldValue(nameField)).toBe("Releases");
+    });
+
+    it("leave Save stays when the server refuses the source, keeping what was typed", async () => {
+      vi.mocked(updateDashboard).mockRejectedValueOnce(new Error("refused"));
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "{service} released");
+      await closeDrawer();
+      await leave("editor-draft-leave-save");
+
+      await vi.waitFor(() => expect(updateDashboard).toHaveBeenCalledTimes(1));
+      await flushPromises();
+      expect(open.value).toBe(true);
+      expect(fieldValue(titleField)).toBe("{service} released");
+      await closeDrawer();
+      expect(byTest("editor-draft-leave-dialog")).not.toBeNull();
+    });
+
+    it("the form's own Cancel drops its changes, so closing does not ask", async () => {
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "changed");
+      await click(byTest("dashboard-annotation-source-cancel"));
+      expect(byTest("dashboard-annotation-source-edit-deploys")).not.toBeNull();
+      await closeDrawer();
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+      expect(open.value).toBe(false);
+    });
+
+    it("drops a continued edit of a source deleted since the draft", async () => {
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "changed");
+      await closeDrawer();
+      await leave("o-dialog-secondary-btn");
+      db.server.annotationSources = [];
+      await reopen();
+      await click(byTest("editor-draft-continue"));
+
+      expect(byTest(titleField)).toBeNull();
+      await closeDrawer();
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("warns on Continue when a teammate changed a source since the draft", async () => {
+      await mountSettings();
+      await openEdit();
+      await fillField(titleField, "changed");
+      await closeDrawer();
+      await leave("o-dialog-secondary-btn");
+      db.server.annotationSources = [{ ...clone(deploys), name: "Releases" }];
+      await reopen();
+      expect(byTest("editor-draft-changed-on-server")).not.toBeNull();
+    });
+
+    it("still matches a draft stored before sources were part of the comparison", () => {
+      db.server.annotationSources = [];
+      expect(dashboardSettingsBase(undefined, "dash1")).not.toHaveProperty("annotationSources");
+    });
   });
 });

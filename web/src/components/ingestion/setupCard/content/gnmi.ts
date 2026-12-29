@@ -111,6 +111,84 @@ export const MANUAL_CONFIG = `[agent]
 
 ${SUBSCRIPTIONS}
 
+# ---- gNMI: host name, then LLDP, of the same devices ----
+## Own Subscribe each, so a device without the system or LLDP model keeps its other metrics.
+## The alias names their errors apart; the slow redial limits their repeats.
+[[inputs.gnmi]]
+  alias = "system"
+  addresses = ["10.0.0.1:6030", "10.0.0.2:57400"]
+  username = "monitor"
+  password = "change-me"
+  tls_enable = true
+  # tls_ca = "/etc/openobserve-gnmi/ca.pem"
+  # insecure_skip_verify = true
+  encoding = "proto"
+  redial = "5m"
+
+  [[inputs.gnmi.subscription]]
+    name = "gnmi_device"
+    origin = "openconfig"
+    path = "/system/state/hostname"
+    subscription_mode = "sample"
+    sample_interval = "60s"
+
+[[inputs.gnmi]]
+  alias = "lldp"
+  addresses = ["10.0.0.1:6030", "10.0.0.2:57400"]
+  username = "monitor"
+  password = "change-me"
+  tls_enable = true
+  # tls_ca = "/etc/openobserve-gnmi/ca.pem"
+  # insecure_skip_verify = true
+  encoding = "proto"
+  redial = "5m"
+
+  [[inputs.gnmi.subscription]]
+    name = "gnmi_device"
+    origin = "openconfig"
+    path = "/lldp/state/chassis-id"
+    subscription_mode = "sample"
+    sample_interval = "60s"
+
+  ## The whole neighbor container, so a neighbor's fields arrive together.
+  [[inputs.gnmi.subscription]]
+    name = "gnmi_lldp_neighbor"
+    origin = "openconfig"
+    path = "/lldp/interfaces/interface/neighbors/neighbor/state"
+    subscription_mode = "sample"
+    sample_interval = "60s"
+
+## Joins host name and LLDP neighbor onto each interface metric by device (source) and port (name).
+## A new neighbor id, chassis ID or port ID drops the port's old labels; other LLDP fields are ignored.
+[[processors.starlark]]
+  namepass = ["gnmi_interface", "gnmi_device", "gnmi_lldp_neighbor"]
+  source = '''
+def apply(metric):
+    src = metric.tags.get("source", "")
+    if metric.name == "gnmi_device":
+        state.setdefault(src, {}).update({k: str(v) for k, v in metric.fields.items()})
+        return None
+    if metric.name == "gnmi_lldp_neighbor":
+        port = src + "\\n" + metric.tags.get("name", "")
+        nid = metric.tags.get("id", "")
+        new = {"neighbor_" + k: str(v) for k, v in metric.fields.items()
+               if k in ("system_name", "port_id", "chassis_id", "port_description")}
+        nbr = state.get(port, {})
+        for k in ("neighbor_chassis_id", "neighbor_port_id"):
+            if k in new and k in nbr and new[k] != nbr[k]:
+                nbr = {}
+        if state.get(port + "\\nid") != nid:
+            nbr = {}
+        nbr.update(new)
+        state[port] = nbr
+        state[port + "\\nid"] = nid
+        return None
+    for key in (src, src + "\\n" + metric.tags.get("name", "")):
+        for k, v in state.get(key, {}).items():
+            metric.tags[k] = v
+    return metric
+'''
+
 ## Devices send status as OpenConfig enum names; metrics need numbers (the same codes as SNMP).
 [[processors.enum]]
   namepass = ["gnmi_interface"]
@@ -396,6 +474,10 @@ kubectl -n openobserve-gnmi logs deploy/openobserve-gnmi --tail=50`,
         {
           q: t("deviceSources.gnmiTroubleTlsQ"),
           a: t("deviceSources.gnmiTroubleTlsA"),
+        },
+        {
+          q: t("deviceSources.gnmiTroubleLabelsQ"),
+          a: t("deviceSources.gnmiTroubleLabelsA"),
         },
       ],
       uninstall: {

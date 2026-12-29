@@ -143,7 +143,7 @@ fn check_ext_auth_salt(fresh_install: bool, salt: &str) -> anyhow::Result<()> {
         ));
     }
     log::warn!(
-        "ZO_EXT_AUTH_SALT is the public legacy salt or shorter than {MIN_EXT_AUTH_SALT_LEN} bytes; set a random secret of {MIN_EXT_AUTH_SALT_LEN} to {MAX_EXT_AUTH_SALT_LEN} bytes before the first presigned or ext-token login"
+        "ZO_EXT_AUTH_SALT is the public legacy salt or shorter than {MIN_EXT_AUTH_SALT_LEN} bytes; set a random secret of {MIN_EXT_AUTH_SALT_LEN} to {MAX_EXT_AUTH_SALT_LEN} bytes before the first ext-token login"
     );
     Ok(())
 }
@@ -185,7 +185,7 @@ fn cache_instance_identity(identity: &InstanceIdentity, env_ext_auth_salt: &str)
             "ZO_EXT_AUTH_SALT is not set and this install has no stored ext auth salt, so the public legacy salt is used; set ZO_EXT_AUTH_SALT to the same random secret of 16 to 48 bytes on every node"
         ),
         Some(stored) if !env_ext_auth_salt.is_empty() && stored != env_ext_auth_salt => log::warn!(
-            "ZO_EXT_AUTH_SALT differs from the ext auth salt stored in the meta db; the env value is used, and presigned or ext-token logins derived from the stored salt will fail"
+            "ZO_EXT_AUTH_SALT differs from the ext auth salt stored in the meta db; the env value is used, and ext-token logins derived from the stored salt will fail"
         ),
         _ => {}
     }

@@ -16,22 +16,10 @@
 import http from "./http";
 import analytics from "./product_analytics";
 
-export interface LinkSubscriptionRequest {
-  token: string;
-}
-
 export interface LinkSubscriptionResponse {
   success: boolean;
   customer_identifier: string;
   message?: string;
-}
-
-export interface ActivationStatusResponse {
-  status: "active" | "payment_failed" | "cancelled";
-  customer_identifier: string;
-  org_id: string;
-  message?: string;
-  activated_at?: string;
 }
 
 const azureMarketplace = {

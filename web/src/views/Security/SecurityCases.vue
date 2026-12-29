@@ -71,18 +71,23 @@ import securityCases, {
   type BulkCaseResult,
   type BulkCaseUpdate,
   type CasePriority,
+  type CaseAssignee,
   type CaseRow,
   type CaseSearchFilters,
+  type DurationSummary,
+  type StatsWindow,
 } from "@/services/securityCases";
 import {
   bulkUpdateCasesMutation,
+  caseAssigneesQuery,
   caseMatchIdsQuery,
   caseSearchQuery,
   caseSettingsQuery,
+  caseStatsQuery,
   mergeCasesMutation,
+  securityCaseKeys,
   suppressFromCaseMutation,
 } from "@/services/securityCases.queries";
-import { orgUsersQuery } from "@/services/users.queries";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import incidentsService, { type IncidentWithAlerts } from "@/services/incidents";
@@ -111,6 +116,7 @@ import {
 } from "@/utils/incidents/rcaSummary";
 import type { RcaFiringScope } from "@/components/alerts/rca/rcaLight";
 import { useSiemDetections } from "@/composables/security/useSiemDetections";
+import { runPool } from "@/composables/security/useSecurityStreamPlans";
 import { isForbiddenError, useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import {
   CASE_STATUSES,
@@ -170,7 +176,9 @@ import {
 
 const { t, locale } = useI18nTyped();
 const store = useStore();
-const { canTriage, canAuthor, canAdmin } = useSecurityAccess();
+const { canTriage, canAuthor, canAdmin, canOpenIncident, canLinkIncident } = useSecurityAccess();
+/** Escalating opens a new incident or links an existing one; with neither grant it would only 403. */
+const canEscalate = computed(() => canOpenIncident.value || canLinkIncident.value);
 const route = useRoute();
 const router = useRouter();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
@@ -479,13 +487,40 @@ function fetchTotals() {
   if (autoresolveOn.value) void responseTotal.refetch();
 }
 
+// The org's people are listed only to those who may assign a case.
+const assignees = useQuery(() =>
+  Object.assign(caseAssigneesQuery(orgId.value), {
+    enabled: !!orgId.value && canTriage.value,
+  }),
+);
+const assigneeList = computed<CaseAssignee[]>(() => assignees.data.value ?? []);
+const { optionOf } = useOrgUserNames();
+/** A person by the name the assignee list carries; the org user list may not know them. */
+function assigneeOption(u: CaseAssignee) {
+  const name = [u.first_name, u.last_name].filter(Boolean).join(" ").trim();
+  if (!name) return optionOf(u.email);
+  return {
+    label: raw(name),
+    value: u.email,
+    subLabel: raw(u.email),
+    searchText: `${name} ${u.email}`.toLowerCase(),
+  };
+}
+
 function refetchCases() {
   void list.refetch();
+  statsChanged();
+}
+
+// Any triage, close or verdict moves MTTA, MTTR or a detection's rate, in every window.
+function statsChanged() {
+  void queryClient.invalidateQueries({ queryKey: securityCaseKeys.allStats(orgId.value) });
 }
 
 function refresh() {
   refetchCases();
   fetchTotals();
+  if (canTriage.value) void assignees.refetch();
   if (caseSettings.isError.value) void caseSettings.refetch();
 }
 
@@ -511,6 +546,48 @@ const stats = computed<StatItem[]>(() =>
     dataTest: `security-cases-stat-${status}`,
   })),
 );
+const METRICS_WINDOW: StatsWindow = "7d";
+const caseStats = useQuery(() => ({
+  ...caseStatsQuery(orgId.value, METRICS_WINDOW),
+  enabled: !!orgId.value,
+}));
+function seconds(value: number | null | undefined): string {
+  return value == null ? "—" : formatElapsed(value * 1000);
+}
+function metricTile(key: "mtta" | "mttr", summary: DurationSummary | undefined): StatItem {
+  const detail = summary?.count
+    ? t(
+        "siem.cases.metrics.detail",
+        {
+          p90: seconds(summary.p90_seconds),
+          mean: seconds(summary.mean_seconds),
+          n: summary.count,
+        },
+        summary.count,
+      )
+    : "";
+  return {
+    key,
+    label: t(`siem.cases.metrics.${key}`),
+    value: seconds(summary?.median_seconds),
+    sub: t("siem.cases.metrics.median"),
+    subIcon: "info-outline",
+    // Sentences already translated, joined for one tooltip.
+    subTooltip: raw(
+      [t(`siem.cases.metrics.${key}Hint`), detail, t("siem.cases.metrics.excluded")]
+        .filter(Boolean)
+        .join(" "),
+    ),
+    icon: key === "mtta" ? "hourglass-empty" : "task-alt",
+    tone: "neutral",
+    selectable: false,
+    dataTest: `security-cases-stat-${key}`,
+  };
+}
+const metricStats = computed<StatItem[]>(() => [
+  metricTile("mtta", caseStats.data.value?.mtta),
+  metricTile("mttr", caseStats.data.value?.mttr),
+]);
 // One more read for the tile's count, only where AutoResolve runs.
 const responseTotal = useQuery(() => ({
   ...caseSearchQuery(orgId.value, { ...tileFilters.value, response: NEEDS_APPROVAL, limit: 1 }),
@@ -657,10 +734,20 @@ const detectionOptions = computed(() => {
     .map(([id, row]) => ({ label: raw(row.meta.title || row.alert.name), value: id }))
     .sort((a, b) => a.label.localeCompare(b.label));
 });
-const assigneeFilterOptions = computed(() => [
-  { label: t("siem.cases.unassigned"), value: "none" },
-  ...((orgUsers.data.value ?? []) as Array<{ email: string }>).map((u) => optionOf(u.email)),
-]);
+// A reader cannot list the org's people, so the filter offers the owners the loaded cases name.
+const assigneeFilterOptions = computed(() => {
+  const owners = [
+    ...new Set(
+      [...cases.value.map((c) => c.assigned_to), assigneeFilter.value]
+        .filter((email): email is string => !!email && email !== "none")
+        .sort(),
+    ),
+  ];
+  return [
+    { label: t("siem.cases.unassigned"), value: "none" },
+    ...(canTriage.value ? assigneeList.value.map(assigneeOption) : owners.map((e) => optionOf(e))),
+  ];
+});
 
 /** Cases seen on any loaded page, so the dialogs can name selections from other pages. */
 const seenCases = reactive(new Map<string, CaseRow>());
@@ -943,11 +1030,24 @@ const mergeCandidates = computed(() =>
       title: c?.title ?? undefined,
       entity: primaryEntity(c) || undefined,
       priority: c?.severity,
+      status: c?.status,
       createdAt: c?.created_at,
       alertCount: c?.alert_count,
     };
   }),
 );
+/** Reads the selected cases no loaded page showed, so the kept case is ranked on all of them. */
+async function openMerge() {
+  if (mergeBlocked.value) return;
+  const missing = selectedIds.value.filter((id) => !seenCases.has(id));
+  const read = await runPool(missing.map((id) => () => incidentsService.get(orgId.value, id)));
+  for (const r of read) {
+    if (r.status === "fulfilled" && r.value.data?.id) {
+      seenCases.set(r.value.data.id, r.value.data as CaseRow);
+    }
+  }
+  mergeOpen.value = true;
+}
 async function mergeSelected(targetId: string, sourceIds: string[], reason: string) {
   try {
     const target = await mergeMutation.mutateAsync({
@@ -1011,6 +1111,15 @@ let timelineSeq = 0;
 const summary = computed<CaseRow | IncidentWithAlerts | null>(
   () => detail.value ?? cases.value.find((c) => c.id === selectedId.value) ?? null,
 );
+// A case built from attached firings spans their firing times, not their events, so it bounds
+// nothing; only a span the scheduler took from the events scopes the evidence.
+const caseSpan = computed<[number, number] | undefined>(() => {
+  const c = summary.value;
+  const span: [number, number] = [Number(c?.first_alert_at), Number(c?.last_alert_at)];
+  const fired = new Set((detail.value?.triggers ?? []).map((t) => Number(t.alert_fired_at)));
+  const firingTimes = span.every((at) => fired.has(at));
+  return span.every((at) => at > 0) && !firingTimes ? span : undefined;
+});
 const selectedIndex = computed(() => {
   const i = cases.value.findIndex((c) => c.id === selectedId.value);
   return i === -1 ? null : i;
@@ -1240,6 +1349,17 @@ const detections = computed(() =>
     detection: byId.value.get(d.alertId) ?? null,
     unavailable: isUnavailable(d.alertId),
     gone: !!goneDetectionId.value && d.alertId === goneDetectionId.value,
+  })),
+);
+
+// A real-time or composite detection cannot start an AutoResolve, as on the detection's own tab.
+const responseDetections = computed(() =>
+  detections.value.map((d) => ({
+    id: d.alertId,
+    name: d.name,
+    gone: d.gone,
+    unavailable: d.unavailable,
+    unsupported: !!d.detection?.alert.is_real_time || d.detection?.alert.alert_type === "Composite",
   })),
 );
 
@@ -1663,21 +1783,20 @@ async function closeCase(form: CaseCloseForm): Promise<boolean> {
   }
 }
 
-// Readers filter by assignee too, so the user list is not gated on triage.
-const orgUsers = useQuery(() =>
-  Object.assign(orgUsersQuery(orgId.value), { enabled: !!orgId.value }),
-);
-const { optionOf } = useOrgUserNames();
 // OSelect reads "" as no selection and renders a blank trigger, so "nobody" is the null option.
 const assigneeOptions = computed(() => [
   { label: t("siem.cases.unassigned"), value: null },
-  ...((orgUsers.data.value ?? []) as Array<{ email: string }>).map((u) => optionOf(u.email)),
+  ...assigneeList.value.map(assigneeOption),
 ]);
 const bulkAssignees = computed<BulkAssignee[]>(() => [
   { label: t("siem.cases.unassigned"), value: "" },
-  ...((orgUsers.data.value ?? []) as Array<{ email: string }>).map((u) => {
-    const o = optionOf(u.email);
-    return { label: o.label, value: o.value };
+  ...assigneeList.value.map((u) => {
+    const o = assigneeOption(u);
+    // The bulk menu shows one line, so a name keeps its email to tell namesakes apart.
+    const label = o.subLabel
+      ? t("oncall.personNameWithEmail", { name: o.label, email: o.subLabel })
+      : o.label;
+    return { label, value: o.value };
   }),
 ]);
 async function setAssignee(value: unknown) {
@@ -1746,6 +1865,7 @@ async function postComment() {
   postingId.value = id;
   try {
     await incidentsService.postComment(orgId.value, id, text);
+    statsChanged();
     const { [id]: _posted, ...rest } = drafts.value;
     drafts.value = rest;
   } catch (e: any) {
@@ -1998,13 +2118,13 @@ onMounted(() => {
             @close-suppress="openBulkClose(true)"
             @assign="bulkAssign"
             @priority="bulkPriority"
-            @merge="mergeOpen = true"
+            @merge="openMerge"
             @clear="clearSelection"
           />
         </template>
         <template #toolbar>
           <div class="contents">
-            <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+            <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
               <OSearchInput
                 v-model="search"
                 class="w-full"
@@ -2013,7 +2133,7 @@ onMounted(() => {
                 data-test="security-cases-search"
               />
             </div>
-            <div class="w-40 shrink-0 max-md:w-full">
+            <div class="w-40 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSelect
                 :aria-label="t('siem.cases.filter.priority')"
                 :model-value="priorityFilter"
@@ -2028,7 +2148,7 @@ onMounted(() => {
                 "
               />
             </div>
-            <div class="w-56 shrink-0 max-md:w-full">
+            <div class="w-56 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSelect
                 :aria-label="t('siem.cases.filter.detection')"
                 :model-value="detectionFilter"
@@ -2044,7 +2164,7 @@ onMounted(() => {
                 "
               />
             </div>
-            <div class="w-48 shrink-0 max-md:w-full">
+            <div class="w-48 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSelect
                 :aria-label="t('siem.cases.filter.assignee')"
                 :model-value="assigneeFilter"
@@ -2061,11 +2181,11 @@ onMounted(() => {
               :model-value="showingClosed"
               :label="t('siem.cases.filter.showClosed')"
               size="sm"
-              class="shrink-0"
+              class="shrink-0 max-md:order-2"
               data-test="security-cases-show-closed"
               @update:model-value="toggleClosed"
             />
-            <div class="w-48 shrink-0 max-md:w-full">
+            <div class="w-48 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSearchInput
                 v-model="entityFilter"
                 class="w-full"
@@ -2074,7 +2194,9 @@ onMounted(() => {
                 data-test="security-cases-filter-entity"
               />
             </div>
-            <div class="flex items-center gap-2 max-md:order-last">
+            <div
+              class="flex min-w-0 items-center gap-2 max-lg:max-w-full max-lg:flex-wrap max-md:contents"
+            >
               <OStatStrip
                 compact-values
                 :items="stats"
@@ -2092,10 +2214,17 @@ onMounted(() => {
                 :loading="responseTotal.isPending.value"
                 selectable
                 :row="false"
-                class="border-border-default border-s ps-2"
+                class="border-border-default border-s ps-2 max-md:order-2! max-md:basis-auto! max-md:border-s-0 max-md:ps-0"
                 :selected-key="responseFilter"
                 data-test="security-cases-response-stats"
                 @select="onResponseTile"
+              />
+              <OStatStrip
+                :items="metricStats"
+                :loading="caseStats.isPending.value"
+                :row="false"
+                class="border-border-default border-s ps-2"
+                data-test="security-cases-metric-stats"
               />
             </div>
           </div>
@@ -2307,7 +2436,13 @@ onMounted(() => {
       @next="step(1)"
     >
       <template
-        v-if="canTriage && summary && summary.status !== 'resolved' && !linkedIncidents.length"
+        v-if="
+          canTriage &&
+          canEscalate &&
+          summary &&
+          summary.status !== 'resolved' &&
+          !linkedIncidents.length
+        "
         #actions
       >
         <OButton
@@ -2473,6 +2608,7 @@ onMounted(() => {
             :title="t('siem.cases.noDetections')"
           />
           <div v-else class="border-border-default rounded-surface overflow-hidden border">
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- role and tabindex are bound only while the row opens a detection, with Enter and Space -->
             <div
               v-for="d in detections"
               :key="d.alertId || d.alertName"
@@ -2678,6 +2814,7 @@ onMounted(() => {
               :period-minutes="byId.get(String(a.alert_id))?.alert.trigger_condition?.period"
               :source-type="byId.get(String(a.alert_id))?.meta.sourceType"
               :entities="shownEntities"
+              :case-span="caseSpan"
               :data-test="`security-cases-drawer-evidence-${i}`"
             />
           </OCollapsible>
@@ -2791,7 +2928,9 @@ onMounted(() => {
           :incident-id="summary.id"
           record="case"
           :entity-count="shownEntities.length"
-          :detections="detections.map((d) => ({ id: d.alertId, name: d.name }))"
+          :entities="shownEntities"
+          :detections="responseDetections"
+          :can-set-up="canAuthor"
         />
       </template>
 
@@ -2922,8 +3061,10 @@ onMounted(() => {
       :read-only="!canAdmin"
     />
     <SecurityCaseEscalateDialog
-      v-if="canTriage && escalateOpen && summary"
+      v-if="canTriage && canEscalate && escalateOpen && summary"
       v-model:open="escalateOpen"
+      :can-open-new="canOpenIncident"
+      :can-link="canLinkIncident"
       :case-id="summary.id"
       :title="summary.title || t('siem.overview.untitledCase')"
       :priority="summary.severity"

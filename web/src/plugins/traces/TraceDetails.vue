@@ -55,128 +55,136 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
 
           <template #subtitle>
-            <!-- An LLM trace adds score chips and labelled actions, so only there are the ids shortened and shrinkable. -->
-            <div
-              class="text-2xs text-text-secondary flex items-center space-x-2 whitespace-nowrap"
-              :class="{ 'min-w-0 *:shrink-0': hasLLMSpans }"
-            >
-              <span>{{ formatTimestamp(traceStartTime, store.state.timezone) }}</span>
-              <div class="bg-text-label h-4 w-px py-0" />
-              <span v-if="!hasLLMSpans">
-                {{ t("traces.traceId") }}:
-                <span data-test="trace-details-trace-id" class="text-text-body font-mono">
-                  {{ effectiveTraceId }}
-                  <OTooltip :content="raw(effectiveTraceId)" />
-                </span>
-              </span>
-              <span v-else class="flex min-w-0 shrink! items-center gap-1 overflow-hidden">
-                <span class="shrink-0">{{ t("traces.traceId") }}:</span>
-                <span data-test="trace-details-trace-id" class="text-text-body truncate font-mono">
-                  {{ effectiveTraceId.slice(0, 8) }}
-                  <OTooltip :content="raw(effectiveTraceId)" />
-                </span>
-              </span>
-
-              <!-- Copy Trace ID Button -->
-              <!-- Chip-sized, so the copy icons keep the meta row at its text height. -->
-              <OButton
-                data-test="trace-details-copy-trace-id-btn"
-                variant="ghost"
-                size="icon-chip"
-                :aria-label="t('traces.copyTraceId')"
-                @click="copyTraceId"
+            <!-- An LLM trace adds score chips and labelled actions, so its ids are shortened at every size. -->
+            <!-- The header drops its subtitle on a phone, and with it the only way to the error spans. -->
+            <Teleport :to="metaRow || 'body'" :disabled="!metaRow">
+              <div
+                class="text-2xs text-text-secondary flex items-center space-x-2 whitespace-nowrap"
+                :class="metaRow ? 'flex-wrap gap-y-1' : 'min-w-0 *:shrink-0'"
               >
-                <OIcon name="content-copy" size="xs" />
-                <OTooltip :content="t('traces.copyTraceId')" />
-              </OButton>
-
-              <!-- Session ID (LLM traces) -->
-              <template v-if="sessionId">
-                <div class="bg-text-label h-4 w-px py-0" />
-                <span v-if="!hasLLMSpans">
-                  {{ t("traces.traceDetails.sessionId") }}:
-                  <span data-test="trace-details-session-id" class="text-text-body font-mono">
-                    {{ sessionId }}
-                    <OTooltip :content="raw(sessionId)" />
+                <span>{{ formatTimestamp(traceStartTime, store.state.timezone) }}</span>
+                <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
+                <span v-if="!hasLLMSpans" class="min-w-0 shrink! truncate">
+                  {{ t("traces.traceId") }}:
+                  <span data-test="trace-details-trace-id" class="text-text-body font-mono">
+                    {{ metaRow ? effectiveTraceId.slice(0, 8) : effectiveTraceId }}
+                    <OTooltip :content="raw(effectiveTraceId)" />
                   </span>
                 </span>
                 <span v-else class="flex min-w-0 shrink! items-center gap-1 overflow-hidden">
-                  <span class="shrink-0">{{ t("traces.traceDetails.sessionId") }}:</span>
-                  <router-link
-                    :to="sessionRoute"
-                    class="text-text-body hover:text-theme-accent truncate font-mono transition-colors"
-                    data-test="trace-details-view-session"
+                  <span class="shrink-0">{{ t("traces.traceId") }}:</span>
+                  <span
+                    data-test="trace-details-trace-id"
+                    class="text-text-body truncate font-mono"
                   >
-                    {{ sessionId.slice(0, 8) }}
-                    <OTooltip :content="raw(sessionId)" />
-                  </router-link>
+                    {{ effectiveTraceId.slice(0, 8) }}
+                    <OTooltip :content="raw(effectiveTraceId)" />
+                  </span>
                 </span>
+
+                <!-- Copy Trace ID Button -->
+                <!-- Chip-sized, so the copy icons keep the meta row at its text height. -->
                 <OButton
-                  data-test="trace-details-copy-session-id-btn"
+                  data-test="trace-details-copy-trace-id-btn"
                   variant="ghost"
                   size="icon-chip"
-                  :aria-label="t('traces.traceDetails.copySessionId')"
-                  @click="copySessionId"
+                  :aria-label="t('traces.copyTraceId')"
+                  @click="copyTraceId"
                 >
                   <OIcon name="content-copy" size="xs" />
-                  <OTooltip :content="t('traces.traceDetails.copySessionId')" />
+                  <OTooltip :content="t('traces.copyTraceId')" />
                 </OButton>
-              </template>
 
-              <div class="bg-text-label h-4 w-px py-0" />
-              <!-- Span Count Badge -->
-              <span class="inline-flex">
-                <!-- sm + py-1! keeps both count chips at 1.1875rem: anything over the header's fixed 1.25rem subtitle band grows into the title's descenders. -->
-                <OTag
-                  type="logsResultChip"
-                  value="neutral"
-                  size="sm"
-                  data-test="trace-details-spans-count"
-                  class="py-1!"
-                >
-                  <span data-test="span-count-text">
-                    {{ formatLargeNumber(effectiveSpanList.length) }}
-                    {{ t("traces.spansLabel") }}
+                <!-- Session ID (LLM traces) -->
+                <template v-if="sessionId">
+                  <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
+                  <span v-if="!hasLLMSpans" class="min-w-0 shrink! truncate">
+                    {{ t("traces.traceDetails.sessionId") }}:
+                    <span data-test="trace-details-session-id" class="text-text-body font-mono">
+                      {{ sessionId }}
+                      <OTooltip :content="raw(sessionId)" />
+                    </span>
                   </span>
-                </OTag>
-                <OTooltip :content="raw(effectiveSpanList.length + ' ' + t('traces.spansLabel'))" />
-              </span>
+                  <span v-else class="flex min-w-0 shrink! items-center gap-1 overflow-hidden">
+                    <span class="shrink-0">{{ t("traces.traceDetails.sessionId") }}:</span>
+                    <router-link
+                      :to="sessionRoute"
+                      class="text-text-body hover:text-theme-accent truncate font-mono transition-colors"
+                      data-test="trace-details-view-session"
+                    >
+                      {{ sessionId.slice(0, 8) }}
+                      <OTooltip :content="raw(sessionId)" />
+                    </router-link>
+                  </span>
+                  <OButton
+                    data-test="trace-details-copy-session-id-btn"
+                    variant="ghost"
+                    size="icon-chip"
+                    :aria-label="t('traces.traceDetails.copySessionId')"
+                    @click="copySessionId"
+                  >
+                    <OIcon name="content-copy" size="xs" />
+                    <OTooltip :content="t('traces.traceDetails.copySessionId')" />
+                  </OButton>
+                </template>
 
-              <template v-if="errorSpans.length">
-                <div class="bg-text-label h-4 w-px py-0" />
-                <TraceErrorSpansMenu :errors="errorSpans" compact @select="selectErrorSpan" />
-              </template>
-              <template v-if="traceIssueList.length">
-                <div class="bg-text-label h-4 w-px py-0" />
-                <OTag
-                  type="logsResultChip"
-                  value="warn"
-                  size="sm"
-                  clickable
-                  class="py-1!"
-                  data-test="trace-details-issues-count"
-                  @click="openIssue(traceIssueList[0].lastSpanId)"
+                <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
+                <!-- Span Count Badge -->
+                <span class="inline-flex">
+                  <!-- sm + py-1! keeps both count chips at 1.1875rem: anything over the header's fixed 1.25rem subtitle band grows into the title's descenders. -->
+                  <OTag
+                    type="logsResultChip"
+                    value="neutral"
+                    size="sm"
+                    data-test="trace-details-spans-count"
+                    class="py-1!"
+                  >
+                    <span data-test="span-count-text">
+                      {{ formatLargeNumber(effectiveSpanList.length) }}
+                      {{ t("traces.spansLabel") }}
+                    </span>
+                  </OTag>
+                  <OTooltip
+                    :content="raw(effectiveSpanList.length + ' ' + t('traces.spansLabel'))"
+                  />
+                </span>
+
+                <template v-if="errorSpans.length">
+                  <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
+                  <TraceErrorSpansMenu :errors="errorSpans" compact @select="selectErrorSpan" />
+                </template>
+                <template v-if="traceIssueList.length">
+                  <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
+                  <OTag
+                    type="logsResultChip"
+                    value="warn"
+                    size="sm"
+                    clickable
+                    class="py-1!"
+                    data-test="trace-details-issues-count"
+                    @click="openIssue(traceIssueList[0].lastSpanId)"
+                  >
+                    <span>{{
+                      t("traceIssues.count", { n: traceIssueList.length }, traceIssueList.length)
+                    }}</span>
+                  </OTag>
+                </template>
+                <span
+                  v-if="showRunScores"
+                  class="inline-flex items-center"
+                  data-test="trace-details-run-scores"
                 >
-                  <span>{{
-                    t("traceIssues.count", { n: traceIssueList.length }, traceIssueList.length)
-                  }}</span>
-                </OTag>
-              </template>
-              <span
-                v-if="showRunScores"
-                class="inline-flex items-center"
-                data-test="trace-details-run-scores"
-              >
-                <TraceScoreChips
-                  run
-                  dense
-                  :max-visible="1"
-                  scope="trace"
-                  :target-id="effectiveTraceId"
-                  :start-time-us="traceEvaluationRange.startTime"
-                />
-              </span>
-            </div>
+                  <TraceScoreChips
+                    run
+                    dense
+                    :max-visible="1"
+                    scope="trace"
+                    :target-id="effectiveTraceId"
+                    :start-time-us="traceEvaluationRange.startTime"
+                  />
+                </span>
+              </div>
+            </Teleport>
           </template>
 
           <template #actions>
@@ -278,7 +286,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Embedded (logs) header -->
         <header
-          v-else
+          v-if="mode !== 'standalone'"
           class="bg-surface-base flex! h-auto items-center justify-between gap-x-3 gap-y-1 py-0.5 max-md:flex-wrap"
           :class="aiActions ? 'ps-3' : 'ps-1'"
         >
@@ -327,7 +335,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="text-text-link font-mono hover:underline"
                     data-test="trace-details-trace-id"
                   >
-                    {{ aiActions ? effectiveTraceId.slice(0, 8) : effectiveTraceId }}
+                    {{ aiActions || isMobile ? effectiveTraceId.slice(0, 8) : effectiveTraceId }}
                     <OTooltip :content="t('traces.openInTraces')" />
                   </a>
                   <span v-else data-test="trace-details-trace-id" class="text-text-body font-mono">
@@ -398,7 +406,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
 
               <div class="flex items-center gap-x-2.5">
-                <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0" />
+                <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0 max-md:hidden" />
                 <!-- Span Count Badge -->
                 <span class="inline-flex">
                   <OTag type="logsResultChip" value="neutral" data-test="trace-details-spans-count">
@@ -413,13 +421,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </span>
 
                 <template v-if="errorSpans.length">
-                  <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0" />
+                  <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0 max-md:hidden" />
                   <span class="me-[0.85rem] inline-flex">
                     <TraceErrorSpansMenu :errors="errorSpans" @select="selectErrorSpan" />
                   </span>
                 </template>
                 <template v-if="traceIssueList.length">
-                  <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0" />
+                  <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0 max-md:hidden" />
                   <OTag
                     type="logsResultChip"
                     value="warn"
@@ -520,6 +528,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="trace-details-expand-btn"
               variant="outline"
               size="icon-xs"
+              class="max-md:hidden"
               @click="handleExpandToFullView"
             >
               <OIcon name="open-in-new" size="sm" />
@@ -550,16 +559,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </div>
         </header>
+        <div
+          v-else-if="isMobile"
+          ref="metaRow"
+          class="px-page-edge pt-1.5"
+          data-test="trace-details-meta-row"
+        />
       </div>
       <div class="bg-card-glass-bg flex h-full min-h-0 flex-col overflow-hidden">
         <!-- Tabs & Search Bar -->
         <!-- Wraps only on a phone-narrow pane, where even the icon-only tabs and the controls cannot share a row. -->
         <div
           ref="viewTabsBar"
-          class="border-border-default bg-card-glass-bg! @container/tabs flex flex-wrap items-center justify-between border-b bg-white py-0"
+          class="border-border-default bg-card-glass-bg! @container/tabs flex flex-wrap items-center justify-between border-b bg-white py-0 max-md:gap-x-2 max-md:gap-y-1 max-md:px-2 max-md:pb-1.5"
         >
           <div
-            class="trace-details-view-tabs ms-[0.325rem] flex items-center space-x-4 py-[0.325rem]"
+            class="trace-details-view-tabs ms-[0.325rem] flex items-center space-x-4 py-[0.325rem] max-md:ms-0"
           >
             <!-- Visibility rules, including the Thread tab's VITE_SHOW_LLM_UI + LLM-span gate, live in `isTraceTabVisible`. -->
             <OToggleGroup
@@ -596,7 +611,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <div
-            class="ms-auto flex min-w-0 items-center gap-2.5 py-[0.325rem] pe-[0.325rem] whitespace-nowrap"
+            class="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5 py-[0.325rem] pe-[0.325rem] whitespace-nowrap max-md:contents"
           >
             <OSwitch
               v-if="activeTab === 'waterfall'"
@@ -619,21 +634,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="outline"
               size="sm"
               class="h-8! text-xs font-normal!"
+              :aria-label="t('traces.askAi.explainTrace')"
               data-test="trace-explain-trace-btn"
               @click="explainTrace"
             >
               <template #icon-left>
                 <AssistantSpark :size="16" />
               </template>
-              {{ t("traces.askAi.explainTrace") }}
+              <span class="max-md:hidden">{{ t("traces.askAi.explainTrace") }}</span>
               <OTooltip side="bottom" :content="t('traces.askAi.explainTraceHint')" />
             </OButton>
             <!-- Unified Search Input Group -->
             <div
               v-if="activeTab !== 'flame-graph' && activeTab !== 'map' && activeTab !== 'thread'"
-              class="unified-search-group rounded-default dark:bg-surface-base dark:hover:border-theme-accent dark:focus-within:border-theme-accent me-1! flex w-fit items-stretch gap-1 transition-colors duration-200"
+              class="unified-search-group rounded-default dark:bg-surface-base dark:hover:border-theme-accent dark:focus-within:border-theme-accent me-1! flex w-fit items-stretch gap-1 transition-colors duration-200 max-md:me-0! max-md:min-w-32 max-md:flex-1"
             >
-              <div class="log-stream-search-input" :class="aiActions ? 'w-36' : 'w-44'">
+              <div
+                class="log-stream-search-input max-md:min-w-0 max-md:flex-1"
+                :class="aiActions ? 'w-36' : 'w-44'"
+              >
                 <OSearchInput
                   v-model="searchQuery"
                   data-test="trace-details-search-input"
@@ -817,7 +836,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Waterfall View - show for waterfall tab, or when no LLM spans -->
             <div v-if="activeTab === 'waterfall'" class="bg-card-glass-bg! flex h-full">
               <div
-                class="flex min-h-0 flex-col"
+                class="isolate flex min-h-0 flex-col"
+                :inert="isTraceCovered || undefined"
                 :style="{
                   width: isSidebarOpen ? leftWidth + 'px' : '100%',
                 }"
@@ -851,13 +871,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="trace-details-tree-container"
                   >
                     <div class="position-relative">
+                      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget; its keydown handler resizes with the arrow keys -->
                       <div
                         data-test="trace-details-resizer"
                         :style="{
                           left: `${leftWidth}px`,
                           zIndex: 999,
                         }"
-                        class="bg-border-default hover:bg-accent rounded-default absolute top-0 h-full w-px cursor-col-resize resize transition-colors duration-200 after:absolute after:top-0 after:-right-2.5 after:bottom-0 after:-left-2.5 after:z-999 after:h-full after:content-['']"
+                        role="separator"
+                        tabindex="0"
+                        aria-orientation="vertical"
+                        :aria-label="
+                          t('common.splitterLabel', { orientation: t('common.vertical') })
+                        "
+                        :aria-valuemin="TREE_MIN_PX"
+                        :aria-valuemax="Math.round(treeMaxPx)"
+                        :aria-valuenow="Math.round(leftWidth)"
+                        @keydown="resizeTreeByKey"
+                        class="bg-border-default hover:bg-accent focus-visible:ring-accent focus-visible:bg-accent rounded-default absolute top-0 h-full w-px cursor-col-resize resize transition-colors duration-200 after:absolute after:top-0 after:-right-2.5 after:bottom-0 after:-left-2.5 after:z-999 after:h-full after:content-[''] focus-visible:ring-2 focus-visible:outline-none"
                         @mousedown="startResize"
                       />
                       <TraceTree
@@ -907,9 +938,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-if="isSidebarOpen && (selectedSpanId || showTraceDetails)"
                 class="border-s-solid border-s-card-glass-border min-h-0 shrink-0 overflow-x-hidden overflow-y-auto border-s transition-all duration-300"
-                :class="isTimelineExpanded ? '' : 'full'"
+                :class="[
+                  isTimelineExpanded ? '' : 'full',
+                  spanPanelCovers ? 'bg-surface-base absolute inset-0 z-1' : '',
+                ]"
                 :style="{
-                  width: `calc(100% - ${leftWidth}px)`,
+                  width: spanPanelCovers ? '100%' : `calc(100% - ${leftWidth}px)`,
                 }"
               >
                 <TraceDetailsSidebar
@@ -947,10 +981,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- DAG View - only for LLM traces -->
             <div v-if="hasLLMSpans && activeTab === 'dag'" class="flex min-h-0 flex-1">
               <div
-                class="h-full min-h-0 min-w-[12.5rem] overflow-hidden p-4"
+                class="isolate h-full min-h-0 min-w-[12.5rem] overflow-hidden p-4"
+                :inert="isTraceCovered || undefined"
                 :style="{
                   width:
-                    isSidebarOpen && (selectedSpanId || showTraceDetails)
+                    !spanPanelCovers && isSidebarOpen && (selectedSpanId || showTraceDetails)
                       ? `${dagLeftWidth}%`
                       : '100%',
                 }"
@@ -966,9 +1001,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
               <!-- Resizable divider -->
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget; its keydown handler resizes with the arrow keys -->
               <div
-                v-if="isSidebarOpen && (selectedSpanId || showTraceDetails)"
-                class="dag-resizer group relative z-10 flex w-2 shrink-0 cursor-col-resize items-center justify-center"
+                v-if="!spanPanelCovers && isSidebarOpen && (selectedSpanId || showTraceDetails)"
+                role="separator"
+                tabindex="0"
+                aria-orientation="vertical"
+                :aria-label="t('common.splitterLabel', { orientation: t('common.vertical') })"
+                :aria-valuemin="DAG_MIN_PERCENT"
+                :aria-valuemax="Math.round(DAG_MAX_PERCENT)"
+                :aria-valuenow="Math.round(dagLeftWidth)"
+                @keydown="resizeDagByKey"
+                class="dag-resizer focus-visible:ring-accent group relative z-10 flex w-2 shrink-0 cursor-col-resize items-center justify-center focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                 @mousedown="startDagResize"
               >
                 <div
@@ -978,8 +1022,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-if="isSidebarOpen && (selectedSpanId || showTraceDetails)"
                 class="h-full min-h-0 min-w-[18.75rem] overflow-x-hidden overflow-y-auto"
+                :class="{ 'bg-surface-base absolute inset-0 z-1': spanPanelCovers }"
                 :style="{
-                  width: `${100 - dagLeftWidth}%`,
+                  width: spanPanelCovers ? '100%' : `${100 - dagLeftWidth}%`,
                 }"
               >
                 <TraceDetailsSidebar
@@ -1049,9 +1094,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="bg-card-glass-bg! flex min-h-0 w-full flex-1"
             >
               <div
-                class="thread-left-panel h-full min-w-[20rem] overflow-hidden"
+                class="thread-left-panel isolate h-full min-w-[20rem] overflow-hidden"
+                :inert="isTraceCovered || undefined"
                 :style="{
-                  width: isSidebarOpen && (selectedSpanId || showTraceDetails) ? '60%' : '100%',
+                  width:
+                    !spanPanelCovers && isSidebarOpen && (selectedSpanId || showTraceDetails)
+                      ? '60%'
+                      : '100%',
                 }"
               >
                 <ThreadView
@@ -1063,8 +1112,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </div>
               <div
                 v-if="isSidebarOpen && (selectedSpanId || showTraceDetails)"
-                class="border-s-solid border-s-card-glass-border h-full overflow-hidden border-s"
-                style="width: 40%; min-width: 18.75rem"
+                class="border-s-solid border-s-card-glass-border h-full min-w-75 overflow-hidden border-s"
+                :class="spanPanelCovers ? 'bg-surface-base absolute inset-0 z-1' : 'w-2/5'"
               >
                 <TraceDetailsSidebar
                   data-test="trace-details-thread-sidebar"
@@ -1260,6 +1309,7 @@ import type { ButtonSize } from "@/lib/core/Button/OButton.types";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { NARROW_PAGE_PX } from "@/composables/useNarrowPage";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -1276,14 +1326,7 @@ import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { createTracesContextProvider } from "@/composables/contextProviders/tracesContextProvider";
 import { contextRegistry } from "@/composables/contextProviders";
-import {
-  formatTimeWithSuffix,
-  getImageURL,
-  b64EncodeUnicode,
-  formatLargeNumber,
-} from "@/utils/zincutils";
-import TraceTimelineIcon from "@/components/icons/TraceTimelineIcon.vue";
-import ServiceMapIcon from "@/components/icons/ServiceMapIcon.vue";
+import { formatTimeWithSuffix, b64EncodeUnicode, formatLargeNumber } from "@/utils/zincutils";
 import {
   MAX_NETWORK_NODE_SYMBOL_SIZE,
   convertServiceGraphToNetwork,
@@ -1315,6 +1358,7 @@ import {
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { spanWindowUs, waterfallAxisSpans } from "@/utils/rum/traceWindow";
 import useResizer from "@/composables/useResizer";
+import { resizeByKey } from "./utils/resizeByKey";
 import useSmartBack from "@/composables/useSmartBack";
 import { useListBackNavigation } from "@/composables/useListBackNavigation";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -1706,7 +1750,6 @@ export default defineComponent({
 
     const baseTracePosition: any = ref({});
     const collapseMapping: any = ref({});
-    const traceRootSpan: any = ref(null);
     const spanPositionList: any = ref([]);
     const splitterModel = ref(25);
     const timeRange: any = ref({ start: 0, end: 0 });
@@ -1844,9 +1887,14 @@ export default defineComponent({
         },
       );
 
+      // The engine insets by a share of the width, which on a phone is less than half a node.
+      const series = chartOptions.series.map((item: Record<string, unknown>) =>
+        spanPanelCovers.value ? { ...item, left: 24, right: 110 } : item,
+      );
+
       // Wrap in the format expected by ChartRenderer
       return {
-        options: chartOptions,
+        options: { ...chartOptions, series },
         notMerge: true,
         lazyUpdate: true,
       };
@@ -1870,6 +1918,21 @@ export default defineComponent({
       dotConnectorHeight: 6,
     };
     const parentContainer = ref<HTMLElement | null>(null);
+    // Below this the tree and an open span no longer fit side by side.
+    const SPAN_PANEL_BESIDE_MIN_PX = 640;
+    const paneWidth = ref(0);
+    watch(parentContainer, (el, _prev, onCleanup) => {
+      if (!el || typeof ResizeObserver === "undefined") return;
+      const observer = new ResizeObserver(([entry]) => {
+        paneWidth.value = entry.contentRect.width;
+      });
+      observer.observe(el);
+      onCleanup(() => observer.disconnect());
+    });
+    const isNarrowPane = computed(() => paneWidth.value > 0 && paneWidth.value < NARROW_PAGE_PX);
+    const spanPanelCovers = computed(
+      () => paneWidth.value > 0 && paneWidth.value < SPAN_PANEL_BESIDE_MIN_PX,
+    );
     const traceScrollContainer = ref<HTMLElement | null>(null);
     // TraceTree's `scrollContainer` prop is under-declared (default: null, no
     // type → vue-tsc infers null | undefined). Forward the real element through
@@ -1896,8 +1959,6 @@ export default defineComponent({
 
     const filteredStreamOptions = ref<string[]>([]);
 
-    const streamSearchValue = ref<string>("");
-
     const router = useRouter();
     const openLinksInNewTab = toRef(props, "openLinksInNewTab");
     provideTraceLinksInNewTab(openLinksInNewTab);
@@ -1909,7 +1970,6 @@ export default defineComponent({
     const areFiltersAdded = ref(false);
     const isStandaloneMode = computed(() => props.mode === "standalone");
     const showFilterPopover = ref(false);
-    const filterDialogReady = ref(false);
     const localEditorValue = ref("");
 
     const addFilterFromSidebar = ({
@@ -1971,46 +2031,55 @@ export default defineComponent({
     };
     // ─────────────────────────────────────────────────────────────────────────
 
-    const traceVisuals = [
-      { label: t("traces.traceDetails.timeline"), value: "timeline", icon: TraceTimelineIcon },
-      { label: t("traces.traceDetails.serviceMap"), value: "service_map", icon: ServiceMapIcon },
-    ];
-
-    const activeVisual = ref("timeline");
-
     const traceChart = ref({
       data: [],
     });
 
     const ChartData: any = ref({});
 
+    const OPERATION_COLUMN_PX = 460;
+    let columnDragged = false;
+
     const { value: leftWidth, onMouseDown: startResize } = useResizer({
       direction: "horizontal",
-      initialValue: 460,
+      initialValue: OPERATION_COLUMN_PX,
+      maxValue: () => (isNarrowPane.value ? paneWidth.value * 0.8 : Infinity),
       unit: "px",
       throttleMs: 50,
+      onResize: () => {
+        columnDragged = true;
+      },
     });
 
+    const TREE_MIN_PX = 200;
+    const treeMaxPx = window.innerWidth * 0.8;
+    const resizeTreeByKey = (event: KeyboardEvent) =>
+      resizeByKey(event, leftWidth, {
+        min: TREE_MIN_PX,
+        max: treeMaxPx,
+        step: 20,
+        keys: ["ArrowLeft", "ArrowRight"],
+      });
+
     // DAG panel resize state
+    const DAG_MIN_PERCENT = 20;
+    const DAG_MAX_PERCENT = 80;
     const { value: dagLeftWidth, onMouseDown: startDagResize } = useResizer({
       direction: "horizontal",
       initialValue: 50,
-      minValue: 20,
-      maxValue: 80,
+      minValue: DAG_MIN_PERCENT,
+      maxValue: DAG_MAX_PERCENT,
       unit: "%",
       containerRef: parentContainer,
       throttleMs: 16,
     });
-
-    // Calculate sidebar width based on leftWidth
-    // Sidebar should take ~84% of the remaining space after left panel
-    const sidebarWidth = computed(() => {
-      if (!parentContainer.value) return "84%";
-      const containerWidth = parentContainer.value.clientWidth || 1200;
-      const remainingWidth = containerWidth - leftWidth.value;
-      const sidebarWidthPx = Math.max(remainingWidth * 0.84, 300); // Minimum 300px
-      return `${sidebarWidthPx}px`;
-    });
+    const resizeDagByKey = (event: KeyboardEvent) =>
+      resizeByKey(event, dagLeftWidth, {
+        min: DAG_MIN_PERCENT,
+        max: DAG_MAX_PERCENT,
+        step: 5,
+        keys: ["ArrowLeft", "ArrowRight"],
+      });
 
     const spanList: any = computed(() => {
       return searchObj.data.traceDetails.spanList;
@@ -2183,13 +2252,6 @@ export default defineComponent({
     // Computed properties for new header
     const errorSpans = computed(() => errorSpansDeepestFirst(effectiveSpanList.value ?? []));
 
-    const rootServiceName = computed(() => {
-      if (traceTree.value.length > 0) {
-        return traceTree.value[0]?.serviceName || "unknown";
-      }
-      return "unknown";
-    });
-
     const traceStartTime = computed(() => {
       const spans = effectiveSpanList.value;
       if (!spans || spans.length === 0) return 0;
@@ -2214,7 +2276,8 @@ export default defineComponent({
     });
 
     // The run's judge scores belong to LLM traces, and only enterprise records them.
-    const { xl2Up } = useBreakpoint();
+    const { xl2Up, isMobile } = useBreakpoint();
+    const metaRow = ref<HTMLElement | null>(null);
     // Labelled actions are an LLM-trace layout; other traces keep main's icon-only row.
     const standaloneCompact = computed(() => !hasLLMSpans.value || !xl2Up.value);
     const standaloneActionSize = computed<ButtonSize>(() => {
@@ -2845,16 +2908,6 @@ export default defineComponent({
       }
     });
 
-    // watch(
-    //   () => spanList.value.length,
-    //   () => {
-    //     if (spanList.value.length) {
-    //       buildTracesTree();
-    //     } else traceTree.value = [];
-    //   },
-    //   { immediate: true },
-    // );
-
     const isSidebarOpen = computed(() => {
       return searchObj.data.traceDetails.showSpanDetails;
     });
@@ -2864,6 +2917,28 @@ export default defineComponent({
       // normalize null → undefined (truthy/equality checks are unchanged).
       return searchObj.data.traceDetails.selectedSpanId ?? undefined;
     });
+
+    // The open span lies over the trace, so Tab must not reach the rows under it.
+    const isTraceCovered = computed(
+      () =>
+        spanPanelCovers.value &&
+        isSidebarOpen.value &&
+        Boolean(selectedSpanId.value || showTraceDetails.value),
+    );
+
+    // A narrow pane shares its width between the names and the bars, or gives an open span the larger part.
+    watch(
+      [
+        paneWidth,
+        () => Boolean(isSidebarOpen.value && (selectedSpanId.value || showTraceDetails.value)),
+      ],
+      ([width, spanOpen]) => {
+        if (!width) return;
+        const wanted = columnDragged ? leftWidth.value : OPERATION_COLUMN_PX;
+        const share = columnDragged ? 0.8 : spanOpen ? 0.4 : 0.55;
+        leftWidth.value = isNarrowPane.value ? Math.min(wanted, Math.round(width * share)) : wanted;
+      },
+    );
 
     const hoveredSpanId = ref("");
     const effectiveSpanId = computed(() => hoveredSpanId.value || selectedSpanId.value);
@@ -3263,6 +3338,8 @@ export default defineComponent({
         }
       }
 
+      promoteLoopRoots(formattedSpanMap);
+
       if (!traceTree.value.length) {
         console.warn(
           "buildTracesTree: no root spans found — trace may have missing or malformed span IDs",
@@ -3324,6 +3401,45 @@ export default defineComponent({
         }
       }
     }
+
+    // Spans whose parents form a loop hang off no root, so each loop's earliest span becomes one.
+    // It keeps its parentId, like a root whose parent is missing from the trace.
+    const promoteLoopRoots = (spansById: Record<string, any>) => {
+      const reached = new Set<string>();
+      const reach = (root: any) => {
+        const stack = [root];
+        while (stack.length) {
+          const span = stack.pop();
+          if (reached.has(span.spanId)) continue;
+          reached.add(span.spanId);
+          for (const child of span.spans) stack.push(child);
+        }
+      };
+      traceTree.value.forEach(reach);
+
+      const spans = Object.values(spansById);
+      if (reached.size === spans.length) return;
+      for (const span of spans) {
+        if (reached.has(span.spanId)) continue;
+        // Every parent of an unreached span is in the trace, so the climb ends inside the loop.
+        const climbed = new Set<string>();
+        let member = span;
+        while (!climbed.has(member.spanId)) {
+          climbed.add(member.spanId);
+          member = spansById[member.parentId];
+        }
+        let root = member;
+        let next = spansById[member.parentId];
+        while (next !== member) {
+          if (next.startTimeUs < root.startTimeUs) root = next;
+          next = spansById[next.parentId];
+        }
+        const parent = spansById[root.parentId];
+        parent.spans = parent.spans.filter((child: any) => child !== root);
+        traceTree.value.push(root);
+        reach(root);
+      }
+    };
 
     let index = 0;
     // Pre-order rows, post-order totals; an explicit stack, so trace depth never bounds the call stack.
@@ -3611,10 +3727,6 @@ export default defineComponent({
 
     // Resizers are handled by useResizer composable
 
-    const toggleTimeline = () => {
-      isTimelineExpanded.value = !isTimelineExpanded.value;
-    };
-
     const copyTraceId = () => {
       copyToClipboard(spanList.value[0]["trace_id"], t, {
         successMessage: t("traces.traceDetails.traceIdCopied"),
@@ -3763,11 +3875,6 @@ export default defineComponent({
       filteredStreamOptions.value = logStreams.value.filter((stream: any) => {
         return stream.toLowerCase().indexOf(val.toLowerCase()) > -1;
       });
-    };
-
-    const openTraceDetails = () => {
-      searchObj.data.traceDetails.showSpanDetails = true;
-      showTraceDetails.value = true;
     };
 
     const scrollSpanIntoView = (spanId: string) => {
@@ -3994,7 +4101,6 @@ export default defineComponent({
     return {
       sessionRoute,
       parentOperationOf,
-      router,
       t,
       raw,
       showCriticalPath,
@@ -4018,11 +4124,8 @@ export default defineComponent({
       traceTabs,
       onTabReorder,
       sidebarActiveTab,
-      pendingSidebarTab,
-      markerEventsSpanId,
       traceTree,
       collapseMapping,
-      traceRootSpan,
       baseTracePosition,
       searchObj,
       spanList,
@@ -4037,11 +4140,9 @@ export default defineComponent({
       toggleSpanCollapse,
       spanPositionList,
       spanNavAnnouncement,
-      stepSpan,
       spanDimensions,
       splitterModel,
       ChartData,
-      traceChart,
       updateChart,
       traceServiceMap,
       traceServiceMapChartOptions,
@@ -4052,16 +4153,16 @@ export default defineComponent({
       zoomTraceGraphOut,
       fitTraceGraph,
       treeSidebarRef,
-      activeVisual,
-      traceVisuals,
-      getImageURL,
       store,
       leftWidth,
-      sidebarWidth,
       startResize,
+      TREE_MIN_PX,
+      treeMaxPx,
+      resizeTreeByKey,
+      DAG_MIN_PERCENT,
+      DAG_MAX_PERCENT,
+      resizeDagByKey,
       isTimelineExpanded,
-      toggleTimeline,
-      copyToClipboard,
       copyTraceId,
       sessionId,
       warmCacheModels,
@@ -4069,7 +4170,6 @@ export default defineComponent({
       copySessionId,
       traceDetailsShareURL,
       info: "info",
-      outlinedPlayCircle: "play-circle",
       redirectToLogs,
       handleTreeViewCorrelatedLogs,
       redirectToSessionReplay,
@@ -4081,10 +4181,8 @@ export default defineComponent({
       licenseLockedView,
       filteredStreamOptions,
       filterStreamFn,
-      streamSearchValue,
       selectedStreamsString,
       isViewLogsDisabled,
-      openTraceDetails,
       showTraceDetails,
       traceDetails,
       updateSelectedSpan,
@@ -4094,7 +4192,6 @@ export default defineComponent({
       routeToTracesList,
       handleExpandToFullView,
       fullViewHref,
-      convertTimeFromNsToMs,
       searchQuery,
       handleSearchQueryChange,
       traceTreeRef,
@@ -4108,10 +4205,7 @@ export default defineComponent({
       parentContainer,
       traceScrollContainer,
       scrollContainerForTree,
-      parentHeight,
-      updateHeight,
       getSpanKind,
-      adjustOpacity,
       buildTracesTree,
       getFormattedSpan,
       buildTraceChart,
@@ -4137,7 +4231,6 @@ export default defineComponent({
       areFiltersAdded,
       isStandaloneMode,
       showFilterPopover,
-      filterDialogReady,
       localEditorValue,
       addFilterFromSidebar,
       applyFilterImmediately,
@@ -4148,18 +4241,20 @@ export default defineComponent({
       startDagResize,
       // LLM traces check
       hasLLMSpans,
-      hasPreviewableSpans,
       // New header computed properties
       errorSpans,
       selectErrorSpan,
       traceIssueList,
       issueSpanLabels,
       openIssue,
-      rootServiceName,
       traceStartTime,
       canManualEvaluate,
       showRunScores,
       standaloneCompact,
+      isMobile,
+      metaRow,
+      spanPanelCovers,
+      isTraceCovered,
       standaloneActionSize,
       viewTabsBar,
       viewTabsIconOnly,

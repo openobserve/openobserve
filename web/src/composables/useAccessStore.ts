@@ -213,8 +213,6 @@ const ROUTE_NAME_KEYS: Record<string, I18nKey> = {
   scorers: "accessBoundary.resources.scorers",
   service_streams: "accessBoundary.resources.serviceStreams",
   remote_tasks: "accessBoundary.resources.remoteTasks",
-  workflows: "accessBoundary.resources.workflows",
-  workflow_folder: "accessBoundary.resources.workflowFolders",
   prompt_folders: "accessBoundary.resources.promptFolders",
   incident_integrations: "accessBoundary.resources.incidentIntegrations",
   search_jobs: "accessBoundary.resources.searchJobs",
@@ -328,7 +326,6 @@ const FOLDER_RESOURCES: Record<string, string> = {
   reports: "report_folders",
   synthetics: "synthetic_folder",
   downtimes: "downtime_folders",
-  workflows: "workflow_folder",
   prompts: "prompt_folders",
 };
 
@@ -368,6 +365,11 @@ const ROUTE_OVERRIDES: RouteOverride[] = [
     path: /^\/[^/]+\/dashboards\/[^/]+\/(annotations|panels)(\/panels)?(\/[^/]+)?$/,
     resource: "dashboards",
     permissions: { POST: "update", DELETE: "update" },
+  },
+  {
+    path: /^\/[^/]+\/alerts\/destinations\/[^/]+\/(test|jira\/setup)$/,
+    resource: "destinations",
+    permissions: { POST: "update" },
   },
   { path: /^\/[^/]+\/pipelines\/backfill$/, resource: "pipelines", permissions: { GET: "list" } },
   {
@@ -590,9 +592,15 @@ const ROUTE_OVERRIDES: RouteOverride[] = [
     permissions: ITEM_PERMISSIONS,
   },
   {
-    path: /^\/[^/]+\/synthetics\/(agent-setup|agent-tokens(\/.*)?)$/,
+    path: /^\/[^/]+\/synthetics\/agent-setup$/,
     resource: "synthetic_folder",
-    permissions: { GET: "update", POST: "update", PATCH: "update" },
+    permissions: { GET: "update" },
+  },
+  // The server also requires an org admin here, which no role permission grants.
+  {
+    path: /^\/[^/]+\/synthetics\/agent-tokens(\/.*)?$/,
+    resource: null,
+    permissions: { GET: "list", POST: "create", PATCH: "update" },
   },
   {
     path: /^\/[^/]+\/synthetics(\/locations)?$/,
@@ -729,16 +737,6 @@ const ROUTE_OVERRIDES: RouteOverride[] = [
     permissions: { POST: "update" },
   },
   ...collectionRoutes("tasks", "remote_tasks"),
-  {
-    path: /^\/[^/]+\/workflows$/,
-    resource: "workflow_folder",
-    permissions: { GET: "list", POST: "create" },
-  },
-  {
-    path: /^\/[^/]+\/workflows\/(?!promote\/)[^/]+(\/.*)?$/,
-    resource: "workflows",
-    permissions: ITEM_PERMISSIONS,
-  },
   {
     path: /^\/v2\/[^/]+\/incidents\/integrations\/[^/]+\/(enable|rotate)$/,
     resource: "incident_integrations",

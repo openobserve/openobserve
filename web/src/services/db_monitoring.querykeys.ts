@@ -25,8 +25,6 @@ import { quantizeRange, stableFilters } from "@/composables/query/queryClient";
  * the badge counts and the fleet roster.
  */
 export const dbMonitoringKeys = {
-  all: (org: string) => orgKey(org, "db_monitoring"),
-
   /**
    * A relative range is keyed by the period the reader CHOSE, not the bounds it
    * resolved to: the list pages re-pin the anchor on every load, so a key built

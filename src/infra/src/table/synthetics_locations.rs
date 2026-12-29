@@ -224,6 +224,19 @@ pub async fn get(id: &str) -> Result<Option<SyntheticsLocationRecord>, errors::E
     .await
 }
 
+/// One location read on `conn`: a cold cache reload inside a SQLite transaction would wait for a
+/// second primary connection.
+pub async fn get_on<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+) -> Result<Option<SyntheticsLocationRecord>, errors::Error> {
+    let row = Entity::find_by_id(id.to_string())
+        .one(conn)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(row.map(Into::into))
+}
+
 /// Find one location by its pool routing key. Served from the whole-table cache.
 pub async fn find_by_pool(pool: &str) -> Result<Option<SyntheticsLocationRecord>, errors::Error> {
     with_cached(&LOCATIONS_CACHE, load_all, |rows| {

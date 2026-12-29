@@ -17,6 +17,8 @@ while IFS= read -r f; do
     .github/actions/*|.github/scripts/*|.github/protoc.sh|.github/dependabot.yml|.github/pr-title-checker-config.json) build_support=true ;;
     scripts/*|deploy/*|cross/*|config/*|download.sh|downloadO2.sh|Cross.*.toml|deny.toml|.devcontainer/*|.agents/*|.claude/*|.opencode/*|opencode.jsonc|.claudeignore|.cursorignore|.typos.toml|.gitattributes|.gitignore|.env.example|openobserve.cdx.xml|package-lock.json) ops=true ;;
     src/*|proto/*|Cargo.toml|Cargo.lock|build.rs|rust-toolchain.toml|.cargo/*|tests/integration_test.rs|coverage.sh|clippy.toml|rustfmt.toml) backend=true ;;
+    # Spec timings the UI unit shard balancer reads; any parseable values still run every spec, so a refresh needs no tests.
+    web/scripts/ui-shard-durations.json) ops=true ;;
     web/*) frontend=true ;;
     tests/api-testing/*) api_tests=true ;;
     tests/ui-testing/*) ui_tests=true ;;

@@ -18,6 +18,7 @@ import { chartAxisTextColor, chartColor } from "@/utils/chartTheme";
 import { calculateNiceTickValues, calculateWidthText } from "./chartDimensionUtils";
 import { absValue, createSeriesOverrideLookup, type SeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
+import { clampDecimals } from "./convertDataIntoUnitValue";
 import { DEFAULT_HEATMAP_PALETTE, HEATMAP_PALETTES } from "./heatmapPalettes";
 
 /** Cartesian chart types whose final ECharts options take the panel-level series/axis settings below. */
@@ -40,22 +41,12 @@ export const PERCENT_STACK_CHART_TYPES: ReadonlySet<string> = new Set([
 
 export const SORTABLE_BAR_CHART_TYPES: ReadonlySet<string> = new Set(["bar", "h-bar"]);
 
-export const BAR_CHART_TYPES: ReadonlySet<string> = new Set([
-  "bar",
-  "h-bar",
-  "stacked",
-  "h-stacked",
-]);
-
-export const LINE_CHART_TYPES: ReadonlySet<string> = new Set(["line", "area", "area-stacked"]);
-
 export const CARTESIAN_TOOLTIP_MODES = ["single", "all", "hidden"] as const;
 export const Y_AXIS_SCALES = ["linear", "log"] as const;
 export const Y_AXIS_LOG_BASES = [2, 10] as const;
 export const LINE_STYLES = ["solid", "dashed", "dotted"] as const;
 export const STACK_MODES = ["normal", "percent"] as const;
 export const SORT_ORDERS = ["none", "asc", "desc"] as const;
-export const MARK_AREA_AXES = ["x", "y"] as const;
 
 // What an unset option renders as; the config panel names these in its Default choices.
 export const DEFAULT_TOOLTIP_MODE = "all";
@@ -300,7 +291,7 @@ const percentTooltip = (
   lookup: SeriesOverrideLookup,
 ) => {
   const original = options.tooltip?.formatter;
-  const decimals = toNumber(panelSchema?.config?.decimals) ?? 2;
+  const decimals = clampDecimals(panelSchema?.config?.decimals);
   const seriesOf = (param: any) => {
     const byIndex = options.series?.[param?.seriesIndex];
     if (byIndex?.name === param?.seriesName) return byIndex;
@@ -370,8 +361,8 @@ const applyHardRange = (options: any, panelSchema: any) => {
   const hardMax = usableHardBound(config, config.y_axis_hard_max);
   if (hardMin === null && hardMax === null) return;
   for (const axis of valueAxesOf(options, panelSchema.type)) {
-    // A hidden series axis keeps its own scale; pinning it to the visible range would flatten the series.
-    if (axis.show === false) continue;
+    // A hidden or right series axis holds series of another scale, so the limit bounds only the primary axis.
+    if (axis.show === false || axis.position === "right") continue;
     if (hardMin !== null) axis.min = hardMin;
     if (hardMax !== null) axis.max = hardMax;
   }

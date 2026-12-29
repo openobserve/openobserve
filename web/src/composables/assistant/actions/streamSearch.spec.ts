@@ -51,7 +51,7 @@ function fakeStream() {
   return {
     stream: stream as unknown as SearchStream & typeof stream,
     emit,
-    end: () => handlers!.complete(null, "t1"),
+    end: (partial = false) => handlers!.complete(null, { type: "end", traceId: "t1", partial }),
     fail: (payload: Record<string, unknown>) =>
       handlers!.error(null, wsMapper.error("t1", payload as never, "error" as never)),
   };
@@ -98,6 +98,31 @@ describe("streamSearch (WT-02)", () => {
       ([data]) => (data as { searchType: string }).searchType,
     );
     expect(types).toEqual(["ui", "insights"]);
+  });
+
+  it("sends the caller's dashboard ids, and none by default", () => {
+    const { stream } = fakeStream();
+    void streamSearch(stream, request(), "t1");
+    void streamSearch(
+      stream,
+      { ...request(), searchType: "dashboards", meta: { dashboard_id: "d1" } },
+      "t2",
+    );
+    const [[plain], [dashboard]] = stream.fetchQueryDataWithHttpStream.mock.calls;
+    expect(plain).not.toHaveProperty("meta");
+    expect(dashboard).toMatchObject({ searchType: "dashboards", meta: { dashboard_id: "d1" } });
+  });
+
+  it("keeps hits past the size only for a caller that asks for them all", async () => {
+    const run = async (keepAllHits?: boolean) => {
+      const { stream, emit, end } = fakeStream();
+      const pending = streamSearch(stream, { ...request(), keepAllHits }, "t1");
+      emit("search_response_hits", { results: { hits: [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }] } });
+      end();
+      return ((await pending).hits as unknown[]).length;
+    };
+    expect(await run()).toBe(3);
+    expect(await run(true)).toBe(4);
   });
 
   it("keeps every hit for a size of 0 or less and passes the histogram interval through", async () => {
@@ -157,6 +182,14 @@ describe("streamSearch (WT-02)", () => {
       took: 20,
       scan_size: 2,
     });
+  });
+
+  it("says so when the stream breaks off before its end", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, request(), "t1");
+    emit("search_response_hits", { results: { hits: [{ k: 1 }] } });
+    end(true);
+    await expect(pending).resolves.toEqual({ hits: [{ k: 1 }], total: 1, interrupted: true });
   });
 
   it("rejects an HTTP 403 so the Run says no access", async () => {

@@ -223,13 +223,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :count="signOutDraftCount"
       @confirm="performSignout"
     />
+    <SupportSessionEndedDialog v-if="config.isEnterprise === 'true'" />
     <!-- It checks once, on mount, before the page claims the session, so it stays off focus-mode pages (onboarding). -->
     <CommunitySlackInvite v-if="!focusMode" />
     <PredefinedThemes />
     <ShortcutCheatsheet v-model:open="showShortcuts" />
     <CommandPalette
       v-model:open="commandPaletteOpen"
-      :links="navLinks"
+      :links="paletteLinks"
       :flat="store.state.solutionMode === 'security'"
     />
     <VersionCompareDrawerHost v-if="versionCompareMounted" />
@@ -257,7 +258,6 @@ import {
 } from "@/utils/featureGate";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import AppHeader from "../components/Header.vue";
-import CommandPalette from "@/components/commandPalette/CommandPalette.vue";
 import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";
 import { usePageVisitHistory } from "@/components/commandPalette/usePageVisitHistory";
 import OAccessBoundary from "@/components/access/OAccessBoundary.vue";
@@ -329,8 +329,7 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
-import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
+import { switchOrganizationConfirmed, toOrganizationOption } from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
 import SlackIcon from "@/components/icons/SlackIcon.vue";
 import ManagementIcon from "@/components/icons/ManagementIcon.vue";
@@ -353,6 +352,7 @@ import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue"
 import WebinarBanner from "@/components/WebinarBanner.vue";
 import AnnouncementBanner from "@/components/announcements/AnnouncementBanner.vue";
 import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
+import SupportSessionEndedDialog from "@/components/supportSession/SupportSessionEndedDialog.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
@@ -395,10 +395,14 @@ export default defineComponent({
   mixins: [mainLayoutMixin],
   components: {
     AppHeader,
-    CommandPalette,
+    // Async, so its page table and their locale text stay out of the entry chunk.
+    CommandPalette: defineAsyncComponent(
+      () => import("@/components/commandPalette/CommandPalette.vue"),
+    ),
     WebinarBanner,
     AnnouncementBanner,
     PasswordExpiryBanner,
+    SupportSessionEndedDialog,
     LicenseSearchBanner,
     LicenseExpiryBanner,
     "keep-alive": KeepAlive,
@@ -560,12 +564,6 @@ export default defineComponent({
     );
     const isIncidentsEnabled = computed(
       () => isEnterpriseOrCloud && !!store.state.zoConfig.incidents_enabled,
-    );
-
-    // `=== true`, not truthy: /config is fetched without await, so the flag is
-    // briefly undefined and the entry must stay hidden rather than flash in.
-    const isWorkflowsEnabled = computed(
-      () => isEnterpriseOrCloud && store.state.zoConfig?.workflows_enabled === true,
     );
 
     // Monitor needs no flag or (on OSS) license; the eval sections gate on `online_evals_enabled` themselves.
@@ -741,8 +739,17 @@ export default defineComponent({
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
     const orgListSnapshot = markRaw({ value: "" });
+    // The palette lists the Security pages only for a user the Security switcher is offered to.
+    const securityOffered = ref<"no" | "yes" | "locked">("no");
     if (config.isEnterprise == "true") {
       const securityAccess = useSecurityAccess();
+      watchEffect(() => {
+        securityOffered.value = !securityAccess.canOpen.value
+          ? "no"
+          : securityAccess.licenseLocked.value
+            ? "locked"
+            : "yes";
+      });
       // Unknown until the access answer arrives, so a cold load never flips the mode early.
       const securityAllowed = computed(
         () => !securityAccess.loaded.value || securityAccess.canOpen.value,
@@ -783,6 +790,19 @@ export default defineComponent({
           ? securityNavLinks.value
           : linksList.value,
     );
+
+    // The palette finds both products' pages from either mode, as the URL switches the mode on arrival.
+    const paletteLinks = computed(() => {
+      if (!menuReady.value) return [];
+      const inSecurity = store.state.solutionMode === "security";
+      const security =
+        securityOffered.value === "no" && !inSecurity
+          ? []
+          : securityNavLinks.value.map((link) =>
+              securityOffered.value === "locked" ? { ...link, licenseLocked: true } : link,
+            );
+      return inSecurity ? [...security, ...linksList.value] : [...linksList.value, ...security];
+    });
 
     const langList = [
       {
@@ -1090,7 +1110,7 @@ export default defineComponent({
     // when the edition allows it but the flag is off, or doesn't offer it (`!access.visible`).
     const syncGatedMenuEntry = (
       name: string,
-      featureKey: "incidents" | "workflows",
+      featureKey: "incidents",
       enabledByRuntimeFlag: boolean,
       anchorName: string,
       entry: Omit<NavItem, "locked" | "lockedMessage">,
@@ -1184,20 +1204,9 @@ export default defineComponent({
     };
     watch(downtimesMenuState, () => updateDowntimesMenu(), { immediate: false });
 
-    // Insert the Workflows entry after Alerts. Idempotent.
-    const updateWorkflowsMenu = () => {
-      syncGatedMenuEntry("workflows", "workflows", isWorkflowsEnabled.value, "alertList", {
-        title: t("menu.workflows"),
-        icon: "schema",
-        link: "/workflows",
-        name: "workflows",
-      });
-    };
-
     // If `/config` resolves after this component mounted (or the state flips),
     // keep the menu in sync — same contract as the other flag-driven entries.
     watch([isIncidentsEnabled, features], () => updateIncidentsMenu(), { immediate: false });
-    watch([isWorkflowsEnabled, features], () => updateWorkflowsMenu(), { immediate: false });
     const splitterModel = ref(100);
     const selectedLanguage: any = langList.find((l) => l.code == getLocale()) || langList[0];
 
@@ -1307,7 +1316,6 @@ export default defineComponent({
       updateAutoObserveMenu();
       updateIncidentsMenu();
       updateDowntimesMenu();
-      updateWorkflowsMenu();
       updateSyntheticMenu();
       updateProfilesMenu();
       updateAIObservabilityMenu();
@@ -1356,55 +1364,31 @@ export default defineComponent({
     }
 
     const updateOrganization = async () => {
-      // The assistant settles running answers first; Cancel keeps the current org.
-      if ((await assistantOrgSwitch()) === "cancel") {
-        selectedOrg.value = store.state.selectedOrganization;
-        return;
-      }
       const targetOrg = { ...selectedOrg.value };
       const keepCurrent = () => {
         const current = store.state.selectedOrganization;
         selectedOrg.value =
           orgOptions.value.find((org) => org.identifier === current?.identifier) ?? current;
       };
-      // Re-picking the current org switches nothing, so it must not ask to discard the page's edits.
-      if (targetOrg.identifier === store.state.selectedOrganization?.identifier)
-        return keepCurrent();
-      // Asked before anything is committed: the switch unmounts the page, and its edits cannot be brought back.
-      if (!(await confirmLeave())) return keepCurrent();
       const queryParams =
         router.currentRoute.value.path.indexOf(".logs") > -1 ? router.currentRoute.value.query : {};
-      const switched = await switchOrganization({ store, router, resetStreams }, targetOrg, {
-        path: router.currentRoute.value.path,
-        query: {
-          ...queryParams,
-          org_identifier: targetOrg.identifier,
+      const outcome = await switchOrganizationConfirmed(
+        { store, router, resetStreams },
+        targetOrg,
+        {
+          path: router.currentRoute.value.path,
+          query: {
+            ...queryParams,
+            org_identifier: targetOrg.identifier,
+          },
         },
-      });
-      if (!switched) {
-        releaseLeave();
-        return keepCurrent();
+      );
+      // Cancel at the assistant's prompt keeps the store's own org object.
+      if (outcome === "cancelled") {
+        selectedOrg.value = store.state.selectedOrganization;
+        return;
       }
-      // setSelectedOrganization();
-      // if (
-      //   config.isCloud &&
-      //   selectedOrg.value.subscription_type == config.freePlan
-      // ) {
-      //   await billings
-      //     .list_subscription(selectedOrg.value.identifier)
-      //     .then(async (res: any) => {
-      //       if (res.data.data.length == 0) {
-      //         router.push({ name: "plans" });
-      //       } else if (
-      //         res.data.data.CustomerBillingObj.customer_id == null ||
-      //         res.data.data.CustomerBillingObj.customer_id == ""
-      //       ) {
-      //         router.push({ name: "plans" });
-      //       } else {
-      //         await verifyStreamExist(selectedOrg.value);
-      //       }
-      //     });
-      // } else {
+      if (outcome === "kept") return keepCurrent();
       if (
         Object.prototype.hasOwnProperty.call(
           store.state.zoConfig,
@@ -1413,39 +1397,15 @@ export default defineComponent({
         store.state.zoConfig.restricted_routes_on_empty_data == true &&
         store.state.organizationData.isDataIngested == false
       ) {
-        await verifyStreamExist(targetOrg);
+        await verifyStreamExist();
       }
     };
 
-    const assistantOrgSwitch = async (): Promise<"proceed" | "cancel"> => {
-      const next = selectedOrg.value?.identifier;
-      const email = store.state.userInfo?.email;
-      if (!next || next === store.state.selectedOrganization?.identifier || !email)
-        return "proceed";
-      // A chunk that fails to load after a deploy must not strand the selector on an org the store never took.
-      try {
-        const [{ assistantLifecycle }, { computeUserOrgKey }] = await Promise.all([
-          import("@/composables/assistant"),
-          import("@/utils/userOrgKey"),
-        ]);
-        const userOrgKey = await computeUserOrgKey(email, next);
-        const invoker = document.querySelector<HTMLElement>(
-          '[data-test="navbar-organizations-select-trigger"]',
-        );
-        return await assistantLifecycle.onOrgSwitch({ org: next, userOrgKey }, { invoker });
-      } catch {
-        return "proceed";
-      }
-    };
-
-    const verifyStreamExist = async (selectedOrgData: any) => {
+    const verifyStreamExist = async () => {
       // getStreams reads the store's org when it starts, so the list belongs to that org even if the selection moves on
       const listOrg: string = store.state.selectedOrganization?.identifier ?? "";
       await getStreams("", false).then((response: any) => {
         const listIsCurrent = listOrg === (store.state.selectedOrganization?.identifier ?? "");
-        store.dispatch("setSelectedOrganization", {
-          ...selectedOrgData,
-        });
         layoutStreams.value = { org: listOrg, list: response.list ?? [] };
         if (userDataStreams(response.list).length === 0) {
           store.dispatch("setIsDataIngested", false);
@@ -1804,7 +1764,7 @@ export default defineComponent({
             res.data.restricted_routes_on_empty_data === true &&
             store.state.organizationData.isDataIngested === false
           ) {
-            await verifyStreamExist(store.state.selectedOrganization);
+            await verifyStreamExist();
           }
         })
         .catch((error) => {
@@ -1925,6 +1885,16 @@ export default defineComponent({
     watch(() => router.currentRoute.value.path, clearLicenseDenials);
 
     const commandPaletteOpen = ref(false);
+    // The Security page names and the Billing tabs are read when the palette first needs them.
+    watch(commandPaletteOpen, (open) => {
+      if (!open) return;
+      if (securityOffered.value !== "no") loadSecurityMessages().catch(() => {});
+      const org = store.state.selectedOrganization?.identifier;
+      if (org && linksList.value.some((link: { name: string }) => link.name === "billings"))
+        void import("@/components/commandPalette/billingFacts").then((facts) =>
+          facts.loadBillingFacts(org),
+        );
+    });
     useRecentlyViewed({
       deployment: computed(() => store.state.API_ENDPOINT || window.location.origin),
       subject: computed(() => store.state.userInfo?.email || ""),
@@ -1974,6 +1944,7 @@ export default defineComponent({
       selectedLanguage,
       linksList,
       navLinks,
+      paletteLinks,
       menuReady,
       selectedOrg,
       orgOptions,

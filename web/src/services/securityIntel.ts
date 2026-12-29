@@ -55,6 +55,18 @@ export interface ValidateResponse {
   room: number;
 }
 
+/** What a list write did; `held` counts the list's indicators after it. */
+export interface ListWriteResponse {
+  added: number;
+  removed: number;
+  duplicates: number;
+  held: number;
+  max_indicators: number;
+}
+
+const listPath = (org: string, table: string) =>
+  `/api/${org}/security/intel/lists/${encodeURIComponent(table)}/indicators`;
+
 export interface SweepStreamTarget {
   name: string;
   /** Columns the stream's source maps to a type. */
@@ -103,9 +115,36 @@ export interface SightingsResponse {
   }[];
 }
 
+/** One threat-intel list as the Security read route lists it; the feed URL is never sent. */
+export interface IntelListSummary {
+  name: string;
+  docs: number;
+  created_at: number | null;
+  feed: { status: string; error: string | null } | null;
+  feed_unknown: boolean;
+}
+
+/** One page of a list's stored rows; `total` counts every row matching the filter. */
+export interface IndicatorsPage {
+  total: number;
+  rows: Record<string, unknown>[];
+  /** Changes with every write to the list; one read's pages must share it. */
+  version: number;
+}
+
 const securityIntel = {
-  validate: (org: string, body: ValidateRequest) =>
-    http().post<ValidateResponse>(`/api/${org}/security/intel/validate`, body),
+  /** Needs Security read only, so a viewer lists the lists without an enrichment-table grant. */
+  listLists: (org: string, signal?: AbortSignal) =>
+    http().get<{ lists: IntelListSummary[] }>(`/api/${org}/security/intel/lists`, { signal }),
+  /** Needs Security read only; `q` keeps rows whose indicator contains it, ignoring case. */
+  readIndicators: (
+    org: string,
+    table: string,
+    page: { offset: number; limit: number; q?: string },
+    signal?: AbortSignal,
+  ) => http().get<IndicatorsPage>(listPath(org, table), { params: page, signal }),
+  validate: (org: string, body: ValidateRequest, signal?: AbortSignal) =>
+    http().post<ValidateResponse>(`/api/${org}/security/intel/validate`, body, { signal }),
   sweep: (
     org: string,
     indicators: Pick<Indicator, "indicator" | "type" | "severity" | "confidence" | "table">[],
@@ -131,15 +170,37 @@ const securityIntel = {
     ),
   sightings: (org: string, body: SightingsRequest) =>
     http().post<SightingsResponse>(`/api/${org}/security/intel/sightings`, body),
+  addIndicators: (org: string, table: string, indicators: Omit<Indicator, "table">[]) =>
+    http().post<ListWriteResponse>(listPath(org, table), {
+      indicators: indicators.map((i) => ({
+        indicator: i.indicator,
+        type: i.type,
+        severity: i.severity,
+        confidence: i.confidence,
+        source: i.source,
+        description: i.description,
+        added_at: i.addedAt,
+        expires_at: i.expiresAt,
+      })),
+    }),
+  removeIndicators: (
+    org: string,
+    table: string,
+    indicators: Pick<Indicator, "indicator" | "type">[],
+  ) =>
+    http().post<ListWriteResponse>(`${listPath(org, table)}/remove`, {
+      indicators: indicators.map((i) => ({ indicator: i.indicator, type: i.type })),
+    }),
 };
 
 /** Classifies cells one by one on the server; null where a cell is not an indicator. */
 export async function classifyValues(
   org: string,
   values: string[],
+  signal?: AbortSignal,
 ): Promise<(ClassifiedValue | null)[]> {
   if (!values.length) return [];
-  return (await securityIntel.validate(org, { values })).data.values;
+  return (await securityIntel.validate(org, { values }, signal)).data.values;
 }
 
 export default securityIntel;

@@ -18,7 +18,9 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{EvidenceLedger, HypothesisStatus, RcaOutcome, SubmittedVerdict, leading};
+use super::{
+    CauseEligibility, EvidenceLedger, HypothesisStatus, RcaOutcome, SubmittedVerdict, leading_among,
+};
 use crate::meta::oncall::{agent::Confidence, confidence::ConfidenceGrade};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
@@ -66,12 +68,14 @@ pub(super) fn is_cause_unknown(probable_cause: &str) -> bool {
     probable_cause.trim().eq_ignore_ascii_case("cause unknown")
 }
 
-/// The first matching rule wins.
+/// The first matching rule wins. Only causes that survived their disproof checks count, so a
+/// failed cause neither confirms the run nor erases a separate eligible cause.
 pub fn derive_outcome(
     ledger: Option<&EvidenceLedger>,
     grade: &ConfidenceGrade,
     verdict: &SubmittedVerdict,
     ended_by: EndedBy,
+    eligibility: &CauseEligibility,
 ) -> (RcaOutcome, OutcomeReason) {
     if ended_by == EndedBy::AnswerDeadline {
         return (RcaOutcome::Blocked, OutcomeReason::AnswerDeadline);
@@ -80,10 +84,7 @@ pub fn derive_outcome(
     let root_causes = if is_cause_unknown(&verdict.probable_cause) {
         0
     } else {
-        hypotheses
-            .iter()
-            .filter(|h| h.status == HypothesisStatus::RootCause)
-            .count()
+        eligibility.eligible_roots.len()
     };
     // With several root causes the grade is the lowest cause's, so "graded" holds for every one.
     let graded = matches!(grade.band, Confidence::Medium | Confidence::High);
@@ -101,15 +102,17 @@ pub fn derive_outcome(
         );
     }
     if root_causes == 0 {
-        let leading_blocked = ledger
-            .and_then(leading)
-            .is_some_and(|h| h.status == HypothesisStatus::Blocked);
+        // A cause its own check ruled out leads nothing.
+        let leading_blocked = leading_among(
+            hypotheses
+                .iter()
+                .filter(|h| !eligibility.is_ineligible(&h.id)),
+        )
+        .is_some_and(|h| h.status == HypothesisStatus::Blocked);
         if leading_blocked {
             return (RcaOutcome::Blocked, OutcomeReason::LeadingBlocked);
         }
-        let contributing = hypotheses
-            .iter()
-            .any(|h| h.status == HypothesisStatus::Contributing);
+        let contributing = !eligibility.eligible_contributing.is_empty();
         if contributing && graded {
             return (
                 RcaOutcome::ContributingFactor,

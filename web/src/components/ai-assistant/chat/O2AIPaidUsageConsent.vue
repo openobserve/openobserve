@@ -1,8 +1,9 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 <!-- Paid-usage consent rendered in place of the chat input, like O2AIConfirmDialog. -->
 <template>
-  <div
-    class="rounded-default bg-surface-base border-border-default mb-2 flex w-full flex-col gap-3.5 border-2 px-4 pt-4 pb-3.5 shadow-sm"
+  <OCard
+    variant="outlined"
+    class="mb-2 w-full gap-3.5 px-4 pt-4 pb-3.5"
     data-test="o2-ai-paid-usage-consent"
   >
     <div class="text-text-heading text-sm font-semibold">
@@ -33,11 +34,12 @@
         {{ t("paidUsage.enablePaidUsage") }}
       </OButton>
     </div>
-  </div>
+  </OCard>
 </template>
 
 <script setup lang="ts">
 import OButton from "@/lib/core/Button/OButton.vue";
+import OCard from "@/lib/core/Card/OCard.vue";
 import PaidOverageConsentBody from "@/components/PaidOverageConsentBody.vue";
 import { useI18nTyped } from "@/types/i18n";
 import { usePaidOverageConsent } from "@/composables/usePaidOverageConsent";

@@ -1143,6 +1143,7 @@ export const BADGE_GROUPS = {
     size: "md",
     values: {
       neutral: { variant: "default-soft" },
+      note: { variant: "default-outline" },
       info: { variant: "blue-soft" },
       warn: { variant: "warning-soft" },
       error: { variant: "error-soft" },
@@ -2311,19 +2312,6 @@ export const BADGE_GROUPS = {
       },
       pending: { variant: "blue-soft", labelKey: "components.badge.slackInstallStatus.pending" },
       revoked: { variant: "error-soft", labelKey: "components.badge.slackInstallStatus.revoked" },
-    },
-    fallback: { variant: "default-soft" },
-  },
-  // Workflow run status as the history API stores it; rendered as given, never derived from `error`.
-  hookRunStatus: {
-    mode: "dot",
-    shape: "pill",
-    values: {
-      queued: { variant: "warning-soft", labelKey: "workflow.history.statusQueued" },
-      running: { variant: "blue-soft", labelKey: "workflow.history.statusRunning" },
-      succeeded: { variant: "success-soft", labelKey: "workflow.history.success" },
-      failed: { variant: "error-soft", labelKey: "workflow.history.failed" },
-      expired: { variant: "default-soft", labelKey: "workflow.history.statusExpired" },
     },
     fallback: { variant: "default-soft" },
   },

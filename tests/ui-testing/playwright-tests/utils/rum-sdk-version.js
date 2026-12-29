@@ -5,14 +5,8 @@
 // README, or CDN lookup failed — the committed pin is always a valid answer.
 //
 // CDN path (script tags served from browsersdk.openobserve.ai):
-//   1. Latest version published in the browser-sdk repo README — the source
-//      of truth for CDN releases (the CDN itself has no "latest" alias):
-//      https://github.com/openobserve/browser-sdk/blob/openobserve/README.md
-//   2. RUM_SDK_VERSION env var — manual override / offline fallback.
-//   Every candidate is PROBED against the live CDN before being accepted; an
-//   unprovisioned/unreachable candidate falls back to the version pinned in
-//   the committed sample HTML (fixtures/rum/cdn-sample), and finally to null
-//   (= serve the sample as committed).
+//   The pin in fixtures/rum/cdn-sample, so a new SDK release cannot fail PRs. RUM_SDK_VERSION overrides it;
+//   RUM_SDK_TRACK_LATEST=true (nightly) uses the README latest, as the CDN has no "latest" alias.
 //
 // NPM path (@openobserve/browser-rum + @openobserve/browser-logs):
 //   Hermetic by default — the fixture builds from the exact versions pinned in
@@ -32,6 +26,9 @@ const SAMPLE_INDEX_HTML = path.resolve(
   __dirname,
   '../../fixtures/rum/cdn-sample/index.html',
 );
+
+// Copied into the shard's result record by playwright.yml and read by .github/scripts/rum-sdk-bump.js.
+const TESTED_SDK_FILE = path.resolve(__dirname, '../../test-results/rum-sdk-tested.json');
 
 /** Highest x.y.z among the given version strings (numeric compare per part). */
 function maxSemver(versions) {
@@ -96,24 +93,24 @@ async function readmeLatestVersion(page) {
 }
 
 /**
- * Resolve the CDN bundle version to test — best-effort with a committed
- * pinned fallback. Candidates (README latest, RUM_SDK_VERSION) are verified
- * against the live CDN before being accepted, so an unpublished "latest"
- * never turns the suite red; it just degrades to the committed pin.
+ * Resolve the CDN bundle version to test. Anything but the pin is probed
+ * against the live CDN first, so an unpublished version degrades to the pin.
  * @param {import('@playwright/test').Page} page any live page (used for HTTP)
  * @returns {Promise<string|null>} version like "0.3.4", or null for "as pinned"
  */
 async function resolveCdnSdkVersion(page) {
   const pinned = pinnedCdnSdkVersion();
-  const candidates = [];
-  const readmeLatest = await readmeLatestVersion(page);
-  if (readmeLatest) candidates.push({ version: readmeLatest, source: 'browser-sdk README' });
+  let version = null;
+  let source = null;
   if (process.env.RUM_SDK_VERSION) {
-    candidates.push({ version: process.env.RUM_SDK_VERSION, source: 'RUM_SDK_VERSION env' });
+    version = process.env.RUM_SDK_VERSION;
+    source = 'RUM_SDK_VERSION env';
+  } else if (process.env.RUM_SDK_TRACK_LATEST === 'true') {
+    version = await readmeLatestVersion(page);
+    source = 'browser-sdk README';
   }
 
-  for (const { version, source } of candidates) {
-    if (pinned && version === pinned) break; // same as the pin — nothing to rewrite
+  if (version && version !== pinned) {
     if (await cdnServesVersion(page, version)) {
       testLogger.info('CDN SDK version resolved', { version, source });
       return version;
@@ -165,8 +162,18 @@ function resolveNpmSdkVersion() {
   return null;
 }
 
+/** Records which CDN SDK this run tested (null = the pin) and whether session replay was verified on it. */
+function recordTestedCdnSdk(sdkVersion, replayVerified) {
+  fs.mkdirSync(path.dirname(TESTED_SDK_FILE), { recursive: true });
+  fs.writeFileSync(
+    TESTED_SDK_FILE,
+    JSON.stringify({ version: sdkVersion || pinnedCdnSdkVersion(), replayVerified }),
+  );
+}
+
 module.exports = {
   resolveCdnSdkVersion,
+  recordTestedCdnSdk,
   resolveNpmSdkVersion,
   pinnedCdnSdkVersion,
   maxSemver,

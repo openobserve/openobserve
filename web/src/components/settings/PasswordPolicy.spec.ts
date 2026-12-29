@@ -135,6 +135,34 @@ describe("PasswordPolicy", () => {
     expect(passwordPolicyService.getPolicy).toHaveBeenCalledWith("_meta");
   });
 
+  it("does not read the policy from the meta org while another org is selected", async () => {
+    store.state.selectedOrganization.identifier = "acme";
+    try {
+      mountPage();
+      await flushPromises();
+
+      expect(passwordPolicyService.getPolicy).not.toHaveBeenCalled();
+    } finally {
+      store.state.selectedOrganization.identifier = "_meta";
+    }
+  });
+
+  it("reads the policy once a cold load settles on the meta org", async () => {
+    store.state.selectedOrganization.identifier = "";
+    try {
+      mountPage();
+      await flushPromises();
+      expect(passwordPolicyService.getPolicy).not.toHaveBeenCalled();
+
+      store.state.selectedOrganization.identifier = "_meta";
+      await flushPromises();
+
+      expect(passwordPolicyService.getPolicy).toHaveBeenCalledWith("_meta");
+    } finally {
+      store.state.selectedOrganization.identifier = "_meta";
+    }
+  });
+
   it("renders the complexity form once the policy loads", async () => {
     const wrapper = mountPage();
     await flushPromises();

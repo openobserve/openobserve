@@ -32,7 +32,7 @@ C1. Values spliced into SQL text must be quoted with `config::utils::sql::{quote
   Check: `format!` strings containing SELECT/WHERE/FROM with `{}` interpolation, or TS template literals building SQL or filter strings (alerts, traces, service graph, `_values`, RUM).
 C2. String-level SQL rewrites (quick-mode field list, `aggregationPreviewQuery.ts`, match_all, `_timestamp` alias) must skip string literals, comments and subqueries. Generated projections must not repeat a column.
   Check: a regex or `.replace` on SQL text with no literal/comment masking. Field lists merged from several sources need dedup by `field.name()`.
-C3. User-configured outbound URLs (destinations, webhooks, workflow HTTP, enrichment URL tables, synthetics targets) must pass `SsrfGuard::validate_url_with_config_async` and use a client from `ssrf_guard::build_safe_client` / `build_safe_destination_client`, which block redirects to private addresses. Validate at save time too, and keep the URL out of error text.
+C3. User-configured outbound URLs (destinations, webhooks, enrichment URL tables, synthetics targets) must pass `SsrfGuard::validate_url_with_config_async` and use a client from `ssrf_guard::build_safe_client` / `build_safe_destination_client`, which block redirects to private addresses. Validate at save time too, and keep the URL out of error text.
   Check: a bare `reqwest::Client::builder()` or `reqwest::get` on a user-supplied URL.
 
 ### D. Meta store, caches and cluster coordination

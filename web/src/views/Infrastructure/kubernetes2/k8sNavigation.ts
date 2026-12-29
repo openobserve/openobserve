@@ -16,12 +16,18 @@ export interface TracesContext extends NavContext {
   stream: string;
 }
 
+export interface EventsLogsContext extends NavContext {
+  stream: string;
+  cluster: string;
+}
+
 export interface MetricsTarget {
   stream: string;
   promql: string;
 }
 
 const NAMESPACE_LABEL = "k8s_namespace_name";
+const CLUSTER_LABEL = "k8s_cluster";
 
 // Pod names a controller generates: a Deployment adds a ReplicaSet hash and a pod suffix, a StatefulSet an ordinal, a CronJob the scheduled minute.
 const POD_SUFFIX: Record<string, string> = {
@@ -100,6 +106,27 @@ export function tracesRoute(ref: DetailsRef, ctx: TracesContext): RouteLocationR
       filter: tracesFilter(ref),
       from: String(ctx.start),
       to: String(ctx.end),
+    },
+  };
+}
+
+// Only called for a stream that has k8s_cluster, so the pre-filled field is never a guess.
+export function eventsLogsRoute(ctx: EventsLogsContext): RouteLocationRaw {
+  const filter = `${CLUSTER_LABEL} = '${escapeSingleQuotes(ctx.cluster)}'`;
+  return {
+    path: "/logs",
+    query: {
+      stream_type: "logs",
+      stream: ctx.stream,
+      from: String(ctx.start),
+      to: String(ctx.end),
+      sql_mode: "false",
+      query: b64EncodeUnicode(filter) ?? "",
+      org_identifier: ctx.orgId,
+      // Logs reads an absent quick_mode as on, which drops every field but the trace ids.
+      quick_mode: "false",
+      // The kept-alive Logs page re-reads the URL on activation only for this type.
+      type: "trace_explorer",
     },
   };
 }

@@ -34,7 +34,7 @@ pub struct Model {
     pub created_by: String,
     pub created_at_us: i64,
     pub active: bool,
-    /// The alert whose firing started the run it was made on; null on a run a person started.
+    /// The alert of the run it was made on; null on a run on no alert.
     pub alert_id: Option<String>,
 }
 

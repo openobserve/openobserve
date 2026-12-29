@@ -239,7 +239,6 @@ describe("SloAlertForm", () => {
       description: "d",
       enabled: true,
       destinations: ["dest1"],
-      workflows: [],
       tags: ["team:payments"],
       priority: 1,
       trigger_condition: { frequency: 12, silence: 34, period: 12, frequency_type: "minutes" },

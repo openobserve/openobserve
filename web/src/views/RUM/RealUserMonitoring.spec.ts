@@ -165,6 +165,15 @@ describe("RealUserMonitoring tabs", () => {
     });
   });
 
+  it("titles the no-RUM empty state with the page's only h1", async () => {
+    streams._rumdata = undefined;
+    streams._sessionreplay = undefined;
+    await mountAt("/rum/sessions");
+    const h1s = wrapper!.findAll("h1");
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0].text()).toBe("Monitor your users with Real User Monitoring");
+  });
+
   it("keeps Performance as the default landing tab", async () => {
     await mountAt("/rum");
     expect(router.currentRoute.value.name).toBe("rumPerformanceSummary");
@@ -201,6 +210,15 @@ describe("RealUserMonitoring tabs", () => {
       query: "YWJj",
       period: "30d",
     });
+  });
+
+  it("mounts a fresh viewer when navigating directly between session links", async () => {
+    await mountAt("/rum/sessions/view/A");
+    const firstViewer = wrapper!.getComponent(Stub).vm;
+    await router.push("/rum/sessions/view/B");
+    await flushPromises();
+    expect(router.currentRoute.value.params.id).toBe("B");
+    expect(wrapper!.getComponent(Stub).vm).not.toBe(firstViewer);
   });
 
   it("a bare Sessions link still gets the shared time range", async () => {

@@ -26,7 +26,9 @@ pub(crate) fn sort_unordered_chunk(res: &mut Response, fallback_order_by_col: Op
     if res.order_by.is_some() {
         return;
     }
-    let Some(row) = res.hits.first().and_then(Value::as_object) else {
+    // An all-NULL row has no keys to choose the column from.
+    let mut rows = res.hits.iter().filter_map(Value::as_object);
+    let Some(row) = rows.find(|row| !row.is_empty()) else {
         return;
     };
 
@@ -392,6 +394,8 @@ mod tests {
     fn numeric_rows_sort_by_their_first_column_largest_first() {
         let mut res = Response {
             hits: vec![
+                // An all-NULL row must not hide the column.
+                json!({}),
                 json!({"count": 5}),
                 json!({"count": 9}),
                 json!({"count": 7}),
@@ -400,6 +404,6 @@ mod tests {
         };
         sort_unordered_chunk(&mut res, None);
         let counts: Vec<_> = res.hits.iter().map(|h| h["count"].clone()).collect();
-        assert_eq!(counts, vec![json!(9), json!(7), json!(5)]);
+        assert_eq!(counts, vec![json!(null), json!(9), json!(7), json!(5)]);
     }
 }

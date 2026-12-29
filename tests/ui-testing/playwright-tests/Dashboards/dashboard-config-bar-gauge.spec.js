@@ -12,11 +12,20 @@ import {
   reopenPanelConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require('../utils/test-logger.js');
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 // ConfigPanel's sentinel for an option left unset, which the select reports as its value.
 const DEFAULT_VALUE = "__auto__";
 
 test.describe.configure({ mode: "parallel" });
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("ConfigPanel — Bar Gauge Settings", () => {
   test.beforeEach(async ({ page }) => {
@@ -27,7 +36,7 @@ test.describe("ConfigPanel — Bar Gauge Settings", () => {
   test("bar gauge: renders with data and shows its options with their defaults", async ({ page }) => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupBarGaugePanelWithConfig(page, pm, dashboardName);
     await pm.dashboardPanelActions.waitForChartToRender();
@@ -72,7 +81,7 @@ test.describe("ConfigPanel — Bar Gauge Settings", () => {
   test("display mode, orientation and unfilled area: each renders and persists after save", async ({ page }) => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupBarGaugePanelWithConfig(page, pm, dashboardName);
 
@@ -104,7 +113,7 @@ test.describe("ConfigPanel — Bar Gauge Settings", () => {
   test("range: min/max show only for Fixed, and Fixed bounds persist after save", async ({ page }) => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupBarGaugePanelWithConfig(page, pm, dashboardName);
     await expect(configs.gaugeMin).toBeHidden();
@@ -141,7 +150,7 @@ test.describe("ConfigPanel — Bar Gauge Settings", () => {
   test("Default resets a saved mode, orientation and range back to unset", async ({ page }) => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupBarGaugePanelWithConfig(page, pm, dashboardName);
     await configs.selectBarGaugeMode("Basic");
@@ -173,7 +182,7 @@ test.describe("ConfigPanel — Bar Gauge Settings", () => {
   test("switching type: gauge hides the bar gauge options, switching back restores them", async ({ page }) => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupBarGaugePanelWithConfig(page, pm, dashboardName);
     await configs.selectBarGaugeMode("Retro LCD");

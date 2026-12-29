@@ -28,7 +28,9 @@ import { useRecentFilterSuggestions } from "./useRecentFilterSuggestions";
 
 enableAutoUnmount(afterEach);
 
-const NOW_US = Date.now() * 1000;
+// Fixed at midday UTC: a row a minute old must still have run today to restore at "now".
+const NOW_MS = Date.UTC(2026, 9, 27, 12, 0);
+const NOW_US = NOW_MS * 1000;
 
 const entry = (id: string, age: number, extra: Partial<QueryHistoryEntry> = {}) =>
   ({
@@ -77,12 +79,14 @@ const keys = (recent: ReturnType<typeof useRecentFilterSuggestions>) =>
 const click = (shiftKey = false) => new MouseEvent("click", { shiftKey });
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW_MS });
   store.state.zoConfig.query_history_enabled = true;
   queryClient.clear();
   vi.clearAllMocks();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   delete store.state.zoConfig.query_history_enabled;
 });
 

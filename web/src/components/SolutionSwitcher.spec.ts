@@ -75,3 +75,25 @@ describe("SolutionSwitcher alpha tag", () => {
     expect(w.findAll('[data-test="alpha-badge"]')).toHaveLength(0);
   });
 });
+
+describe("SolutionSwitcher tooltip", () => {
+  const OTooltip = { name: "OTooltip", props: ["content"], template: "<i data-test='tip' />" };
+
+  it("stays closed after a switch returns focus to the trigger, and is back once focus leaves", async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }],
+    });
+    store.state.solutionMode = "observability";
+    const w = mount(SolutionSwitcher, {
+      global: { plugins: [store, router], stubs: { ...dropdownStubs, OTooltip } },
+    });
+    expect(w.find("[data-test='tip']").exists()).toBe(true);
+
+    await w.get('[data-test="solution-security"]').trigger("click");
+    expect(w.find("[data-test='tip']").exists()).toBe(false);
+
+    await w.get('[data-test="solution-switcher"]').trigger("blur");
+    expect(w.find("[data-test='tip']").exists()).toBe(true);
+  });
+});

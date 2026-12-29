@@ -33,6 +33,10 @@ class UnflattenedPage {
         this.logSourceColumn = page.locator('[data-test="o2-table-row-0"] [data-test^="o2-table-cell-"]').first();
         this.o2IdText = page.locator('[data-test="log-detail-json-content"] [data-test="log-expand-detail-key-_o2_id"]');
         this.unflattenedTab = page.locator('[data-test="log-detail-json-content"] [data-test="tab-unflattened"]');
+        this.firstResultRow = page.locator('[data-test="o2-table-row-0"]');
+        this.originalEditorContent = page.locator('[data-test="log-detail-json-content"] .view-lines');
+        // Name filter skips the code editor's own hidden role=status live region.
+        this.detailSpinner = page.locator('[data-test="log-detail-json-content"]').getByRole('status', { name: 'Loading', exact: true });
         this.closeDialog = page.locator('[data-test="logs-search-result-detail-dialog"] [data-test="o-drawer-close-btn"]');
         // OFieldList inner search input — scope under the logs index list to avoid
         // collision with the dashboard panel-editor field list also on the page.
@@ -289,6 +293,18 @@ class UnflattenedPage {
         // Last attempt with the original throwing behaviour so callers still see
         // a clear failure if the panel genuinely never renders.
         await this.logDetailJsonContent.waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    async expectFirstRowVisible() {
+        await expect(this.firstResultRow).toBeVisible();
+    }
+
+    async expectOriginalContains(text) {
+        await expect(this.originalEditorContent).toContainText(text);
+    }
+
+    async expectNoSpinnerInDetail() {
+        await expect(this.detailSpinner).toHaveCount(0);
     }
 
     /**

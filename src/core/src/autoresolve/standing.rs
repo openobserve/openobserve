@@ -542,6 +542,22 @@ pub(crate) fn targets_unchecked(run: &RunRow) -> bool {
     context.is_some_and(|c| c[TARGETS_UNCHECKED].as_bool() == Some(true))
 }
 
+/// The arguments of every option's change steps in the run's newest plan; empty when unreadable.
+pub(crate) fn planned_changes(run: &RunRow) -> Vec<Value> {
+    let plan = run
+        .plan
+        .as_deref()
+        .and_then(|p| serde_json::from_str::<PlanInput>(p).ok());
+    let steps = plan
+        .into_iter()
+        .flat_map(|p| p.options)
+        .flat_map(|o| o.steps);
+    steps
+        .filter(|s| s.kind == StepKind::Change)
+        .map(|s| s.arguments)
+        .collect()
+}
+
 /// The entities of the run's case and of other runs that the changes name, the run's own first,
 /// each with how it stands; empty for a run that was given no entities.
 pub(crate) async fn plan_targets<C: ConnectionTrait>(

@@ -123,7 +123,7 @@ describe("PlayerEventsSidebar", () => {
   ];
 
   const mockSessionDetails = {
-    user_email: "test@example.com",
+    user_label: "Replay user",
     date: "2024-01-01 10:00:00",
     browser: "Chrome 120",
     os: "Windows 10",
@@ -164,10 +164,6 @@ describe("PlayerEventsSidebar", () => {
   // ==========================================================================
 
   describe("Component Mounting", () => {
-    it("should mount successfully without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render AppTabs component on mount", () => {
       expect(wrapper.find('[data-test="app-tabs"]').exists()).toBe(true);
     });
@@ -331,14 +327,14 @@ describe("PlayerEventsSidebar", () => {
       expect(wrapper.find('[data-test="event-metadata"]').exists()).toBe(true);
     });
 
-    it("should display user email text in metadata when sessionDetails has user_email", () => {
-      expect(wrapper.find('[data-test="event-metadata"]').text()).toContain("test@example.com");
+    it("shows the session user label in metadata", () => {
+      expect(wrapper.find('[data-test="event-metadata"]').text()).toContain("Replay user");
     });
 
-    it("should render mail icon in metadata when tags tab is active", () => {
+    it("shows the person icon for the session user", () => {
       const metadata = wrapper.find('[data-test="event-metadata"]');
 
-      expect(metadata.find('[data-test="OIcon"].mail').exists()).toBe(true);
+      expect(metadata.find('[data-test="OIcon"].person').exists()).toBe(true);
     });
 
     it.each([
@@ -391,9 +387,9 @@ describe("PlayerEventsSidebar", () => {
       expect(wrapper.find('[data-test="event-metadata"]').text()).toContain("New York, USA");
     });
 
-    it("should display Unknown User when sessionDetails has null user_email", async () => {
+    it("shows Unknown User when there is no session user label", async () => {
       await wrapper.setProps({
-        sessionDetails: { ...mockSessionDetails, user_email: null },
+        sessionDetails: { ...mockSessionDetails, user_label: null },
       });
       await wrapper.vm.$nextTick();
 
@@ -406,10 +402,6 @@ describe("PlayerEventsSidebar", () => {
   // ==========================================================================
 
   describe("Breadcrumbs Tab Content", () => {
-    it("should render search input when breadcrumbs tab is active by default", () => {
-      expect(wrapper.find('[data-test="search-input"]').exists()).toBe(true);
-    });
-
     it("should render event type selector when breadcrumbs tab is active", () => {
       expect(wrapper.find('[data-test="player-events-filter-select"]').exists()).toBe(true);
     });
@@ -619,6 +611,15 @@ describe("PlayerEventsSidebar", () => {
       expect(emitted![0]).toEqual(["event-click", mockEvents[0]]);
     });
 
+    it.each(["Enter", " "])("opens the focused event row with the %j key", async (key) => {
+      const row = wrapper.find('[data-test^="player-event-row"]');
+      expect(row.attributes()).toMatchObject({ role: "button", tabindex: "0" });
+
+      await row.trigger("keydown", { key });
+
+      expect(wrapper.emitted("event-emitted")).toEqual([["event-click", mockEvents[0]]]);
+    });
+
     it("should emit event-emitted with correct second event data when second row is clicked", async () => {
       const eventRows = wrapper.findAll('[data-test^="player-event-row"]');
 
@@ -691,7 +692,7 @@ describe("PlayerEventsSidebar", () => {
       await wrapper.vm.$nextTick();
 
       await wrapper.setProps({
-        sessionDetails: { ...mockSessionDetails, user_email: "updated@example.com" },
+        sessionDetails: { ...mockSessionDetails, user_label: "updated@example.com" },
       });
       await wrapper.vm.$nextTick();
 
@@ -812,10 +813,6 @@ describe("PlayerEventsSidebar", () => {
         },
       });
       await flushPromises();
-    });
-
-    it("should render without errors when events have frustration_types", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should display all 4 event rows when all 4 mixed frustration events are provided", () => {

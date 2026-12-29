@@ -26,6 +26,7 @@
 
 use std::sync::Once;
 
+use image::ImageEncoder;
 use plotters::{
     coord::types::{RangedCoordf64, RangedCoordu64},
     prelude::*,
@@ -156,7 +157,6 @@ pub fn render_png(p: &ChartPayload) -> Result<Vec<u8>, anyhow::Error> {
         root.present()?;
     }
 
-    use image::ImageEncoder;
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png).write_image(
         &rgb,

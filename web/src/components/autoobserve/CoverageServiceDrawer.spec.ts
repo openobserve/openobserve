@@ -87,7 +87,9 @@ const cell = (state: string, by?: string) => ({
 
 const liveRow = (
   cells: Record<string, ReturnType<typeof cell>>,
-  streams: { type: string; name: string; learning_until?: number | null }[] = [],
+  streams: { type: string; name: string; learning_until?: number | null }[] = [
+    { type: "traces", name: "checkout" },
+  ],
 ) =>
   toCoverageSource(
     gt,
@@ -303,9 +305,10 @@ describe("CoverageServiceDrawer header for a logs-only service", () => {
 
 describe("CoverageServiceDrawer in live mode", () => {
   it("shows the table's three checks, with their cell words and dots, and nothing else", () => {
+    const off = cell("silent", "checkout-p99");
     const row = liveRow({
       errors: cell("none"),
-      latency: cell("silent", "checkout-p99"),
+      latency: { ...off, evidence: [{ ...off.evidence[0], quiet_reason: "alerting_off" }] },
       absence: cell("covered", "checkout-heartbeat"),
       saturation: cell("none"),
     });
@@ -318,7 +321,7 @@ describe("CoverageServiceDrawer in live mode", () => {
     ]);
     expect(found.map((c) => c.text())).toEqual([
       "Errors: Coverage gap",
-      "Latency: Coverage gap",
+      "Latency: Alerts off",
       "Stops sending: Watched",
     ]);
     const dot = (i: number) => found[i].find("span").classes().join(" ");

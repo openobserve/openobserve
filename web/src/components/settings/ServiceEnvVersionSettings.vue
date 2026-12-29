@@ -17,8 +17,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="flex flex-col py-3.5" data-test="svcver-env-versions">
     <div class="text-text-body mb-3 flex flex-wrap items-center gap-2 text-[0.8125rem]">
-      <OIcon name="info" size="sm" class="text-text-secondary" />
-      <span>{{ t("serviceVersions.settings.intro") }}</span>
+      <span class="flex min-w-0 items-center gap-2">
+        <OIcon name="info" size="sm" class="text-text-secondary shrink-0" />
+        <span>{{ t("serviceVersions.settings.intro") }}</span>
+      </span>
       <OButton
         variant="ghost-primary"
         size="xs"

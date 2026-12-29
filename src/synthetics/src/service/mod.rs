@@ -190,6 +190,8 @@ mod tests {
     /// added to any of the other four through unguarded.
     #[test]
     fn every_broadcast_is_gated_on_super_cluster_being_enabled() {
+        const NON_PUBLISH_READS: usize = 2;
+
         let any = any_publish_prefix();
         // Assembled at runtime, or this line would count as a guard itself.
         let guard = ["super_cluster", "enabled"].join(".");
@@ -218,7 +220,6 @@ mod tests {
              table layer"
         );
         // `location_entry` and `super_cluster_enabled` read the flag without publishing
-        const NON_PUBLISH_READS: usize = 2;
         assert_eq!(
             guards,
             publishes + NON_PUBLISH_READS,

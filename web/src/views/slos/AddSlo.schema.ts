@@ -147,5 +147,3 @@ export const makeAddSloSchema = (t: Translator, meta: SloFormMeta) =>
         }
       }
     });
-
-export type AddSloForm = z.infer<ReturnType<typeof makeAddSloSchema>>;

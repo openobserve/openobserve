@@ -22,6 +22,7 @@ use crate::table::migration::{
     autoresolve_migration_for_test as migration,
     autoresolve_plan_history_migration_for_test as plan_history,
     autoresolve_run_declined_by_migration_for_test as declined_by,
+    autoresolve_run_incident_index_migration_for_test as run_incident_index,
     autoresolve_run_incident_migration_for_test as run_incident,
 };
 
@@ -30,6 +31,8 @@ pub(crate) async fn backends() -> Vec<(&'static str, DatabaseConnection, Option<
     let out = backends_before_alert_links().await;
     for (_, db, _) in &out {
         alert_links().up(&SchemaManager::new(db)).await.unwrap();
+        let incident_index = run_incident_index();
+        incident_index.up(&SchemaManager::new(db)).await.unwrap();
     }
     out
 }

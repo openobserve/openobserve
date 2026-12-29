@@ -89,7 +89,7 @@ describe("mysqlCard builder", () => {
     expect(config).toContain("stream-name: _o2_dbm_server");
     // filelog tails the WHOLE error log; a filter defined but not in the pipeline does nothing, so both are pinned.
     expect(config).toContain("filter/dbm:");
-    expect(config).toContain("processors: [memory_limiter, filter/dbm, batch]");
+    expect(config).toContain("processors: [memory_limiter, filter/dbm]");
 
     const run = card.steps.find((s) => s.id === "run")!;
     const linuxRun = run.variants!.find((v) => v.id === "linux-amd64")!.code.raw;
@@ -113,7 +113,7 @@ describe("mysqlCard builder", () => {
 
     // Receiver-native events carry no o2_recipe tag, so their pipeline must bypass filter/dbm.
     expect(config).toMatch(/logs\/dbm_events:\n\s+receivers: \[mysql\/dbm_events\]/);
-    expect(config).toMatch(/logs\/dbm_events:[\s\S]*?processors: \[memory_limiter, batch\]/);
+    expect(config).toMatch(/logs\/dbm_events:[\s\S]*?processors: \[memory_limiter\]/);
     const eventsProcessors = config.match(/logs\/dbm_events:[\s\S]*?processors: \[([^\]]+)\]/)![1];
     expect(eventsProcessors).not.toContain("filter/dbm");
 
@@ -225,7 +225,8 @@ describe("mysqlCard builder", () => {
         /processors: \[memory_limiter[,\]]/,
       );
     }
-    expect(settings).toContain("queue_size: 500");
+    expect(settings).toContain("sizer: items");
+    expect(settings).toContain("queue_size: 256000");
     expect(settings).toContain("max_elapsed_time: 300s");
   });
 

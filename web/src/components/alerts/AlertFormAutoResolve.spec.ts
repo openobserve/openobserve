@@ -321,7 +321,7 @@ describe("AlertFormAutoResolve", () => {
     const w = await mountSection({ name: "Gateway 5xx" });
 
     expect(w.find(SAVE_FIRST).text()).toBe(
-      "Save the alert first, then attach an AutoResolve here or from the alert list.",
+      "Pick an AutoResolve in Destinations. Once the alert is saved, you can edit or swap it here.",
     );
     expect(w.find(BLOCK).exists()).toBe(false);
     expect(w.find(ADD).exists()).toBe(false);

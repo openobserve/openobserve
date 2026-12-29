@@ -33,6 +33,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :loading="findingsQuery.isPending.value"
       :error="loadError"
       :row-actions="rowActions"
+      :persist-columns="true"
+      table-id="telemetry-advisor-index"
       data-test="telemetry-advisor-index-table"
       @pagination-change="onPageChange"
     >
@@ -47,20 +49,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}</OText>
       </template>
       <template #toolbar-trailing>
-        <OButton
+        <ORefreshButton
+          layout="inline"
           variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
+          :last-run-at="findingsQuery.dataUpdatedAt.value || null"
           :loading="findingsQuery.isFetching.value"
-          :aria-label="t('telemetryAdvisor.refresh')"
           data-test="telemetry-advisor-index-refresh"
           @click="refresh"
-        >
-          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-        </OButton>
+        />
       </template>
       <template #cell-kind="{ row }">
-        <OTag type="advisorFindingKind" :value="row.kind" />
+        {{ t(`telemetryAdvisor.kind.${row.kind}`) }}
       </template>
       <template #cell-field="{ row }">
         <OText variant="mono">{{ row.field }}</OText>
@@ -77,10 +76,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OEmptyState size="inline" icon="info" :title="t('telemetryAdvisor.index.empty')" />
       </template>
       <template #error="{ message }">
-        <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
+        <OEmptyState
+          preset="load-error"
+          size="inline"
+          :action-label="t('telemetryAdvisor.retry')"
+          :description="raw(message)"
+          @action="refresh"
+        />
       </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
+    <AdvisorStreamSettingsDrawer
+      v-model:open="settingsOpen"
+      :stream="stream"
+      :stream-type="streamType"
+      tab="schemaSettings"
+    />
   </div>
 </template>
 
@@ -91,9 +102,7 @@ import { useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
 import OText from "@/lib/core/Typography/OText.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -106,7 +115,8 @@ import {
 import { advisorFindingsQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
-import { logsLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
+import { logsLocation, subTabFor } from "./advisorRoute";
 
 const props = defineProps<{
   streamType: AdvisorStreamType;
@@ -163,30 +173,30 @@ const effects = computed<Partial<Record<FindingKind, I18nText>>>(() => ({
 const columns = computed<OTableColumnDef<FindingView>[]>(() => [
   { id: "kind", header: t("telemetryAdvisor.columns.advice"), size: 140 },
   { id: "field", header: t("telemetryAdvisor.columns.field"), size: 180 },
-  { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 380 },
-  { id: "effect", header: t("telemetryAdvisor.columns.effect"), size: 220 },
-  { id: "actions", header: raw(""), isAction: true },
+  { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 380, hideable: true },
+  { id: "effect", header: t("telemetryAdvisor.columns.effect"), size: 220, hideable: true },
+  { id: "actions", header: t("common.actions"), isAction: true },
 ]);
 
 const ignoring = ref<FindingView | null>(null);
 const ignoreOpen = ref(false);
 const isQueryAdvice = (row: FindingView) =>
   row.kind === "query_use_str_match" || row.kind === "query_use_match_all";
+const openLabel = (row: FindingView) =>
+  isQueryAdvice(row)
+    ? t("telemetryAdvisor.actions.openLogs")
+    : t("telemetryAdvisor.index.openSettings");
+const settingsOpen = ref(false);
+const openAdvice = (row: FindingView) => {
+  if (isQueryAdvice(row)) void router.push(logsLocation(orgId.value, props.stream));
+  else settingsOpen.value = true;
+};
 const rowActions = computed(() => [
   {
-    id: "settings",
-    label: t("telemetryAdvisor.actions.streamSettings"),
-    icon: "tune" as const,
-    visible: (row: FindingView) => !isQueryAdvice(row),
-    onSelect: () =>
-      router.push(streamSettingsLocation(orgId.value, props.streamType, props.stream)),
-  },
-  {
-    id: "logs",
-    label: t("telemetryAdvisor.actions.openLogs"),
-    icon: "search" as const,
-    visible: isQueryAdvice,
-    onSelect: () => router.push(logsLocation(orgId.value, props.stream)),
+    id: "open",
+    label: openLabel,
+    icon: (row: FindingView) => (isQueryAdvice(row) ? ("search" as const) : ("tune" as const)),
+    onSelect: openAdvice,
   },
   {
     id: "ignore",

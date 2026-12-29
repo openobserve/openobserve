@@ -126,18 +126,19 @@ describe("PrebuiltDestinationForm - rendering per type", () => {
 
   it("reveals and hides the Slack webhook with an accessible action", async () => {
     wrapper = mountComp({ destinationType: "slack" });
-    const toggle = wrapper.find('[data-test="slack-webhook-toggle-visibility"]');
-    const revealLabel = toggle.attributes("aria-label");
+    // Revealing swaps in the ref-aware text input, so the toggle is a new element each time.
+    const toggle = () => wrapper.find('[data-test="slack-webhook-toggle-visibility"]');
+    const revealLabel = toggle().attributes("aria-label");
     expect(revealLabel).toBeTruthy();
 
-    await toggle.trigger("click");
-    expect(toggle.attributes("aria-label")).not.toBe(revealLabel);
+    await toggle().trigger("click");
+    expect(toggle().attributes("aria-label")).not.toBe(revealLabel);
     expect(wrapper.find('[data-test="slack-webhook-url-input"] input').attributes("type")).toBe(
       "text",
     );
 
-    await toggle.trigger("click");
-    expect(toggle.attributes("aria-label")).toBe(revealLabel);
+    await toggle().trigger("click");
+    expect(toggle().attributes("aria-label")).toBe(revealLabel);
     expect(wrapper.find('[data-test="slack-webhook-url-input"] input').attributes("type")).toBe(
       "password",
     );

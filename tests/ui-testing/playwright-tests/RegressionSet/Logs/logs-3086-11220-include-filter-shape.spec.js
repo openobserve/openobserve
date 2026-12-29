@@ -18,8 +18,10 @@ test.describe('Logs Include Search Term query shape (ENT#3086, OSS#11220)', () =
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    await navigateToBase(page);
     pm = new PageManager(page);
+    // Alpha has auto-run on, and its re-run after an include closes the detail panel the next include opened.
+    await pm.logsPage.setAutoRunBeforeLoad(false);
+    await navigateToBase(page);
     stream = 'ovn_b_include_' + Math.random().toString(36).slice(2, 8);
     const ingest = await ingestLogRows(page.request, stream, ROWS);
     expect(ingest.status(), 'Precondition: rows must ingest').toBe(200);

@@ -55,13 +55,23 @@
 //! - CSV parsing handles incomplete lines across chunk boundaries
 //! - Batch processing (10k records) limits in-memory accumulation
 
-use std::sync::LazyLock as Lazy;
+use std::{collections::HashMap, sync::LazyLock as Lazy};
 
 use anyhow::{Result, anyhow};
-use config::{get_config, meta::enrichment_table::*, utils::json};
+use config::{
+    get_config,
+    meta::{
+        enrichment_table::*,
+        secret_refs::{RenderedUrl, mentions_secrets},
+        stream::StreamType,
+    },
+    utils::json,
+};
 use db;
 use futures::StreamExt;
+use infra::redact::Redactor;
 use reqwest::Client;
+use schema::stream_schema_exists;
 use tokio::sync::mpsc;
 
 // ============================================================================
@@ -326,12 +336,12 @@ async fn process_url_jobs(mut rx: mpsc::UnboundedReceiver<EnrichmentUrlJobEvent>
 /// the status check prevents duplicate processing. Only jobs in Pending or Failed status
 /// will proceed past the initial checks.
 async fn process_single_url_job(org_id: &str, table_name: &str) -> Result<()> {
-    use db::enrichment_table::{get_url_jobs_for_table, notify_update, save_url_job};
+    use db::enrichment_table::{get_local_url_jobs_for_table, notify_update, save_url_job};
 
     // ===== MULTI-URL SUPPORT: Process all pending jobs sequentially =====
     // Fetch all jobs for this table. We process them one by one in the order they appear.
     // This ensures data is ingested in a predictable sequence.
-    let all_jobs = get_url_jobs_for_table(org_id, table_name).await?;
+    let all_jobs = get_local_url_jobs_for_table(org_id, table_name).await?;
 
     if all_jobs.is_empty() {
         return Err(anyhow!("No jobs found for {}/{}", org_id, table_name));
@@ -425,7 +435,7 @@ async fn process_single_url_job(org_id: &str, table_name: &str) -> Result<()> {
 
         match result {
             // ===== SUCCESS PATH =====
-            Ok((records, bytes)) => {
+            Ok((records, bytes, left_out)) => {
                 log::info!(
                     "[ENRICHMENT::URL] Successfully processed job {} for {}/{}: {} records, {} bytes",
                     job_id,
@@ -461,6 +471,8 @@ async fn process_single_url_job(org_id: &str, table_name: &str) -> Result<()> {
 
                 // Mark as completed (progress already updated during processing)
                 job.mark_completed();
+                // A list feed's skipped rows are reported on the completed job, not as a failure.
+                job.error_message = left_out;
                 if let Err(e) = save_url_job(&job).await {
                     log::error!(
                         "[ENRICHMENT::URL] Failed to mark job {} as completed: {}",
@@ -759,18 +771,15 @@ pub async fn check_range_support_for_url(
     org_id: &str,
     table_name: &str,
 ) -> Result<bool> {
-    if let Err(e) = common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(url).await
-    {
-        return Err(anyhow!("URL blocked by SSRF guard: {}", e));
-    }
-
-    let cfg = get_config();
-    let timeout = std::time::Duration::from_secs(cfg.enrichment_table.url_fetch_timeout_secs);
-
-    let client = common::utils::ssrf_guard::build_safe_client(Client::builder().timeout(timeout))
-        .map_err(|e| anyhow!("Failed to create HTTP client: {}", e))?;
-
-    check_range_support(&client, url, org_id, table_name).await
+    let (processor, redactor) = job_processor(org_id, table_name, url).await?;
+    let checked = check_range_support(
+        &processor.client,
+        processor.request_url(),
+        org_id,
+        table_name,
+    )
+    .await;
+    redacted(redactor.as_ref(), checked)
 }
 
 /// Checks if the server supports HTTP Range requests.
@@ -798,7 +807,7 @@ async fn check_range_support(
     table_name: &str,
 ) -> Result<bool> {
     // Use HEAD request to check for Accept-Ranges header (no body transfer)
-    let head_response = client.head(url).send().await?;
+    let head_response = client.head(url).send().await.map_err(without_url)?;
 
     if let Some(accept_ranges) = head_response.headers().get("accept-ranges")
         && let Ok(value) = accept_ranges.to_str()
@@ -871,10 +880,11 @@ async fn fetch_headers_only(
         .get(url)
         .header("Range", format!("bytes=0-{}", header_size - 1))
         .send()
-        .await?;
+        .await
+        .map_err(without_url)?;
 
     // Read the small chunk into memory
-    let bytes = response.bytes().await?;
+    let bytes = response.bytes().await.map_err(without_url)?;
 
     // Find first newline to extract header row
     let header_end = bytes.iter().position(|&b| b == b'\n').ok_or_else(|| {
@@ -925,8 +935,11 @@ pub struct UrlCsvProcessor {
     /// error handling for network issues.
     client: Client,
 
-    /// The public URL to fetch the CSV file from.
+    /// The stored URL; with a ref it is the template, the only form logs and errors may show.
     url: String,
+
+    /// The URL requested when `url` holds a ref; never logged or put in an error.
+    rendered: Option<RenderedUrl>,
 
     /// Maximum buffer size in bytes before processing accumulated data.
     /// This limit is critical for preventing OOM on large files. If a single
@@ -964,13 +977,36 @@ impl UrlCsvProcessor {
         Self {
             client,
             url,
+            rendered: None,
             chunk_size,
         }
+    }
+
+    /// A processor for `template` that requests `rendered` on a client that never follows a
+    /// redirect or sends a `Referer`, so the values stay with the host the template names.
+    pub fn rendered(template: String, rendered: RenderedUrl) -> Result<Self> {
+        let cfg = get_config();
+        let timeout = std::time::Duration::from_secs(cfg.enrichment_table.url_fetch_timeout_secs);
+        let client =
+            config::utils::ssrf_guard::build_url_slot_client(Client::builder().timeout(timeout))
+                .map_err(|e| anyhow!("the HTTP client for a secret URL could not be built: {e}"))?;
+        Ok(Self {
+            client,
+            url: template,
+            rendered: Some(rendered),
+            chunk_size: cfg.enrichment_table.url_fetch_max_size_mb * 1024 * 1024,
+        })
     }
 
     /// Returns the URL being processed
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    fn request_url(&self) -> &str {
+        self.rendered
+            .as_ref()
+            .map_or(self.url.as_str(), |rendered| rendered.as_url().as_str())
     }
 
     /// Fetches and parses CSV data from URL, processing each batch with a callback.
@@ -1084,7 +1120,7 @@ impl UrlCsvProcessor {
         let mut total_bytes_in_batch = 0u64;
 
         // Build HTTP GET request with optional Range header for resume
-        let mut request = self.client.get(&self.url);
+        let mut request = self.client.get(self.request_url());
 
         if let Some(start_byte) = resume_from_byte {
             log::info!(
@@ -1105,7 +1141,7 @@ impl UrlCsvProcessor {
         }
 
         // Initiate HTTP request
-        let response = request.send().await?;
+        let response = request.send().await.map_err(without_url)?;
 
         // Handle both full (200) and partial (206) responses
         let status = response.status();
@@ -1146,7 +1182,7 @@ impl UrlCsvProcessor {
         let mut total_bytes_processed = 0u64;
 
         while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result?;
+            let chunk = chunk_result.map_err(without_url)?;
             let chunk_len = chunk.len() as u64;
 
             log::debug!(
@@ -1322,7 +1358,12 @@ impl UrlCsvProcessor {
     /// `None` if the header is missing (common with dynamic/chunked responses).
     /// The size can be logged for monitoring but isn't required for processing.
     async fn validate_url(&self) -> Result<Option<u64>> {
-        let response = self.client.head(&self.url).send().await?;
+        let response = self
+            .client
+            .head(self.request_url())
+            .send()
+            .await
+            .map_err(without_url)?;
 
         // Check HTTP status. Anything outside 2xx range is a failure.
         // Common failure codes:
@@ -1351,9 +1392,123 @@ impl UrlCsvProcessor {
     }
 }
 
+/// A guarded feed's lock token and, for a Security list, its rules, kept across one job's batches.
+#[derive(Clone)]
+struct FeedList {
+    fence: super::write_lock::Fence,
+    #[cfg(feature = "enterprise")]
+    rules: Option<std::sync::Arc<std::sync::Mutex<ListFeed>>>,
+}
+
+/// A Security list feed's rules and, for a replacing feed, the rows held back until it ends.
+#[cfg(feature = "enterprise")]
+struct ListFeed {
+    rows: o2_enterprise::enterprise::security::intel::lists::ListRows,
+    held_back: Option<Vec<json::Map<String, json::Value>>>,
+}
+
+impl FeedList {
+    /// An appending job dedups against the stored rows; a replacing one starts empty.
+    async fn start(
+        lock: &super::write_lock::TableWriteLock,
+        org_id: &str,
+        stream_name: &str,
+        appending: bool,
+    ) -> Result<Self> {
+        let fence = lock
+            .fence()
+            .cloned()
+            .ok_or_else(|| anyhow!("the list's write lock carries no token"))?;
+        #[cfg(feature = "enterprise")]
+        {
+            use o2_enterprise::enterprise::security::intel::lists::ListRows;
+
+            if !super::list_marker::has_list_rules(org_id, stream_name).await? {
+                return Ok(Self { fence, rules: None });
+            }
+            let stored = if appending {
+                super::snapshot::read_complete_rows(lock, org_id, stream_name).await?
+            } else {
+                Vec::new()
+            };
+            // A list holds at most its cap of rows, so a replacing feed can keep them all back.
+            let feed = ListFeed {
+                rows: ListRows::new(&stored),
+                held_back: (!appending).then(Vec::new),
+            };
+            Ok(Self {
+                fence,
+                rules: Some(std::sync::Arc::new(std::sync::Mutex::new(feed))),
+            })
+        }
+        #[cfg(not(feature = "enterprise"))]
+        {
+            let _ = (org_id, stream_name, appending);
+            Ok(Self { fence })
+        }
+    }
+
+    /// The rows of `batch` to write now; a replacing list's rows wait for [`Self::held_back`].
+    /// A replacing list past its cap is an error, so the stored list is never cut short.
+    fn admit(
+        &self,
+        batch: Vec<json::Map<String, json::Value>>,
+    ) -> Result<Vec<json::Map<String, json::Value>>> {
+        #[cfg(feature = "enterprise")]
+        if let Some(rules) = &self.rules {
+            use o2_enterprise::enterprise::security::intel::MAX_LIST_INDICATORS;
+
+            let mut feed = rules.lock().unwrap_or_else(|p| p.into_inner());
+            let kept = feed.rows.admit(batch);
+            let ListFeed { rows, held_back } = &mut *feed;
+            let Some(held_back) = held_back else {
+                return Ok(kept);
+            };
+            if rows.truncated > 0 {
+                return Err(anyhow!(
+                    "the feed holds more than the {MAX_LIST_INDICATORS} indicators a list may \
+                     hold; a replacing feed never cuts the list short, so it was left as it was"
+                ));
+            }
+            held_back.extend(kept);
+            return Ok(Vec::new());
+        }
+        Ok(batch)
+    }
+
+    /// The rows a replacing list kept back, to write as its one replacing batch.
+    fn held_back(&self) -> Option<Vec<json::Map<String, json::Value>>> {
+        #[cfg(feature = "enterprise")]
+        if let Some(rules) = &self.rules {
+            return rules
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .held_back
+                .take();
+        }
+        None
+    }
+
+    /// The rows the rules left out, or an error when the feed held no valid row at all.
+    fn finish(&self) -> Result<Option<String>> {
+        #[cfg(feature = "enterprise")]
+        if let Some(rules) = &self.rules {
+            let feed = rules.lock().unwrap_or_else(|p| p.into_inner());
+            if feed.rows.added + feed.rows.duplicates == 0 {
+                return Err(anyhow!(
+                    "the feed held no valid indicator ({} invalid rows), so the list was left as it was",
+                    feed.rows.invalid
+                ));
+            }
+            return Ok(feed.rows.feed_summary());
+        }
+        Ok(None)
+    }
+}
+
 /// Process enrichment table URL by fetching and saving in batches
 ///
-/// Returns: (total_records, total_bytes)
+/// Returns: (total_records, total_bytes, what a threat-intel list's rules left out)
 ///
 /// This function handles both fresh downloads and resume scenarios:
 /// - If job.supports_range == true and job.last_byte_position > 0: Attempts resume
@@ -1364,15 +1519,90 @@ async fn process_enrichment_table_url(
     url: &str,
     append_data: bool,
     job: &EnrichmentTableUrlJob,
-) -> Result<(i64, u64)> {
-    // Literal-IP hosts bypass the client's resolver, so every branch below relies on this check.
-    if let Err(e) = common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(url).await
-    {
-        return Err(anyhow!("URL blocked by SSRF guard: {}", e));
+) -> Result<(i64, u64, Option<String>)> {
+    let (processor, redactor) = job_processor(org_id, table_name, url).await?;
+    let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
+    // A list is held for the whole download, so dedup and the cap span its batches.
+    let lock = super::write_lock::TableWriteLock::acquire_if_guarded(org_id, &stream_name).await?;
+    let fetched = fetch_job_url(
+        org_id,
+        table_name,
+        append_data,
+        job,
+        &processor,
+        lock.as_ref(),
+    )
+    .await;
+    if let Some(lock) = lock {
+        lock.release().await;
     }
+    redacted(redactor.as_ref(), fetched)
+}
 
-    // Create CSV processor
-    let processor = UrlCsvProcessor::new(url.to_string());
+/// The processor for one fetch of a job's stored `url`: a ref resolves now, so each fetch reads
+/// its secret again, and the processor requests the rendered URL.
+async fn job_processor(
+    org_id: &str,
+    table_name: &str,
+    url: &str,
+) -> Result<(UrlCsvProcessor, Option<Redactor>)> {
+    if !mentions_secrets(url) {
+        // Literal-IP hosts bypass the client's resolver, so every request relies on this check.
+        common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(url)
+            .await
+            .map_err(|e| anyhow!("URL blocked by SSRF guard: {}", e))?;
+        return Ok((UrlCsvProcessor::new(url.to_string()), None));
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        use o2_enterprise::enterprise::secret_refs::enrichment_url;
+
+        let fetch = enrichment_url::resolve(org_id, table_name, url)
+            .await
+            .map_err(|e| anyhow!("the URL's secret reference was refused: {}", e.as_str()))?
+            .ok_or_else(|| anyhow!("the URL's secret reference did not resolve"))?;
+        let checked = common::utils::ssrf_guard::SsrfGuard::validate_url_with_config_async(
+            fetch.url.as_url().as_str(),
+        )
+        .await;
+        if let Err(e) = checked {
+            let reason = fetch.redactor.redact(&e);
+            return Err(anyhow!("URL blocked by SSRF guard: {reason}"));
+        }
+        let processor = UrlCsvProcessor::rendered(url.to_string(), fetch.url)?;
+        Ok((processor, Some(fetch.redactor)))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, table_name);
+        Err(anyhow!(
+            "the URL holds a {{{{secrets.NAME}}}} reference, which needs the secret store"
+        ))
+    }
+}
+
+/// `result` with the fetched values of `redactor` hidden from its error.
+fn redacted<T>(redactor: Option<&Redactor>, result: Result<T>) -> Result<T> {
+    match redactor {
+        Some(redactor) => result.map_err(|e| anyhow!(redactor.redact(&format!("{e:#}")))),
+        None => result,
+    }
+}
+
+/// A transport error without the URL, which may hold a rendered secret value.
+fn without_url(e: reqwest::Error) -> anyhow::Error {
+    anyhow::Error::from(e.without_url())
+}
+
+async fn fetch_job_url(
+    org_id: &str,
+    table_name: &str,
+    append_data: bool,
+    job: &EnrichmentTableUrlJob,
+    processor: &UrlCsvProcessor,
+    lock: Option<&super::write_lock::TableWriteLock>,
+) -> Result<(i64, u64, Option<String>)> {
+    let url = processor.url();
 
     // Determine if we should attempt resume
     let should_resume = job.supports_range && job.last_byte_position > 0;
@@ -1387,7 +1617,14 @@ async fn process_enrichment_table_url(
             job.last_byte_position
         );
 
-        match fetch_headers_only(&processor.client, url, org_id, table_name).await {
+        match fetch_headers_only(
+            &processor.client,
+            processor.request_url(),
+            org_id,
+            table_name,
+        )
+        .await
+        {
             Ok(headers) => {
                 log::info!(
                     "[ENRICHMENT::URL] {}/{} - Fetched headers for resume: {:?}",
@@ -1468,6 +1705,14 @@ async fn process_enrichment_table_url(
 
     // Determine if we're resuming (important for append behavior)
     let is_resuming = resume_from_byte.is_some();
+    let feed = match lock {
+        Some(lock) => {
+            let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
+            Some(FeedList::start(lock, org_id, &stream_name, append_data || is_resuming).await?)
+        }
+        None => None,
+    };
+    let saved_any = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // Clone Arc references for the callback
     let total_records_clone = total_records.clone();
@@ -1496,9 +1741,31 @@ async fn process_enrichment_table_url(
             let total_bytes = total_bytes_clone.clone();
             let has_schema = has_schema_clone.clone();
             let last_batch_timestamp = last_batch_timestamp_clone.clone();
+            let feed = feed.clone();
+            let saved_any = saved_any.clone();
 
             async move {
-                let is_first_batch = batch_idx == 0;
+                let records = match &feed {
+                    Some(feed) => feed.admit(records)?,
+                    None => records,
+                };
+                // A list's batch that keeps no row writes nothing, so it can never empty the list.
+                if feed.is_some() && records.is_empty() {
+                    return Ok(());
+                }
+                // A list is charged for the rows it keeps, not for the duplicates it dropped.
+                let stored_bytes = match &feed {
+                    Some(_) => records
+                        .iter()
+                        .map(|r| json::estimate_json_bytes(&json::Value::Object(r.clone())) as u64)
+                        .sum(),
+                    None => batch_bytes,
+                };
+                // A list replaces on its first stored batch, which may not be the first fetched.
+                let is_first_batch = match feed {
+                    Some(_) => !saved_any.load(std::sync::atomic::Ordering::Relaxed),
+                    None => batch_idx == 0,
+                };
                 let record_count = records.len();
 
                 log::info!(
@@ -1529,10 +1796,12 @@ async fn process_enrichment_table_url(
                     records,
                     should_append,
                     is_first_batch,
+                    feed.as_ref().map(|feed| &feed.fence),
                 )
                 .await
                 {
                     Ok((batch_schema, batch_timestamp)) => {
+                        saved_any.store(true, std::sync::atomic::Ordering::Relaxed);
                         if is_first_batch {
                             // If first batch returned empty schema, we can't proceed
                             if batch_schema.fields().is_empty() {
@@ -1555,7 +1824,7 @@ async fn process_enrichment_table_url(
 
                         // Update totals
                         total_records.fetch_add(record_count as i64, std::sync::atomic::Ordering::Relaxed);
-                        total_bytes.fetch_add(batch_bytes, std::sync::atomic::Ordering::Relaxed);
+                        total_bytes.fetch_add(stored_bytes, std::sync::atomic::Ordering::Relaxed);
 
                         log::info!(
                             "[ENRICHMENT::URL] {}/{} - Successfully saved batch {}",
@@ -1624,6 +1893,18 @@ async fn process_enrichment_table_url(
             table_name
         ));
     }
+    let left_out = match &feed {
+        Some(feed) => feed.finish()?,
+        None => None,
+    };
+    if let Some(feed) = &feed
+        && let Some((records, bytes, timestamp)) = write_held_back(org_id, table_name, feed).await?
+    {
+        saved_any.store(true, std::sync::atomic::Ordering::Relaxed);
+        total_records.fetch_add(records, std::sync::atomic::Ordering::Relaxed);
+        total_bytes.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        last_batch_timestamp.store(timestamp, std::sync::atomic::Ordering::Relaxed);
+    }
 
     // Extract final totals
     let final_total_records = total_records.load(std::sync::atomic::Ordering::Relaxed);
@@ -1650,11 +1931,23 @@ async fn process_enrichment_table_url(
         table_name
     );
 
-    // Get schema from stream_schema_map
-    use std::collections::HashMap;
-
-    use config::meta::stream::StreamType;
-    use schema::stream_schema_exists;
+    // A feed that stored nothing still shows rows an earlier attempt committed without a cutoff.
+    if let Some(feed) = &feed
+        && !saved_any.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        log::info!("[ENRICHMENT::URL] {org_id}/{table_name} - The feed stored no new row");
+        let hold = held(&feed.fence, &stream_name).await?;
+        if let Err(res) = super::reconcile_cutoff(&hold, org_id, &stream_name).await {
+            return Err(anyhow!(
+                "enrichment table [{stream_name}] stats were not published ({})",
+                res.status()
+            ));
+        }
+        hold.commit().await?;
+        super::notify(org_id, &stream_name).await;
+        super::sync_regions(&feed.fence, org_id, &stream_name).await?;
+        return Ok((final_total_records, final_total_bytes, left_out));
+    }
 
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
     stream_schema_exists(
@@ -1678,32 +1971,27 @@ async fn process_enrichment_table_url(
     };
     let total_expected_size_in_bytes = current_size_in_bytes + final_total_bytes as f64;
 
-    // Update meta table stats
-    let mut enrich_meta_stats = db::enrichment_table::get_meta_table_stats(org_id, &stream_name)
-        .await
-        .unwrap_or_default();
-
-    if !append_data {
-        enrich_meta_stats.start_time = started_at;
-    }
-    if enrich_meta_stats.start_time == 0 {
-        enrich_meta_stats.start_time =
-            db::enrichment_table::get_start_time(org_id, &stream_name).await;
-    }
-    enrich_meta_stats.end_time = timestamp;
-    enrich_meta_stats.size = total_expected_size_in_bytes as i64;
-
-    // The stream_stats table takes some time to update, so we need to update the enrichment table
-    // size in the meta table to avoid exceeding the `ZO_ENRICHMENT_TABLE_LIMIT`.
-    if let Err(e) =
-        db::enrichment_table::update_meta_table_stats(org_id, &stream_name, enrich_meta_stats).await
+    let hold = match &feed {
+        Some(feed) => Some(held(&feed.fence, &stream_name).await?),
+        None => None,
+    };
+    if let Err(res) = super::publish_stats(
+        hold.as_ref(),
+        org_id,
+        &stream_name,
+        (!append_data).then_some(started_at),
+        timestamp,
+        total_expected_size_in_bytes as i64,
+    )
+    .await
     {
-        log::error!(
-            "[ENRICHMENT::URL] {}/{} - Error updating meta table stats: {}",
-            org_id,
-            table_name,
-            e
-        );
+        return Err(anyhow!(
+            "enrichment table [{stream_name}] stats were not published ({}); the job did not complete",
+            res.status()
+        ));
+    }
+    if let Some(hold) = hold {
+        hold.commit().await?;
     }
 
     // Notify update
@@ -1717,6 +2005,9 @@ async fn process_enrichment_table_url(
             e
         );
     }
+    if let Some(feed) = &feed {
+        super::sync_regions(&feed.fence, org_id, &stream_name).await?;
+    }
 
     log::info!(
         "[ENRICHMENT::URL] {}/{} - Completed processing: {} total records, {} total bytes",
@@ -1726,7 +2017,45 @@ async fn process_enrichment_table_url(
         final_total_bytes
     );
 
-    Ok((final_total_records, final_total_bytes))
+    Ok((final_total_records, final_total_bytes, left_out))
+}
+
+/// Writes a replacing list's held-back rows as its one replacing batch: (rows, bytes, timestamp).
+async fn write_held_back(
+    org_id: &str,
+    table_name: &str,
+    feed: &FeedList,
+) -> Result<Option<(i64, u64, i64)>> {
+    let Some(rows) = feed.held_back().filter(|rows| !rows.is_empty()) else {
+        return Ok(None);
+    };
+    let records = rows.len() as i64;
+    let bytes = rows
+        .iter()
+        .map(|r| json::estimate_json_bytes(&json::Value::Object(r.clone())) as u64)
+        .sum();
+    let (schema, timestamp) =
+        save_enrichment_batch(org_id, table_name, rows, false, true, Some(&feed.fence)).await?;
+    if schema.fields().is_empty() {
+        return Err(anyhow!(
+            "{org_id}/{table_name} - the feed's rows had no schema, cannot store enrichment table"
+        ));
+    }
+    Ok(Some((records, bytes, timestamp)))
+}
+
+/// The hold a guarded feed's step runs in; an error once another writer took the list.
+async fn held(
+    fence: &super::write_lock::Fence,
+    stream_name: &str,
+) -> Result<super::write_lock::FenceHold> {
+    fence.hold().await?.ok_or_else(|| lost_lock(stream_name))
+}
+
+fn lost_lock(stream_name: &str) -> anyhow::Error {
+    anyhow!(
+        "enrichment table [{stream_name}] write lock passed to another writer; nothing was written"
+    )
 }
 
 /// Batch-optimized version of save_enrichment_data for URL processing.
@@ -1742,12 +2071,11 @@ async fn process_enrichment_table_url(
 async fn save_enrichment_batch(
     org_id: &str,
     table_name: &str,
-    mut payload: Vec<json::Map<String, json::Value>>,
+    payload: Vec<json::Map<String, json::Value>>,
     append_data: bool,
     is_first_batch: bool,
+    fence: Option<&super::write_lock::Fence>,
 ) -> Result<(arrow_schema::Schema, i64)> {
-    use std::collections::HashMap;
-
     use config::{
         SIZE_IN_MB, TIMESTAMP_COL_NAME,
         cluster::LOCAL_NODE,
@@ -1780,17 +2108,21 @@ async fn save_enrichment_batch(
         return Err(anyhow!(violation));
     }
 
+    let hold = match fence {
+        Some(fence) => Some(held(fence, &stream_name).await?),
+        None => None,
+    };
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
     // Only the first batch may replace the table; later batches add to what it wrote.
+    let appending = append_data || !is_first_batch;
     let upload = super::upload::begin_upload(
         org_id,
         &stream_name,
-        append_data || !is_first_batch,
+        appending,
+        hold.is_some(),
         &mut stream_schema_map,
     )
     .await;
-
-    super::apply_redaction(org_id, &stream_name, &mut payload).await;
 
     // Prepare records with timestamp
     let mut records = vec![];
@@ -1849,6 +2181,21 @@ async fn save_enrichment_batch(
     .await
     .map_err(|e| anyhow!("Error checking schema: {}", e))?;
 
+    if let Some(hold) = hold {
+        // A guarded replace deletes its rows whether or not a schema survived an interrupted one.
+        if !crate::enrichment::storage::database::store_held(
+            &hold,
+            &stream_name,
+            &records,
+            timestamp,
+            !appending,
+        )
+        .await?
+        {
+            return Err(lost_lock(&stream_name));
+        }
+        hold.commit().await?;
+    }
     if records.is_empty() {
         // Return empty schema if no records
         return Ok((arrow_schema::Schema::empty(), timestamp));
@@ -1867,6 +2214,10 @@ async fn save_enrichment_batch(
         return Ok((schema, timestamp));
     }
 
+    // A guarded table's rows went to the database in the fenced write above.
+    if fence.is_some() {
+        return Ok((schema, timestamp));
+    }
     // Store data based on size threshold
     // If data size is less than the merge threshold, store in database
     // Otherwise, store directly to remote storage
@@ -2353,5 +2704,455 @@ mod tests {
         assert_eq!(r2[0].get("a").unwrap().as_str().unwrap(), "4");
         assert_eq!(r2[1].get("b").unwrap().as_str().unwrap(), "8");
         assert_eq!(lo2.len(), 0);
+    }
+
+    /// Runs `task` in a child process with `envs`, because the SSRF allowlist is read once.
+    fn isolated<F: std::future::Future<Output = ()>>(
+        path: &str,
+        envs: &[(&str, &str)],
+        task: impl FnOnce() -> F,
+    ) {
+        let test = path.split_once("::").map_or(path, |(_, test)| test);
+        if std::env::var("O2_SSRF_ISOLATED_TEST").as_deref() == Ok(test) {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(task());
+            return;
+        }
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
+            command.env_remove(name);
+        }
+        let output = command
+            .args(["--exact", test, "--nocapture"])
+            .env("O2_SSRF_ISOLATED_TEST", test)
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{test} failed in its child process:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A local server that keeps each request and answers `/hop` with a redirect, `/csv` with a
+    /// one-row CSV and anything else with 400.
+    async fn csv_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 65536];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let line = request.lines().next().unwrap_or_default().to_string();
+                kept.lock().unwrap().push(request);
+                let (status, extra, body) = if line.contains("/hop ") {
+                    let to = format!("Location: http://127.0.0.1:{port}/landed\r\n");
+                    ("302 Found", to, String::new())
+                } else if line.contains("/csv ") {
+                    ("200 OK", String::new(), "a,b\n1,2\n".to_string())
+                } else {
+                    (
+                        "400 Bad Request",
+                        String::new(),
+                        format!("bad request {line}"),
+                    )
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), seen)
+    }
+
+    /// A local server answering every request with `body` as CSV.
+    #[cfg(feature = "enterprise")]
+    async fn serve_csv(body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 65536];
+                let _ = sock.read(&mut buf).await;
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://127.0.0.1:{port}/feed.csv")
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_feed_of_only_stored_indicators_keeps_the_list_visible() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_feed_of_only_stored_indicators_keeps_the_list_visible"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                // Its own SQLite file, so its migration never waits on the parent's tests.
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_dup_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_dup_feed_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
+                let rows = ["1.2.3.4", "5.6.7.8"]
+                    .map(|ip| json::Map::from_iter([("indicator".to_string(), json::json!(ip))]));
+                let saved =
+                    super::super::save_enrichment_data("org1", &table, rows.to_vec(), false)
+                        .await
+                        .unwrap();
+                assert!(saved.status().is_success());
+                let cutoff = || async {
+                    infra::table::enrichment_tables::get_meta_stats_primary("org1", &table)
+                        .await
+                        .unwrap()
+                        .end_time
+                };
+                let before = cutoff().await;
+                let url = serve_csv("indicator\n1.2.3.4\n5.6.7.8\n").await;
+                let job =
+                    EnrichmentTableUrlJob::new("org1".into(), table.clone(), url.clone(), true);
+                let processor = UrlCsvProcessor::new(url);
+                let lock = super::super::write_lock::TableWriteLock::acquire("org1", &table)
+                    .await
+                    .unwrap();
+                let fetched =
+                    fetch_job_url("org1", &table, true, &job, &processor, Some(&lock)).await;
+                lock.release().await;
+                let (_, _, left_out) = fetched.unwrap();
+                assert!(left_out.unwrap_or_default().contains("2 duplicates"));
+                assert_eq!(cutoff().await, before, "the stored rows stay visible");
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_feed_is_charged_for_the_rows_it_keeps_not_the_duplicates_it_dropped() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_feed_is_charged_for_the_rows_it_keeps_not_the_duplicates_it_dropped"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_feed_size/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_feed_size_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
+                let row = json::Map::from_iter([("indicator".to_string(), json::json!("1.2.3.4"))]);
+                let saved = super::super::save_enrichment_data("org1", &table, vec![row], false)
+                    .await
+                    .unwrap();
+                assert!(saved.status().is_success());
+                let body = format!("indicator\n{}5.6.7.8\n", "1.2.3.4\n".repeat(5_000));
+                let url = serve_csv(Box::leak(body.into_boxed_str())).await;
+                let job =
+                    EnrichmentTableUrlJob::new("org1".into(), table.clone(), url.clone(), true);
+                let processor = UrlCsvProcessor::new(url);
+                let lock = super::super::write_lock::TableWriteLock::acquire("org1", &table)
+                    .await
+                    .unwrap();
+                let fetched =
+                    fetch_job_url("org1", &table, true, &job, &processor, Some(&lock)).await;
+                lock.release().await;
+                fetched.unwrap();
+                let size = infra::table::enrichment_tables::get_meta_stats_primary("org1", &table)
+                    .await
+                    .unwrap()
+                    .size;
+                assert!(
+                    size < 1_000,
+                    "two stored indicators were charged {size} bytes"
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_retried_duplicate_only_feed_shows_rows_an_earlier_attempt_committed() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_retried_duplicate_only_feed_shows_rows_an_earlier_attempt_committed"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_feed_retry/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_feed_retry_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
+                let row = json::Map::from_iter([("indicator".to_string(), json::json!("1.2.3.4"))]);
+                let saved = super::super::save_enrichment_data("org1", &table, vec![row], false)
+                    .await
+                    .unwrap();
+                assert!(saved.status().is_success());
+                let cutoff = || async {
+                    infra::table::enrichment_tables::get_meta_stats_primary("org1", &table)
+                        .await
+                        .unwrap()
+                        .end_time
+                };
+                let lock = super::super::write_lock::TableWriteLock::acquire("org1", &table)
+                    .await
+                    .unwrap();
+                // The first attempt's batch committed, then publishing its cutoff failed.
+                let hidden_at = cutoff().await + 1_000;
+                let hold = held(lock.fence().unwrap(), &table).await.unwrap();
+                let hidden = json::json!({"indicator": "5.6.7.8", "_timestamp": hidden_at});
+                crate::enrichment::storage::database::store_held(
+                    &hold,
+                    &table,
+                    &[hidden],
+                    hidden_at,
+                    false,
+                )
+                .await
+                .unwrap();
+                hold.commit().await.unwrap();
+                let url = serve_csv("indicator\n1.2.3.4\n5.6.7.8\n").await;
+                let job =
+                    EnrichmentTableUrlJob::new("org1".into(), table.clone(), url.clone(), true);
+                let processor = UrlCsvProcessor::new(url);
+                let fetched =
+                    fetch_job_url("org1", &table, true, &job, &processor, Some(&lock)).await;
+                lock.release().await;
+                fetched.unwrap();
+                assert!(
+                    cutoff().await >= hidden_at,
+                    "the retry made the committed row visible"
+                );
+            },
+        );
+    }
+
+    /// Runs a fresh replacing feed of `body` into `table` under its write lock.
+    #[cfg(feature = "enterprise")]
+    async fn replace_from(table: &str, body: String) -> Result<(i64, u64, Option<String>)> {
+        let url = serve_csv(Box::leak(body.into_boxed_str())).await;
+        let job = EnrichmentTableUrlJob::new("org1".into(), table.to_string(), url.clone(), false);
+        let processor = UrlCsvProcessor::new(url);
+        let lock = super::super::write_lock::TableWriteLock::acquire("org1", table)
+            .await
+            .unwrap();
+        let fetched = fetch_job_url("org1", table, false, &job, &processor, Some(&lock)).await;
+        lock.release().await;
+        fetched
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_ordinary_feed_with_an_intel_name_keeps_every_row_and_column() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::an_ordinary_feed_with_an_intel_name_keeps_every_row_and_column"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_plain_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_plain_feed_{}", config::ider::generate_trace_id());
+                let rows: String = (0..5_010).map(|i| format!("host-{i},ops\n")).collect();
+                let (records, _, left_out) = replace_from(&table, format!("host,owner\n{rows}"))
+                    .await
+                    .unwrap();
+                assert_eq!(records, 5_010);
+                assert_eq!(left_out, None);
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_replacing_list_feed_past_the_cap_fails_and_keeps_the_list() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_replacing_list_feed_past_the_cap_fails_and_keeps_the_list"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_cap_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let table = format!("ioc_cap_feed_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &table)
+                    .await
+                    .unwrap();
+                let stored = || async {
+                    infra::table::enrichment_tables::get_by_org_and_name("org1", &table)
+                        .await
+                        .unwrap()
+                        .iter()
+                        .map(|r| {
+                            serde_json::from_slice::<Vec<json::Value>>(&r.data)
+                                .unwrap()
+                                .len()
+                        })
+                        .sum::<usize>()
+                };
+                let (records, _, left_out) =
+                    replace_from(&table, "indicator\n1.2.3.4\nnot-an-ip\n5.6.7.8\n".into())
+                        .await
+                        .unwrap();
+                assert_eq!(records, 2, "a Security list keeps its rules");
+                assert!(left_out.unwrap_or_default().contains("1 invalid"));
+                assert_eq!(stored().await, 2);
+                let ips: String = (0..5_001)
+                    .map(|i| format!("10.0.{}.{}\n", i / 256, i % 256))
+                    .collect();
+                let err = replace_from(&table, format!("indicator\n{ips}"))
+                    .await
+                    .unwrap_err();
+                assert!(
+                    err.to_string().contains("never cuts the list short"),
+                    "{err}"
+                );
+                assert_eq!(stored().await, 2, "the stored list was left as it was");
+            },
+        );
+    }
+
+    /// The rows fetched from `template` with `{{secrets.P}}` rendered as `value`, or the error.
+    async fn fetch_rendered(template: &str, value: &str) -> Result<usize> {
+        let rendered =
+            config::meta::secret_refs::render_url_template(template, |_| Some(value)).unwrap();
+        let processor = UrlCsvProcessor::rendered(template.to_string(), rendered)?;
+        let rows = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = rows.clone();
+        processor
+            .fetch_and_process_batches("org", "geo", 0, 1 << 20, None, None, |records, _, _, _| {
+                counted.fetch_add(records.len(), std::sync::atomic::Ordering::Relaxed);
+                async { Ok(()) }
+            })
+            .await?;
+        Ok(rows.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    #[test]
+    fn a_rendered_url_is_fetched_without_redirects_and_its_errors_never_show_it() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_rendered_url_is_fetched_without_redirects_and_its_errors_never_show_it"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ],
+            || async {
+                const VALUE: &str = "csv-path-1234";
+                let (base, seen) = csv_server().await;
+                let template = format!("{base}/data/{{{{secrets.P}}}}/csv");
+                assert_eq!(fetch_rendered(&template, VALUE).await.unwrap(), 1);
+                let requests = seen.lock().unwrap().clone();
+                assert!(
+                    requests[0].starts_with(&format!("GET /data/{VALUE}/csv ")),
+                    "{requests:?}"
+                );
+                assert!(!requests[0].to_lowercase().contains("referer"));
+
+                let hop = format!("{base}/data/{{{{secrets.P}}}}/hop");
+                let refused = fetch_rendered(&hop, VALUE).await.unwrap_err();
+                assert!(!format!("{refused:#}").contains(VALUE), "{refused:#}");
+                let requests = seen.lock().unwrap().clone();
+                assert!(
+                    requests.iter().all(|r| !r.contains("/landed")),
+                    "a redirect is never followed: {requests:?}"
+                );
+
+                let closed = {
+                    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                    format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())
+                };
+                let down = format!("{closed}/data/{{{{secrets.P}}}}/csv");
+                let failed = fetch_rendered(&down, VALUE).await.unwrap_err();
+                assert!(!format!("{failed:#}").contains(VALUE), "{failed:#}");
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_another_region_replayed_here_is_never_fetched_here() {
+        use infra::table::enrichment_table_urls::{self, EnrichmentTableUrlRecord};
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        std::fs::create_dir_all(&get_config().common.data_db_dir).unwrap();
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        let org = format!("eu_{}", config::ider::ksuid().to_lowercase());
+        let replayed = EnrichmentTableUrlRecord {
+            id: config::ider::ksuid(),
+            org: org.clone(),
+            name: "geo".into(),
+            url: "https://data.example.com/geo.csv".into(),
+            status: 0,
+            error_message: None,
+            created_at: 1,
+            updated_at: 1,
+            total_bytes_fetched: 0,
+            total_records_processed: 0,
+            retry_count: 0,
+            append_data: false,
+            last_byte_position: 0,
+            supports_range: false,
+            is_local_region: false,
+        };
+        enrichment_table_urls::put(replayed.clone()).await.unwrap();
+        let _ = process_single_url_job(&org, "geo").await;
+        let row = enrichment_table_urls::get_by_id(&replayed.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                row.status,
+                row.updated_at,
+                row.retry_count,
+                row.is_local_region
+            ),
+            (0, 1, 0, false),
+            "the replayed job stays as its own region last wrote it"
+        );
     }
 }

@@ -14,8 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use axum::response::Response;
-use config::meta::stream::{DataRetentionDefaults, StreamType, UpdateStreamSettings};
-use o2_enterprise::enterprise::security::streams::{is_security_source, weakens_security_source};
+use config::meta::stream::{
+    DataRetentionDefaults, StreamSettings, StreamType, UpdateStreamSettings,
+};
+use o2_enterprise::enterprise::security::streams::{
+    is_security_source, weakens_retention, weakens_security_source,
+};
+use openobserve_core::security::is_security_stream;
 
 use super::try_security_allowed;
 
@@ -29,15 +34,21 @@ pub async fn guard_stream_delete(
     stream_type: StreamType,
 ) -> Result<(), Response> {
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
-    let source = settings.is_some_and(|s| is_security_source(s.security.as_ref()));
+    let source = security_owned(stream_name, stream_type)
+        || settings.is_some_and(|s| is_security_source(s.security.as_ref()));
     if stream_type == StreamType::EnrichmentTables {
-        super::intel::guard_intel_list(org_id, user_id, stream_name, "DELETE").await?;
+        super::intel::guard_intel_list(
+            org_id,
+            user_id,
+            stream_name,
+            o2_enterprise::enterprise::security::intel::ListChange::Delete,
+        )
+        .await?;
     }
-    refuse_unless_admin(org_id, user_id, source).await?;
     if source {
         o2_enterprise::enterprise::security::audit::mark();
     }
-    Ok(())
+    refuse_unless_admin(org_id, user_id, source).await
 }
 
 /// Refuses weakening a Security source without Security DELETE; `Ok(true)` if it touches one.
@@ -48,7 +59,11 @@ pub async fn guard_settings_update(
     stream_type: StreamType,
     update: &UpdateStreamSettings,
 ) -> Result<bool, Response> {
-    let current = infra::schema::get_settings(org_id, stream_name, stream_type).await;
+    let runs = security_owned(stream_name, stream_type);
+    let current = infra::schema::get_settings(org_id, stream_name, stream_type)
+        .await
+        .map(|s| (*s).clone())
+        .or_else(|| runs.then(StreamSettings::default));
     let source = current
         .as_ref()
         .is_some_and(|s| is_security_source(s.security.as_ref()));
@@ -57,17 +72,23 @@ pub async fn guard_settings_update(
         db::organization::stream_retention_days(org_id, stream_type, stream_name, 0).await;
     let weakens = current
         .as_ref()
-        .is_some_and(|current| weakens_under(current, update, inherited));
+        .is_some_and(|current| weakens_under(current, update, inherited, runs));
     refuse_unless_admin(org_id, user_id, weakens).await?;
-    Ok(source || update.security.is_some())
+    Ok(source || runs || update.security.is_some())
+}
+
+/// The SIEM run history, which holds Security data whatever its setting says.
+fn security_owned(stream_name: &str, stream_type: StreamType) -> bool {
+    stream_type == StreamType::Logs && is_security_stream(stream_name)
 }
 
 /// Judges `data_retention: 0` by what the stream then inherits, where 0 keeps data forever.
 /// After a failed read the update is refused if the shortest or the longest value weakens it.
 fn weakens_under(
-    current: &config::meta::stream::StreamSettings,
+    current: &StreamSettings,
     update: &UpdateStreamSettings,
     inherited: Result<i64, infra::errors::Error>,
+    runs: bool,
 ) -> bool {
     let candidates = match inherited {
         Ok(0) => vec![i64::MAX],
@@ -77,9 +98,13 @@ fn weakens_under(
             vec![1, i64::MAX]
         }
     };
-    candidates
-        .into_iter()
-        .any(|days| weakens_security_source(current, update, days))
+    candidates.into_iter().any(|days| {
+        if runs {
+            weakens_retention(current, update, days)
+        } else {
+            weakens_security_source(current, update, days)
+        }
+    })
 }
 
 /// Refuses org defaults that shorten a Security source without the Security delete grant.
@@ -119,7 +144,9 @@ async fn shortens_a_security_source(
         }
     };
     for stream in streams {
-        if !is_security_source(stream.settings.security.as_ref()) {
+        if !security_owned(&stream.name, stream.stream_type)
+            && !is_security_source(stream.settings.security.as_ref())
+        {
             continue;
         }
         let days = |org| {
@@ -176,6 +203,8 @@ async fn refuse_unless_admin(
 mod tests {
     use super::*;
 
+    const SIEM_RUNS: &str = config::meta::self_reporting::usage::SIEM_TRIGGERS_STREAM;
+
     #[tokio::test]
     async fn test_a_destructive_change_needs_the_security_delete_grant() {
         let stranger = format!("{}@example.com", config::ider::ksuid());
@@ -202,16 +231,16 @@ mod tests {
         };
         let down = || Err(infra::errors::Error::Message("down".to_string()));
         assert!(
-            weakens_under(&source, &retention(0), Ok(3)),
+            weakens_under(&source, &retention(0), Ok(3), false),
             "the org default is shorter than 30 days"
         );
-        assert!(!weakens_under(&source, &retention(0), Ok(90)));
+        assert!(!weakens_under(&source, &retention(0), Ok(90), false));
         assert!(
-            !weakens_under(&source, &retention(0), Ok(0)),
+            !weakens_under(&source, &retention(0), Ok(0), false),
             "0 keeps the data forever"
         );
         assert!(
-            weakens_under(&source, &retention(0), down()),
+            weakens_under(&source, &retention(0), down(), false),
             "an unknown default is refused"
         );
         // a source that inherits its retention: an unknown default never hides a shorter value
@@ -219,9 +248,9 @@ mod tests {
             data_retention: 0,
             ..source.clone()
         };
-        assert!(weakens_under(&inheriting, &retention(7), Ok(90)));
-        assert!(weakens_under(&inheriting, &retention(7), down()));
-        assert!(!weakens_under(&source, &retention(60), down()));
+        assert!(weakens_under(&inheriting, &retention(7), Ok(90), false));
+        assert!(weakens_under(&inheriting, &retention(7), down(), false));
+        assert!(!weakens_under(&source, &retention(60), down(), false));
     }
 
     #[test]
@@ -259,5 +288,59 @@ mod tests {
         .await;
         assert!(touches.unwrap());
         assert!(!marked);
+    }
+
+    #[test]
+    fn test_the_siem_run_stream_is_security_owned_whatever_its_setting() {
+        assert!(security_owned(SIEM_RUNS, StreamType::Logs));
+        assert!(!security_owned(SIEM_RUNS, StreamType::Metrics));
+        assert!(!security_owned("triggers", StreamType::Logs));
+        let plain = StreamSettings {
+            data_retention: 30,
+            ..Default::default()
+        };
+        let retention = |days| UpdateStreamSettings {
+            data_retention: Some(days),
+            ..Default::default()
+        };
+        assert!(weakens_under(&plain, &retention(7), Ok(90), true));
+        assert!(!weakens_under(&plain, &retention(60), Ok(90), true));
+        assert!(
+            !weakens_under(&plain, &retention(7), Ok(90), false),
+            "an unmarked stream is not a source"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_deleting_or_shortening_the_siem_run_stream_needs_security_delete() {
+        let stranger = format!("{}@example.com", config::ider::ksuid());
+        let deleted = guard_stream_delete("org", &stranger, SIEM_RUNS, StreamType::Logs)
+            .await
+            .unwrap_err();
+        assert_eq!(deleted.status(), axum::http::StatusCode::FORBIDDEN);
+        let shorter = UpdateStreamSettings {
+            data_retention: Some(1),
+            ..Default::default()
+        };
+        let (refused, _) = o2_enterprise::enterprise::security::audit::tracked(
+            guard_settings_update("org", &stranger, SIEM_RUNS, StreamType::Logs, &shorter),
+        )
+        .await;
+        assert_eq!(
+            refused.unwrap_err().status(),
+            axum::http::StatusCode::FORBIDDEN
+        );
+        let harmless = UpdateStreamSettings::default();
+        assert!(
+            guard_settings_update("org", &stranger, SIEM_RUNS, StreamType::Logs, &harmless)
+                .await
+                .unwrap(),
+            "a change to the SIEM run stream is audited"
+        );
+        assert!(
+            guard_stream_delete("org", &stranger, "app_logs", StreamType::Logs)
+                .await
+                .is_ok()
+        );
     }
 }

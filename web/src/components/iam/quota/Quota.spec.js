@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 import i18n from "@/locales";
+import { queryClient } from "@/composables/query/queryClient";
+import { adminOrgsQuery } from "@/services/organizations.queries";
 
 let uuidSeq = 0;
 
@@ -159,6 +161,43 @@ const mountQuota = async (routeQuery = {}) => {
 };
 
 describe("Quota targets", () => {
+  it("requests no organizations or rate limits from the meta org while another org is selected", async () => {
+    const identifier = store.state.selectedOrganization.identifier;
+    store.state.selectedOrganization.identifier = "acme";
+    orgSvc.get_admin_org.mockClear();
+    useRateLimiter().getApiLimitsByOrganization.mockClear();
+    try {
+      const wrapper = await mountQuota();
+      await flushPromises();
+      expect(orgSvc.get_admin_org).not.toHaveBeenCalled();
+      expect(useRateLimiter().getApiLimitsByOrganization).not.toHaveBeenCalled();
+      expect(wrapper.vm.selectedOrganization).toBeNull();
+      wrapper.unmount();
+    } finally {
+      store.state.selectedOrganization.identifier = identifier;
+    }
+  });
+
+  it("loads no rate limits from a warm meta org directory while another org is selected", async () => {
+    const identifier = store.state.selectedOrganization.identifier;
+    store.state.selectedOrganization.identifier = "acme";
+    queryClient.setQueryData(adminOrgsQuery("_meta").queryKey, [
+      { name: "Org A", identifier: "org_a" },
+    ]);
+    orgSvc.get_admin_org.mockClear();
+    useRateLimiter().getApiLimitsByOrganization.mockClear();
+    try {
+      const wrapper = await mountQuota();
+      await flushPromises();
+      expect(orgSvc.get_admin_org).not.toHaveBeenCalled();
+      expect(useRateLimiter().getApiLimitsByOrganization).not.toHaveBeenCalled();
+      expect(wrapper.vm.selectedOrganization).toBeNull();
+      wrapper.unmount();
+    } finally {
+      store.state.selectedOrganization.identifier = identifier;
+    }
+  });
+
   it("searches outside the user's organizations by name and ID, preserves case and saves to that target", async () => {
     const wrapper = await mountQuota();
     await flushPromises();
@@ -718,6 +757,111 @@ describe("Quota role limits tab under a locked rbac license", () => {
     await flushPromises();
     expect(iamSvc.getRoles).not.toHaveBeenCalled();
     expect(wrapper.find('[data-test="quota-role-limits-license-denied"]').exists()).toBe(true);
+    wrapper.unmount();
+    store.state.zoConfig = saved;
+  });
+});
+
+describe("Quota opened on a tab by Command K", () => {
+  it("opens Role Limits when the page loads with quota_tab", async () => {
+    const wrapper = await mountQuota({
+      quota_org: "OrgX",
+      quota_tab: "role-limits",
+      palette_intent: "n1",
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("role-limits");
+    expect(iamSvc.getRoles).toHaveBeenLastCalledWith("_meta", { targetOrg: "OrgX" });
+    wrapper.unmount();
+  });
+
+  it("switches to Role Limits on a pick made while the page is open", async () => {
+    const wrapper = await mountQuota({ quota_org: "OrgX" });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("api-limits");
+    await router.push({
+      name: "quota",
+      query: { quota_org: "OrgX", quota_tab: "role-limits", palette_intent: "n2" },
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("role-limits");
+    wrapper.unmount();
+  });
+
+  it("switches back to API Limits on a pick of that tab", async () => {
+    const wrapper = await mountQuota({
+      quota_org: "OrgX",
+      quota_tab: "role-limits",
+      palette_intent: "n1",
+    });
+    await flushPromises();
+    await router.push({
+      name: "quota",
+      query: { quota_org: "OrgX", quota_tab: "api-limits", palette_intent: "n4" },
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("api-limits");
+    wrapper.unmount();
+  });
+
+  it("drops quota_tab from the URL once it has applied it", async () => {
+    const wrapper = await mountQuota({
+      quota_org: "OrgX",
+      quota_tab: "role-limits",
+      palette_intent: "n5",
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("role-limits");
+    expect(router.currentRoute.value.query.quota_tab).toBeUndefined();
+    await router.push({
+      name: "quota",
+      query: { quota_org: "OrgX", quota_tab: "api-limits", palette_intent: "n6" },
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("api-limits");
+    expect(router.currentRoute.value.query.quota_tab).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("applies Role Limits only once the organizations are listed", async () => {
+    queryClient.removeQueries({ queryKey: adminOrgsQuery("_meta").queryKey });
+    let release;
+    orgSvc.get_admin_org.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              data: {
+                data: [
+                  { name: "Org A", identifier: "org_a" },
+                  { name: "Org A", identifier: "OrgX" },
+                ],
+              },
+            });
+        }),
+    );
+    const wrapper = await mountQuota({
+      quota_org: "global_rules",
+      quota_tab: "role-limits",
+      palette_intent: "n7",
+    });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("api-limits");
+    release();
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("role-limits");
+    expect(wrapper.vm.selectedOrganization.value).toBe("org_a");
+    expect(router.currentRoute.value.query.quota_org).toBe("org_a");
+    expect(router.currentRoute.value.query.quota_tab).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("stays on API Limits where the rbac license hides the tab", async () => {
+    const saved = store.state.zoConfig;
+    store.state.zoConfig = { ...saved, features: { rbac: "hidden" } };
+    const wrapper = await mountQuota({ quota_tab: "role-limits", palette_intent: "n3" });
+    await flushPromises();
+    expect(wrapper.vm.activeTab).toBe("api-limits");
     wrapper.unmount();
     store.state.zoConfig = saved;
   });

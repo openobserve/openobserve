@@ -268,7 +268,11 @@ pub fn email_links_unavailable() -> Option<EmailLinkBlocker> {
     let cfg = crate::get_config();
     email_links_blocker(
         cfg.smtp.smtp_enabled,
-        cfg.smtp.smtp_enabled && crate::SMTP_CLIENT.is_some(),
+        mail_ready(
+            cfg.smtp.smtp_enabled,
+            crate::SMTP_CLIENT.is_some(),
+            crate::MAIL_READY.load(Ordering::Relaxed),
+        ),
         &cfg.smtp.smtp_from_email,
         EMAIL_LINKS_FAILURES.load(Ordering::SeqCst) == 0,
     )
@@ -309,11 +313,13 @@ pub async fn probe_email_links() {
         log::warn!("[SSO] email codes are not available: {}", blocker.reason());
         return;
     }
-    let probed = match crate::SMTP_CLIENT.as_ref() {
-        Some(client) => client.test_connection().await.unwrap_or(false),
-        None => false,
+    let Some(client) = crate::SMTP_CLIENT.as_ref() else {
+        log::info!(
+            "[SSO] email codes are available; the SMTP password secret is read at the first send"
+        );
+        return;
     };
-    note_email_link_delivery(probed);
+    note_email_link_delivery(client.test_connection().await.unwrap_or(false));
     match email_links_unavailable() {
         None => log::info!("[SSO] email codes are available"),
         Some(blocker) => log::warn!("[SSO] email codes are not available: {}", blocker.reason()),
@@ -324,6 +330,12 @@ pub async fn probe_email_links() {
 fn retry_backoff(failures: u32) -> i64 {
     let doublings = failures.saturating_sub(1).min(10);
     (EMAIL_RETRY_FIRST_MICROS << doublings).min(EMAIL_RETRY_MAX_MICROS)
+}
+
+/// A literal password builds the env client; a secret-ref one is ready once `core::mail` says so,
+/// which may be after the startup probe runs.
+fn mail_ready(smtp_enabled: bool, env_client: bool, mail_ready_flag: bool) -> bool {
+    smtp_enabled && (env_client || mail_ready_flag)
 }
 
 fn retry_due(now: i64) -> bool {
@@ -434,6 +446,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_secret_ref_password_counts_as_built_once_mail_is_ready() {
+        assert!(mail_ready(true, false, true));
+        assert!(mail_ready(true, true, false));
+        assert!(!mail_ready(true, false, false));
+        assert!(!mail_ready(false, true, true));
+    }
+
+    #[test]
     fn connector_policy_parse_refuses_unsafe_config() {
         const DEX: &str = "https://dex.x.io/dex/";
         for (name, raw, want) in [
@@ -499,6 +519,8 @@ mod tests {
 
     #[test]
     fn email_links_need_a_working_smtp_setup() {
+        const MIN: i64 = 60 * 1_000_000;
+
         const FROM: &str = "o2@x.io";
         for (name, flag, built, from, delivering, want) in [
             (
@@ -541,7 +563,6 @@ mod tests {
                 "{name}"
             );
         }
-        const MIN: i64 = 60 * 1_000_000;
         let backoffs: Vec<i64> = [1, 2, 3, 4, 5, 6, 40].map(retry_backoff).into();
         assert_eq!(backoffs, [5, 10, 20, 40, 60, 60, 60].map(|m| m * MIN));
         let t0 = 1_000 * MIN;

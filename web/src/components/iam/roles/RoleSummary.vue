@@ -138,7 +138,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="!locked && !presetsOpen"
         variant="outline"
         size="icon-sm"
-        class="absolute end-3 top-3 z-10"
+        class="absolute! end-3 top-3 z-10"
         :aria-label="t('iam.editRole.presetsShow')"
         data-test="edit-role-presets-open"
         @click="setPresetsOpen(true)"

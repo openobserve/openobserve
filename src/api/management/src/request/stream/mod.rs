@@ -27,7 +27,9 @@ use config::{
     meta::stream::{StreamType, TimeRange, UpdateStreamSettings},
     utils::schema::format_stream_name,
 };
-use enrichment_data::enrichment_table::cleanup_enrichment_table_resources;
+use enrichment_data::enrichment_table::{
+    cleanup_enrichment_table_resources_under, has_orphan_rows, hold_for_delete, lock_for_delete,
+};
 use hashbrown::HashMap;
 use infra::table::compactor_manual_jobs::{
     CompactorManualJob, CompactorManualJobResEntry, CompactorManualJobStatusRes,
@@ -71,6 +73,8 @@ use crate::request::security;
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = crate::common::meta::stream::Stream),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 403, description = "The stream is a Security source and the caller lacks the Security read permission", content_type = "application/json", body = ()),
+        (status = 503, description = "The stream's Security setting is unreadable or the permission service is unavailable", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "get"})),
@@ -79,6 +83,7 @@ use crate::request::security;
 )]
 pub async fn schema(
     Path((org_id, stream_name)): Path<(String, String)>,
+    Headers(_user_email): Headers<UserEmail>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let mut stream_name = stream_name;
@@ -103,6 +108,21 @@ pub async fn schema(
         )
             .into_response();
     };
+    // Gated on the settings of the schema returned, which may be newer than the settings cache.
+    #[cfg(feature = "enterprise")]
+    if stream_type == StreamType::Logs
+        && let Some(denied) = openobserve_core::authz::check_security_gate_on_settings(
+            &org_id,
+            &_user_email.user_id,
+            &[(
+                stream_name.as_str(),
+                openobserve_core::security::HeldSetting::of(&schema.settings),
+            )],
+        )
+        .await
+    {
+        return denied;
+    }
     schema.inherited_retention_days =
         db::organization::stream_retention_days(&org_id, stream_type, &stream_name, 0)
             .await
@@ -502,7 +522,6 @@ pub async fn delete(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     let stream_type = get_stream_type_from_request(&query).unwrap_or_default();
-    #[cfg(feature = "enterprise")]
     let stored_name = if config::get_config().common.skip_formatting_stream_name {
         stream_name.clone()
     } else {
@@ -523,20 +542,75 @@ pub async fn delete(
         .get("delete_all")
         .and_then(|v| v.parse::<bool>().ok())
         .unwrap_or_default();
-    match stream_orchestrator::delete_stream(
-        &org_id,
-        &stream_name,
-        stream_type,
-        del_related_feature_resources,
-        |org_id, stream_name, stream_type| async move {
-            cleanup_enrichment_table_resources(&org_id, &stream_name, stream_type).await;
+    // A list is held from the first deletion step to the last, so no rewrite lands between them.
+    let lock = match lock_for_delete(&org_id, &stored_name, stream_type).await {
+        Ok(lock) => lock,
+        Err(busy) => return busy,
+    };
+    // The fence is held for every step too, so a writer that took over an expired lock waits.
+    let hold = match hold_for_delete(lock.as_ref(), &stored_name).await {
+        Ok(hold) => hold,
+        Err(busy) => {
+            if let Some(lock) = lock {
+                lock.release().await;
+            }
+            return busy;
+        }
+    };
+    let held = hold.as_ref();
+    let cleaned = std::sync::atomic::AtomicBool::new(true);
+    let res = match held {
+        // A retry after a failed row cleanup finds no schema, so it removes what is left itself.
+        Some(held)
+            if has_orphan_rows(&org_id, &stored_name)
+                .await
+                .unwrap_or(false) =>
+        {
+            let done = cleanup_enrichment_table_resources_under(
+                Some(held),
+                &org_id,
+                &stored_name,
+                stream_type,
+            )
+            .await;
+            cleaned.store(done, std::sync::atomic::Ordering::Relaxed);
+            MetaHttpResponse::ok("stream deleted")
+        }
+        _ => match stream_orchestrator::delete_stream(
+            &org_id,
+            &stream_name,
+            stream_type,
+            del_related_feature_resources,
+            |org_id, stream_name, stream_type| {
+                let cleaned = &cleaned;
+                async move {
+                    let done = cleanup_enrichment_table_resources_under(
+                        held,
+                        &org_id,
+                        &stream_name,
+                        stream_type,
+                    )
+                    .await;
+                    cleaned.store(done, std::sync::atomic::Ordering::Relaxed);
+                }
+            },
+        )
+        .await
+        {
+            Ok(resp) => resp,
+            Err(e) => MetaHttpResponse::internal_error(e),
         },
-    )
-    .await
-    {
-        Ok(resp) => resp,
-        Err(e) => MetaHttpResponse::internal_error(e),
+    };
+    let cleaned = cleaned.load(std::sync::atomic::Ordering::Relaxed);
+    let committed = match hold {
+        Some(hold) if cleaned => hold.commit().await.map_err(|e| e.to_string()),
+        Some(_) => Err("its rows could not be deleted".to_string()),
+        None => Ok(()),
+    };
+    if let Some(lock) = lock {
+        lock.release().await;
     }
+    delete_outcome(res, committed, &stored_name)
 }
 
 /// ListStreams
@@ -548,7 +622,7 @@ pub async fn delete(
     tag = "Streams",
     operation_id = "StreamList",
     summary = "List organization streams",
-    description = "Retrieves a paginated list of streams within the organization, with optional filtering by type and keyword. Supports sorting by various metrics. Streams written by OpenObserve itself carry `is_internal: true`; the field is omitted for user streams.",
+    description = "Retrieves a paginated list of streams within the organization, with optional filtering by type and keyword. Supports sorting by various metrics. Streams written by OpenObserve itself carry `is_internal: true`; the field is omitted for user streams. Security source streams are hidden from users without the Security read permission.",
     security(
         ("Authorization"= [])
     ),
@@ -639,6 +713,20 @@ pub async fn list(
     // API, so it is not offered in the streams UI/API either.
     indices
         .retain(|s| !config::meta::self_reporting::ai_chat::is_protected_ai_chat_stream(&s.name));
+
+    #[cfg(feature = "enterprise")]
+    openobserve_core::security::hide_gated_sources(
+        &org_id,
+        &_user_email.user_id,
+        &mut indices,
+        |s| {
+            (s.stream_type == StreamType::Logs).then_some((
+                s.name.as_str(),
+                openobserve_core::security::HeldSetting::of(&s.settings),
+            ))
+        },
+    )
+    .await;
 
     // filter by keyword
     if let Some(keyword) = query
@@ -1218,6 +1306,16 @@ pub async fn get_delete_stream_data_status(
     (StatusCode::OK, Json(response)).into_response()
 }
 
+/// The delete's answer; a list whose rows survived is a failure, which a retry finishes.
+fn delete_outcome(res: Response, committed: Result<(), String>, stored_name: &str) -> Response {
+    match committed {
+        Ok(()) => res,
+        Err(e) => MetaHttpResponse::internal_error(format!(
+            "The rows of {stored_name} could not be deleted ({e}); delete it again"
+        )),
+    }
+}
+
 fn job_belongs_to_org(res: &CompactorManualJobStatusRes, org_id: &str) -> bool {
     let org_prefix = format!("{org_id}/");
     res.metadata
@@ -1359,6 +1457,14 @@ mod tests {
     use config::meta::stream::{StreamStats, StreamType};
 
     use super::*;
+
+    #[test]
+    fn test_a_delete_whose_rows_survived_is_a_failure() {
+        let ok = || MetaHttpResponse::ok("stream deleted");
+        assert_eq!(delete_outcome(ok(), Ok(()), "ioc_a").status(), 200);
+        let failed = delete_outcome(ok(), Err("its rows could not be deleted".into()), "ioc_a");
+        assert_eq!(failed.status(), 500);
+    }
 
     #[cfg(feature = "enterprise")]
     #[test]

@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="rounded-default px-page-edge h-full w-full pt-2.5 pb-2.5">
+  <div class="rounded-default px-page-edge @container/page h-full w-full pt-2.5 pb-2.5">
     <div class="h-full overflow-auto">
       <div class="flex flex-col gap-4">
         <h1 class="sr-only">{{ t("menu.about") }}</h1>
@@ -42,16 +42,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <!-- version -->
               <span
-                class="rounded-default text-status-positive border-status-positive/28 bg-card-glass-tint-positive inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap"
+                class="rounded-default text-badge-success-soft-text border-status-positive/28 bg-card-glass-tint-positive inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap"
               >
-                <OIcon name="check-circle" size="sm" class="text-status-positive shrink-0" />
+                <OIcon name="check-circle" size="sm" class="shrink-0" />
                 {{ store.state.zoConfig.version }}
               </span>
               <!-- build type -->
               <span
-                class="rounded-default text-accent border-accent/28 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap capitalize"
+                class="rounded-default text-accent-on-tint border-accent/28 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-semibold whitespace-nowrap capitalize"
               >
-                <OIcon name="workspaces" size="sm" class="text-accent shrink-0" />
+                <OIcon name="workspaces" size="sm" class="shrink-0" />
                 {{ store.state.zoConfig.build_type }}
               </span>
               <!-- commit -->
@@ -102,7 +102,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               }}</OText>
             </div>
             <div class="text-text-secondary text-sm">{{ t("about.os_libraries_msg") }}</div>
-            <div class="grid grid-cols-4 gap-2.5 max-md:grid-cols-1">
+            <div class="grid grid-cols-4 gap-2.5 max-md:grid-cols-1 md:@max-4xl/page:grid-cols-2">
               <a
                 href="https://github.com/openobserve/openobserve/blob/main/Cargo.toml"
                 target="_blank"
@@ -226,7 +226,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <a
                 href="https://github.com/openobserve/openobserve"
                 target="_blank"
-                class="rounded-default text-accent border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
+                class="rounded-default text-accent-on-tint border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
               >
                 <OIcon name="code" size="sm" />
                 {{ t("about.github") }}
@@ -234,7 +234,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <a
                 href="https://openobserve.ai"
                 target="_blank"
-                class="rounded-default text-accent border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
+                class="rounded-default text-accent-on-tint border-accent/18 bg-card-glass-tint-soft inline-flex items-center gap-1.5 border px-3.5 py-2 text-sm font-medium no-underline transition-all duration-200"
               >
                 <OIcon name="language" size="sm" />
                 {{ t("about.website") }}
@@ -244,10 +244,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <!-- ── Enterprise License Details ──────────────────────────── -->
-        <div
-          v-if="config.isEnterprise == 'true' && config.isCloud === 'false'"
-          class="bg-card-glass-bg rounded-default p-4"
-        >
+        <div v-if="showLicenseDetails" class="bg-card-glass-bg rounded-default p-4">
           <!-- Header: eyebrow + title + manage button -->
           <div class="mb-2 flex items-start justify-between">
             <div class="flex items-start gap-3">
@@ -300,16 +297,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <tbody>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.lincese_id_lbl") }}
                       </td>
                       <td class="text-text-body px-3.5 py-2.5 font-mono text-sm">
                         <div class="flex items-center gap-1.5">
-                          <span>{{ licenseData.license.license_id }}</span>
+                          <span class="min-w-0 wrap-anywhere">{{
+                            licenseData.license.license_id
+                          }}</span>
                           <button
                             @click="copyToClipboard(licenseData.license.license_id)"
-                            class="rounded-default text-text-muted hover:text-accent inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0.5 transition-colors duration-150"
+                            class="rounded-default text-text-muted hover:text-accent inline-flex shrink-0 cursor-pointer items-center justify-center border-none bg-transparent p-0.5 transition-colors duration-150"
                             :title="t('about.copyLicenseId')"
                           >
                             <OIcon name="content-copy" size="sm" />
@@ -319,7 +318,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.status_lbl") }}
                       </td>
@@ -343,7 +342,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.editionLbl") }}
                       </td>
@@ -353,7 +352,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.create_at_lbl") }}
                       </td>
@@ -363,7 +362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </tr>
                     <tr class="border-table-row-divider border-b last:border-b-0">
                       <td
-                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap"
+                        class="text-table-header-text border-table-row-divider bg-table-header-bg w-2/5 border-e px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap @max-5xl/page:w-px"
                       >
                         {{ t("about.expires_at_lbl") }}
                       </td>
@@ -431,7 +430,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   v-if="limitGb === FREE_LIMIT_GB"
                   data-test="about-license-plan-detail"
-                  class="text-status-positive rounded-default border-status-positive/22 bg-card-glass-tint-positive flex items-start gap-1.5 border px-3 py-2 text-xs"
+                  class="text-badge-success-soft-text rounded-default border-status-positive/22 bg-card-glass-tint-positive flex items-start gap-1.5 border px-3 py-2 text-xs"
                 >
                   <OIcon name="check-circle" size="sm" class="mt-0.5 shrink-0" />
                   {{ t("about.feature_comparision_plan_detail") }}
@@ -462,7 +461,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, ref, onMounted } from "vue";
+import { computed, defineComponent, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { getImageURL } from "../utils/zincutils";
@@ -498,10 +497,23 @@ export default defineComponent({
     const store = useStore();
     const { isDark } = useTheme();
     const { goToLicensePage: navigateToLicense } = useLicensePage();
-    const pageData = ref("Page Data");
     const { t } = useI18nTyped();
     const licenseData = ref<any>(null);
     const loadingLicense = ref(false);
+
+    // The license is whole-cluster data; only a meta-org member can open it (the Manage License button switches orgs).
+    const isMetaOrgMember = computed(() => {
+      const metaOrg = store.state.zoConfig?.meta_org;
+      return (
+        !!metaOrg &&
+        !!store.state.organizations?.some(
+          (org: { identifier: string }) => org.identifier === metaOrg,
+        )
+      );
+    });
+    const showLicenseDetails = computed(
+      () => config.isEnterprise == "true" && config.isCloud === "false" && isMetaOrgMember.value,
+    );
 
     const limitGb = computed(() =>
       licenseData.value ? effectiveLimitGb(licenseData.value) : null,
@@ -558,12 +570,14 @@ export default defineComponent({
       }
     };
 
-    onMounted(() => {
-      if (config.isCloud == "false" && config.isEnterprise == "true") {
-        loadLicenseData();
-      }
-    });
-
+    // Access is only known once the org config has loaded, so fetch when it turns true, not just on mount.
+    watch(
+      showLicenseDetails,
+      (show) => {
+        if (show) loadLicenseData();
+      },
+      { immediate: true },
+    );
     const copyToClipboard = (text: string) => {
       navigator.clipboard.writeText(text).then(() => {
         toast({ message: t("toastMessages.views.copiedToClipboard"), variant: "success" });
@@ -582,11 +596,11 @@ export default defineComponent({
       t,
       store,
       config,
-      pageData,
       getImageURL,
       formatDate,
       licenseData,
       loadingLicense,
+      showLicenseDetails,
       formatLicenseDate,
       navigateToLicense,
       openLicenseRequest,

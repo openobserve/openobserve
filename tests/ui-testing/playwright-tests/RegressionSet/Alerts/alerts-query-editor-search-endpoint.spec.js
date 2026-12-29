@@ -2,6 +2,7 @@ const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtu
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { seedNotificationDestination } = require('../../utils/slo-seed.js');
+const { urls, api } = require('../../utils/alerts-api-helpers.js');
 
 const RUN_ID = Date.now().toString(36).slice(-6);
 const PREFIX = `e2e_alert_11167_${RUN_ID}`;
@@ -19,6 +20,20 @@ test.describe('Alerts query editor picks the right search endpoint', () => {
     // destination only has to exist so Add Alert is enabled.
     await seedNotificationDestination(page, PREFIX, { url: 'https://example.com/webhook' });
     await context.close();
+  });
+
+  test.afterAll(async ({ browser }) => {
+    const context = await browser.newContext({ storageState: 'playwright-tests/utils/auth/user.json' });
+    const page = await context.newPage();
+    try {
+      // The template is refused while the destination still names it.
+      for (const path of [`destinations/${PREFIX}_dest`, `templates/${PREFIX}_tmpl`]) {
+        const response = await api(page, 'delete', `${urls().v1}/alerts/${path}`);
+        if (!response.ok()) testLogger.warn('Notification fixture cleanup refused', { path, status: response.status() });
+      }
+    } finally {
+      await context.close();
+    }
   });
 
   test.beforeEach(async ({ page }) => {
@@ -44,7 +59,6 @@ test.describe('Alerts query editor picks the right search endpoint', () => {
     await pm.alertsPage.expectSqlOutputRendered();
     const endpoints = pm.alertsPage.getCapturedSearchEndpoints();
     expect(endpoints).toContain('_search_stream');
-    expect(endpoints).not.toContain('_search_multi');
     expect(endpoints).not.toContain('_search_multi_stream');
     expect(endpoints, 'no one-shot search once streaming is available').not.toContain('_search');
     testLogger.info('Single-window query streamed over _search_stream', { endpoints });

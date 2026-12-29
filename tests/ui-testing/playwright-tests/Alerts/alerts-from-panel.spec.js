@@ -11,19 +11,18 @@ import {
 } from "../utils/enhanced-baseFixtures.js";
 import PageManager from "../../pages/page-manager";
 import { ingestion } from "../Dashboards/utils/dashIngestion.js";
-import {
-  waitForDashboardPage,
-  deleteDashboard,
-} from "../Dashboards/utils/dashCreation.js";
+import { waitForDashboardPage } from "../Dashboards/utils/dashCreation.js";
 import { waitForStreamComplete } from "../utils/streaming-helpers.js";
 import testLogger from "../utils/test-logger.js";
 
 test.describe("Create Alert from Dashboard Panel testcases", () => {
   test.describe.configure({ mode: "parallel" });
   let pm;
+  let dashTitles = [];
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
+    dashTitles = [];
     await navigateToBase(page);
     pm = new PageManager(page);
     await ingestion(page);
@@ -37,6 +36,16 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
     testLogger.info("Test setup completed");
   });
 
+  // Runs on failure too: this shard's user is outside the pre-run dashboard sweep, so a leak would stay.
+  test.afterEach(async () => {
+    if (!dashTitles.length) return;
+    const dashboards = await pm.apiCleanup.fetchDashboardsInFolder("default");
+    for (const dashboard of dashboards.filter((d) => dashTitles.includes(d.title))) {
+      const result = await pm.apiCleanup.deleteDashboard(dashboard.dashboard_id, dashboard.folder_id || "default");
+      if (result.code !== 200) testLogger.warn("Dashboard cleanup refused", { title: dashboard.title, result });
+    }
+  });
+
   test(
     "should open the query-picker confirm dialog from a multi-query panel and land on the pre-filled alert form",
     { tag: ["@create-alert-from-panel", "@alerts", "@all", "@P0"] },
@@ -45,6 +54,7 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
 
       const dashName =
         "Dashboard_Alert_MQ_" + Math.random().toString(36).slice(2, 11);
+      dashTitles.push(dashName);
       const panelName =
         pm.dashboardPanelActions.generateUniquePanelName("alert-mq");
 
@@ -122,18 +132,6 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
       await expect(alertNameValue).toContainText("Alert_from_", { timeout: 30000 });
       testLogger.info("Landed on the alert form pre-filled from the panel");
 
-      // Navigate back to the dashboard folder and clean up.
-      await page.goto(
-        `${process.env["ZO_BASE_URL"]}/web/dashboards?org_identifier=${process.env["ORGNAME"]}&folder=default`
-      );
-      await page.waitForLoadState("domcontentloaded");
-      await waitForDashboardPage(page);
-      await pm.dashboardFolder
-        .getFolderCardByName("default")
-        .waitFor({ state: "visible", timeout: 30000 });
-      await pm.dashboardFolder.openFolderByName("default");
-      await deleteDashboard(page, dashName);
-
       testLogger.info("Test completed: multi-query panel confirm dialog");
     }
   );
@@ -146,6 +144,7 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
 
       const dashName =
         "Dashboard_Alert_RB_" + Math.random().toString(36).slice(2, 11);
+      dashTitles.push(dashName);
       const panelName =
         pm.dashboardPanelActions.generateUniquePanelName("alert-rebuild");
 
@@ -208,9 +207,6 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
       await pm.createAlertFromSourceDialog.clickCancel();
       await pm.createAlertFromSourceDialog.expectDialogHidden();
 
-      await pm.dashboardCreate.backToDashboardList();
-      await deleteDashboard(page, dashName);
-
       testLogger.info("Test completed: query picker rebuild");
     }
   );
@@ -223,6 +219,7 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
 
       const dashName =
         "Dashboard_Alert_Cancel_" + Math.random().toString(36).slice(2, 11);
+      dashTitles.push(dashName);
       const panelName =
         pm.dashboardPanelActions.generateUniquePanelName("alert-cancel");
 
@@ -273,9 +270,6 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
       // No route change: still on the dashboard, not the alert form.
       expect(page.url()).not.toContain("alerts/add");
 
-      await pm.dashboardCreate.backToDashboardList();
-      await deleteDashboard(page, dashName);
-
       testLogger.info("Test completed: Cancel closes the confirm dialog");
     }
   );
@@ -288,6 +282,7 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
 
       const dashName =
         "Dashboard_Alert_Dsb_" + Math.random().toString(36).slice(2, 11);
+      dashTitles.push(dashName);
       const panelName =
         pm.dashboardPanelActions.generateUniquePanelName("alert-disabled");
 
@@ -339,9 +334,6 @@ test.describe("Create Alert from Dashboard Panel testcases", () => {
       await expect(
         pm.dashboardPanelEdit.getCreateAlertFromPanelReason()
       ).toHaveText("This panel has no queries to create an alert from");
-
-      await pm.dashboardCreate.backToDashboardList();
-      await deleteDashboard(page, dashName);
 
       testLogger.info("Test completed: disabled Create Alert menu item");
     }

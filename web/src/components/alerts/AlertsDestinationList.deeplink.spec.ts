@@ -22,10 +22,13 @@ import store from "@/test/unit/helpers/store";
 import destinationService from "@/services/alert_destination";
 import templateService from "@/services/alert_templates";
 import { queryClient } from "@/composables/query/queryClient";
+import { templatesQuery } from "@/services/alert_templates.queries";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { readEditorDraft, type EditorDraftScope } from "@/utils/drafts/editorDraftStore";
 import AlertsDestinationList from "./AlertsDestinationList.vue";
 import AddDestination from "./AddDestination.vue";
+import { OPTION_ROWS } from "@/components/commandPalette/optionRows";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 vi.mock("@/services/alert_destination", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -51,6 +54,10 @@ vi.mock("@/services/users", () => ({
   },
 }));
 vi.mock("@/services/reodotdev_analytics", () => ({ useReo: () => ({ track: vi.fn() }) }));
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return { ...actual, toast: vi.fn((...args: unknown[]) => actual.toast(...args)) };
+});
 
 const hook = {
   name: "ops_hook",
@@ -112,6 +119,10 @@ describe("AlertsDestinationList deep link", () => {
   beforeEach(() => {
     localStorage.clear();
     queryClient.clear();
+    vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+      destination: hook,
+      revision: '"r0"',
+    });
     vi.mocked(templateService.list).mockResolvedValue({
       data: [{ name: "plain_http", body: "{}", type: "http" }],
     } as never);
@@ -120,6 +131,56 @@ describe("AlertsDestinationList deep link", () => {
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
+  });
+
+  it("opens the editor on the type a Command K destination row names", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    const row = OPTION_ROWS.find(
+      (option) => option.host === "alertDestinations:" && option.query.type === "pagerduty",
+    )!;
+    await mountList({ ...row.query, palette_intent: "a" });
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    const { form } = editor().findComponent(OForm).vm as unknown as {
+      form: { state: { values: Record<string, unknown> } };
+    };
+    expect(form.state.values.destination_type).toBe("pagerduty");
+    expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+  });
+
+  it("opens no editor from a link while the org's template list is known to be empty", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    vi.mocked(templateService.list).mockResolvedValue({ data: [] } as never);
+    queryClient.setQueryData(templatesQuery("default").queryKey, []);
+    await mountList({ action: "add", palette_intent: "a" });
+    await flushPromises();
+    await flushPromises();
+    expect(editor().exists()).toBe(false);
+  });
+
+  it("opens the page's own Add destination blank after a picked type was closed", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    const row = OPTION_ROWS.find(
+      (option) => option.host === "alertDestinations:" && option.query.type === "pagerduty",
+    )!;
+    await mountList({ ...row.query, palette_intent: "a" });
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    editor().vm.$emit("cancel:hideform");
+    await vi.waitFor(() => expect(editor().exists()).toBe(false));
+    expect(router.currentRoute.value.query.type).toBeUndefined();
+
+    byTest("alert-destination-list-add-alert-btn")!.click();
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    const { form } = editor().findComponent(OForm).vm as unknown as {
+      form: { state: { values: Record<string, unknown> } };
+    };
+    expect(form.state.values.destination_type).toBeFalsy();
+    expect(router.currentRoute.value.query.type).toBeUndefined();
   });
 
   it("opens the named edit on a cold cache once the list lands, not a blank new form", async () => {
@@ -136,6 +197,68 @@ describe("AlertsDestinationList deep link", () => {
 
     expect(editor().props("destination")).toMatchObject({ name: "ops_hook" });
     expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "ops_hook" });
+  });
+
+  describe("a Command K create pick while a form is open", () => {
+    const pick = (extra: Record<string, string>) => ({
+      name: "alertDestinations",
+      query: { ...router.currentRoute.value.query, palette_intent: "p1", ...extra },
+    });
+    const openEdit = async () => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+      await mountList({ action: "update", name: "ops_hook" });
+      await vi.waitFor(() => expect(editor().exists()).toBe(true));
+      await flushPromises();
+      vi.mocked(toast).mockClear();
+    };
+
+    it("keeps the destination being edited, and its URL, when New alert destination is picked", async () => {
+      await openEdit();
+      await router.push(pick({ action: "add", type: "pagerduty" }));
+      await flushPromises();
+
+      expect(editor().props("destination")).toMatchObject({ name: "ops_hook" });
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "ops_hook" });
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
+
+    it("keeps the edit when an import is picked, instead of swapping it for the import page", async () => {
+      await openEdit();
+      await router.push(pick({ action: "import" }));
+      await flushPromises();
+
+      const list = wrapper!.findComponent(AlertsDestinationList);
+      expect((list.vm as any).showImportDestination).toBe(false);
+      expect(editor().props("destination")).toMatchObject({ name: "ops_hook" });
+      expect(router.currentRoute.value.query).toMatchObject({ action: "update", name: "ops_hook" });
+    });
+
+    it("keeps a new destination being filled in when another type is picked", async () => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+      await mountList({ action: "add", type: "slack" });
+      await vi.waitFor(() => expect(editor().exists()).toBe(true));
+      await flushPromises();
+
+      await router.push(pick({ action: "add", type: "pagerduty" }));
+      await flushPromises();
+
+      expect(router.currentRoute.value.query).toMatchObject({ action: "add", type: "slack" });
+      expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+    });
+
+    it("still opens the editor for a pick made while the list shows", async () => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+      vi.mocked(toast).mockClear();
+      await mountList({});
+      await flushPromises();
+      expect(editor().exists()).toBe(false);
+
+      await router.push(pick({ action: "add", type: "pagerduty" }));
+      await vi.waitFor(() => expect(editor().exists()).toBe(true));
+      expect(router.currentRoute.value.query.action).toBe("add");
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    });
   });
 
   it("offers the edit's own draft after a reload of the edit URL", async () => {

@@ -232,8 +232,6 @@ processors:
       - key: service.instance.id
         value: "{${o.hostId}}:{${o.portId}}/{${o.serviceId}}"
         action: upsert
-  batch:
-    timeout: 10s
 
 exporters:
   otlphttp/openobserve:
@@ -241,12 +239,15 @@ exporters:
     headers:
       Authorization: Basic {token}
       stream-name: default
+    sending_queue:
+      batch:
+        flush_timeout: 10s
 
 service:
   pipelines:
     metrics:
       receivers: [oracledb]
-      processors: [memory_limiter, resource/identity, batch]
+      processors: [memory_limiter, resource/identity]
       exporters: [otlphttp/openobserve]`;
 }
 

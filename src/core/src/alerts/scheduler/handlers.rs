@@ -20,7 +20,14 @@ use config::{
     cluster::LOCAL_NODE,
     get_config, ider,
     meta::{
-        alerts::{TriggerCondition, cron_fires_between, level::DeliveryDecision, next_cron_after},
+        alerts::{
+            TriggerCondition,
+            composite::StaleChildPolicy,
+            cron_fires_between,
+            level::DeliveryDecision,
+            next_cron_after,
+            state::{ROLLUP_GROUP_KEY, apply_outcome},
+        },
         audit::ObjectType,
         dashboards::reports::{ReportFrequency, ReportFrequencyType},
         pipeline::components::{DerivedStream, NodeData, PipelineSource},
@@ -43,6 +50,9 @@ use infra::{
     scheduler::get_scheduler_max_retries,
 };
 use proto::cluster_rpc;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+};
 use usage_reporting::publish_triggers_usage;
 
 #[cfg(feature = "cloud")]
@@ -536,6 +546,8 @@ async fn load_tracked_group_states(
 
 /// What [`dispatch_per_group`] actually did, per group.
 struct GroupDispatchOutcome {
+    /// Groups whose send reached a destination or workflow.
+    delivered: usize,
     failed: usize,
     /// Groups that fired this evaluation, whether or not anything was sent for them.
     fired: usize,
@@ -544,7 +556,7 @@ struct GroupDispatchOutcome {
     errors: Vec<String>,
     /// Firing groups no send was made for; a dropped page is not a destination failing.
     undelivered: Vec<String>,
-    /// Whether any group's send dispatched a destination or workflow.
+    /// Whether any group's send dispatched a destination.
     attempted: bool,
     /// The state layer failed, so nothing was even attempted. Distinct from
     /// "delivered nothing": a zero/zero result otherwise reads as a clean run
@@ -560,6 +572,11 @@ struct GroupDispatchOutcome {
 }
 
 impl GroupDispatchOutcome {
+    /// Every send failed, so no group's silence opened and the next evaluation only retries them.
+    fn reached_nobody(&self) -> bool {
+        self.failed > 0 && self.delivered == 0
+    }
+
     /// Any muted group names its downtime or ack; only a run with every group muted is Suppressed.
     fn record_downtime(&self, row: &mut TriggerData) {
         if self.downtime_id.is_none() && self.acked_by.is_none() {
@@ -675,6 +692,7 @@ async fn dispatch_per_group(
              skipping per-group dispatch this evaluation"
         );
         return Some(GroupDispatchOutcome {
+            delivered: 0,
             failed: 0,
             fired: 0,
             pending: 0,
@@ -695,6 +713,7 @@ async fn dispatch_per_group(
             // The plan's closes already committed, so their recoveries are owed regardless.
             crate::alerts::recovery::dispatch_group_recoveries(alert, recoveries).await;
             return Some(GroupDispatchOutcome {
+                delivered: 0,
                 failed: 0,
                 fired: 0,
                 pending: 0,
@@ -925,6 +944,7 @@ async fn dispatch_per_group(
         plan.items.len()
     );
     Some(GroupDispatchOutcome {
+        delivered,
         failed,
         fired: plan.not_withheld(),
         pending: plan.pending,
@@ -1447,13 +1467,6 @@ async fn handle_composite_alert_trigger(
     let mut scheduled_data: config::meta::triggers::ScheduledTriggerData =
         config::utils::json::from_str(&trigger.data).unwrap_or_default();
 
-    use config::meta::{
-        alerts::{
-            composite::StaleChildPolicy,
-            state::{ROLLUP_GROUP_KEY, apply_outcome},
-        },
-        self_reporting::usage::RunOutcome,
-    };
     let now = now_micros();
     let child_ids = definition
         .children
@@ -1577,9 +1590,6 @@ async fn handle_composite_alert_trigger(
     );
     trigger.end_time = Some(now);
 
-    use sea_orm::{
-        ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
-    };
     let transaction = db.begin().await?;
     let lease_deadline = now + config::get_config().limit.alert_schedule_timeout * 1_000_000;
     if !infra::scheduler::renew_claim_in_transaction(
@@ -1671,12 +1681,7 @@ async fn handle_composite_alert_trigger(
             .definition
             .destinations
             .as_array()
-            .is_none_or(Vec::is_empty)
-            || !definition
-                .definition
-                .workflows
-                .as_array()
-                .is_none_or(Vec::is_empty);
+            .is_none_or(Vec::is_empty);
         #[cfg(feature = "enterprise")]
         let opens_incident = composite_opens_incident(
             has_targets,
@@ -1728,17 +1733,10 @@ async fn handle_composite_alert_trigger(
                 composite_incident_handled = incident_handled;
             }
 
-            let delivery_result = if !should_dispatch_after_incident(
-                incident_handled,
-                !notification_alert.workflows.is_empty(),
-            ) {
+            let delivery_result = if incident_handled {
                 Ok(crate::alerts::alert::NotificationOutcome::default())
             } else {
-                let skip_destinations = if incident_handled {
-                    &notification_alert.destinations
-                } else {
-                    &scheduled_data.notified_destinations
-                };
+                let skip_destinations = &scheduled_data.notified_destinations;
                 notification_alert
                     .send_notification(
                         trace_id,
@@ -1934,13 +1932,6 @@ async fn handle_composite_alert_trigger(
     Ok(())
 }
 
-fn should_dispatch_after_incident(
-    incident_destinations_handled: bool,
-    has_workflows: bool,
-) -> bool {
-    !incident_destinations_handled || has_workflows
-}
-
 /// Whether a matched evaluation's rows go to the notification path.
 fn should_notify_rows(rows_empty: bool, multi_alert: bool) -> bool {
     // A zero-row `<`/`=` match still fires; only per-group dispatch has no group to send it to.
@@ -1988,14 +1979,28 @@ fn composite_suppressed_by<'a>(
     downtime.filter(|_| !matches!(outcome, RunOutcome::Pending))
 }
 
-/// A composite with no destinations and no workflows delivers nothing, so it opens no incident.
+/// A composite with no destinations delivers nothing, so it opens no incident.
 #[cfg(feature = "enterprise")]
 fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
 }
 
-/// A marked composite's run rows carry the SIEM flag, so alert history hides them like a
-/// detection's.
+/// `row` marked as a SIEM run when it belongs to a SIEM detection.
+#[cfg(feature = "enterprise")]
+pub(crate) fn siem_marked(mut row: TriggerData, siem_detection: bool) -> TriggerData {
+    if siem_detection {
+        row.siem = Some(true);
+    }
+    row
+}
+
+/// Without Security no run is a SIEM run.
+#[cfg(not(feature = "enterprise"))]
+pub(crate) fn siem_marked(row: TriggerData, _siem_detection: bool) -> TriggerData {
+    row
+}
+
+/// A marked composite's run rows go to the SIEM run stream, like a detection's.
 #[cfg(feature = "enterprise")]
 fn composite_history_siem(
     definition: &infra::table::entity::alert_composites::Model,
@@ -2023,9 +2028,9 @@ fn composite_delivery_error(
     }
 }
 
-/// Whether a failed send ends its cycle; a license denial does at once, since no retry can pass.
-fn retries_exhausted(error: &AlertError, retries: i32, max_retries: i32) -> bool {
-    retries + 1 >= max_retries || matches!(error, AlertError::FeatureNotLicensed(_))
+/// Whether a failed send ends its cycle.
+fn retries_exhausted(retries: i32, max_retries: i32) -> bool {
+    retries + 1 >= max_retries
 }
 
 /// Whether this send ends a composite's notification cycle instead of retrying what failed.
@@ -2036,7 +2041,7 @@ fn composite_cycle_ends(
 ) -> bool {
     match delivery {
         Ok(outcome) => outcome.failed.is_empty() || retries + 1 >= max_retries,
-        Err(error) => retries_exhausted(error, retries, max_retries),
+        Err(_) => retries_exhausted(retries, max_retries),
     }
 }
 
@@ -2830,23 +2835,21 @@ async fn trigger_rca_for_alert_firing(
             .all(|p| p.dimensions == representative.dimensions)
             .then(|| serde_json::to_value(&representative.dimensions).ok())
             .flatten();
+        let fired_at_us = pending
+            .iter()
+            .fold(representative.response.opened_at, |first, paged| {
+                first.min(paged.response.opened_at)
+            });
 
         // §2.2: one context for the whole firing — every record it opened reads the same answer.
-        let context = config::meta::oncall::RcaContext {
-            subject_type: config::meta::oncall::SubjectType::Alert,
-            subject_id: subject_id.clone(),
-            // Omitted, never null — the agent routes on `"incident_id" in context`.
-            incident_id: None,
-            org_id: org_id.clone(),
-            previous_analysis: None,
-            severity: Some(severity),
-            past_causes: rca_service::past_causes_for_record(&org_id, &representative.response.id)
-                .await,
-            alert_name: Some(alert_name.clone()),
-            stream: Some(stream_name.clone()),
-            dimensions,
-            evidence: None,
-        };
+        let mut context =
+            crate::alerts::rca_capabilities::alert_context(&org_id, &subject_id, fired_at_us);
+        context.severity = Some(severity);
+        context.past_causes =
+            rca_service::past_causes_for_record(&org_id, &representative.response.id).await;
+        context.alert_name = Some(alert_name.clone());
+        context.stream = Some(stream_name.clone());
+        context.dimensions = dimensions;
 
         // The turn's finalizer delivers the report to `oncall_subjects` or releases them.
         let run = RcaTurnRun {
@@ -3498,6 +3501,12 @@ fn failed_cycle_delivered(incident_delivered: bool, delivered_before: &[String])
     incident_delivered || !delivered_before.is_empty()
 }
 
+/// Whether a failed send leaves its firing owed, so the next firing only retries it: another
+/// attempt follows, or the cycle gave up having reached nobody.
+fn firing_still_owed(retry_follows: bool, reached_someone: bool) -> bool {
+    retry_follows || !reached_someone
+}
+
 /// A pending run of an alert with silence stores no end time, as when silence was decided first.
 fn pending_stores_end_time(
     should_store_last_end_time: bool,
@@ -3755,6 +3764,10 @@ async fn handle_alert_triggers(
     };
     // Set the is_realtime field according to the alert
     new_trigger.is_realtime = alert.is_real_time;
+    // Every run row of a SIEM detection, a skip or an error included, belongs to its SIEM stream.
+    let siem_detection =
+        config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref());
+    let publish_run = |row: TriggerData| publish_triggers_usage(siem_marked(row, siem_detection));
 
     #[cfg(feature = "cloud")]
     {
@@ -3841,6 +3854,7 @@ async fn handle_alert_triggers(
             backfill_job: None,
             notified_destinations: vec![],
             notified_destinations_level: None,
+            retrying_delivery: false,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
@@ -3912,7 +3926,7 @@ async fn handle_alert_triggers(
             let skipped_alerts_count = skipped_timestamps.len();
             // If delay is greater than the alert frequency, skip them and report the event
             // to the `triggers` usage stream.
-            publish_triggers_usage(TriggerData {
+            publish_run(TriggerData {
                 _timestamp: now - 1,
                 org: trigger.org.clone(),
                 module: TriggerDataType::Alert,
@@ -4117,10 +4131,15 @@ async fn handle_alert_triggers(
             )
             .await;
         }
-        publish_triggers_usage(trigger_data_stream);
+        publish_run(trigger_data_stream);
 
         return Err(err);
     }
+
+    // Taken once the query has answered, so a failed evaluation leaves it stored; every exit below
+    // stores it cleared unless its send reached nobody. AutoResolve starts no run on such a retry.
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+    let retries_delivery = trigger_data.take_retrying_delivery();
 
     #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
     let mut trigger_results = result.unwrap();
@@ -4344,7 +4363,7 @@ async fn handle_alert_triggers(
             )
             .await;
         }
-        publish_triggers_usage(trigger_data_stream);
+        publish_run(trigger_data_stream);
         return Ok(());
     }
     // Decided after the query, from the fired rows, and never from the definition alone.
@@ -4580,7 +4599,9 @@ async fn handle_alert_triggers(
         };
 
         #[cfg(feature = "enterprise")]
-        if !crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &siem_cases) {
+        if !crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &siem_cases)
+            && !retries_delivery
+        {
             crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
         }
 
@@ -4635,10 +4656,7 @@ async fn handle_alert_triggers(
         trigger_data_stream.start_time = alert_start_time;
         trigger_data_stream.end_time = alert_end_time;
 
-        if !should_dispatch_after_incident(
-            incident_handled_notification,
-            !alert.workflows.is_empty(),
-        ) {
+        if incident_handled_notification {
             // Notification was handled (sent or suppressed) inside correlate_alert_to_incident.
             // Still advance the trigger state so the scheduler moves forward normally.
             record_delivery(&mut trigger_data);
@@ -4650,20 +4668,19 @@ async fn handle_alert_triggers(
             };
             new_trigger.data = json::to_string(&trigger_data).unwrap();
             db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
-        } else if !incident_handled_notification
-            && let Some(dispatch) = dispatch_per_group(
-                &alert,
-                &folder_id,
-                &scheduler_trace_id,
-                trigger_results.group_classification.as_ref(),
-                &data,
-                trigger_results.end_time,
-                eval_level,
-                Some(start_time),
-                triggered_at,
-                now,
-            )
-            .await
+        } else if let Some(dispatch) = dispatch_per_group(
+            &alert,
+            &folder_id,
+            &scheduler_trace_id,
+            trigger_results.group_classification.as_ref(),
+            &data,
+            trigger_results.end_time,
+            eval_level,
+            Some(start_time),
+            triggered_at,
+            now,
+        )
+        .await
         {
             // Per-group dispatch REPLACES the alert-level send (§5.5 MN-1):
             // sending both would page the worst group twice per incident.
@@ -4697,7 +4714,7 @@ async fn handle_alert_triggers(
                     &query_trace_id,
                 )
                 .await?;
-                publish_triggers_usage(trigger_data_stream);
+                publish_run(trigger_data_stream);
                 return Ok(());
             }
             trigger_data_stream.delivery_attempted = Some(dispatch.attempted);
@@ -4732,6 +4749,7 @@ async fn handle_alert_triggers(
             }
             record_delivery(&mut trigger_data);
             episode_delivered = true;
+            trigger_data.retrying_delivery = dispatch.reached_nobody();
             trigger_data.period_end_time = if should_store_last_end_time {
                 Some(trigger_results.end_time)
             } else {
@@ -4740,14 +4758,7 @@ async fn handle_alert_triggers(
             new_trigger.data = json::to_string(&trigger_data).unwrap();
             db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
         } else {
-            // Incident correlation owns destination delivery, but workflows are
-            // dispatched only here. Skip destinations already handled by the
-            // incident path so the same firing cannot page them twice.
-            let skip_destinations: &[String] = if incident_handled_notification {
-                alert.destinations_for_level(eval_level)
-            } else {
-                ledger_for_level(&alert, &trigger_data, eval_level)
-            };
+            let skip_destinations = ledger_for_level(&alert, &trigger_data, eval_level);
             let sent = alert
                 .send_notification(
                     &scheduler_trace_id,
@@ -4762,7 +4773,6 @@ async fn handle_alert_triggers(
                     episode_key.clone(),
                 )
                 .await;
-            // The incident notification stamped above counts even if only workflows ran here.
             trigger_data_stream.delivery_attempted = Some(
                 send_attempted(&sent) || trigger_data_stream.delivery_attempted.unwrap_or(false),
             );
@@ -4849,6 +4859,8 @@ async fn handle_alert_triggers(
                         // reachable from the evaluation-error path, so that
                         // safety valve does NOT trip for delivery failures.
                         trigger_data_stream.status = RunOutcome::NotifyFailed;
+                        trigger_data.retrying_delivery =
+                            firing_still_owed(true, !succeeded.is_empty());
                         #[cfg(feature = "enterprise")]
                         super::siem::SiemRun::restore(siem_run.as_ref(), &mut trigger_data);
                         let retry_data = json::to_string(&trigger_data).unwrap();
@@ -4907,7 +4919,7 @@ async fn handle_alert_triggers(
                         new_trigger.org,
                         new_trigger.module_key
                     );
-                    if retries_exhausted(&e, trigger.retries, max_retries) {
+                    if retries_exhausted(trigger.retries, max_retries) {
                         // It has been tried the maximum time, just update the
                         // next_run_at to the next expected trigger time
                         log::debug!(
@@ -4934,6 +4946,7 @@ async fn handle_alert_triggers(
                             record_delivery(&mut trigger_data);
                             episode_delivered = true;
                         }
+                        trigger_data.retrying_delivery = firing_still_owed(false, delivered);
                         // D6: nothing landed, so no silence window opens.
                         if !delivered && new_trigger.is_silenced {
                             new_trigger.next_run_at = alert
@@ -4950,6 +4963,7 @@ async fn handle_alert_triggers(
                         trigger_data_stream.next_run_at = new_trigger.next_run_at;
                         db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
                     } else {
+                        trigger_data.retrying_delivery = firing_still_owed(true, false);
                         #[cfg(feature = "enterprise")]
                         super::siem::SiemRun::restore(siem_run.as_ref(), &mut trigger_data);
                         let trigger_data = json::to_string(&trigger_data).unwrap();
@@ -5094,7 +5108,7 @@ async fn handle_alert_triggers(
         trigger_data_stream.key
     );
     // publish the triggers as stream
-    publish_triggers_usage(trigger_data_stream);
+    publish_run(trigger_data_stream);
 
     Ok(())
 }
@@ -7932,7 +7946,18 @@ mod derived_stream_run_tests;
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::StreamType;
+    #[cfg(feature = "enterprise")]
+    use config::meta::{
+        alerts::Operator,
+        slo::condition::{SloAlertKind, SloCondition},
+    };
+    use config::meta::{
+        pipeline::{
+            Pipeline,
+            components::{Node, PipelineSource},
+        },
+        stream::{RemoteStreamParams, StreamType},
+    };
 
     use super::*;
 
@@ -8327,13 +8352,6 @@ mod tests {
     }
 
     #[test]
-    fn incident_destination_delivery_does_not_suppress_attached_workflows() {
-        assert!(should_dispatch_after_incident(true, true));
-        assert!(!should_dispatch_after_incident(true, false));
-        assert!(should_dispatch_after_incident(false, false));
-    }
-
-    #[test]
     fn zero_row_match_notifies_unless_multi_alert() {
         assert!(should_notify_rows(true, false));
         assert!(!should_notify_rows(true, true));
@@ -8348,6 +8366,7 @@ mod tests {
         errors: &[&str],
     ) -> GroupDispatchOutcome {
         GroupDispatchOutcome {
+            delivered,
             failed,
             fired: delivered + failed,
             pending,
@@ -9644,14 +9663,6 @@ mod tests {
 
     #[test]
     fn test_get_destination_stream_remote_only_returns_empty_ok() {
-        use config::meta::{
-            pipeline::{
-                Pipeline,
-                components::{Node, PipelineSource},
-            },
-            stream::RemoteStreamParams,
-        };
-
         let source_node = Node::new(
             "source".to_string(),
             NodeData::Stream(StreamParams::new("org", "input-stream", StreamType::Logs)),
@@ -9690,14 +9701,6 @@ mod tests {
 
     #[test]
     fn test_get_destination_stream_mixed_returns_only_local() {
-        use config::meta::{
-            pipeline::{
-                Pipeline,
-                components::{Node, PipelineSource},
-            },
-            stream::RemoteStreamParams,
-        };
-
         let source_node = Node::new(
             "source".to_string(),
             NodeData::Stream(StreamParams::new("org", "input-stream", StreamType::Logs)),
@@ -9743,36 +9746,18 @@ mod tests {
     }
 
     #[test]
-    fn test_a_license_denial_ends_the_retry_cycle_at_once() {
-        let denied = crate::alerts::alert::all_workflows_failed_error(1, 1, String::new());
-        let mixed = crate::alerts::alert::all_workflows_failed_error(1, 2, "timed out".to_string());
-        let failed = AlertError::SendNotificationError {
-            error_message: "http 500".to_string(),
-        };
-        for (error, retries, max_retries, exhausted) in [
-            (&denied, 0, 3, true),
-            (&denied, 2, 3, true),
-            (&mixed, 0, 3, false),
-            (&failed, 0, 3, false),
-            (&failed, 1, 3, false),
-            (&failed, 2, 3, true),
-        ] {
+    fn test_a_failed_send_ends_the_retry_cycle_at_its_last_retry() {
+        for (retries, max_retries, exhausted) in [(0, 3, false), (1, 3, false), (2, 3, true)] {
             assert_eq!(
-                retries_exhausted(error, retries, max_retries),
+                retries_exhausted(retries, max_retries),
                 exhausted,
-                "{error} at {retries}/{max_retries}"
+                "{retries}/{max_retries}"
             );
         }
     }
 
     #[test]
-    fn test_a_license_denial_leaves_a_composite_to_its_normal_sweep() {
-        let denied = Err(crate::alerts::alert::all_workflows_failed_error(
-            1,
-            1,
-            String::new(),
-        ));
-        assert!(composite_cycle_ends(&denied, 0, 3));
+    fn test_a_failed_composite_send_ends_its_cycle_at_its_last_retry() {
         let failed = Err(AlertError::SendNotificationError {
             error_message: "http 500".to_string(),
         });
@@ -9864,19 +9849,6 @@ mod tests {
     }
 
     #[test]
-    fn test_composite_history_quotes_a_license_denial() {
-        let denied = Err(crate::alerts::alert::all_workflows_failed_error(
-            1,
-            1,
-            String::new(),
-        ));
-        assert_eq!(
-            composite_delivery_error(&denied, None).as_deref(),
-            Some(crate::alerts::alert::WORKFLOWS_UNLICENSED_REASON)
-        );
-    }
-
-    #[test]
     fn test_composite_delivery_error_for_every_send_result() {
         let delivered = Ok(NotificationOutcome {
             succeeded: vec!["slack".to_string()],
@@ -9914,14 +9886,14 @@ mod tests {
             Some("slack: http 500")
         );
 
-        let workflow_failed = Ok(NotificationOutcome {
-            failed: vec!["workflow".to_string()],
-            error_message: "workflow timed out".to_string(),
+        let destination_failed = Ok(NotificationOutcome {
+            failed: vec!["pagerduty".to_string()],
+            error_message: "pagerduty timed out".to_string(),
             ..Default::default()
         });
         assert_eq!(
-            composite_delivery_error(&workflow_failed, incident_error()).as_deref(),
-            Some("slack: http 500; workflow timed out")
+            composite_delivery_error(&destination_failed, incident_error()).as_deref(),
+            Some("slack: http 500; pagerduty timed out")
         );
     }
 
@@ -10093,6 +10065,33 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_send_leaves_the_next_firing_a_retry_until_someone_is_reached() {
+        assert!(
+            firing_still_owed(true, false),
+            "every send failed and another attempt follows"
+        );
+        assert!(
+            firing_still_owed(true, true),
+            "a partial failure is retried before its cycle ends"
+        );
+        assert!(
+            firing_still_owed(false, false),
+            "the cycle gave up with nobody reached: no silence window, so the next run fires again"
+        );
+        assert!(
+            !firing_still_owed(false, true),
+            "someone was reached, so the next firing is a new one"
+        );
+        // A multi-alert has no retry cycle: a group whose send failed is sent again next run.
+        assert!(dispatch_counts(0, 2, 0, &["group a: boom"]).reached_nobody());
+        assert!(!dispatch_counts(1, 1, 0, &["group a: boom"]).reached_nobody());
+        assert!(
+            !dispatch_counts(0, 0, 1, &[]).reached_nobody(),
+            "nothing was sent"
+        );
+    }
+
+    #[test]
     fn a_failed_cycle_that_reached_someone_counts_as_delivered() {
         assert!(
             !failed_cycle_delivered(false, &[]),
@@ -10104,7 +10103,7 @@ mod tests {
         );
         assert!(
             failed_cycle_delivered(true, &[]),
-            "the incident path delivered the page and only a workflow failed"
+            "the incident path delivered the page and only another send failed"
         );
     }
 
@@ -10377,42 +10376,80 @@ mod tests {
     async fn a_repeat_hands_back_the_entity_it_brought_to_its_case() {
         const HOUR: i64 = 3_600_000_000;
         let _db = crate::alerts::rca_runs::tests::db().await;
-        let mut alert = config::meta::alerts::alert::Alert::default();
-        alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
-            None, None,
-        ));
-        alert.org_id = format!("repeat_case_{}", now_micros());
-        alert.name = "kerberoasting".to_string();
-        alert.creates_incident = true;
-        alert.context_attributes = Some(
-            [
-                ("siem", "true"),
-                ("sigma_title", "Kerberoasting"),
-                ("sigma_level", "high"),
-            ]
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .into(),
-        );
-        let mut joined = Vec::new();
-        for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
-            let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
-            let rows = [row.as_object().unwrap().clone()];
-            let cases = correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
-            joined.extend(cases.into_iter().map(|c| {
-                (
-                    c.outcome.incident_id().to_string(),
-                    c.entity.map(|e| e.value),
-                )
-            }));
-        }
-        let case = joined[0].0.clone();
+        let repeat = |automatic: bool| async move {
+            let mut alert = config::meta::alerts::alert::Alert::default();
+            alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+                None, None,
+            ));
+            alert.org_id = format!("repeat_case_{automatic}_{}", now_micros());
+            alert.name = "kerberoasting".to_string();
+            alert.creates_incident = true;
+            alert.context_attributes = Some(
+                [
+                    ("siem", "true"),
+                    ("sigma_title", "Kerberoasting"),
+                    ("sigma_level", "high"),
+                ]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into(),
+            );
+            // Stored settings without a default grouping read as Automatic: one roll-up.
+            if automatic {
+                common::infra::config::ORGANIZATION_SETTING
+                    .write()
+                    .await
+                    .insert(
+                        format!(
+                            "{}/{}",
+                            db::organization::ORG_SETTINGS_KEY_PREFIX,
+                            alert.org_id
+                        ),
+                        common::meta::organization::OrganizationSetting {
+                            security_cases:
+                                o2_enterprise::enterprise::security::cases::CaseSettings {
+                                    default_grouping: None,
+                                    ..Default::default()
+                                },
+                            ..Default::default()
+                        },
+                    );
+            }
+            let mut joined = Vec::new();
+            for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
+                let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
+                let rows = [row.as_object().unwrap().clone()];
+                let cases =
+                    correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
+                joined.extend(cases.into_iter().map(|c| {
+                    (
+                        c.outcome.incident_id().to_string(),
+                        c.entity.map(|e| e.value),
+                    )
+                }));
+            }
+            joined
+        };
+        let rolled = repeat(true).await;
+        let case = rolled[0].0.clone();
         assert_eq!(
-            joined,
+            rolled,
             [
                 (case.clone(), Some("198.51.100.7".to_string())),
                 (case, Some("198.51.100.9".to_string())),
+            ],
+            "an Automatic org lists both addresses on the detection's roll-up"
+        );
+        // An org without stored settings groups by entity (20-case-grouping.md, decision 2).
+        let own = repeat(false).await;
+        let entities: Vec<_> = own.iter().map(|(_, e)| e.clone()).collect();
+        assert_eq!(
+            entities,
+            [
+                Some("198.51.100.7".to_string()),
+                Some("198.51.100.9".to_string())
             ]
         );
+        assert_ne!(own[0].0, own[1].0, "each address gets its own case");
     }
 
     #[cfg(feature = "enterprise")]
@@ -10544,7 +10581,6 @@ mod tests {
             enabled: true,
             silence_seconds: 0,
             creates_incident: false,
-            workflows: serde_json::json!([]),
             priority: None,
             tags: Some(serde_json::json!(["service:payments"])),
             owner: None,
@@ -10808,10 +10844,6 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn an_slo_alert_is_matched_on_its_slo_dimensions_not_its_rows() {
-        use config::meta::{
-            alerts::Operator,
-            slo::condition::{SloAlertKind, SloCondition},
-        };
         let mut alert = config::meta::alerts::alert::Alert::default();
         alert.org_id = "acme".to_string();
         alert.query_condition.slo_condition = Some(SloCondition {
@@ -10916,13 +10948,12 @@ mod tests {
         assert_eq!(fired.status, RunOutcome::NotifyFailed);
         assert_eq!(fired.error.as_deref(), Some("slack: http 500"));
 
-        let mut workflow_failed = TriggerData {
+        let mut send_failed = TriggerData {
             status: RunOutcome::NotifyFailed,
-            error: Some("workflow x failed".to_string()),
+            error: Some("pagerduty x failed".to_string()),
             ..Default::default()
         };
-        let kept =
-            record_incident_notify_failure(&mut workflow_failed, "slack: http 500".to_string());
+        let kept = record_incident_notify_failure(&mut send_failed, "slack: http 500".to_string());
         assert_eq!(kept, RunOutcome::NotifyFailed);
     }
 
@@ -11116,7 +11147,6 @@ mod tests {
             name: id.to_string(),
             expression,
             destinations: serde_json::json!([]),
-            workflows: serde_json::json!([]),
             enabled: true,
             ..Default::default()
         };
@@ -11359,5 +11389,21 @@ mod tests {
             );
             t0 = end;
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_siem_detection_marks_every_run_row_it_publishes() {
+        let marked = siem_marked(TriggerData::default(), true);
+        assert_eq!(marked.siem, Some(true));
+        assert_eq!(siem_marked(TriggerData::default(), false).siem, None);
+        let source = include_str!("handlers.rs");
+        let start = source.find("async fn handle_alert_triggers(").unwrap();
+        let body = &source[start..];
+        let body = &body[..body[1..].find("\nasync fn ").unwrap()];
+        let after_load = &body[body.find("let publish_run").unwrap()..];
+        // Only the marker closure itself may publish once the alert is known.
+        assert_eq!(after_load.matches("publish_triggers_usage(").count(), 1);
+        assert!(after_load.matches("publish_run(").count() >= 5);
     }
 }

@@ -76,13 +76,22 @@
          picker, refresh/create buttons and error chrome all come with it. -->
     <AlertDestinationsField
       v-model:destinations="form.destinations"
-      v-model:workflows="form.workflows"
       :destination-options="destinationOptions"
       :error="fieldError('destinations') || undefined"
-      :notifies-nobody="!hasDeliveryTarget(form)"
+      :notifies-nobody="
+        !hasDeliveryTarget({
+          ...form,
+          oncall_team: existing?.oncall_team,
+          autoresolves: autoResolvePicks.reaching,
+        })
+      "
       show-status
       :placeholder="t('alerts.summary.noDestination')"
+      :auto-resolve-options="autoResolvePicks.shown ? autoResolvePicks.options : undefined"
+      :auto-resolves="autoResolvePicks.selected"
+      :disabled="autoResolvePicks.saving"
       data-test="slo-alert-form-targets"
+      @update:auto-resolves="autoResolvePicks.pick"
       @refresh="loadDestinations"
     />
 
@@ -114,6 +123,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import AlertDestinationsField from "@/components/alerts/AlertDestinationsField.vue";
+import { useAlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
 import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
 import SloAlertCondition from "@/components/slos/SloAlertCondition.vue";
 import alertsService from "@/services/alerts";
@@ -163,7 +173,6 @@ const form = reactive({
   frequencyMinutes: 10,
   silenceMinutes: 30,
   destinations: [] as string[],
-  workflows: [] as string[],
   condition: freshCondition(),
 });
 
@@ -215,7 +224,6 @@ const validation = computed(() =>
     frequencyMinutes: form.frequencyMinutes,
     silenceMinutes: form.silenceMinutes,
     destinations: form.destinations,
-    workflows: form.workflows,
     condition: form.condition,
   }),
 );
@@ -247,6 +255,11 @@ const conditionFieldErrors = computed(() => ({
 }));
 // An SLO alert is an ordinary alert row; the mutation declares the scope it drops.
 const saveAlert = useMutation(() => saveAlertMutation(org.value, () => !!props.alertId));
+const autoResolvePicks = useAlertAutoResolvePicks(() => ({
+  id: props.alertId ?? "",
+  createsIncident: existing.value?.creates_incident === true,
+  isRealTime: "false",
+}));
 
 const submit = async () => {
   attemptedSubmit.value = true;
@@ -261,11 +274,25 @@ const submit = async () => {
   }
 
   saving.value = true;
+  const saveOrg = org.value;
   try {
     const body = buildSloAlertPayload(form, { slo: props.slo, existing: existing.value });
-    await saveAlert.mutateAsync({ payload: body, version: editVersionOf(existing.value) });
+    const plan = await autoResolvePicks.prepare(props.alertId ?? "", saveOrg);
+    // The alert mutation follows the live org, so a switch during the read must not split the save.
+    if (org.value !== saveOrg) {
+      autoResolvePicks.abort();
+      toast({ variant: "error", message: t("alerts.saveFailed") });
+      return;
+    }
+    const res = await saveAlert.mutateAsync({
+      payload: body,
+      version: editVersionOf(existing.value),
+    });
+    const savedId = props.alertId || res?.data?.id;
+    await autoResolvePicks.apply(String(savedId ?? ""), saveOrg, plan);
     emit("saved");
   } catch (e: any) {
+    autoResolvePicks.abort();
     if (isEditConflict(e)) {
       toast({
         variant: "error",
@@ -273,7 +300,7 @@ const submit = async () => {
         timeout: 0,
         action: {
           label: t("alerts.messages.reloadAlert"),
-          handler: () => void loadAlert(),
+          handler: () => void reloadAlert(),
           dataTest: "slo-alert-edit-conflict-reload-btn",
         },
       });
@@ -310,8 +337,8 @@ function snapWindow(secs: number): number {
 
 // A failed load must NOT leave an empty create form behind: saving from one
 // would make a second alert rather than editing the first.
-const loadAlert = async () => {
-  if (!props.alertId) return;
+const loadAlert = async (): Promise<boolean> => {
+  if (!props.alertId) return false;
   try {
     const res = await alertsService.get_by_alert_id(org.value, props.alertId);
     const alert = res.data;
@@ -322,16 +349,22 @@ const loadAlert = async () => {
     form.frequencyMinutes = alert.trigger_condition?.frequency ?? 10;
     form.silenceMinutes = alert.trigger_condition?.silence ?? 30;
     form.destinations = [...(alert.destinations ?? [])];
-    form.workflows = [...(alert.workflows ?? [])];
     // A reload replaces the condition: a field the server now omits must not survive from before.
     for (const key of Object.keys(form.condition)) delete form.condition[key];
     Object.assign(form.condition, freshCondition(), alert.query_condition?.slo_condition ?? {});
     nameIsUserEdited.value = true;
+    return true;
   } catch (e: any) {
     emit("load-error", e?.response?.data?.message || t("alerts.loadFailed"));
+    return false;
   } finally {
     nameFieldReady.value = true;
   }
+};
+
+// The picks were made against the copy the server refused, so they go with it.
+const reloadAlert = async () => {
+  if (await loadAlert()) autoResolvePicks.discard();
 };
 
 onMounted(async () => {

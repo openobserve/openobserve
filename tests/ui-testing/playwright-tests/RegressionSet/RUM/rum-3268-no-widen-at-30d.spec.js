@@ -3,6 +3,7 @@
 const { test, expect } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
+const { PA_LOAD_TIMEOUT } = require("../../../pages/rumPages/rumProductAnalyticsPage.js");
 const {
   runAppId,
   seedViewsOnlyApp,
@@ -34,7 +35,7 @@ test.describe("Product Analytics widen-range action", () => {
     async ({ page }) => {
       const pa = new PageManager(page).rumProductAnalyticsPage;
       await pa.goto("overview", { app: emptyAppId, period: "30d" });
-      await expect(pa.overviewEmpty).toBeVisible({ timeout: 30000 });
+      await expect(pa.overviewEmpty).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
       await expect(pa.widenRangeBtn).toHaveCount(0);
     },
   );
@@ -45,7 +46,7 @@ test.describe("Product Analytics widen-range action", () => {
     async ({ page }) => {
       const pa = new PageManager(page).rumProductAnalyticsPage;
       await pa.goto("overview", { app: emptyAppId, period: "1d" });
-      await expect(pa.overviewEmpty).toBeVisible({ timeout: 30000 });
+      await expect(pa.overviewEmpty).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
       await expect(pa.widenRangeBtn).toBeVisible();
     },
   );

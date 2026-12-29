@@ -6,6 +6,7 @@ const PageManager = require('../../pages/page-manager.js');
 const logData = require('../../fixtures/log.json');
 const { ingestTestData, ingestCustomData, waitForStreamData } = require('../utils/data-ingestion.js');
 const { FilterBuilderDriver } = require('../../pages/generalPages/filterBuilderPage.js');
+const { isCloudEnvironment } = require('../utils/cloud-auth.js');
 const { EDITOR_HOSTS, seedEditor, editorText } = require('../utils/suggest-menu-helpers.js');
 
 const HOST = EDITOR_HOSTS.logs;
@@ -147,6 +148,8 @@ test.describe('Logs filter builder: mixed AND/OR', () => {
     test.afterAll(async ({ browser }) => {
         const page = await browser.newPage();
         try {
+            // On cloud deleteStreamViaAPI fetches a relative URL in-page, which about:blank cannot resolve.
+            if (isCloudEnvironment()) await navigateToBase(page);
             await new PageManager(page).streamsPage.deleteStreamViaAPI(stream);
         } catch (e) {
             testLogger.warn(`Cleanup of ${stream} failed: ${e.message}`);
@@ -209,6 +212,7 @@ test.describe('Logs filter builder: a backslash-quote value survives a reload', 
     test.afterAll(async ({ browser }) => {
         const page = await browser.newPage();
         try {
+            if (isCloudEnvironment()) await navigateToBase(page);
             expect(await new PageManager(page).streamsPage.deleteStreamViaAPI(stream), `cleanup of ${stream}`).toBe(200);
         } finally {
             await page.close();

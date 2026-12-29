@@ -27,18 +27,20 @@ import {
 export type { LiveGroup };
 
 const DAY_MICROS = 86_400_000_000;
+export const VALUES_DAYS = 7;
 const TOP_VALUES = 20;
 const TOP_SERVICES = 200;
 
 export type LiveState = "idle" | "running" | "done" | "error";
 
-/** One live panel's GROUP BY over the last 24 hours, cut to its `keep` largest groups. */
+/** One live panel's GROUP BY over the last `days` (default 1), cut to its `keep` largest groups. */
 export interface LiveSearch {
   streamType: "logs" | "traces";
   stream: string;
   column: string;
   errors: boolean;
   keep: number;
+  days?: number;
 }
 
 /** One aggregate search the Advisor runs on `_search_stream` between two times. */
@@ -47,6 +49,8 @@ export interface AdvisorSearch {
   sql: string;
   startTime: number;
   endTime: number;
+  /** Plain rows, not an aggregate: pages append and the list is cut to this many. */
+  rows?: number;
 }
 
 export const valuesSearch = (stream: string, field: string): LiveSearch => ({
@@ -55,6 +59,7 @@ export const valuesSearch = (stream: string, field: string): LiveSearch => ({
   column: field,
   errors: false,
   keep: TOP_VALUES,
+  days: VALUES_DAYS,
 });
 
 export const traceVolumeSearch = (stream: string): LiveSearch => ({
@@ -98,7 +103,7 @@ export function useAdvisorSearch(org: () => string) {
             start_time: search.startTime,
             end_time: search.endTime,
             from: 0,
-            size: READ_CAP,
+            size: search.rows ?? READ_CAP,
           },
           encoding: "base64",
         },
@@ -115,6 +120,10 @@ export function useAdvisorSearch(org: () => string) {
           const results = response.content?.results;
           if (results?.is_partial) partial.value = true;
           if (response.type !== "search_response_hits") return;
+          if (search.rows) {
+            hits.value = [...hits.value, ...(results?.hits ?? [])].slice(0, search.rows);
+            return;
+          }
           // Every aggregate page holds all groups so far, so the newest one replaces the last.
           hits.value = results?.hits ?? [];
           if (hits.value.length >= READ_CAP) partial.value = true;
@@ -139,7 +148,7 @@ export function useAdvisorSearch(org: () => string) {
   return { hits, state, partial, error, run, cancel };
 }
 
-/** A value or service ranking over the last 24 hours, kept to its largest groups. */
+/** A value or service ranking over the search's window, kept to its largest groups. */
 export function useAdvisorLiveSearch(org: () => string) {
   const search = useAdvisorSearch(org);
   const keep = ref(TOP_VALUES);
@@ -150,7 +159,7 @@ export function useAdvisorLiveSearch(org: () => string) {
     search.run({
       streamType: live.streamType,
       sql: groupSql(live.stream, live.column, live.errors),
-      startTime: end - DAY_MICROS,
+      startTime: end - (live.days ?? 1) * DAY_MICROS,
       endTime: end,
     });
   };

@@ -15,10 +15,12 @@ export const HUNT_COLUMNS = [
   "source",
   "user",
   "ip",
+  "dstIp",
   "host",
   "action",
   "outcome",
   "message",
+  "url",
 ] as const;
 export type HuntColumn = (typeof HUNT_COLUMNS)[number];
 

@@ -40,6 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
              of how narrow it is. -->
         <OContextMenu @update:open="onContextMenuOpenChange">
           <template #trigger>
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the menu repeats the cell filters, which the field list and the opened trace offer by keyboard -->
             <div class="contents" @contextmenu.capture="handleTableContextMenu">
               <OTable
                 class="h-auto!"
@@ -874,10 +875,3 @@ onMounted(() => {
 
 defineExpose({ stepTraceRow });
 </script>
-
-<style scoped>
-/* keep(complex-state): :deep override to square off the child table's corners */
-.traces-table-container :deep(.table-container) {
-  border-radius: 0 !important;
-}
-</style>

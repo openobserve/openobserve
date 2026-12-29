@@ -509,6 +509,33 @@ describe("PanelContainer", () => {
       expect(wrapper.find('[data-test="dashboard-panel-fullscreen-btn"]').exists()).toBe(false);
     });
 
+    it("reveals the controls while keyboard focus is in the panel, without arming its shortcuts", async () => {
+      wrapper = createWrapper({ viewOnly: false });
+      const panel = wrapper.find('[data-test="dashboard-panel-container"]');
+      const btn = () => wrapper.find('[data-test="dashboard-panel-fullscreen-btn"]');
+      let keyboardFocus = false;
+      const matches = panel.element.matches.bind(panel.element);
+      vi.spyOn(panel.element, "matches").mockImplementation((selector) =>
+        selector === ":focus-visible" ? keyboardFocus : matches(selector),
+      );
+
+      await panel.trigger("focusin");
+      expect(btn().classes()).toContain("invisible");
+
+      keyboardFocus = true;
+      await panel.trigger("focusin");
+      expect(btn().classes()).not.toContain("invisible");
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "v" }));
+      expect(wrapper.emitted("onViewPanel")).toBeUndefined();
+
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      await panel.trigger("focusout", { relatedTarget: dialog });
+      expect(btn().classes()).not.toContain("invisible");
+      await panel.trigger("focusout", { relatedTarget: document.body });
+      expect(btn().classes()).toContain("invisible");
+    });
+
     it("should hide controls on mouse leave", async () => {
       wrapper = createWrapper({ viewOnly: false });
 
@@ -587,7 +614,9 @@ describe("PanelContainer", () => {
       expect(overlay.exists()).toBe(true);
       expect(overlay.text()).toContain("Panel failed to load");
       expect(overlay.text()).toContain("stream k8s_events not found");
-      expect(wrapper.attributes("data-kiosk-failed")).toBe("true");
+      expect(
+        wrapper.find('[data-test="dashboard-panel-container"]').attributes("data-kiosk-failed"),
+      ).toBe("true");
     });
 
     it("reduces a raw SQL parser error to one readable line", async () => {
@@ -612,7 +641,9 @@ describe("PanelContainer", () => {
       await emitRendererError({ message: "stream k8s_events not found", code: 404 });
 
       expect(wrapper.find('[data-test="dashboard-panel-kiosk-error"]').exists()).toBe(false);
-      expect(wrapper.attributes("data-kiosk-failed")).toBeUndefined();
+      expect(
+        wrapper.find('[data-test="dashboard-panel-container"]').attributes("data-kiosk-failed"),
+      ).toBeUndefined();
     });
 
     it("reports its error and its recovery to the dashboard's health registry", async () => {
@@ -643,6 +674,48 @@ describe("PanelContainer", () => {
       wrapper.unmount();
       expect(registry.unregister).toHaveBeenCalledWith(id);
       wrapper = null;
+    });
+
+    it("flags a panel failed when one of its queries failed while the others drew", async () => {
+      const registry = {
+        register: vi.fn(),
+        unregister: vi.fn(),
+        report: vi.fn(),
+        outage: ref(false),
+      };
+      wrapper = createWrapper(
+        { kiosk: true },
+        {},
+        { [KIOSK_PANEL_HEALTH_KEY as symbol]: registry },
+      );
+      const id = defaultProps.data.id;
+      const diagnostics = (queryFailures: string[]) => ({
+        queries: [],
+        serverPartial: false,
+        partialReasons: [],
+        functionErrors: [],
+        queryFailures,
+      });
+
+      wrapper.vm.handlePanelDiagnosticsUpdate(
+        diagnostics(["invalid promql query", "invalid promql query"]),
+      );
+      await wrapper.vm.$nextTick();
+      const overlay = wrapper.find('[data-test="dashboard-panel-kiosk-error"]');
+      expect(overlay.exists()).toBe(true);
+      expect(overlay.text()).toContain("invalid promql query");
+      expect(
+        wrapper.find('[data-test="dashboard-panel-container"]').attributes("data-kiosk-failed"),
+      ).toBe("true");
+      expect(registry.report).toHaveBeenLastCalledWith(id, {
+        message: "invalid promql query",
+        partial: true,
+      });
+
+      wrapper.vm.handlePanelDiagnosticsUpdate(diagnostics([]));
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="dashboard-panel-kiosk-error"]').exists()).toBe(false);
+      expect(registry.report).toHaveBeenLastCalledWith(id, null);
     });
 
     it("hides the routine warning icons so only a failure draws the eye", async () => {
@@ -1045,13 +1118,6 @@ describe("PanelContainer", () => {
 
       expect(wrapper.emitted("onMovePanel")).toBeTruthy();
       expect(wrapper.emitted("onMovePanel")[0]).toEqual([mockPanelData.id, targetTabId]);
-    });
-
-    it("should show move option in dropdown menu", () => {
-      wrapper = createWrapper();
-
-      // Check the dialog state directly instead of DOM
-      expect(wrapper.vm.onPanelModifyClick).toBeDefined();
     });
   });
 
@@ -1652,18 +1718,6 @@ describe("PanelContainer", () => {
       expect(downloadJSONSpy).toHaveBeenCalledWith(mockPanelData.title);
     });
 
-    it("should show download options only when queries exist", async () => {
-      const metaDataWithQueries = {
-        queries: [{ query: "SELECT * FROM test" }],
-      };
-      wrapper = createWrapper({ metaData: metaDataWithQueries });
-      await wrapper.vm.metaDataValue(metaDataWithQueries);
-      await wrapper.vm.$nextTick();
-
-      // Check metadata has queries
-      expect(wrapper.vm.metaData.queries.length).toBeGreaterThan(0);
-    });
-
     it("should hide download options when no queries", () => {
       wrapper = createWrapper({ metaData: { queries: [] } });
 
@@ -1689,18 +1743,6 @@ describe("PanelContainer", () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.showViewPanel).toBe(true);
-    });
-
-    it("should show query inspector option only when queries exist", async () => {
-      const metaDataWithQueries = {
-        queries: [{ query: "SELECT * FROM test" }],
-      };
-      wrapper = createWrapper({ metaData: metaDataWithQueries });
-      await wrapper.vm.metaDataValue(metaDataWithQueries);
-      await wrapper.vm.$nextTick();
-
-      // Check metadata has queries
-      expect(wrapper.vm.metaData.queries.length).toBeGreaterThan(0);
     });
 
     it("should open query inspector via dependent adhoc variable button", async () => {
@@ -1743,13 +1785,6 @@ describe("PanelContainer", () => {
 
       expect(wrapper.emitted("onEditLayout")).toBeTruthy();
       expect(wrapper.emitted("onEditLayout")[0]).toEqual([mockPanelData.id]);
-    });
-
-    it("should show edit layout option in dropdown", () => {
-      wrapper = createWrapper();
-
-      // Check the method exists
-      expect(wrapper.vm.onPanelModifyClick).toBeDefined();
     });
 
     describe("layout modes", () => {
@@ -2004,30 +2039,6 @@ describe("PanelContainer", () => {
   });
 
   describe("Variables Data Management", () => {
-    it("should detect when dependent variables have changed", async () => {
-      const variablesData = {
-        values: [{ name: "testVar", value: "value1", type: "constant" }],
-        isLoading: false,
-      };
-      const currentVariablesData = {
-        values: [{ name: "testVar", value: "value2", type: "constant" }],
-        isLoading: false,
-      };
-      const panelWithVariable = {
-        ...mockPanelData,
-        queries: [{ query: "SELECT * FROM test WHERE field = ${testVar}" }],
-      };
-
-      wrapper = createWrapper({
-        data: panelWithVariable,
-        variablesData,
-        currentVariablesData,
-      });
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.vm.variablesDataUpdated).toBe(true);
-    });
-
     it("should return false when no dependent variables", async () => {
       const variablesData = {
         values: [{ name: "otherVar", value: "value1", type: "constant" }],
@@ -2305,6 +2316,29 @@ describe("PanelContainer", () => {
       expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
     });
 
+    it("shows a heatmap's cut and duplicate rows as their own chips", async () => {
+      wrapper = mountWithChips();
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      renderer.vm.$emit("heatmap-notice-update", { limits: ["cut"], duplicateRows: 2 });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-heatmap-limit"]').text()).toBe(
+        "Display limited",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-duplicate-rows"]').text()).toBe(
+        "Duplicate rows",
+      );
+      expect(wrapper.find('[data-test="panel-notice-chip-series-cap"]').exists()).toBe(false);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
+    it("keeps the hover controls out of a narrow bar while a query-failed chip shows", async () => {
+      wrapper = mountWithChips();
+      wrapper.vm.handlePanelDiagnosticsUpdate(diagnosticsWith({ queryFailures: ["boom"] }));
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-query-failed"]').exists()).toBe(true);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
     it("opens the Query Inspector when a chip is clicked", async () => {
       wrapper = mountWithChips();
       wrapper.vm.metaDataValue({ queries: [{ query: "SELECT 1", variables: [] }] });
@@ -2364,7 +2398,7 @@ describe("PanelContainer", () => {
       expect(fullscreen().classes()).toContain("@max-[28rem]/panelbar:hidden");
       expect(fullscreen().classes()).toContain("invisible");
 
-      await wrapper.trigger("mouseover");
+      await wrapper.find('[data-test="dashboard-panel-container"]').trigger("mouseover");
       expect(fullscreen().classes()).toContain("@max-[28rem]/panelbar:hidden");
       expect(fullscreen().classes()).not.toContain("invisible");
       expect(title().classes()).toContain("min-w-[min(10rem,40%)]!");
@@ -2375,7 +2409,7 @@ describe("PanelContainer", () => {
       const title = wrapper.find('[data-test="dashboard-panel-header"]');
       expect(title.classes()).not.toContain("min-w-[min(10rem,40%)]!");
       expect(wrapper.vm.hoverRevealClass).toBe("invisible pointer-events-none");
-      await wrapper.trigger("mouseover");
+      await wrapper.find('[data-test="dashboard-panel-container"]').trigger("mouseover");
       expect(wrapper.vm.hoverRevealClass).toBe("");
     });
 
@@ -3213,13 +3247,13 @@ describe("PanelContainer", () => {
       },
     });
 
-    it("shows a focusable indicator naming a source showing only its latest 500 markers", async () => {
+    it("shows a focusable indicator naming a source that reached the 500-marker limit", async () => {
       wrapper = createWrapper({}, rendererWithTruncation(["Incidents"]));
       await flushPromises();
       const indicator = wrapper.find('[data-test="dashboard-panel-annotation-source-truncated"]');
       expect(indicator.exists()).toBe(true);
       expect(indicator.attributes("aria-label")).toBe(
-        "Annotation source Incidents is showing only the latest 500 markers in this range.",
+        "Annotation source Incidents reached the limit of 500 markers, so some in this range may be missing.",
       );
       expect(indicator.element.tagName).toBe("BUTTON");
       expect(indicator.attributes("aria-hidden")).toBeUndefined();

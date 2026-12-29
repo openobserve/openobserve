@@ -1,5 +1,5 @@
 <template>
-  <div v-if="!hideQuery" data-test="test-function-section" class="flex flex-wrap items-center pb-2">
+  <div data-test="test-function-section" class="flex flex-wrap items-center pb-2">
     <div data-test="test-function-query-section" class="test-function-query-container w-full">
       <FullViewContainer
         data-test="test-function-query-title-section"
@@ -24,11 +24,7 @@
           </OIcon>
         </template>
         <template #right>
-          <AiEntryButton
-            v-if="!hideAiAssist"
-            v-bind="testDoor('query')"
-            appearance="toolbar-icon"
-          />
+          <AiEntryButton v-bind="testDoor('query')" appearance="toolbar-icon" />
         </template>
       </FullViewContainer>
       <div
@@ -165,11 +161,7 @@
           </OIcon>
         </template>
         <template #right>
-          <AiEntryButton
-            v-if="!hideAiAssist"
-            v-bind="testDoor('events')"
-            appearance="toolbar-icon"
-          />
+          <AiEntryButton v-bind="testDoor('events')" appearance="toolbar-icon" />
         </template>
       </FullViewContainer>
       <div
@@ -297,26 +289,6 @@ const props = defineProps({
   heightOffset: {
     type: Number,
     default: 0,
-  },
-  // Optional sample events to seed the "Events" editor with. When omitted, the
-  // generic log sample is used (pipelines / functions page). Workflows pass the
-  // fired-alert sample payload so the VRL author sees the real structure.
-  sampleEvents: {
-    type: Array,
-    default: undefined,
-  },
-  // Hide the SQL "Query" section (stream + query + Run query). Workflows run the
-  // function on the trigger event (seeded into "Events"), not a stream query, so the
-  // Query section is irrelevant there.
-  hideQuery: {
-    type: Boolean,
-    default: false,
-  },
-  // Hide the "send to AI chat" button on the Events header (workflows keep only the
-  // inline editor AI, not the chat-panel context buttons).
-  hideAiAssist: {
-    type: Boolean,
-    default: false,
   },
 });
 
@@ -450,14 +422,9 @@ onMounted(() => {
 
 const setEventsEditor = () => {
   setTimeout(() => {
-    // Caller-supplied sample (e.g. the workflow alert payload) takes precedence;
-    // otherwise fall back to the generic log sample.
-    const sample =
-      props.sampleEvents && props.sampleEvents.length
-        ? props.sampleEvents
-        : JSON.parse(
-            `[{"_timestamp":1735128523652186,"job":"test","level":"info","log":"test message for openobserve"},{"_timestamp":1735128522644223,"job":"test","level":"info","log":"test message for openobserve"}]`,
-          );
+    const sample = JSON.parse(
+      `[{"_timestamp":1735128523652186,"job":"test","level":"info","log":"test message for openobserve"},{"_timestamp":1735128522644223,"job":"test","level":"info","log":"test message for openobserve"}]`,
+    );
     inputEvents.value = JSON.stringify(sample, null, 2);
   }, 300);
 };

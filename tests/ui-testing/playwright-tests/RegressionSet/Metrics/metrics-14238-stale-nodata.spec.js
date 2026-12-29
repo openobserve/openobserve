@@ -93,11 +93,18 @@ async function waitForInstantQuery(page, metric, present, timeout = 60_000) {
 test.describe('Metrics Explorer stale no-data (#14238)', () => {
   test.describe.configure({ mode: 'parallel' });
   let pm;
+  let metric = null;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
+  });
+
+  test.afterEach(async () => {
+    if (!metric) return;
+    await pm.apiCleanup.deleteStream(metric, 'metrics');
+    metric = null;
   });
 
   /**
@@ -128,7 +135,7 @@ test.describe('Metrics Explorer stale no-data (#14238)', () => {
   test('a settled No-Data card re-queries after a reload once the metric reports @bug-14238 @P1 @metrics @regression @metricsRegression', async ({
     page,
   }) => {
-    const metric = `e2e_14238_reload_${Date.now()}`;
+    metric = `e2e_14238_reload_${Date.now()}`;
     await settleCardAsEmpty(page, metric);
 
     await seedGauge(page, metric, { minutesAgo: 10, points: 40, stepSeconds: 15, firstValue: 400 });
@@ -145,7 +152,7 @@ test.describe('Metrics Explorer stale no-data (#14238)', () => {
   test('a settled No-Data card re-queries on an Explore/Visualize round trip @bug-14238 @P1 @metrics @regression @metricsRegression', async ({
     page,
   }) => {
-    const metric = `e2e_14238_revisit_${Date.now()}`;
+    metric = `e2e_14238_revisit_${Date.now()}`;
     await settleCardAsEmpty(page, metric);
 
     await seedGauge(page, metric, { minutesAgo: 10, points: 40, stepSeconds: 15, firstValue: 500 });

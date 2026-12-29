@@ -7,6 +7,7 @@
 //
 // Strict selector policy: data-test only, no text matching.
 import { expect } from '@playwright/test';
+import { getAuthHeaders } from '../../playwright-tests/utils/cloud-auth.js';
 
 /** The three ODropdownItem entries gated by `advancedEnabled` in StatusPagesList.vue. */
 export const GATED_ITEMS = ['post-update', 'view-updates', 'domains'];
@@ -55,10 +56,7 @@ export class StatusPagesPage {
 
   adminApi() {
     const baseUrl = (process.env['INGESTION_URL'] || process.env['ZO_BASE_URL']).replace(/\/+$/, '');
-    const auth = Buffer.from(
-      `${process.env['ZO_ROOT_USER_EMAIL']}:${process.env['ZO_ROOT_USER_PASSWORD']}`,
-    ).toString('base64');
-    return { baseUrl, headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' } };
+    return { baseUrl, headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' } };
   }
 
   /** Creates a status page via the admin API so the table always has a row to open; returns its id. */

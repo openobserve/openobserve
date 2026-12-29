@@ -35,6 +35,8 @@ import {
 } from "./legendConfiguration";
 import { calculateWidthText } from "./chartDimensionUtils";
 
+const TRELLIS_QUERIES = [{ fields: { breakdown: [{ alias: "k8s_namespace" }] } }];
+
 // Mock calculateWidthText
 vi.mock("./chartDimensionUtils", () => ({
   calculateWidthText: vi.fn((text: string) => {
@@ -547,6 +549,7 @@ describe("legendConfiguration", () => {
     it("should not show legend when trellis layout is enabled", () => {
       const panelSchema = {
         type: "line",
+        queries: TRELLIS_QUERIES,
         config: { show_legends: true, trellis: { layout: "grid" } },
       };
       const hoveredSeriesState = {
@@ -925,6 +928,7 @@ describe("legendConfiguration", () => {
     it("should disable legends when trellis is enabled", () => {
       const panelSchema = {
         type: "line",
+        queries: TRELLIS_QUERIES,
         config: {
           show_legends: true,
           trellis: { layout: "grid" },
@@ -939,6 +943,64 @@ describe("legendConfiguration", () => {
       applyLegendConfiguration(panelSchema, chartPanelRef, hoveredSeriesState, options);
 
       expect(options.legend).toEqual({ show: false });
+    });
+
+    it.each([
+      ["a SQL query without a breakdown", "sql", [{ fields: { breakdown: [] } }]],
+      ["a PromQL query", "promql", TRELLIS_QUERIES],
+    ])("shows the legend on a line with trellis left on and %s", (_label, queryType, queries) => {
+      const panelSchema = {
+        type: "line",
+        queryType,
+        queries,
+        config: { show_legends: true, trellis: { layout: "auto" } },
+      };
+      const chartPanelRef = { value: { offsetWidth: 800, offsetHeight: 400 } };
+      const hoveredSeriesState = {
+        value: { hoveredSeriesName: null, setHoveredSeriesName: vi.fn() },
+      };
+      const options: any = { series: [{ data: [{ name: "a" }] }] };
+
+      applyLegendConfiguration(panelSchema, chartPanelRef, hoveredSeriesState, options);
+
+      expect(options.legend.show).toBe(true);
+    });
+
+    it.each(["pie", "donut", "stacked", "h-stacked", "area-stacked"])(
+      "shows the legend on %s when a trellis layout was left on",
+      (type) => {
+        const panelSchema = {
+          type,
+          config: { show_legends: true, trellis: { layout: "auto" } },
+        };
+        const chartPanelRef = { value: { offsetWidth: 800, offsetHeight: 400 } };
+        const hoveredSeriesState = {
+          value: { hoveredSeriesName: null, setHoveredSeriesName: vi.fn() },
+        };
+        const options: any = { series: [{ data: [{ name: "a" }], center: ["50%", "50%"] }] };
+
+        applyLegendConfiguration(panelSchema, chartPanelRef, hoveredSeriesState, options);
+
+        expect(options.legend.show).toBe(true);
+      },
+    );
+
+    it.each([
+      ["a plain legend", "heatmap", { legends_type: "plain" }, 80],
+      ["a short legend height", "heatmap", { legend_height: { value: 30, unit: "px" } }, 80],
+      ["a tall legend height", "heatmap", { legend_height: { value: 120, unit: "px" } }, 120],
+      ["another chart type", "bar", { legend_height: { value: 30, unit: "px" } }, 30],
+    ])("keeps the heatmap's colour bar space under %s", (_label, type, config, bottom) => {
+      const options: any = { series: [{ name: "a", data: [1] }], grid: { bottom: 80 } };
+
+      applyLegendConfiguration(
+        { type, config: { show_legends: true, legends_position: null, ...config } },
+        { value: { offsetWidth: 800, offsetHeight: 400 } },
+        { value: { hoveredSeriesName: null, setHoveredSeriesName: vi.fn() } },
+        options,
+      );
+
+      expect(options.grid.bottom).toBe(bottom);
     });
 
     it("should apply legend configuration for line chart with bottom legend", () => {

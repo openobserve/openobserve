@@ -14,12 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
-import {
-  createRecordConverter,
-  convertRecords,
-  dropChangesBeforeFirstSnapshot,
-  hasChangeFormatRecords,
-} from "./sessionReplayChangeFormat";
+import { createRecordConverter, dropChangesBeforeFirstSnapshot } from "./sessionReplayChangeFormat";
 
 // ChangeType ids (mirror the SDK).
 const ADD_STRING = 0;
@@ -391,12 +386,6 @@ describe("sessionReplayChangeFormat", () => {
       expect(createRecordConverter().convert(meta)).toEqual([meta]);
     });
 
-    it("hasChangeFormatRecords detects new-format records", () => {
-      expect(hasChangeFormatRecords([{ type: 4 }, { type: 12, data: [] }])).toBe(true);
-      expect(hasChangeFormatRecords([{ type: 2, format: 1, data: [] }])).toBe(true);
-      expect(hasChangeFormatRecords([{ type: 2, data: { node: {} } }, { type: 3 }])).toBe(false);
-    });
-
     it("dropChangesBeforeFirstSnapshot drops only the Change records before the snapshot", () => {
       const meta = { type: 4, timestamp: 1, data: {} };
       const earlyChange = { type: 12, timestamp: 2, data: [] };
@@ -415,14 +404,15 @@ describe("sessionReplayChangeFormat", () => {
       expect(dropChangesBeforeFirstSnapshot(records)).toEqual(records);
     });
 
-    it("convertRecords threads state and resets on each full snapshot", () => {
+    it("threads state and resets on each full snapshot", () => {
       const records = [
         fullSnapshot([[ADD_NODE, [null, "#document"], [1, "BODY"]]]),
         { type: 12, timestamp: 1, data: [[ATTRIBUTE, [1, ["a", "b"]]]] },
         // second full snapshot -> ids reset, so BODY is id1 again
         fullSnapshot([[ADD_NODE, [null, "#document"], [1, "BODY"]]]),
       ];
-      const out = convertRecords(records);
+      const converter = createRecordConverter();
+      const out = records.flatMap((r) => converter.convert(r));
       expect(out).toHaveLength(3);
       expect(out[0].data.node.childNodes[0].id).toBe(1);
       expect(out[1].data.attributes[0].id).toBe(1);

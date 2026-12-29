@@ -1,0 +1,126 @@
+name: "Linked Issue Check"
+
+# Fork PRs need pull_request_target to post a status; never add a checkout of the PR head here.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+  issues:
+    types: [labeled]
+  merge_group:
+
+permissions:
+  # Commenting on a PR through the issues API needs pull-requests: write, not only issues: write.
+  pull-requests: write
+  issues: write
+  statuses: write
+
+jobs:
+  check:
+    if: github.event_name != 'issues' || github.event.label.name == 'confirmed'
+    # Rapid description edits would otherwise race and post the comment twice.
+    concurrency:
+      group: linked-issue-check-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            // check:start
+            const MARKER = '<!-- linked-issue-check -->';
+            const evaluate = ({ labels, issues, repo }) => {
+              if (!labels.includes('community')) return { state: 'success', why: 'not an external PR' };
+              if (labels.includes('no-issue-needed')) return { state: 'success', why: 'maintainer marked no-issue-needed' };
+              const own = issues.filter((i) => i.repo === repo && i.state === 'OPEN');
+              const ok = own.find((i) => i.labels.includes('confirmed'));
+              if (ok) return { state: 'success', why: `linked to confirmed issue #${ok.number}` };
+              if (own.length > 0) {
+                return {
+                  state: 'failure',
+                  why: `waiting for a maintainer to confirm #${own.map((i) => i.number).join(', #')}`,
+                  comment: 'Thank you for the PR! The linked issue is not confirmed yet. ' +
+                    'A maintainer will reproduce it and add the `confirmed` label, and this check then runs again by itself. ' +
+                    'You do not need to do anything until then.',
+                };
+              }
+              return {
+                state: 'failure',
+                why: 'link a confirmed issue with Fixes #<issue>',
+                comment: 'Thank you for the PR! Before we review a contribution, we ask for an issue that a maintainer has confirmed. ' +
+                  'Please open an issue (or find an existing one), and add `Fixes #<issue number>` to this PR description. ' +
+                  'When the issue has the `confirmed` label, this check passes. ' +
+                  'See [CONTRIBUTING.md](https://github.com/openobserve/openobserve/blob/main/CONTRIBUTING.md#open-an-issue-first).',
+              };
+            };
+            // check:end
+
+            const { owner, repo } = context.repo;
+            const fullRepo = `${owner}/${repo}`;
+            const setStatus = (sha, state, description) =>
+              github.rest.repos.createCommitStatus({ owner, repo, sha, state, context: 'Linked Issue Check', description });
+
+            if (context.eventName === 'merge_group') {
+              // A required check must also report on the merge queue commit, or the queue waits forever.
+              await setStatus(context.payload.merge_group.head_sha, 'success', 'checked on the PR');
+              return;
+            }
+
+            let prNumbers = [];
+            if (context.eventName === 'issues') {
+              const { repository } = await github.graphql(
+                `query($owner: String!, $repo: String!, $number: Int!) {
+                  repository(owner: $owner, name: $repo) {
+                    issue(number: $number) {
+                      closedByPullRequestsReferences(first: 20, includeClosedPrs: false) { nodes { number } }
+                    }
+                  }
+                }`,
+                { owner, repo, number: context.payload.issue.number },
+              );
+              prNumbers = repository.issue.closedByPullRequestsReferences.nodes.map((n) => n.number);
+            } else {
+              prNumbers = [context.payload.pull_request.number];
+            }
+
+            for (const number of prNumbers) {
+              const { repository } = await github.graphql(
+                `query($owner: String!, $repo: String!, $number: Int!) {
+                  repository(owner: $owner, name: $repo) {
+                    pullRequest(number: $number) {
+                      state
+                      headRefOid
+                      labels(first: 50) { nodes { name } }
+                      closingIssuesReferences(first: 20) {
+                        nodes { number state repository { nameWithOwner } labels(first: 50) { nodes { name } } }
+                      }
+                    }
+                  }
+                }`,
+                { owner, repo, number },
+              );
+              const pr = repository.pullRequest;
+              // includeClosedPrs: false still returns merged PRs, which must not get a comment.
+              if (pr.state !== 'OPEN') continue;
+              const result = evaluate({
+                labels: pr.labels.nodes.map((l) => l.name),
+                issues: pr.closingIssuesReferences.nodes.map((i) => ({
+                  number: i.number, state: i.state, repo: i.repository.nameWithOwner, labels: i.labels.nodes.map((l) => l.name),
+                })),
+                repo: fullRepo,
+              });
+              await setStatus(pr.headRefOid, result.state, result.why);
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: number, per_page: 100,
+              });
+              const old = comments.find((c) => c.user.type === 'Bot' && c.body.includes(MARKER));
+              if (result.state === 'failure') {
+                const body = `${MARKER}\n${result.comment}`;
+                if (!old) await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+                else if (old.body !== body) await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+              } else if (old) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: old.id });
+              }
+            }
+            // The commit status is the gate; failing this job too would leave a stale red run after an issue is confirmed.

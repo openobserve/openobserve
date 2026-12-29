@@ -65,3 +65,15 @@ describe("a mutation's stales meta", () => {
     unsubscribe();
   });
 });
+
+describe("shouldRetryQuery", () => {
+  it("fails a permission-service outage at once, so a list leaves its skeleton", async () => {
+    const { shouldRetryQuery } = await import("./queryClient");
+    const outage = (response: object) => ({ response: { status: 503, headers: {}, ...response } });
+
+    expect(shouldRetryQuery(0, outage({ headers: { "x-o2-authz": "unavailable" } }))).toBe(false);
+    expect(shouldRetryQuery(0, outage({ data: { error_code: "authz_unavailable" } }))).toBe(false);
+    expect(shouldRetryQuery(0, outage({}))).toBe(true);
+    expect(shouldRetryQuery(2, outage({}))).toBe(false);
+  });
+});

@@ -18,6 +18,7 @@ import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import slack from "@/services/slack";
 import SlackCredentialsDialog from "./SlackCredentialsDialog.vue";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
 import {
   FAKE_APP_TOKEN,
   FAKE_CONFIG_REFRESH_TOKEN,
@@ -83,13 +84,11 @@ describe("SlackCredentialsDialog (row 8)", () => {
   it("sends only the fields that changed, then closes", async () => {
     const w = mountDialog();
     await flushPromises();
-    await body()
-      .find('[data-test="slack-credentials-app_token"] input')
-      .setValue("xapp-1-A0SAMPLE01-1-new");
+    await body().find('[data-test="slack-credentials-app_token"] input').setValue(FAKE_APP_TOKEN);
     await body().find("form").trigger("submit");
     await vi.waitFor(() =>
       expect(slack.updateCredentials).toHaveBeenCalledWith("acme", "inst-1", {
-        app_token: "xapp-1-A0SAMPLE01-1-new",
+        app_token: FAKE_APP_TOKEN,
       }),
     );
     await flushPromises();
@@ -97,6 +96,32 @@ describe("SlackCredentialsDialog (row 8)", () => {
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "success", message: "Credentials updated" }),
     );
+  });
+
+  it("shows a refused secret ref as field copy, not the server's code, and stays open", async () => {
+    vi.mocked(slack.updateCredentials).mockRejectedValue({
+      request: {},
+      response: {
+        status: 400,
+        data: { code: 400, message: "Secret ref refused: ref_not_allowed" },
+      },
+    });
+    const w = mountDialog();
+    await flushPromises();
+    await body().find('[data-test="slack-credentials-app_token"] input').setValue(FAKE_APP_TOKEN);
+    await body().find("form").trigger("submit");
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: "error",
+          message: "Only the client secret can come from the secret store.",
+        }),
+      ),
+    );
+    expect(toast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining("ref_not_allowed") }),
+    );
+    expect(w.emitted("update:open")).toBeUndefined();
   });
 
   it("refuses a token pasted into the other token's field before Slack is called", async () => {
@@ -130,5 +155,40 @@ describe("SlackCredentialsDialog (row 8)", () => {
     await body().find("form").trigger("submit");
     await vi.waitFor(() => expect(body().text()).toContain("Enter at least one credential"));
     expect(slack.updateCredentials).not.toHaveBeenCalled();
+  });
+});
+
+describe("SlackCredentialsDialog secret refs", () => {
+  const pickers = (w: ReturnType<typeof mountDialog>) =>
+    w.findAllComponents(SecretPicker).map((p) => p.props("dataTest"));
+
+  it("offers the picker only on the client secret", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    expect(pickers(wrapper)).toEqual(["slack-credentials-client_secret-picker"]);
+    wrapper.unmount();
+  });
+
+  it("saves a picked client secret as a reference", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    wrapper.findComponent(SecretPicker).vm.$emit("pick", "SLACK_CLIENT");
+    await flushPromises();
+    await body().find("form").trigger("submit");
+    await vi.waitFor(() =>
+      expect(slack.updateCredentials).toHaveBeenCalledWith("acme", "inst-1", {
+        client_secret: "{{secrets.SLACK_CLIENT}}",
+      }),
+    );
+    wrapper.unmount();
+  });
+
+  it("refuses a reference typed into the app token", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    await body().find('[data-test="slack-credentials-app_token"] input').setValue("{{secrets.X}}");
+    await flushPromises();
+    expect(body().text()).toContain("This field can't hold a secret.");
+    wrapper.unmount();
   });
 });

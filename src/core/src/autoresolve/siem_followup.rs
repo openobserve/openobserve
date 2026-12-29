@@ -50,7 +50,7 @@ use super::{
     autoresolve_on,
     incident::SKIPPED,
     json_or_text,
-    standing::{LiveStanding, StandingFacts},
+    standing::{self, LiveStanding, StandingFacts},
     triggers::{Firing, LiveStarter, RunStarter, SYSTEM_REQUESTER, alert_context},
 };
 use crate::alerts::incidents::CaseOutcome;
@@ -179,14 +179,16 @@ impl Handled {
     }
 }
 
-/// The system runs on this AutoResolve's MCPs as each item's state. The runs are the only record:
-/// nothing else is stored, and a run's `candidate_entities` name what it was given.
+/// The system runs on this AutoResolve's MCPs and the person runs on the cases read, as each
+/// item's state; the runs are the only record, their `candidate_entities` what each was given.
 #[derive(Default)]
 struct Ledger {
-    /// Each item's state, and whether its run of failures may still grow.
-    items: HashMap<Item, (Handled, bool)>,
+    /// Each item's state, whether its run of failures may still grow, and when its run started.
+    items: HashMap<Item, (Handled, bool, i64)>,
     /// Per case, the newest run of this AutoResolve that ended there.
     generations: HashMap<String, String>,
+    /// Per case, each item's state by the person runs there that acted on it (D-C9).
+    by_person: HashMap<String, HashMap<Item, (Handled, bool, i64)>>,
 }
 
 impl Ledger {
@@ -198,6 +200,10 @@ impl Ledger {
                 continue;
             };
             let state = RunState::parse(&run.state);
+            if run.requester != SYSTEM_REQUESTER {
+                ledger.hold_for_person(run, items, state);
+                continue;
+            }
             if let Some(case_id) = &run.incident_id
                 && state.is_some_and(|s| s.is_terminal())
             {
@@ -206,19 +212,61 @@ impl Ledger {
             }
             let failed = state == Some(RunState::Failed) && run.plan.is_none();
             for item in items {
-                ledger.add(item, run, state, failed);
+                Self::add(&mut ledger.items, item, run, state, failed);
             }
         }
         ledger
     }
 
-    fn add(&mut self, item: Item, run: &RunRow, state: Option<RunState>, failed: bool) {
-        match self.items.entry(item) {
+    /// A person's run holds, on its own case only, what its plan acts on while it waits, once
+    /// approved and when done; when its targets went unread, what it was given that the plan names.
+    fn hold_for_person(&mut self, run: &RunRow, items: Vec<Item>, state: Option<RunState>) {
+        let acted = matches!(
+            state,
+            Some(
+                RunState::WaitingApproval
+                    | RunState::Proceeding
+                    | RunState::Checking
+                    | RunState::Worked
+                    | RunState::NoChange
+                    | RunState::Worse
+                    | RunState::StepFailed
+                    | RunState::OutcomeUnknown
+            )
+        );
+        let Some(case_id) = run.incident_id.as_ref().filter(|_| acted) else {
+            return;
+        };
+        let acted_on: Vec<Item> = match standing::targets_unchecked(run) {
+            true => {
+                let changes = standing::planned_changes(run);
+                let named = |(_, value): &Item| standing::names(&changes, value);
+                items.into_iter().filter(named).collect()
+            }
+            false => standing::stored_targets(run)
+                .into_iter()
+                .map(|t| (t.kind, t.value))
+                .collect(),
+        };
+        let held = self.by_person.entry(case_id.clone()).or_default();
+        for item in acted_on {
+            Self::add(held, item, run, state, false);
+        }
+    }
+
+    fn add(
+        items: &mut HashMap<Item, (Handled, bool, i64)>,
+        item: Item,
+        run: &RunRow,
+        state: Option<RunState>,
+        failed: bool,
+    ) {
+        match items.entry(item) {
             Entry::Vacant(slot) => {
-                slot.insert((Handled::of(run, state), failed));
+                slot.insert((Handled::of(run, state), failed, run.created_at_us));
             }
             Entry::Occupied(mut seen) => {
-                let (handled, growing) = seen.get_mut();
+                let (handled, growing, _) = seen.get_mut();
                 match handled {
                     Handled::Failed(n) if *growing && failed => *n += 1,
                     _ => *growing = false,
@@ -239,7 +287,26 @@ impl Ledger {
     }
 
     fn owes(&self, item: &Item, inbox: &Inbox, evidence: Option<i64>) -> bool {
-        match self.items.get(item).map(|(handled, _)| handled) {
+        let by_person = self
+            .by_person
+            .get(&inbox.case_id)
+            .and_then(|held| held.get(item));
+        // The newest run that handled the item decides, a person's or the system's.
+        let newest = [self.items.get(item), by_person]
+            .into_iter()
+            .flatten()
+            .max_by_key(|(_, _, started_at_us)| *started_at_us);
+        Self::owed_after(newest, item, inbox, evidence)
+    }
+
+    /// Whether the item is owed a run after the run that left it `handled`.
+    fn owed_after(
+        handled: Option<&(Handled, bool, i64)>,
+        item: &Item,
+        inbox: &Inbox,
+        evidence: Option<i64>,
+    ) -> bool {
+        match handled.map(|(handled, ..)| handled) {
             None => true,
             Some(Handled::Held | Handled::Parked) => false,
             Some(Handled::Failed(attempts)) => *attempts < FAILED_ATTEMPTS,
@@ -322,6 +389,34 @@ pub async fn sweep(now_us: i64) -> u64 {
         acted += sweep_org_with(&f, org, BATCH - acted, now_us).await;
     }
     acted
+}
+
+/// Scopes a person's run on the security case as [start] scopes a detection's: to the case's
+/// first [RUN_ENTITIES] entities no allowlist holds, and to its newest firing.
+pub(super) async fn scope_to_case<C: ConnectionTrait>(
+    conn: &C,
+    allowlists: &dyn StandingFacts,
+    case: &CaseRow,
+    context: &mut Value,
+) -> anyhow::Result<()> {
+    let inbox = inbox(conn, case, &[]).await?;
+    let mut pending = Vec::with_capacity(inbox.items.len());
+    for item in inbox.items {
+        if !item.0.is_empty()
+            && allowlists
+                .allowlisted(&case.org_id, &item.1)
+                .await?
+                .is_none()
+        {
+            pending.push(item);
+        }
+    }
+    let taken = &pending[..pending.len().min(RUN_ENTITIES)];
+    context["fired_at_us"] = case.last_alert_at.into();
+    context["candidate_entities"] = candidates(taken).into();
+    context["candidate_entities_pending"] = (pending.len() - taken.len()).into();
+    context["candidate_entities_queued"] = queued(&pending[taken.len()..]).into();
+    Ok(())
 }
 
 /// The kill switch, on top of the AutoResolve gate.
@@ -525,7 +620,8 @@ async fn start_next(
     let Some(oldest) = cases.first() else {
         return Ok(false);
     };
-    let ledger = read_ledger(f.db, slot.flow, oldest.created_at).await?;
+    let case_ids: Vec<String> = cases.iter().map(|c| c.id.clone()).collect();
+    let ledger = read_ledger(f.db, slot.flow, oldest.created_at, &case_ids).await?;
     for case in cases {
         let brought = fresh.get(&case.id).map_or(&[][..], Vec::as_slice);
         let inbox = inbox(f.db, case, brought).await?;
@@ -649,7 +745,7 @@ async fn start(
     let case_id = inbox.case_id.as_str();
     let taken = &pending[..pending.len().min(RUN_ENTITIES)];
     let fired_at_us = slot.fired_at_us.unwrap_or(inbox.newest_join_us);
-    let mut context = alert_context(slot.alert, fired_at_us);
+    let mut context = alert_context(slot.alert, Some(fired_at_us));
     context["incident_id"] = case_id.into();
     context["candidate_entities"] = candidates(taken).into();
     context["candidate_entities_pending"] = (pending.len() - taken.len()).into();
@@ -734,7 +830,8 @@ async fn fold(
         Err(e) => return Err(e.into()),
     };
     // Read under the run's row lock, so entities another node gave meanwhile count as held.
-    let pending = read_ledger(&txn, flow, inbox.opened_at_us)
+    let case_ids = std::slice::from_ref(&inbox.case_id);
+    let pending = read_ledger(&txn, flow, inbox.opened_at_us, case_ids)
         .await?
         .pending(inbox, brought);
     let pending = allowed(f, &current.org, pending).await?;
@@ -775,15 +872,17 @@ async fn fold(
 }
 
 /// The org's system runs on any of the AutoResolve's MCPs since the ledger window before
-/// `opened_at_us`, so two AutoResolves on one firewall never ask about the same entity.
+/// `opened_at_us`, so two AutoResolves on one firewall never ask about the same entity, and the
+/// person runs on `case_ids` on any MCP.
 async fn read_ledger<C: ConnectionTrait>(
     conn: &C,
     flow: &AutoResolveRow,
     opened_at_us: i64,
+    case_ids: &[String],
 ) -> anyhow::Result<Ledger> {
     let since = opened_at_us.saturating_sub(LEDGER_WINDOW_US);
     let mine: Vec<String> = serde_json::from_str(&flow.connection_ids)?;
-    let shared = autoresolve_runs::requested_on_connections_since_with(
+    let mut runs = autoresolve_runs::requested_on_connections_since_with(
         conn,
         &flow.org,
         SYSTEM_REQUESTER,
@@ -791,7 +890,15 @@ async fn read_ledger<C: ConnectionTrait>(
         since,
     )
     .await?;
-    Ok(Ledger::of(&shared))
+    let by_people = autoresolve_runs::not_requested_on_incidents_since_with(
+        conn,
+        &flow.org,
+        SYSTEM_REQUESTER,
+        case_ids,
+        since,
+    );
+    runs.extend(by_people.await?);
+    Ok(Ledger::of(&runs))
 }
 
 /// The pending items no org allowlist holds; the skip itself is noted when a run starts.
@@ -1160,6 +1267,7 @@ mod tests {
                 return;
             }
             alert_incident_alerts::Model {
+                row_labels: None,
                 incident_id: case_id.into(),
                 alert_id: ALERT.into(),
                 alert_fired_at: fired_at,
@@ -1334,6 +1442,30 @@ mod tests {
         }
         assert_eq!(tries, [vec!["10.0.0.3", "10.0.0.4"], vec!["10.0.0.4"]]);
         assert_eq!(sweep_org_with(&f, ORG, BATCH, T0 + 7).await, 0);
+
+        // A person's worked run on the case acted on a new entity over another MCP.
+        let mut listed = w.listed("case1").await;
+        listed.push("10.0.0.5".into());
+        let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+        w.list("case1", &listed, T0 + 8).await;
+        let mut context = json!({"candidate_entities": [{"kind": "ip", "value": "10.0.0.5"}]});
+        context[standing::PLAN_TARGETS] =
+            json!([{"kind": "ip", "value": "10.0.0.5", "state": "own"}]);
+        let by_hand = NewRun {
+            connection_ids: r#"["c9"]"#.into(),
+            connection_names: r#"{"c9":"edge-firewall"}"#.into(),
+            trigger_context: Some(context.to_string()),
+            incident_id: Some("case1".into()),
+            now_us: T0 + 8,
+            ..new_run("by-hand")
+        };
+        let by_hand = autoresolve_runs::insert_with(&w.db, by_hand).await.unwrap();
+        let planned = RunPatch {
+            plan: Some("{}".into()),
+            ..Default::default()
+        };
+        w.move_run(&by_hand, RunState::Worked, planned).await;
+        assert_eq!(sweep_org_with(&f, ORG, BATCH, T0 + 9).await, 0);
     }
 
     #[tokio::test]
@@ -1462,7 +1594,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sweep_org_with(&f, ORG, BATCH, T0 + 100).await, 0, "paused");
-        autoresolve_triggers::resume_with(&w.db, ORG, "l1", None, T0)
+        autoresolve_triggers::resume_with(&w.db, ORG, "l1", "rita@example.com", T0)
             .await
             .unwrap();
         *w.alerts.0.lock().unwrap() = true;
@@ -1598,18 +1730,50 @@ mod tests {
             .await
             .unwrap();
         let e: Item = ("ip".into(), "10.0.0.9".into());
-        // (state, planned, case, started, ended), newest first; "closed" is the case-close decline
-        let run = |(state, planned, case, started, ended): (&str, bool, &str, i64, i64)| RunRow {
-            state: if state == "closed" { "declined" } else { state }.into(),
-            declined_by: (state == "closed").then(|| SYSTEM_REQUESTER.into()),
-            plan: planned.then(|| "{}".into()),
-            incident_id: Some(case.into()),
-            created_at_us: started,
-            ended_at_us: Some(ended),
-            trigger_context: Some(
-                json!({"candidate_entities": [{"kind": "ip", "value": "10.0.0.9"}]}).to_string(),
-            ),
-            ..template.clone()
+        // (state, planned, case, started, ended), newest first; "closed" is the case-close decline.
+        // A "person " prefix marks a person's run, whose plan acts on 10.0.0.9 unless " on <ip>";
+        // " unread" marks a planning commit that could not store the plan's targets.
+        let run = |(state, planned, case, started, ended): (&str, bool, &str, i64, i64)| {
+            let person = state.strip_prefix("person ");
+            let (state, acts_on) = match person {
+                Some(s) => s.split_once(" on ").unwrap_or((s, "10.0.0.9")),
+                None => (state, ""),
+            };
+            let (state, unread) = state
+                .strip_suffix(" unread")
+                .map_or((state, false), |s| (s, true));
+            let mut context = json!({"candidate_entities": [{"kind": "ip", "value": "10.0.0.9"}]});
+            let mut plan = planned.then(|| "{}".to_string());
+            if person.is_some() {
+                let given = context["candidate_entities"].as_array_mut().unwrap();
+                given.push(json!({"kind": "ip", "value": "10.0.0.1"}));
+                match unread {
+                    true => context[standing::TARGETS_UNCHECKED] = true.into(),
+                    false => {
+                        context[standing::PLAN_TARGETS] =
+                            json!([{"kind": "ip", "value": acts_on, "state": "own"}]);
+                    }
+                }
+                let step = json!({"connection": "c1", "tool": "block", "kind": "change",
+                    "arguments": {"ip": acts_on}, "refs": [], "reason": "", "tool_def_hash": ""});
+                let option = json!({"title": "", "recommended": true, "tradeoffs": "", "reason": "",
+                    "changes_production_directly": true, "steps": [step]});
+                plan = Some(json!({"options": [option], "omitted_count": 0}).to_string());
+            }
+            RunRow {
+                requester: match person {
+                    Some(_) => template.requester.clone(),
+                    None => SYSTEM_REQUESTER.into(),
+                },
+                state: if state == "closed" { "declined" } else { state }.into(),
+                declined_by: (state == "closed").then(|| SYSTEM_REQUESTER.into()),
+                plan,
+                incident_id: Some(case.into()),
+                created_at_us: started,
+                ended_at_us: Some(ended),
+                trigger_context: Some(context.to_string()),
+                ..template.clone()
+            }
         };
         let worked = ("worked", true, "C", 10, 30);
         let failed = ("failed", false, "C", 10, 30);
@@ -1707,6 +1871,95 @@ mod tests {
                 false,
                 None,
                 false,
+            ),
+            (
+                "a person's run waiting on the case",
+                vec![("person waiting_approval", true, "C", 10, 30), failed],
+                0,
+                false,
+                None,
+                false,
+            ),
+            (
+                "a person's worked run on the case",
+                vec![("person worked", true, "C", 10, 30)],
+                0,
+                false,
+                None,
+                false,
+            ),
+            (
+                "a person's decline",
+                vec![("person declined", true, "C", 10, 30)],
+                0,
+                false,
+                None,
+                true,
+            ),
+            (
+                "a person's run on another case",
+                vec![("person worked", true, "D", 10, 30)],
+                0,
+                false,
+                None,
+                true,
+            ),
+            (
+                "a person's newer run outranks an older decline",
+                vec![
+                    ("person worked", true, "C", 40, 50),
+                    ("declined", true, "C", 10, 30),
+                ],
+                0,
+                false,
+                Some(60),
+                true,
+            ),
+            (
+                "a person's plan acting on another of its entities",
+                vec![("person waiting_approval on 10.0.0.1", true, "C", 10, 30)],
+                0,
+                false,
+                None,
+                true,
+            ),
+            (
+                "a person's plan whose targets went unread holds what it names",
+                vec![("person waiting_approval unread", true, "C", 10, 30)],
+                0,
+                false,
+                None,
+                false,
+            ),
+            (
+                "a person's plan whose targets went unread naming another of its entities",
+                vec![(
+                    "person waiting_approval unread on 10.0.0.1",
+                    true,
+                    "C",
+                    10,
+                    30,
+                )],
+                0,
+                false,
+                None,
+                true,
+            ),
+            (
+                "a person's lapsed plan",
+                vec![("person lapsed", true, "C", 10, 30)],
+                0,
+                false,
+                None,
+                true,
+            ),
+            (
+                "a person's run that failed after planning",
+                vec![("person failed", true, "C", 10, 30)],
+                0,
+                false,
+                None,
+                true,
             ),
         ];
         for (name, runs, opened_at_us, key, evidence, owed) in rows {

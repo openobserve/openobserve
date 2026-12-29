@@ -182,7 +182,6 @@
       "addSource": "Añadir un stream como fuente",
       "removeSource": "Quitar de las fuentes",
       "autoSource": "Seleccionado automáticamente: {label}, {n}% de coincidencia",
-      "nameSource": "Seleccionado porque su nombre parece una fuente de seguridad",
       "autoTag": "automático",
       "suggested": "Sugerido",
       "suggestedSource": "Parece {label} ({n}% de coincidencia)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "La línea de tiempo y el desglose de gravedad siguen los filtros del constructor. Vuelve al constructor para verlos en esta búsqueda.",
       "noStreamTitle": "No hay streams para buscar",
       "noStreamHint": "Ingiere logs de seguridad para empezar a cazar amenazas. Los streams aparecerán aquí en cuanto lleguen los datos.",
-      "showingOf": "Mostrando los últimos {shown} de {total} eventos",
       "count": "{n} evento | {n} eventos",
       "hideTimeline": "Ocultar línea de tiempo",
       "showTimeline": "Mostrar línea de tiempo",
@@ -233,7 +231,6 @@
       "searchFailed": "La búsqueda falló",
       "cancel": "Cancelar",
       "cancelled": "Búsqueda cancelada",
-      "latestCount": "Evento coincidente más reciente ({n}) | {n} eventos coincidentes más recientes",
       "sql": "SQL",
       "invertFilter": "Alternar entre incluir y excluir",
       "timeColumnAlwaysShown": "Siempre se muestra como la columna de hora",
@@ -246,7 +243,7 @@
       "excludeFailed": "No se pudo quitar {name} de Seguridad",
       "hunt": {
         "title": "Buscar en todas las fuentes de seguridad a la vez",
-        "hint": "Escriba una dirección IP, un usuario o un host. Cada fuente se busca con sus propias columnas, y cada fila indica de qué fuente procede.",
+        "hint": "Escribe una dirección IP o una red, un usuario o un host. Una IP se compara como origen, destino y en el texto del mensaje o la ruta. Cada fila indica de qué fuente procede.",
         "noMatches": "Sin coincidencias en este intervalo",
         "noMatchesHint": "Amplíe el intervalo de tiempo o busque en cualquier campo en lugar de un solo tipo.",
         "noFields": "Los campos difieren según la fuente. Elija una fuente para explorar sus campos.",
@@ -263,7 +260,7 @@
         "placeholder": {
           "any": "Dirección IP, usuario, host o texto",
           "user": "dave, ACME\\dave o dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 o 185.220.101.0/24",
           "host": "Nombre de host"
         },
         "column": {
@@ -271,10 +268,12 @@
           "source": "Origen",
           "user": "Usuario",
           "ip": "IP de origen",
+          "dstIp": "IP de destino",
           "host": "Host",
           "action": "Acción",
           "outcome": "Resultado",
-          "message": "Mensaje"
+          "message": "Mensaje",
+          "url": "URL o ruta"
         }
       }
     },
@@ -383,7 +382,6 @@
         "evaluation": "Duración de la evaluación",
         "windowRange": "Ventana evaluada",
         "group": "Grupo",
-        "error": "Error",
         "evaluatedAt": "Hora de evaluación"
       },
       "tab": {
@@ -469,7 +467,6 @@
       "title": "Casos",
       "subtitle": "Disparos correlacionados, clasificados hasta un veredicto",
       "eyebrow": "Caso",
-      "search": "Filtra esta página por título, id, responsable o entidad",
       "refresh": "Actualizar",
       "loadError": "No se pudieron cargar los casos",
       "openError": "No se pudo abrir el caso",
@@ -487,7 +484,6 @@
       "column": {
         "priority": "Prioridad",
         "title": "Caso",
-        "entity": "Entidad",
         "status": "Estado",
         "alerts": "Alertas",
         "assignee": "Propietario",
@@ -637,7 +633,6 @@
         "loadFailed": "No se pudo cargar la configuración de casos",
         "saveFailed": "No se pudo guardar la configuración de casos",
         "wholeNumber": "Introduce un número entero",
-        "range": "Introduce un valor de 0 a {max}",
         "quietAfterHours": "Mostrar “No hay alertas nuevas” después de",
         "quietAfterHoursHint": "La última vez visto muestra “No hay alertas nuevas · N d” cuando un caso lleva ese tiempo sin alertas. Su estado no cambia; la siguiente alerta lo borra.",
         "autoCloseLowPriorityDays": "Cerrar los casos P3/P4 inactivos después de",
@@ -657,7 +652,17 @@
         "casesPerHour": "casos por hora",
         "rangeFrom": "Introduce un número entero de {min} a {max}",
         "readOnly": "Solo los administradores de seguridad pueden cambiar la configuración de casos.",
-        "readOnlyOff": "Desactivado"
+        "readOnlyOff": "Desactivado",
+        "grouping": "Cómo se convierten las alertas en casos",
+        "groupingHint": "Se aplica a las detecciones que siguen el valor predeterminado de la organización; la agrupación de casos propia de una detección tiene prioridad.",
+        "groupingEntity": "Por entidad",
+        "groupingEntityHint": "Cada host, usuario o dirección tiene un caso, y toda detección que se active sobre él se une.",
+        "groupingAutomatic": "Automático",
+        "groupingAutomaticHint": "Un caso por detección hasta que una segunda detección se active sobre una entidad, o esta siga activándose; entonces la entidad tiene su propio caso.",
+        "groupingDetection": "Detección completa",
+        "groupingDetectionHint": "Cada entidad va a un solo caso y se lista dentro de él.",
+        "groupWindowHours": "Agrupar detecciones sobre una entidad en",
+        "groupWindowHint": "Las alertas sobre el mismo host, usuario o dirección dentro de este tiempo comparten un caso. 0 abre un caso por detección."
       },
       "assignedTo": "Asignado a {to}",
       "unassignedToast": "Caso sin asignar",
@@ -734,7 +739,6 @@
         "error": "No se pudieron suprimir las alertas similares",
         "noEntity": "Suprimir similares no está disponible: este caso no indica ningún host, usuario ni dirección"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Cerrar como benigno y suprimir",
       "moreActions": "Más acciones",
       "noEvidence": "No se encontraron eventos coincidentes para este disparo.",
@@ -747,7 +751,8 @@
         "showingAll": "Mostrando todas las filas, incluida {n} sobre otras entidades | Mostrando todas las filas, incluidas {n} sobre otras entidades",
         "showAll": "Mostrar todas las filas",
         "onlyEntity": "Solo las entidades de este caso",
-        "noneForEntity": "Ninguna fila de esta activación menciona las entidades de este caso"
+        "noneForEntity": "Ninguna fila de esta activación menciona las entidades de este caso",
+        "noneInCase": "No hay eventos dentro del intervalo de tiempo de este caso"
       },
       "entityCount": {
         "ip": "{n} IP de origen | {n} IP de origen",
@@ -909,6 +914,15 @@
           "cancelled": "Cancelado"
         },
         "stepRunning": "en ejecución"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "mediana",
+        "mttaHint": "Tiempo desde que se abre un caso hasta que una persona actúa sobre él: un reconocimiento, una asignación, un comentario o un cierre. Mediana de los últimos 7 días.",
+        "mttrHint": "Tiempo desde que se abre un caso hasta que se cierra. Mediana de los últimos 7 días.",
+        "detail": "p90 {p90}, media {mean}, sobre {n} caso. | p90 {p90}, media {mean}, sobre {n} casos.",
+        "excluded": "Se excluyen los casos retroactivos, fusionados y cerrados automáticamente."
       }
     },
     "mitrePage": {
@@ -999,7 +1013,8 @@
         "schedule": "Programación",
         "enabled": "Habilitada",
         "fired24h": "Disparos (24 h)",
-        "lastRun": "Última ejecución"
+        "lastRun": "Última ejecución",
+        "fpRate": "Tasa de falsos positivos"
       },
       "state": {
         "enabled": "Habilitada",
@@ -1108,7 +1123,6 @@
         "hours": "hace {n} h",
         "days": "hace {n} d"
       },
-      "firingsError": "No se pudo cargar el historial de disparos",
       "firingsErrorBanner": "Los recuentos de disparos no están disponibles: {reason}",
       "validation": {
         "positive": "Debe ser de al menos 1 minuto",
@@ -1121,6 +1135,10 @@
       "notifyFailingHint": "Esta regla se activó, pero no se pudo entregar su última notificación. Revisa sus destinos en Historial.",
       "correlationWindow": "Lo define el intervalo de tiempo de la correlación",
       "createForbidden": "Crear una detección requiere el permiso de Seguridad",
+      "columnsForbidden": "Añadir las columnas que lee esta regla requiere el permiso de autor de Seguridad, en una fuente de Seguridad que puedas leer",
+      "columnsFailed": "No se pudieron añadir las columnas que lee esta regla",
+      "columnsRefused": "No se pudieron añadir las columnas que lee esta regla: {reason}",
+      "unseenNotSource": "{stream} no es una fuente de Seguridad, así que no se pueden añadir las columnas que lee esta regla ({fields}). Incluye primero el stream en las fuentes de Seguridad.",
       "preview": {
         "run": "Vista previa sobre el historial",
         "hint": "Ejecuta la regla sobre el rango elegido igual que lo hace el programador e indica qué se habría disparado",
@@ -1204,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Agrupación de casos",
         "grouping": "Cómo se convierten las alertas en casos",
-        "default": "Automático",
-        "defaultHint": "Un caso para la detección; una entidad que sigue disparándose obtiene su propio caso.",
+        "default": "Predeterminado de la organización",
+        "defaultHint": "Sigue los ajustes de casos de la organización.",
         "entity": "Por entidad",
         "entityHint": "Cada entidad obtiene su propio caso.",
         "detection": "Detección completa",
@@ -1236,13 +1254,19 @@
         "readOnly": "Solo los autores de la detección pueden cambiar la agrupación de casos.",
         "noRule": "Esta detección no tiene una regla almacenada, por lo que su agrupación de casos no se puede editar aquí.",
         "column": "Agrupación de casos",
-        "columnHint": "Automático: un caso para la detección; una entidad que sigue disparándose obtiene su propio caso.",
+        "columnHint": "Predeterminado de la organización: sigue los ajustes de casos de la organización.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minuto | {n} minutos",
           "hours": "{n} hora | {n} horas",
           "days": "{n} día | {n} días"
         }
+      },
+      "fpRate": {
+        "hint": "Veredictos de falso positivo sobre todos los veredictos de los casos de esta detección cerrados en los últimos 30 días. Se muestra a partir de {min} casos cerrados.",
+        "detail": "{fp} de {total} casos cerrados fueron falsos positivos en los últimos 30 días",
+        "tooFew": "n demasiado pequeño",
+        "tooFewHint": "{n} caso cerrado con veredicto en los últimos 30 días; la tasa se muestra a partir de {min} | {n} casos cerrados con veredicto en los últimos 30 días; la tasa se muestra a partir de {min}"
       }
     },
     "tuning": {
@@ -1339,7 +1363,7 @@
         "ready": "Listas para instalar",
         "installed": "Instaladas",
         "applies": "Coincidencias con tus fuentes",
-        "readyHint": "Reglas que se ejecutan en al menos uno de tus streams y aún no están instaladas",
+        "readyHint": "Reglas que se ejecutan en al menos uno de tus streams donde aún no están instaladas",
         "appliesHint": "Reglas para una fuente de logs que tienes, instaladas o no; incluye todas las reglas listas para instalar",
         "allRules": "Todas las reglas",
         "detected": "Encontradas en tus datos",
@@ -1368,6 +1392,7 @@
       "noMatchingData": "No hay fuente coincidente",
       "installed": "Instalada",
       "readyToInstall": "Lista para instalar",
+      "readyOnMore": "Lista para instalar en {n} stream más | Lista para instalar en {n} streams más",
       "noRules": "Ninguna regla coincide",
       "noSources": "Ninguna fuente coincide",
       "telemetryOnly": "Solo telemetría",
@@ -1415,7 +1440,7 @@
       "showAllRules": "Mostrar todas las reglas",
       "installSelected": "Instalar seleccionadas",
       "selectRunnable": "Seleccionar ejecutables",
-      "selectRunnableHint": "Selecciona todas las reglas mostradas que se ejecutan con tus datos y aún no están instaladas",
+      "selectRunnableHint": "Selecciona todas las reglas mostradas que se ejecutan en uno de tus streams donde aún no están instaladas",
       "bulk": {
         "title": "Instalar {n} regla | Instalar {n} reglas",
         "subtitle": "Cada regla se compila para su stream en el servidor y se guarda como detección con esta configuración.",
@@ -1609,8 +1634,7 @@
       "stat": {
         "critical": "Riesgo crítico",
         "high": "Riesgo alto",
-        "medium": "Riesgo medio",
-        "all": "Usuarios analizados"
+        "medium": "Riesgo medio"
       },
       "signal": {
         "volume": "Pico de volumen",
@@ -1666,7 +1690,6 @@
       "currentPartial": "La ventana actual devolvió datos parciales; es posible que los recuentos sean bajos.",
       "limited": "{stream}: ~{rows} filas en {window} y su línea base de {baseline}. Solo se leen los últimos {slice} y los {slice} anteriores a la ventana, por lo que no se evalúan las señales de primera aparición, nueva IP y horas inusuales, ni las de volumen y tasa de fallos para sus usuarios.",
       "limitedMany": "{n} fuentes grandes se leen solo en los últimos {slice} de {window} y los {slice} anteriores, no en la línea base completa de {baseline}, por lo que no se evalúan para ellas las señales de primera aparición, nueva IP y horas inusuales, ni las de volumen y tasa de fallos para sus usuarios: {streams}",
-      "provisional": "Aún leyendo fuentes: las señales de primera aparición, nueva IP y horas inusuales aparecen cuando todas las fuentes han respondido.",
       "limitedTag": "Últimos {slice}",
       "limitedTagHint": "Algunos eventos de este usuario provienen de una fuente demasiado grande para la ventana completa; esos se cuentan solo en los últimos {slice}.",
       "excluded": "Excluidos (sus datos no se pudieron leer en ambas ventanas): {streams}.",
@@ -1768,12 +1791,12 @@
       "remove": {
         "action": "Quitar",
         "title": "Quitar indicador",
-        "message": "¿Quitar {indicator} de {table}? La lista se lee y se vuelve a escribir sin él, manteniendo el resto de las filas tal como están almacenadas. Esto no es atómico: los indicadores que cualquier otra persona añada a {table} mientras se ejecuta se perderán.",
+        "message": "¿Quitar {indicator} de {table}? El servidor elimina todas las filas que lo contienen y conserva todas las demás filas y columnas. Las ediciones de {table} se ejecutan de una en una, y si la eliminación falla, se restaura la lista.",
         "confirm": "Quitar",
         "done": "Se quitó {indicator} | Se quitaron {n} filas que contenían {indicator}",
         "failed": "No se pudo quitar el indicador",
-        "tooLarge": "{table} tiene {n} filas, más de las que esta página puede leer, por lo que no se puede reescribir de forma segura. Edítala en la página Tablas de enriquecimiento.",
         "feedHint": "Esta lista se actualiza desde un feed; quita el indicador en el feed.",
+        "feedUnknown": "No se pudo comprobar si esta lista se carga desde una URL. Recarga la página para quitar los indicadores.",
         "notFound": "{indicator} ya no está en {table}; es posible que ya se haya quitado."
       },
       "form": {
@@ -1812,6 +1835,7 @@
         "defaultSeverity": "Gravedad para las filas que no la tengan",
         "append": "Añadir a la lista en lugar de reemplazarla",
         "noIndicatorColumn": "El archivo no tiene una columna de indicadores",
+        "notVerified": "No se pudo comprobar {table} por completo, por lo que aún no se puede añadir nada. Recarga la página e inténtalo de nuevo.",
         "noValidRows": "Ninguna fila del archivo es un indicador reconocido",
         "feedTitle": "Suscribirse a un feed",
         "feedSubtitle": "El servidor obtiene el CSV en segundo plano y mantiene la lista sincronizada con él.",
@@ -1823,7 +1847,6 @@
         "allPresent": "Todos los indicadores ya están en {table}",
         "addedSkippedDupes": "Se añadió {n} indicador a {table}; {dupes} ya estaba presente | Se añadieron {n} indicadores a {table}; {dupes} ya estaban presentes",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} no tiene ninguna columna indicator, ioc ni value, así que no se pueden añadir indicadores. Elige otra lista.",
         "replaceTitle": "Reemplazar la lista",
         "replaceMessage": "Importar con la opción de añadir desactivada reemplaza {table} por completo: se eliminan todas las filas existentes, sus columnas y su configuración, y solo quedan los indicadores de este archivo.",
         "replaceConfirm": "Reemplazar",
@@ -1833,6 +1856,8 @@
       },
       "importCsv": "Importar un CSV",
       "unreadTables": "No se pudo leer {lists}; sus indicadores no se muestran ni se rastrean. | No se pudieron leer {lists}; sus indicadores no se muestran ni se rastrean.",
+      "listsNotLoaded": "Las listas no se han cargado, por lo que aún no se puede añadir ni importar nada. Recarga la página e inténtalo de nuevo.",
+      "incompleteTables": "{lists} se leyó solo en parte; es posible que falten algunos de sus indicadores aquí y en el barrido. | {lists} se leyeron solo en parte; es posible que falten algunos de sus indicadores aquí y en el barrido.",
       "noIndicatorColumn": "{lists} no tiene columna de indicador, así que no se usa ninguna de sus filas. | {lists} no tienen columna de indicador, así que no se usa ninguna de sus filas.",
       "skippedRows": "Se omitieron las filas que no son indicadores reconocibles: {detail}.",
       "unreadStreams": "No se pudo leer el esquema de {streams}, así que no se buscó en él. | No se pudieron leer los esquemas de {streams}, así que no se buscó en ellos.",
@@ -1851,7 +1876,6 @@
     },
     "sources": {
       "title": "Fuentes de datos",
-      "comingSoon": "Próximamente: incorporación guiada con plantillas de normalización OCSF. Mientras tanto, ingiere los logs de seguridad como cualquier stream; la página Eventos los identifica y normaliza automáticamente.",
       "subtitle": "Adjunta un paquete OCSF para normalizar un stream durante la ingesta, o inclúyelo tal cual como fuente de seguridad.",
       "colStream": "Stream",
       "colSourceType": "Tipo de fuente",
@@ -1905,6 +1929,7 @@
       "previewPipelineCreate": "Crear {name}: {stream} → función → {stream}",
       "previewPipelineExtend": "Añadir un nodo de función a {name}, justo después de la fuente, que alimenta {feeds}",
       "previewPipelineAlready": "{name} ya ejecuta este paquete; solo se escribe el registro",
+      "previewOverwrites": "Columnas del stream que sobrescribe (un valor distinto se mueve)",
       "confirmAttach": "Adjuntar",
       "cancel": "Cancelar",
       "detachedSkipped": "Paquete desvinculado. El pipeline {id} no se modificó: {reason}.",
@@ -1958,7 +1983,9 @@
         "changed": "Modificado",
         "deleted": "Eliminado",
         "enabled": "Activado",
-        "disabled": "Desactivado"
+        "disabled": "Desactivado",
+        "refused": "Rechazado ({code})",
+        "unchanged": "Sin cambios"
       }
     },
     "access": {

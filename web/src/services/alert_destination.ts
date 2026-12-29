@@ -78,6 +78,15 @@ export interface JiraTestIssueResponse {
   url: string;
 }
 
+const destinationPath = (org: string, name: string) =>
+  `/api/${encodeURIComponent(org)}/alerts/destinations/${encodeURIComponent(name)}`;
+
+// A saved destination's own route needs Update on it; the org route needs Create.
+const testPath = (org: string, savedName?: string) =>
+  savedName
+    ? destinationPath(org, savedName)
+    : `/api/${encodeURIComponent(org)}/alerts/destinations`;
+
 const destination = {
   create: ({ org_identifier, data, module }: any) => {
     let url = `/api/${org_identifier}/alerts/destinations`;
@@ -91,17 +100,19 @@ const destination = {
         return res;
       });
   },
-  update: ({ org_identifier, destination_name, data, module }: any) => {
+  // `revision` is the ETag the form loaded; the server refuses the save with 412 if it is stale.
+  update: ({ org_identifier, destination_name, data, module, revision }: any) => {
     let url = `/api/${org_identifier}/alerts/destinations/${encodeURIComponent(destination_name)}`;
     if (module) {
       url += `?module=${module}`;
     }
-    return http()
-      .put(url, data)
-      .then((res) => {
-        analytics.track("alert_destination_updated", { module: module || "alert" });
-        return res;
-      });
+    const put = revision
+      ? http().put(url, data, { headers: { "If-Match": revision } })
+      : http().put(url, data);
+    return put.then((res) => {
+      analytics.track("alert_destination_updated", { module: module || "alert" });
+      return res;
+    });
   },
   list: ({ org_identifier, page_num, page_size, desc, sort_by, module, include_usage }: any) => {
     // Construct the base URL with required parameters
@@ -137,9 +148,9 @@ const destination = {
         return res;
       });
   },
-  test: ({ org_identifier, data }: any) => {
+  test: ({ org_identifier, destination_name, data }: any) => {
     return http()
-      .post(`/api/${org_identifier}/alerts/destinations/test`, data)
+      .post(`${testPath(org_identifier, destination_name)}/test`, data)
       .then((res) => {
         analytics.track("alert_destination_test_completed", { success: !!res.data?.success });
         return res;
@@ -167,12 +178,16 @@ const destination = {
         analytics.track("alert_destination_slack_connected");
         return res;
       }),
+  /** The saved destination and its ETag, which an update sends back as `If-Match`. */
+  getWithRevision: async (org: string, name: string) => {
+    const res = await http().get<Record<string, unknown>>(destinationPath(org, name), {
+      silentForbidden: true,
+    });
+    return { destination: res.data, revision: String(res.headers?.etag ?? "") };
+  },
   // The browser cannot call Jira directly, so lookups and the test issue go through the server.
-  jiraSetup: <T>(org_identifier: string, data: JiraSetupRequest) =>
-    http().post<T>(
-      `/api/${encodeURIComponent(org_identifier)}/alerts/destinations/jira/setup`,
-      data,
-    ),
+  jiraSetup: <T>(org_identifier: string, data: JiraSetupRequest, destination_name?: string) =>
+    http().post<T>(`${testPath(org_identifier, destination_name)}/jira/setup`, data),
   // Renders a content-template spec/saved template and DISPATCHES it to the
   // named destination's real channel, marked `[TEST] `. See Task 15 — unlike
   // `test()` above (which only exercises raw URL/webhook connectivity), this

@@ -80,28 +80,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </Teleport>
 
         <Teleport :to="sectionTargets?.settingsNotify" :disabled="!sectionTargets?.settingsNotify">
-          <!-- Destinations. Deliberately NOT name=-bound: one control writes two
-             form fields, so both go up through the parent's setFieldValue via
-             the events below. -->
+          <!-- Destinations. Deliberately NOT name=-bound: writes go up through
+             the parent's setFieldValue via the event below. -->
           <AlertDestinationsField
             wrap
             setting-row
             ref="destinationsFieldRef"
             :destinations="destinations"
-            :workflows="workflows"
             :destination-options="formattedDestinations"
             :error="destinationsError"
             :notifies-nobody="notifiesNobody"
             :oncall-team="formData?.oncall_team"
-            :locked-target-names="formData?._ui?.lockedTargetNames"
             :target-required="destinationRequired"
             show-status
             tooltip=""
             :placeholder="t('alerts.summary.noDestination')"
             :destination-details="destinationDetails"
             :suggested-destinations="destinationRanking"
+            :auto-resolve-options="autoResolvePicks?.shown ? autoResolvePicks.options : undefined"
+            :auto-resolves="autoResolvePicks?.selected"
+            :disabled="autoResolvePicks?.saving"
             @update:destinations="$emit('update:destinations', $event)"
-            @update:workflows="$emit('update:workflows', $event)"
+            @update:auto-resolves="autoResolvePicks?.pick($event)"
             @refresh="refreshDestinations"
           />
         </Teleport>
@@ -173,8 +173,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :to="sectionTargets?.settingsNotifyMore"
           :disabled="!sectionTargets?.settingsNotifyMore"
         >
-          <!-- Creates Incident — all alert types, enterprise/cloud with Incidents on -->
-          <template v-if="incidentsEnabled && tierShows('createsIncident')">
+          <!-- Creates Incident — scheduled-style alert types only; real-time alerts never open incidents -->
+          <template
+            v-if="incidentsEnabled && isRealTime !== 'true' && tierShows('createsIncident')"
+          >
             <OSettingRow
               :label="t('alerts.plain.openIncident')"
               :description="t('alerts.alertSettings.createsIncidentHelp')"
@@ -227,7 +229,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="tierShows('recovery')"
               :label="t('alerts.plain.notifyOnRecovery')"
               :description="
-                notifiesNobody ? undefined : t('alerts.alertSettings.notifyOnRecoveryTooltip')
+                noRecoveryTarget ? undefined : t('alerts.alertSettings.notifyOnRecoveryTooltip')
               "
               fill
             >
@@ -241,18 +243,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     off-tone="neutral"
                     state-text
                     :aria-label="t('alerts.alertSettings.notifyOnRecovery')"
-                    :disabled="notifiesNobody && !formData?.notify_on_recovery"
+                    :disabled="noRecoveryTarget && !formData?.notify_on_recovery"
                     data-test="alert-notify-on-recovery-toggle"
                   />
                 </div>
                 <span
-                  v-if="notifiesNobody && !formData?.notify_on_recovery"
+                  v-if="noRecoveryTarget && !formData?.notify_on_recovery"
                   class="text-text-secondary text-xs"
                   data-test="alert-notify-on-recovery-disabled-reason"
                 >
                   {{ t("alerts.alertSettings.notifyOnRecoveryNeedsDestination") }}
                 </span>
-                <template v-if="formData?.notify_on_recovery && !notifiesNobody">
+                <template v-if="formData?.notify_on_recovery && !noRecoveryTarget">
                   <div
                     v-for="row in recoveryPlan"
                     :key="row.name"
@@ -276,15 +278,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AlertDestinationsField
               wrap
               setting-row
-              v-if="formData?.notify_on_recovery && !notifiesNobody && tierShows('recovery')"
+              v-if="formData?.notify_on_recovery && !noRecoveryTarget && tierShows('recovery')"
               data-test="alert-settings-recovery-destinations"
               :destinations="recoveryDestinations"
-              :workflows="[]"
               :destination-options="formattedDestinations"
               :label="t('alerts.alertSettings.recoveryDestinations')"
               :tooltip="t('alerts.alertSettings.recoveryDestinationsTooltip')"
               :placeholder="t('alerts.alertSettings.recoverySameAsAlert')"
-              :supports-workflows="false"
               :destination-details="destinationDetails"
               @update:destinations="$emit('update:recoveryDestinations', $event)"
               @refresh="refreshDestinations"
@@ -296,11 +296,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               setting-row
               data-test="alert-settings-warning-destinations"
               :destinations="warningDestinations"
-              :workflows="[]"
               :destination-options="formattedDestinations"
               :label="t('alerts.alertSettings.warningDestinations')"
               :tooltip="t('alerts.alertSettings.warningDestinationsTooltip')"
-              :supports-workflows="false"
               :destination-details="destinationDetails"
               data-test-prefix="warning-"
               @update:destinations="$emit('update:warningDestinations', $event)"
@@ -432,7 +430,8 @@ import {
   missedBreachMinutes,
 } from "@/utils/alerts/checkCadence";
 import type { AlertSectionTargets } from "@/components/alerts/alertFormSections";
-import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
+import { hasDeliveryTarget, hasNotificationTarget } from "@/utils/alerts/deliveryTarget";
+import type { AlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
 import { useTierVisibility } from "@/composables/alerts/useAlertSettingTiers";
 import { ALERT_SUGGESTIONS_KEY } from "@/composables/alerts/useAlertSuggestions";
 import { fromBase, pickUnit, toBase, type DurationUnit } from "@/utils/alerts/durationUnits";
@@ -485,17 +484,15 @@ export default defineComponent({
       type: Array as PropType<any[]>,
       default: () => [],
     },
-    // Enterprise-only: workflow ids linked to this alert. Read-view off the ONE
-    // form (AddAlert passes `formData.workflows`); writes go back up through
-    // `update:workflows` → the parent's setFieldValue, never mutated here.
-    workflows: {
-      type: Array as PropType<any[]>,
-      default: () => [],
-    },
     // The parent refuses to save without a target (an AutoObserve draft), so the hint must not call it optional.
     destinationRequired: {
       type: Boolean,
       default: false,
+    },
+    // The AutoResolves picked in Destinations; the parent links them once the alert saves.
+    autoResolvePicks: {
+      type: Object as PropType<AlertAutoResolvePicks | null>,
+      default: null,
     },
     formattedDestinations: {
       type: Array as PropType<any[]>,
@@ -527,7 +524,6 @@ export default defineComponent({
     "update:recoveryDestinations",
     "update:warningDestinations",
     "refresh:destinations",
-    "update:workflows",
     "update:promqlCondition",
   ],
   setup(props, { emit }) {
@@ -558,14 +554,19 @@ export default defineComponent({
     const silenceError = fieldError("trigger_condition.silence");
     // AlertDestinationsField is not an OForm* wrapper, so it cannot render its own schema error.
     const destinationsError = fieldError("destinations");
+    const notificationTargets = computed(() => ({
+      destinations: props.destinations,
+      oncall_team: props.formData?.oncall_team,
+    }));
     const notifiesNobody = computed(
       () =>
         !hasDeliveryTarget({
-          destinations: props.destinations,
-          workflows: props.workflows,
-          oncall_team: props.formData?.oncall_team,
+          ...notificationTargets.value,
+          autoresolves: props.autoResolvePicks?.reaching,
         }),
     );
+    // An AutoResolve receives no recovery message, so recovery needs a destination or on-call team.
+    const noRecoveryTarget = computed(() => !hasNotificationTarget(notificationTargets.value));
     const { ranked: destinationRanking } = useDestinationGuess(
       () => props.formData?.stream_type,
       () => props.formData?.stream_name,
@@ -1171,6 +1172,7 @@ export default defineComponent({
       destinationsError,
       destinationRanking,
       notifiesNobody,
+      noRecoveryTarget,
       pendingPeriodError,
       pendingPeriodWarning,
       pendingPeriodUnit,

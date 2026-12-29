@@ -5,8 +5,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 
-// Quick filter cards (#16553). Alerts count one folder; Pipelines and Public links count the
-// whole org, so their expected numbers are read from the API and the shard must not create either.
+// Pipelines and Public links count the whole shared org (#16553), so rows are searched down to the seed.
 test.describe.configure({ mode: 'parallel' });
 
 test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] }, () => {
@@ -93,57 +92,65 @@ test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] },
     const seed = `e2e_qfc_pipes_${Date.now()}_${randomUUID().slice(0, 8)}`;
     created.pipelines = { pipelines: [], streams: [] };
     await pm.apiCleanup.seedPipelinesMix(seed, 2, 1, created.pipelines);
-    const [active1, active2, paused] = created.pipelines.pipelines.map((p) => p.name);
+    const [active1, active2] = created.pipelines.pipelines.filter((p) => p.enabled).map((p) => p.name);
+    const paused = created.pipelines.pipelines.find((p) => !p.enabled)?.name;
     const expected = await pm.apiCleanup.pipelineNamesByState();
     expect(expected.active, 'seeded enabled pipelines read back as active').toEqual(expect.arrayContaining([active1, active2]));
     expect(expected.paused, 'seeded disabled pipeline reads back as paused').toContain(paused);
     const qfc = pm.quickFilterCardsPage;
+    const keys = ['errored', 'paused', 'active', 'total'];
+    const apiCounts = async () => Object.fromEntries(Object.entries(await pm.apiCleanup.pipelineNamesByState()).map(([key, names]) => [key, names.length]));
 
     await qfc.gotoPipelines();
-    for (const key of ['errored', 'paused', 'active', 'total']) {
-      await qfc.expectCardCount('pipelines', key, expected[key].length);
-    }
-    await qfc.expectRows('pipelines', { count: expected.total.length, shown: [active1, active2, paused] });
+    await qfc.expectCardsMatch('pipelines', keys, apiCounts);
+    // A card filter is client-side, so this render's counts must survive every click until the next fetch.
+    const shownCounts = await qfc.readCardCounts('pipelines', keys);
+    await pm.pipelinesPage.searchPipeline(seed);
+    await qfc.expectRows('pipelines', { count: 3, shown: [active1, active2, paused] });
     await qfc.expectCardSelected('pipelines', 'total', true);
 
     await qfc.clickCard('pipelines', 'active');
     await qfc.expectCardSelected('pipelines', 'active', true);
     await qfc.expectCardSelected('pipelines', 'total', false);
-    await qfc.expectRows('pipelines', { count: expected.active.length, shown: [active1, active2], hidden: [paused] });
-    await qfc.expectCardCount('pipelines', 'total', expected.total.length);
+    await qfc.expectRows('pipelines', { count: 2, shown: [active1, active2], hidden: [paused] });
+    for (const key of keys) await qfc.expectCardCount('pipelines', key, shownCounts[key]);
 
     await qfc.clickCard('pipelines', 'active');
     await qfc.expectCardSelected('pipelines', 'active', false);
     await qfc.expectCardSelected('pipelines', 'total', true);
-    await qfc.expectRows('pipelines', { count: expected.total.length, shown: [active1, active2, paused] });
+    await qfc.expectRows('pipelines', { count: 3, shown: [active1, active2, paused] });
 
     await qfc.clickCard('pipelines', 'paused');
     await qfc.expectCardSelected('pipelines', 'paused', true);
-    await qfc.expectRows('pipelines', { count: expected.paused.length, shown: [paused], hidden: [active1, active2] });
+    await qfc.expectRows('pipelines', { count: 1, shown: [paused], hidden: [active1, active2] });
 
     await qfc.clickCard('pipelines', 'total');
     await qfc.expectCardSelected('pipelines', 'paused', false);
     await qfc.expectCardSelected('pipelines', 'total', true);
-    await qfc.expectRows('pipelines', { count: expected.total.length, shown: [active1, active2, paused] });
+    await qfc.expectRows('pipelines', { count: 3, shown: [active1, active2, paused] });
 
-    // Deltas against the snapshot above: a refetch after a create, then a pause made from the row.
-    const base = Object.fromEntries(Object.entries(expected).map(([key, names]) => [key, names.length]));
-    await pm.apiCleanup.seedPipelinesMix(`${seed}_x`, 1, 0, created.pipelines);
+    // A refetch after a create, then a pause made from the row; other shards also write here, so only own rows are exact.
+    const extraPrefix = `${seed}_x`;
+    await pm.apiCleanup.seedPipelinesMix(extraPrefix, 1, 0, created.pipelines);
+    const added = created.pipelines.pipelines.find((p) => p.enabled && p.name.startsWith(`${extraPrefix}_`))?.name;
+    expect(added, 'the extra seeded pipeline is registered as active').toBeDefined();
     await pm.pipelinesPage.refreshList();
-    await qfc.expectCardCount('pipelines', 'total', base.total + 1);
-    await qfc.expectCardCount('pipelines', 'active', base.active + 1);
-    await qfc.expectCardCount('pipelines', 'paused', base.paused);
-    await qfc.expectCardCount('pipelines', 'errored', base.errored);
+    await qfc.expectRows('pipelines', { count: 4, shown: [active1, active2, paused, added] });
+    await qfc.expectCardsMatch('pipelines', keys, apiCounts);
 
     await pm.pipelinesPage.togglePipeline(active1);
-    await qfc.expectCardCount('pipelines', 'active', base.active);
-    await qfc.expectCardCount('pipelines', 'paused', base.paused + 1);
-    await qfc.expectCardCount('pipelines', 'total', base.total + 1);
     await expect.poll(async () => (await pm.apiCleanup.listPipelinesStrict()).find((p) => p.name === active1)?.enabled,
       { timeout: 15000 }).toBe(false);
+    await qfc.clickCard('pipelines', 'paused');
+    await qfc.expectRows('pipelines', { count: 2, shown: [paused, active1], hidden: [active2, added] });
+    await qfc.expectCardsMatch('pipelines', keys, apiCounts);
+    await qfc.clickCard('pipelines', 'active');
+    await qfc.clickCard('pipelines', 'paused');
+    await qfc.expectRows('pipelines', { count: 2, shown: [active2, added], hidden: [paused, active1] });
   });
 
   test('QFC-03 public link cards count the org by status and filter the rows', { tag: ['@P1'] }, async () => {
+    test.skip(!(await pm.apiCleanup.publicDashboardsEnabled()), 'public dashboards are off on this server (public_dashboards_enabled=false, e.g. ZO_DISK_CACHE_ENABLED=false)');
     const seed = `e2e_qfc_links_${Date.now()}_${randomUUID().slice(0, 8)}`;
     created.dashboard = await pm.apiCleanup.createMinimalDashboard(`${seed}_dash`);
     const dash = created.dashboard.dashboardId;
@@ -160,8 +167,6 @@ test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] },
     await expect.poll(() => pm.apiCleanup.publicLinkStatus(expired.id), { timeout: 60000, intervals: [2000] }).toBe('expired');
 
     const expected = await pm.apiCleanup.publicLinkIdsByStatus();
-    // Only the querier knows when a live link needs attention, so live links would make that card unpredictable.
-    expect(expected.live, 'org must hold no live public links').toEqual([]);
     expect(expected.not_viewed).toEqual(expect.arrayContaining([unseen1.id, unseen2.id]));
     expect(expected.paused).toContain(paused.id);
     expect(expected.expired).toContain(expired.id);
@@ -169,39 +174,46 @@ test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] },
     const qfc = pm.quickFilterCardsPage;
 
     await qfc.gotoPublicLinks();
-    await qfc.expectCardCount('publicLinks', 'live', 0);
-    await qfc.expectCardCount('publicLinks', 'not-viewed', expected.not_viewed.length);
-    await qfc.expectCardCount('publicLinks', 'paused', expected.paused.length);
-    await qfc.expectCardCount('publicLinks', 'attention', 0);
-    await qfc.expectCardCount('publicLinks', 'expired', expected.expired.length);
-    await qfc.expectCardCount('publicLinks', 'all', expected.all.length);
-    await qfc.expectRows('publicLinks', { count: expected.all.length, shown: ids });
+    await qfc.expectCardsMatch('publicLinks', ['live', 'not-viewed', 'paused', 'attention', 'expired', 'all'], () => pm.apiCleanup.publicLinkCardCounts());
+    // A status filter is client-side, so this render's total must survive every click.
+    const { all: shownAll } = await qfc.readCardCounts('publicLinks', ['all']);
+    await qfc.searchPublicLinks(seed);
+    await qfc.expectRows('publicLinks', { count: 4, shown: ids });
     await qfc.expectCardSelected('publicLinks', 'all', true);
+
+    // None of this test's links is live, so neither the live nor the needs-attention filter may list one.
+    await qfc.clickCard('publicLinks', 'live');
+    await qfc.expectRows('publicLinks', { count: 0, hidden: ids });
+    await qfc.clickCard('publicLinks', 'attention');
+    await qfc.expectRows('publicLinks', { count: 0, hidden: ids });
+    await qfc.clickCard('publicLinks', 'all');
+    await qfc.expectCardSelected('publicLinks', 'all', true);
+    await qfc.expectRows('publicLinks', { count: 4, shown: ids });
 
     await qfc.clickCard('publicLinks', 'not-viewed');
     await qfc.expectCardSelected('publicLinks', 'not-viewed', true);
     await qfc.expectCardSelected('publicLinks', 'all', false);
-    await qfc.expectRows('publicLinks', { count: expected.not_viewed.length, shown: [unseen1.id, unseen2.id], hidden: [paused.id, expired.id] });
-    await qfc.expectCardCount('publicLinks', 'all', expected.all.length);
+    await qfc.expectRows('publicLinks', { count: 2, shown: [unseen1.id, unseen2.id], hidden: [paused.id, expired.id] });
+    await qfc.expectCardCount('publicLinks', 'all', shownAll);
 
     // Chips are multi-select: a second chip adds to the selection and rows match any picked status.
     await qfc.clickCard('publicLinks', 'paused');
     await qfc.expectCardSelected('publicLinks', 'paused', true);
     await qfc.expectCardSelected('publicLinks', 'not-viewed', true);
-    await qfc.expectRows('publicLinks', { count: expected.not_viewed.length + expected.paused.length, shown: [unseen1.id, unseen2.id, paused.id], hidden: [expired.id] });
+    await qfc.expectRows('publicLinks', { count: 3, shown: [unseen1.id, unseen2.id, paused.id], hidden: [expired.id] });
 
     await qfc.clickCard('publicLinks', 'not-viewed');
     await qfc.expectCardSelected('publicLinks', 'not-viewed', false);
-    await qfc.expectRows('publicLinks', { count: expected.paused.length, shown: [paused.id], hidden: [unseen1.id, unseen2.id, expired.id] });
+    await qfc.expectRows('publicLinks', { count: 1, shown: [paused.id], hidden: [unseen1.id, unseen2.id, expired.id] });
 
     await qfc.clickCard('publicLinks', 'expired');
     await qfc.expectCardSelected('publicLinks', 'expired', true);
-    await qfc.expectRows('publicLinks', { count: expected.paused.length + expected.expired.length, shown: [paused.id, expired.id], hidden: [unseen1.id, unseen2.id] });
+    await qfc.expectRows('publicLinks', { count: 2, shown: [paused.id, expired.id], hidden: [unseen1.id, unseen2.id] });
 
     await qfc.clickCard('publicLinks', 'all');
     await qfc.expectCardSelected('publicLinks', 'expired', false);
     await qfc.expectCardSelected('publicLinks', 'paused', false);
     await qfc.expectCardSelected('publicLinks', 'all', true);
-    await qfc.expectRows('publicLinks', { count: expected.all.length, shown: ids });
+    await qfc.expectRows('publicLinks', { count: 4, shown: ids });
   });
 });

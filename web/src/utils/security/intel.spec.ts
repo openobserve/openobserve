@@ -6,18 +6,14 @@ import type { ClassifiedValue } from "@/services/securityIntel";
 import {
   expiresSoon,
   indicatorCell,
-  indicatorToRow,
   indicatorsFromCsv,
   indicatorsToCsv,
   intelTableName,
   isExpired,
   isIntelTable,
   parseCsv,
-  removalCells,
   rowColumns,
   rowToIndicator,
-  rowsToCsv,
-  rowsWithout,
 } from "./intel";
 
 const found = (indicator: string, type: ClassifiedValue["type"], duplicate = false) => ({
@@ -112,73 +108,12 @@ describe("expiry", () => {
   });
 });
 
-describe("rewriting a list", () => {
-  const stored = [
-    { _timestamp: 1, indicator: "1.2.3.4", type: "ip", extra: "keep me", severity: "high" },
-    { _timestamp: 1, indicator: "EVIL.com", type: "", extra: "", severity: "" },
-    { _timestamp: 1, indicator: "not an ioc", type: "", extra: "odd", severity: "" },
-    { _timestamp: 1, ioc: "2001:0DB8::1", extra: "x" },
-    { _timestamp: 1, indicator: "", type: "", extra: "", severity: "" },
-  ];
-  const classified = [
-    found("1.2.3.4", "ip"),
-    found("evil.com", "domain"),
-    null,
-    found("2001:db8::1", "ip"),
-    null,
-  ];
-
-  it("asks the server about each row's indicator cell", () => {
-    expect(removalCells(stored)).toEqual(["1.2.3.4", "EVIL.com", "not an ioc", "2001:0DB8::1", ""]);
-  });
-
-  it("removes only the matching row and keeps every other value as stored", () => {
-    const { kept, removed } = rowsWithout(
-      stored,
-      { type: "domain", indicator: "evil.com" },
-      classified,
-    );
-    expect(removed).toBe(1);
-    expect(kept).toEqual([
-      { indicator: "1.2.3.4", type: "ip", extra: "keep me", severity: "high" },
-      { indicator: "not an ioc", type: "", extra: "odd", severity: "" },
-      { ioc: "2001:0DB8::1", extra: "x" },
-    ]);
-  });
-
-  it("matches alternate columns by their canonical form", () => {
-    expect(rowsWithout(stored, { type: "ip", indicator: "2001:db8::1" }, classified).removed).toBe(
-      1,
-    );
-  });
-
-  it("writes every column, including ones this page does not know", () => {
-    const cols = rowColumns(stored);
-    expect(cols).toEqual(["indicator", "type", "extra", "severity", "ioc"]);
-    const csv = rowsToCsv(cols, [{ indicator: "a,b", extra: 'q"x' }]);
-    expect(parseCsv(csv)).toEqual([cols, ["a,b", "", 'q"x', "", ""]]);
-  });
-});
-
-describe("indicatorToRow", () => {
-  const ind = {
-    indicator: "1.2.3.4",
-    type: "ip" as const,
-    severity: "high" as const,
-    confidence: 80,
-    source: "s",
-    description: "",
-    addedAt: "2026-01-01",
-    expiresAt: "",
-  };
-  it("fills exactly the table's own columns", () => {
-    expect(indicatorToRow(ind, ["ioc", "analyst_note", "severity"])).toEqual({
-      ioc: "1.2.3.4",
-      analyst_note: "",
-      severity: "high",
-    });
-  });
-  it("refuses a table with nowhere to put the indicator", () => {
-    expect(indicatorToRow(ind, ["name", "city"])).toBeNull();
+describe("rowColumns", () => {
+  it("lists every stored column but the timestamp, in first-seen order", () => {
+    const stored = [
+      { _timestamp: 1, indicator: "1.2.3.4", type: "ip", extra: "keep me", severity: "high" },
+      { _timestamp: 1, ioc: "2001:0DB8::1", extra: "x" },
+    ];
+    expect(rowColumns(stored)).toEqual(["indicator", "type", "extra", "severity", "ioc"]);
   });
 });

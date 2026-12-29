@@ -35,14 +35,17 @@ pub const USAGE_STREAM: &str = "usage";
 pub const AUDIT_STREAM: &str = "audit";
 pub const STATS_STREAM: &str = "stats";
 pub const TRIGGERS_STREAM: &str = "triggers";
+/// SIEM detection runs, kept out of `triggers` so the whole stream can need Security read.
+pub const SIEM_TRIGGERS_STREAM: &str = "_o2_siem_triggers";
 pub const ERROR_STREAM: &str = "errors";
 pub const DATA_RETENTION_USAGE_STREAM: &str = "data_retention_usage";
 /// Every stream name O2 writes itself.
-pub const INTERNAL_STREAM_NAMES: [&str; 13] = [
+pub const INTERNAL_STREAM_NAMES: [&str; 14] = [
     USAGE_STREAM,
     AUDIT_STREAM,
     STATS_STREAM,
     TRIGGERS_STREAM,
+    SIEM_TRIGGERS_STREAM,
     ERROR_STREAM,
     DATA_RETENTION_USAGE_STREAM,
     "cloud_events",
@@ -103,7 +106,7 @@ pub fn is_feature_writer_stream(stream_name: &str) -> bool {
 ///
 /// Condition-bearing modules (alerts, derived streams, anomaly detection) use
 /// [`RunOutcome::Firing`] / [`RunOutcome::Normal`]; modules with no condition
-/// (reports, workflows, synthetics) use [`RunOutcome::Succeeded`].
+/// (reports, synthetics) use [`RunOutcome::Succeeded`].
 ///
 /// The legacy vocabulary is accepted on **read** via serde aliases so that
 /// `TriggerData` records written by an older build — which are read back as a
@@ -276,8 +279,6 @@ pub enum TriggerDataType {
     AnomalyDetection,
     #[serde(rename = "anomaly_detection_training")]
     AnomalyDetectionTraining,
-    #[serde(rename = "workflow")]
-    Workflow,
     #[serde(rename = "synthetics")]
     Synthetics,
     #[serde(rename = "slo")]
@@ -396,7 +397,7 @@ pub struct TriggerData {
     pub ack_source: Option<AckSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken_over_from: Option<String>,
-    /// Whether a firing tried a destination, workflow or incident notification; None on old rows.
+    /// Whether a firing tried a destination or incident notification; None on old rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_attempted: Option<bool>,
     /// Set when `suppress_repeats` withheld a notification that repeated the last delivered state.
@@ -1418,7 +1419,6 @@ mod run_outcome_tests {
 
         assert!(!TriggerDataType::Report.is_condition_bearing());
         assert!(!TriggerDataType::CachedReport.is_condition_bearing());
-        assert!(!TriggerDataType::Workflow.is_condition_bearing());
         assert!(!TriggerDataType::Synthetics.is_condition_bearing());
         assert!(!TriggerDataType::Backfill.is_condition_bearing());
         assert!(!TriggerDataType::AnomalyDetectionTraining.is_condition_bearing());
@@ -1491,10 +1491,6 @@ mod run_outcome_tests {
     fn test_normalize_legacy_completed_non_condition_module_is_succeeded() {
         assert_eq!(
             normalize_outcome("completed", &TriggerDataType::Report, None),
-            Some(RunOutcome::Succeeded)
-        );
-        assert_eq!(
-            normalize_outcome("completed", &TriggerDataType::Workflow, None),
             Some(RunOutcome::Succeeded)
         );
     }
@@ -1645,7 +1641,7 @@ mod run_outcome_tests {
 
     #[test]
     fn test_value_fields_are_optional_and_omitted_when_unset() {
-        // Non-condition modules (reports, workflows) have no values to record;
+        // Non-condition modules (reports) have no values to record;
         // the fields must not bloat every record.
         let td = TriggerData {
             module: TriggerDataType::Report,
@@ -1860,7 +1856,7 @@ mod tests {
 
     #[test]
     fn test_internal_stream_names_leave_is_internal_stream_unchanged() {
-        assert_eq!(INTERNAL_STREAM_NAMES.len(), 13);
+        assert_eq!(INTERNAL_STREAM_NAMES.len(), 14);
         for name in [
             ERROR_STREAM,
             STATS_STREAM,

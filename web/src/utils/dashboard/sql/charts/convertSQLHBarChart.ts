@@ -75,7 +75,7 @@ export function applyHBarChart(ctx: SQLContext): void {
   }
 
   // xAxisKeys will be 1
-  if (!panelSchema.config.trellis?.layout) {
+  if (!isTrellis) {
     const xAxisMaxLabel =
       calculateWidthText(
         xAxisKeys.reduce((str: any, it: any) => largestLabel(getAxisDataFromKey(it)), ""),

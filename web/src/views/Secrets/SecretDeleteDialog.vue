@@ -59,6 +59,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </p>
       </template>
       <p v-else-if="!refusal" class="text-text-body text-sm">{{ t("secrets.delete.message") }}</p>
+      <p
+        v-if="!usedBy && !refusal && isMetaOrg"
+        class="text-text-secondary text-xs"
+        data-test="secret-delete-platform-note"
+      >
+        {{ t("secrets.platform.deleteNote") }}
+      </p>
     </div>
   </ODialog>
 </template>
@@ -70,6 +77,7 @@ import { useMutation } from "@tanstack/vue-query";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import type { SecretItem, SecretUsedBy } from "@/services/secrets";
 import { deleteSecretMutation } from "@/services/secrets.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -85,6 +93,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const { isMetaOrg } = useIsMetaOrg();
 const orgId = useOrgId();
 const remove = useMutation(() => deleteSecretMutation(orgId.value));
 

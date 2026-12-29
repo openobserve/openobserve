@@ -2244,42 +2244,6 @@ export default defineComponent({
 
     function addErrorDiagnostics(ranges: any) {
       if (!monaco) return;
-      // const markers = [
-      //   {
-      //     resource: {
-      //       $mid: 1,
-      //       external: "inmemory://model/4",
-      //       path: "/4",
-      //       scheme: "inmemory",
-      //       authority: "model",
-      //     },
-      //     owner: "owner",
-      //     code: "MY_ERROR_CODE",
-      //     severity: monaco.MarkerSeverity.Error,
-      //     message: "Error: Something went wrong",
-      //     startLineNumber: 2,
-      //     startColumn: 1,
-      //     endLineNumber: 7,
-      //     endColumn: 1,
-      //   },
-      //   {
-      //     resource: {
-      //       $mid: 1,
-      //       external: "inmemory://model/4",
-      //       path: "/4",
-      //       scheme: "inmemory",
-      //       authority: "model",
-      //     },
-      //     owner: "owner",
-      //     code: "MY_ERROR_CODE",
-      //     severity: monaco.MarkerSeverity.Error,
-      //     message: "Error: Something went wrong",
-      //     startLineNumber: 8,
-      //     startColumn: 1,
-      //     endLineNumber: 13,
-      //     endColumn: 1,
-      //   },
-      // ];
 
       // Set markers to the model
       // monaco.editor.setModelMarkers(getModel(), "owner", markers);

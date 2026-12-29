@@ -1,30 +1,35 @@
 // A self-hosted enterprise server with O2_SLACK_ENABLED off shows no Slack anywhere (AC-1.4, AC-1.5, decision 2026-10-19).
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const { SlackPages, api } = require('../../pages/slackPages/index.js');
+const { getOrgIdentifier, isCloudEnvironment } = require('../utils/cloud-auth.js');
 
 const { BASE } = api;
 
-const ORG = process.env.ORGNAME || 'default';
+const ORG = getOrgIdentifier() || 'default';
+// Cloud test users are not members of _meta.
+const ORGS = isCloudEnvironment() ? [ORG] : [ORG, '_meta'];
 
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Slack turned off on the server', { tag: ['@slack', '@enterprise'] }, () => {
   let reason = null;
-  let buildType = null;
 
   test.beforeAll(async ({ playwright }) => {
     const request = await playwright.request.newContext();
     const config = await api.orgConfig(request, ORG);
-    reason = config.slack_disabled_reason ?? null;
-    buildType = config.build_type ?? null;
     await request.dispose();
+    if (typeof config.slack_enabled !== 'boolean') {
+      throw new Error(`GET /api/${ORG}/config has no boolean slack_enabled: ${JSON.stringify(config.slack_enabled)}`);
+    }
+    reason = config.slack_enabled ? null : config.slack_disabled_reason;
   });
 
+  // Settings, the resources list and the user menu all hide Slack for every disabled reason, not just the flag.
   test.beforeEach(() => {
-    test.skip(reason !== 'flag', `needs a server with O2_SLACK_ENABLED off; this one reports slack_disabled_reason=${reason}`);
+    test.skip(reason === null, `needs a server where Slack is off for ${ORG}; this one reports slack_enabled=true`);
   });
 
-  for (const org of [ORG, '_meta']) {
+  for (const org of ORGS) {
     test(`Settings in ${org} has no Slack entry and a Slack link lands on General`, async ({ page }) => {
       const slack = new SlackPages(page);
       await page.goto(`${BASE()}/web/settings/general?org_identifier=${org}`, { waitUntil: 'domcontentloaded' });
@@ -50,7 +55,6 @@ test.describe('Slack turned off on the server', { tag: ['@slack', '@enterprise']
   });
 
   test('the user menu has no Linked accounts while Slack is off', async ({ page }) => {
-    test.skip(buildType !== 'enterprise', `build_type is ${buildType}`);
     const slack = new SlackPages(page);
     await navigateToBase(page);
     await slack.linkedAccounts.profileMenu.click();

@@ -24,13 +24,13 @@ const isEmpty = (v: unknown) => v === "" || v === null || v === undefined;
 // `t` instance and builds the schema once in setup().
 export const makeGeneralSettingsSchema = (t: (_key: string) => string) =>
   z.object({
-    // Required (non-empty) and ≥ 0. 0 passes; empty fails as "required".
+    // Required (non-empty) and > 0: the server rejects 0. Empty fails as "required".
     scrape_interval: z
       .any()
       .refine((v) => !isEmpty(v), {
         message: t("settings.scrapeIntervalRequired"),
       })
-      .refine((v) => isEmpty(v) || (!Number.isNaN(Number(v)) && Number(v) >= 0), {
+      .refine((v) => isEmpty(v) || (!Number.isNaN(Number(v)) && Number(v) > 0), {
         message: t("settings.scrapeIntervalPositive"),
       }),
     // Optional — only range-checked (1000..1000000) when a value is present.

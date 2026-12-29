@@ -77,6 +77,12 @@ describe("AddEnrichmentTable.vue", () => {
   };
   const OIconStub = { name: "OIcon", template: "<i></i>", props: ["name", "size"] };
   const OSeparatorStub = { name: "OSeparator", template: "<hr />" };
+  const SecretPickerStub = {
+    name: "SecretPicker",
+    props: ["destinationUrl", "block", "suggestedName", "dataTest"],
+    emits: ["pick"],
+    template: `<button :data-test="dataTest + '-btn'" @click="$emit('pick', 'csv_token')" />`,
+  };
   // ODialog portals its body; the stub renders it inline so the real fields stay queryable.
   const ODialogStub = {
     name: "ODialog",
@@ -153,6 +159,7 @@ describe("AddEnrichmentTable.vue", () => {
           OButton: OButtonStub,
           OIcon: OIconStub,
           OSeparator: OSeparatorStub,
+          SecretPicker: SecretPickerStub,
         },
       },
     });
@@ -468,6 +475,58 @@ describe("AddEnrichmentTable.vue", () => {
       await flushPromises();
 
       expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    });
+  });
+
+  describe("Secret refs in the source URL", () => {
+    it("offers the secret picker on the URL field", async () => {
+      wrapper = createWrapper();
+      getForm(wrapper).setFieldValue("source", "url");
+      await flushPromises();
+      expect(wrapper.find('[data-test="add-enrichment-table-url-picker-btn"]').exists()).toBe(true);
+    });
+
+    it("saves a picked secret as a ref inside the URL", async () => {
+      wrapper = createWrapper();
+      const jsTransformService = (await import("@/services/jstransform")).default;
+      const createUrlSpy = vi.spyOn(jsTransformService, "create_enrichment_table_from_url");
+      const form = getForm(wrapper);
+      form.setFieldValue("source", "url");
+      form.setFieldValue("name", "test-table");
+      form.setFieldValue("url", "https://data.example.com/export?token=");
+      await flushPromises();
+      await wrapper.find('[data-test="add-enrichment-table-url-picker-btn"]').trigger("click");
+      await flushPromises();
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(createUrlSpy).toHaveBeenCalledWith(
+        "test-org-id",
+        "test-table",
+        "https://data.example.com/export?token={{secrets.CSV_TOKEN}}",
+        false,
+        false,
+        false,
+        false,
+      );
+    });
+
+    it("shows the store's refusal when the server rejects the ref", async () => {
+      wrapper = createWrapper();
+      const jsTransformService = (await import("@/services/jstransform")).default;
+      vi.spyOn(jsTransformService, "create_enrichment_table_from_url").mockRejectedValueOnce({
+        response: { status: 403, data: { message: "denied", secret_error: "use_denied" } },
+      });
+      const form = getForm(wrapper);
+      form.setFieldValue("source", "url");
+      form.setFieldValue("name", "test-table");
+      form.setFieldValue("url", "https://data.example.com/{{secrets.csv_token}}");
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: "error", message: "secrets.ref.error.useDenied" }),
+      );
     });
   });
 

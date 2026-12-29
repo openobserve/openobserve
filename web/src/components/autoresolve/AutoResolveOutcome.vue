@@ -59,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <OInlineNotice
-      v-if="error && !unreachable"
+      v-if="error && error !== unreachable"
       variant="error"
       wrap
       class="self-start"
@@ -141,9 +141,10 @@ const endedLine = computed(() => {
 
 const needs = computed(() => needsText(props.outcome.explanation, t));
 // Which MCP did not answer is what happened; the agent's words below are the detail.
-const unreachable = computed(
-  () => (props.outcome.mcp_unreachable && props.outcome.error?.trim()) || null,
-);
+const unreachable = computed(() => {
+  const { mcp_unreachable, mcp_unreachable_note, error } = props.outcome;
+  return mcp_unreachable ? mcp_unreachable_note?.trim() || error?.trim() || null : null;
+});
 
 const verdictLabel = computed(() => {
   if (props.cantFix) return t("autoresolve.state.cantFix");

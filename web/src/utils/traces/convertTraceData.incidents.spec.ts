@@ -17,7 +17,6 @@ import { describe, expect, it, vi } from "vitest";
 import "@/locales";
 import {
   convertServiceGraphToNetwork,
-  convertServiceGraphToTree,
   QUIET_EDGE_OPACITY,
   STILL_EDGE_CAP,
 } from "./convertTraceData";
@@ -166,11 +165,6 @@ describe("the ring of a node with no traffic", () => {
       expect(svgOf(dataOf("ledger").symbol)).toContain('stroke="#112233"');
       expect(svgOf(dataOf("ledger").symbol)).not.toContain("#445566");
       expect(svgOf(dataOf("web").symbol)).not.toContain('stroke="#112233"');
-      const tree = convertServiceGraphToTree(graph, "horizontal", false).options.series[0].data;
-      const flatten = (items: any[]): any[] =>
-        items.flatMap((i) => [i, ...flatten(i.children ?? [])]);
-      const ledger = flatten(tree).find((i) => i.name === "ledger");
-      expect(svgOf(ledger.symbol)).toContain('stroke="#112233"');
     } finally {
       root.removeProperty("--color-border-strong");
       root.removeProperty("--color-grey-400");

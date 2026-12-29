@@ -80,6 +80,15 @@ describe("pagerduty template", () => {
       }
     });
 
+    it("integration key validator accepts a secret reference", () => {
+      const validator = pagerdutyConfig.credentialFields.find(
+        (f) => f.key === "integrationKey",
+      )?.validator;
+      expect(validator?.("{{secrets.PD_KEY}}")).toBe(true);
+      expect(validator?.("{{secrets.PD-KEY}}")).not.toBe(true);
+      expect(validator?.("x{{secrets.PD_KEY}}")).not.toBe(true);
+    });
+
     it("has routing key field", () => {
       const routingKeyField = pagerdutyConfig.credentialFields.find(
         (f) => f.key === "integrationKey",

@@ -24,6 +24,7 @@ import {
   encodeGroupsSort,
   groupTerm,
   GROUPS_LIMIT,
+  isGroupableField,
   isTextType,
   quoteIdentifier,
   sparklinePlan,
@@ -258,5 +259,20 @@ describe("groups sort in the URL", () => {
     expect(decodeGroupsSort("duration:asc")).toBeNull();
     expect(decodeGroupsSort("p95:up")).toBeNull();
     expect(decodeGroupsSort(undefined)).toBeNull();
+  });
+});
+
+describe("isGroupableField", () => {
+  const config = { timestamp_column: "event_time", all_fields_name: "everything" };
+
+  it.each(["event_time", "everything", "_all", "_original", "_o2_ingest_ts"])(
+    "leaves out %s",
+    (name) => {
+      expect(isGroupableField(name, config)).toBe(false);
+    },
+  );
+
+  it.each(["service_name", "trace_id", "start_time", "_customer_tier"])("keeps %s", (name) => {
+    expect(isGroupableField(name, config)).toBe(true);
   });
 });

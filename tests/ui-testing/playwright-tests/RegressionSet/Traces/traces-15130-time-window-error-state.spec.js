@@ -3,6 +3,7 @@ const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { ingestSequencedErrorSpans } = require('../../utils/trace-ingestion.js');
 const { getAuthHeaders, getOrgIdentifier } = require('../../utils/cloud-auth.js');
+const { deleteStream } = require('../../utils/traces-api.js');
 
 const ERROR_SPANS = 90;
 const ERROR_FILTER = "span_status = 'ERROR'";
@@ -90,6 +91,10 @@ test.describe('Traces search window and error state (#15130, ENT#2805, ENT#2806)
     await pm.tracesPage.navigateToTracesUrlWithStream(stream);
     await pm.tracesPage.setTimeRange('15m');
     await pm.tracesPage.switchToSpansMode();
+  });
+
+  test.afterEach(async ({ page }) => {
+    await deleteStream(page.request, stream);
   });
 
   test('a relative saved view with old stored times puts the RED charts on a fresh window', {

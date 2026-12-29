@@ -33,6 +33,8 @@ export interface CatalogItem {
   icon: IconName;
   /** Id given to the first instance; later ones get a numeric suffix. */
   idHint?: string;
+  /** Left out of the palette; kept so an existing config that uses it still gets its name and icon. */
+  hidden?: true;
   defaults: Record<string, string>;
 }
 
@@ -170,7 +172,8 @@ export const CATALOG: CatalogItem[] = [
     username: "root",
     password: "${env:MYSQL_PASSWORD}",
   }),
-  p("batch", "Batch", "inventory-2", { timeout: "5s", send_batch_size: "8192" }),
+  // Deprecated upstream: exporters batch in sending_queue instead.
+  p("batch", "Batch", "inventory-2", { timeout: "5s", send_batch_size: "8192" }, { hidden: true }),
   p("memory_limiter", "Memory limiter", "memory", {
     check_interval: "1s",
     limit_mib: "400",
@@ -232,10 +235,16 @@ export const CATALOG: CatalogItem[] = [
     endpoint: "otel-gateway:4317",
     "tls.insecure": "false",
     "headers.Authorization": "${env:OTLP_TOKEN}",
+    "sending_queue.sizer": "items",
+    "sending_queue.queue_size": "1000000",
+    "sending_queue.batch.flush_timeout": "5s",
   }),
   e("otlphttp", "OTLP HTTP", "cloud-upload", {
     endpoint: "https://collector.example.com",
     "headers.Authorization": "${env:OTLP_TOKEN}",
+    "sending_queue.sizer": "items",
+    "sending_queue.queue_size": "1000000",
+    "sending_queue.batch.flush_timeout": "5s",
   }),
   e(
     "openobserve",
@@ -245,6 +254,9 @@ export const CATALOG: CatalogItem[] = [
       endpoint: "${env:O2_ENDPOINT}",
       "headers.Authorization": "${env:O2_TOKEN}",
       "headers.stream-name": "default",
+      "sending_queue.sizer": "items",
+      "sending_queue.queue_size": "1000000",
+      "sending_queue.batch.flush_timeout": "5s",
     },
     { type: "otlphttp", idHint: "otlphttp/openobserve" },
   ),

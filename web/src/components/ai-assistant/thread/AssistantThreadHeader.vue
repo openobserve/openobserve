@@ -714,10 +714,6 @@ function toggleHistory(): void {
   else openChats();
 }
 
-function focusBack(): void {
-  (backButton.value?.$el as HTMLElement | undefined)?.focus();
-}
-
 // The bar's own width, since 24 rem is a container's width and this row sits inside its padding.
 function barEl(): HTMLElement | null {
   return root.value?.parentElement ?? root.value;
@@ -749,12 +745,9 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
-  toggleHistory,
   startRename,
-  askNew,
   focusChats,
   focusActions,
-  focusBack,
   openChats,
 });
 </script>

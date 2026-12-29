@@ -116,6 +116,7 @@ function resetToDefault(): void {
         :aria-label="t('components.table.columnToggle.toggleVisibilityAria')"
         aria-multiselectable="true"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the checkbox inside -->
         <li
           v-for="col in toggleableColumns"
           :key="col.id"

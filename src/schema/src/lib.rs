@@ -206,7 +206,7 @@ pub async fn save_stream_settings(
 /// the unconditional cache insert in `handle_diff_schema`, the read and the insert are not atomic:
 /// a write or delete that commits in between, and that the watcher has already applied, can be
 /// overwritten here until the stream's next write. Other nodes catch up only through the watcher.
-async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type: StreamType) {
+pub async fn refresh_local_stream_cache(org_id: &str, stream_name: &str, stream_type: StreamType) {
     let schema = match infra::schema::get_from_db(org_id, stream_name, stream_type).await {
         Ok(schema) => schema,
         Err(e) => {

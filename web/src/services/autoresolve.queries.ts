@@ -20,6 +20,7 @@ import autoresolve, {
   type AutoResolveLinkKind,
   type AutoResolveReplanInput,
   type AutoResolveRun,
+  type AutoResolveRunOn,
   type AutoResolveSaved,
   type AutoResolveSavedEdit,
   type AutoResolveSavedInput,
@@ -119,6 +120,7 @@ export const autoresolveIncidentQuery = (org: string, incidentId: string) =>
         run: data?.run ?? null,
         related: data?.related ?? [],
         suggested_goal: data?.suggested_goal ?? null,
+        prior_analysis: data?.prior_analysis === true,
         home_incident_id: data?.home_incident_id ?? null,
         runs: data?.runs ?? [],
         entities: data?.entities ?? [],
@@ -268,9 +270,9 @@ export const removeAutoResolveSavedTriggerMutation = (org: string) =>
     meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
   });
 
-/** With `incidentId` every run it starts is that incident's run. */
-export const runAutoResolveSavedMutation = (org: string, incidentId?: string) =>
+/** With `on` every run it starts is a run on that alert or incident. */
+export const runAutoResolveSavedMutation = (org: string, on?: AutoResolveRunOn) =>
   mutationOptions({
-    mutationFn: async (id: string) => (await autoresolve.runSaved(org, id, incidentId)).data,
+    mutationFn: async (id: string) => (await autoresolve.runSaved(org, id, on)).data,
     meta: { invalidates: [autoresolveKeys.all(org)], silentError: true },
   });

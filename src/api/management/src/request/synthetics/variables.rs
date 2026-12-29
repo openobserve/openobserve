@@ -700,17 +700,16 @@ async fn authorized_environment(
     let Some(record) = resolve_environment(org_id, env).await? else {
         // A 404 only for callers the router would have let through, so a name is not probed.
         #[cfg(feature = "enterprise")]
-        if !allowed(org_id, user_id, env, method).await {
-            return Err(forbidden_environment(env));
-        }
+        environment_access(allowed(org_id, user_id, env, method).await, env)?;
         return Err(MetaHttpResponse::not_found("environment not found"));
     };
     // Global reads are open (design §7), as on `/synthetics/variables`.
     #[cfg(feature = "enterprise")]
-    if !(record.is_global && method == "GET")
-        && !allowed(org_id, user_id, record.fga_key(), method).await
-    {
-        return Err(forbidden_environment(&record.name));
+    if !(record.is_global && method == "GET") {
+        environment_access(
+            allowed(org_id, user_id, record.fga_key(), method).await,
+            &record.name,
+        )?;
     }
     #[cfg(not(feature = "enterprise"))]
     let _ = (user_id, method);
@@ -718,8 +717,13 @@ async fn authorized_environment(
 }
 
 #[cfg(feature = "enterprise")]
-async fn allowed(org_id: &str, user_id: &str, key: &str, method: &str) -> bool {
-    openobserve_core::auth::check_permissions(
+async fn allowed(
+    org_id: &str,
+    user_id: &str,
+    key: &str,
+    method: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    openobserve_core::auth::try_check_permissions(
         key,
         org_id,
         user_id,
@@ -733,9 +737,16 @@ async fn allowed(org_id: &str, user_id: &str, key: &str, method: &str) -> bool {
     .await
 }
 
-#[cfg(feature = "enterprise")]
-fn forbidden_environment(name: &str) -> Response {
-    MetaHttpResponse::forbidden(format!("Forbidden: no access to environment '{name}'"))
+/// 403 for a deny, 503 for an OpenFGA outage, so an outage is not reported as a missing grant.
+#[cfg(any(feature = "enterprise", test))]
+fn environment_access(
+    answer: Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable>,
+    name: &str,
+) -> Result<(), Response> {
+    openobserve_core::authz::unavailable::require_permission(
+        answer,
+        &format!("Forbidden: no access to environment '{name}'"),
+    )
 }
 
 /// 409 for a taken name or the reference guard, like a delete, so the client can confirm or rename.
@@ -1199,5 +1210,18 @@ mod tests {
             .map(|e| e.name)
             .collect();
         assert_eq!(names, ["global", "staging"]);
+    }
+
+    #[test]
+    fn an_environment_check_answers_ok_403_or_503() {
+        use openobserve_core::authz::unavailable::{AUTHZ_HEADER, UnavailableReason};
+
+        assert!(environment_access(Ok(true), "staging").is_ok());
+        let denied = environment_access(Ok(false), "staging").unwrap_err();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let outage =
+            environment_access(Err(UnavailableReason::Timeout.into()), "staging").unwrap_err();
+        assert_eq!(outage.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(outage.headers()[AUTHZ_HEADER], "unavailable");
     }
 }

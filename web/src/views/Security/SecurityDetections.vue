@@ -9,6 +9,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -41,6 +42,10 @@ import SecurityNewDetectionDialog, {
   type NewDetectionPreset,
 } from "@/components/security/SecurityNewDetectionDialog.vue";
 import SecurityDetectionExceptions from "@/components/security/SecurityDetectionExceptions.vue";
+import SecurityDetectionAutoResolve from "@/components/security/SecurityDetectionAutoResolve.vue";
+import AlertListAutoResolveChip from "@/components/alerts/AlertListAutoResolveChip.vue";
+import { useDetectionAutoResolve } from "@/composables/security/useDetectionAutoResolve";
+import type { AlertAutoResolveTarget } from "@/utils/autoresolve/alertAutoResolve";
 import SecurityTuningDrawer from "@/components/security/SecurityTuningDrawer.vue";
 import alertsService from "@/services/alerts";
 import {
@@ -64,10 +69,14 @@ import {
   toneOfSigmaLevel,
   type SeverityTone,
 } from "@/utils/security/severity";
-import { b64EncodeUnicode, formatEventCount } from "@/utils/formatters";
+import { b64EncodeUnicode, formatEventCount, uiIntlLocale } from "@/utils/formatters";
 import { displayOrder, positionOf, stepRow, type NavTable } from "@/utils/security/recordNav";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { matchesAnyKey } from "@/utils/filterKeys";
+import { useQuery } from "@tanstack/vue-query";
+import { caseStatsQuery } from "@/services/securityCases.queries";
+import type { DetectionVerdicts, StatsWindow } from "@/services/securityCases";
+import { MIN_FP_SAMPLE, fpRateOf, fpRateSortValue } from "@/utils/security/cases";
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -76,7 +85,14 @@ const router = useRouter();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
 const { confirm } = useConfirmDialog();
 // Creating, editing and running detections is authoring (POST); deleting one is admin (DELETE).
-const { loaded: accessLoaded, canAuthor, canAdmin } = useSecurityAccess();
+const { loaded: accessLoaded, canEnter, canAuthor, canAdmin } = useSecurityAccess();
+const {
+  shown: autoResolveShown,
+  savedFor: autoResolvesOf,
+  confirmDelete: confirmAutoResolveDelete,
+} = useDetectionAutoResolve(canAuthor);
+/** The detection drawer is wider than the other Security drawers, so its seven tabs fit at 1440 px. */
+const DRAWER_WIDTH = 56;
 
 const {
   rows,
@@ -173,6 +189,8 @@ interface Row {
   lastOutcome: string;
   schedule: string;
   isSiem: boolean;
+  /** Verdicts on its cases closed in the FP window; absent when none closed. */
+  verdicts: DetectionVerdicts | null;
   entry: DetectionRow;
 }
 
@@ -191,6 +209,21 @@ function scheduleOf(alert: Record<string, any>): string {
   const tc = alert.trigger_condition;
   if (!tc?.frequency || !tc?.period) return "—";
   return t("siem.detections.scheduleValue", { every: tc.frequency, over: tc.period });
+}
+
+// A month, so most detections have the five verdicts their rate needs.
+const FP_WINDOW: StatsWindow = "30d";
+const verdictStats = useQuery(() => ({
+  ...caseStatsQuery(orgId.value, FP_WINDOW, true),
+  enabled: !!orgId.value && canEnter.value,
+}));
+const percent = computed(
+  () => new Intl.NumberFormat(uiIntlLocale(), { style: "percent", maximumFractionDigits: 0 }),
+);
+// Only the button re-reads the verdicts: mount and org changes already start the query.
+function refreshAll() {
+  void verdictStats.refetch();
+  void refresh();
 }
 
 const scoped = computed<Row[]>(() =>
@@ -214,6 +247,7 @@ const scoped = computed<Row[]>(() =>
       lastOutcome: String(alert.last_outcome ?? ""),
       schedule: scheduleOf(alert),
       isSiem: entry.meta.isSiem,
+      verdicts: (alert.id && verdictStats.data.value?.by_detection?.[String(alert.id)]) || null,
       entry,
     };
   }),
@@ -360,6 +394,18 @@ const columns = computed<OTableColumnDef<Row>[]>(() => [
     sortable: true,
   },
   {
+    id: "fpRate",
+    header: t("siem.detections.column.fpRate"),
+    accessorFn: (r) => fpRateSortValue(r.verdicts),
+    size: 150,
+    hideable: true,
+    sortable: true,
+    meta: {
+      align: "right",
+      headerTooltip: t("siem.detections.fpRate.hint", { min: MIN_FP_SAMPLE }),
+    },
+  },
+  {
     id: "lastRun",
     header: t("siem.detections.column.lastRun"),
     accessorKey: "lastRunUs",
@@ -418,11 +464,16 @@ async function toggleRule(row: Row) {
 async function deleteRule(row: Row) {
   const alert = row.entry.alert;
   if (!alert.id || !canAdmin.value) return;
-  const ok = await confirm({
-    title: t("siem.detections.deleteTitle"),
-    message: t("siem.detections.deleteMessage", { name: alert.name }),
-    confirmLabel: t("siem.detections.delete"),
-  });
+  const ok = await confirmAutoResolveDelete(
+    [{ alertId: String(alert.id), title: row.title }],
+    (warning) =>
+      confirm({
+        title: t("siem.detections.deleteTitle"),
+        message: t("siem.detections.deleteMessage", { name: alert.name }),
+        confirmLabel: t("siem.detections.delete"),
+        warning,
+      }),
+  );
   if (!ok) return;
   try {
     await alertsService.delete_by_alert_id(orgId.value, alert.id, alert.folder_id);
@@ -507,11 +558,16 @@ async function bulkToggle(enable: boolean) {
 async function bulkDelete() {
   const rows = selectedRows.value.filter((r) => r.entry.alert.id);
   if (!canAdmin.value || !rows.length) return;
-  const ok = await confirm({
-    title: t("siem.detections.bulk.deleteTitle", { n: rows.length }, rows.length),
-    message: t("siem.detections.bulk.deleteMessage", { n: rows.length }, rows.length),
-    confirmLabel: t("siem.detections.delete"),
-  });
+  const ok = await confirmAutoResolveDelete(
+    rows.map((r) => ({ alertId: String(r.entry.alert.id), title: r.title })),
+    (warning) =>
+      confirm({
+        title: t("siem.detections.bulk.deleteTitle", { n: rows.length }, rows.length),
+        message: t("siem.detections.bulk.deleteMessage", { n: rows.length }, rows.length),
+        confirmLabel: t("siem.detections.delete"),
+        warning,
+      }),
+  );
   if (!ok) return;
   bulkBusy.value = true;
   try {
@@ -546,6 +602,11 @@ function openDrawer(row: Row) {
   if (!selectedId.value) analytics.track("security_detail_opened", { view: "detections" });
   selectedId.value = row.id;
   router.replace({ query: { ...route.query, detection: row.id } });
+}
+/** The list's AutoResolve chip opens the drawer on what it counts. */
+function openResponse(row: Row) {
+  drawerTab.value = "response";
+  openDrawer(row);
 }
 function closeDrawer() {
   selectedId.value = null;
@@ -608,6 +669,7 @@ async function loadHistory(alertId: string) {
   const end = Date.now() * 1000;
   try {
     const res = await alertsService.getHistory(orgId.value, {
+      siem: true,
       alert_id: alertId,
       start_time: String(end - HISTORY_DAYS * 86_400_000_000),
       end_time: String(end),
@@ -659,7 +721,22 @@ const drawerTabs = computed<RecordTab[]>(() => [
         },
       ]
     : []),
+  ...(autoResolveShown.value
+    ? [{ name: "response", label: t("siem.cases.tab.response"), icon: "auto-fix-high" as const }]
+    : []),
 ]);
+
+// A detection opens cases unless its alert says otherwise; the list row may not carry the flag.
+const autoResolveTarget = computed<AlertAutoResolveTarget | null>(() => {
+  const alert = selected.value?.entry.alert;
+  if (!alert?.id) return null;
+  return {
+    id: String(alert.id),
+    name: String(alert.name ?? ""),
+    creates_incident: alert.creates_incident !== false,
+    unsupported: !!alert.is_real_time || alert.alert_type === "Composite",
+  };
+});
 
 const drawerFacts = computed<RecordFact[]>(() => {
   const row = selected.value;
@@ -777,6 +854,7 @@ const existingNames = computed(() => rows.value.map((r) => String(r.alert.name ?
 const showNew = ref(false);
 // `?tuning=allowlists` comes from the bulk-install prompt, so the allowlists open on arrival.
 const showTuning = ref(route.query.tuning === "allowlists");
+const tuningAdd = ref(false);
 const detectionNames = computed<Record<string, string>>(() =>
   Object.fromEntries(
     rows.value
@@ -851,6 +929,41 @@ onMounted(() => {
 });
 // A deep link opens the dialog only once the grant is known, so an author is not refused while it loads.
 watch(accessLoaded, (ready) => ready && openFromQuery(), { immediate: true });
+
+// A Command K pick waits for the grant, as a deep link does; a reader gets what the disabled buttons give.
+const palettePick = ref<"detection" | "allowlist" | null>(null);
+const palette = { routeName: () => route.name };
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "detection"),
+  palette,
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "allowlist"),
+  {
+    ...palette,
+    action: "addAllowlist",
+  },
+);
+watch(
+  [palettePick, accessLoaded],
+  ([wanted, ready]) => {
+    if (!wanted || !ready) return;
+    palettePick.value = null;
+    if (wanted === "detection") openNew();
+    else if (canAuthor.value) {
+      tuningAdd.value = true;
+      showTuning.value = true;
+    }
+  },
+  { immediate: true },
+);
+watch(showTuning, (open) => {
+  if (!open) tuningAdd.value = false;
+});
 watch(orgId, () => void refresh());
 </script>
 
@@ -917,7 +1030,7 @@ watch(orgId, () => void refresh());
       >
         <template #toolbar>
           <div class="contents">
-            <div class="w-40 shrink-0">
+            <div class="w-40 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.severityFilter')"
                 :model-value="severity"
@@ -957,7 +1070,7 @@ watch(orgId, () => void refresh());
             icon-left="refresh"
             :loading="loading"
             data-test="security-detections-refresh"
-            @click="refresh"
+            @click="refreshAll"
           >
             <OTooltip side="bottom" :content="t('siem.detections.refresh')" />
           </OButton>
@@ -1027,6 +1140,13 @@ watch(orgId, () => void refresh());
             >
               <OTooltip :content="t('siem.detections.notifyFailingHint')" />
             </OIcon>
+            <AlertListAutoResolveChip
+              v-if="autoResolveShown"
+              detection
+              :saved="autoResolvesOf(row.entry.alert)"
+              data-test="security-detections-autoresolve-chip"
+              @open="openResponse(row)"
+            />
           </div>
         </template>
         <template #cell-stream="{ row }">
@@ -1060,6 +1180,36 @@ watch(orgId, () => void refresh());
             <OTimeCell :value="row.lastFiredUs" unit="us" class="text-xs" />
           </div>
           <span v-else class="text-text-secondary">{{ firingsLoading ? "…" : "—" }}</span>
+        </template>
+        <template #cell-fpRate="{ row }">
+          <span
+            v-if="fpRateOf(row.verdicts) !== null"
+            class="tabular-nums"
+            :data-test="`security-detections-fp-rate-${row.id}`"
+            >{{ percent.format(fpRateOf(row.verdicts) ?? 0)
+            }}<OTooltip
+              :content="
+                t('siem.detections.fpRate.detail', {
+                  fp: row.verdicts?.fp ?? 0,
+                  total: row.verdicts?.total ?? 0,
+                })
+              "
+          /></span>
+          <span
+            v-else-if="row.verdicts?.total"
+            class="text-text-secondary text-xs"
+            :data-test="`security-detections-fp-rate-${row.id}`"
+            >{{ t("siem.detections.fpRate.tooFew")
+            }}<OTooltip
+              :content="
+                t(
+                  'siem.detections.fpRate.tooFewHint',
+                  { n: row.verdicts.total, min: MIN_FP_SAMPLE },
+                  row.verdicts.total,
+                )
+              "
+          /></span>
+          <span v-else class="text-text-secondary">—</span>
         </template>
         <template #cell-lastRun="{ row }">
           <div v-if="row.lastRunUs" class="flex min-w-0 items-center gap-2">
@@ -1119,6 +1269,7 @@ watch(orgId, () => void refresh());
       :index="selectedIndex"
       :total="filtered.length"
       :share-url="shareUrl"
+      :width="DRAWER_WIDTH"
       data-test="security-detection-drawer"
       @close="closeDrawer"
       @prev="step(-1)"
@@ -1340,6 +1491,14 @@ watch(orgId, () => void refresh());
         />
       </template>
 
+      <template #tab-response>
+        <SecurityDetectionAutoResolve
+          v-if="autoResolveTarget"
+          :alert="autoResolveTarget"
+          :can-act="canAuthor"
+        />
+      </template>
+
       <template #footer>
         <OButton
           v-if="canAdmin"
@@ -1390,6 +1549,7 @@ watch(orgId, () => void refresh());
     <SecurityTuningDrawer
       v-if="showTuning"
       v-model:open="showTuning"
+      :add-allowlist="tuningAdd"
       :org-id="orgId"
       :can-author="canAuthor"
       :can-admin="canAdmin"

@@ -165,14 +165,13 @@ export const createAlertSettingsSchema = (t: Translator, isRealTime: boolean) =>
       ? z.unknown().optional()
       : z.object({ pendingPeriod: makePendingPeriodSchema(t) }).optional(),
     destinations: z.array(z.string()).optional(),
-    workflows: z.array(z.string()).optional(),
     creates_incident: alertSettingsCreatesIncidentSchema,
-    incident_title_template: alertSettingsIncidentTitleTemplateSchema,
+    incident_title_template: isRealTime
+      ? z.unknown().optional()
+      : alertSettingsIncidentTitleTemplateSchema,
     notify_on_recovery: alertSettingsNotifyOnRecoverySchema,
     recovery_destinations: alertSettingsRecoveryDestinationsSchema,
     warning_destinations: alertSettingsWarningDestinationsSchema,
     keep_firing_for: isRealTime ? z.unknown().optional() : makeKeepFiringForSchema(t),
     suppress_repeats: alertSettingsSuppressRepeatsSchema,
   });
-
-export type AlertSettingsForm = z.infer<ReturnType<typeof createAlertSettingsSchema>>;

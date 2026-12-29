@@ -31,7 +31,7 @@ export interface CaseSettings {
   auto_close_days: number;
   /** Days without an alert before an unowned P3/P4 case closes on its own; 0 never closes one. */
   auto_close_low_priority_days?: number;
-  /** Superseded by each detection's span; sent back unchanged. */
+  /** Minutes within which a second detection on an entity joins its case; 0 opens one per detection. */
   group_window_minutes: number;
   /** Hours without an alert before Last seen reads "No new alerts"; display only. */
   quiet_after_hours?: number;
@@ -41,6 +41,8 @@ export interface CaseSettings {
   promote_after_evaluations?: number;
   /** Hours those evaluations must span, so one burst never splits an entity out. */
   promote_after_hours?: number;
+  /** How a detection without its own grouping files cases; null is Automatic. */
+  default_grouping?: "entity" | "detection" | null;
 }
 
 /** What an escalation did: the incident the case is linked to, and whether it was just opened. */
@@ -178,6 +180,13 @@ export interface BulkCaseResult {
   results?: { id: string; outcome: BulkOutcome; priority?: CasePriority; error?: string }[];
 }
 
+/** A person a case can be assigned to. */
+export interface CaseAssignee {
+  email: string;
+  first_name: string;
+  last_name: string;
+}
+
 export interface CaseMerge {
   target_id: string;
   source_ids: string[];
@@ -203,6 +212,51 @@ export interface Suppression {
   created_by: string;
   created_at: number;
   case_id?: string;
+}
+
+/** The span SOC metrics are read over. */
+export type StatsWindow = "24h" | "7d" | "30d";
+
+/** Whole seconds; all null when no case was counted. */
+export interface DurationSummary {
+  count: number;
+  median_seconds: number | null;
+  p90_seconds: number | null;
+  mean_seconds: number | null;
+}
+
+/** Verdicts on one detection's cases closed in the window; `total` also counts stale verdicts. */
+export interface DetectionVerdicts {
+  fp: number;
+  tp: number;
+  benign: number;
+  total: number;
+  fp_rate: number | null;
+}
+
+export interface SecurityCaseStats {
+  window: StatsWindow;
+  /** Microseconds. */
+  from: number;
+  to: number;
+  /** Case creation to the first person acting on it, of cases first acted on in the window. */
+  mtta: DurationSummary;
+  /** Case creation to close, of cases closed in the window. */
+  mttr: DurationSummary;
+  open: {
+    total: number;
+    by_status: Record<string, number>;
+    by_severity: Record<string, number>;
+    oldest_age_seconds: number | null;
+    median_age_seconds: number | null;
+  };
+  closed: {
+    total: number;
+    by_verdict: Record<string, number>;
+    by_severity: Record<string, number>;
+  };
+  /** By detection id; only when asked for. */
+  by_detection?: Record<string, DetectionVerdicts>;
 }
 
 /** Query-string form of a search: lists comma-joined, empty filters left out. */
@@ -260,6 +314,7 @@ const securityCases = {
       ...body,
       ids: body.ids.slice(0, MAX_BULK_IDS),
     }),
+  listAssignees: (org: string) => http().get<CaseAssignee[]>(`/api/${org}/security/assignees`),
   mergeCases: (org: string, body: CaseMerge) =>
     http().post<Incident>(`/api/${org}/security/cases/merge`, body),
   suppress: (org: string, body: SuppressFromCase) =>
@@ -271,6 +326,10 @@ const securityCases = {
   getSettings: (org: string) => http().get<CaseSettings>(`/api/${org}/security/cases/settings`),
   updateSettings: (org: string, settings: CaseSettings) =>
     http().put<CaseSettings>(`/api/${org}/security/cases/settings`, settings),
+  stats: (org: string, window: StatsWindow, detections = false) =>
+    http().get<SecurityCaseStats>(`/api/${org}/security/cases/stats`, {
+      params: { window, ...(detections ? { detections: true } : {}) },
+    }),
   escalate: (org: string, caseId: string, body: EscalateRequest) =>
     http().post<EscalateResult>(
       `/api/${org}/security/cases/${encodeURIComponent(caseId)}/escalate`,

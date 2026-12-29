@@ -31,7 +31,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Form Body -->
     <OForm :form="form" v-slot="{ isSubmitting }" class="flex min-h-0 flex-1 flex-col">
       <ConstrainedPage size="md" align="left" :padded="false" class="min-h-0 flex-1">
-        <div class="flex flex-col gap-6 px-3 py-3">
+        <div
+          class="flex flex-col gap-6 px-3 py-3"
+          :inert="isLoadingModel || undefined"
+          :aria-busy="isLoadingModel ? 'true' : undefined"
+          data-test="model-pricing-editor-form-body"
+        >
           <OFormSection
             variant="plain"
             :title="t('modelPricing.modelDetails')"
@@ -305,7 +310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- Key by INDEX to match the index-based field names — see the
                          price-row comment below for why a stable-id key breaks binding. -->
                     <div v-for="(win, winIdx) in tierWindows(tier)" :key="winIdx" class="py-0.5">
-                      <div class="flex flex-nowrap items-end gap-2">
+                      <div class="flex flex-nowrap items-end gap-2 max-md:flex-wrap">
                         <div class="w-35 shrink-0">
                           <OFormTime
                             :name="`tiers[${idx}].utc_windows[${winIdx}].start`"
@@ -426,6 +431,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="h-auto! gap-1.5! rounded-full! px-3.5! py-1.25! text-xs! font-medium!"
                       :data-test="`model-pricing-tier-template-btn-${idx}-${tpl.name.toLowerCase()}`"
                       @click="applyTemplate(idx, tpl.keys)"
+                      :aria-keyshortcuts="isTemplateActive(idx, tpl.keys) ? 'Delete' : undefined"
+                      @keydown.delete.prevent="
+                        isTemplateActive(idx, tpl.keys) && clearTemplate(idx, tpl.keys)
+                      "
                     >
                       <template #icon-left>
                         <span
@@ -434,6 +443,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         />
                       </template>
                       {{ tpl.name }}
+                      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse target inside the button; Delete or Backspace on the focused button clears the template -->
                       <span
                         v-if="isTemplateActive(idx, tpl.keys)"
                         class="ms-0.5 text-sm leading-none opacity-75 hover:opacity-100"
@@ -638,7 +648,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="primary"
           size="sm-action"
           type="submit"
-          :loading="isSubmitting"
+          :loading="isSubmitting || isLoadingModel"
           data-test="model-pricing-editor-save-btn"
         >
           {{ t("modelPricing.save") }}
@@ -782,6 +792,8 @@ const saveModelPricing = useMutation(() => saveModelPricingMutation(orgIdentifie
 const modelPricingSchema = makeModelPricingSchema(t);
 
 const isEdit = computed(() => !!route.query.id && route.query.duplicate !== "true");
+// An edit or a duplicate is locked from the first render until the saved model is in the form.
+const isLoadingModel = ref(!!route.query.id);
 const headerTitle = computed(() =>
   isEdit.value ? t("modelPricing.editTitle") : t("modelPricing.newTitle"),
 );
@@ -1378,6 +1390,7 @@ function notifyError(prefix: string, e: any) {
 // `value` is the raw form value (per-million ROW shape); convert to the API
 // (per-token MAP) shape for the payload.
 async function save(value?: ModelPricingForm) {
+  if (isLoadingModel.value) return;
   const tiers = (value?.tiers ?? formTiers.value) as any[];
 
   // Draft-row guards: a non-empty draft key must be a valid usage key; a draft
@@ -1520,7 +1533,7 @@ const pricingDraft = useEditorDraft<ModelPricingForm>({
   },
 });
 
-onBeforeMount(async () => {
+const openModel = async () => {
   const id = route.query.id as string | undefined;
   const isDuplicate = route.query.duplicate === "true";
 
@@ -1562,5 +1575,11 @@ onBeforeMount(async () => {
     }
   }
   await pricingDraft.start();
-});
+};
+
+onBeforeMount(() =>
+  openModel().finally(() => {
+    isLoadingModel.value = false;
+  }),
+);
 </script>

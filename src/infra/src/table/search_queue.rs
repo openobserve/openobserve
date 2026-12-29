@@ -128,6 +128,15 @@ pub async fn count_all_levels_on<C: ConnectionTrait>(
     user_id: Option<&str>,
     search_type: Option<&str>,
 ) -> Result<QueueCounts, errors::Error> {
+    #[derive(Debug, FromQueryResult)]
+    struct CountResult {
+        global_count: Option<i64>,
+        org_count: Option<i64>,
+        user_count: Option<i64>,
+        type_count: Option<i64>,
+        type_org_count: Option<i64>,
+    }
+
     let sql = "SELECT
             COUNT(*) as global_count,
             SUM(CASE WHEN org_id = $1 THEN 1 ELSE 0 END) as org_count,
@@ -137,15 +146,6 @@ pub async fn count_all_levels_on<C: ConnectionTrait>(
         FROM search_queue
         WHERE work_group = $7
         LIMIT 1";
-
-    #[derive(Debug, FromQueryResult)]
-    struct CountResult {
-        global_count: Option<i64>,
-        org_count: Option<i64>,
-        user_count: Option<i64>,
-        type_count: Option<i64>,
-        type_org_count: Option<i64>,
-    }
 
     let org = org_id.unwrap_or("");
     let search_type = search_type.unwrap_or("");

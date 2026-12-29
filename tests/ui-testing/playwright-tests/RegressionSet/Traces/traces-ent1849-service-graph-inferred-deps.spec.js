@@ -31,9 +31,16 @@ const {
 const TOPOLOGY_WAIT_MS = 480000;
 const TOPOLOGY_POLL_MS = 15000;
 
-// Named so a failure says which dependency went missing.
-const EXPECTED_DATASTORES = ['cart', 'orders'];
-const EXPECTED_QUEUE = 'checkout.events';
+// Run-unique names: nodes left by an earlier run or another shard must not satisfy the poll.
+const RUN = Math.random().toString(36).slice(2, 8);
+const CALLER = `checkout-service-${RUN}`;
+const EXPECTED_DATASTORES = [`cart-${RUN}`, `orders-${RUN}`];
+const EXPECTED_QUEUE = `checkout.events-${RUN}`;
+const DEPENDENCIES = [
+  { name: EXPECTED_DATASTORES[0], system: 'redis', host: 'redis.internal', kind: 'database' },
+  { name: EXPECTED_DATASTORES[1], system: 'mysql', host: 'mysql.internal', kind: 'database' },
+  { name: EXPECTED_QUEUE, system: 'kafka', kind: 'queue' },
+];
 
 async function pollForInferredNodes(pm, names) {
   const deadline = Date.now() + TOPOLOGY_WAIT_MS;
@@ -65,7 +72,7 @@ test.describe('Service Graph — uninstrumented dependencies', { tag: '@enterpri
       // (the plain OTel database convention, which takes the staged path).
       const traces = [];
       for (let i = 0; i < 6; i++) {
-        traces.push(generateUninstrumentedDependencyTrace({ peerService: i % 2 === 0 }));
+        traces.push(generateUninstrumentedDependencyTrace({ clientService: CALLER, dependencies: DEPENDENCIES, peerService: i % 2 === 0 }));
       }
       const result = await ingestTraces(page, traces, { delayMs: 50 });
       expect(result.successful, 'all fixture traces must ingest').toBe(traces.length);
@@ -130,7 +137,7 @@ test.describe('Service Graph — uninstrumented dependencies', { tag: '@enterpri
     for (const name of EXPECTED_DATASTORES) {
       const edge = edges.find((e) => e.to === name || e.target === name);
       expect(edge, `no edge reaches '${name}', so the node is orphaned in the graph`).toBeDefined();
-      expect(edge.from || edge.source).toBe('checkout-service');
+      expect(edge.from || edge.source).toBe(CALLER);
     }
   });
 });

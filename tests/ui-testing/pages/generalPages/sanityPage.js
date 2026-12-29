@@ -355,6 +355,8 @@ export class SanityPage {
         const monacoHelper = new MonacoEditorHelper(this.page);
         await monacoHelper.setContentVerified(this.queryEditor, 'SELECT * FROM "e2e_automate" ORDER BY _timestamp DESC limit 5');
 
+        // The first search streams on after its response starts, and on Enterprise a click meanwhile lands on Cancel.
+        await expect(this.refreshButton).not.toContainText('Cancel', { timeout: 60000 });
         const limitSearchPromise = this.page.waitForResponse(resp => resp.url().includes('/_search'), { timeout: 30000 });
         await this.refreshButton.click({ force: true });
         await limitSearchPromise;

@@ -128,7 +128,7 @@ describe("postgresCard builder", () => {
     // line lands in _o2_dbm_server too. A processor defined but not listed in
     // the pipeline does nothing, so both are asserted.
     expect(config).toContain("filter/dbm:");
-    expect(config).toContain("processors: [memory_limiter, filter/dbm, batch]");
+    expect(config).toContain("processors: [memory_limiter, filter/dbm]");
     expect(config).toContain(`Basic ${SUBS.token}`);
 
     // One merged file runs on one pair of env vars: the metrics receiver reads
@@ -514,7 +514,8 @@ describe("postgresCard builder", () => {
       .filter((l) => /^\s+[a-z_]+:/.test(l))
       .map((l) => l.trim());
     expect(settings).toContain("sending_queue:");
-    expect(settings).toContain("queue_size: 500");
+    expect(settings).toContain("sizer: items");
+    expect(settings).toContain("queue_size: 256000");
     expect(settings).toContain("retry_on_failure:");
     expect(settings).toContain("max_elapsed_time: 300s");
   });

@@ -19,18 +19,17 @@ import type { DbTotalsRow } from "@/services/db_monitoring";
 
 import {
   DBM_INSTANCE_METRICS,
-  buildInstanceMetricsSql,
   cacheHitRatio,
   connectionSaturation,
   overlappingCacheHitRatio,
   foldMetricRows,
   instanceIdentityKey,
-  mergeInstanceMetrics,
   metricSystemFor,
   metricsForSet,
   normalizeInstanceHost,
-  receiverHostOf,
+  resolveRowMetrics,
   unmatchedReason,
+  type DbmMergeContext,
   type DbmMetricRole,
   type DbmMetricRow,
 } from "./instanceMetrics";
@@ -56,6 +55,16 @@ const specFor = (role: DbmMetricRole, system: string) => {
   if (!spec) throw new Error(`no spec for ${system}/${role}`);
   return spec;
 };
+
+const mergeInstanceMetrics = (
+  rows: DbTotalsRow[],
+  metricsByKey: Parameters<typeof resolveRowMetrics>[2],
+  context: DbmMergeContext = {},
+) =>
+  rows.map((row) => ({
+    ...row,
+    metrics: resolveRowMetrics(row.db_system, row.db_instance, metricsByKey, context),
+  }));
 
 // ── the metric catalog ───────────────────────────────────────────────────────
 //
@@ -372,160 +381,6 @@ describe("instanceIdentityKey", () => {
   it("returns null when the system is missing", () => {
     expect(instanceIdentityKey("", "db-1")).toBeNull();
     expect(instanceIdentityKey(null, "db-1")).toBeNull();
-  });
-});
-
-// ── receiver identity, which is engine-dependent ─────────────────────────────
-//
-// postgresqlreceiver writes the endpoint into `service.instance.id`; mysql
-// writes a UUID v5 there and puts the endpoint in `mysql.instance.endpoint`.
-// Reading one column for both engines silently joins nothing for MySQL.
-
-describe("receiverHostOf", () => {
-  it("reads the Postgres endpoint from service_instance_id", () => {
-    expect(receiverHostOf(metricRow({ service_instance_id: "pgprod-1:5432" }), "postgresql")).toBe(
-      "pgprod-1",
-    );
-  });
-
-  it("reads the MySQL endpoint from mysql_instance_endpoint", () => {
-    const row = metricRow({
-      mysql_instance_endpoint: "myprod-1:3306",
-      service_instance_id: "0b3e6f2a-8b5d-5f0e-9a1c-2d4e6f8a0b2c",
-    });
-    expect(receiverHostOf(row, "mysql")).toBe("myprod-1");
-  });
-
-  // The MySQL UUID is not an endpoint, and joining on it would match nothing
-  // while looking like a populated key.
-  it("never falls back to MySQL's service_instance_id UUID", () => {
-    const row = metricRow({ service_instance_id: "0b3e6f2a-8b5d-5f0e-9a1c-2d4e6f8a0b2c" });
-    expect(receiverHostOf(row, "mysql")).toBeNull();
-  });
-
-  it("returns null when the row carries no identity at all", () => {
-    expect(receiverHostOf(metricRow(), "postgresql")).toBeNull();
-  });
-
-  it("returns null for an engine we do not read metrics for", () => {
-    expect(receiverHostOf(metricRow({ service_instance_id: "x:1" }), "redis")).toBeNull();
-  });
-});
-
-// ── SQL ──────────────────────────────────────────────────────────────────────
-
-describe("buildInstanceMetricsSql", () => {
-  // Asserted on the PROJECTION, not on the whole string: `_timestamp` and the
-  // identity column also appear in the WHERE and ORDER BY, so a substring
-  // check passes even when the SELECT list is missing the column the fold
-  // reads — and the fold then sees `undefined` for every row.
-  it("projects the timestamp, the value and the engine's identity column", () => {
-    const sql = buildInstanceMetricsSql(specFor("connections", "postgresql"), WINDOW);
-    const projection = sql.slice(sql.search(/SELECT/i) + "SELECT".length, sql.search(/FROM/i));
-    expect(projection).toContain("_timestamp");
-    expect(projection).toContain("value");
-    expect(projection).toContain("service_instance_id");
-    expect(sql).toContain('FROM "postgresql_backends"');
-  });
-
-  it("selects MySQL's endpoint column, not the UUID one", () => {
-    const sql = buildInstanceMetricsSql(specFor("connections", "mysql"), WINDOW);
-    expect(sql).toContain("mysql_instance_endpoint");
-    expect(sql).not.toContain("service_instance_id");
-  });
-
-  // `mysql.threads` reports four thread kinds on one stream; summing them
-  // would count `created` (a lifetime total) alongside `connected`.
-  it("filters mysql_threads to the connected kind, conjunctively", () => {
-    const sql = buildInstanceMetricsSql(specFor("connections", "mysql"), WINDOW);
-    expect(sql).toMatch(/AND\s+kind = 'connected'/i);
-    expect(sql).not.toMatch(/\bOR\b/i);
-    expect(sql).not.toMatch(/\bNOT\b/i);
-  });
-
-  // The fold splits an instance's rows by database or by replica, so those
-  // columns have to survive the projection too. Without them every series
-  // collapses into one, same-timestamp rows overwrite each other, and an
-  // instance running 5 + 7 backends reports 7 — calm, at 70% of a limit it is
-  // actually 20% over. Driven off the catalog so the two cannot drift.
-  it("projects every column the fold groups series by", () => {
-    for (const spec of DBM_INSTANCE_METRICS) {
-      const sql = buildInstanceMetricsSql(spec, WINDOW);
-      const projection = sql.slice(sql.search(/SELECT/i) + "SELECT".length, sql.search(/FROM/i));
-      for (const column of spec.seriesColumns ?? []) {
-        expect(projection).toContain(column);
-      }
-    }
-  });
-
-  // The fold re-checks the filter on the row it is handed, so the column has
-  // to survive the projection. Without it every MySQL row reads `undefined`,
-  // fails its own filter, and MySQL instance health is blank forever — with
-  // the SQL and the fold each correct in isolation.
-  it("projects the column it filters on, so the fold can see it", () => {
-    const spec = specFor("connections", "mysql");
-    const sql = buildInstanceMetricsSql(spec, WINDOW);
-    const projection = sql.slice(sql.search(/SELECT/i) + "SELECT".length, sql.search(/FROM/i));
-    expect(projection).toContain(spec.filter?.column);
-  });
-
-  // The search API caps the rows it returns. Ordered ASC that cap discards the
-  // NEWEST readings, so "latest" silently becomes a value from early in the
-  // window — a saturated instance reads as calm. Newest-first means the cap
-  // costs the oldest history instead, which the strip can survive.
-  it("orders newest first, so a row cap costs the oldest readings not the newest", () => {
-    const sql = buildInstanceMetricsSql(specFor("connections", "postgresql"), WINDOW);
-    expect(sql).toMatch(/ORDER BY\s+_timestamp\s+DESC/i);
-  });
-
-  // The window is passed to the search API as start_time/end_time; repeating it
-  // inside the SQL is how the query stays correct if that ever changes. Both
-  // bounds must constrain OPPOSITE sides — `>= start AND >= end` is a syntactically
-  // fine query that silently returns only the window's last instant. Both sides
-  // of the bound are MICROSECOND timestamps (`_timestamp` on a metric row, and
-  // the DBM scope's own window); a builder that assumed milliseconds would
-  // query 1970 and return nothing for every stream, which renders as "the
-  // receiver is not running" — the silently-empty outcome.
-  it("bounds the query below by the window start and above by its end", () => {
-    const sql = buildInstanceMetricsSql(specFor("connections", "postgresql"), WINDOW);
-    expect(sql).toMatch(new RegExp(`_timestamp\\s*>=\\s*${WINDOW.startTime}\\b`));
-    expect(sql).toMatch(new RegExp(`_timestamp\\s*<=\\s*${WINDOW.endTime}\\b`));
-  });
-
-  // Every spec must round-trip through one builder. A per-engine branch that
-  // hardcoded two stream names would leave the other five reading nothing,
-  // and the emptiness is indistinguishable from "the receiver is off".
-  it("names each catalog entry's own stream and projects its identity column", () => {
-    for (const spec of DBM_INSTANCE_METRICS) {
-      const sql = buildInstanceMetricsSql(spec, WINDOW);
-      const projection = sql.slice(sql.search(/SELECT/i) + "SELECT".length, sql.search(/FROM/i));
-      expect(sql).toContain(`FROM "${spec.stream}"`);
-      expect(projection).toContain(spec.identityColumn);
-      // Every stream is bounded and ordered, not just the two spot-checked above.
-      expect(sql).toMatch(new RegExp(`_timestamp\\s*>=\\s*${WINDOW.startTime}\\b`));
-      expect(sql).toMatch(new RegExp(`_timestamp\\s*<=\\s*${WINDOW.endTime}\\b`));
-      expect(sql).toMatch(/ORDER BY\s+_timestamp\s+DESC/i);
-    }
-  });
-
-  // The stream name is interpolated as a table name and can never be escaped
-  // as a literal, so the builder must refuse anything that is not an
-  // identifier rather than emit it — the rule QueryDetailPage already follows.
-  it("refuses a stream name that is not a plain identifier", () => {
-    const hostile = {
-      ...specFor("connections", "postgresql"),
-      stream: 'x" ; DROP TABLE users --',
-    };
-    expect(() => buildInstanceMetricsSql(hostile, WINDOW)).toThrow(/stream/i);
-  });
-
-  it("refuses a non-finite window bound rather than interpolating NaN", () => {
-    expect(() =>
-      buildInstanceMetricsSql(specFor("connections", "postgresql"), {
-        startTime: Number.NaN,
-        endTime: WINDOW.endTime,
-      }),
-    ).toThrow(/window/i);
   });
 });
 
@@ -846,6 +701,14 @@ describe("foldMetricRows", () => {
       cum,
     );
     expect(folded.get("postgresql|a")?.latest).toBe(120);
+  });
+
+  it("never falls back to MySQL's service_instance_id UUID", () => {
+    const row = metricRow({
+      service_instance_id: "0b3e6f2a-8b5d-5f0e-9a1c-2d4e6f8a0b2c",
+      kind: "connected",
+    });
+    expect(foldMetricRows([row], specFor("connections", "mysql")).size).toBe(0);
   });
 
   it("drops a row with no resolvable identity rather than bucketing it under a blank key", () => {
@@ -1394,16 +1257,6 @@ describe("unmatchedReason", () => {
 
   it("blames the receiver when only another engine reported", () => {
     expect(unmatchedReason("postgresql", "pgprod-1", ["mysql|myprod-1"])).toBe("no-receiver");
-  });
-});
-
-describe("mergeInstanceMetrics with an empty read", () => {
-  // The per-signal join knob is gone: with DBM enabled the read always runs,
-  // so an empty result can only mean something was asked and nothing came
-  // back — `no-data`, never a state that blames a setting.
-  it("reports no-data when the read produced nothing", () => {
-    const [row] = mergeInstanceMetrics([totalsRow()], new Map());
-    expect(row.metrics?.state).toBe("no-data");
   });
 });
 

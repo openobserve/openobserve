@@ -18,6 +18,7 @@ import { orgKey } from "@/composables/query/keys";
 import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import securityCases, {
   type BulkCaseUpdate,
+  type CaseAssignee,
   type CaseMerge,
   type CaseRef,
   type CaseSearchFilters,
@@ -27,17 +28,22 @@ import securityCases, {
   type EscalateRequest,
   type PromoteEvent,
   type PromoteEventOptions,
+  type SecurityCaseStats,
+  type StatsWindow,
   type SuppressFromCase,
   type Suppression,
 } from "./securityCases";
 import incidents, { type Incident } from "./incidents";
 import { incidentKeys } from "./incidents.querykeys";
+import { userKeys } from "./users.querykeys";
 
 export const securityCaseKeys = {
   all: (org: string) => orgKey(org, "security", "cases"),
   byAlert: (org: string, alertIds: string[]) =>
     orgKey(org, "security", "cases", "by_alert", [...alertIds].sort().join(",")),
   settings: (org: string) => orgKey(org, "security", "cases", "settings"),
+  /** Under the org's users, so adding or changing a member refreshes it too. */
+  assignees: (org: string) => [...userKeys.usersAll(org), "security_assignees"] as const,
   open: (org: string) => orgKey(org, "security", "cases", "open"),
   search: (org: string, params: CaseSearchParams) =>
     orgKey(org, "security", "cases", "search", params),
@@ -49,6 +55,10 @@ export const securityCaseKeys = {
   onEntities: (org: string, values: string[]) =>
     orgKey(org, "security", "cases", "on_entities", [...values].sort().join(",")),
   escalationTargets: (org: string) => orgKey(org, "security", "cases", "escalation_targets"),
+  stats: (org: string, window: StatsWindow, detections: boolean) =>
+    orgKey(org, "security", "cases", "stats", window, detections),
+  /** Every window's stats, the Detections page's 30-day verdicts included. */
+  allStats: (org: string) => orgKey(org, "security", "cases", "stats"),
 };
 
 /** Most open cases offered per entity when opening a case from an event. */
@@ -111,6 +121,23 @@ export const caseSettingsQuery = (org: string) =>
   queryOptions({
     queryKey: securityCaseKeys.settings(org),
     queryFn: async (): Promise<CaseSettings> => (await securityCases.getSettings(org)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** MTTA, MTTR and the backlog over `window`; with `detections`, each detection's verdicts too. */
+export const caseStatsQuery = (org: string, window: StatsWindow, detections = false) =>
+  queryOptions({
+    queryKey: securityCaseKeys.stats(org, window, detections),
+    queryFn: async (): Promise<SecurityCaseStats> =>
+      (await securityCases.stats(org, window, detections)).data,
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** Everyone a case can go to; the org users list shows a Security role only themselves. */
+export const caseAssigneesQuery = (org: string) =>
+  queryOptions({
+    queryKey: securityCaseKeys.assignees(org),
+    queryFn: async (): Promise<CaseAssignee[]> => (await securityCases.listAssignees(org)).data,
     staleTime: MEDIUM_STALE_TIME,
   });
 

@@ -2,9 +2,6 @@
 
 // The hand-added list lives in localStorage: it is a viewing preference, not configuration.
 
-export const SECURITY_STREAM_RE =
-  /security|audit|siem|event|login|auth|access|cloudtrail|okta|firewall|vpc|cdc|ocsf|sysmon|edr|waf|guardduty/i;
-
 const taggedKey = (orgId: string) => `oo_sec_streams_${orgId}`;
 
 export function loadTaggedStreams(orgId: string): string[] {

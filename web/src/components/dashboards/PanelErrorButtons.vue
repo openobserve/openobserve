@@ -264,6 +264,7 @@ import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
 import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
+import type { HeatmapNotice } from "@/utils/dashboard/heatmapDefaults";
 import {
   buildPanelNotices,
   seriesTotalBoundOf,
@@ -337,6 +338,10 @@ export default defineComponent({
       type: Object as PropType<HostmapNotice | null>,
       default: null,
     },
+    heatmapNotice: {
+      type: Object as PropType<HeatmapNotice | null>,
+      default: null,
+    },
     serverPartial: {
       type: Boolean,
       default: false,
@@ -351,6 +356,10 @@ export default defineComponent({
       default: () => [],
     },
     functionErrors: {
+      type: Array as PropType<string[]>,
+      default: () => [],
+    },
+    queryFailures: {
       type: Array as PropType<string[]>,
       default: () => [],
     },
@@ -425,10 +434,12 @@ export default defineComponent({
           flameGraphNotice: props.flameGraphNotice,
           boxplotNotice: props.boxplotNotice,
           hostmapNotice: props.hostmapNotice,
+          heatmapNotice: props.heatmapNotice,
           serverPartial: props.serverPartial,
           partialReasons: props.serverPartialReasons,
           interrupted: props.isPartialData && !props.isPanelLoading,
           functionErrors: props.functionErrors,
+          queryFailures: props.queryFailures,
           regionJoin: props.regionJoin,
           canEdit: props.canEdit && !props.viewOnly,
           canRefresh: props.canRefresh,

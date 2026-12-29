@@ -25,7 +25,8 @@ const SCENARIOS = {
 let sessions = {};
 
 test.describe('RUM session replay with a missing segment (#14694)', () => {
-  test.describe.configure({ mode: 'parallel' });
+  // One worker records once for every test; unlike serial, a failed test does not skip the rest.
+  test.describe.configure({ mode: 'default' });
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(RECORDING_TIMEOUT_MS);

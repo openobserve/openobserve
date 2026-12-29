@@ -38,6 +38,8 @@ test.describe("Logs VRL column cell actions", () => {
     await pm.logsPage.addFieldToTableFromLogDetail(VRL_FIELD);
     await pm.logsPage.expectFieldInTableHeader(VRL_FIELD);
 
+    // The field list shows 25 rows a page, and a shared stream's wide schema can push this field off the first one.
+    await pm.logsPage.fillIndexFieldSearchInput(SCHEMA_FIELD);
     await pm.logsPage.clickAddFieldToTableButton(SCHEMA_FIELD);
     await pm.logsPage.expectFieldInTableHeader(SCHEMA_FIELD);
 

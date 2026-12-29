@@ -150,6 +150,9 @@ export interface ObjectRef {
   fields: string;
   parsed: boolean;
   stream_only: boolean;
+  /** For a metric: whether a result keeps every label but `all_labels_except`. */
+  all_labels?: boolean;
+  all_labels_except?: string;
 }
 
 export interface UsageView {
@@ -200,6 +203,7 @@ export interface FieldView {
   unused: boolean;
   sensitive: boolean;
   patterns: SensitiveHits[];
+  mergeable: boolean;
 }
 
 export interface FieldsView {
@@ -245,6 +249,53 @@ export interface PatternsView {
   sample: StreamSample | null;
   total: CountQuery | null;
   patterns: PatternView[];
+}
+
+/** Why a query's result changes when labels are merged away. */
+export type LabelImpact = { reason: "names"; labels: string[] } | { reason: "keeps_all_labels" };
+
+export interface SeriesEstimate {
+  period_start: number;
+  period_end: number;
+  before: number;
+  after: number;
+  label_values: LabelValues[];
+}
+
+export interface LabelValues {
+  label: string;
+  values: number;
+}
+
+export type CoverageGap =
+  | { kind: "no_recent_data"; minutes: number }
+  | { kind: "estimate_stopped"; reason: string }
+  | { kind: "history_days"; days: number; expected_days: number }
+  | { kind: "unparsed_searches"; searches: number }
+  | { kind: "searches_not_read"; searches: number }
+  | { kind: "objects_unknown"; objects: number }
+  | { kind: "objects_not_scanned" }
+  | { kind: "run_errors"; error: string }
+  | { kind: "objects_not_checked"; kinds: string[] }
+  | { kind: "label_lookups_not_recorded" };
+
+export interface LabelMergeView {
+  labels: string[];
+  metric_type: string;
+  window_days: number;
+  history_days: number;
+  estimate: SeriesEstimate | null;
+  searches: { total: number; naming: number; keeping_all_labels: number };
+  objects: {
+    object_kind: string;
+    object_id: string;
+    object_name: string;
+    folder_id: string;
+    impact: LabelImpact;
+  }[];
+  hidden_objects: number;
+  unaffected_objects: number;
+  gaps: CoverageGap[];
 }
 
 export interface IgnoreRecord {
@@ -314,7 +365,7 @@ export interface FieldParams {
   page_size?: number;
 }
 
-export type RuleKind = "rows" | "field" | "stream";
+export type RuleKind = "rows" | "field" | "stream" | "aggregation";
 export type RulePath = "fleet" | "collector_manual" | "pipeline" | "pipeline_manual";
 
 /** One term of a rule condition, in the pipeline condition format (v2). */
@@ -339,6 +390,10 @@ export interface RuleTarget {
   stream_name: string;
   condition?: ConditionGroup | null;
   field?: string | null;
+  /** The labels an `aggregation` rule merges away. */
+  labels?: string[];
+  /** Seconds between two points of a merged series; the preview sets it. */
+  window_secs?: number;
 }
 
 export interface RuleView {
@@ -349,6 +404,7 @@ export interface RuleView {
   condition: ConditionGroup | null;
   condition_text: string | null;
   field: string | null;
+  labels: string[];
   path: RulePath;
   state: string;
   reported_by_user: boolean;
@@ -362,6 +418,8 @@ export interface RuleView {
 /** A search the UI runs on `_search_stream` as an Advisor search. */
 export interface CountQuery {
   sql: string;
+  /** SQL that is true for a row the rule drops; only a rows preview has it. */
+  filter?: string;
   start_time: number;
   end_time: number;
 }
@@ -436,7 +494,12 @@ export interface FleetDiffView {
 }
 
 export type FleetStateName =
-  "draft_in_fleet" | "draft_discarded" | "published_not_rolled_out" | "rolling_out" | "rolled_out";
+  | "draft_in_fleet"
+  | "draft_discarded"
+  | "incomplete"
+  | "published_not_rolled_out"
+  | "rolling_out"
+  | "rolled_out";
 
 export interface FleetEffectView {
   config_id: string;
@@ -508,7 +571,15 @@ export interface EffectMeasure {
   /** The same quantity per day, from a week before the change until now. */
   daily: CountQuery;
   stored: StoredFigures;
+  /** Only for an aggregation rule. */
+  drops: DropsView | null;
 }
+
+/** How to count the points the Collector of a merge rule dropped, or why there is no count. */
+export type DropsView =
+  | { state: "not_sent" }
+  | { state: "not_readable"; streams: string[] }
+  | { state: "query"; processors: CountQuery; points: CountQuery | null; processor: string };
 
 export interface PreviewBody {
   target: RuleTarget;
@@ -520,6 +591,12 @@ export interface TrackBody {
   target: RuleTarget;
   path: RulePath;
 }
+
+/** What stopping a rule changed besides removing it from the list. */
+export type StopResult =
+  | { outcome: "record_only" | "pipeline_changed" }
+  | { outcome: "draft_changed"; config_id: string }
+  | { outcome: "version_published"; config_id: string; version: number };
 
 export interface FleetTargetsParams {
   kind: RuleKind;
@@ -573,6 +650,11 @@ const telemetryAdvisor = {
     http().get<ValueFieldsView>(`${streamPath(org, type, stream)}/value-fields`, { signal }),
   patterns: (org: string, stream: string, signal?: AbortSignal) =>
     http().get<PatternsView>(`${streamPath(org, "logs", stream)}/patterns`, { signal }),
+  labelMerge: (org: string, stream: string, labels: string[], signal?: AbortSignal) =>
+    http().get<LabelMergeView>(`${streamPath(org, "metrics", stream)}/label-merge`, {
+      params: { labels: labels.join(",") },
+      signal,
+    }),
   analyse: (org: string, type: AdvisorStreamType, stream: string) =>
     http().post<{ status: string }>(`${streamPath(org, type, stream)}/analyse`),
   ignores: (org: string, signal?: AbortSignal) =>
@@ -587,7 +669,7 @@ const telemetryAdvisor = {
     http().get<RuleView[]>(`${base(org)}/rules`, { signal }),
   trackRule: (org: string, body: TrackBody) => http().post<RuleView>(`${base(org)}/rules`, body),
   stopTracking: (org: string, id: string) =>
-    http().delete(`${base(org)}/rules/${encodeURIComponent(id)}`),
+    http().delete<StopResult>(`${base(org)}/rules/${encodeURIComponent(id)}`),
   fleetTargets: (org: string, params: FleetTargetsParams, signal?: AbortSignal) =>
     http().get<FleetTargetsView>(`${base(org)}/rules/fleet-targets`, { params, signal }),
   fleetDiff: (org: string, body: FleetDiffBody, signal?: AbortSignal) =>

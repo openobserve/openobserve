@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <OEmptyState
-    size="hero"
+    size="block"
     illustration="data-scene"
     :title="t('telemetryAdvisor.off.title')"
     :description="t('telemetryAdvisor.off.description')"

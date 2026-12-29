@@ -414,9 +414,12 @@ describe("logsUtils", () => {
       expect(utils.isLimitQuery(parsedSQL as any)).toBe(true);
     });
 
-    it("should return false for an OFFSET with no LIMIT", () => {
+    it("should return true for an OFFSET with no LIMIT, sized by the server", () => {
       const parsedSQL = { limit: { seperator: "offset", value: [{ type: "number", value: 5 }] } };
-      expect(utils.isLimitQuery(parsedSQL as any)).toBe(false);
+      expect(utils.isLimitQuery(parsedSQL as any)).toBe(true);
+      expect(utils.getSqlPageSize(parsedSQL as any)).toBe(-1);
+      // A trailing ";" makes the parser return an array.
+      expect(utils.isLimitQuery([parsedSQL] as any)).toBe(true);
     });
 
     it("should return true for LIMIT with OFFSET", () => {
@@ -456,7 +459,7 @@ describe("logsUtils", () => {
         _next: { limit: { seperator: "", value: [{ type: "number", value: 100 }] } },
       };
       expect(utils.isLimitQuery(parsedSQL as any)).toBe(true);
-      expect(utils.getOuterLimit(parsedSQL as any)?.value[0].value).toBe(100);
+      expect(utils.getSqlPageSize(parsedSQL as any)).toBe(100);
     });
 
     it("should not treat a LIMIT on the first UNION branch as the query's LIMIT", () => {

@@ -139,6 +139,11 @@ pub async fn revoke_user_sessions(email: &str) -> anyhow::Result<usize> {
 /// Ends a session and whatever a refresh replaced it with; `Ok(false)` when it was already gone,
 /// as after a sign-out or a revoke.
 pub async fn remove_session(session_id: &str) -> anyhow::Result<bool> {
+    // A cookie may name a pending staff request; only its own routes may delete that row.
+    #[cfg(feature = "enterprise")]
+    if o2_enterprise::enterprise::support_session::keeps_row(session_id).await {
+        return Ok(false);
+    }
     db::session::end(session_id).await
 }
 
@@ -260,5 +265,26 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(session_standing(&old).await.unwrap(), Standing::Ended);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn sign_out_does_not_delete_a_request_row() {
+        use o2_enterprise::enterprise::support_session::REQUEST_PREFIXES;
+
+        infra::db::create_table().await.unwrap();
+        infra::table::sessions::create_table().await.unwrap();
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        for (n, prefix) in REQUEST_PREFIXES.into_iter().enumerate() {
+            let id = format!("sr-{n:0>24}");
+            let text = format!(r#"{prefix}{{"email":"e@x.io","org":"o","reason":"r"}}"#);
+            infra::table::sessions::set_with_expiry(&id, &text, 0, live)
+                .await
+                .unwrap();
+            assert!(!remove_session(&id).await.unwrap(), "{prefix}");
+            let row = infra::table::sessions::get(&id).await.unwrap();
+            assert_eq!(row.map(|row| row.access_token), Some(text), "{prefix}");
+            infra::table::sessions::delete(&id).await.unwrap();
+        }
     }
 }

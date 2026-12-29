@@ -83,7 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="mode === 'pick'"
             :alert="target"
             :swapping="swapping"
-            :busy="remove.isPending.value || attach.isPending.value"
+            :busy="locked"
             :refusal="pickRefusal"
             @attach="onAttach"
             @cancel="toList"
@@ -119,30 +119,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import AlertAutoResolveBlock from "@/components/alerts/AlertAutoResolveBlock.vue";
 import AlertAutoResolvePicker from "@/components/alerts/AlertAutoResolvePicker.vue";
+import { useAlertAutoResolveAttach } from "@/components/alerts/useAlertAutoResolveAttach";
 import { useAlertListAutoResolve } from "@/components/alerts/useAlertListAutoResolve";
 import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
-import { DEFAULT_MAX_CONNECTIONS, type AutoResolveSaved } from "@/services/autoresolve";
-import {
-  addAutoResolveSavedTriggerMutation,
-  autoresolveSummaryQuery,
-  removeAutoResolveSavedTriggerMutation,
-} from "@/services/autoresolve.queries";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import {
-  linkedAlerts,
-  linkForAlert,
-  type AlertAutoResolveNotAttached,
-  type AlertAutoResolveTarget,
-  type LinkedAlerts,
-} from "@/utils/autoresolve/alertAutoResolve";
-import { alertsList, savedRefusal } from "@/utils/autoresolve/autoresolveText";
+import { DEFAULT_MAX_CONNECTIONS } from "@/services/autoresolve";
+import { autoresolveSummaryQuery } from "@/services/autoresolve.queries";
+import { raw, useI18nTyped } from "@/types/i18n";
+import type { AlertAutoResolveTarget } from "@/utils/autoresolve/alertAutoResolve";
+import { alertsList } from "@/utils/autoresolve/autoresolveText";
 
 const props = defineProps<{
   /** The alert as the form loaded it; one that is not saved yet has no id. */
@@ -150,8 +141,6 @@ const props = defineProps<{
   /** The alert type the form holds now; only "false" is a scheduled alert. */
   isRealTime: string | boolean;
 }>();
-
-type Mode = "list" | "pick" | "edit";
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -191,100 +180,22 @@ const maxConnections = computed(
   () => summary.data.value?.max_connections || DEFAULT_MAX_CONNECTIONS,
 );
 
-const mode = ref<Mode>("list");
-const swapping = ref<AutoResolveSaved | null>(null);
-const editing = ref<AutoResolveSaved | null>(null);
-const pickRefusal = ref<I18nText | null>(null);
-const notAttached = ref<AlertAutoResolveNotAttached | null>(null);
+const {
+  mode,
+  swapping,
+  editing,
+  pickRefusal,
+  notAttached,
+  locked,
+  editingAlerts,
+  title,
+  subTitle,
+  attach,
+  toList,
+  openPicker,
+  openEdit,
+  onAttach,
+  retry,
+} = useAlertAutoResolveAttach(() => ({ id: alertId.value, name: alertName.value }));
 const block = ref<InstanceType<typeof AlertAutoResolveBlock> | null>(null);
-
-const toList = () => {
-  mode.value = "list";
-  swapping.value = null;
-  editing.value = null;
-  pickRefusal.value = null;
-};
-
-const openPicker = (old: AutoResolveSaved | null) => {
-  pickRefusal.value = null;
-  swapping.value = old;
-  mode.value = "pick";
-};
-
-const openEdit = (saved: AutoResolveSaved) => {
-  editing.value = saved;
-  mode.value = "edit";
-};
-
-const editingAlerts = computed<LinkedAlerts>(() => {
-  if (!editing.value) return { names: [], hidden: 0 };
-  const here = linkForAlert(editing.value, alertId.value)?.alert_name ?? alertName.value;
-  const others = linkedAlerts(editing.value, alertId.value);
-  return { names: [here, ...others.names], hidden: others.hidden };
-});
-
-const title = computed<I18nText>(() => {
-  if (mode.value === "edit" && editing.value) {
-    return t("alerts.autoresolve.drawer.editTitle", { name: raw(editing.value.name) });
-  }
-  return swapping.value
-    ? t("alerts.autoresolve.drawer.swapTitle", { name: raw(swapping.value.name) })
-    : t("alerts.autoresolve.add.useSaved");
-});
-const subTitle = computed<I18nText>(() => {
-  if (mode.value === "edit") {
-    const count = editingAlerts.value.names.length + editingAlerts.value.hidden;
-    return t("alerts.autoresolve.drawer.editSubtitle", { count }, count);
-  }
-  return t("alerts.autoresolve.drawer.forAlert", { alert: raw(alertName.value) });
-});
-
-const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
-const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
-
-const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) => {
-  pickRefusal.value = null;
-  const oldLink = old ? linkForAlert(old, alertId.value) : null;
-  if (old && oldLink) {
-    try {
-      await remove.mutateAsync({ id: old.id, triggerId: oldLink.id });
-    } catch (err) {
-      pickRefusal.value = savedRefusal(err, t);
-      return;
-    }
-  }
-  try {
-    await attach.mutateAsync({ id: pick.id, alertId: alertId.value, kind: "alert" });
-    notAttached.value = null;
-  } catch (err) {
-    const refusal = savedRefusal(err, t);
-    if (old && oldLink) {
-      // The old link is already gone: put it back so the alert keeps an AutoResolve.
-      const back = { id: old.id, alertId: alertId.value, kind: "alert" as const };
-      const restored = await attach.mutateAsync(back).catch(() => null);
-      if (!restored) {
-        notAttached.value = { saved: pick, refusal };
-        toList();
-        return;
-      }
-      // The link came back under a new id, which the next swap has to remove.
-      if (swapping.value) swapping.value = restored;
-    }
-    // Nothing changed for the alert, so the picker says why.
-    pickRefusal.value = refusal;
-    return;
-  }
-  toList();
-};
-
-const retry = async () => {
-  const failed = notAttached.value;
-  if (!failed) return;
-  try {
-    await attach.mutateAsync({ id: failed.saved.id, alertId: alertId.value, kind: "alert" });
-    notAttached.value = null;
-  } catch (err) {
-    notAttached.value = { saved: failed.saved, refusal: savedRefusal(err, t) };
-  }
-};
 </script>

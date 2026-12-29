@@ -34,6 +34,7 @@ const stream = {
     keyword: string = "",
     sort: string = "",
     asc: boolean = false,
+    requestConfig?: AxiosRequestConfig,
   ) => {
     let url = `/api/${segment(org_identifier)}/streams`;
 
@@ -56,7 +57,7 @@ const stream = {
     if (schema) {
       url += url.indexOf("?") > 0 ? "&fetchSchema=" + schema : "?fetchSchema=" + schema;
     }
-    return http().get(url);
+    return requestConfig ? http().get(url, requestConfig) : http().get(url);
   },
 
   schema: (
@@ -108,7 +109,6 @@ const stream = {
     size,
     start_time,
     end_time,
-    query_context,
     query_fn,
     type,
     regions,
@@ -119,7 +119,6 @@ const stream = {
   }: any) => {
     const fieldsString = fields.join(",");
     let url = `/api/${segment(org_identifier)}/${segment(stream_name)}/_values?fields=${fieldsString}&size=${size}&start_time=${start_time}&end_time=${end_time}`;
-    if (query_context) url = url + `&sql=${query_context}`;
     if (no_count) url = url + `&no_count=${no_count}`;
     if (query_fn?.trim()) url = url + `&query_fn=${query_fn}`;
     if (type) url += "&type=" + type;

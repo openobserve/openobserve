@@ -249,7 +249,6 @@ const { currentPeriodLabel } = useWidenRange(
   () => searchObj.data?.datetime?.relativeTimePeriod ?? "",
   {
     absoluteRangeLabel: t("traces.noEvents.selectedRange"),
-    absoluteExpandDesc: t("traces.noEvents.expandRangeDescAbsolute"),
   },
 );
 </script>

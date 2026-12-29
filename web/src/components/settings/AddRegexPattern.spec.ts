@@ -285,11 +285,6 @@ describe("AddRegexPattern", () => {
   });
 
   describe("Component mounting", () => {
-    it("should mount successfully", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the component title for creating regex pattern", () => {
       const wrapper = createWrapper();
       const drawer = wrapper.find('[data-test="o-drawer-stub"]');
@@ -543,21 +538,6 @@ describe("AddRegexPattern", () => {
 
       await testPromiseCall;
       expect(wrapper.vm.testLoading).toBe(false);
-    });
-  });
-
-  describe("Conditional rendering", () => {
-    it("should hide AI button when AI is disabled", async () => {
-      mockStore.state.zoConfig.ai_enabled = false;
-
-      const config = await import("@/aws-exports");
-      vi.mocked(config.default).isEnterprise = "true";
-
-      const wrapper = createWrapper();
-      await nextTick();
-
-      const aiBtn = wrapper.find('[data-test="add-regex-pattern-open-close-ai-btn"]');
-      expect(aiBtn.exists()).toBe(false);
     });
   });
 

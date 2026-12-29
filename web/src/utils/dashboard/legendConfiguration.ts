@@ -16,20 +16,15 @@
 import { calculateWidthText } from "./chartDimensionUtils";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
 import { escapeHtml } from "@/utils/html";
+import { isTrellisActive } from "./chartTypeGroups";
 
 // Constants for better maintainability
 const LEGEND_CONSTANTS = {
   DEFAULT_WIDTH: 800,
   DEFAULT_HEIGHT: 400,
-  MIN_TEXT_WIDTH: 60,
-  TEXT_WIDTH_OFFSET: 55,
   PADDING: [10, 20, 10, 10] as [number, number, number, number],
   FONT_SIZE: 12,
   PADDING_OFFSET: 10,
-  HEIGHT_OFFSET: 20,
-  MIN_SCROLL_WIDTH: 120,
-  MAX_SCROLL_WIDTH: 150,
-  MIN_SCROLL_RESERVED: 120,
 } as const;
 
 /** The values a pie or donut legend can show beside each name, in display order. */
@@ -100,9 +95,7 @@ export const getChartDimensions = (chartPanelRef: any) => ({
  * Utility function to check if legends should be shown
  */
 const shouldShowLegends = (panelSchema: any): boolean =>
-  Boolean(panelSchema.config?.show_legends) &&
-  (panelSchema.config?.trellis?.layout === null ||
-    panelSchema.config?.trellis?.layout === undefined);
+  Boolean(panelSchema.config?.show_legends) && !isTrellisActive(panelSchema);
 
 /**
  * Converts the legend position string to the format expected by ECharts.
@@ -801,17 +794,6 @@ export const createBaseLegendConfig = (
   // chartPanelRef?: any, // Add optional chart panel ref for container size calculation
 ) => {
   const legendPosition = getLegendPosition(panelSchema.config?.legends_position);
-
-  // Simple responsive text width: max 120px, but scale down for small containers
-  // const containerWidth = chartPanelRef?.value?.offsetWidth || 800;
-  // const maxTextWidth = 120;
-  // const minTextWidth = 30;
-
-  // // For small containers, scale down proportionally but never go below minimum
-  // const responsiveTextWidth =
-  //   containerWidth < 400
-  //     ? Math.max(containerWidth * 0.2, minTextWidth)
-  //     : maxTextWidth;
 
   const legendConfig: any = {
     show: shouldShowLegends(panelSchema),
@@ -1759,12 +1741,7 @@ export const applyLegendConfiguration = (
   hoveredSeriesState: any,
   options: any,
 ) => {
-  // If trellis is enabled (layout is not null), disable all legend configurations
-  if (
-    panelSchema.config?.trellis?.layout !== null &&
-    panelSchema.config?.trellis?.layout !== undefined
-  ) {
-    // Set legend to not show when trellis is enabled
+  if (isTrellisActive(panelSchema)) {
     options.legend = { show: false };
     return;
   }
@@ -1780,7 +1757,12 @@ export const applyLegendConfiguration = (
   if (legendPosition === "vertical") {
     applyRightLegendPositioning(panelSchema, options, chartPanelRef);
   } else {
+    const colorBarSpace = panelSchema.type === "heatmap" ? options.grid?.bottom : undefined;
     applyBottomLegendPositioning(panelSchema, options, chartPanelRef);
+    // A legend band shorter than the heatmap's colour bar would put the plot over the bar.
+    if (typeof colorBarSpace === "number") {
+      options.grid.bottom = Math.max(Number(options.grid.bottom) || 0, colorBarSpace);
+    }
   }
 
   // Apply special positioning for pie and donut charts

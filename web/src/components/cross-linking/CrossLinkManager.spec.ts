@@ -61,11 +61,6 @@ describe("CrossLinkManager Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("CrossLinkManager");

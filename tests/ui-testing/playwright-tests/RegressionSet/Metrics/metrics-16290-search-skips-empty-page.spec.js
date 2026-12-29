@@ -2,6 +2,8 @@ const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtu
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { postRows, waitForInstantQuery } = require('../../utils/metrics-explore-seed.js');
+const { deleteStreamIfPresent } = require('../../utils/auto-run-helpers.js');
+const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
 // Eight is the explorer's first page; the empty ones sort first (A-Z), so page one holds no metric with data.
 const RUN = `e2e_16290_${Math.random().toString(36).slice(2, 7)}`;
@@ -27,6 +29,13 @@ test.describe('Metrics Explorer search past an empty first page (#16290)', () =>
     await postRows(request, EMPTY.flatMap((metric) => gaugeRows(metric, 40, 10, 30)));
     await postRows(request, gaugeRows(WITH_DATA, 10, 40, 15));
     await waitForInstantQuery(request, WITH_DATA);
+  });
+
+  test.afterAll(async ({ request }) => {
+    const errors = [];
+    for (const metric of [...EMPTY, WITH_DATA])
+      await deleteStreamIfPresent(request, getOrgIdentifier() || 'default', metric, 'metrics').catch((e) => errors.push(e.message));
+    if (errors.length) throw new Error(`cleanup failed: ${errors.join('; ')}`);
   });
 
   test('a search whose first page is all no-data still shows the match with data', {

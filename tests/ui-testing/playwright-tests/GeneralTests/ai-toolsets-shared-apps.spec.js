@@ -9,6 +9,7 @@ const {
 } = require("../utils/enhanced-baseFixtures.js");
 const testLogger = require("../utils/test-logger.js");
 const PageManager = require("../../pages/page-manager.js");
+const { isCloudEnvironment } = require("../../pages/cloudPages/cloud-env.js");
 
 // Expected copy, from aiToolset.sharedApps.* in web/src/locales/languages/en-US.json.
 const CONFIGURED = "Configured";
@@ -39,6 +40,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       tag: ["@ai-toolsets-shared-apps", "@P1"],
     },
     async ({ context }) => {
+      test.skip(isCloudEnvironment(), "Shared OAuth apps live in _meta, which cloud test users cannot enter");
       const state = {
         saved: null,
         allowOrgOverride: true,
@@ -85,6 +87,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       tag: ["@ai-toolsets-shared-apps", "@P1"],
     },
     async ({ context }) => {
+      test.skip(isCloudEnvironment(), "Shared OAuth apps live in _meta, which cloud test users cannot enter");
       const state = {
         saved: { client_id: "stub-client" },
         allowOrgOverride: true,
@@ -117,6 +120,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       tag: ["@ai-toolsets-shared-apps", "@P2"],
     },
     async ({ context }) => {
+      test.skip(isCloudEnvironment(), "Shared OAuth apps live in _meta, which cloud test users cannot enter");
       const state = {
         saved: null,
         allowOrgOverride: true,
@@ -147,6 +151,7 @@ test.describe("AI Toolsets shared OAuth apps", { tag: "@enterprise" }, () => {
       tag: ["@ai-toolsets-shared-apps", "@P2"],
     },
     async ({ context }) => {
+      test.skip(isCloudEnvironment(), "Shared OAuth apps live in _meta, which cloud test users cannot enter");
       const state = {
         saved: null,
         allowOrgOverride: true,

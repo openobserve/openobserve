@@ -294,7 +294,7 @@ def test_an_ack_withholds_a_composites_repeats(alerts):
     payload = {
         "alert_type": "composite", "name": name, "description": "ack", "enabled": True,
         "destinations": ["auto_p0_dest"], "template": "auto_p0_tmpl", "context_attributes": {},
-        "trigger_condition": {"silence": 0}, "creates_incident": False, "workflows": [],
+        "trigger_condition": {"silence": 0}, "creates_incident": False,
         "priority": 2, "tags": [],
         "composite_condition": {
             "expression": " && ".join(f"{{{c}}}" for c in children),

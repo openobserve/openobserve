@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { NORMALIZED_COLUMNS } from "./ocsf";
-import { buildFacets, normalizeEvent, normalizeEvents, populatedColumns } from "./normalize";
+import { normalizeEvent, normalizeEvents, populatedColumns } from "./normalize";
 import { SOURCE_TYPE_BY_ID } from "@/views/Security/__fixtures__/securitySourceTypes";
 
 const cloudtrail = {
@@ -173,27 +173,6 @@ describe("populatedColumns", () => {
   it("always keeps time and severity, which are meaningful even when sparse", () => {
     const columns = populatedColumns([], NORMALIZED_COLUMNS);
     expect(columns).toEqual(["time", "severityId"]);
-  });
-});
-
-describe("buildFacets", () => {
-  it("summarises what is on screen", () => {
-    const rows = [okta("FAILURE"), okta("FAILURE"), okta("SUCCESS")];
-    const events = normalizeEvents(rows, sourceFor("okta_system_log"));
-    const facets = buildFacets(events);
-
-    expect(facets.severity.find((s) => s.id === 3)?.count).toBe(2);
-    expect(facets.status.find((s) => s.id === 2)?.count).toBe(2);
-    expect(facets.topActors[0]).toEqual({ value: "j.torres@example.com", count: 3 });
-    expect(facets.topSourceIps[0]).toEqual({ value: "203.0.113.42", count: 3 });
-  });
-
-  it("orders severity worst first", () => {
-    const events = normalizeEvents(
-      [okta("SUCCESS"), okta("FAILURE")],
-      sourceFor("okta_system_log"),
-    );
-    expect(buildFacets(events).severity[0].id).toBe(3);
   });
 });
 

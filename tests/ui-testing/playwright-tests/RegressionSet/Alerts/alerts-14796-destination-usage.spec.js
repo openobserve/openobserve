@@ -3,8 +3,8 @@
 /**
  * Alerts Regression — destination delete guard across consumers (#14796)
  *
- * Before #14796 the delete guard consulted three consumers (the ALERTS cache,
- * pipelines, enterprise workflows). Six other stores reference a destination by
+ * Before #14796 the delete guard consulted only the ALERTS cache and pipelines
+ * among the stores tested here. Others reference a destination by
  * NAME and were never asked, so a destination a composite alert or a synthetic
  * check depended on deleted cleanly and its owner stopped being paged. The list
  * made that easy to do: "Used by" counted alerts only, so such a destination
@@ -85,10 +85,9 @@ test.describe('Alert destination delete guard across consumers testcases', {
     });
     expect(tplRes.status(), await tplRes.text()).toBe(200);
     createdTemplates.push(templateName);
-    // Unroutable on purpose: these alerts are never meant to fire, and a real
-    // host would turn a notification attempt into flaky wall-clock.
+    // The save-time SSRF guard refuses loopback, so this is a public reserved host no alert here ever fires to.
     const destRes = await api(page, 'post', `${v1}/alerts/destinations`, {
-      name: destinationName, url: 'http://127.0.0.1:1/never-called',
+      name: destinationName, url: 'https://example.com/e2e_14796_never_called',
       method: 'post', template: templateName, type: 'http',
     });
     expect(destRes.status(), await destRes.text()).toBe(200);

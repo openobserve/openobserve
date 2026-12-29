@@ -41,13 +41,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         required
         data-test="telephony-account-dialog-sid"
       />
-      <OFormInput
+      <SecretValueFormInput
         name="auth_token"
-        type="password"
         :label="t('telephony.authToken')"
         :help-text="tokenHelp"
         autocomplete="new-password"
         :required="tokenRequired"
+        :destination-url="TWILIO_API"
+        :suggested-name="suggestSecretName('twilio', 'auth_token')"
         data-test="telephony-account-dialog-token"
       />
       <OFormInput
@@ -69,6 +70,9 @@ import { computed, ref } from "vue";
 import { useStore } from "vuex";
 import { useMutation } from "@tanstack/vue-query";
 
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { refErrorText } from "@/components/secrets/secretRefs";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { setServerFieldErrors, useOForm } from "@/lib/forms/Form/useOForm";
@@ -95,6 +99,8 @@ import {
 
 const FORM_ID = "telephony-account-form";
 const SID_PLACEHOLDER = raw("ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+// The default telephony API origin; a configured override is checked by the server at save.
+const TWILIO_API = "https://api.twilio.com";
 
 const props = defineProps<{
   open: boolean;
@@ -139,11 +145,14 @@ const primaryLabel = computed<I18nText>(() => {
   return t("common.save");
 });
 
+const errorData = (err: unknown) =>
+  (err as { response?: { data?: { message?: string; secret_error?: string } } })?.response?.data;
+
 function failureText(err: unknown): I18nText {
   const body = telephonyRefusalOf(err);
   if (body) return telephonyRefusalText(t, body.reason);
-  const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-  return raw(message) || t("telephony.saveFailed");
+  const data = errorData(err);
+  return refErrorText(t, data?.secret_error) ?? (raw(data?.message) || t("telephony.saveFailed"));
 }
 
 function showFailure(err: unknown) {
@@ -170,7 +179,8 @@ async function submit(value: TelephonyForm) {
     analytics.track(props.mode === "connect" ? "telephony_connected" : "telephony_updated");
     emit("update:open", false);
   } catch (err) {
-    if (isForbidden(err)) {
+    // A ref the caller may not use is also a 403, but it belongs on this form.
+    if (isForbidden(err) && !errorData(err)?.secret_error) {
       emit("denied");
       emit("update:open", false);
       return;

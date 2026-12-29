@@ -2,6 +2,7 @@ import type { LocationQueryRaw } from "vue-router";
 import { b64EncodeUnicode, escapeSingleQuotes } from "@/utils/zincutils";
 import type { CompareResponse, NotServingPod } from "@/services/service_versions";
 import type { PodLogsStreams } from "@/views/Infrastructure/kubernetes2/podLogsLink";
+import { isEventsStream } from "@/views/Infrastructure/kubernetes2/kubernetesQueries";
 import { leadingVerdict } from "./verdictText";
 export const POD_EVENTS_STREAM = "k8s_events";
 export interface PodEventsLink {
@@ -40,17 +41,24 @@ function podTerms(pods: NotServingPod[], clusterField: boolean) {
     return `(${terms.join(" AND ")})`;
   });
 }
-// The events stream is read through Logs, so the caller's own stream permissions apply.
+// Read through Logs, so the caller's permissions apply. A lone team-named stream stands in for a missing default.
+// "many" means several events streams are readable and none is the default.
 export async function resolvePodEvents(
   pods: NotServingPod[],
   ctx: { orgId: string; start: number; end: number },
   api: PodLogsStreams,
-): Promise<PodEventsLink | null> {
+): Promise<PodEventsLink | "many" | null> {
   if (!pods.length) return null;
   const list = await api.getStreams("logs", false, false).catch(() => null);
   const names = new Set(((list?.list ?? []) as Array<{ name: string }>).map((s) => s.name));
-  if (!names.has(POD_EVENTS_STREAM)) return null;
-  const schema = await api.getStream(POD_EVENTS_STREAM, "logs", true).catch(() => null);
+  const candidates = [...names].filter(isEventsStream);
+  const stream = names.has(POD_EVENTS_STREAM)
+    ? POD_EVENTS_STREAM
+    : candidates.length === 1
+      ? candidates[0]
+      : null;
+  if (!stream) return candidates.length > 1 ? "many" : null;
+  const schema = await api.getStream(stream, "logs", true).catch(() => null);
   const fields = new Set<string>(
     ((schema?.schema ?? []) as Array<{ name: string }>).map((f) => f.name),
   );
@@ -64,7 +72,7 @@ export async function resolvePodEvents(
       path: "/logs",
       query: {
         stream_type: "logs",
-        stream: POD_EVENTS_STREAM,
+        stream,
         from: ctx.start,
         to: ctx.end,
         sql_mode: "false",

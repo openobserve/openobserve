@@ -237,6 +237,9 @@ pub(crate) async fn open_case<C: ConnectionTrait>(db: &C, id: &str, opened_at: i
         security_case: true,
         historical: false,
         last_detection_at: None,
+        verdict: None,
+        resolved_by: None,
+        triaged_at: None,
     }
     .into_active_model()
     .insert(db)
@@ -284,11 +287,12 @@ pub(crate) fn new_run(id: &str) -> NewRun {
 
 /// The analysis `run_id`, completed: it found the payments pods out of memory.
 pub(crate) fn completed(run_id: &str) -> AnalysisState {
-    AnalysisState::Ended(Some(Analysis {
+    AnalysisState::Ended(Some(Box::new(Analysis {
         run_id: run_id.into(),
         probable_cause: Some("The payments pods ran out of memory".into()),
         report: Some("# Report".into()),
-    }))
+        ..Default::default()
+    })))
 }
 
 /// A proposed change step of revision 1 of `run_id`, using `connection_id` under its `key`.

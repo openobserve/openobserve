@@ -7,8 +7,10 @@ import {
   detectionState,
   groupByLogsource,
   installedBySigmaId,
+  installedStreamsBySigmaId,
+  isPartlyInstalled,
+  notInstalledOn,
   rulesForSource,
-  sourcesForRule,
   streamsBySource,
   matchedRunnable,
   ruleCounts,
@@ -17,10 +19,7 @@ import {
   toMicros,
 } from "./content";
 import type { CatalogRule } from "@/services/securitySigma";
-import {
-  SOURCE_TYPES_FIXTURE,
-  SOURCE_TYPE_BY_ID,
-} from "@/views/Security/__fixtures__/securitySourceTypes";
+import { SOURCE_TYPE_BY_ID } from "@/views/Security/__fixtures__/securitySourceTypes";
 
 const meta = (over: Record<string, unknown>) =>
   ({
@@ -46,6 +45,26 @@ describe("installedBySigmaId", () => {
     ]);
     expect(map.get("r1")?.map((r) => r.alert.name)).toEqual(["a", "b"]);
     expect(map.has("r2")).toBe(false);
+  });
+});
+
+describe("installed streams per rule", () => {
+  it("keeps a two-stream rule ready until a detection runs it on both streams", () => {
+    const installed = installedStreamsBySigmaId([
+      { alert: { stream_name: "ct_us" }, meta: meta({ sigmaId: "r1" }) },
+      { alert: { stream_name: "ct_us" }, meta: meta({ sigmaId: "r2", isSiem: false }) },
+    ]);
+    expect([...(installed.get("r1") ?? [])]).toEqual(["ct_us"]);
+    expect(installed.has("r2")).toBe(false);
+    const pending = notInstalledOn(["ct_us", "ct_eu"], installed.get("r1"));
+    expect(pending).toEqual(["ct_eu"]);
+    expect(notInstalledOn(["ct_us"], undefined)).toEqual(["ct_us"]);
+    const row = { streams: ["ct_us", "ct_eu"], runnable: ["ct_us", "ct_eu"], installed: true };
+    expect(ruleCounts([{ ...row, pending }])).toEqual({ ready: 1, installed: 1, applies: 1 });
+    expect(ruleCounts([{ ...row, pending: [] }]).ready).toBe(0);
+    expect(isPartlyInstalled({ ...row, pending })).toBe(true);
+    expect(isPartlyInstalled({ ...row, pending: [] })).toBe(false);
+    expect(isPartlyInstalled({ ...row, installed: false, pending })).toBe(false);
   });
 });
 
@@ -84,10 +103,6 @@ describe("source matching", () => {
   const cloudtrail = SOURCE_TYPE_BY_ID.get("aws_cloudtrail")!;
 
   it("links a rule to the source types it was written for, and back", () => {
-    expect(sourcesForRule(ctRule, SOURCE_TYPES_FIXTURE).map((s) => s.id)).toEqual([
-      "ocsf_native",
-      "aws_cloudtrail",
-    ]);
     expect(rulesForSource(cloudtrail, [ctRule, oktaRule, ct2])).toEqual([ctRule, ct2]);
   });
 

@@ -15,6 +15,7 @@ import {
 } from "./utils/configPanelHelpers.js";
 import { stackExtent, tallestPoint, waitForValueAxisFit } from "./utils/stackedAxisHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 const { ensureMetricsIngested } = require("../utils/shared-metrics-setup.js");
 
 // Below any real stack of the ingested counts, so a kept bound would visibly clip the chart.
@@ -24,6 +25,14 @@ const maxApplied = (fit) => fit.max !== null;
 const minApplied = (fit) => fit.min !== null;
 
 test.describe.configure({ mode: "parallel" });
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("Stacked panels — user y-axis bounds never clip a stack (SQL)", () => {
   test.beforeEach(async ({ page }) => {
@@ -36,7 +45,7 @@ test.describe("Stacked panels — user y-axis bounds never clip a stack (SQL)", 
     { tag: ["@dashboardStackedAxisBounds", "@dashboards", "@P0", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupStackedPanelWithConfig(page, pm, dashboardName);
       await pm.dashboardPanelConfigs.Y_AxisMax(CLIPPING_MAX);
@@ -66,7 +75,7 @@ test.describe("Stacked panels — user y-axis bounds never clip a stack (SQL)", 
     { tag: ["@dashboardStackedAxisBounds", "@dashboards", "@P1", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupStackedPanelWithConfig(page, pm, dashboardName);
       await pm.dashboardPanelConfigs.Y_AxisMax(ROOMY_MAX);
@@ -89,7 +98,7 @@ test.describe("Stacked panels — user y-axis bounds never clip a stack (SQL)", 
     { tag: ["@dashboardStackedAxisBounds", "@dashboards", "@P1", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupStackedPanelWithConfig(page, pm, dashboardName);
       await pm.dashboardPanelConfigs.Y_AxisMin("5");
@@ -111,7 +120,7 @@ test.describe("Stacked panels — user y-axis bounds never clip a stack (SQL)", 
     { tag: ["@dashboardStackedAxisBounds", "@dashboards", "@P1", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupStackedPanelWithConfig(page, pm, dashboardName, { chartType: "h-stacked" });
       await pm.dashboardPanelConfigs.Y_AxisMax(CLIPPING_MAX);
@@ -134,7 +143,7 @@ test.describe("Stacked panels — user y-axis bounds never clip a stack (SQL)", 
     { tag: ["@dashboardStackedAxisBounds", "@dashboards", "@P1", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupStackedPanelWithConfig(page, pm, dashboardName, { chartType: "area-stacked" });
       await pm.dashboardPanelConfigs.Y_AxisMax(CLIPPING_MAX);
@@ -157,7 +166,7 @@ test.describe("Stacked panels — user y-axis bounds never clip a stack (SQL)", 
     { tag: ["@dashboardStackedAxisBounds", "@dashboards", "@P2", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBarPanelWithBreakdownAndConfig(page, pm, dashboardName);
       await pm.dashboardPanelConfigs.Y_AxisMax(CLIPPING_MAX);
@@ -193,7 +202,7 @@ test.describe("Stacked panels — user y-axis bounds never clip a stack (PromQL)
     { tag: ["@dashboardStackedAxisBounds", "@dashboards", "@promql", "@P1", "@all"] },
     async ({ page }) => {
       const pm = new PageManager(page);
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupPromQLStackedPanelWithConfig(page, pm, dashboardName);
       // cpu_usage is a percentage, so a sub-1 max always cuts into its stack.

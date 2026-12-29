@@ -91,8 +91,10 @@ import Javascript from "~icons/material-symbols/javascript";
 import Keep from "~icons/material-symbols/keep";
 import KeepOutline from "~icons/material-symbols/keep-outline";
 import KeyboardArrowDown from "~icons/material-symbols/keyboard-arrow-down";
+import KeyboardDoubleArrowDown from "~icons/material-symbols/keyboard-double-arrow-down";
 import KeyboardDoubleArrowLeft from "~icons/material-symbols/keyboard-double-arrow-left";
 import KeyboardDoubleArrowRight from "~icons/material-symbols/keyboard-double-arrow-right";
+import KeyboardDoubleArrowUp from "~icons/material-symbols/keyboard-double-arrow-up";
 import Language from "~icons/material-symbols/language";
 import Link from "~icons/material-symbols/link";
 import LinkOff from "~icons/material-symbols/link-off";
@@ -490,8 +492,10 @@ export const iconRegistry = {
   keep: Keep,
   "keep-outline": KeepOutline,
   "keyboard-arrow-down": KeyboardArrowDown,
+  "keyboard-double-arrow-down": KeyboardDoubleArrowDown,
   "keyboard-double-arrow-left": KeyboardDoubleArrowLeft,
   "keyboard-double-arrow-right": KeyboardDoubleArrowRight,
+  "keyboard-double-arrow-up": KeyboardDoubleArrowUp,
   language: Language,
   link: Link,
   "link-off": LinkOff,

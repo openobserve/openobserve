@@ -182,7 +182,6 @@
       "addSource": "Kaynak olarak bir akış ekle",
       "removeSource": "Kaynaklardan kaldır",
       "autoSource": "Otomatik seçildi: {label}, {n}% eşleşme",
-      "nameSource": "Adı bir güvenlik kaynağına benzediği için seçildi",
       "autoTag": "otomatik",
       "suggested": "Önerilen",
       "suggestedSource": "{label} gibi görünüyor ({n}% eşleşme)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "Zaman çizelgesi ve önem derecesi kırılımı oluşturucu filtrelerini izler. Bu arama için bunları görmek üzere Oluşturucu'ya geri dönün.",
       "noStreamTitle": "Aranacak akış yok",
       "noStreamHint": "Tehdit avcılığına başlamak için güvenlik günlüklerini alın. Veri ulaştığında akışlar burada görünür.",
-      "showingOf": "{total} olaydan en son {shown} tanesi gösteriliyor",
       "count": "{n} olay | {n} olay",
       "hideTimeline": "Zaman çizelgesini gizle",
       "showTimeline": "Zaman çizelgesini göster",
@@ -233,7 +231,6 @@
       "searchFailed": "Arama başarısız",
       "cancel": "İptal",
       "cancelled": "Arama iptal edildi",
-      "latestCount": "En son eşleşen {n} olay | En son eşleşen {n} olay",
       "sql": "SQL",
       "invertFilter": "Dahil etme ve hariç tutma arasında geçiş yap",
       "timeColumnAlwaysShown": "Her zaman Zaman sütunu olarak gösterilir",
@@ -246,7 +243,7 @@
       "excludeFailed": "{name} Güvenlik'ten kaldırılamadı",
       "hunt": {
         "title": "Tüm güvenlik kaynaklarında aynı anda ara",
-        "hint": "Bir IP adresi, kullanıcı veya ana makine yazın. Her kaynak kendi sütunlarıyla aranır ve her satır hangi kaynaktan geldiğini gösterir.",
+        "hint": "Bir IP adresi veya ağı, bir kullanıcı ya da bir ana bilgisayar yazın. Bir IP, kaynak, hedef ve ileti veya yol metni olarak eşleştirilir. Her satır hangi kaynaktan geldiğini belirtir.",
         "noMatches": "Bu aralıkta eşleşme yok",
         "noMatchesHint": "Zaman aralığını genişletin veya tek bir tür yerine herhangi bir alanda arayın.",
         "noFields": "Alanlar kaynağa göre değişir. Alanlarına göz atmak için tek bir kaynak seçin.",
@@ -263,7 +260,7 @@
         "placeholder": {
           "any": "IP adresi, kullanıcı, ana makine veya metin",
           "user": "dave, ACME\\dave veya dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 veya 185.220.101.0/24",
           "host": "Ana makine adı"
         },
         "column": {
@@ -271,10 +268,12 @@
           "source": "Kaynak",
           "user": "Kullanıcı",
           "ip": "Kaynak IP",
+          "dstIp": "Hedef IP",
           "host": "Ana makine",
           "action": "Eylem",
           "outcome": "Sonuç",
-          "message": "Mesaj"
+          "message": "Mesaj",
+          "url": "URL veya yol"
         }
       }
     },
@@ -383,7 +382,6 @@
         "evaluation": "Değerlendirme süresi",
         "windowRange": "Değerlendirilen pencere",
         "group": "Grup",
-        "error": "Hata",
         "evaluatedAt": "Değerlendirilme zamanı"
       },
       "tab": {
@@ -469,7 +467,6 @@
       "title": "Vakalar",
       "subtitle": "İlişkilendirilmiş tetiklenmeler, bir sonuca bağlanmak üzere triyaj edilir",
       "eyebrow": "Vaka",
-      "search": "Bu sayfayı başlık, id, atanan kişi veya varlığa göre filtrele",
       "refresh": "Yenile",
       "loadError": "Vakalar yüklenemedi",
       "openError": "Vaka açılamadı",
@@ -487,7 +484,6 @@
       "column": {
         "priority": "Öncelik",
         "title": "Vaka",
-        "entity": "Varlık",
         "status": "Durum",
         "alerts": "Uyarılar",
         "assignee": "Sahip",
@@ -637,7 +633,6 @@
         "loadFailed": "Vaka ayarları yüklenemedi",
         "saveFailed": "Vaka ayarları kaydedilemedi",
         "wholeNumber": "Bir tam sayı girin",
-        "range": "0 ile {max} arasında bir değer girin",
         "quietAfterHours": "Şundan sonra “Yeni uyarı yok” göster",
         "quietAfterHoursHint": "Bir vakada bu süre boyunca hiç uyarı olmadığında Son görülme “Yeni uyarı yok · N g” olarak görünür. Durumu değişmez; sonraki uyarı bunu temizler.",
         "autoCloseLowPriorityDays": "Sessiz P3/P4 vakalarını şundan sonra kapat",
@@ -657,7 +652,17 @@
         "casesPerHour": "saat başına vaka",
         "rangeFrom": "{min} ile {max} arasında bir tam sayı girin",
         "readOnly": "Vaka ayarlarını yalnızca Güvenlik yöneticileri değiştirebilir.",
-        "readOnlyOff": "Kapalı"
+        "readOnlyOff": "Kapalı",
+        "grouping": "Uyarılar nasıl vakalara dönüşür",
+        "groupingHint": "Kuruluş varsayılanında bırakılan tespitlere uygulanır; bir tespitin kendi vaka gruplaması önceliklidir.",
+        "groupingEntity": "Varlık başına",
+        "groupingEntityHint": "Her ana bilgisayar, kullanıcı veya adres tek bir vaka alır ve onun üzerinde tetiklenen her tespit bu vakaya katılır.",
+        "groupingAutomatic": "Otomatik",
+        "groupingAutomaticHint": "Bir varlık üzerinde ikinci bir tespit tetiklenene ya da varlık tetiklenmeye devam edene kadar tespit başına bir vaka; ardından varlık kendi vakasını alır.",
+        "groupingDetection": "Algılamanın tamamı",
+        "groupingDetectionHint": "Her varlık tek bir vakaya girer ve içinde listelenir.",
+        "groupWindowHours": "Bir varlık üzerindeki tespitleri şu süre içinde grupla",
+        "groupWindowHint": "Aynı ana bilgisayar, kullanıcı veya adres için bu süre içindeki uyarılar bir vakayı paylaşır. 0, tespit başına bir vaka açar."
       },
       "assignedTo": "Atanan: {to}",
       "unassignedToast": "Vaka ataması kaldırıldı",
@@ -734,7 +739,6 @@
         "error": "Benzer uyarılar bastırılamadı",
         "noEntity": "Benzerlerini bastır kullanılamıyor: bu vaka bir ana bilgisayar, kullanıcı veya adres belirtmiyor"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Zararsız olarak kapat ve bastır",
       "moreActions": "Diğer işlemler",
       "noEvidence": "Bu tetikleme için eşleşen olay bulunamadı.",
@@ -747,7 +751,8 @@
         "showingAll": "Diğer varlıklarla ilgili {n} satır dahil tüm satırlar gösteriliyor | Diğer varlıklarla ilgili {n} satır dahil tüm satırlar gösteriliyor",
         "showAll": "Tüm satırları göster",
         "onlyEntity": "Yalnızca bu vakanın varlıkları",
-        "noneForEntity": "Bu tetiklemedeki hiçbir satır bu vakanın varlıklarını belirtmiyor"
+        "noneForEntity": "Bu tetiklemedeki hiçbir satır bu vakanın varlıklarını belirtmiyor",
+        "noneInCase": "Bu vakanın zaman aralığında olay yok"
       },
       "entityCount": {
         "ip": "{n} kaynak IP | {n} kaynak IP",
@@ -909,6 +914,15 @@
           "cancelled": "İptal edildi"
         },
         "stepRunning": "çalışıyor"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "medyan",
+        "mttaHint": "Bir vakanın açılmasından bir kişinin ilk işlemine kadar geçen süre: onaylama, atama, yorum veya kapatma. Son 7 günün medyanı.",
+        "mttrHint": "Bir vakanın açılmasından kapatılmasına kadar geçen süre. Son 7 günün medyanı.",
+        "detail": "p90 {p90}, ortalama {mean}, {n} vaka üzerinden. | p90 {p90}, ortalama {mean}, {n} vaka üzerinden.",
+        "excluded": "Geriye dönük oluşturulan, birleştirilen ve otomatik kapatılan vakalar hariç tutulur."
       }
     },
     "mitrePage": {
@@ -999,7 +1013,8 @@
         "schedule": "Zamanlama",
         "enabled": "Etkin",
         "fired24h": "Tetiklenme (24 sa)",
-        "lastRun": "Son çalıştırma"
+        "lastRun": "Son çalıştırma",
+        "fpRate": "Yanlış pozitif oranı"
       },
       "state": {
         "enabled": "Etkin",
@@ -1108,7 +1123,6 @@
         "hours": "{n} sa önce",
         "days": "{n} gün önce"
       },
-      "firingsError": "Tetiklenme geçmişi yüklenemedi",
       "firingsErrorBanner": "Tetiklenme sayıları kullanılamıyor: {reason}",
       "validation": {
         "positive": "En az 1 dakika olmalı",
@@ -1121,6 +1135,10 @@
       "notifyFailingHint": "Bu kural tetiklendi ancak son bildirimi iletilemedi. Hedeflerini Geçmiş sekmesinden kontrol edin.",
       "correlationWindow": "Korelasyonun zaman aralığına göre belirlenir",
       "createForbidden": "Algılama oluşturmak için Güvenlik izni gerekir",
+      "columnsForbidden": "Bu kuralın okuduğu sütunları eklemek, okuyabildiğiniz bir Güvenlik kaynağında Güvenlik yazar izni gerektirir",
+      "columnsFailed": "Bu kuralın okuduğu sütunlar eklenemedi",
+      "columnsRefused": "Bu kuralın okuduğu sütunlar eklenemedi: {reason}",
+      "unseenNotSource": "{stream} bir Güvenlik kaynağı değil, bu nedenle bu kuralın okuduğu sütunlar ({fields}) eklenemez. Önce akışı Güvenlik kaynaklarına ekleyin.",
       "preview": {
         "run": "Geçmişte önizle",
         "hint": "Kuralı, zamanlayıcının yaptığı gibi seçilen aralıkta çalıştırır ve neyin tetikleneceğini söyler",
@@ -1204,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Vaka gruplandırma",
         "grouping": "Uyarılar nasıl vakalara dönüşür",
-        "default": "Otomatik",
-        "defaultHint": "Algılama için tek vaka; tetiklenmeye devam eden bir varlık kendi vakasını alır.",
+        "default": "Kuruluş varsayılanı",
+        "defaultHint": "Kuruluşun vaka ayarlarını izler.",
         "entity": "Varlık başına",
         "entityHint": "Her varlık kendi vakasını alır.",
         "detection": "Algılamanın tamamı",
@@ -1236,13 +1254,19 @@
         "readOnly": "Vaka gruplandırmayı yalnızca algılama yazarları değiştirebilir.",
         "noRule": "Bu algılamada kayıtlı kural yok, bu nedenle vaka gruplandırması burada düzenlenemez.",
         "column": "Vaka gruplandırma",
-        "columnHint": "Otomatik: algılama için tek vaka; tetiklenmeye devam eden bir varlık kendi vakasını alır.",
+        "columnHint": "Kuruluş varsayılanı: kuruluşun vaka ayarlarını izler.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} dakika | {n} dakika",
           "hours": "{n} saat | {n} saat",
           "days": "{n} gün | {n} gün"
         }
+      },
+      "fpRate": {
+        "hint": "Bu tespitin son 30 günde kapatılan vakalarına verilen tüm kararlar içinde yanlış pozitif kararların oranı. {min} kapatılmış vakadan itibaren gösterilir.",
+        "detail": "Son 30 günde kapatılan {total} vakadan {fp} tanesi yanlış pozitifti",
+        "tooFew": "n çok küçük",
+        "tooFewHint": "Son 30 günde kararla kapatılan {n} vaka; oran {min} vakadan itibaren gösterilir | Son 30 günde kararla kapatılan {n} vaka; oran {min} vakadan itibaren gösterilir"
       }
     },
     "tuning": {
@@ -1339,7 +1363,7 @@
         "ready": "Kuruluma hazır",
         "installed": "Kurulu",
         "applies": "Kaynaklarınızla eşleşme",
-        "readyHint": "Akışlarınızdan en az birinde çalışan ve henüz yüklenmemiş kurallar",
+        "readyHint": "Henüz yüklü olmadıkları akışlarınızdan en az birinde çalışan kurallar",
         "appliesHint": "Sahip olduğunuz bir günlük kaynağı için kurallar, yüklü olsun ya da olmasın; yüklenmeye hazır her kuralı içerir",
         "allRules": "Tüm kurallar",
         "detected": "Verilerinizde bulunanlar",
@@ -1368,6 +1392,7 @@
       "noMatchingData": "Eşleşen kaynak yok",
       "installed": "Kurulu",
       "readyToInstall": "Kuruluma hazır",
+      "readyOnMore": "{n} akışta daha kuruluma hazır | {n} akışta daha kuruluma hazır",
       "noRules": "Eşleşen kural yok",
       "noSources": "Eşleşen kaynak yok",
       "telemetryOnly": "Yalnızca telemetri",
@@ -1415,7 +1440,7 @@
       "showAllRules": "Tüm kuralları göster",
       "installSelected": "Seçilenleri kur",
       "selectRunnable": "Çalıştırılabilirleri seç",
-      "selectRunnableHint": "Gösterilen ve verilerinizde çalışan, henüz kurulmamış tüm kuralları seçin",
+      "selectRunnableHint": "Gösterilen ve henüz yüklü olmadığı bir akışınızda çalışan her kuralı seçin",
       "bulk": {
         "title": "{n} kuralı kur | {n} kuralı kur",
         "subtitle": "Her kural sunucuda kendi akışı için derlenir ve bu ayarlarla bir algılama olarak kaydedilir.",
@@ -1609,8 +1634,7 @@
       "stat": {
         "critical": "Kritik risk",
         "high": "Yüksek risk",
-        "medium": "Orta risk",
-        "all": "Analiz edilen kullanıcılar"
+        "medium": "Orta risk"
       },
       "signal": {
         "volume": "Hacim sıçraması",
@@ -1666,7 +1690,6 @@
       "currentPartial": "Geçerli pencere kısmi veri döndürdü; sayımlar düşük olabilir.",
       "limited": "{stream}: {window} içinde ~{rows} satır ve kendi {baseline} temel çizgisi var. Yalnızca son {slice} ile pencereden önceki {slice} okunuyor; bu nedenle ilk kez görülen, yeni IP ve olağan dışı saat sinyalleri değerlendirilmiyor, kullanıcıları için hacim ve hata oranı sinyalleri de değerlendirilmiyor.",
       "limitedMany": "{n} büyük kaynak, {window} süresinin yalnızca son {slice} diliminde ve bundan önceki {slice} diliminde okunuyor; tam {baseline} temel çizgisi okunmuyor. Bu nedenle onlar için ilk kez görülen, yeni IP ve olağan dışı saat sinyalleri değerlendirilmiyor; kullanıcıları için hacim ve hata oranı sinyalleri de değerlendirilmiyor: {streams}",
-      "provisional": "Kaynaklar hâlâ okunuyor: ilk kez görülen, yeni IP ve olağan dışı saat sinyalleri tüm kaynaklar yanıt verdiğinde görünür.",
       "limitedTag": "Son {slice}",
       "limitedTagHint": "Bu kullanıcının bazı olayları, tam pencere için çok büyük olan bir kaynaktan geliyor; bunlar yalnızca son {slice} üzerinden sayılır.",
       "excluded": "Dışarıda bırakıldı (verileri her iki pencerede de okunamadı): {streams}.",
@@ -1768,12 +1791,12 @@
       "remove": {
         "action": "Kaldır",
         "title": "Göstergeyi kaldır",
-        "message": "{indicator} öğesi {table} içinden kaldırılsın mı? Liste, bu olmadan okunur ve geri yazılır; diğer tüm satırlar saklandığı gibi kalır. Bu atomik değildir: bu işlem çalışırken başka biri tarafından {table} tablosuna eklenen göstergeler kaybolur.",
+        "message": "{indicator} öğesi {table} tablosundan kaldırılsın mı? Sunucu, bu öğeyi içeren tüm satırları kaldırır ve diğer tüm satır ve sütunları korur. {table} üzerindeki düzenlemeler tek tek çalıştırılır ve başarısız bir kaldırma işlemi listeyi eski haline getirir.",
         "confirm": "Kaldır",
         "done": "{indicator} kaldırıldı | {indicator} içeren {n} satır kaldırıldı",
         "failed": "Gösterge kaldırılamadı",
-        "tooLarge": "{table} {n} satır içeriyor; bu, bu sayfanın okuyabileceğinden daha fazla olduğundan güvenli şekilde yeniden yazılamaz. Zenginleştirme Tabloları sayfasında düzenleyin.",
         "feedHint": "Bu liste bir beslemeden yenilenir; göstergeyi besleme tarafında kaldırın.",
+        "feedUnknown": "Bu listenin bir URL'den beslenip beslenmediği denetlenemedi. Göstergeleri kaldırmak için sayfayı yeniden yükleyin.",
         "notFound": "{indicator} artık {table} içinde değil; daha önce kaldırılmış olabilir."
       },
       "form": {
@@ -1812,6 +1835,7 @@
         "defaultSeverity": "Önem derecesi bulunmayan satırlar için kullanılacak önem derecesi",
         "append": "Listeyi değiştirmek yerine listeye ekle",
         "noIndicatorColumn": "Dosyada gösterge sütunu yok",
+        "notVerified": "{table} tamamen denetlenemedi, bu nedenle henüz ona hiçbir şey eklenemiyor. Sayfayı yeniden yükleyip tekrar deneyin.",
         "noValidRows": "Dosyadaki hiçbir satır tanınan bir gösterge değil",
         "feedTitle": "Bir beslemeye abone ol",
         "feedSubtitle": "Sunucu CSV'yi arka planda çeker ve listeyi onunla senkronize tutar.",
@@ -1823,7 +1847,6 @@
         "allPresent": "Tüm göstergeler zaten {table} içinde",
         "addedSkippedDupes": "{table} içine {n} gösterge eklendi; {dupes} tanesi zaten vardı | {table} içine {n} gösterge eklendi; {dupes} tanesi zaten vardı",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} içinde indicator, ioc veya value sütunu yok, bu nedenle gösterge eklenemez. Başka bir liste seçin.",
         "replaceTitle": "Listeyi değiştir",
         "replaceMessage": "Ekleme kapalıyken içe aktarma {table} tablosunu tamamen değiştirir: mevcut tüm satırlar, sütunları ve ayarları kaldırılır ve yalnızca bu dosyanın göstergeleri kalır.",
         "replaceConfirm": "Değiştir",
@@ -1833,6 +1856,8 @@
       },
       "importCsv": "CSV içe aktar",
       "unreadTables": "{lists} okunamadı; göstergeleri gösterilmez veya taranmaz. | {lists} okunamadı; göstergeleri gösterilmez veya taranmaz.",
+      "listsNotLoaded": "Listeler yüklenmedi, bu nedenle henüz hiçbir şey eklenemez veya içe aktarılamaz. Sayfayı yeniden yükleyip tekrar deneyin.",
+      "incompleteTables": "{lists} yalnızca kısmen okundu; göstergelerinden bazıları burada ve taramada eksik olabilir. | {lists} yalnızca kısmen okundu; göstergelerinden bazıları burada ve taramada eksik olabilir.",
       "noIndicatorColumn": "{lists} içinde gösterge sütunu yok, bu nedenle satırlarının hiçbiri kullanılmaz. | {lists} içinde gösterge sütunu yok, bu nedenle satırlarının hiçbiri kullanılmaz.",
       "skippedRows": "Gösterge olarak tanınamayan satırlar atlandı: {detail}.",
       "unreadStreams": "{streams} şeması okunamadı, bu nedenle aranmadı. | {streams} şemaları okunamadı, bu nedenle aranmadı.",
@@ -1851,7 +1876,6 @@
     },
     "sources": {
       "title": "Veri kaynakları",
-      "comingSoon": "OCSF normalleştirme şablonlarıyla rehberli kurulum yakında geliyor. O zamana kadar güvenlik günlüklerini herhangi bir akış olarak alın; Olaylar sayfası bunları otomatik olarak tanımlar ve normalleştirir.",
       "subtitle": "Veri alımı sırasında bir akışı normalleştirmek için bir OCSF paketi iliştirin veya olduğu gibi güvenlik kaynağı olarak dahil edin.",
       "colStream": "Akış",
       "colSourceType": "Kaynak türü",
@@ -1905,6 +1929,7 @@
       "previewPipelineCreate": "{name} oluştur: {stream} → fonksiyon → {stream}",
       "previewPipelineExtend": "{name} içine, kaynağın hemen ardından {feeds} hedefini besleyen bir fonksiyon düğümü ekle",
       "previewPipelineAlready": "{name} bu paketi zaten çalıştırıyor; yalnızca kayıt yazılır",
+      "previewOverwrites": "Üzerine yazdığı akış sütunları (farklı bir değer taşınır)",
       "confirmAttach": "İliştir",
       "cancel": "İptal",
       "detachedSkipped": "Paket ayrıldı. {id} işlem hattı değiştirilmedi: {reason}.",
@@ -1958,7 +1983,9 @@
         "changed": "Değiştirildi",
         "deleted": "Silindi",
         "enabled": "Açıldı",
-        "disabled": "Kapatıldı"
+        "disabled": "Kapatıldı",
+        "refused": "Reddedildi ({code})",
+        "unchanged": "Değişiklik yok"
       }
     },
     "access": {

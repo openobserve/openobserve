@@ -7,6 +7,7 @@
 // `v-if`-guarded manual checks in the submit handler.
 
 import { z } from "zod";
+import { hasRef, REFUSED_FIELD_KEY } from "@/components/secrets/secretRefs";
 import {
   ATTEMPTS_MAX,
   ATTEMPTS_MIN,
@@ -30,6 +31,15 @@ import type {
 export const REMOTE_TASK_AUTH_TYPES = ["none", "bearer", "basic", "api_key_header"] as const;
 export const REMOTE_TASK_METHODS = ["POST", "PUT", "PATCH"] as const;
 
+interface WriteOnlyFields {
+  authType: string;
+  token: string;
+  username: string;
+  password: string;
+  signingEnabled: boolean;
+  signingKey: string;
+}
+
 const filled = (message: string) =>
   z.string().refine((value) => value.trim().length > 0, { message });
 
@@ -39,6 +49,15 @@ const boundedNumber = (min: number, max: number, message: string) =>
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed >= min && parsed <= max;
   }, message);
+
+/** Write-only auth and signing fields holding ref text; they are sent verbatim, so the server refuses them. [pure] */
+export function refRefusedFields(values: WriteOnlyFields): (keyof WriteOnlyFields)[] {
+  const fields: (keyof WriteOnlyFields)[] = [];
+  if (values.authType === "bearer" || values.authType === "api_key_header") fields.push("token");
+  if (values.authType === "basic") fields.push("username", "password");
+  if (values.signingEnabled) fields.push("signingKey");
+  return fields.filter((field) => hasRef(String(values[field])));
+}
 
 export const makeRemoteTaskSchema = (
   t: (_key: string) => string,
@@ -55,6 +74,7 @@ export const makeRemoteTaskSchema = (
       username: z.string().optional().default(""),
       password: z.string().optional().default(""),
       authHeaderName: z.string().optional().default(""),
+      authorizationValue: z.string().optional().default(""),
       headers: z
         .array(
           z.object({
@@ -143,6 +163,9 @@ export const makeRemoteTaskSchema = (
           t("aiObservability.remoteTasks.form.validation.tokenRequired"),
         );
       }
+      for (const path of refRefusedFields(values)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message: t(REFUSED_FIELD_KEY) });
+      }
 
       // A row the user started and abandoned is a validation error rather than a
       // silent drop: a header meant to be sent that never is, is the kind of bug
@@ -198,6 +221,7 @@ export const remoteTaskFormDefaults = (): RemoteTaskFormValues => ({
   username: "",
   password: "",
   authHeaderName: "",
+  authorizationValue: "",
   headers: [],
   requestTemplate: "",
   responseSchema: DEFAULT_RESPONSE_SCHEMA,
@@ -224,7 +248,10 @@ function authPayload(values: RemoteTaskFormValues): CreateRemoteTaskAuthPayload 
         secret: { type: "token", value: values.token },
       };
     default:
-      return { type: "none" };
+      // A stored `authorization` auth has no control yet; a test still sends its ref text.
+      return values.authorizationValue
+        ? { type: "authorization", value: values.authorizationValue }
+        : { type: "none" };
   }
 }
 
@@ -306,7 +333,7 @@ export function remoteTaskToFormValues(task: {
   description?: string | null;
   endpoint: string;
   httpMethod: string;
-  auth: { type: string; headerName?: string };
+  auth: { type: string; headerName?: string; value?: string };
   customHeaders: { key: string; value?: string; usesSecret?: boolean }[];
   requestTemplate?: string | null;
   responseSchema: string;
@@ -327,6 +354,7 @@ export function remoteTaskToFormValues(task: {
       : "POST",
     authType,
     authHeaderName: task.auth.headerName ?? "",
+    authorizationValue: task.auth.type === "authorization" ? (task.auth.value ?? "") : "",
     endpoint: task.endpoint,
     headers: task.customHeaders.map((header) => ({
       key: header.key,

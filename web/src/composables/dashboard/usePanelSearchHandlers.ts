@@ -21,6 +21,21 @@ import {
   shouldPrependChunk,
 } from "@/utils/dashboard/chunkingDirection";
 
+// The hits of one partition's result still waiting for the next flush.
+interface HitsSegment {
+  chunks: any[][];
+  streamingAggs: boolean;
+  orderAsc: boolean;
+  isLTR: boolean;
+  // Rows its result already has in state.data when the segment opened.
+  openRows: number;
+}
+
+const FRAME_MS = 16;
+
+const appendsRows = (merge: { streamingAggs: boolean; isLTR: boolean; orderAsc: boolean }) =>
+  !merge.streamingAggs && !shouldPrependChunk(merge.isLTR, merge.orderAsc);
+
 /**
  * Composable that encapsulates all streaming search response event handlers
  * for histogram / SQL panel queries.
@@ -45,38 +60,50 @@ export const usePanelSearchHandlers = ({
   // LTR: first chunk starts at user's start → data arrives left-to-right.
   // RTL: first chunk ends at user's end → data arrives right-to-left.
   const chunkingLeftToRight: Map<number, boolean> = new Map();
+  // The server splits each partition's result into the hits events after its metadata event.
+  const resultStarts: Set<number> = new Set();
+  // Rows the query's open result has in state.data: its next chunk continues them, and a
+  // prepended partition grows behind them.
+  const openResultRows: Map<number, number> = new Map();
 
-  // Microtask-based hit batching: buffers search_response_hits per query
-  // and flushes in a single state.data mutation via queueMicrotask.
-  // When the worker sends batched events in one postMessage, multiple hits
-  // are dispatched in the same macrotask, and queueMicrotask coalesces them.
-  const hitsBuffer: Map<
-    number,
-    { hits: any[][]; streamingAggs: boolean; orderAsc: boolean; isLTR: boolean }
-  > = new Map();
-  let flushScheduled = false;
+  // Written to state.data once per frame interval, so a burst of events costs one chart conversion.
+  // Partitions stay separate so each merges in order, as if it had been written on arrival.
+  const hitsBuffer: Map<number, HitsSegment[]> = new Map();
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingProgressPercent: number | null = null;
 
+  // A timer per panel, not requestAnimationFrame: all frame callbacks share one task, so every
+  // panel's conversion and draw would add up to one long task.
   function scheduleFlush() {
-    if (!flushScheduled) {
-      flushScheduled = true;
-      queueMicrotask(flushHitsBuffer);
-    }
+    flushTimer ??= setTimeout(flushHitsBuffer, FRAME_MS);
+  }
+
+  function cancelScheduledFlush() {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
   }
 
   function flushHitsBuffer() {
-    flushScheduled = false;
+    cancelScheduledFlush();
 
-    for (const [queryIndex, buffer] of hitsBuffer) {
-      if (buffer.hits.length === 0) continue;
+    for (const [queryIndex, segments] of hitsBuffer) {
+      if (segments.length === 0) continue;
 
-      // streaming_aggs replaces the data, so only the last batch counts.
-      const chunk = buffer.streamingAggs ? buffer.hits[buffer.hits.length - 1] : buffer.hits.flat();
-      state.data[queryIndex] = markRaw(
-        mergeHitsChunk(toRaw(state.data[queryIndex] ?? []), chunk, buffer),
-      );
-
-      buffer.hits.length = 0; // clear buffer after flush
+      let rows = toRaw(state.data[queryIndex] ?? []);
+      for (const segment of segments) {
+        const chunk = segment.chunks.flat();
+        const { openRows } = segment;
+        rows =
+          openRows > 0 &&
+          !segment.streamingAggs &&
+          shouldPrependChunk(segment.isLTR, segment.orderAsc)
+            ? [...rows.slice(0, openRows), ...chunk, ...rows.slice(openRows)]
+            : mergeHitsChunk(rows, chunk, { ...segment, continuesResult: openRows > 0 });
+        // An empty first chunk keeps the old result, which the result's next chunk must not extend.
+        openResultRows.set(queryIndex, openRows + chunk.length);
+      }
+      state.data[queryIndex] = markRaw(rows);
+      segments.length = 0;
     }
 
     if (pendingProgressPercent !== null) {
@@ -89,8 +116,16 @@ export const usePanelSearchHandlers = ({
   function clearHitsBuffer() {
     hitsBuffer.clear();
     chunkingLeftToRight.clear();
-    flushScheduled = false;
+    resultStarts.clear();
+    openResultRows.clear();
+    cancelScheduledFlush();
     pendingProgressPercent = null;
+  }
+
+  // A finished, failed or cancelled stream writes its buffered hits before loading turns false.
+  function flushAndClearHitsBuffer() {
+    flushHitsBuffer();
+    clearHitsBuffer();
   }
 
   // Low-level streaming event handlers
@@ -149,6 +184,10 @@ export const usePanelSearchHandlers = ({
     // if streaming aggs, replace the state data
     if (streaming_aggs) {
       state.data[queryIndex] = markRaw([...(searchRes?.content?.results?.hits ?? {})]);
+      // This response is a whole result: buffered chunks of an older one are stale, later chunks append.
+      hitsBuffer.delete(queryIndex);
+      resultStarts.delete(queryIndex);
+      openResultRows.set(queryIndex, state.data[queryIndex].length);
     } else if (shouldPrepend) {
       state.data[queryIndex] = markRaw([
         ...(searchRes?.content?.results?.hits ?? {}),
@@ -200,6 +239,9 @@ export const usePanelSearchHandlers = ({
       }
     }
 
+    resultStarts.add(currentQueryIndex);
+    openResultRows.delete(currentQueryIndex);
+
     // Push metadata for each partition
     state.resultMetaData[currentQueryIndex].push({
       ...(searchRes?.content ?? {}),
@@ -236,20 +278,25 @@ export const usePanelSearchHandlers = ({
     }
 
     // Buffer hits for batched state.data mutation
-    const isLTR = chunkingLeftToRight.get(queryIndex) ?? false;
-    if (!hitsBuffer.has(queryIndex)) {
-      hitsBuffer.set(queryIndex, {
-        hits: [],
-        streamingAggs: streaming_aggs,
-        orderAsc,
-        isLTR,
-      });
+    const merge = {
+      streamingAggs: streaming_aggs,
+      orderAsc,
+      isLTR: chunkingLeftToRight.get(queryIndex) ?? false,
+    };
+    const segments = hitsBuffer.get(queryIndex) ?? [];
+    hitsBuffer.set(queryIndex, segments);
+    const startsResult = resultStarts.delete(queryIndex);
+    let segment = segments[segments.length - 1];
+    // Appended partitions keep arrival order in one segment, which spares a copy of the held rows each.
+    if (!segment || (startsResult && !(appendsRows(segment) && appendsRows(merge)))) {
+      segment = {
+        ...merge,
+        chunks: [],
+        openRows: startsResult ? 0 : (openResultRows.get(queryIndex) ?? 0),
+      };
+      segments.push(segment);
     }
-    const buffer = hitsBuffer.get(queryIndex)!;
-    buffer.hits.push(hits);
-    buffer.streamingAggs = streaming_aggs;
-    buffer.orderAsc = orderAsc;
-    buffer.isLTR = isLTR;
+    segment.chunks.push(hits);
 
     scheduleFlush();
   };
@@ -272,7 +319,7 @@ export const usePanelSearchHandlers = ({
       }
 
       if (response.type === "error") {
-        clearHitsBuffer();
+        flushAndClearHitsBuffer();
         state.loading = false;
         state.loadingTotal = 0;
         state.loadingCompleted = 0;
@@ -317,7 +364,7 @@ export const usePanelSearchHandlers = ({
   // Connection lifecycle handlers
 
   const handleSearchClose = (payload: any, response: any) => {
-    clearHitsBuffer();
+    flushAndClearHitsBuffer();
     removeTraceId(payload?.traceId);
 
     if (response.type === "error") {
@@ -359,7 +406,7 @@ export const usePanelSearchHandlers = ({
   };
 
   const handleSearchError = (payload: any, response: any) => {
-    clearHitsBuffer();
+    flushAndClearHitsBuffer();
     removeTraceId(payload.traceId);
 
     // set loading to false
@@ -382,5 +429,6 @@ export const usePanelSearchHandlers = ({
     handleSearchReset,
     handleSearchError,
     clearHitsBuffer,
+    flushHitsBuffer,
   };
 };

@@ -164,14 +164,6 @@ vi.mock("@/services/downtimes", async (importOriginal) => {
     },
   });
 });
-vi.mock("@/services/workflows", async (importOriginal) => {
-  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock((await importOriginal()) as any, {
-    default: {
-      listWorkflows: vi.fn(async () => ({ data: [{ id: "w1", name: "W1" }] })),
-    },
-  });
-});
 vi.mock("@/services/online-evals.service", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock((await importOriginal()) as any, {
@@ -196,13 +188,11 @@ vi.mock("@/services/secrets", async (importOriginal) => {
               id: "2abcKsuid",
               name: "slack_token",
               source: "local",
-              allowed_hosts: ["hooks.slack.com"],
             },
             {
               id: "2defKsuid",
               name: "pd_key",
               source: "pointer",
-              allowed_hosts: ["*.pagerduty.com"],
             },
           ],
         },
@@ -244,7 +234,6 @@ import serviceAccountService from "@/services/service_accounts";
 import syntheticsService from "@/services/synthetics";
 import downtimesService from "@/services/downtimes";
 import templateService from "@/services/alert_templates";
-import workflowService from "@/services/workflows";
 
 const ORG = "default";
 
@@ -575,25 +564,18 @@ describe("useRoleEntityLoaders - folder loaders", () => {
     ]);
   });
 
-  it("getAlertFolders, getReportFolders, getSyntheticsFolders and getWorkflowFolders differ only by folder type", async () => {
-    const {
-      getAlertFolders,
-      getReportFolders,
-      getSyntheticsFolders,
-      getWorkflowFolders,
-      updateResourceEntities,
-    } = setup();
+  it("getAlertFolders, getReportFolders and getSyntheticsFolders differ only by folder type", async () => {
+    const { getAlertFolders, getReportFolders, getSyntheticsFolders, updateResourceEntities } =
+      setup();
 
     await getAlertFolders();
     await getReportFolders();
     await getSyntheticsFolders();
-    await getWorkflowFolders();
 
     expect(vi.mocked(commonService.list_Folders).mock.calls).toEqual([
       [ORG, "alerts"],
       [ORG, "reports"],
       [ORG, "synthetics"],
-      [ORG, "workflows"],
     ]);
     expect(
       updateResourceEntities.mock.calls.map((call) => [call[0], call[3], call[4], call[5]]),
@@ -601,7 +583,6 @@ describe("useRoleEntityLoaders - folder loaders", () => {
       ["afolder", true, "name", "alert"],
       ["rfolder", true, "name", "report"],
       ["synthetic_folder", true, "name", "synthetics"],
-      ["workflow_folder", true, "name", "workflows"],
     ]);
     expect(updateResourceEntities.mock.calls[0][2]).toEqual([
       { folderId: "default", name: "default" },
@@ -768,30 +749,6 @@ describe("useRoleEntityLoaders - folder children", () => {
     await getSynthetics(folder as any);
 
     expect(updateEntityEntities.mock.calls[0][2]).toEqual([{ id: "s2", name: "S2" }]);
-  });
-
-  it("getWorkflows accepts both an array and a list-wrapped response", async () => {
-    const { getWorkflows, updateEntityEntities } = setup();
-    const first = row({ name: "f9", childName: "workflows" });
-
-    await getWorkflows(first as any);
-
-    expect(workflowService.listWorkflows).toHaveBeenCalledWith(ORG, "f9");
-    expect(updateEntityEntities).toHaveBeenCalledWith(
-      first,
-      ["id"],
-      [{ id: "w1", name: "W1" }],
-      false,
-      "name",
-    );
-
-    const second = row({ name: "default", childName: "workflows" });
-    vi.mocked(workflowService.listWorkflows).mockResolvedValueOnce({
-      data: { list: [{ id: "w2", name: "W2" }] },
-    } as any);
-    await getWorkflows(second as any);
-
-    expect(updateEntityEntities.mock.calls[1][2]).toEqual([{ id: "w2", name: "W2" }]);
   });
 });
 

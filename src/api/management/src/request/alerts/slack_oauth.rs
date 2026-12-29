@@ -76,7 +76,7 @@ pub async fn start(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    match slack_oauth::authorization_url(&org_id, &user_email.user_id) {
+    match slack_oauth::authorization_url(&org_id, &user_email.user_id).await {
         Ok(authorization_url) => {
             MetaHttpResponse::json(SlackOAuthStartResponse { authorization_url })
         }

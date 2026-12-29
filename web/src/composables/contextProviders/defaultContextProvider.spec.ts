@@ -25,7 +25,6 @@ describe("createDefaultContextProvider", () => {
   it.each([
     ["alertList", { folder: "team-1" }, "alerts"],
     ["reports", { folder: "team-1" }, "reports"],
-    ["workflows", { folder: "team-1" }, "workflows"],
     ["synthetics", { folder: "team-1", section: "checks" }, "synthetics"],
     ["downtimes", { folder: "team-1" }, "downtimes"],
     ["addDowntime", { folder_id: "team-1", folder: "source" }, "downtimes"],

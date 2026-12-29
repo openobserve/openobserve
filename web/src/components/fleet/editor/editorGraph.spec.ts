@@ -494,6 +494,35 @@ describe("Kubernetes palette items", () => {
   });
 });
 
+describe("batching", () => {
+  it("still names a batch processor that an existing config uses", () => {
+    const graph = yamlToGraph(
+      MINIMAL.replace("exporters:", "processors:\n  batch: {}\nexporters:"),
+    )!;
+    expect(catalogFor(graph.components["processor:batch"])).toMatchObject({
+      name: "Batch",
+      icon: "inventory-2",
+    });
+  });
+
+  it.each(["otlp", "otlphttp", "openobserve"])(
+    "batches in the sending queue of the %s exporter, counted in records",
+    (key) => {
+      const graph = seedGraph();
+      const id = addFromCatalog(
+        graph,
+        CATALOG.find((i) => i.kind === "exporter" && i.key === key)!,
+      );
+      const yaml = load(graphToYaml(graph)) as Record<string, any>;
+      expect(yaml.exporters[graph.components[id].id].sending_queue).toEqual({
+        sizer: "items",
+        queue_size: 1000000,
+        batch: { flush_timeout: "5s" },
+      });
+    },
+  );
+});
+
 describe("upstream snake_case renames", () => {
   const itemFor = (kind: EditorKind, id: string) =>
     catalogFor({ kind, id, type: id.split("/")[0], settings: {} })?.key;

@@ -1167,6 +1167,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_add_cuts_off_older_grants_and_a_repeated_add_keeps_them() {
+        async fn cut_off(org: &str, email: &str) -> i64 {
+            let policy = crate::mcp_oauth::policy::org_policy(org).await.unwrap();
+            policy.cut_off(email)
+        }
+
         if !crate::table::testing::meta_store().await {
             return;
         }
@@ -1175,10 +1180,6 @@ mod tests {
             .await
             .unwrap();
         let email = format!("{org}_m@example.com");
-        async fn cut_off(org: &str, email: &str) -> i64 {
-            let policy = crate::mcp_oauth::policy::org_policy(org).await.unwrap();
-            policy.cut_off(email)
-        }
         let adding_at = config::utils::time::now_micros();
         member_of(&email, &[&org]).await;
         let added = cut_off(&org, &email).await;
@@ -1190,6 +1191,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_removing_listed_members_keeps_a_later_member_and_users_in_another_org() {
+        fn any(email: &str) -> ListedMember<'_> {
+            ListedMember {
+                email,
+                account_id: None,
+            }
+        }
+
         if !crate::table::testing::meta_store().await {
             return;
         }
@@ -1216,12 +1224,6 @@ mod tests {
             .unwrap();
         assert!(listed.removed.is_empty());
         member_of(&late, &[&org]).await;
-        fn any(email: &str) -> ListedMember<'_> {
-            ListedMember {
-                email,
-                account_id: None,
-            }
-        }
         let row = crate::table::users::find_row_primary(&sole).await.unwrap();
         let sole_id = row.unwrap().id;
         let mut members: Vec<ListedMember> = vec![any(&shared)];

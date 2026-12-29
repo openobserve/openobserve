@@ -8,7 +8,7 @@ const testLogger = require('./test-logger.js');
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
 const { waitForSearch } = require('./traces-api.js');
-const { ingestWithRetry } = require('./ingest-retry.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('./ingest-retry.js');
 
 /**
  * Generate a random hex string of specified byte length
@@ -265,7 +265,7 @@ async function ingestTraces(page, traceCount = 10, options = {}) {
 
   const results = [];
   const traceIds = [];
-  const retryDeadline = Date.now() + (options.retryBudgetMs || 0);
+  const retryDeadline = Date.now() + (options.retryBudgetMs ?? INGEST_OUTAGE_BUDGET_MS);
 
   for (let i = 1; i <= traceCount; i++) {
     const traceData = generateTrace(i, options);
@@ -368,7 +368,7 @@ async function ingestSequencedErrorSpans(page, streamName, count) {
     spans.push(span(`err-op-${seq}`, start, i + 1, 2));
     spans.push(span(`ok-op-${seq}`, start + 2000000000n, 1, 1));
   }
-  const response = await page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/v1/traces`, {
+  const response = await ingestWithRetry(() => page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/v1/traces`, {
     headers: { ...getAuthHeaders(), 'stream-name': streamName },
     data: {
       resourceSpans: [{
@@ -376,7 +376,7 @@ async function ingestSequencedErrorSpans(page, streamName, count) {
         scopeSpans: [{ scope: { name: 'e2e' }, spans }],
       }],
     },
-  });
+  }), { label: `sequenced error spans ${streamName}`, deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS });
   testLogger.info('Sequenced error spans ingested', { streamName, count, status: response.status() });
   return { status: response.status() };
 }

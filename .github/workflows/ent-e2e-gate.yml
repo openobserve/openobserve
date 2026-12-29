@@ -106,7 +106,8 @@ jobs:
           if [ "$CHANGED" -ge 3000 ] || [ "$CHANGED" -gt "$(grep -c . <<<"$FILES")" ]; then
             RELEVANT=true
           # A here-string, not a pipe: grep -q exits early and the writer's SIGPIPE would fail the pipeline under pipefail.
-          elif grep -qE '^(web/|tests/ui-testing/)' <<<"$FILES"; then
+          # The UI unit shard timings file changes no app code or e2e spec.
+          elif grep -qE '^(web/|tests/ui-testing/)' <<<"$(grep -vxF 'web/scripts/ui-shard-durations.json' <<<"$FILES")"; then
             RELEVANT=true
           # Keep this pattern equal to the one in o2-enterprise's oss-pr-ent-gate.yml, which decides whether the on-call suites run.
           elif grep -qiE '^(src|web/src|tests/ui-testing|tests/api-testing)/.*(oncall|on_call|telephony|twilio)|^src/.*(alerts/ack\.rs$|alert_acks|one_ack)' <<<"$FILES"; then

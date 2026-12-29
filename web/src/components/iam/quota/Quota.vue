@@ -26,26 +26,35 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     bleed
   >
     <div :style="{ marginTop: 0 }" class="app-table-container flex min-h-0 flex-1 flex-col">
-      <div class="bg-card-glass-bg mt-2.5 mb-2.5">
-        <div class="px-3 py-2">
-          <div
-            class="mb-2 flex w-full items-center justify-between max-md:flex-wrap max-md:gap-y-1.5"
-          >
-            <div class="flex items-center max-md:min-w-0 max-md:flex-wrap max-md:gap-y-1.5">
-              <OSelect
-                data-test="quota-org"
-                :loading="isOrgLoading"
-                :disabled="editTable || isOrgLoading"
-                :model-value="selectedOrganization?.value"
-                :options="organizationToDisplay"
-                searchable
-                :placeholder="t('iam.quotaPage.selectOrganization')"
-                class="no-case input-width org-select me-3 w-75 py-2"
-                labelKey="label"
-                valueKey="value"
-                @update:model-value="handleOrgSelect"
-              />
-              <div class="app-tabs-container h-9 w-fit">
+      <div class="bg-card-glass-bg mt-2.5 mb-2.5 @max-4xl/page:my-0">
+        <div
+          class="px-3 py-2 @max-4xl/page:flex @max-4xl/page:flex-wrap @max-4xl/page:items-center @max-4xl/page:gap-2"
+        >
+          <div class="mb-2 flex w-full items-center justify-between @max-4xl/page:contents">
+            <div class="flex items-center @max-4xl/page:contents">
+              <div
+                class="contents @max-4xl/page:block @max-4xl/page:min-w-0 @max-4xl/page:flex-1 @max-4xl/page:basis-48"
+              >
+                <OSelect
+                  data-test="quota-org"
+                  data-field="quota_org"
+                  data-field-for="edit_quota quota_time_unit"
+                  :loading="isOrgLoading"
+                  :disabled="editTable || isOrgLoading"
+                  :model-value="selectedOrganization?.value"
+                  :options="organizationToDisplay"
+                  searchable
+                  :placeholder="t('iam.quotaPage.selectOrganization')"
+                  class="no-case input-width org-select me-3 w-75 py-2 @max-4xl/page:me-0 @max-4xl/page:w-full @max-4xl/page:py-0"
+                  labelKey="label"
+                  valueKey="value"
+                  @update:model-value="handleOrgSelect"
+                />
+              </div>
+              <div
+                class="app-tabs-container h-9 w-fit @max-4xl/page:order-2"
+                data-field="quota_tabs"
+              >
                 <AppTabs
                   data-test="quota-tabs"
                   class="tabs-selection-container"
@@ -55,10 +64,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
             </div>
-            <div class="flex items-center" v-if="selectedOrganization">
+            <div class="flex items-center @max-4xl/page:order-1" v-if="selectedOrganization">
               <OButton
                 v-if="!editTable"
                 data-test="edit-table-btn"
+                data-field="edit_quota"
                 variant="outline"
                 size="sm"
                 :disabled="
@@ -75,54 +85,67 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
             </div>
           </div>
-          <div
-            class="mb-2 flex w-full items-center justify-between max-md:flex-wrap max-md:gap-y-1.5"
-          >
+          <div class="mb-2 flex w-full items-center justify-between @max-4xl/page:contents">
             <div
               v-if="selectedOrganization && activeType == 'table' && !rolesDenied"
-              class="flex items-center max-md:min-w-0 max-md:flex-wrap max-md:gap-y-1.5"
+              class="flex items-center @max-4xl/page:contents"
             >
-              <OSearchInput
-                data-test="pipeline-list-search-input"
-                v-model="searchQuery"
-                style="width: 12.5rem"
-                :placeholder="
-                  {
-                    'api-limits': t('quota.api-search'),
-                    'role-limits': t('quota.role-search'),
-                  }[activeTab]
-                "
-              />
-              <OSelect
+              <div
+                class="w-50 @max-4xl/page:order-5 @max-4xl/page:w-auto @max-4xl/page:min-w-32 @max-4xl/page:flex-1 @max-4xl/page:basis-32 max-md:@max-4xl/page:order-4"
+              >
+                <OSearchInput
+                  data-test="pipeline-list-search-input"
+                  v-model="searchQuery"
+                  class="w-full"
+                  :placeholder="
+                    {
+                      'api-limits': t('quota.api-search'),
+                      'role-limits': t('quota.role-search'),
+                    }[activeTab]
+                  "
+                />
+              </div>
+              <div
                 v-if="activeTab == 'role-limits'"
-                :loading="isApiCategoryLoading"
-                :model-value="selectedApiCategory?.value"
-                :options="apiCategories"
-                searchable
-                clearable
-                :placeholder="t('iam.quotaPage.selectApiCategory')"
-                class="no-case input-width category-select ms-3 me-3 w-75 p-0"
-                labelKey="label"
-                valueKey="value"
-                @update:model-value="handleApiCategorySelect"
-              />
+                class="contents @max-4xl/page:order-6 @max-4xl/page:block @max-4xl/page:min-w-0 @max-4xl/page:flex-1 @max-4xl/page:basis-48"
+              >
+                <OSelect
+                  :loading="isApiCategoryLoading"
+                  :model-value="selectedApiCategory?.value"
+                  :options="apiCategories"
+                  searchable
+                  clearable
+                  :placeholder="t('iam.quotaPage.selectApiCategory')"
+                  class="no-case input-width category-select ms-3 me-3 w-75 p-0 @max-4xl/page:mx-0 @max-4xl/page:w-full"
+                  labelKey="label"
+                  valueKey="value"
+                  @update:model-value="handleApiCategorySelect"
+                />
+              </div>
             </div>
             <div
               v-if="selectedOrganization && !rolesDenied"
-              class="float-right ms-auto flex items-center max-md:flex-wrap max-md:justify-end max-md:gap-y-1.5"
+              class="float-right ms-auto flex items-center @max-4xl/page:contents"
             >
-              <div class="app-tabs-container me-3 h-9 w-fit">
+              <div
+                class="app-tabs-container me-3 h-9 w-fit @max-4xl/page:order-4 @max-4xl/page:me-0 max-md:@max-4xl/page:order-5"
+                data-field="quota_time_unit"
+              >
                 <AppTabs
                   data-test="time-unit-tabs"
+                  mobile-dropdown="narrow"
                   class="tabs-selection-container"
                   :tabs="timeUnitTabs"
                   :active-tab="activeTimeUnit"
                   @update:active-tab="updateTimeUnit"
                 />
               </div>
-              <div class="app-tabs-container h-9 w-fit">
+              <div
+                class="app-tabs-container h-9 w-fit @max-4xl/page:order-3 max-md:@max-4xl/page:ms-auto"
+              >
                 <AppTabs
                   data-test="table-json-type-selection-tabs"
+                  mobile-dropdown="narrow"
                   class="tabs-selection-container"
                   :tabs="typeTabs"
                   :active-tab="activeType"
@@ -173,6 +196,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 v-if="value != '-'"
                 :contenteditable="!isSaving"
+                role="textbox"
+                tabindex="0"
+                :aria-readonly="isSaving"
+                :aria-label="`${row.module_name}: ${columnHeader(apiLimitsColumns, col)}`"
                 debounce="500"
                 v-editable-text="changedValues[row.module_name]?.[col] ?? value"
                 :class="{
@@ -282,6 +309,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div
                     v-else
                     :contenteditable="!isSaving"
+                    role="textbox"
+                    tabindex="0"
+                    :aria-readonly="isSaving"
+                    :aria-label="`${moduleRow.module_name}: ${columnHeader(roleLimitsColumns, col)}`"
                     debounce="500"
                     v-editable-text="changedValues[moduleRow.module_name]?.[col] ?? moduleRow[col]"
                     :class="{
@@ -420,11 +451,14 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
+import useNarrowPage from "@/composables/useNarrowPage";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { adminOrgsQuery } from "@/services/organizations.queries";
 import AppTabs from "@/components/common/AppTabs.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ratelimitService from "@/services/rate_limit";
 import { useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { getImageURL } from "@/utils/zincutils";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 
@@ -483,7 +517,9 @@ export default defineComponent({
     const selectedOrganization = ref<any>(null);
     const store = useStore();
     const { isDark } = useTheme();
-    const directory = useQuery(adminOrgsQuery("_meta"));
+    const { isMetaOrg } = useIsMetaOrg();
+    // The IAM shell redirects other orgs away only after this mounts, so no _meta read may start first.
+    const directory = useQuery(() => ({ ...adminOrgsQuery("_meta"), enabled: isMetaOrg.value }));
     const organizations = computed(() =>
       directory.isError.value
         ? []
@@ -513,7 +549,6 @@ export default defineComponent({
       isApiLimitsLoading,
       apiLimitsForbidden,
     } = useRateLimiter();
-    const rolesColumns = ref<any[]>([]);
     const activeType = ref("table");
     const activeTimeUnit = ref<string>("second");
 
@@ -588,6 +623,9 @@ export default defineComponent({
       return unitMap[activeTimeUnit.value] || t("quota.unitPerSecond");
     };
 
+    const columnHeader = (columns: OTableColumnDef[], id: string) =>
+      columns.find((c) => c.id === id)?.header;
+
     const apiLimitCrudColumnIds = computed(() =>
       apiLimitsColumns.value.filter((c) => c.id !== "module_name").map((c) => c.id),
     );
@@ -595,6 +633,9 @@ export default defineComponent({
     const roleLimitCrudColumnIds = computed(() =>
       roleLimitsColumns.value.filter((c) => c.id !== "role_name").map((c) => c.id),
     );
+
+    const narrowPage = useNarrowPage();
+    const limitColumnSize = computed(() => (narrowPage.value ? 140 : 200));
 
     const apiLimitsColumns = computed<OTableColumnDef[]>(() => {
       const unitLabel = getTimeUnitLabel();
@@ -617,7 +658,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -627,7 +668,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -637,7 +678,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -647,7 +688,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -657,7 +698,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
       ];
@@ -684,7 +725,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -694,7 +735,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -704,7 +745,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -714,7 +755,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
         {
@@ -724,7 +765,7 @@ export default defineComponent({
           sortable: true,
           resizable: true,
           hideable: true,
-          size: 200,
+          size: limitColumnSize.value,
           meta: { align: "right" },
         },
       ];
@@ -742,13 +783,10 @@ export default defineComponent({
     const fileListToDisplay = ref<string>("");
     const uploadingRules = ref<boolean>(false);
     const uploadError = ref<string>("");
-    const focusedInputId = ref<any>(null);
     const expandedRow = ref<string | null>(null);
     const roleLevelModuleRows = ref<any[]>([]);
-    const roleLevelLoading = ref<boolean>(false);
 
     const selectedApiCategory = ref<any>(null);
-    const rolesToBeDisplayed = ref<any[]>([]);
     const isApiCategoryLoading = ref<boolean>(false);
     const filteredRoleLevelModuleRows = ref<any[]>([]);
     const showConfirmDialogTabSwitch = ref(false);
@@ -760,7 +798,6 @@ export default defineComponent({
     const nextType = ref<string | null>(null);
     const showConfirmDialogTypeSwitch = ref(false);
     const isSaving = ref<boolean>(false);
-    const filteredApiCategoryToDisplayOptions = ref<any[]>([]);
     const apiCategories = ref<any[]>([]);
 
     const roleTarget = computed(() =>
@@ -1012,23 +1049,6 @@ export default defineComponent({
     // The header is drawn before an organization is chosen, so the table never mounts without columns.
     const generateColumns = () => apiLimitsColumns.value;
 
-    const downloadTemplate = async () => {
-      try {
-        const response = await ratelimitService.download_template(selectedOrganization.value.value);
-        const jsonData = JSON.stringify(response.data, null, 2);
-        const url = window.URL.createObjectURL(new Blob([jsonData], { type: "application/json" }));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `rate_limit_template_${selectedOrganization.value.label}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(url);
-      } catch (error) {
-        console.log(error);
-      }
-    };
-
     const uploadTemplate = async () => {
       const combinedJson = await convertUploadRulesToJson(uploadedRules.value);
       try {
@@ -1092,18 +1112,7 @@ export default defineComponent({
       }
       return combinedJson;
     };
-    const closeBulkUpdate = () => {
-      isBulkUpdate.value = false;
-      uploadedRules.value = null;
-      uploadError.value = "";
-    };
-    const onFocus = (row: any) => {
-      focusedInputId.value = generateUniqueId(row);
-    };
 
-    const generateUniqueId = (row: any) => {
-      return row.api_group_name + "_" + row.api_group_operation;
-    };
     const selectRole = async (name: string) => {
       targetRevision++;
       expandedRow.value = name === expandedRow.value ? null : name;
@@ -1223,19 +1232,6 @@ export default defineComponent({
       showConfirmDialogTypeSwitch.value = false;
       switchType(type);
     };
-    //this is used to search the api categories that is there role-limit
-    //we do have multiple api categories so we need to filter them based on the search query
-    const filterApiCategoriesToDisplayOptions = (val: any, update: any) => {
-      if (val.length > 0) {
-        update();
-        filteredApiCategoryToDisplayOptions.value = apiCategories.value.filter((role: any) =>
-          role.label.toLowerCase().includes(val.toLowerCase()),
-        );
-      } else {
-        update();
-        filteredApiCategoryToDisplayOptions.value = apiCategories.value;
-      }
-    };
     const handleExpandedChange = (ids: string[]) => {
       const target = ids[0] ?? expandedRow.value;
       const row = rolesLimitRows.value.find((role) => role.role_name === target);
@@ -1252,7 +1248,7 @@ export default defineComponent({
     watch(
       [() => router.currentRoute.value.query.quota_org, organizations],
       async ([requested, options]) => {
-        if (directory.isPending.value) return;
+        if (!isMetaOrg.value || directory.isPending.value) return;
         if (requested === GLOBAL_RULES) activeTab.value = "api-limits";
         const val = requested ?? options[0]?.value;
         const target = organizationToDisplay.value.find((org) => org.value === val);
@@ -1263,6 +1259,31 @@ export default defineComponent({
       },
       { immediate: true },
     );
+    // Command K opens a tab through ?quota_tab=, read once and dropped so a reload or org switch keeps none.
+    // Role Limits waits for the org list: with none, the org watcher above would undo or race the switch.
+    const pickedTab = ref<string | null>(null);
+    const applyPickedTab = () => {
+      const tab = pickedTab.value;
+      if (!tab || (tab === "role-limits" && !organizations.value.length)) return;
+      pickedTab.value = null;
+      updateActiveTab(tab);
+    };
+    watchPaletteOption(
+      undefined,
+      () => router.currentRoute.value.query,
+      "quota_tab",
+      (value) => {
+        if (value === undefined) return;
+        const { quota_tab: _tab, ...rest } = router.currentRoute.value.query;
+        void router.replace({ query: rest });
+        const allowed =
+          value === "api-limits" || (value === "role-limits" && rbacState.value !== "hidden");
+        pickedTab.value = allowed ? (value as string) : null;
+        applyPickedTab();
+      },
+      { immediate: true, routeName: () => router.currentRoute.value.name },
+    );
+    watch(organizations, applyPickedTab);
     const handleApiCategorySelect = (val: any) => {
       selectedApiCategory.value = apiCategories.value.find((o: any) => o.value === val) ?? null;
       filterModulesBasedOnCategory();
@@ -1301,7 +1322,6 @@ export default defineComponent({
     };
 
     return {
-      raw,
       isDark,
       t,
       selectedOrganization,
@@ -1315,9 +1335,7 @@ export default defineComponent({
       editTable,
       searchQuery,
       rolesLimitRows,
-      rolesColumns,
       apiLimitsRows,
-      apiLimitsColumns,
       editTableWithInput,
       store,
       handleInputChange,
@@ -1327,31 +1345,19 @@ export default defineComponent({
       isEdited,
       generateColumns,
       loading,
-      isBulkUpdate,
-      outlinedFileDownload: "file-download",
-      outlinedFileUpload: "file-upload",
       uploadedRules,
-      outlinedInsertDriveFile: "insert-drive-file",
       getImageURL,
-      fileListToDisplay,
-      downloadTemplate,
       uploadTemplate,
-      uploadError,
       uploadingRules,
-      closeBulkUpdate,
-      focusedInputId,
-      onFocus,
-      generateUniqueId,
+      apiLimitsColumns,
       roleLimitsColumns,
       triggerExpand,
       expandedRow,
       roleLevelModuleRows,
-      roleLevelLoading,
       getRoleLimitsByOrganization,
       selectedApiCategory,
       handleOrgSelect,
       handleApiCategorySelect,
-      rolesToBeDisplayed,
       isApiCategoryLoading,
       filteredRoleLevelModuleRows,
       restrictToNumbers,
@@ -1373,15 +1379,9 @@ export default defineComponent({
       discardChangesTypeSwitch,
       queryEditorRef,
       isSaving,
-      filteredApiCategoryToDisplayOptions,
-      filterApiCategoriesToDisplayOptions,
       organizationToDisplay,
-      filterModulesBasedOnCategory,
       // Expose internals for unit tests
       apiCategories,
-      validateChanges,
-      transformData,
-      convertUploadRulesToJson,
       isRoleLimitsLoading,
       isApiLimitsLoading,
       apiLimitsForbidden,
@@ -1390,7 +1390,7 @@ export default defineComponent({
       activeTimeUnit,
       timeUnitTabs,
       updateTimeUnit,
-      getTimeUnitLabel,
+      columnHeader,
       apiLimitCrudColumnIds,
       roleLimitCrudColumnIds,
       handleExpandedChange,

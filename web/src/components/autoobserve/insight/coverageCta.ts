@@ -34,7 +34,6 @@ import type { SyntheticsLocation } from "@/types/synthetics";
 import {
   cantBuild,
   readStreamFields,
-  usuallyFor,
   type BulkKind,
   type BulkRow,
   type StreamFields,
@@ -57,7 +56,7 @@ import {
   type InsightTarget,
 } from "./insightCopy";
 
-type Stream = { type: string; name: string };
+type Stream = { type: string; name: string; serviceFields?: readonly string[] };
 type CellKey = LiveCheck | "saturation" | "external_probe" | "workload_health" | "node";
 
 interface CellCopy {
@@ -88,12 +87,13 @@ const rowStream = (row: CoverageRow) => streamOf(row, "logs") ?? streamOf(row, "
 
 const nameOf = (row: CoverageRow) => row.identity?.serviceName ?? row.service;
 
-const scopeOf = (row: CoverageRow, stream: Stream): ServiceScope => ({
+const scopeOf = (row: CoverageRow, { serviceFields, ...stream }: Stream): ServiceScope => ({
   service: nameOf(row),
   label: row.service,
   cluster: row.identity?.cluster ?? null,
   namespace: row.identity?.namespace ?? null,
   stream,
+  ...(serviceFields ? { serviceFields } : {}),
 });
 
 const ownership = (service: string, owned: OwnedAlert[]) => ({
@@ -162,7 +162,7 @@ const bulkRowOf = (row: CoverageRow, kind: BulkKind, owned: OwnedAlert[]): BulkR
   key: `${row.identity?.serviceId ?? row.service}:${kind}`,
   kind,
   scope: scopeOf(row, kind === "latency" ? streamOf(row, "traces")! : rowStream(row)!),
-  usually: usuallyFor(kind, row.identity?.trafficPerHour),
+  usually: null,
   ...ownership(nameOf(row), owned),
   ...(kind === "latency" ? { inputs: { durationField: "duration", p95Ms: null } } : {}),
 });
@@ -578,17 +578,8 @@ export const probeScope = (row: CoverageRow): ServiceScope | null => {
   return traces ? scopeOf(row, traces) : null;
 };
 
-/** Traces for this service over the last hour, on its own traces stream. */
-export const tracesRoute = (row: CoverageRow, org: string, nowUs: number): RouteLocationRaw =>
-  buildTracesRoute({
-    stream: streamOf(row, "traces")?.name ?? "default",
-    filters: { service_name: nameOf(row) },
-    timeRange: { start_time: nowUs - HOUR_US, end_time: nowUs },
-    org,
-  });
-
-/** The filters each stream's charts read, so the page it opens shows the same scope. */
-export type ChartScopes = Partial<Record<"traces" | "logs", RouteScope>>;
+/** The stream each source's charts read and its filters, so the page it opens shows the same scope. */
+export type ChartScopes = Partial<Record<"traces" | "logs", RouteScope & { stream: string }>>;
 
 /** The last hour of this service where its data is: Traces on its traces stream, else Logs on its logs stream. */
 export const serviceRoute = (
@@ -600,11 +591,11 @@ export const serviceRoute = (
   const timeRange = { start_time: nowUs - HOUR_US, end_time: nowUs };
   const traces = streamOf(row, "traces");
   if (traces) {
-    const scope = scopes.traces ?? { filters: { service_name: nameOf(row) } };
-    return buildTracesRoute({ stream: traces.name, ...scope, timeRange, org });
+    const scope = scopes.traces ?? { stream: traces.name, filters: { service_name: nameOf(row) } };
+    return buildTracesRoute({ ...scope, timeRange, org });
   }
   const logs = streamOf(row, "logs");
   if (!logs) return null;
-  const scope = scopes.logs ?? { filters: { service_name: nameOf(row) } };
-  return buildLogsRoute({ stream: logs.name, ...scope, timeRange, org });
+  const scope = scopes.logs ?? { stream: logs.name, filters: { service_name: nameOf(row) } };
+  return buildLogsRoute({ ...scope, timeRange, org });
 };

@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="Hint" />
       </div>
       <span class="layout-separator ms-0.5 me-0.5 flex items-center">:</span>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
       <div
         class="axis-container droppable scroll flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent"
         :class="{
@@ -45,6 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-indigo-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('source') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -82,6 +84,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-source-item-${sourceLabel}`"
               >
                 <AxisFieldChipLabel :label="sourceLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('source')"
+                  :content="getCustomQueryFieldErrorByKey('source')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -156,6 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="Hint" />
       </div>
       <span class="layout-separator ms-0.5 me-0.5 flex items-center">:</span>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
       <div
         class="axis-container droppable scroll flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent"
         :class="{
@@ -173,6 +180,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-orange-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('target') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -210,6 +218,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-target-item-${targetLabel}`"
               >
                 <AxisFieldChipLabel :label="targetLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('target')"
+                  :content="getCustomQueryFieldErrorByKey('target')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -283,6 +295,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="Hint" />
       </div>
       <span class="layout-separator ms-0.5 me-0.5 flex items-center">:</span>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
       <div
         class="axis-container droppable scroll flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent"
         :class="{
@@ -300,6 +313,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-success-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('value') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -337,6 +351,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-value-item-${valueLabel}`"
               >
                 <AxisFieldChipLabel :label="valueLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('value')"
+                  :content="getCustomQueryFieldErrorByKey('value')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -456,6 +474,7 @@ export default defineComponent({
 
     const {
       dashboardPanelData,
+      getCustomQueryFieldErrorByKey,
       addSource,
       addTarget,
       addValue,
@@ -680,6 +699,7 @@ export default defineComponent({
     });
 
     return {
+      getCustomQueryFieldErrorByKey,
       isFlowChart,
       t,
       dashboardPanelData,

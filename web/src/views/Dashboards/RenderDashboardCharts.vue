@@ -666,20 +666,6 @@ export default defineComponent({
     // Provide to child components (VariablesValueSelector, etc.)
     provide("variablesManager", variablesManager);
 
-    const { getStream } = useStreams(t);
-    const annotationSources = useDashboardAnnotationSources({
-      dashboardData: () => props.dashboardData,
-      timeRange: () => props.currentTimeObj?.__global,
-      variables: () => variablesManager.committedVariablesData.global,
-      store,
-      folderId: () => props.folderId,
-      schemaFields: async (stream: string, streamType: string) =>
-        ((await getStream(stream, streamType, true))?.schema ?? []).map(
-          (field: { name: string }) => field.name,
-        ),
-    });
-    provide(DASHBOARD_ANNOTATION_SOURCES_KEY, annotationSources);
-
     const dashboardAutoRun = inject<Ref<boolean>>("dashboardAutoRun", ref(false));
     watch(dashboardAutoRun, (on) => variablesManager.setLiveMode(on === true), {
       immediate: true,
@@ -780,6 +766,19 @@ export default defineComponent({
             [])
         : [];
     });
+
+    const { getStream } = useStreams(t);
+    const annotationSources = useDashboardAnnotationSources({
+      dashboardData: () => props.dashboardData,
+      panels: () => panels.value,
+      timeRange: () => props.currentTimeObj?.__global,
+      variables: () => variablesManager.committedVariablesData.global,
+      store,
+      folderId: () => props.folderId,
+      schemaFields: async (stream: string, streamType: string) =>
+        (await getStream(stream, streamType, true))?.schema ?? [],
+    });
+    provide(DASHBOARD_ANNOTATION_SOURCES_KEY, annotationSources);
 
     // Print/forceLoad: mount remaining panels a batch per tick. Print capture
     // waits on the all-panels-loaded flag, so this never truncates a report.
@@ -1277,20 +1276,6 @@ export default defineComponent({
       applyFitToScreen();
     };
     watch(() => props.fitToScreen, observeFit, { flush: "post" });
-
-    // Add a method to reset grid layout
-    const resetGridLayout = async () => {
-      if (!gridStackInstance) return;
-
-      // Remove all widgets
-      gridStackInstance.removeAll(false);
-
-      // Wait for cleanup
-      await nextTick();
-
-      // Refresh with current panels
-      await refreshGridStack();
-    };
 
     const getPanelLayout = (panelData, position) => {
       if (position == "x") {
@@ -2037,11 +2022,9 @@ export default defineComponent({
       updateRunId,
       updateInitialVariableValues,
       isDashboardVariablesAndPanelsDataLoadedDebouncedValue,
-      currentQueryTraceIds,
       openEditLayout,
       saveDashboardData,
       currentVariablesDataRef,
-      resetGridLayout,
       refreshGridStack,
       syncGridToLayout,
       isGridInteracting,

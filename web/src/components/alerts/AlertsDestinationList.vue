@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OSearchInput
                 v-model="filterQuery"
                 data-test="destination-list-search-input"
-                class="min-w-0 flex-1 max-md:min-w-40"
+                class="min-w-0 flex-1 max-md:min-w-32"
                 :placeholder="t('alert_destinations.search')"
               />
             </div>
@@ -153,6 +153,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <template #empty>
             <OEmptyState
+              v-if="loadFailed"
+              size="hero"
+              preset="load-error"
+              data-test="alert-destinations-load-error"
+              @action="refreshDestinations"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-alert-destinations"
               :filtered="!!filterQuery"
@@ -240,7 +248,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 icon-left="undo"
                 :loading="switchPending.has(row.name)"
                 :data-test="`destination-switch-back-${row.name}`"
-                @click="switchBack(row)"
+                @click="askSwitchBack(row)"
                 >{{ t("slackApp.destination.switchBack") }}</OButton
               >
             </div>
@@ -410,6 +418,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
 
     <ConfirmDialog
+      :title="t('slackApp.destination.switchBackTitle')"
+      message-keypath="slackApp.destination.switchBackMessage"
+      :message-name="switchBackTarget?.name"
+      :ok-label="t('slackApp.destination.switchBack')"
+      data-test="switch-back-confirm"
+      @update:ok="switchBack"
+      @update:cancel="switchBackTarget = null"
+      v-model="switchBackConfirmVisible"
+    />
+
+    <ConfirmDialog
       :title="t('alert_destinations.deleteDestinationsTitle')"
       :message="t('alerts.confirmDeleteDestinations', { count: selectedDestinations.length })"
       ok-variant="destructive"
@@ -424,9 +443,20 @@ import { bulkDeleteDestinationsMutation } from "@/services/alert_destination.que
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { destinationsQuery } from "@/services/alert_destination.queries";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { destinationKeys } from "@/services/alert_destination.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
-import { ref, onBeforeMount, onActivated, watch, defineComponent, onMounted, computed } from "vue";
+import {
+  ref,
+  onBeforeMount,
+  onBeforeUnmount,
+  onActivated,
+  watch,
+  defineComponent,
+  onMounted,
+  computed,
+} from "vue";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import type { Ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -551,8 +581,16 @@ export default defineComponent({
       const installationId = switchInstallation(row);
       if (installationId && (await switchOne(row, installationId))) refreshDestinations();
     };
-    const switchBack = async (row: SlackAppDestination) => {
-      if (await switchBackOne(row)) refreshDestinations();
+    const switchBackTarget = ref<SlackAppDestination | null>(null);
+    const switchBackConfirmVisible = ref(false);
+    const askSwitchBack = (row: SlackAppDestination) => {
+      switchBackTarget.value = row;
+      switchBackConfirmVisible.value = true;
+    };
+    const switchBack = async () => {
+      const row = switchBackTarget.value;
+      switchBackTarget.value = null;
+      if (row && (await switchBackOne(row))) refreshDestinations();
     };
 
     // Email destinations store recipients in emails[], not url. Method is HTTP-only.
@@ -755,6 +793,7 @@ export default defineComponent({
 
     const loading = ref(false);
     const forbidden = ref<ForbiddenState>(false);
+    const loadFailed = ref(false);
     // The first real load lands after mount and races TanStack's own auto-reset-on-data-change, which resolves through its own deferred microtask queue — setTimeout(0) runs strictly after that queue drains, so the restored page reliably wins.
     watch(
       loading,
@@ -805,6 +844,7 @@ export default defineComponent({
       loading.value = cached === undefined;
       fetching.value = true;
       forbidden.value = false;
+      loadFailed.value = false;
 
       // TODO: fold into `useQuery` — kept imperative for now because the
       // surrounding toast/dependency-graph flow is sequenced by hand.
@@ -832,7 +872,10 @@ export default defineComponent({
         })
         .catch((err: any) => {
           forbidden.value = forbiddenState(err);
-          if (!forbidden.value) {
+          // Only a read that left no rows replaces the table; a failed refresh keeps the rows on screen.
+          loadFailed.value = !forbidden.value && !destinations.value.length;
+          // An outage already raised the shared outage toast; a second toast would only repeat it.
+          if (!forbidden.value && !isAuthzOutageError(err)) {
             toast({
               variant: "error",
               message: t("toastMessages.alerts.errorWhilePullingDestinations"),
@@ -854,6 +897,20 @@ export default defineComponent({
         // Template read can be denied (403) to users who may still manage destinations.
         .catch(() => (templates.value = []));
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showDestinationEditor.value || showImportDestination.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
+    // The New button is disabled without a template, so a link must not open the editor either.
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // Called both on mount and every time `getDestinations()` resolves (cache-hit
     // paint and the async fetch that follows it), so it can run more than once for
     // the same `?action=add|update` — guard against re-opening (and thereby
@@ -861,6 +918,7 @@ export default defineComponent({
     const updateRoute = () => {
       const action = router.currentRoute.value.query.action;
       if (action === "add") {
+        if (noTemplatesKnown()) return;
         if (!showDestinationEditor.value || editingDestination.value) editDestination(null);
       } else if (action === "update") {
         const name = router.currentRoute.value.query.name as string;
@@ -933,7 +991,7 @@ export default defineComponent({
         .catch((err: any) => {
           // A network failure has no `err.response` at all, and a non-409 code used
           // to fall through silently; the row stays either way, so it has to say why.
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           const message =
             err?.response?.data?.message ||
             err?.response?.data?.error ||
@@ -955,7 +1013,14 @@ export default defineComponent({
     const toggleDestinationEditor = () => {
       showDestinationEditor.value = !showDestinationEditor.value;
       if (!showDestinationEditor.value) {
-        const { action: _action, name: _name, ...restQuery } = router.currentRoute.value.query;
+        // A type picked from Command K belongs to that open only, or the page's own Add would re-seed it.
+        const {
+          action: _action,
+          name: _name,
+          type: _type,
+          palette_intent: _intent,
+          ...restQuery
+        } = router.currentRoute.value.query;
         router.push({
           name: "alertDestinations",
           query: {
@@ -974,16 +1039,6 @@ export default defineComponent({
         }
       }
       return filtered;
-    };
-
-    const routeTo = (name: string) => {
-      router.push({
-        name: name,
-        query: {
-          action: "add",
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
     };
 
     const exportDestination = (row: any) => {
@@ -1146,7 +1201,7 @@ export default defineComponent({
           error.response?.data?.message ||
           error?.message ||
           t("alerts.messages.bulkDeleteDestinationsFailed");
-        if (error.response?.status !== 403 && error?.status !== 403) {
+        if (error.response?.status !== 403 && error?.status !== 403 && !isAuthzOutageError(error)) {
           toast({
             variant: "error",
             message: errorMessage,
@@ -1191,6 +1246,7 @@ export default defineComponent({
       editDestination,
       getImageURL,
       loading,
+      loadFailed,
       fetching,
       refreshDestinations,
       forbidden,
@@ -1199,25 +1255,18 @@ export default defineComponent({
       pageSize,
       sortBy,
       sortOrder,
-      filterData,
       editingDestination,
       templates,
       toggleDestinationEditor,
-      getDestinations,
       onDependencyDeleted,
       deletingDestinations,
       deleteDestination,
       cancelDeleteDestination,
       confirmDelete,
-      routeTo,
       exportDestination,
       showImportDestination,
       importDestination,
       store,
-      getTemplates,
-      updateRoute,
-      getDestinationByName,
-      resetEditingDestination,
       visibleRows,
       activeTab,
       selectedDestinationIds,
@@ -1237,6 +1286,9 @@ export default defineComponent({
       switchInstallation,
       switchPending,
       switchToApp,
+      switchBackTarget,
+      switchBackConfirmVisible,
+      askSwitchBack,
       switchBack,
       isDefaultPrebuiltTemplate,
       oTableRef,

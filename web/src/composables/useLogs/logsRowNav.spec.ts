@@ -23,7 +23,6 @@ import {
   notePageCancelled,
   notePageLoad,
   notePageRequest,
-  notePageRetry,
   notifyHitsComplete,
   onHitsComplete,
   REFRESH_QUERY_ORIGIN,
@@ -148,18 +147,6 @@ describe("logsRowNav drawer-close rule and crossing signals (4a §3.2.2, §3.2.7
     notePageLoad(obj, "t1", "done");
     notePageCancelled(obj, "t1");
     expect(obj.data.resultGrid!.pageLoad?.reason).toBe("done");
-  });
-
-  it("a retry rebinds the crossing to the new request", () => {
-    const obj = makeSearchObj();
-    obj.meta.resultGrid!.navigation!.pendingPageSelection = {
-      page: 2,
-      position: "first",
-      requestId: "t1",
-    };
-    notePageRetry(obj, "t1");
-    notePageRequest(obj, "t2");
-    expect(obj.meta.resultGrid!.navigation!.pendingPageSelection?.requestId).toBe("t2");
   });
 
   it("hands a failed crossing to the drawer's handler, or clears it when none is installed", () => {

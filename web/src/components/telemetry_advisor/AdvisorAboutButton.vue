@@ -15,11 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OPopover v-model:open="open" side="bottom" align="end" :aria-label="label">
+  <OPopover v-model:open="open" side="top" :align="inline ? 'start' : 'end'" :aria-label="label">
     <template #trigger>
       <OButton
-        variant="outline"
-        size="icon-sm"
+        :variant="inline ? 'ghost' : 'outline'"
+        :size="inline ? 'icon-sm' : 'icon-toolbar'"
         icon-left="info-outline"
         :aria-label="label"
         :data-test="dataTest"
@@ -28,7 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </template>
     <div
-      class="flex w-96 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-3 leading-5"
+      class="flex w-96 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-3 *:leading-normal"
       :data-test="`${dataTest}-text`"
     >
       <slot />
@@ -43,7 +43,12 @@ import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { I18nText } from "@/types/i18n";
 
-defineProps<{ label: I18nText; dataTest: string }>();
+defineProps<{
+  label: I18nText;
+  dataTest: string;
+  /** Beside a section title instead of in a toolbar. */
+  inline?: boolean;
+}>();
 
 const open = ref(false);
 </script>

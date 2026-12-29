@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::Arc;
+
 use config::{
     meta::{
         search::Request,
@@ -21,8 +23,7 @@ use config::{
     },
     utils::sql::{is_explain_query, is_time_splittable},
 };
-use infra::{errors::Error, schema::unwrap_stream_settings};
-use proto::cluster_rpc;
+use infra::schema::unwrap_stream_settings;
 
 use crate::{
     partition::{
@@ -36,35 +37,26 @@ use crate::{
     sql::Sql,
 };
 
-/// SQL-derived context for a search partition request, parsed once.
+/// What the partition planner reads from a search's resolved SQL.
 pub struct PartitionSqlContext {
-    pub sql: Sql,
+    pub sql: Arc<Sql>,
     pub mode: PartitionMode,
     pub sql_order_by: OrderBy,
 }
 
 impl PartitionSqlContext {
-    pub(crate) async fn new(
-        trace_id: &str,
-        req: &Request,
-        org_id: &str,
-        stream_type: StreamType,
-    ) -> Result<Self, Error> {
-        let query = cluster_rpc::SearchQuery {
-            start_time: req.query.start_time,
-            end_time: req.query.end_time,
-            sql: req.query.sql.clone(),
-            histogram_interval: req.query.histogram_interval,
-            timezone: req.query.timezone.clone(),
-            ..Default::default()
-        };
-        let sql = Sql::new(&query, org_id, stream_type, None).await?;
-
+    pub(crate) async fn new(trace_id: &str, req: &Request, sql: Arc<Sql>) -> Self {
         let ts_column = get_ts_col_order_by(&sql).map(|(v, _)| v);
-        let mode = match agg_cache_group_by_fields(trace_id, req, &sql).await {
-            Some(fields) => PartitionMode::AggCache(fields),
-            None if splits_rows_by_time(req, &sql, ts_column.as_deref()) => PartitionMode::ByTime,
-            None => PartitionMode::Single,
+        let mode = if reads_only_enrichment_tables(&sql) {
+            PartitionMode::Single
+        } else {
+            match agg_cache_group_by_fields(trace_id, req, &sql).await {
+                Some(fields) => PartitionMode::AggCache(fields),
+                None if splits_rows_by_time(req, &sql, ts_column.as_deref()) => {
+                    PartitionMode::ByTime
+                }
+                None => PartitionMode::Single,
+            }
         };
 
         let sql_order_by = sql
@@ -83,11 +75,11 @@ impl PartitionSqlContext {
             })
             .unwrap_or(OrderBy::Desc);
 
-        Ok(Self {
+        Self {
             sql,
             mode,
             sql_order_by,
-        })
+        }
     }
 
     /// The streams the SQL reads, each under its own type.
@@ -116,6 +108,15 @@ pub enum PartitionMode {
     ByTime,
 }
 
+/// Enrichment tables read no time-range cache, so slicing them only repeats the search per slice.
+fn reads_only_enrichment_tables(sql: &Sql) -> bool {
+    !sql.schemas.is_empty()
+        && sql
+            .schemas
+            .keys()
+            .all(|stream| stream.get_stream_type(sql.stream_type) == StreamType::EnrichmentTables)
+}
+
 /// Agg cache slices merge state; any other split concatenates final rows, which only
 /// time-ordered rows survive.
 fn splits_rows_by_time(req: &Request, sql: &Sql, ts_column: Option<&str>) -> bool {
@@ -131,17 +132,10 @@ fn splits_rows_by_time(req: &Request, sql: &Sql, ts_column: Option<&str>) -> boo
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field, Schema};
-    use config::{TIMESTAMP_COL_NAME, meta::stream::StreamType};
+    use config::TIMESTAMP_COL_NAME;
+    use proto::cluster_rpc;
 
     use super::*;
-
-    #[tokio::test]
-    async fn only_an_explicit_sql_limit_sets_the_limit() {
-        let plain = ctx_for(r#"SELECT * FROM "default""#, None).await;
-        assert_eq!(plain.sql.limit, 0);
-        let limited = ctx_for(r#"SELECT * FROM "default" LIMIT 1000"#, None).await;
-        assert_eq!(limited.sql.limit, 1000);
-    }
 
     // ── streaming aggregation cache admission ─────────────────────────────────
 
@@ -171,14 +165,17 @@ mod tests {
             },
             ..Default::default()
         };
-        PartitionSqlContext::new(
-            "ranked_hist_test",
-            &req,
-            "ranked_hist_test",
-            StreamType::Logs,
-        )
-        .await
-        .unwrap()
+        let query = cluster_rpc::SearchQuery {
+            sql: req.query.sql.clone(),
+            start_time: req.query.start_time,
+            end_time: req.query.end_time,
+            timezone: req.query.timezone.clone(),
+            ..Default::default()
+        };
+        let sql = Sql::new(&query, "ranked_hist_test", StreamType::Logs, None)
+            .await
+            .unwrap();
+        PartitionSqlContext::new("ranked_hist_test", &req, Arc::new(sql)).await
     }
 
     #[tokio::test]
@@ -301,6 +298,89 @@ mod tests {
             let ctx = ctx_for(sql, None).await;
             assert_eq!(ctx.mode, PartitionMode::ByTime, "{sql}");
         }
+    }
+
+    async fn enrichment_ctx(sql: &str, request_type: StreamType) -> PartitionSqlContext {
+        const ORG: &str = "enrich_partition_test";
+        let schema = Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("indicator", DataType::Utf8, true),
+        ]);
+        infra::db_init().await.unwrap();
+        for (name, stream_type) in [
+            ("ioc_list", StreamType::EnrichmentTables),
+            ("app", StreamType::Logs),
+        ] {
+            infra::schema::merge(ORG, name, stream_type, &schema, Some(1_700_000_000_000_000))
+                .await
+                .unwrap();
+        }
+        let req = Request {
+            query: config::meta::search::Query {
+                sql: sql.to_string(),
+                start_time: 1_000_000,
+                end_time: 1_800_000_000_000_000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let query = cluster_rpc::SearchQuery {
+            sql: req.query.sql.clone(),
+            start_time: req.query.start_time,
+            end_time: req.query.end_time,
+            ..Default::default()
+        };
+        let sql = Sql::new(&query, ORG, request_type, None).await.unwrap();
+        PartitionSqlContext::new(ORG, &req, Arc::new(sql)).await
+    }
+
+    #[tokio::test]
+    async fn test_enrichment_table_query_runs_as_one_partition() {
+        for (sql, request_type) in [
+            (
+                r#"SELECT COUNT(*) AS n FROM "ioc_list""#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT indicator, count(*) AS c FROM "ioc_list" GROUP BY indicator"#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT * FROM "ioc_list" ORDER BY _timestamp DESC"#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT COUNT(*) AS n FROM "enrichment_tables"."ioc_list""#,
+                StreamType::Logs,
+            ),
+        ] {
+            let ctx = enrichment_ctx(sql, request_type).await;
+            assert!(reads_only_enrichment_tables(&ctx.sql), "{sql}");
+            assert_eq!(ctx.mode, PartitionMode::Single, "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_query_reading_a_log_stream_keeps_its_partitions() {
+        for (sql, request_type) in [
+            (
+                r#"SELECT * FROM "logs"."app" ORDER BY _timestamp DESC"#,
+                StreamType::EnrichmentTables,
+            ),
+            (
+                r#"SELECT a._timestamp, a.indicator FROM "app" a JOIN "enrichment_tables"."ioc_list" b ON a.indicator = b.indicator ORDER BY a._timestamp DESC"#,
+                StreamType::Logs,
+            ),
+        ] {
+            let ctx = enrichment_ctx(sql, request_type).await;
+            assert!(!reads_only_enrichment_tables(&ctx.sql), "{sql}");
+        }
+        let ctx = enrichment_ctx(
+            r#"SELECT * FROM "logs"."app" ORDER BY _timestamp DESC"#,
+            StreamType::EnrichmentTables,
+        )
+        .await;
+        assert_eq!(ctx.mode, PartitionMode::ByTime);
     }
 
     #[tokio::test]

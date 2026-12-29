@@ -89,12 +89,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >{{ t("synthetics.variables.replace") }}</OButton
         >
       </div>
-      <OFormInput
+      <SecretValueFormInput
         v-else
         name="value"
-        :type="kindValue === 'secret' ? 'password' : 'text'"
         :label="t('synthetics.variables.value')"
         :placeholder="t('synthetics.variables.valuePlaceholder')"
+        :masked="kindValue === 'secret'"
+        refuses-refs
         data-test="synthetics-variable-value-input"
       />
 
@@ -132,6 +133,8 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import syntheticsService from "@/services/synthetics";
 import type { SyntheticsVariablePayload } from "@/services/synthetics";
 import type { SyntheticsVariable } from "@/types/synthetics";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { refErrorText } from "@/components/secrets/secretRefs";
 import { makeSyntheticsVariableFormSchema } from "./SyntheticsVariableForm.schema";
 import { relativeTime } from "./usage";
 import { serverMessage } from "./serverMessage";
@@ -146,6 +149,7 @@ export default defineComponent({
     OFormTextarea,
     OButton,
     OBanner,
+    SecretValueFormInput,
   },
   emits: ["close", "update:list", "update:open"],
   props: {
@@ -276,9 +280,14 @@ export default defineComponent({
             : t("synthetics.variables.created", { name }),
         });
       } catch (error: unknown) {
+        const secretError = (error as { response?: { data?: { secret_error?: string } } })?.response
+          ?.data?.secret_error;
         toast({
           variant: "error",
-          message: serverMessage(error) ?? t("synthetics.variables.saveFailed"),
+          message:
+            refErrorText(t, secretError) ??
+            serverMessage(error) ??
+            t("synthetics.variables.saveFailed"),
         });
       }
     }

@@ -41,6 +41,11 @@ pub fn get_stats() -> RwHashMap<String, StreamStats> {
     STATS.clone()
 }
 
+/// Each `org/type/name` key with the newest time in its data; do not hold it across an await.
+pub fn newest_times() -> impl Iterator<Item = (String, i64)> {
+    STATS.iter().map(|s| (s.key().clone(), s.doc_time_max))
+}
+
 #[inline]
 pub fn get_stream_stats(org_id: &str, stream_name: &str, stream_type: StreamType) -> StreamStats {
     let key = format!("{org_id}/{stream_type}/{stream_name}");

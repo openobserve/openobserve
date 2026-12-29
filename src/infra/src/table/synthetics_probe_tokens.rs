@@ -52,7 +52,7 @@ pub const SYNTHETICS_PROBE_TOKEN_PREFIX: &str = "o2syn_";
 /// effectively immediate for an operator and long enough to remove ~99 % of the
 /// queries. Writes in this module invalidate eagerly, so the TTL only covers a
 /// disable performed on a *different* node.
-static TOKEN_CACHE: TtlCache<Option<SyntheticsProbeTokenRecord>> = TtlCache::new(TOKEN_CACHE_TTL);
+static TOKEN_CACHE: TtlCache<Option<BoundToken>> = TtlCache::new(TOKEN_CACHE_TTL);
 
 /// Org → its default enabled token, same TTL rules as [`TOKEN_CACHE`].
 static DEFAULT_TOKEN_CACHE: TtlCache<Option<SyntheticsProbeTokenRecord>> =
@@ -94,7 +94,12 @@ pub struct SyntheticsProbeTokenRecord {
     pub created_by: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// `None` for a token made before binding: it never leases a check holding refs.
+    pub location_id: Option<String>,
 }
+
+/// A token row with the private location it is bound to; `None` for a token made before binding.
+pub type BoundToken = (SyntheticsProbeTokenRecord, Option<String>);
 
 impl From<Model> for SyntheticsProbeTokenRecord {
     fn from(m: Model) -> Self {
@@ -108,6 +113,7 @@ impl From<Model> for SyntheticsProbeTokenRecord {
             created_by: m.created_by,
             created_at: m.created_at,
             updated_at: m.updated_at,
+            location_id: m.location_id,
         }
     }
 }
@@ -144,6 +150,7 @@ pub async fn add(record: &SyntheticsProbeTokenRecord) -> Result<(), errors::Erro
         // org's tokens in a different order in every region.
         created_at: Set(record.created_at),
         updated_at: Set(record.updated_at),
+        location_id: Set(record.location_id.clone()),
     };
     let client = get_orm_client_rw().await;
     match Entity::insert(model).exec(client).await {
@@ -170,6 +177,11 @@ pub async fn add(record: &SyntheticsProbeTokenRecord) -> Result<(), errors::Erro
 /// path (the tenant boundary). Matches ANY enabled token, so old + new tokens
 /// coexist during a rotation overlap window.
 pub async fn find_global(token: &str) -> Result<Option<SyntheticsProbeTokenRecord>, errors::Error> {
+    Ok(find_global_bound(token).await?.map(|(record, _)| record))
+}
+
+/// [`find_global`] with the location the token is bound to.
+pub async fn find_global_bound(token: &str) -> Result<Option<BoundToken>, errors::Error> {
     // Keyed by digest: a miss caches attacker-supplied input, so its size must not follow it.
     let key = token_sha256(token);
     if let Some(cached) = TOKEN_CACHE.get(&key) {
@@ -183,7 +195,11 @@ pub async fn find_global(token: &str) -> Result<Option<SyntheticsProbeTokenRecor
         .one(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
-        .map(SyntheticsProbeTokenRecord::from);
+        .map(|m| {
+            let record = SyntheticsProbeTokenRecord::from(m);
+            let location = record.location_id.clone();
+            (record, location)
+        });
 
     TOKEN_CACHE.insert(key, record.clone());
     Ok(record)
@@ -330,6 +346,7 @@ pub async fn create_for_org(
         created_by: created_by.to_owned(),
         created_at: now,
         updated_at: now,
+        location_id: None,
     };
     add(&record).await?;
     Ok(record)
@@ -344,4 +361,50 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
     invalidate_and_publish(org_id).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::testing::{meta_store, unique};
+
+    fn record(org: &str, location_id: Option<&str>) -> SyntheticsProbeTokenRecord {
+        SyntheticsProbeTokenRecord {
+            id: config::ider::uuid(),
+            org_id: org.to_owned(),
+            name: config::ider::uuid(),
+            token: generate_token(),
+            is_default: false,
+            enabled: true,
+            created_by: "admin@example.com".to_owned(),
+            created_at: 1,
+            updated_at: 2,
+            location_id: location_id.map(str::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_keeps_the_location_it_is_bound_to() {
+        if !meta_store().await {
+            return;
+        }
+        let org = unique("probe_loc");
+        let bound = record(&org, Some("loc-1"));
+        add(&bound).await.unwrap();
+        let legacy = record(&org, None);
+        add(&legacy).await.unwrap();
+
+        let (found, location) = find_global_bound(&bound.token).await.unwrap().unwrap();
+        assert_eq!(location.as_deref(), Some("loc-1"));
+        assert_eq!(found.location_id.as_deref(), Some("loc-1"));
+        let (_, none) = find_global_bound(&legacy.token).await.unwrap().unwrap();
+        assert_eq!(none, None);
+        let listed = list_by_org(&org).await.unwrap();
+        assert!(
+            listed
+                .iter()
+                .any(|t| t.id == bound.id && t.location_id.as_deref() == Some("loc-1"))
+        );
+        delete_by_org(&org).await.unwrap();
+    }
 }

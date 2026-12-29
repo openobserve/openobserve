@@ -15,11 +15,11 @@ const DETAIL_METRIC = 'e2e_mef_http_requests_total';
 const RELATED_METRIC = 'e2e_mef_http_errors_total';
 const RELATED_GAUGE = 'e2e_mef_http_inflight';
 
-async function postRows(request, rows) {
+async function postRows(request, rows, { resendDropped = false } = {}) {
   const res = await ingestWithRetry(() => request.post(`${ingestBase(baseUrl())}/api/${org()}/ingest/metrics/_json`, {
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     data: rows,
-  }), { label: 'metrics explore seed' });
+  }), { label: 'metrics explore seed', resendDropped });
   const body = await res.json().catch(() => ({}));
   if (!res.ok() || body.code !== 200) {
     throw new Error(`metrics _json ingest failed: ${res.status()} ${JSON.stringify(body)}`);
@@ -128,7 +128,8 @@ async function seedDetailMetrics(request) {
     });
     rows.push({ __name__: RELATED_GAUGE, __type__: 'gauge', instance: 'i-1', _timestamp: ts, value: i % 7 });
   }
-  await postRows(request, rows);
+  // A resend duplicates samples at the same timestamps; no reader asserts sample values, only series and label values.
+  await postRows(request, rows, { resendDropped: true });
   await waitForInstantQuery(request, DETAIL_METRIC);
   await waitForInstantQuery(request, RELATED_METRIC);
 }

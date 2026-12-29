@@ -35,16 +35,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-test="`dbm-metric-panel-${panelKey}`"
   >
     <div class="flex min-w-0 items-center gap-1.5 p-3 pb-1">
-      <h4
-        class="text-text-heading text-compact min-w-0 truncate font-medium"
+      <OTruncatedText
+        as="h4"
+        class="text-text-heading text-compact font-medium"
         :class="identifier ? 'font-mono' : ''"
       >
         {{ title }}
-      </h4>
+      </OTruncatedText>
       <!-- OSelect fills its box, so the wrapper sets the width. -->
-      <div class="w-40 shrink-0">
+      <div v-if="byOptions?.length" class="w-40 shrink-0 max-md:w-28 @max-4xl/page:w-28">
         <OSelect
-          v-if="byOptions?.length"
           :model-value="by"
           :options="byOptions"
           size="sm"
@@ -83,6 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           target="_blank"
           rel="noopener"
           class="text-text-label hover:text-accent relative shrink-0"
+          :aria-label="t('dbm.metrics.explore')"
           :data-test="`dbm-metric-panel-explore-${panelKey}`"
         >
           <OIcon name="open-in-new" size="xs" />
@@ -102,8 +103,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
     <div class="relative h-55 w-full px-2 pb-2">
+      <!-- Search refuses SQL naming a column no record has carried, so the chart is withheld, not queried. -->
+      <OEmptyState
+        v-if="missingField"
+        class="h-full"
+        size="inline"
+        icon="database"
+        :title="t('dbm.metrics.serverFieldMissing.title')"
+        :description="
+          t('dbm.metrics.serverFieldMissing.description', {
+            stream: streamName,
+            field: raw(missingField),
+          })
+        "
+        :action-label="t('dbm.metrics.serverStreamMissing.action')"
+        :data-test="`dbm-metric-panel-field-missing-${panelKey}`"
+        @action="emit('setup')"
+      />
       <PanelSchemaRenderer
-        v-if="seen"
+        v-else-if="seen && !pending"
         class="h-full w-full"
         :panel-schema="schema"
         :selected-time-obj="selectedTimeObj"
@@ -156,6 +174,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -185,8 +204,20 @@ const props = withDefaults(
     by?: string;
     /** Deep link into the Metrics Explorer, for promql-backed panels. */
     exploreUrl?: string;
+    /** The page has not read the stream's columns yet, so the chart holds its skeleton. */
+    pending?: boolean;
+    /** A column the chart measures that the stream has never carried: the chart is withheld and names it. */
+    missingField?: string | null;
   }>(),
-  { help: "", identifier: true, byOptions: undefined, by: undefined, exploreUrl: undefined },
+  {
+    help: "",
+    identifier: true,
+    byOptions: undefined,
+    by: undefined,
+    exploreUrl: undefined,
+    pending: false,
+    missingField: null,
+  },
 );
 
 /**

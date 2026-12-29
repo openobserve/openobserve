@@ -86,7 +86,6 @@ const CARRIED = [
   "query_condition.multi_time_range",
   "recovery_destinations",
   "warning_destinations",
-  "workflows",
   "oncall_team",
   "runbook_url",
   "template",

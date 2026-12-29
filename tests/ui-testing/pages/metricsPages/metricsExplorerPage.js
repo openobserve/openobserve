@@ -502,8 +502,14 @@ export class MetricsExplorerPage {
     /** Right-click a drawn chart, then "Alert when above"; the alert form opens on an Explorer prefill. */
     async createAlertAboveFromChart(chart) {
         // zrender stacks a hover canvas over the drawn one, so click their shared root instead.
-        await chart.locator('xpath=..').click({ button: 'right' });
-        await this.page.locator(this.alertContextMenuAbove).click();
+        const above = this.page.locator(this.alertContextMenuAbove);
+        // The canvas mounts before its data arrives, and a right-click on an empty chart opens nothing.
+        await expect(async () => {
+            // A menu that opened late would block the next right-click.
+            if (!(await above.isVisible())) await chart.locator('xpath=..').click({ button: 'right' });
+            await expect(above).toBeVisible({ timeout: 3000 });
+        }).toPass({ timeout: 45000 });
+        await above.click();
         await this.page.waitForURL(/alerts\/add.*prefill=explorer/, { timeout: 30000 });
     }
 

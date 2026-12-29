@@ -534,38 +534,6 @@ export function generateCorrelationQueries(
   return queries;
 }
 
-/**
- * Find matching service by dimensions
- *
- * Searches through services to find ones matching extracted dimensions
- */
-export function findMatchingService(
-  services: ServiceMetadata[],
-  dimensions: Record<string, string>,
-): ServiceMetadata | null {
-  // Find service with most matching dimensions
-  let bestMatch: ServiceMetadata | null = null;
-  let bestMatchScore = 0;
-
-  for (const service of services) {
-    let matchScore = 0;
-
-    for (const [dimId, dimValue] of Object.entries(dimensions)) {
-      if (service.dimensions[dimId] === dimValue) {
-        matchScore++;
-      }
-    }
-
-    // Require at least one dimension match
-    if (matchScore > 0 && matchScore > bestMatchScore) {
-      bestMatch = service;
-      bestMatchScore = matchScore;
-    }
-  }
-
-  return bestMatch;
-}
-
 /** The _correlate search range of a span, in microseconds: 5 minutes before it starts to 5 after it ends. */
 export function correlationWindow(
   startUs: number,

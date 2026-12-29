@@ -12,6 +12,7 @@ import {
   reopenPanelConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 const CELL_COUNT = TRELLIS_Y_AXIS_SERVICES.length;
 // One row of cells, so in a shared scale only the first column carries Y labels.
@@ -20,6 +21,14 @@ const AUTO = "__auto__";
 const SERVICE_NAMES = TRELLIS_Y_AXIS_SERVICES.map(({ service }) => service);
 
 test.describe.configure({ mode: "parallel" });
+
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
 
 test.describe("ConfigPanel — Trellis Y-axis scale", () => {
   test.beforeEach(async ({ page }) => {
@@ -30,7 +39,7 @@ test.describe("ConfigPanel — Trellis Y-axis scale", () => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTrellisYAxisPanelWithConfig(page, pm, dashboardName);
     await expect(configs.trellisYAxisMode).toHaveCount(0);
@@ -57,7 +66,7 @@ test.describe("ConfigPanel — Trellis Y-axis scale", () => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTrellisYAxisPanelWithConfig(page, pm, dashboardName);
     await configs.selectCustomTrellisLayout(COLUMNS);
@@ -85,7 +94,7 @@ test.describe("ConfigPanel — Trellis Y-axis scale", () => {
     const pm = new PageManager(page);
     const configs = pm.dashboardPanelConfigs;
     const actions = pm.dashboardPanelActions;
-    const dashboardName = generateDashboardName();
+    dashboardName = generateDashboardName();
 
     await setupTrellisYAxisPanelWithConfig(page, pm, dashboardName);
     await configs.selectCustomTrellisLayout(COLUMNS);

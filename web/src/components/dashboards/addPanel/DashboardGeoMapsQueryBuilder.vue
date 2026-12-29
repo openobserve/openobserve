@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="Hint" />
       </div>
       <span class="mx-0.5 flex items-center">:</span>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
       <div
         class="axis-container droppable flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent"
         :class="{
@@ -45,6 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-indigo-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('latitude') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -82,6 +84,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-latitude-item-${latitudeLabel}`"
               >
                 <AxisFieldChipLabel :label="latitudeLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('latitude')"
+                  :content="getCustomQueryFieldErrorByKey('latitude')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -151,6 +157,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="Hint" />
       </div>
       <span class="mx-0.5 flex items-center">:</span>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
       <div
         class="axis-container droppable flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent"
         :class="{
@@ -168,6 +175,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-orange-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('longitude') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -205,6 +213,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-longitude-item-${longitudeLabel}`"
               >
                 <AxisFieldChipLabel :label="longitudeLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('longitude')"
+                  :content="getCustomQueryFieldErrorByKey('longitude')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -274,6 +286,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="WeightHint" />
       </div>
       <span class="mx-0.5 flex items-center">:</span>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- mouse drop target; the add buttons in the field list put a field here from the keyboard -->
       <div
         class="axis-container droppable flex min-h-8 w-full flex-1 flex-wrap items-center border border-dashed border-transparent"
         :class="{
@@ -291,6 +304,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OButtonGroup
           class="axis-field border-border-default border-s-badge-success-ol-border bg-surface-panel my-0.5 me-2 overflow-hidden border border-s-2 [&>*:not(:first-child)]:!border-s"
+          :class="{ '!border-input-border-error': getCustomQueryFieldErrorByKey('weight') }"
           radius="sm"
           :divided="true"
           v-if="
@@ -328,6 +342,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`dashboard-weight-item-${weightLabel}`"
               >
                 <AxisFieldChipLabel :label="weightLabel" />
+                <OTooltip
+                  v-if="getCustomQueryFieldErrorByKey('weight')"
+                  :content="getCustomQueryFieldErrorByKey('weight')"
+                />
                 <template #icon-right><OIcon name="arrow-drop-down" size="sm" /></template>
               </OButton>
             </template>
@@ -447,6 +465,7 @@ export default defineComponent({
 
     const {
       dashboardPanelData,
+      getCustomQueryFieldErrorByKey,
       addLatitude,
       addLongitude,
       addWeight,
@@ -586,10 +605,6 @@ export default defineComponent({
       cleanupDraggingFields();
     };
 
-    const onDragStart = (e: any) => {
-      e.preventDefault();
-    };
-
     const onDragOver = (e: any, _columnData?: string) => {
       e.preventDefault();
     };
@@ -681,6 +696,7 @@ export default defineComponent({
     });
 
     return {
+      getCustomQueryFieldErrorByKey,
       t,
       dashboardPanelData,
       showJoinsAndFilters,
@@ -691,12 +707,10 @@ export default defineComponent({
       pagination: ref({
         rowsPerPage: 0,
       }),
-      model: ref([]),
       tab: ref("General"),
       getImageURL,
       onDrop,
       onDragEnter,
-      onDragStart,
       onDragEnd,
       onDragOver,
       armDrag,

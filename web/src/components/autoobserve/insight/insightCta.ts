@@ -62,15 +62,6 @@ export interface InsightAskPayload {
   context: { currentPage: "autoobserve"; org_id: string };
 }
 
-const WRITES: ReadonlySet<CtaAction> = new Set<CtaAction>([
-  "addAlert",
-  "reviewAndAddAlerts",
-  "addSyntheticCheck",
-  "reviewChange",
-  "reviewAlert",
-  "chooseWhoGetsNotified",
-]);
-
 const ADDS: ReadonlySet<CtaAction> = new Set<CtaAction>(["addAlert", "reviewAndAddAlerts"]);
 
 // The AutoObserve tree hands a finding to the chat through this, so deep cards need no emit chain.
@@ -86,23 +77,6 @@ const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
 
 export const insightCtaLabel = (t: TranslateFn, action: CtaAction): I18nText =>
   t(`insight.cta.${action}` as I18nKey);
-
-/** Read-only actions (open, ask, copy) are never locked; these need a write right. */
-export const isWriteAction = (action: CtaAction): boolean => WRITES.has(action);
-
-/** The visible line under a locked button, naming the folder and who can grant the right. */
-export const lockedLine = (
-  t: TranslateFn,
-  action: CtaAction,
-  folder: string,
-  team?: string | null,
-): I18nText => {
-  if (action === "addSyntheticCheck") return t("insight.locked.addSyntheticCheck");
-  const what = ADDS.has(action) ? "add" : "change";
-  return team
-    ? t(`insight.locked.${what}Team`, { folder: raw(folder), team: raw(team) })
-    : t(`insight.locked.${what}`, { folder: raw(folder) });
-};
 
 /** A write refused after the click, in the same words as every other 403 in the app. */
 export const deniedLine = (t: TranslateFn, action: CtaAction): I18nText => {

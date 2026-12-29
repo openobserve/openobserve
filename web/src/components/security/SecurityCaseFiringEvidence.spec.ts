@@ -83,6 +83,31 @@ describe("SecurityCaseFiringEvidence", () => {
     expect(rows[1].text()).toContain("nina.lin");
   });
 
+  it("scopes the evidence to the case's own events", async () => {
+    vi.mocked(securitySigma.evidence).mockResolvedValue(
+      okResponse({ stream: "s", correlation: false, stored: false, groups: [] }) as never,
+    );
+    await mountEvidence({ caseSpan: [FIRED_US - 600_000_000, FIRED_US - 60_000_000] });
+    expect(securitySigma.evidence).toHaveBeenCalledWith(
+      "acme",
+      "a-spray",
+      expect.objectContaining({
+        case_first: FIRED_US - 600_000_000,
+        case_last: FIRED_US - 60_000_000,
+      }),
+    );
+  });
+
+  it("says no event falls in the case's span when the case-scoped search finds none", async () => {
+    vi.mocked(securitySigma.evidence).mockResolvedValue(
+      okResponse({ stream: "s", correlation: false, stored: false, groups: [] }) as never,
+    );
+    const w = await mountEvidence({ caseSpan: [FIRED_US - 600_000_000, FIRED_US - 60_000_000] });
+    expect(w.find('[data-test="security-case-firing-evidence-empty"]').text()).toBe(
+      "No events within this case's time span",
+    );
+  });
+
   it("says so when the firing has no matching events", async () => {
     vi.mocked(securitySigma.evidence).mockResolvedValue(
       okResponse({ stream: "s", correlation: false, stored: false, groups: [] }) as never,

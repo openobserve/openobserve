@@ -64,9 +64,11 @@ def _pattern_id(session, base_url, name):
     return None
 
 
-def _associate(session, base_url, stream, field, pattern_id, pattern, name, policy="Redact"):
+def _associate(
+    session, base_url, stream, field, pattern_id, pattern, name, policy="Redact", stream_type="logs"
+):
     return session.put(
-        f"{base_url}api/{ORG_ID}/streams/{stream}/settings?type=logs",
+        f"{base_url}api/{ORG_ID}/streams/{stream}/settings?type={stream_type}",
         json={
             "pattern_associations": {
                 "add": [
@@ -440,6 +442,33 @@ def test_sdr_06_detect_policy_needs_the_node_to_opt_in(create_session, base_url,
         pytest.skip("ZO_SDR_DETECT_POLICY_ENABLED is on for this node")
     assert resp.status_code == 400, f"expected 400, got {resp.status_code} {resp.text}"
     assert "detect" in resp.text.lower(), f"unexpected rejection reason: {resp.text}"
+
+
+@pytest.mark.parametrize("stream_type", ["metrics", "profiles"])
+def test_sdr_16_only_logs_and_traces_accept_patterns(
+    request, create_session, base_url, redacted_stream, stream_type
+):
+    """Redaction is available on logs and traces streams only."""
+    name = f"sdr_auto_unsupported_{_suffix()}"
+    stream_url = f"{base_url}api/{ORG_ID}/streams/{name}?type={stream_type}"
+    resp = create_session.post(
+        stream_url, json={"fields": [{"name": "card", "type": "Utf8"}], "settings": {}}
+    )
+    request.addfinalizer(lambda: create_session.delete(stream_url))
+    assert resp.status_code == 200, f"create failed: {resp.status_code} {resp.text}"
+
+    resp = _associate(
+        create_session,
+        base_url,
+        name,
+        "card",
+        redacted_stream["id"],
+        "[0-9]{16}",
+        redacted_stream["name"],
+        stream_type=stream_type,
+    )
+    assert resp.status_code == 400, f"expected 400, got {resp.status_code} {resp.text}"
+    assert "logs and traces streams" in resp.text, f"unexpected rejection reason: {resp.text}"
 
 
 # ---------------------------------------------------------------------------

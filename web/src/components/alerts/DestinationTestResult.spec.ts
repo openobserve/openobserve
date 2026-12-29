@@ -215,6 +215,19 @@ describe("DestinationTestResult - getFailureMessage logic", () => {
   );
 });
 
+describe("DestinationTestResult - explained refusal", () => {
+  it("shows an explained error instead of the general status message and tip", async () => {
+    const error = "ServiceNow refused the API key (401). Ask your ServiceNow team.";
+    const wrapper = await mountComp({
+      result: makeResult({ success: false, statusCode: 401, error, explained: true }),
+    });
+    expect(wrapper.find('[data-test="test-failure-message"]').text()).toContain(error);
+    expect(wrapper.text()).not.toContain(i18n.global.t("alerts.testErrorClientError"));
+    expect(wrapper.text()).not.toContain(i18n.global.t("alerts.suggestCheckCredentials"));
+    wrapper.unmount();
+  });
+});
+
 describe("DestinationTestResult - getSuggestedFix", () => {
   it("returns null suggestion when there is no error or statusCode", async () => {
     wrapper = await mountComp({ result: makeResult({ success: false }) });

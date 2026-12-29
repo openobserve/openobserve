@@ -161,28 +161,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #toolbar>
                 <!-- Children of the toolbar row, so the chips can wrap below them; label queries read the table column. -->
                 <div class="contents">
-                  <OToggleGroup
-                    mobile-dropdown
-                    :model-value="activeTab"
-                    data-test="alert-list-tabs"
-                    @update:model-value="(v) => onAlertTabChange(v as string)"
+                  <div
+                    class="flex shrink-0 md:contents"
+                    :class="availableTags.length ? 'max-md:order-1' : ''"
                   >
-                    <template v-for="tab in alertTabs" :key="tab.value">
-                      <OToggleGroupItem
-                        :value="tab.value"
-                        size="sm"
-                        :icon-left="tab.icon"
-                        :icon-right="tab.locked ? 'lock' : undefined"
-                        :tooltip="tab.locked ? anomalyLockedReason : undefined"
-                        :title="lgUp || tab.locked ? undefined : tab.label"
-                        :data-test="`alert-list-tab-${tab.value}`"
-                      >
-                        <span class="@max-[52rem]/alert-toolbar:hidden">{{ tab.label }}</span>
-                      </OToggleGroupItem>
-                    </template>
-                  </OToggleGroup>
+                    <OToggleGroup
+                      mobile-dropdown
+                      :model-value="activeTab"
+                      data-test="alert-list-tabs"
+                      @update:model-value="(v) => onAlertTabChange(v as string)"
+                    >
+                      <template v-for="tab in alertTabs" :key="tab.value">
+                        <OToggleGroupItem
+                          :value="tab.value"
+                          size="sm"
+                          :icon-left="tab.icon"
+                          :icon-right="tab.locked ? 'lock' : undefined"
+                          :tooltip="tab.locked ? anomalyLockedReason : undefined"
+                          :title="lgUp || tab.locked ? undefined : tab.label"
+                          :aria-label="tab.label"
+                          :data-test="`alert-list-tab-${tab.value}`"
+                        >
+                          <span
+                            :class="
+                              tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
+                            "
+                            >{{ tab.label }}</span
+                          >
+                        </OToggleGroupItem>
+                      </template>
+                    </OToggleGroup>
+                  </div>
                   <!-- flex-1 is basis-0, so below lg the full-width basis is what wraps the input before its scope chips spill. -->
-                  <div class="min-w-0 flex-1 md:min-w-48 md:max-lg:basis-full">
+                  <div
+                    class="min-w-0 flex-1 md:min-w-72 md:max-lg:basis-full"
+                    :class="availableTags.length ? 'max-md:basis-[calc(100%-5.5rem)]' : ''"
+                  >
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -235,7 +249,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :options="availableTags"
                     :placeholder="t('alerts.tagFilter')"
                     data-test="alert-list-tag-filter"
-                    class="min-w-0 md:w-52"
+                    class="min-w-0 max-md:order-1 max-md:flex-1 md:w-52"
                   />
                   <OStatStrip
                     :items="summaryStats"
@@ -646,7 +660,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
 
               <template #cell-folder_name="{ row }">
-                <div @click.stop="updateActiveFolderId(row.folder_name.id)">
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="focus-visible:ring-focus-ring-accent focus-visible:ring-2 focus-visible:ring-inset"
+                  @click.stop="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.enter.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.space.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                >
                   {{ row.folder_name.name }}
                 </div>
               </template>
@@ -808,6 +829,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       v-else
                       v-bind="alertDoor(row, 'troubleshoot')"
                       appearance="menu-item"
+                    />
+                    <AlertListAutoResolveAction
+                      v-if="alertAutoResolve.shown"
+                      triage
+                      v-bind="alertAutoResolve.action(row)"
+                      @open="alertAutoResolve.open(row, 'triage')"
                     />
                     <ODropdownItem
                       class="md:hidden"
@@ -1296,6 +1323,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @click="bulkToggleAlerts('resume')"
                   >{{ t("alerts.resume") }}</OButton
                 >
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- swallows pointer and key activation of the button inside while a bulk write runs; it has no action of its own -->
                 <span
                   v-if="downtimesEnabled"
                   class="contents"
@@ -1582,8 +1610,7 @@ import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
 import ImportAlert from "@/components/alerts/ImportAlert.vue";
-import { getImageURL, getUUID, verifyOrganizationStatus } from "@/utils/zincutils";
-import { copyToClipboard } from "@/utils/clipboard";
+import { getUUID } from "@/utils/zincutils";
 import { useReo } from "@/services/reodotdev_analytics";
 import type { Alert } from "@/ts/interfaces/index";
 import type { OnCallTeam } from "@/ts/interfaces/oncall";
@@ -1649,7 +1676,9 @@ import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
@@ -1682,8 +1711,6 @@ import { useAiDashboardEvents, type AiDashboardEvent } from "@/composables/useAi
 
 // The toolbar turns icon-only once the list beside a pinned assistant is narrower than this.
 const COMPACT_TOOLBAR_MAIN_REM = 68;
-
-// import alertList from "./alerts";
 
 const ALERT_STATE_KEYS = [
   "active",
@@ -1877,7 +1904,6 @@ export default defineComponent({
       isLowerBound ? `≥${count}` : String(count);
 
     const confirmDelete = ref<boolean>(false);
-    const splitterModel = ref(200);
     const showForm = ref(false);
     const indexOptions = ref([]);
     const schemaList = ref([]);
@@ -1928,9 +1954,6 @@ export default defineComponent({
     );
 
     const showImportAlertDialog = ref(false);
-    const showHistoryDrawer = ref(false);
-    const selectedHistoryAlertId = ref("");
-    const selectedHistoryAlertName = ref("");
     const referenceDrawerOpen = ref(false);
     const referenceAlertId = ref("");
     const referenceRows = ref<CompositeAlertReference[]>([]);
@@ -1983,7 +2006,6 @@ export default defineComponent({
     const toBeClonestreamType = ref("");
     const toBeClonestreamName = ref("");
     const streamTypes = ref(["logs", "metrics", "traces"]);
-    const streamNames: Ref<string[]> = ref([]);
     const alertStateLoadingMap: Ref<{ [key: string]: boolean }> = ref({});
     const folders = ref([
       {
@@ -3329,7 +3351,8 @@ export default defineComponent({
             filteredResults.value = [];
           }
         }
-        if (!forbidden.value) {
+        // An outage already raised the shared outage toast; a second toast would only repeat it.
+        if (!forbidden.value && !isAuthzOutageError(error)) {
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhilePullingAlerts"),
@@ -3386,9 +3409,6 @@ export default defineComponent({
         timeout: 0,
       });
       try {
-        // Cached for the editor-open path only. The read-modify-write in
-        // WorkflowLinkAlertsDialog deliberately still goes straight to the
-        // service — a stale alert there would overwrite someone else's edit.
         const org = store.state.selectedOrganization.identifier;
         const data = await fetchAlertRead(queryClient, org, alertDetailQuery(org, id, folderId));
         dismiss();
@@ -3704,6 +3724,12 @@ export default defineComponent({
         if (!props.row) {
           isUpdated.value = false;
           action = "Add Alert";
+          const requestedType = router.currentRoute.value.query.alert_type;
+          const keepRequested =
+            props.fromQuery &&
+            (requestedType === "scheduled" ||
+              requestedType === "realTime" ||
+              requestedType === "composite");
           await router.push({
             name: "alertList",
             query: {
@@ -3711,7 +3737,7 @@ export default defineComponent({
               action: "add",
               org_identifier: store.state.selectedOrganization.identifier,
               folder: activeFolderId.value,
-              alert_type: activeTab.value,
+              alert_type: keepRequested ? requestedType : activeTab.value,
             },
           });
         } else {
@@ -3743,6 +3769,11 @@ export default defineComponent({
         console.error("Navigation failed:", error);
       }
     };
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // The one handler for `?action=…` deep links (hard reload, bookmark, Back).
     // Named so tests can drive it without racing the router.
     const handleActionQuery = async (action: unknown) => {
@@ -3800,9 +3831,9 @@ export default defineComponent({
         }
       }
 
-      // Handle add action
-      if (action === "add") {
-        showAddUpdateFn({ row: undefined });
+      // A link cannot open the form its disabled New alert button refuses, and the list may not have read templates yet.
+      if (action === "add" && !noTemplatesKnown()) {
+        showAddUpdateFn({ row: undefined, fromQuery: true });
       }
 
       // Handle import action
@@ -3810,6 +3841,14 @@ export default defineComponent({
         showImportAlertDialog.value = true;
       }
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showAddAlertDialog.value || showImportAlertDialog.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
     let consumedAlertIntent = "";
     let consumingAlertIntent = false;
     watch(
@@ -3856,7 +3895,7 @@ export default defineComponent({
         })
         .catch((err: { response?: { status?: number } }) => {
           destinationsRead.value = false;
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingDestinations"),
@@ -3884,7 +3923,7 @@ export default defineComponent({
         })
         .catch((err: { response?: { status?: number } }) => {
           templatesRead.value = false;
-          if (err?.response?.status === 403) return;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingTemplates"),
@@ -4078,6 +4117,7 @@ export default defineComponent({
           await showSavedAlert(folderIdToBeCloned.value);
         } catch (e: any) {
           dismiss();
+          if (isAuthzOutageError(e)) return;
           if (e?.response?.status === 403) {
             showForm.value = false;
             return;
@@ -4124,6 +4164,7 @@ export default defineComponent({
           await showSavedAlert(folderIdToBeCloned.value);
         } catch (e: any) {
           dismiss();
+          if (isAuthzOutageError(e)) return;
           if (e?.response?.status === 403) {
             showForm.value = false;
             return;
@@ -4206,6 +4247,7 @@ export default defineComponent({
           })
           .catch((e: any) => {
             dismiss();
+            if (isAuthzOutageError(e)) return;
             if (e.response?.status == 403) {
               showForm.value = false;
               isSubmitting.value = false;
@@ -4394,7 +4436,7 @@ export default defineComponent({
           }
         })
         .catch((err) => {
-          if (err.response?.status == 403) {
+          if (err.response?.status == 403 || isAuthzOutageError(err)) {
             return;
           }
           if (err.response?.status === 409 && err.response?.data?.code === "child_referenced") {
@@ -4420,20 +4462,6 @@ export default defineComponent({
       if (anomalyRowLocked(props?.row)) return;
       selectedDelete.value = props.row;
       confirmDelete.value = true;
-    };
-    const filterColumns = (options: any[], val: String, update: Function) => {
-      let filteredOptions: any[] = [];
-      if (val === "") {
-        update(() => {
-          filteredOptions = [...options];
-        });
-        return filteredOptions;
-      }
-      update(() => {
-        const value = val.toLowerCase();
-        filteredOptions = options.filter((column: any) => column.toLowerCase().indexOf(value) > -1);
-      });
-      return filteredOptions;
     };
     const updateStreamName = (selectedOption: any) => {
       toBeClonestreamName.value = selectedOption;
@@ -4465,9 +4493,6 @@ export default defineComponent({
         })
         .catch(() => Promise.reject())
         .finally(() => (isFetchingStreams.value = false));
-    };
-    const filterStreams = (val: string, update: any) => {
-      streamNames.value = filterColumns(indexOptions.value, val, update);
     };
 
     // Confirmed writes only, found by id at settle time, since a refresh mid-write replaces the row objects.
@@ -4689,28 +4714,6 @@ export default defineComponent({
       });
     };
 
-    const goToAlertInsights = () => {
-      router.push({
-        name: "alertInsights",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
-      });
-    };
-
-    const goToAlertHistory = () => {
-      router.push({
-        name: "alertHistory",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
-      });
-    };
-
     // ── Export ────────────────────────────────────────────────────────────────
     // Export opens a dialog rather than downloading straight away: the same
     // definition can leave as JSON or as an openobserve_alert Terraform resource,
@@ -4803,7 +4806,7 @@ export default defineComponent({
           await getAlertsFn(store, activeFolderId.value, "", true, "", true);
         }
       } catch (error: any) {
-        if (error?.response?.status === 403) return;
+        if (error?.response?.status === 403 || isAuthzOutageError(error)) return;
         toast({
           variant: "error",
           message: error?.response?.data?.message || t("alerts.messages.triggerAlertFailed"),
@@ -4823,7 +4826,7 @@ export default defineComponent({
           message: t("toastMessages.alerts.retrainingTriggered"),
         });
       } catch (error: any) {
-        if (error?.response?.status === 403) return;
+        if (error?.response?.status === 403 || isAuthzOutageError(error)) return;
         toast({
           variant: "error",
           message: error?.response?.data?.message || t("alerts.messages.triggerRetrainingFailed"),
@@ -4944,11 +4947,6 @@ export default defineComponent({
       }
       activeFolderToMove.value = rowFolderId(row);
     };
-
-    // A delete inside the dependency popover — reload the current folder's alerts
-    // so the table drops the removed row.
-    // Forced: a cached reload would paint the deleted alert straight back.
-    const onDependencyDeleted = () => getAlertsFn(store, activeFolderId.value, "", true, "", true);
 
     const updateAcrossFolders = async (activeFolderId: any, selectedFolderId: any) => {
       //here we are fetching the alerts of the selected folder first and then fetching the alerts of the active folder
@@ -5105,6 +5103,24 @@ export default defineComponent({
       selectedAlerts.value = [];
       allSelectedAlerts.value = false;
     });
+    // A tab picked from Command K arrives as a new `?tab=`; dropping it means the default.
+    watch(
+      () => router.currentRoute.value.query.tab,
+      (picked, previous) => {
+        // Another page's navigation must not make this list write its own tab into that URL.
+        if (router.currentRoute.value.name !== "alertList") return;
+        const tab = picked === undefined && previous !== undefined ? "all" : picked;
+        if (typeof tab !== "string" || tab === activeTab.value) return;
+        if (!alertTabs.value.some((candidate) => candidate.value === tab)) return;
+        if (
+          tab === "anomalyDetection" &&
+          !anomalyLicenseLocked.value &&
+          !isAnomalyDetectionEnabled.value
+        )
+          return;
+        void onAlertTabChange(tab);
+      },
+    );
     watch(activeTab, async (newVal) => {
       if (tagFilter.value.length) tagFilter.value = [];
       //here we are resetting the filterQuery when the activeTab is changed
@@ -5277,14 +5293,21 @@ export default defineComponent({
           ),
         );
         // Only when every folder's request failed is it the request's error; otherwise those rows count as failed.
-        const rejected = results.find((r) => r.status === "rejected");
-        if (rejected && results.every((r) => r.status === "rejected")) throw rejected.reason;
+        const rejected = results.filter((r) => r.status === "rejected");
+        if (rejected.length && rejected.length === results.length) {
+          const ordinary = rejected.find((r) => !isAuthzOutageError(r.reason));
+          throw (ordinary ?? rejected[0]).reason;
+        }
         const refused = new Set<string>();
+        let needsErrorToast = false;
         results.forEach((result, i) => {
           const ids =
             result.status === "fulfilled"
               ? (result.value?.data?.unsuccessful ?? [])
               : groups[i][1].map((a: any) => a.alert_id);
+          if (ids.length && (result.status === "fulfilled" || !isAuthzOutageError(result.reason))) {
+            needsErrorToast = true;
+          }
           for (const id of ids) refused.add(String(id));
         });
         failed = alertsToToggle.filter((a: any) => refused.has(String(a.alert_id)));
@@ -5299,7 +5322,7 @@ export default defineComponent({
           leftRows.map((row: any) => String(row.name)),
           isResuming,
         );
-        if (failed.length) {
+        if (failed.length && needsErrorToast) {
           const params = { failed: failed.length, total: alertsToToggle.length };
           failureMessage = isResuming
             ? t("alerts.rowAction.bulkResumeFailed", params, alertsToToggle.length)
@@ -5308,7 +5331,7 @@ export default defineComponent({
       } catch (error: any) {
         failed = alertsToToggle;
         console.error(`Error ${action}ing alerts:`, error);
-        if (error?.response?.status !== 403)
+        if (error?.response?.status !== 403 && !isAuthzOutageError(error))
           failureMessage = isResuming
             ? t("toastMessages.alerts.errorResumingAlerts")
             : t("toastMessages.alerts.errorPausingAlerts");
@@ -5518,15 +5541,11 @@ export default defineComponent({
       muteDialogOpen,
       muteSelection,
       muteAndRefresh,
-      openMuteDialog,
-      oncallEnabled,
       oncallTeamName,
       lgUp,
-      raw,
       t,
       store,
       router,
-      onDependencyDeleted,
       columns,
       recencyLevel,
       alertRowClass,
@@ -5580,10 +5599,8 @@ export default defineComponent({
       oTableRef,
       addAlert,
       isUpdated,
-      showAddUpdateFn,
       alertStarterRef,
       openNewAlertForm,
-      startNewAlert,
       startFromEmptyState,
       editFolderId,
       editorKey,
@@ -5603,14 +5620,9 @@ export default defineComponent({
       toBeClonestreamType,
       toBeClonestreamName,
       streamTypes,
-      filterColumns,
-      filterStreams,
-      streamNames,
       submitForm,
-      schemaList,
       indexOptions,
       streams,
-      isFetchingStreams,
       loading,
       fetching,
       tableKeepsRows,
@@ -5618,12 +5630,9 @@ export default defineComponent({
       forbidden,
       isSubmitting,
       filterQuery,
-      getImageURL,
       activeTab,
       destinations,
-      verifyOrganizationStatus,
       folders,
-      splitterModel,
       alertStateLoadingMap,
       showRunOutcome,
       realtimeChipOf,
@@ -5657,8 +5666,6 @@ export default defineComponent({
       importAlert,
       showAlertLibrary,
       goToAlertLibrary,
-      goToAlertInsights,
-      goToAlertHistory,
       getTemplates,
       refreshTemplates,
       exportAlert,
@@ -5690,7 +5697,6 @@ export default defineComponent({
       triggerExpand,
       formatGroupCount,
       allSelectedAlerts,
-      copyToClipboard,
       openMenu,
       getAlertsFn,
       multipleExportAlert,
@@ -5698,9 +5704,6 @@ export default defineComponent({
       tabs,
       alertTabs,
       filterAlertsByTab,
-      showHistoryDrawer,
-      selectedHistoryAlertId,
-      selectedHistoryAlertName,
       refreshImportedAlerts,
       folderIdToBeCloned,
       updateFolderIdToBeCloned,

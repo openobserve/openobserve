@@ -13,37 +13,62 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::{sync::LazyLock, time::Duration};
+
 use config::meta::self_reporting::error::{ErrorData, ErrorSource, OrgStorageError};
+use tokio::sync::watch;
 
 const CHECK_JOB_INTERVAL_MIN: u64 = 30;
+const RECOVER_INTERVAL_SECS: u64 = 60;
+
+static LOADED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
 
 pub async fn run() -> Result<(), anyhow::Error> {
     log::info!("setting up org level storages");
-
-    if let Err(e) = infra::table::org_storage_providers::prime_cache().await {
-        log::error!(
-            "Error in setting up infra level org storage info cache : {e}. Aborting infra level storage setup"
-        );
-        return Err(e);
-    }
-
-    let providers = match openobserve_org_storage::get_provider_list().await {
-        Ok(v) => v,
-        Err(e) => {
-            log::error!("Error in setting up org level storage providers : {e}");
-            return Err(e);
-        }
-    };
-
-    for (org, provider) in providers {
-        log::info!("adding storage for org {org}");
-        infra::storage::add_account(&org, provider).await;
-        log::info!("successfully added storage provider for org {org}");
-    }
-    log::info!("successfully setup all storage providers");
+    load_until_done(load_providers, Duration::from_secs(RECOVER_INTERVAL_SECS)).await;
+    LOADED.send_replace(true);
     tokio::task::spawn(test_storage_validity());
+    tokio::task::spawn(recover_unavailable_storage());
     log::info!("successfully spawned storage config test job");
     Ok(())
+}
+
+/// Resolves once the startup load has installed every org's own storage.
+pub async fn loaded() {
+    let _ = LOADED.subscribe().wait_for(|loaded| *loaded).await;
+}
+
+/// Retries the startup load, so a DB outage at boot does not leave the orgs' own storage unloaded.
+async fn load_until_done<L, LF>(load: L, every: Duration)
+where
+    L: Fn() -> LF,
+    LF: Future<Output = Result<(), anyhow::Error>>,
+{
+    while let Err(e) = load().await {
+        log::error!(
+            "[org_storage] loading the org storage providers failed, retrying in {}s: {e}",
+            every.as_secs()
+        );
+        tokio::time::sleep(every).await;
+    }
+}
+
+async fn load_providers() -> Result<(), anyhow::Error> {
+    // One read feeds the cache and the accounts, so a flapping decrypt cannot make them disagree.
+    let rows = infra::table::org_storage_providers::list_all_rows().await?;
+    openobserve_org_storage::load(rows).await?;
+    log::info!("successfully setup all storage providers");
+    Ok(())
+}
+
+async fn recover_unavailable_storage() {
+    let mut interval =
+        tokio::time::interval(tokio::time::Duration::from_secs(RECOVER_INTERVAL_SECS));
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        openobserve_org_storage::recover_unavailable().await;
+    }
 }
 
 async fn test_storage_validity() {
@@ -56,7 +81,7 @@ async fn test_storage_validity() {
     interval.tick().await;
     loop {
         interval.tick().await;
-        let providers = match infra::table::org_storage_providers::list_all().await {
+        let mut providers = match infra::table::org_storage_providers::list_all_rows().await {
             Ok(v) => v,
             Err(e) => {
                 log::error!(
@@ -65,6 +90,10 @@ async fn test_storage_validity() {
                 continue;
             }
         };
+        for org in openobserve_org_storage::install_newer(&providers).await {
+            log::info!("[org_storage] org {org}: installed a provider newer than this node's");
+        }
+        providers.retain(|provider| !provider.data.is_empty());
 
         for provider in providers {
             log::info!(
@@ -72,14 +101,9 @@ async fn test_storage_validity() {
                 provider.org_id
             );
             if let Err(e) = openobserve_org_storage::validate_provider(&provider).await {
-                // todo: bring error up to ui somehow
+                // The org keeps routing to its own storage: its data never lands in node storage.
                 log::error!(
-                    "error when validating provider for org {}, falling back to default storage : {e}",
-                    provider.org_id
-                );
-                infra::table::org_storage_providers::remove_from_cache(&provider.org_id);
-                log::warn!(
-                    "org {} has been removed from org storage cache, and will use default storage",
+                    "error when validating provider for org {}: {e}",
                     provider.org_id
                 );
                 usage_reporting::publish_error(ErrorData {
@@ -98,5 +122,45 @@ async fn test_storage_validity() {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_startup_load_is_retried_until_it_succeeds() {
+        let attempts = AtomicUsize::new(0);
+        let load = || {
+            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if attempt < 2 {
+                    Err(anyhow::anyhow!("meta store down"))
+                } else {
+                    Ok(())
+                }
+            }
+        };
+
+        load_until_done(load, Duration::from_millis(1)).await;
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn the_files_job_waits_until_the_startup_load_is_done() {
+        let waiting = tokio::spawn(loaded());
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        LOADED.send_replace(true);
+
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the wait ends once the load is done")
+            .unwrap();
     }
 }

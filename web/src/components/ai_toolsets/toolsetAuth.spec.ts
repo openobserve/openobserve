@@ -20,8 +20,8 @@ import {
   authPayload,
   authReady,
   connectionOf,
-  sentHeaderRows,
   usesClientCredentials,
+  usesOAuth,
   usesSharedApp,
 } from "./toolsetAuth";
 
@@ -61,11 +61,7 @@ describe("toolsetAuth authorization code", () => {
   it("is not client credentials, but still sets Authorization itself", () => {
     const auth = authFromData(CODE);
     expect(usesClientCredentials(auth)).toBe(false);
-    const rows = [
-      { key: "Authorization", value: "" },
-      { key: "X", value: "1" },
-    ];
-    expect(sentHeaderRows(rows, auth)).toEqual([{ key: "X", value: "1" }]);
+    expect(usesOAuth(auth)).toBe(true);
   });
 
   it("is ready only with both https URLs and a secret", () => {

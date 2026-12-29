@@ -756,11 +756,6 @@ describe("GroupRoles Component", () => {
       });
     });
 
-    it("has proper form labels and placeholders", () => {
-      const searchInput = wrapper.find('input[placeholder="Search Roles"]');
-      expect(searchInput.exists()).toBe(true);
-    });
-
     it("has proper button styling", () => {
       const filterButtons = wrapper.findAll('[data-test^="iam-roles-selection-show-"]');
       expect(filterButtons.length).toBeGreaterThan(0);

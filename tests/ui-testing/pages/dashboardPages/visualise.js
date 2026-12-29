@@ -554,10 +554,12 @@ export default class LogsVisualise {
   async waitForChartContent(page, timeout = 5000) {
     return page
       .waitForFunction(
-        () =>
-          document.querySelector(
+        () => {
+          const el = document.querySelector(
             '[data-test="chart-renderer"], [data-test="dashboard-panel-table"]'
-          )?.offsetParent !== null,
+          );
+          return !!el && el.offsetParent !== null;
+        },
         {},
         { timeout }
       )
@@ -825,12 +827,13 @@ export default class LogsVisualise {
   }
 
   async openPanelQueryInspector(panelName) {
+    // Gate on the saved panel first: right after the save toast the outgoing Logs chart-renderer can satisfy the render check, then unmount.
+    const dropdown = this.getPanelDropdown(panelName);
+    await dropdown.waitFor({ state: "visible", timeout: 20000 });
+
     // The Query Inspector item is v-if-gated on the panel's metaData, populated only after its query executes, so wait for the panel to render before opening the menu.
     await this.verifyChartRenders(this.page);
     await this.waitForPanelToLoadData();
-
-    const dropdown = this.getPanelDropdown(panelName);
-    await dropdown.waitFor({ state: "visible", timeout: 20000 });
 
     const inspectorBtn = this.page.locator('[data-test="dashboard-query-inspector-panel"]');
     // Opening the menu before the item mounts leaves it absent for that open, so re-open until it appears.

@@ -16,6 +16,7 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import anomaly_detection from "@/services/anomaly_detection";
 import http from "@/services/http";
+import { anomalyExploreQuery } from "./anomaly_detection.queries";
 import analytics from "@/services/product_analytics";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -43,6 +44,17 @@ describe("anomaly_detection service", () => {
       delete: vi.fn(),
     };
     (http as any).mockReturnValue(mockHttpInstance);
+  });
+
+  it("skips retries for Explore outages and conflicts but retries ordinary 503s", () => {
+    const { retry } = anomalyExploreQuery("org", "alert");
+    if (typeof retry !== "function") throw new Error("expected a retry policy");
+    const failure = (status: number, data = {}) =>
+      Object.assign(new Error(), { response: { status, data } });
+    expect(retry(0, failure(503, { error_code: "authz_unavailable" }))).toBe(false);
+    expect(retry(0, failure(409))).toBe(false);
+    expect(retry(0, failure(503))).toBe(true);
+    expect(retry(2, failure(503))).toBe(false);
   });
 
   describe("list", () => {

@@ -25,7 +25,7 @@ import http from "./http";
 
 vi.mock("./http", () => ({ default: vi.fn() }));
 
-const managed = { silentForbidden: true, assistantManaged: true };
+const managed = { silentForbidden: true, silentAuthzUnavailable: true, assistantManaged: true };
 
 const httpError = (status?: number) =>
   Object.assign(new Error("request failed"), status ? { response: { status } } : {});

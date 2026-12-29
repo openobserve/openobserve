@@ -230,6 +230,15 @@ const formatTextUnit = (value: unknown, unit: string): string | null => {
   return unit === "datetime" ? formatLocalDateTime(millis) : formatFromNow(millis);
 };
 
+export const MAX_DECIMALS = 100;
+
+/** Decimals as a whole number in 0–100, or `fallback` when unset or not a number; toFixed throws outside 0–100. */
+export const clampDecimals = (decimals: unknown, fallback: number = 2): number => {
+  if (decimals === null || decimals === undefined || decimals === "") return fallback;
+  const parsed = Math.floor(Number(decimals));
+  return Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), MAX_DECIMALS) : fallback;
+};
+
 /**
  * Converts a value to a specific unit of measurement.
  *
@@ -242,8 +251,10 @@ export const getUnitValue = (
   value: any,
   unit: string,
   customUnit: string,
-  decimals: number = 2,
+  rawDecimals: number = 2,
 ) => {
+  // Dashboards saved before the 0–100 check can still carry an out-of-range value.
+  const decimals = clampDecimals(rawDecimals);
   const pinnedLocale = localeFromUnit(unit);
   // console.time("getUnitValue:");
   let formattedValue;

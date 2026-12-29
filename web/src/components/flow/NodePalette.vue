@@ -15,12 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <!--
-  Shared node palette for the flow editors (Pipelines + Workflows). Docked as a
-  fixed left rail of Source/Transform/Destination sections. Data + interaction
-  come from props so each editor drives it with its own registry — ONE component,
-  so the two palettes can never drift apart.
+  Node palette for the pipeline editor. Docked as a fixed left rail of
+  Source/Transform/Destination sections. Data + interaction come from props.
 
-  The rail is HEADERLESS by design: the editors label it from the outside (the
+  The rail is HEADERLESS by design: the pipeline editor labels it from the outside (the
   collapse toggle that opens it), so an in-rail title only repeated what the
   surrounding chrome already says. The former `title` prop went with it.
 
@@ -32,9 +30,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     items       — node list: { label, icon, io_type, subtype, tooltip?, isSectionHeader }
                   icon: an OIcon name, or an "img:<url>" string for an image glyph.
-    onDragStart — (event, item) => void   drag-to-add (both editors)
-    onItemClick — (item) => void          click-to-add (workflows); omit for drag-only
-    testPrefix  — data-test prefix, so each editor keeps its existing selectors
+    onDragStart — (event, item) => void   drag-to-add
+    testPrefix  — data-test prefix, so the editor keeps its existing selectors
 
   A `locked: true` item (edition doesn't unlock it, e.g. Remote Destination on
   OSS/Cloud) stays IN the list rather than being omitted by the caller — a gold
@@ -73,7 +70,6 @@ export default {
     items: { type: Array as PropType<NodePaletteItem[]>, default: () => [] },
     testPrefix: { type: String, default: "flow-node-palette" },
     onDragStart: { type: Function, default: undefined },
-    onItemClick: { type: Function, default: undefined },
   },
   components: { OButton, OTooltip, OIcon, OSeparator },
   setup() {
@@ -96,20 +92,16 @@ export default {
           <div class="np-section text-base font-medium">{{ node.label }}</div>
         </div>
 
-        <!-- draggable / clickable node card -->
         <div v-else class="o2vf_node rounded-default mb-3 transition-all last:mb-0">
           <OButton
             variant="ghost"
             size="md"
-            :class="[
-              `o2vf_node_${node.io_type}`,
-              node.locked || onItemClick ? 'cursor-pointer' : '',
-            ]"
+            :class="[`o2vf_node_${node.io_type}`, node.locked ? 'cursor-pointer' : '']"
             class="btn-fixed-width relative flex w-full items-center justify-start p-0 hover:translate-x-[0.1875rem] hover:bg-white/10 hover:backdrop-blur-[0.5rem] dark:hover:bg-white/8! dark:hover:backdrop-blur-[0.75rem]!"
             :data-test="`${testPrefix}-${node.subtype}-${node.io_type}-btn`"
             :draggable="!!onDragStart && !node.locked"
             @dragstart="onDragStart && onDragStart($event, node)"
-            @click="node.locked ? onLockedClick() : onItemClick && onItemClick(node)"
+            @click="node.locked && onLockedClick()"
           >
             <OTooltip v-if="!node.locked" side="right" :side-offset="10">
               <template #content>

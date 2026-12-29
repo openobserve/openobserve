@@ -340,12 +340,20 @@ mod m20261231_000018_create_push_relay_registration;
 mod m20261231_000019_add_devices_to_oncall_response_events;
 mod m20261231_000020_add_expiry_reminded_for_to_mobile_sessions;
 mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
+mod m20261231_000022_retire_workflows;
+mod m20261231_000022_secret_store_integration;
+mod m20261231_000023_add_autoresolve_run_incident_index;
+mod m20261231_000024_add_row_labels_to_alert_incident_alerts;
+mod m20261231_000025_service_streams_id_to_varchar;
+mod m20261231_000026_add_security_entity_evaluations_entity_index;
+mod m20261231_000027_add_soc_metrics_to_alert_incidents;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
 pub(crate) use m20261021_000001_create_public_dashboards::forget_draft_migrations;
 pub(crate) use m20261218_000001_add_security_case_to_alert_incidents::forget_renamed_migrations;
 pub(crate) use m20261225_000001_add_agent_to_ai_chat_turns::forget_renamed_ai_migrations;
+pub(crate) use m20261231_000027_add_soc_metrics_to_alert_incidents::backfill_once as backfill_soc_metrics;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn create_public_dashboards_schema_for_test(
@@ -451,7 +459,9 @@ pub(crate) async fn create_composite_alert_tables_for_test(
             m20261215_000001_add_alert_incident_title_template::get_update_stmt_composites(),
         )
         .await?;
-    Ok(())
+    m20261231_000022_retire_workflows::Migration
+        .up(&manager)
+        .await
 }
 
 #[cfg(test)]
@@ -579,6 +589,26 @@ pub(crate) async fn create_service_identity_tables_for_test(
         .await
 }
 
+/// The service_streams table as the migrations leave it: jsonb columns on PostgreSQL.
+#[cfg(test)]
+pub(crate) async fn create_service_streams_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
+    let steps: [Box<dyn MigrationTrait>; 6] = [
+        Box::new(m20260318_000001_recreate_service_streams_schema::Migration),
+        Box::new(m20260318_000004_add_set_id_to_service_streams::Migration),
+        Box::new(m20260318_000005_add_all_dimensions_to_service_streams::Migration),
+        Box::new(m20260326_000001_add_field_name_mapping_to_service_streams::Migration),
+        Box::new(m20260915_000001_add_profiles_streams_to_service_streams::Migration),
+        Box::new(m20261231_000025_service_streams_id_to_varchar::Migration),
+    ];
+    for step in steps {
+        step.up(&manager).await?;
+    }
+    Ok(())
+}
+
 /// `create_user_tables` needs these too: removing a user or membership deletes its AI memory.
 /// Created in migration order, as on a migrated database.
 pub(crate) async fn create_ai_memory_tables(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -604,6 +634,9 @@ pub async fn create_secret_store_tables_for_test(
         .up(&manager)
         .await?;
     m20261231_000010_add_secret_backend_external_id::Migration
+        .up(&manager)
+        .await?;
+    m20261231_000022_secret_store_integration::Migration
         .up(&manager)
         .await
 }
@@ -768,6 +801,12 @@ pub(crate) fn autoresolve_alert_links_migration_for_test()
     m20261231_000013_autoresolve_alert_links::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_run_incident_index_migration_for_test()
+-> m20261231_000023_add_autoresolve_run_incident_index::Migration {
+    m20261231_000023_add_autoresolve_run_incident_index::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -786,33 +825,6 @@ pub(crate) async fn create_query_history_table(
         .up(&manager)
         .await?;
     m20261027_000001_alter_query_history::Migration
-        .up(&manager)
-        .await
-}
-
-/// Apply only the HTTP trigger tables and the tables they write, for tests in any crate.
-#[cfg(any(test, feature = "test-utils"))]
-pub(crate) async fn create_workflow_http_trigger_tables(
-    db: &sea_orm::DatabaseConnection,
-) -> Result<(), DbErr> {
-    use sea_orm_migration::MigrationTrait;
-    let manager = SchemaManager::new(db);
-    m20260720_000001_create_workflow_run_data_table::Migration
-        .up(&manager)
-        .await?;
-    m20260820_000003_create_llm_secrets::Migration
-        .up(&manager)
-        .await?;
-    m20261026_000001_create_workflow_http_triggers::Migration
-        .up(&manager)
-        .await?;
-    m20261026_000002_create_workflow_http_trigger_credentials::Migration
-        .up(&manager)
-        .await?;
-    m20261026_000003_create_workflow_http_trigger_requests::Migration
-        .up(&manager)
-        .await?;
-    m20261102_000001_add_workflow_run_data_run_id_index::Migration
         .up(&manager)
         .await
 }
@@ -1145,6 +1157,13 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000019_add_devices_to_oncall_response_events::Migration),
             Box::new(m20261231_000020_add_expiry_reminded_for_to_mobile_sessions::Migration),
             Box::new(m20261231_000021_add_relay_min_protocol_to_push_relay_registration::Migration),
+            Box::new(m20261231_000022_retire_workflows::Migration),
+            Box::new(m20261231_000022_secret_store_integration::Migration),
+            Box::new(m20261231_000023_add_autoresolve_run_incident_index::Migration),
+            Box::new(m20261231_000024_add_row_labels_to_alert_incident_alerts::Migration),
+            Box::new(m20261231_000025_service_streams_id_to_varchar::Migration),
+            Box::new(m20261231_000026_add_security_entity_evaluations_entity_index::Migration),
+            Box::new(m20261231_000027_add_soc_metrics_to_alert_incidents::Migration),
         ]
     }
 }
@@ -1349,6 +1368,19 @@ mod tests {
             206,
             "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
         ),
+        (207, "m20261231_000022_retire_workflows"),
+        (208, "m20261231_000022_secret_store_integration"),
+        (209, "m20261231_000023_add_autoresolve_run_incident_index"),
+        (
+            210,
+            "m20261231_000024_add_row_labels_to_alert_incident_alerts",
+        ),
+        (211, "m20261231_000025_service_streams_id_to_varchar"),
+        (
+            212,
+            "m20261231_000026_add_security_entity_evaluations_entity_index",
+        ),
+        (213, "m20261231_000027_add_soc_metrics_to_alert_incidents"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1632,6 +1664,10 @@ mod tests {
                 "m20261231_000013_autoresolve_alert_links",
             ),
             (
+                "m20261228_000001_add_autoresolve_run_incident",
+                "m20261231_000023_add_autoresolve_run_incident_index",
+            ),
+            (
                 "m20261225_000013_create_paid_overage_attribution",
                 "m20261231_000001_fold_ai_assistant_tables",
             ),
@@ -1786,6 +1822,18 @@ mod tests {
             (
                 "m20261231_000018_create_push_relay_registration",
                 "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
+            ),
+            (
+                "m20260318_000001_recreate_service_streams_schema",
+                "m20261231_000025_service_streams_id_to_varchar",
+            ),
+            (
+                "m20261231_000005_create_security_entity_evaluations",
+                "m20261231_000026_add_security_entity_evaluations_entity_index",
+            ),
+            (
+                "m20261218_000001_add_security_case_to_alert_incidents",
+                "m20261231_000027_add_soc_metrics_to_alert_incidents",
             ),
         ] {
             assert!(

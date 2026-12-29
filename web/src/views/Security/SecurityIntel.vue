@@ -9,6 +9,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd, watchPaletteOption } from "@/utils/paletteIntent";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -43,6 +44,7 @@ import SecurityIntelAddDialog from "@/components/security/SecurityIntelAddDialog
 import SecurityIntelImportDialog from "@/components/security/SecurityIntelImportDialog.vue";
 import SecurityNotices, { type SecurityNotice } from "@/components/security/SecurityNotices.vue";
 import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { failedRequests, viewDenial } from "@/composables/useAccessStore";
 import threatIntel, {
   INTEL_READ_LIMIT,
@@ -83,8 +85,8 @@ const route = useRoute();
 const router = useRouter();
 const { confirm } = useConfirmDialog();
 const queryClient = useQueryClient();
-// Adding and importing indicators is authoring (POST); removing one is admin (DELETE). The sweep only reads.
-const { canAuthor, canAdmin } = useSecurityAccess();
+// Adding, importing and removing indicators are authoring (POST), like every list change; the sweep only reads.
+const { loaded: accessLoaded, canAuthor } = useSecurityAccess();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
 
 const RANGES = [
@@ -107,38 +109,77 @@ const tables = ref<IntelTable[]>([]);
 const indicators = ref<Indicator[]>([]);
 const loading = ref(false);
 const loadError = ref("");
-/** The list read was refused; threat-intel lists are enrichment tables, read with their own grant. */
+/** The list read was refused: Security read on the Security route, the table grant on an older server. */
 const loadRefusal = shallowRef<unknown>(null);
-const accessDenials = computed(() =>
-  loadRefusal.value
-    ? [viewDenial("enrichment_tables", "list", failedRequests(loadRefusal.value))]
-    : [],
-);
+const accessDenials = computed(() => {
+  if (!loadRefusal.value) return [];
+  const requests = failedRequests(loadRefusal.value);
+  const key = requests.some((r) => r.includes("/security/")) ? "security" : "enrichment_tables";
+  return [viewDenial(key, "list", requests)];
+});
 /** Tables whose read stopped short of their row count. */
 const truncated = ref<string[]>([]);
 /** Tables that could not be read at all. */
 const unreadTables = ref<string[]>([]);
+/** Tables read only in part (an interrupted stream or an unconfirmed count), below the row limit. */
+const incompleteTables = ref<string[]>([]);
+/** The list inventory is loaded; while it loads or after it failed, every write is off. */
+const inventoryReady = computed(() => !loading.value && !loadError.value && !loadRefusal.value);
+/** True once a list read has settled, so a Command K pick does not judge the not-yet-started page ready. */
+const inventoryLoaded = ref(false);
+/** Tables whose stored rows or feed status are not known in full, so nothing may be written to them. */
+const unwritableTables = computed(() => [
+  ...new Set([
+    ...unreadTables.value,
+    ...incompleteTables.value,
+    ...truncated.value,
+    ...tables.value.filter((tb) => tb.feedUnknown).map((tb) => tb.name),
+  ]),
+]);
 /** Tables with rows but no indicator column (e.g. a feed of another shape). */
 const noIndicatorColumn = ref<string[]>([]);
 /** Non-blank rows that are not a recognisable indicator, per table. */
 const skippedRows = ref<{ table: string; n: number }[]>([]);
 let loadSeq = 0;
+let loadController: AbortController | null = null;
+let disposed = false;
 
 /** Row identity that survives a reload: list, indicator, and which repeat of it. */
 const uids = new WeakMap<Indicator, string>();
 const uidOf = (i: Indicator) => uids.get(i) ?? "";
 
-/** Resolves false when a newer load superseded this one, so the caller must not act on it. */
+/** Forgets everything the last load learned, so nothing stale is shown, written to or swept. */
+function clearInventory() {
+  tables.value = [];
+  indicators.value = [];
+  unreadTables.value = [];
+  incompleteTables.value = [];
+  truncated.value = [];
+  noIndicatorColumn.value = [];
+  skippedRows.value = [];
+  selected.value = null;
+}
+
+/** Resolves false when the caller must not sweep: the load failed or a newer one superseded it. */
 async function loadIndicators(): Promise<boolean> {
-  if (!orgId.value) return true;
   const mySeq = ++loadSeq;
+  loadController?.abort();
+  loadController = null;
+  // A removal can finish after the page closed; it must not start reads nothing will cancel.
+  if (disposed) return false;
+  if (!orgId.value) {
+    clearInventory();
+    loading.value = false;
+    return false;
+  }
+  const { signal } = (loadController = new AbortController());
   loading.value = true;
   loadError.value = "";
   loadRefusal.value = null;
   try {
-    const list = await threatIntel.listTables(orgId.value);
+    const list = await threatIntel.listTables(orgId.value, signal);
     const reads = (
-      await runPool(list.map((tb) => () => threatIntel.readTable(orgId.value, tb.name)))
+      await runPool(list.map((tb) => () => threatIntel.readTable(orgId.value, tb.name, { signal })))
     ).map((r) => (r.status === "fulfilled" ? r.value : null));
     if (mySeq !== loadSeq) return false;
     tables.value = list;
@@ -154,17 +195,15 @@ async function loadIndicators(): Promise<boolean> {
       });
     });
     indicators.value = all;
-    tableColumns.value = Object.fromEntries(
-      list.map((tb, i) => [tb.name, reads[i]?.columns ?? []]),
-    );
     // Keep an open drawer on the same indicator's fresh object (or close it if gone).
     if (selected.value) {
       const id = uidOf(selected.value);
       selected.value = all.find((x) => uidOf(x) === id) ?? null;
     }
     unreadTables.value = list.filter((_, i) => !reads[i]).map((tb) => tb.name);
-    truncated.value = list
-      .filter((_, i) => reads[i] && reads[i]!.rowCount > reads[i]!.raw.length)
+    truncated.value = list.filter((_, i) => reads[i]?.truncated).map((tb) => tb.name);
+    incompleteTables.value = list
+      .filter((_, i) => reads[i] && !reads[i]!.complete && !reads[i]!.truncated)
       .map((tb) => tb.name);
     noIndicatorColumn.value = list
       .filter(
@@ -177,16 +216,19 @@ async function loadIndicators(): Promise<boolean> {
       .filter((x) => x.n > 0);
   } catch (e: any) {
     if (mySeq !== loadSeq) return false;
+    clearInventory();
     if (isForbiddenError(e)) loadRefusal.value = e;
+    else if (e instanceof DOMException) loadError.value = t("siem.intel.loadFailed");
     else loadError.value = e?.response?.data?.message ?? e?.message ?? t("siem.intel.loadFailed");
+    return false;
   } finally {
-    if (mySeq === loadSeq) loading.value = false;
+    if (mySeq === loadSeq) {
+      loading.value = false;
+      inventoryLoaded.value = true;
+    }
   }
   return true;
 }
-
-/** Stored columns of each list, so appends match the table's schema. */
-const tableColumns = ref<Record<string, string[]>>({});
 
 /** Indicator keys already in each list, so adds and imports skip them. */
 const existingKeys = computed(() => {
@@ -199,8 +241,14 @@ const now = ref(Date.now());
 const liveIndicators = computed(() => indicators.value.filter((i) => !isExpired(i, now.value)));
 
 const sweep = useIntelSweep();
+/** Last sweep's matches of indicators still swept; a removed, unread or expired one's match is stale. */
+const matches = computed(() => {
+  const loaded = new Set(liveIndicators.value.map((i) => `${i.table}|${indicatorKey(i)}`));
+  return sweep.matches.value.filter((m) =>
+    loaded.has(`${m.indicator.table}|${indicatorKey(m.indicator)}`),
+  );
+});
 let sweepController: AbortController | null = null;
-let disposed = false;
 
 async function runSweep() {
   // A refresh still awaiting its indicator load must not start a sweep after the page is gone.
@@ -221,6 +269,7 @@ onMounted(refresh);
 watch(orgId, refresh);
 onBeforeUnmount(() => {
   disposed = true;
+  loadController?.abort();
   sweepController?.abort();
 });
 function onRangeChange(value: unknown) {
@@ -233,19 +282,19 @@ function onRangeChange(value: unknown) {
 
 const indicatorKey = (i: Pick<Indicator, "type" | "indicator">) => `${i.type}:${i.indicator}`;
 const matchByKey = computed(
-  () => new Map(sweep.matches.value.map((m) => [indicatorKey(m.indicator), m])),
+  () => new Map(matches.value.map((m) => [indicatorKey(m.indicator), m])),
 );
 
 const expiring = computed(
   () => indicators.value.filter((i) => isExpired(i, now.value) || expiresSoon(i, now.value)).length,
 );
-const totalHits = computed(() => sweep.matches.value.reduce((sum, m) => sum + m.hits, 0));
+const totalHits = computed(() => matches.value.reduce((sum, m) => sum + m.hits, 0));
 
 const stats = computed<StatItem[]>(() => [
   {
     key: "matched",
     label: t("siem.intel.stat.matched"),
-    value: sweep.lastRunAt.value === null ? "—" : sweep.matches.value.length,
+    value: sweep.lastRunAt.value === null ? "—" : matches.value.length,
     icon: "radar",
     tone: "error",
     max: liveIndicators.value.length || undefined,
@@ -316,6 +365,17 @@ const notices = computed<SecurityNotice[]>(() => {
       ),
     );
   }
+  if (incompleteTables.value.length) {
+    add(
+      "incomplete-tables",
+      "warning",
+      t(
+        "siem.intel.incompleteTables",
+        { lists: incompleteTables.value.join(", ") },
+        incompleteTables.value.length,
+      ),
+    );
+  }
   if (noIndicatorColumn.value.length) {
     add(
       "no-indicator-column",
@@ -378,6 +438,16 @@ watch(tab, (value) => {
   syncUrl();
   analytics.track("security_tab_switched", { view: "intel", tab: value });
 });
+// A Command K pick of another tab changes only the URL while this page stays mounted.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "tab",
+  (value) => {
+    tab.value = value === "indicators" || value === "coverage" ? value : "matches";
+  },
+  { routeName: () => route.name },
+);
 
 const TYPE_ICON: Record<IndicatorType, IconName> = {
   ip: "lan",
@@ -409,7 +479,7 @@ interface MatchRow {
   match: IndicatorMatch;
 }
 const matchRows = computed<MatchRow[]>(() =>
-  sweep.matches.value
+  matches.value
     .filter(
       (m) =>
         textMatch(m.indicator) &&
@@ -801,18 +871,26 @@ const selectedTable = computed(
   () => tables.value.find((tb) => tb.name === selected.value?.table) ?? null,
 );
 
-/** Enrichment tables have no row delete, so the whole list is rewritten without the indicator. */
+/** Removal needs the list known and confirmed hand-kept: a feed would restore the indicator. */
+const canRemove = computed(
+  () => !!selectedTable.value && !selectedTable.value.feed && !selectedTable.value.feedUnknown,
+);
+
 async function removeIndicator() {
   const i = selected.value;
-  if (!i || selectedTable.value?.feed || !canAdmin.value) return;
+  // Pinned before the confirmation, so a removal confirmed after an org switch writes nowhere.
+  const org = orgId.value;
+  if (!i || !org || !canRemove.value || !canAuthor.value) return;
   const ok = await confirm({
     title: t("siem.intel.remove.title"),
     message: t("siem.intel.remove.message", { indicator: i.indicator, table: i.table }),
     confirmLabel: t("siem.intel.remove.confirm"),
   });
-  if (!ok) return;
+  if (!ok || disposed || orgId.value !== org) return;
+  // A refresh during the confirmation can lose or demote the list.
+  if (!canRemove.value) return;
   try {
-    const { removed } = await threatIntel.removeIndicator(orgId.value, i);
+    const { removed } = await threatIntel.removeIndicator(org, i);
     toast({
       variant: "success",
       message: t("siem.intel.remove.done", { indicator: i.indicator }, removed),
@@ -822,9 +900,7 @@ async function removeIndicator() {
   } catch (e: any) {
     const message =
       e instanceof RemoveRefused
-        ? e.reason === "partial"
-          ? t("siem.intel.remove.tooLarge", { table: i.table, n: formatEventCount(e.rowCount) })
-          : t("siem.intel.remove.notFound", { indicator: i.indicator, table: i.table })
+        ? t("siem.intel.remove.notFound", { indicator: i.indicator, table: i.table })
         : (e?.response?.data?.message ?? e?.message ?? t("siem.intel.remove.failed"));
     toast({ variant: "error", message });
   }
@@ -858,8 +934,48 @@ watch(indicators, (list) => {
   if (found) openIndicator(found);
 });
 
+const { isMobile } = useBreakpoint();
 const showAdd = ref(false);
 const importMode = ref<"file" | "url" | null>(null);
+
+// The buttons are off until the lists and the access grant are read, so a pick waits for both.
+const palettePick = ref<"add" | "file" | "url" | null>(null);
+const palette = { routeName: () => route.name };
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "add"),
+  palette,
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "file"),
+  {
+    ...palette,
+    action: "import",
+  },
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (palettePick.value = "url"),
+  {
+    ...palette,
+    action: "importFeed",
+  },
+);
+watch(
+  [palettePick, inventoryLoaded, loading, accessLoaded],
+  ([wanted, loaded, busy, granted]) => {
+    if (!wanted || !loaded || busy || !granted) return;
+    palettePick.value = null;
+    if (!canAuthor.value || !inventoryReady.value) return;
+    if (wanted === "add") showAdd.value = true;
+    else importMode.value = wanted;
+  },
+  { immediate: true },
+);
 async function onSaved() {
   await refresh();
 }
@@ -885,6 +1001,7 @@ async function onSaved() {
           </OToggleGroupItem>
         </OToggleGroup>
         <OButton
+          v-if="!isMobile"
           variant="outline"
           size="sm"
           icon-left="radar"
@@ -895,18 +1012,19 @@ async function onSaved() {
         >
           {{ t("siem.intel.runSweep") }}
         </OButton>
-        <ODropdown>
+        <ODropdown v-if="!isMobile">
           <template #trigger>
             <OButton
               variant="outline"
               size="sm"
               icon-left="file-import"
               icon-right="expand-more"
-              :disabled="!canAuthor"
+              :disabled="!canAuthor || !inventoryReady"
               data-test="security-intel-import"
             >
               {{ t("siem.intel.import") }}
               <OTooltip v-if="!canAuthor" :content="t('siem.access.needsAuthor')" />
+              <OTooltip v-else-if="!inventoryReady" :content="t('siem.intel.listsNotLoaded')" />
             </OButton>
           </template>
           <ODropdownItem
@@ -928,14 +1046,48 @@ async function onSaved() {
           variant="primary"
           size="sm"
           icon-left="add"
-          :disabled="!canAuthor"
+          :disabled="!canAuthor || !inventoryReady"
           data-test="security-intel-add"
           @click="showAdd = true"
         >
           {{ t("siem.intel.add") }}
           <OTooltip v-if="!canAuthor" :content="t('siem.access.needsAuthor')" />
+          <OTooltip v-else-if="!inventoryReady" :content="t('siem.intel.listsNotLoaded')" />
         </OButton>
       </div>
+    </template>
+    <template v-if="isMobile" #actions-overflow>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="radar"
+        :loading="sweep.running.value"
+        :disabled="!liveIndicators.length"
+        data-test="security-intel-run-sweep"
+        @click="runSweep"
+      >
+        {{ t("siem.intel.runSweep") }}
+      </OButton>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="file-import"
+        :disabled="!canAuthor || !inventoryReady"
+        data-test="security-intel-import-file-item"
+        @click="importMode = 'file'"
+      >
+        {{ t("siem.intel.importFile") }}
+      </OButton>
+      <OButton
+        variant="outline"
+        size="sm"
+        icon-left="link"
+        :disabled="!canAuthor || !inventoryReady"
+        data-test="security-intel-import-url-item"
+        @click="importMode = 'url'"
+      >
+        {{ t("siem.intel.importFeed") }}
+      </OButton>
     </template>
 
     <SecurityAccessLock
@@ -1001,9 +1153,9 @@ async function onSaved() {
           <span class="flex items-center gap-1.5">
             <OIcon name="radar" size="sm" />{{ t("siem.intel.tab.matches") }}
             <span
-              v-if="sweep.matches.value.length"
+              v-if="matches.length"
               class="bg-badge-error-soft-bg text-badge-error-soft-text text-2xs rounded-full px-1.5 font-semibold tabular-nums"
-              >{{ sweep.matches.value.length }}</span
+              >{{ matches.length }}</span
             >
           </span>
         </OTab>
@@ -1035,7 +1187,7 @@ async function onSaved() {
         :data="matchRows"
         :columns="matchColumns"
         row-key="id"
-        :loading="(loading || sweep.running.value) && !sweep.matches.value.length"
+        :loading="(loading || sweep.running.value) && !matches.length"
         :error="loadError || null"
         :show-global-filter="false"
         :persist-columns="true"
@@ -1049,14 +1201,14 @@ async function onSaved() {
         @row-click="(r: MatchRow) => openIndicator(r.match.indicator)"
       >
         <template #toolbar>
-          <div class="flex flex-1 items-center gap-2">
+          <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
             <OSearchInput
               v-model="search"
               :placeholder="t('siem.intel.search')"
-              class="max-w-80 flex-1"
+              class="max-w-80 min-w-32 flex-1"
               data-test="security-intel-search"
             />
-            <div class="w-44 shrink-0">
+            <div class="w-44 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.indicatorType')"
                 v-model="typeFilter"
@@ -1064,7 +1216,7 @@ async function onSaved() {
                 data-test="security-intel-type-filter"
               />
             </div>
-            <span v-if="sweep.lastRunAt.value" class="text-text-secondary text-xs">
+            <span v-if="sweep.lastRunAt.value" class="text-text-secondary text-xs max-md:order-1">
               {{
                 t(
                   "siem.intel.sweptAcross",
@@ -1198,14 +1350,14 @@ async function onSaved() {
         @row-click="(r: IndicatorRow) => openIndicator(r.indicator)"
       >
         <template #toolbar>
-          <div class="flex flex-1 items-center gap-2">
+          <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
             <OSearchInput
               v-model="search"
               :placeholder="t('siem.intel.search')"
-              class="max-w-80 flex-1"
+              class="max-w-80 min-w-32 flex-1"
               data-test="security-intel-indicator-search"
             />
-            <div class="w-44 shrink-0">
+            <div class="w-44 shrink-0 max-md:w-28">
               <OSelect
                 :aria-label="t('siem.aria.indicatorType')"
                 v-model="typeFilter"
@@ -1217,6 +1369,7 @@ async function onSaved() {
               :variant="expiryFilter ? 'outline-primary' : 'outline'"
               size="sm"
               icon-left="schedule"
+              class="max-md:order-1"
               data-test="security-intel-expiring-filter"
               @click="expiryFilter = !expiryFilter"
             >
@@ -1506,16 +1659,20 @@ async function onSaved() {
 
       <template #footer>
         <OButton
-          v-if="canAdmin"
+          v-if="canAuthor"
           variant="outline-destructive"
           size="sm-action"
           icon-left="delete"
-          :disabled="!!selectedTable?.feed"
+          :disabled="!canRemove"
           data-test="security-intel-drawer-remove"
           @click="removeIndicator"
         >
           {{ t("siem.intel.remove.action") }}
           <OTooltip v-if="selectedTable?.feed" :content="t('siem.intel.remove.feedHint')" />
+          <OTooltip
+            v-else-if="selectedTable?.feedUnknown"
+            :content="t('siem.intel.remove.feedUnknown')"
+          />
         </OButton>
         <OButton
           variant="primary"
@@ -1534,7 +1691,8 @@ async function onSaved() {
       v-model:open="showAdd"
       :tables="tables"
       :existing-keys="existingKeys"
-      :table-columns="tableColumns"
+      :unwritable-tables="unwritableTables"
+      :ready="inventoryReady"
       @saved="onSaved"
     />
     <SecurityIntelImportDialog
@@ -1543,7 +1701,8 @@ async function onSaved() {
       :mode="importMode"
       :tables="tables"
       :existing-keys="existingKeys"
-      :table-columns="tableColumns"
+      :unwritable-tables="unwritableTables"
+      :ready="inventoryReady"
       @update:open="(v: boolean) => !v && (importMode = null)"
       @saved="onSaved"
     />

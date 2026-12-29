@@ -15,11 +15,8 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  applyPromMatchers,
   conditionValueLabel,
-  filterTreeToPromMatchers,
   filterTreeToSql,
-  operatorsFor,
   toFilterFields,
   toFilterFieldType,
   type FilterCondition,
@@ -111,28 +108,6 @@ describe("conditionValueLabel", () => {
   });
 });
 
-describe("operatorsFor", () => {
-  it("offers comparisons only for numbers and text matching only for strings", () => {
-    const numberOps = operatorsFor("number", "sql").map((op) => op.id);
-    const stringOps = operatorsFor("string", "sql").map((op) => op.id);
-    expect(numberOps).toContain("gt");
-    expect(numberOps).not.toContain("contains");
-    expect(stringOps).toContain("contains");
-    expect(stringOps).not.toContain("gt");
-  });
-
-  it("limits PromQL to label matchers", () => {
-    expect(operatorsFor("number", "promql").map((op) => op.id)).toEqual([
-      "eq",
-      "neq",
-      "regex",
-      "not_regex",
-      "in",
-      "not_in",
-    ]);
-  });
-});
-
 describe("filterTreeToSql", () => {
   it("returns an empty string for no conditions", () => {
     expect(filterTreeToSql(root(), fields)).toBe("");
@@ -215,27 +190,6 @@ describe("filterTreeToSql", () => {
     expect(filterTreeToSql(root(cond("status", "eq", ["1"]), group), fields)).toBe(
       "status = 1 OR ok = true",
     );
-  });
-});
-
-describe("PromQL", () => {
-  it("builds label matchers and escapes in-lists as a regex alternation", () => {
-    expect(
-      filterTreeToPromMatchers(
-        root(
-          cond("job", "eq", ['a"b']),
-          cond("env", "in", ["prod", "us.east"]),
-          cond("x", "eq", []),
-        ),
-      ),
-    ).toEqual(['job="a\\"b"', 'env=~"prod|us\\\\.east"']);
-  });
-
-  it("merges matchers into a selector", () => {
-    expect(applyPromMatchers("up", ['job="api"'])).toBe('up{job="api"}');
-    expect(applyPromMatchers('up{env="p"}', ['job="api"'])).toBe('up{env="p", job="api"}');
-    expect(applyPromMatchers("up{}", ['job="api"'])).toBe('up{job="api"}');
-    expect(applyPromMatchers("up", [])).toBe("up");
   });
 });
 

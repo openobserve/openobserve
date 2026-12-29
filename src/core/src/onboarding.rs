@@ -20,13 +20,13 @@ use std::sync::{Arc, LazyLock as Lazy};
 use bytes::Bytes;
 use config::meta::{self_reporting::usage::is_user_data_stream, stream::StreamType};
 #[cfg(feature = "cloud")]
-use config::{SMTP_CLIENT, get_config, meta::user::UserRole, utils::time::now_micros};
+use config::{get_config, meta::user::UserRole, utils::time::now_micros};
 #[cfg(feature = "cloud")]
 use dashmap::DashSet;
 #[cfg(feature = "cloud")]
 use infra::table::org_users::OrgUserRecord;
 #[cfg(feature = "cloud")]
-use lettre::{AsyncTransport, Message, message::SinglePart};
+use lettre::{Message, message::SinglePart};
 
 /// Meta key whose presence means the org's first-data email was sent or deliberately skipped.
 #[cfg(feature = "cloud")]
@@ -90,7 +90,7 @@ impl FirstDataIo for LiveIo {
     type Guard = Option<infra::dist_lock::Locker>;
 
     fn smtp_enabled(&self) -> bool {
-        get_config().smtp.smtp_enabled && SMTP_CLIENT.is_some()
+        crate::mail::configured()
     }
 
     async fn marker_set(&self, org_id: &str) -> anyhow::Result<bool> {
@@ -184,10 +184,7 @@ impl FirstDataIo for LiveIo {
             stream_name,
             &logs_url,
         )))?;
-        let client = SMTP_CLIENT
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("smtp client not configured"))?;
-        client.send(email).await?;
+        crate::mail::send(email).await?;
         Ok(())
     }
 }

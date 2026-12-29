@@ -10,10 +10,20 @@ const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtu
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { ingestTestData } = require('../../utils/data-ingestion.js');
+const { getOrgIdentifier, isCloudEnvironment } = require('../../utils/cloud-auth.js');
+const { deleteStream } = require('../../utils/traces-api.js');
+const { ensureOrg, otherMemberOrg } = require('../../utils/regression-seed-api.js');
+const { uniqueTraceStream, seedRootSpans } = require('../../../pages/tracesPages/tracesFixtures.js');
+
+// Self-hosted has no org delete, so the second org the other org-switch specs use is reused; Cloud never creates one.
+const OTHER_ORG_NAME = 'e2e_live_mode_org_switch';
+// Entry (time) order, both text orders and both numeric orders all differ, so neither a string sort nor an unsorted list can pass.
+const SORT_DURATIONS_MS = [80, 700, 9, 60];
 
 test.describe("Traces Regression Bugs — Batch 1", () => {
   test.describe.configure({ mode: 'parallel' });
   let pm;
+  let ownStream = null;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
@@ -26,6 +36,12 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
     await page.waitForLoadState('domcontentloaded');
 
     testLogger.info('Traces regression batch-1 setup completed');
+  });
+
+  test.afterEach(async ({ page }) => {
+    if (!ownStream) return;
+    await deleteStream(page.request, ownStream);
+    ownStream = null;
   });
 
   // ==========================================================================
@@ -225,43 +241,17 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Trace API not called multiple times with auto search (Bug #11816)');
 
-    const orgName = 'default';
-    const tracesUrl = `/web/traces?org_identifier=${orgName}`;
+    ownStream = uniqueTraceStream('tb11816');
+    const prefix = `t11816-${ownStream.slice(-6)}`;
+    await seedRootSpans(page.request, ownStream, prefix, [10, 20, 30]);
+    await pm.tracesPage.navigateToTracesUrlWithStream(ownStream);
+    await pm.tracesPage.switchToTracesModeAndSettle();
 
-    // Attach listener BEFORE navigation to capture all API calls including page load
-    const apiCalls = [];
-    page.on('request', (req) => {
-      if (req.url().includes('/api/') && req.url().includes('traces')) {
-        apiCalls.push({ url: req.url(), timestamp: Date.now() });
-      }
-    });
-
-    await page.goto(tracesUrl);
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-
-    testLogger.info('Navigated to traces, tracking API calls');
-
-    await pm.tracesPage.selectTraceStream('default');
-    await page.waitForTimeout(2000);
-
+    const listRequests = pm.tracesPage.trackTraceListRequests(ownStream);
     await pm.tracesPage.runTraceSearch();
-    await page.waitForTimeout(3000);
+    await expect.poll(() => Date.now() - listRequests.lastSentAt, { timeout: 30000 }).toBeGreaterThan(3000);
 
-    testLogger.info(`Trace API calls tracked: ${apiCalls.length}`);
-
-    if (apiCalls.length > 0) {
-      const urlCounts = {};
-      apiCalls.forEach(call => {
-        const baseUrl = call.url.replace(/\?.*$/, '');
-        urlCounts[baseUrl] = (urlCounts[baseUrl] || 0) + 1;
-      });
-      testLogger.info(`API call distribution: ${JSON.stringify(urlCounts)}`);
-    }
-
-    // PRIMARY ASSERTION: The traces search results or search bar must still be visible
-    const postSearchBar = pm.tracesPage.getSearchBarElement();
-    await expect(postSearchBar, 'Bug #11816: Search bar must remain visible after trace search').toBeVisible({ timeout: 5000 });
-
+    expect(listRequests.urls, 'Bug #11816: one Run query must send the trace list request exactly once').toHaveLength(1);
     testLogger.info('Bug #11816 verification complete');
   });
 
@@ -274,34 +264,34 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Traces sorted correctly by duration (Bug #11815)');
 
-    const orgName = 'default';
-    const tracesUrl = `/web/traces?org_identifier=${orgName}`;
-    await page.goto(tracesUrl);
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    ownStream = uniqueTraceStream('tb11815');
+    const prefix = `t11815-${ownStream.slice(-6)}`;
+    await seedRootSpans(page.request, ownStream, prefix, SORT_DURATIONS_MS);
+    const ascending = [...SORT_DURATIONS_MS].sort((a, b) => a - b).map((ms) => `${prefix}-${ms}ms`);
+    await pm.tracesPage.navigateToTracesUrlWithStream(ownStream);
+    await pm.tracesPage.switchToTracesModeAndSettle();
+    await expect.poll(async () => (await pm.tracesPage.getResultOperationNames()).sort(), {
+      timeout: 30000,
+      message: 'Precondition: every seeded trace must be listed',
+    }).toEqual([...ascending].sort());
 
-    await pm.tracesPage.selectTraceStream('default');
-    await pm.tracesPage.runTraceSearch();
-    await page.waitForTimeout(3000);
+    const durationHeader = pm.tracesPage.getListHeaderCell('duration').first();
+    await pm.tracesPage.clickResultColumnHeader('duration');
+    await expect(durationHeader).toHaveAttribute('aria-sort', /^(ascending|descending)$/, { timeout: 15000 });
+    const firstOrder = await durationHeader.getAttribute('aria-sort');
+    const firstExpected = firstOrder === 'ascending' ? ascending : [...ascending].reverse();
+    await expect.poll(() => pm.tracesPage.getResultOperationNames(), {
+      timeout: 30000,
+      message: `Bug #11815: rows must be in ${firstOrder} numeric duration order`,
+    }).toEqual(firstExpected);
 
-    const durationHeader = pm.tracesPage.getDurationHeader();
-    if (await durationHeader.isVisible({ timeout: 5000 }).catch(() => false)) {
-      testLogger.info('Duration column header is visible');
-
-      await durationHeader.click();
-      await page.waitForTimeout(2000);
-
-      const sortIndicator = pm.tracesPage.getSortIndicator();
-      const sortVisible = await sortIndicator.isVisible({ timeout: 3000 }).catch(() => false);
-      testLogger.info(`Sort indicator visible after clicking duration: ${sortVisible}`);
-
-      // PRIMARY ASSERTION: Table must remain visible and functional after sorting
-      const searchBar = pm.tracesPage.getSearchBarElement();
-      await expect(searchBar, 'Bug #11815: Search bar must remain visible after duration sort').toBeVisible({ timeout: 5000 });
-    }
-
-    // UNCONDITIONAL: Search bar must remain visible regardless of sort state
-    const postSearchBar = pm.tracesPage.getSearchBarElement();
-    await expect(postSearchBar, 'Bug #11815: Search bar must remain visible').toBeVisible({ timeout: 5000 });
+    await pm.tracesPage.clickResultColumnHeader('duration');
+    const secondOrder = firstOrder === 'ascending' ? 'descending' : 'ascending';
+    await expect(durationHeader).toHaveAttribute('aria-sort', secondOrder, { timeout: 15000 });
+    await expect.poll(() => pm.tracesPage.getResultOperationNames(), {
+      timeout: 30000,
+      message: `Bug #11815: rows must be in ${secondOrder} numeric duration order`,
+    }).toEqual([...firstExpected].reverse());
 
     testLogger.info('Bug #11815 verification complete');
   });
@@ -315,7 +305,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Spans tab Method column validation (Bug #11531)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
     await page.goto(tracesUrl);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -380,7 +370,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Duration values correct in logs detail traces tab (Bug #11446)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     await page.goto(`/web/logs?org_identifier=${orgName}&stream=e2e_automate&stream_type=logs`);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await pm.logsPage.selectRunQuery();
@@ -422,64 +412,21 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Org switch clears trace explorer results (Bug #11384)');
 
-    const orgName = 'default';
-    const tracesUrl = `/web/traces?org_identifier=${orgName}`;
-    await page.goto(tracesUrl);
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    const otherOrg = isCloudEnvironment() ? await otherMemberOrg() : await ensureOrg(OTHER_ORG_NAME);
+    ownStream = uniqueTraceStream('tb11384');
+    const prefix = `t11384-${ownStream.slice(-6)}`;
+    await seedRootSpans(page.request, ownStream, prefix, [10, 20]);
 
-    await pm.tracesPage.selectTraceStream('default');
-    await pm.tracesPage.runTraceSearch();
-    await page.waitForTimeout(3000);
+    await pm.tracesPage.navigateToTracesUrlWithStream(ownStream);
+    await pm.tracesPage.searchUntilTraceResultVisible();
+    await expect.poll(() => pm.tracesPage.countResultOperationsStartingWith(prefix), { timeout: 30000, message: 'Precondition: the seeded rows show before the switch' }).toBe(2);
 
-    const resultsBefore = pm.tracesPage.getTraceResultItems();
-    const countBefore = await resultsBefore.count().catch(() => 0);
-    testLogger.info(`Trace results before org switch: ${countBefore}`);
-
-    const orgSelector = pm.tracesPage.getNavbarOrgSelector();
-    if (await orgSelector.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await pm.homePage.openOrgSelector();
-      await page.waitForTimeout(500);
-
-      // Find an org different from the current one to actually test switching
-      const orgItems = pm.tracesPage.getOrgMenuItemLabels();
-      const orgCount = await orgItems.count().catch(() => 0);
-      let switchedOrg = false;
-
-      for (let i = 0; i < orgCount; i++) {
-        const itemText = await orgItems.nth(i).textContent().catch(() => '');
-        if (itemText && itemText.trim() !== orgName) {
-          testLogger.info(`Switching to org: "${itemText.trim()}"`);
-          await orgItems.nth(i).click();
-          await page.waitForTimeout(2000);
-          await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-          switchedOrg = true;
-
-          // Switch back to original org
-          await pm.homePage.openOrgSelector();
-          await page.waitForTimeout(500);
-          try {
-            await pm.homePage.selectOrganization(orgName);
-            await page.waitForTimeout(2000);
-            await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-          } catch (err) {
-            testLogger.warn(`Could not switch back to ${orgName}: ${err.message}`);
-          }
-          break;
-        }
-      }
-
-      if (switchedOrg) {
-        testLogger.info('Organization switched - trace explorer should be in clean state');
-      } else {
-        testLogger.info('Single-org environment - org switching not applicable');
-      }
-    } else {
-      testLogger.info('Single-org environment - org switching not applicable');
-    }
-
-    // PRIMARY ASSERTION: Traces page must remain functional after org switch
-    const searchBar = pm.tracesPage.getSearchBarElement();
-    await expect(searchBar, 'Bug #11384: Trace explorer search bar must remain visible after org switch').toBeVisible({ timeout: 5000 });
+    const otherOrgStreams = pm.tracesPage.waitForOrgStreamList(otherOrg);
+    await pm.logsAutoRefreshPage.switchOrg(otherOrg);
+    await otherOrgStreams;
+    await expect(pm.tracesPage.getSearchBarElement(), 'the new org\'s Traces page has rendered').toBeVisible({ timeout: 30000 });
+    await pm.tracesPage.expectResultAreaSettled();
+    expect(await pm.tracesPage.countResultOperationsStartingWith(prefix), 'Bug #11384: the previous org\'s trace results must be cleared after the switch').toBe(0);
 
     testLogger.info('Bug #11384 verification complete');
   });
@@ -493,7 +440,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Timestamp consistency between traces and logs (Bug #11244)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     await page.goto(`/web/logs?org_identifier=${orgName}&stream=e2e_automate&stream_type=logs`);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await pm.logsPage.selectRunQuery();
@@ -526,7 +473,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Cancel option available during trace query (Bug #8978)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
     await page.goto(tracesUrl);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -553,7 +500,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Trace hover text visible in dark mode (Bug #4151)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
 
     await pm.homePage.switchToDarkMode();
     await page.waitForTimeout(1000);
@@ -607,51 +554,26 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Traces ordered by duration (Bug #2887)');
 
-    const orgName = 'default';
-    const tracesUrl = `/web/traces?org_identifier=${orgName}`;
-    await page.goto(tracesUrl);
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    ownStream = uniqueTraceStream('tb2887');
+    const prefix = `t2887-${ownStream.slice(-6)}`;
+    await seedRootSpans(page.request, ownStream, prefix, SORT_DURATIONS_MS);
+    await pm.tracesPage.navigateToTracesUrlWithStream(ownStream);
+    await pm.tracesPage.switchToTracesModeAndSettle();
 
-    await pm.tracesPage.selectTraceStream('default');
-    await pm.tracesPage.runTraceSearch();
-    await page.waitForTimeout(3000);
+    const durationHeader = pm.tracesPage.getListHeaderCell('duration').first();
+    const ariaSort = { asc: 'ascending', desc: 'descending' };
 
-    const durationHeader = pm.tracesPage.getDurationHeader();
-    const durationVisible = await durationHeader.isVisible({ timeout: 5000 }).catch(() => false);
+    const firstRequest = pm.tracesPage.waitForSortedTraceListRequest(ownStream, 'duration');
+    await pm.tracesPage.clickResultColumnHeader('duration');
+    const firstOrder = new URL((await firstRequest).url()).searchParams.get('sort_order');
+    expect(Object.keys(ariaSort), 'Bug #2887: the duration sort must request a direction').toContain(firstOrder);
+    await expect(durationHeader, 'Bug #2887: the Duration header must show the active sort').toHaveAttribute('aria-sort', ariaSort[firstOrder], { timeout: 15000 });
 
-    if (durationVisible) {
-      testLogger.info('Duration column header found');
-
-      await durationHeader.scrollIntoViewIfNeeded();
-      await durationHeader.click();
-      await page.waitForTimeout(2000);
-
-      const sortIndicator = pm.tracesPage.getSortIndicator();
-      const sortApplied = await sortIndicator.isVisible({ timeout: 3000 }).catch(() => false);
-      testLogger.info(`Duration sort applied: ${sortApplied}`);
-
-      // PRIMARY ASSERTION: Table must remain visible and functional after sorting
-      const searchBarAfterSort = pm.tracesPage.getSearchBarElement();
-      await expect(searchBarAfterSort, 'Bug #2887: Search bar must remain visible after duration sort').toBeVisible({ timeout: 5000 });
-
-      await durationHeader.scrollIntoViewIfNeeded();
-      await durationHeader.click();
-      await page.waitForTimeout(2000);
-      testLogger.info('Duration sort direction toggled');
-
-      const results = pm.tracesPage.getTraceResultItems();
-      const resultCount = await results.count().catch(() => 0);
-      testLogger.info(`Results after sorting: ${resultCount}`);
-    } else {
-      testLogger.info('Duration header not found - checking column headers');
-      const headers = pm.tracesPage.getTraceResultColumnHeaders();
-      const headerCount = await headers.count().catch(() => 0);
-      testLogger.info(`Found ${headerCount} column headers`);
-    }
-
-    // UNCONDITIONAL: Search bar must remain visible regardless of sort state
-    const searchBar = pm.tracesPage.getSearchBarElement();
-    await expect(searchBar, 'Bug #2887: Search bar must remain visible').toBeVisible({ timeout: 5000 });
+    const secondOrder = firstOrder === 'asc' ? 'desc' : 'asc';
+    const secondRequest = pm.tracesPage.waitForSortedTraceListRequest(ownStream, 'duration', secondOrder);
+    await pm.tracesPage.clickResultColumnHeader('duration');
+    await secondRequest;
+    await expect(durationHeader, 'Bug #2887: a second click must reverse the duration sort').toHaveAttribute('aria-sort', ariaSort[secondOrder], { timeout: 15000 });
 
     testLogger.info('Bug #2887 verification complete');
   });

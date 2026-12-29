@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @click:secondary="emit('update:open', false)"
     @click:primary="onSubmit.execute()"
   >
-    <div role="body" :data-test="`${type}-folder-move-body`">
+    <div :data-test="`${type}-folder-move-body`">
       <template v-if="activeFolderId">
         <OInput
           :model-value="
@@ -158,8 +158,6 @@ export default defineComponent({
           return "report_ids";
         case "synthetics":
           return "synthetic_ids";
-        case "workflows":
-          return "workflow_ids";
         case "downtimes":
           return "downtime_ids";
         default:

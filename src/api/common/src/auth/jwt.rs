@@ -33,6 +33,7 @@ use {
     common::utils::jwt::DexSubject,
     config::meta::{sso::ConnectorPolicy, user::DBUser},
     jsonwebtoken::TokenData,
+    o2_enterprise::enterprise::support_session::{SessionFacts, is_staff, meta_admin_grant_due},
     o2_openfga::authorizer::authz::update_tuples,
     o2_openfga::config::get_config as get_openfga_config,
     openobserve_core::ofga::deferred::{self, run_or_defer},
@@ -174,11 +175,12 @@ pub async fn process_token(
     if password_row {
         return Ok(None);
     }
+    let facts = staff_facts(&user_email, subject.as_ref(), &dec_token.claims);
     // An absent user is checked against the row this sign-in creates for it.
     let checked_email = sso_user
         .as_ref()
         .map_or_else(|| user_email.clone(), |user| user.email.clone());
-    provision_while_external(
+    let provisioned = provision_while_external(
         &checked_email,
         sub.as_deref(),
         path,
@@ -187,16 +189,61 @@ pub async fn process_token(
         // actor.
         config::meta::audit::audit_ctx::scope(
             config::meta::audit::AuditCtx::job("sso_org_sync", ""),
-            provision_sso_user(
-                res.0,
-                dec_token.claims,
-                sso_user,
-                SignInConnector { subject, entry },
-                sign_up,
-            ),
+            async {
+                let provisioned = provision_sso_user(
+                    res.0,
+                    dec_token.claims,
+                    sso_user,
+                    SignInConnector { subject, entry },
+                    sign_up,
+                )
+                .await?;
+                sync_staff_meta(&facts, &checked_email).await;
+                Ok::<_, anyhow::Error>(provisioned)
+            },
         ),
     )
-    .await?
+    .await??;
+    Ok(provisioned)
+}
+
+/// What this sign-in's verified token proves, for the staff checks enterprise makes.
+#[cfg(feature = "enterprise")]
+fn staff_facts(
+    email: &str,
+    subject: Option<&DexSubject>,
+    claims: &HashMap<String, Value>,
+) -> SessionFacts {
+    SessionFacts {
+        connector_id: subject.map(|s| s.connector.clone()).unwrap_or_default(),
+        email: email.to_string(),
+        email_verified: claims.get("email_verified") == Some(&Value::Bool(true)),
+        binding_bound: subject.is_some_and(|s| super::support_session::binding_bound(s, email)),
+    }
+}
+
+/// Inside the held provisioning: adds a listed staff member to `_meta` as Admin when due.
+#[cfg(feature = "enterprise")]
+async fn sync_staff_meta(facts: &SessionFacts, email: &str) {
+    if !is_staff(facts) {
+        return;
+    }
+    // Tuples are rebuilt from the committed rows, so a racing role write or a lost grant heals.
+    if get_openfga_config().enabled {
+        deferred::reconcile_memberships_kept(email);
+    }
+    if !meta_admin_grant_due(facts).await {
+        return;
+    }
+    let token = config::utils::rand::generate_random_string(16);
+    let rum_token = Some(format!(
+        "rum{}",
+        config::utils::rand::generate_random_string(16)
+    ));
+    let role = config::meta::user::UserRole::Admin;
+    if let Err(e) = db::org_users::add(config::META_ORG_ID, email, role, &token, rum_token).await {
+        log::error!("[SSO] adding {email} to _meta as Admin failed: {e}");
+    }
 }
 
 /// Creates or updates the SSO user from its token, acting only on the checked `sso_user`.
@@ -2656,5 +2703,123 @@ mod tests {
             db::sso_binding::load(&email).await.unwrap().bindings,
             stored
         );
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn listed_staff_sign_in_adds_meta_admin_and_keeps_a_lowered_role() {
+        use config::META_ORG_ID;
+
+        // SAFETY: nextest runs this test alone in its process; settings are read after this.
+        unsafe {
+            std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test");
+            std::env::set_var("O2_SSO_ADMIN_CONNECTOR", "local");
+            std::env::set_var("O2_SSO_META_ADMINS", "lead@staff.test,unproven@staff.test");
+        }
+        o2_dex::config::refresh_config().unwrap();
+        let _ = infra::db::get_orm_client_rw().await;
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        db::sso_binding::cache().await.unwrap();
+        let _ =
+            organization::check_and_create_org_without_ofga(&get_dex_config().default_org).await;
+        let _ = organization::check_and_create_org_without_ofga(META_ORG_ID).await;
+        let sign_in = async |email: &str, verified: bool| {
+            let validation = TokenValidationResponse {
+                user_name: String::new(),
+                family_name: String::new(),
+                given_name: String::new(),
+                is_internal_user: false,
+                user_email: email.to_string(),
+                is_valid: true,
+                user_role: None,
+            };
+            let claims = HashMap::from([
+                ("email".to_string(), Value::String(email.to_string())),
+                ("email_verified".to_string(), Value::Bool(verified)),
+                ("sub".to_string(), dex_sub(email)),
+                (
+                    "iat".to_string(),
+                    Value::from(chrono::Utc::now().timestamp()),
+                ),
+            ]);
+            let token = jsonwebtoken::TokenData {
+                header: jsonwebtoken::Header::default(),
+                claims,
+            };
+            let signed_in =
+                process_token((validation, Some(token)), "t", "/config/redirect", None).await;
+            assert!(signed_in.is_ok(), "{email}: {signed_in:?}");
+            infra::table::org_users::get_optional_primary(META_ORG_ID, email)
+                .await
+                .unwrap()
+                .map(|member| member.role)
+        };
+        // (email, email_verified, the `_meta` role after the sign-in)
+        let cases = [
+            ("lead@staff.test", true, Some(UserRole::Admin)),
+            ("unlisted@staff.test", true, None),
+            ("unproven@staff.test", false, None),
+        ];
+        for (email, verified, want) in cases {
+            assert_eq!(sign_in(email, verified).await, want, "{email}");
+        }
+        db::org_users::update(
+            META_ORG_ID,
+            "lead@staff.test",
+            UserRole::Viewer,
+            "tok",
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            sign_in("lead@staff.test", true).await,
+            Some(UserRole::Viewer),
+            "a member's lowered role stays"
+        );
+
+        // A Viewer row written before the grant's insert stands for a racing write, and lead's
+        // Viewer row for a grant whose tuples were lost: either way the tuples follow the row.
+        db::org_users::add(
+            META_ORG_ID,
+            "unproven@staff.test",
+            UserRole::Viewer,
+            "t",
+            None,
+        )
+        .await
+        .unwrap();
+        // SAFETY: as above; the sign-ins that needed OpenFGA off have run.
+        unsafe { std::env::set_var("O2_OPENFGA_ENABLED", "true") };
+        o2_openfga::config::refresh_config().unwrap();
+        let held_sign_in = async |email: &str, connector: &str| {
+            let facts = SessionFacts {
+                connector_id: connector.to_string(),
+                email: email.to_string(),
+                email_verified: true,
+                binding_bound: true,
+            };
+            let ((), held) = deferred::hold(sync_staff_meta(&facts, email)).await;
+            let role = infra::table::org_users::get_optional_primary(META_ORG_ID, email)
+                .await
+                .unwrap()
+                .map(|member| member.role);
+            (role, held.reconcile().is_some())
+        };
+        // (email, connector, the `_meta` role after, whether the tuples are rebuilt)
+        let cases = [
+            ("unproven@staff.test", "local", Some(UserRole::Viewer), true),
+            ("lead@staff.test", "local", Some(UserRole::Viewer), true),
+            ("unlisted@staff.test", "local", None, true),
+            ("lead@staff.test", "google", Some(UserRole::Viewer), false),
+        ];
+        for (email, connector, role, rebuilt) in cases {
+            assert_eq!(
+                held_sign_in(email, connector).await,
+                (role, rebuilt),
+                "{email} via {connector}"
+            );
+        }
     }
 }

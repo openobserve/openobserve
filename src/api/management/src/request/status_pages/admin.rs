@@ -1096,6 +1096,12 @@ async fn caller_can_read_check(
 /// effort — an audit-write failure must not fail the user's operation, but it
 /// is logged loudly.
 async fn audit(org_id: &str, actor: &str, action: &str, notice_id: Option<&str>) {
+    // A person's scope names who acts: in a root session, the engineer rather than root.
+    #[cfg(feature = "enterprise")]
+    let scope = config::meta::audit::audit_ctx::current()
+        .filter(|ctx| ctx.actor_kind == config::meta::audit::ActorKind::User);
+    #[cfg(feature = "enterprise")]
+    let actor = scope.as_ref().map_or(actor, |ctx| ctx.actor.as_str());
     if let Err(e) =
         openobserve_core::status_pages::write_audit(org_id, actor, action, notice_id).await
     {

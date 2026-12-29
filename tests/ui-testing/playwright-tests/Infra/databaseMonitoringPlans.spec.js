@@ -17,6 +17,7 @@
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { getAuthHeaders } = require('../utils/cloud-auth.js');
 
 /** Ask the stream for a statement this org actually holds a plan for. */
 async function planBearingQuery(page, { periodSeconds = 3600 } = {}) {
@@ -26,6 +27,7 @@ async function planBearingQuery(page, { periodSeconds = 3600 } = {}) {
   const res = await page.request.post(
     `${baseUrl}/api/${org}/_search?type=logs`,
     {
+      headers: getAuthHeaders(),
       data: {
         query: {
           sql:
@@ -38,8 +40,13 @@ async function planBearingQuery(page, { periodSeconds = 3600 } = {}) {
       },
     },
   );
-  if (!res.ok()) return null;
-  const body = await res.json().catch(() => null);
+  if (!res.ok()) {
+    const text = await res.text().catch(() => '');
+    // No DBM stream, or one that never carried a plan column, is "no plans"; anything else must fail, not skip.
+    if (/stream not found|no field named/i.test(text)) return null;
+    throw new Error(`plan probe search answered HTTP ${res.status()}: ${text.slice(0, 200)}`);
+  }
+  const body = await res.json();
   const hits = body?.hits ?? [];
   if (!hits.length) return null;
   return {

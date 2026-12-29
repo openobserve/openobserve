@@ -842,7 +842,6 @@ mod tests {
             enabled: Set(true),
             silence_seconds: Set(0),
             creates_incident: Set(false),
-            workflows: Set(serde_json::json!([])),
             priority: Set(None),
             tags: Set(None),
             owner: Set(None),
