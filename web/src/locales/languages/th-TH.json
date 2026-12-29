@@ -16841,7 +16841,7 @@
     "incidentDestinationHintOncall": "ปลายทางที่จะส่งการแจ้งเตือนเมื่อการแจ้งเตือนของแหล่งที่มานี้สร้างหรือเข้าร่วมเหตุการณ์ขัดข้อง นอกเหนือจากการเรียกเวรประจำการ เว้นว่างไว้เพื่อใช้ค่าเริ่มต้นขององค์กร",
     "noDestinationSet": "ยังไม่ได้ตั้งค่าปลายทางของเหตุการณ์ขัดข้อง",
     "oncallOnly": "เวรประจำการเท่านั้น",
-    "setupStep1Title": "สร้าง webhook",
+    "setupStep1Title": "สร้างเว็บฮุก",
     "setupStep1Body": "ใน Grafana, Alertmanager หรือเครื่องมือใดก็ตามที่สามารถ POST JSON ได้ ให้สร้าง contact point / receiver แบบ webhook",
     "setupRemainingStepsHint": "บันทึกแหล่งที่มานี้เพื่อรับ URL และโทเค็น จากนั้นวางลงในการกำหนดค่า webhook ดังกล่าว",
     "setupStep2Title": "วาง URL และโทเค็น",

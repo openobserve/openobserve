@@ -16846,7 +16846,7 @@
     "setupStep1Title": "Créer un webhook",
     "setupStep1Body": "Dans Grafana, Alertmanager ou tout outil pouvant envoyer du JSON par POST, créez un point de contact / récepteur webhook.",
     "setupRemainingStepsHint": "Enregistrez cette source pour obtenir son URL et son jeton, puis collez-les dans la configuration du webhook.",
-    "setupStep2Title": "Coller l'URL et le jeton",
+    "setupStep2Title": "Collez l'URL et le token",
     "setupStep2Body": "Affichés ci-dessous une fois cette source créée — copiez-les dans la configuration webhook de votre outil.",
     "curlLabel": "Ou envoyez une alerte de test avec curl :",
     "setupStep3Title": "Envoyer une alerte de test",

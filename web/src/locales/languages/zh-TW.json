@@ -16841,7 +16841,7 @@
     "setupStep1Title": "建立 Webhook",
     "setupStep1Body": "在 Grafana、Alertmanager 或任何可以 POST JSON 的工具中，建立 Webhook 聯絡點 / 接收器。",
     "setupRemainingStepsHint": "儲存此來源以取得其 URL 和 Token，然後將它們貼到該 Webhook 設定中。",
-    "setupStep2Title": "貼上 URL 和 Token",
+    "setupStep2Title": "貼上 URL 與 Token",
     "setupStep2Body": "建立此來源後，以下會顯示 — 請將其複製到您工具的 Webhook 設定中。",
     "curlLabel": "或使用 curl 傳送測試警示：",
     "setupStep3Title": "傳送測試警示",

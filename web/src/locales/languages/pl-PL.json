@@ -16849,7 +16849,7 @@
     "setupStep2Title": "Wklej adres URL i token",
     "setupStep2Body": "Wyświetlane poniżej po utworzeniu tego źródła — skopiuj je do konfiguracji webhooka w swoim narzędziu.",
     "curlLabel": "Lub wyślij testowy alert za pomocą curl:",
-    "setupStep3Title": "Wyślij testowy alert",
+    "setupStep3Title": "Wyślij alert testowy",
     "setupStep3Body": "Potwierdza połączenie end-to-end. Status poniżej aktualizuje się automatycznie.",
     "waitingForEvent": "Oczekiwanie na pierwsze zdarzenie…",
     "connectedFormat": "Połączono — wykryto format: {format}",

@@ -16849,7 +16849,7 @@
     "setupStep2Title": "URL'yi ve token'ı yapıştırın",
     "setupStep2Body": "Bu kaynak oluşturulduğunda aşağıda gösterilir — bunu aracınızın webhook yapılandırmasına kopyalayın.",
     "curlLabel": "Veya curl ile bir test uyarısı gönderin:",
-    "setupStep3Title": "Test uyarısı gönder",
+    "setupStep3Title": "Bir test uyarısı gönderin",
     "setupStep3Body": "Uçtan uca bağlantıyı doğrular. Aşağıdaki durum otomatik olarak güncellenir.",
     "waitingForEvent": "İlk olay bekleniyor…",
     "connectedFormat": "Bağlandı — format algılandı: {format}",
