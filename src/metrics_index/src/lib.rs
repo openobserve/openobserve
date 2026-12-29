@@ -33,8 +33,10 @@ mod tests {
 
     use arrow::{
         array::{
-            Array, Float64Array, Int64Array, RecordBatch, StringViewArray, UInt32Array, UInt64Array,
+            Array, ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray, StringViewArray,
+            UInt32Array, UInt64Array,
         },
+        compute::cast,
         datatypes::{DataType, Field, Schema},
     };
     use config::{
@@ -144,6 +146,47 @@ mod tests {
             evaluate_metrics_index(&data, filter.as_deref(), 8).unwrap(),
             vec![Range { start: 2, end: 4 }]
         );
+    }
+
+    #[test]
+    fn literal_regex_list_filters_every_label_type() {
+        let labels: ArrayRef = Arc::new(StringArray::from(vec![
+            Some("aa"),
+            Some("cc"),
+            Some("bb"),
+            None,
+        ]));
+        for data_type in [
+            DataType::Utf8,
+            DataType::LargeUtf8,
+            DataType::Utf8View,
+            DataType::Dictionary(Box::new(DataType::UInt8), Box::new(DataType::Utf8)),
+        ] {
+            let schema = Arc::new(Schema::new(vec![
+                Field::new(METRICS_INDEX_ROW_COUNT, DataType::UInt32, false),
+                Field::new("path", data_type.clone(), true),
+            ]));
+            let counts = Arc::new(UInt32Array::from(vec![1, 1, 1, 1]));
+            let labels = cast(&labels, &data_type).unwrap();
+            let data = MetricsIndexData {
+                schema: Arc::clone(&schema),
+                batches: vec![RecordBatch::try_new(schema, vec![counts, labels]).unwrap()],
+                parent_records: 4,
+            };
+            for (query, expected) in [
+                (r#"m{path=~"aa|bb"}"#, vec![0..1, 2..3]),
+                (r#"m{path!~"aa|bb"}"#, vec![1..2, 3..4]),
+                (r#"m{path=~"bb"}"#, vec![Range { start: 2, end: 3 }]),
+                (r#"m{path!~"bb"}"#, vec![0..2, 3..4]),
+            ] {
+                let filter = create_physical_filter(&data.schema, &parsed_matchers(query)).unwrap();
+                assert_eq!(
+                    evaluate_metrics_index(&data, filter.as_deref(), 4).unwrap(),
+                    expected,
+                    "{query} {data_type}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
