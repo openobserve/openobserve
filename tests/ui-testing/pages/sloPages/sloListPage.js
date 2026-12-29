@@ -26,6 +26,9 @@ export class SloListPage {
       exportDialog: '[data-test="slos-slolist-export-dialog"]',
       exportDownload: '[data-test="slos-slolist-export-dialog"] [data-test="o-dialog-primary-btn"]',
       search: '[data-test="slos-slolist-search"]',
+      searchThisFolder: '[data-test="slos-slolist-search-this-folder"]',
+      searchAllFolders: '[data-test="slos-slolist-search-all-folders"]',
+      folderCells: '[data-test="o2-table-cell-crossFolder"]',
       refresh: '[data-test="slos-slolist-refresh"]',
       table: '[data-test="slos-slolist-table"]',
       stats: '[data-test="slos-slolist-stats"]',
@@ -260,6 +263,39 @@ export class SloListPage {
       await this.expectRowVisible(name);
       await expect(chip).toHaveCount(0, { timeout: 20000 });
     }
+  }
+
+  scopeToggle(scope) {
+    return this.page.locator(scope === 'all' ? this.locators.searchAllFolders : this.locators.searchThisFolder);
+  }
+
+  async selectSearchScope(scope) {
+    const item = this.scopeToggle(scope);
+    await item.click();
+    await expect(item).toHaveAttribute('data-state', 'on', { timeout: 10000 });
+  }
+
+  async expectSearchScope(scope) {
+    await expect(this.scopeToggle(scope)).toHaveAttribute('data-state', 'on', { timeout: 15000 });
+    await expect(this.scopeToggle(scope === 'all' ? 'this' : 'all')).toHaveAttribute('data-state', 'off');
+  }
+
+  /** The cross-folder Folder cell of one row. */
+  folderCell(name) {
+    return this.page.locator(`tr:has(${this.editButton(name)}) ${this.locators.folderCells}`);
+  }
+
+  async expectFolderCell(name, folderName) {
+    await expect(this.folderCell(name)).toHaveText(folderName, { timeout: 30000 });
+  }
+
+  async expectNoFolderColumn() {
+    await expect(this.page.locator(this.locators.folderCells)).toHaveCount(0, { timeout: 15000 });
+  }
+
+  /** Click a folder in the rail by its name. */
+  async clickRailFolder(folderName) {
+    await this.page.locator(`[data-test="dashboard-folder-tab-name-${folderName}"]`).click();
   }
 
   async clickExcludeWindow(name) {
