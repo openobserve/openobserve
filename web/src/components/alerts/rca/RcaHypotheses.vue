@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <ul
       v-if="rows.length > 0"
-      class="rounded-default border-border-default bg-surface-base divide-border-default m-0 list-none divide-y border p-0"
+      class="rounded-default border-border-default bg-surface-base divide-border-default @container/hypotheses m-0 list-none divide-y border p-0"
       :class="{ 'mt-1.5': !boxed }"
     >
       <RcaFoldRow
@@ -56,14 +56,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-group="group"
         :data-hypothesis-id="hypothesis.id"
         tabindex="-1"
-        class="transition-colors duration-700 outline-none"
+        class="transition-colors duration-700 outline-none @max-xl/hypotheses:flex-col @max-xl/hypotheses:items-stretch"
         :class="{ 'bg-surface-tint-accent': highlighted === hypothesis.id }"
         :muted="hypothesis.status === 'ruled_out'"
         :open="expanded.has(hypothesis.id)"
         @update:open="setExpanded(hypothesis.id, $event)"
       >
         <template #lead>
-          <span class="w-32 shrink-0">
+          <span class="w-32 shrink-0 @max-xl/hypotheses:w-auto">
             <RcaPill
               data-test="rca-hypothesis-status"
               :tone="RCA_HYPOTHESIS_TONE[hypothesis.status]"
@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
         </template>
         <template v-if="canSteer || pending.has(hypothesis.id)" #actions>
-          <span class="flex shrink-0 items-center gap-1">
+          <span class="flex shrink-0 items-center gap-1 @max-xl/hypotheses:px-2">
             <!-- A finished run takes no actions, whatever the steering view still says. -->
             <template v-if="canSteer && live">
               <OButton
@@ -118,11 +118,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #body>
           <div
             v-if="hypothesis.reason"
-            class="text-text-secondary text-compact ps-35 [text-wrap:pretty] max-md:ps-0"
+            class="text-text-secondary text-compact ps-35 [text-wrap:pretty] max-md:ps-0 @max-xl/hypotheses:ps-0"
           >
             <RcaInlineText :text="hypothesis.reason" />
           </div>
-          <div class="flex flex-wrap items-center gap-1 ps-35 max-md:ps-0">
+          <div class="flex flex-wrap items-center gap-1 ps-35 max-md:ps-0 @max-xl/hypotheses:ps-0">
             <OButton
               v-for="number in hypothesis.evidence_numbers"
               :key="number"
@@ -175,7 +175,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="historyOpen.has(hypothesis.id)"
             :id="historyId(hypothesis.id)"
             data-test="rca-hypothesis-history"
-            class="text-text-secondary m-0 flex list-none flex-col gap-0.5 p-0 ps-35 font-mono text-xs max-md:ps-0"
+            class="text-text-secondary m-0 flex list-none flex-col gap-0.5 p-0 ps-35 font-mono text-xs max-md:ps-0 @max-xl/hypotheses:ps-0"
           >
             <li v-for="(change, idx) in hypothesis.history" :key="idx">
               {{ rcaStatusHistoryLine(change) }}
