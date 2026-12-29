@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalation · nessuno rimasto da notificare",
+    "snoozeNobodyLeft": "Posticipa · nessuno rimasto da notificare",
     "myNeedsYouTitle": "Richiede il tuo intervento ora",
     "myHistoryTitle": "Cronologia",
     "myDeliveriesStatus": "Stato",
@@ -30001,6 +30002,7 @@
     "ladderIn": "tra {duration}",
     "ladderImminent": "da un momento all'altro",
     "ladderExhausted": "La catena di escalation è terminata. Nessuno ha preso in carico e non c'è nessun altro a cui passare.",
+    "snoozeExhausted": "Non è rimasto nessuno da notificare, quindi non c'è nulla da posticipare.",
     "escalationAckedIn": "preso in carico in {duration}",
     "escalationSnoozedUntil": "Posticipata fino alle {time}",
     "channelUndeliverable": "{channel} non ha un provider configurato — non viene inviato nulla.",

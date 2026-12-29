@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "升级 · 已无人可呼叫",
+    "snoozeNobodyLeft": "暂停 · 已无人可呼叫",
     "myNeedsYouTitle": "现在需要你",
     "myHistoryTitle": "历史记录",
     "myDeliveriesStatus": "状态",
@@ -30001,6 +30002,7 @@
     "ladderIn": "{duration} 后",
     "ladderImminent": "随时",
     "ladderExhausted": "升级阶梯已用尽。无人确认，也没有可升级的对象。",
+    "snoozeExhausted": "已无人可呼叫，因此没有可暂停的内容。",
     "escalationAckedIn": "已在 {duration} 后确认",
     "escalationSnoozedUntil": "已暂停至 {time}",
     "channelUndeliverable": "{channel} 没有对应的提供方 — 不会发送任何通知。",

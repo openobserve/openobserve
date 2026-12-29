@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Эскалация · некого вызвать",
+    "snoozeNobodyLeft": "Отложить · некого вызвать",
     "myNeedsYouTitle": "Требует вашего внимания",
     "myHistoryTitle": "История",
     "myDeliveriesStatus": "Статус",
@@ -30001,6 +30002,7 @@
     "ladderIn": "через {duration}",
     "ladderImminent": "в любой момент",
     "ladderExhausted": "Лестница эскалации закончилась. Никто не подтвердил, и эскалировать больше некому.",
+    "snoozeExhausted": "Вызывать больше некого, поэтому откладывать нечего.",
     "escalationAckedIn": "подтверждено через {duration}",
     "escalationSnoozedUntil": "Отложено до {time}",
     "channelUndeliverable": "{channel} не имеет за собой провайдера — ничего не отправляется.",

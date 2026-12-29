@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "エスカレーション · 呼び出せる人がいません",
+    "snoozeNobodyLeft": "スヌーズ · 呼び出せる人がいません",
     "myNeedsYouTitle": "対応が必要です",
     "myHistoryTitle": "履歴",
     "myDeliveriesStatus": "ステータス",
@@ -30001,6 +30002,7 @@
     "ladderIn": "{duration}後",
     "ladderImminent": "もうすぐ",
     "ladderExhausted": "エスカレーションラダーが終了しました。誰も確認しておらず、エスカレーション先も残っていません。",
+    "snoozeExhausted": "呼び出せる人が残っていないため、スヌーズするものがありません。",
     "escalationAckedIn": "{duration}で確認",
     "escalationSnoozedUntil": "{time} までスヌーズ",
     "channelUndeliverable": "{channel} にはプロバイダーが設定されていないため、送信されません",

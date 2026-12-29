@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Eskalieren · niemand mehr zu alarmieren",
+    "snoozeNobodyLeft": "Pausieren · niemand mehr zu alarmieren",
     "myNeedsYouTitle": "Braucht Sie jetzt",
     "myHistoryTitle": "Verlauf",
     "myDeliveriesStatus": "Status",
@@ -30001,6 +30002,7 @@
     "ladderIn": "in {duration}",
     "ladderImminent": "jeden Moment",
     "ladderExhausted": "Die Eskalationskette ist beendet. Niemand hat bestätigt, und es gibt niemanden mehr, an den eskaliert werden kann.",
+    "snoozeExhausted": "Es ist niemand mehr zu alarmieren, daher gibt es nichts zu pausieren.",
     "escalationAckedIn": "nach {duration} bestätigt",
     "escalationSnoozedUntil": "Stummgeschaltet bis {time}",
     "channelUndeliverable": "{channel} hat keinen Anbieter dahinter – es wird nichts gesendet",

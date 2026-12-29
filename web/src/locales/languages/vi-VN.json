@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Leo thang · không còn ai để gọi trực",
+    "snoozeNobodyLeft": "Tạm hoãn · không còn ai để gọi trực",
     "myNeedsYouTitle": "Cần bạn ngay bây giờ",
     "myHistoryTitle": "Lịch sử",
     "myDeliveriesStatus": "Trạng thái",
@@ -30001,6 +30002,7 @@
     "ladderIn": "sau {duration}",
     "ladderImminent": "bất cứ lúc nào",
     "ladderExhausted": "Thang leo thang đã kết thúc. Không ai xác nhận, và không còn ai để leo thang tới.",
+    "snoozeExhausted": "Không còn ai để gọi trực, nên không có gì để tạm hoãn.",
     "escalationAckedIn": "xác nhận sau {duration}",
     "escalationSnoozedUntil": "Tạm hoãn đến {time}",
     "channelUndeliverable": "{channel} không có nhà cung cấp phía sau — không có gì được gửi",

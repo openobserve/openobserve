@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Eskalasyon · çağrı gönderilecek kimse kalmadı",
+    "snoozeNobodyLeft": "Ertele · çağrı gönderilecek kimse kalmadı",
     "myNeedsYouTitle": "Şimdi size ihtiyaç var",
     "myHistoryTitle": "Geçmiş",
     "myDeliveriesStatus": "Durum",
@@ -30001,6 +30002,7 @@
     "ladderIn": "{duration} içinde",
     "ladderImminent": "her an",
     "ladderExhausted": "Eskalasyon zinciri sona erdi. Kimse onaylamadı ve eskalasyon yapılabilecek kimse kalmadı.",
+    "snoozeExhausted": "Çağrı gönderilecek kimse kalmadı, bu yüzden ertelenecek bir şey yok.",
     "escalationAckedIn": "{duration} içinde onaylandı",
     "escalationSnoozedUntil": "{time} saatine kadar ertelendi",
     "channelUndeliverable": "{channel} arkasında sağlayıcı yok — hiçbir şey gönderilmiyor",

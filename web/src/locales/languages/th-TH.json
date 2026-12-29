@@ -29912,6 +29912,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "ยกระดับ · ไม่มีใครให้เรียกเวรแล้ว",
+    "snoozeNobodyLeft": "เลื่อนการแจ้งเตือน · ไม่มีใครให้เรียกเวรแล้ว",
     "myNeedsYouTitle": "ต้องการคุณตอนนี้",
     "myHistoryTitle": "ประวัติ",
     "myDeliveriesStatus": "สถานะ",
@@ -29999,6 +30000,7 @@
     "ladderIn": "ในอีก {duration}",
     "ladderImminent": "ได้ทุกขณะ",
     "ladderExhausted": "ลำดับการยกระดับสิ้นสุดแล้ว ไม่มีใครรับทราบ และไม่เหลือใครให้ยกระดับไปหา",
+    "snoozeExhausted": "ไม่เหลือใครให้เรียกเวรแล้ว จึงไม่มีการแจ้งเตือนให้เลื่อน",
     "escalationAckedIn": "รับทราบภายใน {duration}",
     "escalationSnoozedUntil": "เลื่อนการแจ้งเตือนถึง {time}",
     "channelUndeliverable": "{channel} ไม่มีผู้ให้บริการรองรับ — ไม่มีการส่งสิ่งใด",

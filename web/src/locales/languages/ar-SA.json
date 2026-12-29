@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "تصعيد · لا يوجد أحد لاستدعائه",
+    "snoozeNobodyLeft": "تأجيل · لا يوجد أحد لاستدعائه",
     "myNeedsYouTitle": "يحتاج إليك الآن",
     "myHistoryTitle": "السجل",
     "myDeliveriesStatus": "الحالة",
@@ -30001,6 +30002,7 @@
     "ladderIn": "بعد {duration}",
     "ladderImminent": "في أي لحظة الآن",
     "ladderExhausted": "انتهى سلم التصعيد. لم يؤكّد أحد الاستلام، ولا يوجد أحد متبقٍ للتصعيد إليه.",
+    "snoozeExhausted": "لم يتبقَّ أحد لاستدعائه، لذا لا يوجد ما يمكن تأجيله.",
     "escalationAckedIn": "تم التأكيد بعد {duration}",
     "escalationSnoozedUntil": "تم التأجيل حتى {time}",
     "channelUndeliverable": "{channel} ليس له مزوّد وراءه — لن يُرسَل شيء.",

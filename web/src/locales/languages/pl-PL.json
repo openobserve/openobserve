@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Eskaluj · nie ma już kogo wezwać",
+    "snoozeNobodyLeft": "Wycisz · nie ma już kogo wezwać",
     "myNeedsYouTitle": "Wymaga cię teraz",
     "myHistoryTitle": "Historia",
     "myDeliveriesStatus": "Status",
@@ -30001,6 +30002,7 @@
     "ladderIn": "za {duration}",
     "ladderImminent": "lada chwila",
     "ladderExhausted": "Drabinka eskalacji została wyczerpana. Nikt nie potwierdził i nie ma już nikogo, do kogo można eskalować.",
+    "snoozeExhausted": "Nie ma już kogo wezwać, więc nie ma czego wyciszać.",
     "escalationAckedIn": "potwierdzone w {duration}",
     "escalationSnoozedUntil": "Wstrzymane do {time}",
     "channelUndeliverable": "{channel} nie ma za sobą żadnego dostawcy — nic nie jest wysyłane",

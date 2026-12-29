@@ -29912,6 +29912,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalate · nobody left to page",
+    "snoozeNobodyLeft": "Snooze · nobody left to page",
     "myNeedsYouTitle": "Needs you now",
     "myHistoryTitle": "History",
     "myDeliveriesStatus": "Status",
@@ -29999,6 +30000,7 @@
     "ladderIn": "in {duration}",
     "ladderImminent": "any moment now",
     "ladderExhausted": "The ladder is finished. Nobody acknowledged, and there is nobody left to escalate to.",
+    "snoozeExhausted": "Nobody is left to page, so there is nothing to snooze.",
     "escalationAckedIn": "acked in {duration}",
     "escalationSnoozedUntil": "Snoozed until {time}",
     "channelUndeliverable": "{channel} has no provider behind it — nothing is sent",

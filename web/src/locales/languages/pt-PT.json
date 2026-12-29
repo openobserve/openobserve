@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalar · ninguém para acionar",
+    "snoozeNobodyLeft": "Adiar · ninguém para acionar",
     "myNeedsYouTitle": "Precisa de si agora",
     "myHistoryTitle": "Histórico",
     "myDeliveriesStatus": "Estado",
@@ -30001,6 +30002,7 @@
     "ladderIn": "em {duration}",
     "ladderImminent": "a qualquer momento",
     "ladderExhausted": "A escada de escalonamento está esgotada. Ninguém reconheceu e não resta ninguém para quem escalonar.",
+    "snoozeExhausted": "Não resta ninguém para acionar, por isso não há nada para adiar.",
     "escalationAckedIn": "reconhecido em {duration}",
     "escalationSnoozedUntil": "Silenciado até {time}",
     "channelUndeliverable": "{channel} não tem um fornecedor por trás — nada é enviado",

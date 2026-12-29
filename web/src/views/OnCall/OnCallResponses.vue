@@ -755,24 +755,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ t("oncall.unsnooze") }}
             </ODropdownItem>
-            <ODropdownGroup
+            <template
               v-if="
                 row.latest.team_id &&
                 canAcknowledge(row) &&
                 snoozedFirings(row).length < row.escalating.length
               "
-              :label="t('oncall.snoozeFor')"
             >
               <ODropdownItem
-                v-for="option in snoozeOptions"
-                :key="option.minutes"
+                v-if="nobodyLeftToPage(row)"
                 icon-left="alarm"
-                :data-test="`oncall-row-snooze-${row.rowKey}-${option.minutes}`"
-                @select="snoozeRow(row, option.minutes)"
+                disabled
+                :data-test="`oncall-row-snooze-unavailable-${row.rowKey}`"
               >
-                {{ option.label }}
+                {{ t("oncall.snoozeNobodyLeft") }}
               </ODropdownItem>
-            </ODropdownGroup>
+              <ODropdownGroup v-else :label="t('oncall.snoozeFor')">
+                <ODropdownItem
+                  v-for="option in snoozeOptions"
+                  :key="option.minutes"
+                  icon-left="alarm"
+                  :data-test="`oncall-row-snooze-${row.rowKey}-${option.minutes}`"
+                  @select="snoozeRow(row, option.minutes)"
+                >
+                  {{ option.label }}
+                </ODropdownItem>
+              </ODropdownGroup>
+            </template>
           </ODropdown>
         </div>
       </template>
@@ -940,6 +949,7 @@ import {
   nextHandover,
   shownChannels,
   winningRule,
+  apiErrorMessage,
   apiErrorText,
 } from "@/utils/oncall";
 import { licenseDeniedFeatures, type ForbiddenState } from "@/utils/featureGate";
@@ -1624,9 +1634,18 @@ async function acknowledgeRow(row: PageRow) {
 async function snoozeRow(row: PageRow, minutes: number) {
   busyId.value = row.rowKey;
   try {
-    await Promise.allSettled(
-      row.escalating.map((r) => snoozeWrite.mutateAsync({ responseId: r.id, minutes })),
+    const results = await Promise.allSettled(
+      row.escalating
+        .filter((r) => !ladderFinished(r))
+        .map((r) => snoozeWrite.mutateAsync({ responseId: r.id, minutes })),
     );
+    const refused = results.find((r) => r.status === "rejected");
+    if (refused) {
+      toast({
+        variant: "error",
+        message: raw(apiErrorMessage(refused.reason)) || t("oncall.snoozeFailed"),
+      });
+    }
     await fetchResponses();
   } finally {
     busyId.value = "";
@@ -1635,6 +1654,16 @@ async function snoozeRow(row: PageRow, minutes: number) {
 
 function snoozedFirings(row: PageRow): OnCallResponse[] {
   return row.escalating.filter((r) => isSnoozed(r));
+}
+
+/// The record's own flag answers for a firing whose progress was not read.
+function ladderFinished(record: OnCallResponse): boolean {
+  return progressById.value[record.id]?.exhausted ?? !!record.exhausted_at;
+}
+
+/// Every awake firing has run out of steps, so a snooze has nothing to pause.
+function nobodyLeftToPage(row: PageRow): boolean {
+  return row.escalating.filter((r) => !isSnoozed(r)).every(ladderFinished);
 }
 
 /// Ends the snooze on every quiet firing the row stands for, so they all continue now.

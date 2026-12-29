@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalade · plus personne à notifier",
+    "snoozeNobodyLeft": "Mettre en pause · plus personne à notifier",
     "myNeedsYouTitle": "Nécessite votre attention",
     "myHistoryTitle": "Historique",
     "myDeliveriesStatus": "Statut",
@@ -30001,6 +30002,7 @@
     "ladderIn": "dans {duration}",
     "ladderImminent": "à tout moment",
     "ladderExhausted": "La séquence d'escalade est terminée. Personne n'a acquitté et il ne reste plus personne à qui la transmettre.",
+    "snoozeExhausted": "Il ne reste plus personne à notifier, il n'y a donc rien à mettre en pause.",
     "escalationAckedIn": "acquitté en {duration}",
     "escalationSnoozedUntil": "En pause jusqu'à {time}",
     "channelUndeliverable": "{channel} ne dispose d'aucun fournisseur — rien n'est envoyé.",

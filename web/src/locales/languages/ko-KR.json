@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "에스컬레이션 · 호출할 대상 없음",
+    "snoozeNobodyLeft": "스누즈 · 호출할 대상 없음",
     "myNeedsYouTitle": "지금 확인 필요",
     "myHistoryTitle": "기록",
     "myDeliveriesStatus": "상태",
@@ -30001,6 +30002,7 @@
     "ladderIn": "{duration} 후",
     "ladderImminent": "곧",
     "ladderExhausted": "사다리가 끝났습니다. 아무도 확인하지 않았으며, 더 이상 에스컬레이션할 대상이 없습니다.",
+    "snoozeExhausted": "더 이상 호출할 대상이 없어 스누즈할 것이 없습니다.",
     "escalationAckedIn": "{duration} 만에 확인됨",
     "escalationSnoozedUntil": "{time}까지 일시중지됨",
     "channelUndeliverable": "{channel}에 연결된 제공업체가 없어 아무것도 전송되지 않습니다.",
