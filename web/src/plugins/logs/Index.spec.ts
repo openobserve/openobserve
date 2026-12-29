@@ -798,6 +798,18 @@ describe("Logs Index", async () => {
       expect(await toggle(grouped, "host", false)).toBe(both);
     });
 
+    it("keeps the query when quick mode is enabled before a field is picked", async () => {
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.quickMode = true;
+      searchObj.meta.sqlMode = true;
+      searchObj.data.stream.selectedStream = ["app"];
+      searchObj.data.stream.interestingFieldList = ["service_name", "trace_id"];
+      searchObj.data.query = grouped;
+      wrapper.vm.handleQuickModeChange();
+      expect(searchObj.data.query).toBe(grouped);
+      expect(await toggle(searchObj.data.query, "host", false)).toBe(both);
+    });
+
     it("removes an unpicked field from SELECT and GROUP BY", async () => {
       expect(await toggle(both, "host", true)).toBe(grouped);
       expect(await toggle(grouped, "level", true)).toBe(`SELECT COUNT(*) FROM "app"`);
