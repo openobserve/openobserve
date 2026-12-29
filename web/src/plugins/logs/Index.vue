@@ -885,7 +885,12 @@ import { type ActivationState, PageType } from "@/ts/interfaces/logs.ts";
 import { isWebSocketEnabled, isStreamingEnabled } from "@/utils/zincutils";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { shouldReloadStreamFieldsForVisualize } from "@/utils/logs/visualizeStreamFields";
-import { pruneInterestingFields } from "@/utils/logs/interestingFields";
+import {
+  addFieldToGroupBy,
+  isFieldSelected,
+  pruneInterestingFields,
+  removeFieldFromGroupBy,
+} from "@/utils/logs/interestingFields";
 import useAiChat from "@/composables/useAiChat";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { addLogsCellFilter } from "@/components/common/fieldPanel/logs/logsValueFilters";
@@ -3206,6 +3211,7 @@ export default defineComponent({
               searchObj.data.stream.interestingFieldList.splice(index, 1);
             }
             parsedSQL.columns = filteredData;
+            removeFieldFromGroupBy(parsedSQL, field.name);
           }
         } else {
           if (searchObj.data.stream.selectedStream.length > 1) {
@@ -3225,14 +3231,15 @@ export default defineComponent({
             if (stream.name === parsedSQL?.from?.[0]?.table) {
               stream.schema.forEach((stream_field) => {
                 if (field.name === stream_field.name) {
-                  parsedSQL.columns.push({
-                    expr: {
-                      type: "column_ref",
-                      table: fieldTable,
-                      column: buildColumnIdentifierAst(field.name),
-                    },
-                    type: "expr",
-                  });
+                  const expr = {
+                    type: "column_ref",
+                    table: fieldTable,
+                    column: buildColumnIdentifierAst(field.name),
+                  };
+                  if (!isFieldSelected(parsedSQL.columns, field.name)) {
+                    parsedSQL.columns.push({ expr, type: "expr" });
+                  }
+                  addFieldToGroupBy(parsedSQL, expr, field.name);
                 }
               });
             }

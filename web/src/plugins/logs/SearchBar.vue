@@ -1944,7 +1944,11 @@ import { useFreeTextPreview } from "@/composables/useLogs/useFreeTextPreview";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
 import { setFieldTypeOf } from "@/utils/query/sqlDiagnostics";
 import { useVrlPlaceholder } from "@/composables/useVrlPlaceholder";
-import { logsUtils, removeFieldFromWhereAST } from "@/composables/useLogs/logsUtils";
+import {
+  logsUtils,
+  hasWhereInAnyBranch,
+  removeFieldFromQueryAST,
+} from "@/composables/useLogs/logsUtils";
 import { searchState } from "@/composables/useLogs/searchState";
 import {
   getVisualizationConfig,
@@ -5833,12 +5837,11 @@ export default defineComponent({
       if (this.searchObj.meta.sqlMode) {
         try {
           const parsed = this.fnParsedSQL();
-          if (parsed?.where) {
-            const newWhere = removeFieldFromWhereAST(parsed.where, fieldName);
-            newValue = this.fnUnparsedSQL({
-              ...parsed,
-              where: newWhere,
-            }).replaceAll("`", '"');
+          if (hasWhereInAnyBranch(parsed)) {
+            newValue = this.fnUnparsedSQL(removeFieldFromQueryAST(parsed, fieldName)).replaceAll(
+              "`",
+              '"',
+            );
           } else {
             newValue = this.searchObj.data.editorValue;
           }

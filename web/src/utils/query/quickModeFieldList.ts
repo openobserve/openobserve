@@ -31,6 +31,9 @@
 /** A `(` opening a nested SELECT — subquery, derived table, or CTE body. */
 const SUBQUERY = /\(\s*SELECT\b/i;
 
+/** Swapping this SELECT list would leave a GROUP BY without its columns, or change which rows come back. */
+const GROUPED_OR_DISTINCT = /\bGROUP\s+BY\b|\bSELECT\s+DISTINCT\b/i;
+
 /**
  * The projection of a `SELECT ... FROM` pair. Applied globally, because a
  * multi-stream search is a UNION of one SELECT per stream and each needs the
@@ -106,12 +109,12 @@ export const hasSubquery = (query: string): boolean =>
   SUBQUERY.test(maskLiteralsAndComments(query));
 
 /**
- * Replace each top-level projection with `fieldList`, unless the query nests a
- * SELECT — in which case the query is returned unchanged.
+ * Replace each top-level projection with `fieldList`. A query that nests a SELECT, groups, or
+ * computes a column is returned unchanged.
  */
 export const replaceSelectFieldList = (query: string, fieldList: string): string => {
   const masked = maskLiteralsAndComments(query);
-  if (SUBQUERY.test(masked)) return query;
+  if (SUBQUERY.test(masked) || GROUPED_OR_DISTINCT.test(masked)) return query;
 
   // Matched against the mask but spliced into the original, so a projection is
   // replaced with the real text around it left byte-for-byte intact.
@@ -121,6 +124,7 @@ export const replaceSelectFieldList = (query: string, fieldList: string): string
   let match: RegExpExecArray | null = pattern.exec(masked);
 
   while (match !== null) {
+    if (match[0].includes("(")) return query;
     rewritten += query.slice(cursor, match.index) + `SELECT ${fieldList} FROM`;
     cursor = match.index + match[0].length;
     match = pattern.exec(masked);
