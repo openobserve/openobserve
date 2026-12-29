@@ -952,7 +952,7 @@ describe("assistant formatters", () => {
       expect(formatRelative(NOW + 10_000, NOW)).toBe("just now");
       expect(formatRelative(NOW - 3 * 60_000, NOW)).toBe("3 min. ago");
       expect(formatRelative(NOW - 2 * 3_600_000, NOW)).toBe("2 hr. ago");
-      expect(formatRelative(NOW - 86_400_000, NOW)).toBe("yesterday");
+      expect(formatRelative(NOW - 86_400_000, NOW)).toBe("1 day ago");
       setLocale("en-gb");
       expect(formatRelative(NOW - 3 * 60_000, NOW)).toBe("3 min ago");
       setLocale("de");
@@ -965,9 +965,9 @@ describe("assistant formatters", () => {
       expect(formatRelative(NOW - 3_599_000, NOW)).toBe("1 hr. ago");
       expect(formatRelative(NOW + 3_599_000, NOW)).toBe("in 1 hr.");
       expect(formatRelative(NOW - 23.4 * 3_600_000, NOW)).toBe("23 hr. ago");
-      expect(formatRelative(NOW - 23.6 * 3_600_000, NOW)).toBe("yesterday");
-      expect(formatRelative(NOW - 29.6 * 86_400_000, NOW)).toBe("last mo.");
-      expect(formatRelative(NOW - 360 * 86_400_000, NOW)).toBe("last yr.");
+      expect(formatRelative(NOW - 23.6 * 3_600_000, NOW)).toBe("1 day ago");
+      expect(formatRelative(NOW - 29.6 * 86_400_000, NOW)).toBe("1 mo. ago");
+      expect(formatRelative(NOW - 360 * 86_400_000, NOW)).toBe("1 yr. ago");
     });
   });
 

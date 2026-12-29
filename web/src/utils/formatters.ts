@@ -677,7 +677,7 @@ export function formatRelative(ts: number, now: number = Date.now()): string {
   const seconds = Math.round((ts - now) / 1000);
   const abs = Math.abs(seconds);
   if (abs < 45) return gt("common.justNow");
-  const rtf = new Intl.RelativeTimeFormat(uiIntlLocale(), { numeric: "auto", style: "short" });
+  const rtf = new Intl.RelativeTimeFormat(uiIntlLocale(), { numeric: "always", style: "short" });
   // Round in each unit before checking its limit, so 59.98 min reads "1 hr. ago", never "60 min. ago".
   const minutes = Math.round(seconds / 60);
   if (Math.abs(minutes) < 60) return rtf.format(minutes, "minute");
