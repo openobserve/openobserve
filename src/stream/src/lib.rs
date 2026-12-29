@@ -17,7 +17,7 @@ use std::{collections::HashSet, future::Future, io::Error};
 
 use arrow_schema::{DataType, Field, Schema};
 use axum::{http, response::Response as HttpResponse};
-use chrono::{TimeZone, Timelike, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use common::meta::{
     authz::Authz,
     http::HttpResponse as MetaHttpResponse,
@@ -1115,8 +1115,11 @@ pub async fn delete_stream_data_by_time_range(
     // we need check the date is hour or day, user can't delete data with minute and second
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let needs_whole_days = delete_needs_whole_days(stream_type, settings.as_deref(), &time_range);
-    let start_time = Utc.timestamp_nanos(time_range.start * 1000);
-    let end_time = Utc.timestamp_nanos(time_range.end * 1000);
+    // from_timestamp_micros rejects values outside the readable range instead of overflowing.
+    let start_time = DateTime::from_timestamp_micros(time_range.start)
+        .ok_or_else(|| infra::errors::Error::Message("Start time is out of range".to_string()))?;
+    let end_time = DateTime::from_timestamp_micros(time_range.end)
+        .ok_or_else(|| infra::errors::Error::Message("End time is out of range".to_string()))?;
     let (start_time, end_time) = if needs_whole_days {
         if start_time.hour() != 0 || start_time.minute() != 0 || start_time.second() != 0 {
             return Err(infra::errors::Error::Message(
@@ -2215,6 +2218,22 @@ mod tests {
         .await
         .expect_err("start after end is rejected by the later validation");
         assert!(err.to_string().contains("Start time must be less than end"));
+    }
+
+    #[tokio::test]
+    async fn test_delete_stream_data_by_time_range_rejects_out_of_range_time() {
+        let err = delete_stream_data_by_time_range(
+            "customer_org",
+            StreamType::Logs,
+            "some_stream",
+            TimeRange {
+                start: i64::MIN,
+                end: i64::MIN,
+            },
+        )
+        .await
+        .expect_err("out-of-range times must be rejected, not panic");
+        assert!(err.to_string().contains("out of range"));
     }
 
     async fn create_settings_test_stream(name: &str, fields: &[&str]) {
