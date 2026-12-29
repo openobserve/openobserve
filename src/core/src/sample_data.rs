@@ -20,6 +20,9 @@ use crate::db::kv;
 
 pub const KV_PREFIX: &str = "_o2_internal/";
 pub const KV_KEY: &str = "_o2_internal/sample_data";
+/// The key used before the state moved under KV_PREFIX. Orgs that loaded sample
+/// data back then still keep their state here, so reads fall back to it.
+const OLD_KV_KEY: &str = "sample_data";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,10 +58,11 @@ pub enum SampleDataError {
 
 pub async fn get(org_id: &str) -> Result<SampleDataState, anyhow::Error> {
     // The table, not the KV cache, so a store error is not read as "no sample data".
-    match infra::table::kv_store::get(org_id, KV_KEY).await? {
-        Some(row) => Ok(json::from_slice(&row.value).unwrap_or_default()),
-        None => Ok(SampleDataState::default()),
+    if let Some(row) = infra::table::kv_store::get(org_id, KV_KEY).await? {
+        return Ok(json::from_slice(&row.value).unwrap_or_default());
     }
+    // Fall back to the pre-namespace key for orgs that loaded sample data before the move.
+    Ok(old_loaded_state(org_id).await?.unwrap_or_default())
 }
 
 pub async fn put(
@@ -77,11 +81,34 @@ pub async fn put(
     };
     let value = json::to_vec(&state).map_err(anyhow::Error::from)?;
     kv::set(org_id, KV_KEY, value.into()).await?;
+    drop_old_loaded(org_id).await?;
     Ok(state)
 }
 
 pub async fn delete(org_id: &str) -> Result<(), anyhow::Error> {
-    kv::delete(org_id, KV_KEY).await
+    kv::delete(org_id, KV_KEY).await?;
+    drop_old_loaded(org_id).await
+}
+
+/// Reads the pre-namespace row only when it holds a loaded sample-data state. Any
+/// other value under that key is a user's own and is reported as absent.
+async fn old_loaded_state(org_id: &str) -> Result<Option<SampleDataState>, anyhow::Error> {
+    let Some(row) = infra::table::kv_store::get(org_id, OLD_KV_KEY).await? else {
+        return Ok(None);
+    };
+    match json::from_slice::<SampleDataState>(&row.value) {
+        Ok(state) if state.status == SampleDataStatus::Loaded => Ok(Some(state)),
+        _ => Ok(None),
+    }
+}
+
+/// Removes the pre-namespace row only when it holds our loaded state; a user's own
+/// value under that key stays.
+async fn drop_old_loaded(org_id: &str) -> Result<(), anyhow::Error> {
+    if old_loaded_state(org_id).await?.is_some() {
+        kv::delete(org_id, OLD_KV_KEY).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -157,5 +184,57 @@ mod tests {
         assert_eq!(get(&org).await.unwrap(), SampleDataState::default());
         delete(&org).await.unwrap();
         assert_eq!(get(&org).await.unwrap(), SampleDataState::default());
+    }
+
+    fn loaded(start_time: i64, end_time: i64) -> Vec<u8> {
+        json::to_vec(&SampleDataState {
+            status: SampleDataStatus::Loaded,
+            start_time: Some(start_time),
+            end_time: Some(end_time),
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn get_falls_back_to_a_loaded_state_under_the_old_key() {
+        let org = setup().await;
+        kv::set(&org, OLD_KV_KEY, loaded(100, 200).into())
+            .await
+            .unwrap();
+        let state = get(&org).await.unwrap();
+        assert_eq!(state.status, SampleDataStatus::Loaded);
+        assert_eq!((state.start_time, state.end_time), (Some(100), Some(200)));
+    }
+
+    #[tokio::test]
+    async fn put_and_delete_drop_a_loaded_state_under_the_old_key() {
+        for drop_via_put in [true, false] {
+            let org = setup().await;
+            kv::set(&org, OLD_KV_KEY, loaded(1, 2).into())
+                .await
+                .unwrap();
+            if drop_via_put {
+                put(&org, window(100, 200)).await.unwrap();
+            } else {
+                delete(&org).await.unwrap();
+            }
+            let left = infra::table::kv_store::get(&org, OLD_KV_KEY).await.unwrap();
+            assert!(
+                left.is_none(),
+                "old key should be gone (put={drop_via_put})"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_user_value_under_the_old_key_is_left_alone() {
+        let org = setup().await;
+        let mine = bytes::Bytes::from_static(b"my own note");
+        kv::set(&org, OLD_KV_KEY, mine.clone()).await.unwrap();
+        assert_eq!(get(&org).await.unwrap(), SampleDataState::default());
+        put(&org, window(100, 200)).await.unwrap();
+        delete(&org).await.unwrap();
+        let left = infra::table::kv_store::get(&org, OLD_KV_KEY).await.unwrap();
+        assert_eq!(left.map(|r| r.value), Some(mine.to_vec()));
     }
 }
