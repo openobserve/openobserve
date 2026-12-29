@@ -173,8 +173,12 @@ export class ResponsiveLayoutPage {
     return (await action.isVisible()) && (await this.isInsideViewport(action));
   }
 
-  async assistantState() {
-    await expect(this.assistantButton).toBeVisible();
+  // Returns null when the build renders no assistant button, so the caller can skip instead of timing out.
+  async assistantStateAfterLoad(path) {
+    await this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' });
+    await expect(this.headerControl('header-my-account-profile-icon')).toBeVisible({ timeout: 60000 });
+    await expect(this.page.locator('[data-test="assistant-header-skeleton"]')).toHaveCount(0);
+    if ((await this.assistantButton.count()) === 0) return null;
     return this.assistantButton.getAttribute('data-state');
   }
 

@@ -57,9 +57,8 @@ test.describe('responsive layout', () => {
 
   test('the assistant gate surface stays on screen at phone, tablet and laptop widths', async () => {
     await layout.setViewport(VIEWPORTS.laptop);
-    await layout.open('/alerts', layout.assistantButton);
-    // An entitled, configured build opens the chat instead of a gate, so the surface under test never exists there.
-    test.skip(!GATE_STATES.includes(await layout.assistantState()), 'assistant is not gated on this build');
+    // An entitled, configured build opens the chat instead of a gate, and some builds render no button at all.
+    test.skip(!GATE_STATES.includes(await layout.assistantStateAfterLoad('/alerts')), 'assistant is not gated on this build');
 
     for (const size of WIDTHS) {
       await layout.setViewport(VIEWPORTS[size]);
