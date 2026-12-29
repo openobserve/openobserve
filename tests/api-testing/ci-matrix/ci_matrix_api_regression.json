@@ -91,7 +91,7 @@
     {
       "label": "streaming_aggs_cache",
       "_comment": "openobserve#16950, #17436 and #17721 seed rows up to 27 h old and need the streaming-aggregation cache, which the planner skips for small data unless ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0 and the rows reach the file list (ZO_MAX_FILE_RETENTION_TIME=10).",
-      "target": "tests/regression/test_streaming_agg_cache_mixed_file_sizes.py tests/regression/test_streaming_agg_cache_cte_having.py tests/regression/test_multi_stream_reads_cache.py",
+      "target": "tests/regression/test_streaming_agg_cache_mixed_file_sizes.py tests/regression/test_streaming_agg_cache_cte_having.py tests/regression/test_multi_stream_reads_cache.py tests/regression/test_traces_sql_engine_fixes.py",
       "server_env": "ZO_INGEST_ALLOWED_UPTO=48 ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0 ZO_MAX_FILE_RETENTION_TIME=10",
       "category": "api_integration_tests"
     },

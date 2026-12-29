@@ -234,6 +234,17 @@
     "disabled": []
   },
   {
+    "testfolder": "Traces-Regression-Fixes",
+    "actual_folder": "RegressionSet/Traces",
+    "browser": "chrome",
+    "run_files": [
+      "traces-3759-sql-mode-fixes.spec.js",
+      "traces-3759-field-list-group-by-fixes.spec.js",
+      "traces-4313-explorer-details-fixes.spec.js"
+    ],
+    "disabled": []
+  },
+  {
     "testfolder": "Metrics-Regression",
     "actual_folder": "RegressionSet/Metrics",
     "browser": "chrome",
