@@ -2,7 +2,7 @@
 
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
-const { ResponsiveLayoutPage, VIEWPORTS, LIST_PAGES } = require('../../pages/generalPages/responsiveLayoutPage.js');
+const { ResponsiveLayoutPage, VIEWPORTS, LIST_PAGES, GATE_STATES } = require('../../pages/generalPages/responsiveLayoutPage.js');
 
 const WIDTHS = ['phone', 'tablet', 'laptop'];
 
@@ -56,12 +56,15 @@ test.describe('responsive layout', () => {
   });
 
   test('the assistant gate surface stays on screen at phone, tablet and laptop widths', async () => {
+    await layout.setViewport(VIEWPORTS.laptop);
+    await layout.open('/alerts', layout.assistantButton);
+    // An entitled, configured build opens the chat instead of a gate, so the surface under test never exists there.
+    test.skip(!GATE_STATES.includes(await layout.assistantState()), 'assistant is not gated on this build');
+
     for (const size of WIDTHS) {
       await layout.setViewport(VIEWPORTS[size]);
       await layout.open('/alerts', layout.assistantButton);
-      const gateShown = await layout.openAssistantGate();
-      // The gate only shows on a build where the assistant is locked; an entitled build opens the chat instead.
-      test.skip(!gateShown, 'assistant is entitled on this build, so no gate opens');
+      await layout.openAssistantGate();
       expect(await layout.isInsideViewport(layout.assistantGate), `${size}: assistant gate inside viewport`).toBe(true);
     }
   });

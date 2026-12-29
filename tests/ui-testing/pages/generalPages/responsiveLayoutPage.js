@@ -5,13 +5,20 @@ import { expect } from '@playwright/test';
 // Sub-pixel rounding and scrollbar rounding leave up to a pixel of slack.
 const TOLERANCE = 1;
 const HEADER_CONTROLS = [
-  'header-openobserve-logo',
-  'solution-switcher',
   'header-command-palette',
   'navbar-organizations-select',
-  'menu-link-ai-item',
   'header-my-account-profile-icon',
 ];
+
+// Rendered only on some builds or configs, so they count only when present in the DOM.
+const CONDITIONAL_HEADER_CONTROLS = [
+  'header-openobserve-logo',
+  'solution-switcher',
+  'menu-link-ai-item',
+  'menu-link-ai-locked',
+];
+
+export const GATE_STATES = ['locked', 'off'];
 
 export const LIST_PAGES = [
   { name: 'alerts', path: '/alerts', action: '[data-test="alert-list-add-alert-btn"]' },
@@ -32,10 +39,11 @@ export class ResponsiveLayoutPage {
     this.page = page;
     this.header = page.locator('header').first();
     this.pageTitle = page.locator('h1:visible').first();
-    this.headerMoreBtn = page.locator('[data-test="app-page-header-more-btn"]');
     this.assistantButton = page.locator('[data-test="menu-link-ai-item"]').first();
     this.assistantGate = page
-      .locator('[data-test="assistant-header-gate-dialog"], [data-test="assistant-header-gate-sheet"]')
+      .locator(
+        '[data-test="assistant-header-gate-dialog"], [data-test="assistant-header-gate-sheet"], [data-test="assistant-gate-popover"]',
+      )
       .filter({ visible: true })
       .first();
     this.newDashboardBtn = page.locator('[data-test="dashboard-new"]');
@@ -97,9 +105,20 @@ export class ResponsiveLayoutPage {
     );
   }
 
+  // Waits out the assistant skeleton so a late-mounting control is not mistaken for an absent one.
+  async headerControlNames() {
+    await expect(this.headerControl('header-my-account-profile-icon')).toBeVisible();
+    await expect(this.page.locator('[data-test="assistant-header-skeleton"]')).toHaveCount(0);
+    const names = [...HEADER_CONTROLS];
+    for (const name of CONDITIONAL_HEADER_CONTROLS) {
+      if ((await this.header.locator(`[data-test="${name}"]`).count()) > 0) names.push(name);
+    }
+    return names;
+  }
+
   async headerControlBoxes() {
     const boxes = {};
-    for (const name of HEADER_CONTROLS) {
+    for (const name of await this.headerControlNames()) {
       await expect(this.headerControl(name), `${name} is rendered`).toBeVisible();
       boxes[name] = await this.headerControl(name).boundingBox();
     }
@@ -125,7 +144,7 @@ export class ResponsiveLayoutPage {
 
   async headerControlsOutsideViewport() {
     const out = [];
-    for (const name of HEADER_CONTROLS) {
+    for (const name of await this.headerControlNames()) {
       if (!(await this.isInsideViewport(this.headerControl(name)))) out.push(name);
     }
     return out;
@@ -148,21 +167,21 @@ export class ResponsiveLayoutPage {
     });
   }
 
-  // An action is reachable when it sits on screen itself or the header folds it into the more menu.
+  // The primary action lives in the header's actions slot, which never folds into the more menu.
   async isPrimaryActionReachable(selector) {
-    return this.isActionReachable(this.page.locator(selector));
+    const action = this.page.locator(selector);
+    return (await action.isVisible()) && (await this.isInsideViewport(action));
   }
 
-  async isActionReachable(action) {
-    if ((await action.isVisible()) && (await this.isInsideViewport(action))) return true;
-    return (await this.headerMoreBtn.first().isVisible()) && (await this.isInsideViewport(this.headerMoreBtn.first()));
+  async assistantState() {
+    await expect(this.assistantButton).toBeVisible();
+    return this.assistantButton.getAttribute('data-state');
   }
 
   async openAssistantGate() {
     await this.assistantButton.click();
-    const shown = await this.assistantGate.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
-    if (shown) await this.waitBoxStable(this.assistantGate);
-    return shown;
+    await expect(this.assistantGate).toBeVisible({ timeout: 15000 });
+    await this.waitBoxStable(this.assistantGate);
   }
 
   async openAddDashboardDialog() {
