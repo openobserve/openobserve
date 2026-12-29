@@ -171,7 +171,6 @@ export default defineComponent({
     });
 
     return {
-      raw,
       countDisplay,
       formattedPaginationOptions,
       t,

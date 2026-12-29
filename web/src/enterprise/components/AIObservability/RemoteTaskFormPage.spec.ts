@@ -390,6 +390,18 @@ describe("RemoteTaskFormPage — test connection", () => {
     await flushPromises();
   }
 
+  it("does not send a Test whose bearer token holds ref text", async () => {
+    const wrapper = mountForm();
+    await flushPromises();
+    await fillValid(wrapper, { authType: "bearer", token: "{{secrets.TASK_TOKEN}}" });
+
+    await runTest(wrapper);
+
+    expect(testCandidate).not.toHaveBeenCalled();
+    expect((wrapper.vm as any).testState).toBe("failed");
+    expect((wrapper.vm as any).testError).toBeTruthy();
+  });
+
   it("tests the form as it stands, saving nothing", async () => {
     testCandidate.mockResolvedValue({ verified: true, report });
     const wrapper = mountForm();

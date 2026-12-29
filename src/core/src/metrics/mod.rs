@@ -737,18 +737,18 @@ mod tests {
 
     #[test]
     fn a_dropped_label_gives_a_record_the_hash_of_the_series_it_became() {
-        // A DropField redaction makes these one series; a stale hash would split them in two.
-        let mut redacted = json::Map::new();
-        redacted.insert("__name__".to_string(), json::json!("http_requests"));
-        redacted.insert("env".to_string(), json::json!("prod"));
-        redacted.insert(HASH_LABEL.to_string(), json::json!(12345_u64));
+        // A pipeline that drops a label makes these one series; a stale hash would split them.
+        let mut rewritten = json::Map::new();
+        rewritten.insert("__name__".to_string(), json::json!("http_requests"));
+        rewritten.insert("env".to_string(), json::json!("prod"));
+        rewritten.insert(HASH_LABEL.to_string(), json::json!(12345_u64));
 
         let mut never_had_the_label = json::Map::new();
         never_had_the_label.insert("__name__".to_string(), json::json!("http_requests"));
         never_had_the_label.insert("env".to_string(), json::json!("prod"));
 
         assert_eq!(
-            signature_without_labels(&redacted, METRICS_HASH_EXCLUDED_LABELS),
+            signature_without_labels(&rewritten, METRICS_HASH_EXCLUDED_LABELS),
             signature_without_labels(&never_had_the_label, METRICS_HASH_EXCLUDED_LABELS),
             "the stale hash must not contribute to the recomputed signature"
         );

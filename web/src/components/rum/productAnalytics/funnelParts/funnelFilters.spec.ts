@@ -21,7 +21,6 @@ import {
   condProblem,
   draftOf,
   removeFilter,
-  setFilter,
   valuesLoader,
   withConds,
   type FilterValuesState,
@@ -43,37 +42,8 @@ const DEF: FunnelDef = {
 const isIn = (field: string, values: string[]): FunnelFilter => ({ field, op: "in", values });
 
 describe("Filter all steps edits", () => {
-  it("one filter per field: setting a field again replaces its values", () => {
-    const one = setFilter(DEF, isIn("geo_info_country", ["India", "India", "Brazil"]))!;
-    expect(one.f).toEqual([{ field: "geo_info_country", op: "in", values: ["India", "Brazil"] }]);
-    const two = setFilter(
-      setFilter(one, isIn("usr_email", ["a@x.io"]))!,
-      isIn("geo_info_country", ["Peru"]),
-    )!;
-    expect(two.f?.map((r) => [r.field, r.values])).toEqual([
-      ["usr_email", ["a@x.io"]],
-      ["geo_info_country", ["Peru"]],
-    ]);
-  });
-
-  it("refuses what the server would refuse", () => {
-    expect(setFilter(DEF, isIn("geo_info_country", []))).toBeNull();
-    expect(setFilter(DEF, isIn("env", ["prod"]))).toBeNull();
-    expect(setFilter(DEF, isIn("_all", ["x"]))).toBeNull();
-    expect(setFilter(DEF, isIn("context_Plan", ["x"]))).toBeNull();
-    expect(setFilter(DEF, { field: "usr_email", op: "regex", values: ["(a"] })).toBeNull();
-  });
-
-  it("takes an attribute column and a negated condition, and keeps not only when set", () => {
-    const d = setFilter(DEF, {
-      field: "context_plan",
-      op: "contains",
-      values: ["pro"],
-      not: true,
-    })!;
-    expect(d.f).toEqual([{ field: "context_plan", op: "contains", values: ["pro"], not: true }]);
-    expect(conditionOf(d.f![0]).id).toBe("notContains");
-    expect(setFilter(DEF, isIn("usr_name", ["Ann"]))!.f![0]).not.toHaveProperty("not");
+  it("reads a negated contains as its own condition", () => {
+    expect(conditionOf({ op: "contains", not: true }).id).toBe("notContains");
   });
 
   it("reads eq as is one of, since one listed value matches the same rows", () => {
@@ -82,19 +52,17 @@ describe("Filter all steps edits", () => {
   });
 
   it("removing the last filter drops f entirely", () => {
-    const one = setFilter(DEF, isIn("geo_info_city", ["Pune"]))!;
+    const one: FunnelDef = { ...DEF, f: [isIn("geo_info_city", ["Pune"])] };
     expect(removeFilter(one, "geo_info_city")).not.toHaveProperty("f");
     expect(removeFilter(one, "usr_id").f).toHaveLength(1);
   });
 
   it("a definition past a link's length is caught after any edit, not only an added step", () => {
     const many = Array.from({ length: 20 }, (_, i) => `${"v".repeat(400)}${i}`);
-    let d: FunnelDef | null = DEF;
-    for (const field of ["geo_info_city", "usr_email", "usr_id"] as const)
-      d = d && setFilter(d, isIn(field, many));
-    expect(d).not.toBeNull();
+    const fields = ["geo_info_city", "usr_email", "usr_id"];
+    const d: FunnelDef = { ...DEF, f: fields.map((field) => isIn(field, many)) };
     expect(fitsLink(DEF)).toBe(true);
-    expect(fitsLink(d!)).toBe(false);
+    expect(fitsLink(d)).toBe(false);
   });
 });
 

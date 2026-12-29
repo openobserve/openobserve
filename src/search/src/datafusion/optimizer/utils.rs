@@ -86,23 +86,31 @@ impl TreeNodeRewriter for AddSortAndLimit {
                 is_stop = false;
                 (Transformed::no(node), None)
             }
-            LogicalPlan::Limit(mut limit) => match limit.input.as_ref() {
-                LogicalPlan::Sort(_) => (Transformed::no(LogicalPlan::Limit(limit)), None),
-                LogicalPlan::Projection(_) => (Transformed::no(LogicalPlan::Limit(limit)), None),
-                _ => {
-                    if is_complex {
-                        (Transformed::no(LogicalPlan::Limit(limit)), None)
-                    } else {
-                        // the add sort plan should reflect the limit
-                        let fetch = get_int_from_expr(&limit.fetch);
-                        let skip = get_int_from_expr(&limit.skip);
-                        let (sort, schema) =
-                            generate_sort_plan(limit.input.clone(), fetch + skip, self.stream_type);
-                        limit.input = Arc::new(sort);
-                        (Transformed::yes(LogicalPlan::Limit(limit)), schema)
-                    }
+            LogicalPlan::Limit(mut limit) => {
+                // An OFFSET without a LIMIT sets no fetch, so the rows after it need this bound.
+                let is_unbounded = limit.fetch.is_none();
+                if is_unbounded {
+                    limit.fetch = Some(int_literal(self.limit));
                 }
-            },
+
+                let has_order = matches!(
+                    limit.input.as_ref(),
+                    LogicalPlan::Sort(_) | LogicalPlan::Projection(_)
+                );
+                if has_order || is_complex {
+                    let plan = LogicalPlan::Limit(limit);
+                    let tnr = TreeNodeRecursion::Continue;
+                    (Transformed::new(plan, is_unbounded, tnr), None)
+                } else {
+                    // the add sort plan should reflect the limit
+                    let fetch = get_int_from_expr(&limit.fetch);
+                    let skip = get_int_from_expr(&limit.skip);
+                    let (sort, schema) =
+                        generate_sort_plan(limit.input.clone(), fetch + skip, self.stream_type);
+                    limit.input = Arc::new(sort);
+                    (Transformed::yes(LogicalPlan::Limit(limit)), schema)
+                }
+            }
             LogicalPlan::Sort(sort) => {
                 if sort.fetch.is_some() {
                     (Transformed::no(LogicalPlan::Sort(sort)), None)
@@ -151,14 +159,8 @@ impl TreeNodeRewriter for AddSortAndLimit {
 
 fn generate_limit_plan(input: Arc<LogicalPlan>, limit: usize, skip: usize) -> LogicalPlan {
     LogicalPlan::Limit(Limit {
-        skip: Some(Box::new(Expr::Literal(
-            ScalarValue::Int64(Some(skip as i64)),
-            None,
-        ))),
-        fetch: Some(Box::new(Expr::Literal(
-            ScalarValue::Int64(Some(limit as i64)),
-            None,
-        ))),
+        skip: Some(int_literal(skip)),
+        fetch: Some(int_literal(limit)),
         input,
     })
 }
@@ -214,18 +216,16 @@ fn generate_limit_and_sort_plan(
     let (sort, schema) = generate_sort_plan(input, limit + skip, stream_type);
     (
         LogicalPlan::Limit(Limit {
-            skip: Some(Box::new(Expr::Literal(
-                ScalarValue::Int64(Some(skip as i64)),
-                None,
-            ))),
-            fetch: Some(Box::new(Expr::Literal(
-                ScalarValue::Int64(Some(limit as i64)),
-                None,
-            ))),
+            skip: Some(int_literal(skip)),
+            fetch: Some(int_literal(limit)),
             input: Arc::new(sort),
         }),
         schema,
     )
+}
+
+fn int_literal(value: usize) -> Box<Expr> {
+    Box::new(Expr::Literal(ScalarValue::Int64(Some(value as i64)), None))
 }
 
 fn get_int_from_expr(expr: &Option<Box<Expr>>) -> usize {

@@ -331,7 +331,7 @@ describe("usePrebuiltDestinations", () => {
       expect(picked.genericSample).toBe(false);
     });
 
-    it("fills credential_priority in the opsgenie test body", async () => {
+    it("sends the opsgenie priority as metadata for the server to fill the body", async () => {
       mockGetByName.mockResolvedValue({
         data: { body: '{"message": "{alert_name}", "priority": "{credential_priority}"}' },
       });
@@ -340,11 +340,12 @@ describe("usePrebuiltDestinations", () => {
       const { testDestination } = usePrebuiltDestinations();
       await testDestination("opsgenie", { apiKey: "x".repeat(40), priority: "P1" });
 
-      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
-      expect(body.priority).toBe("P1");
+      const { body, metadata } = mockDestTest.mock.calls[0][0].data;
+      expect(JSON.parse(body).priority).toBe("{credential_priority}");
+      expect(metadata.credential_priority).toBe("P1");
     });
 
-    it("defaults an omitted opsgenie priority to P3 in the test body", async () => {
+    it("defaults an omitted opsgenie priority to P3 in the test metadata", async () => {
       mockGetByName.mockResolvedValue({
         data: { body: '{"priority": "{credential_priority}"}' },
       });
@@ -353,11 +354,10 @@ describe("usePrebuiltDestinations", () => {
       const { testDestination } = usePrebuiltDestinations();
       await testDestination("opsgenie", { apiKey: "x".repeat(40) });
 
-      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
-      expect(body.priority).toBe("P3");
+      expect(mockDestTest.mock.calls[0][0].data.metadata.credential_priority).toBe("P3");
     });
 
-    it("defaults a blank opsgenie priority to P3 in the test body", async () => {
+    it("defaults a blank opsgenie priority to P3 in the test metadata", async () => {
       mockGetByName.mockResolvedValue({
         data: { body: '{"priority": "{credential_priority}"}' },
       });
@@ -366,8 +366,7 @@ describe("usePrebuiltDestinations", () => {
       const { testDestination } = usePrebuiltDestinations();
       await testDestination("opsgenie", { apiKey: "x".repeat(40), priority: "  " });
 
-      const body = JSON.parse(mockDestTest.mock.calls[0][0].data.body);
-      expect(body.priority).toBe("P3");
+      expect(mockDestTest.mock.calls[0][0].data.metadata.credential_priority).toBe("P3");
     });
 
     describe("with a picked template", () => {
@@ -388,7 +387,7 @@ describe("usePrebuiltDestinations", () => {
         expect(JSON.parse(mockDestTest.mock.calls[0][0].data.body)).toEqual({ text: "unified" });
       });
 
-      it("pagerduty: adds the integration key the server renderer leaves out", async () => {
+      it("pagerduty: leaves the integration key to the server, which fills it from metadata", async () => {
         contentTemplate();
         mockTemplatePreview.mockResolvedValue({ data: { payload: { event_action: "trigger" } } });
         mockDestTest.mockResolvedValue({ data: { success: true } });
@@ -401,10 +400,9 @@ describe("usePrebuiltDestinations", () => {
         );
 
         expect(mockTemplatePreview.mock.calls[0][0].data.channel).toBe("pagerduty");
-        expect(JSON.parse(mockDestTest.mock.calls[0][0].data.body)).toEqual({
-          event_action: "trigger",
-          routing_key: "a".repeat(32),
-        });
+        const { body, metadata } = mockDestTest.mock.calls[0][0].data;
+        expect(JSON.parse(body)).toEqual({ event_action: "trigger", routing_key: "{routing_key}" });
+        expect(metadata.routing_key).toBe("a".repeat(32));
       });
 
       it("email: sends the rendered HTML as the body", async () => {
@@ -421,7 +419,7 @@ describe("usePrebuiltDestinations", () => {
         expect(mockDestTest.mock.calls[0][0].data.body).toBe("<p>unified</p>");
       });
 
-      it("a user template with a raw body gets the credentials as sample values", async () => {
+      it("a ref in the integration key goes as metadata, never into the body", async () => {
         mockGetByName.mockResolvedValue({
           data: { name: "mine", kind: "custom", body: '{"key": "{routing_key}"}' },
         });
@@ -430,15 +428,38 @@ describe("usePrebuiltDestinations", () => {
         const { testDestination } = usePrebuiltDestinations();
         await testDestination(
           "pagerduty",
-          { integrationKey: "b".repeat(32), severity: "error" },
+          { integrationKey: "{{secrets.PD_KEY}}", severity: "error" },
           "mine",
         );
 
         expect(mockTemplatePreview).not.toHaveBeenCalled();
-        expect(JSON.parse(mockDestTest.mock.calls[0][0].data.body)).toEqual({
-          key: "b".repeat(32),
-        });
+        const { body, metadata } = mockDestTest.mock.calls[0][0].data;
+        expect(body).toBe('{"key": "{routing_key}"}');
+        expect(metadata.routing_key).toBe("{{secrets.PD_KEY}}");
       });
+    });
+
+    it("refuses a ServiceNow password ref before sending on an OSS build, which has no store", async () => {
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("servicenow", {
+        instanceUrl: "https://acme.service-now.com/api/now/table/incident",
+        username: "bot",
+        password: "{{secrets.SNOW_PASSWORD}}",
+      });
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("This field can't hold a secret.");
+      expect(mockDestTest).not.toHaveBeenCalled();
+    });
+
+    it("refuses a ServiceNow username holding a ref before sending", async () => {
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("servicenow", {
+        instanceUrl: "https://acme.service-now.com/api/now/table/incident",
+        username: "{{secrets.SNOW_USER}}",
+        password: "typed",
+      });
+      expect(result.error).toBe("This field can't hold a secret.");
+      expect(mockDestTest).not.toHaveBeenCalled();
     });
 
     it("returns failure when credentials are invalid (validation short-circuit)", async () => {
@@ -454,6 +475,22 @@ describe("usePrebuiltDestinations", () => {
       expect(result.success).toBe(false);
     });
 
+    it("sends the saved destination's name and names a refused secret ref", async () => {
+      mockGetSystemTemplates.mockResolvedValue({ data: [] });
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 200 } });
+      const { testDestination } = usePrebuiltDestinations();
+
+      await testDestination("slack", makeSlackCredentials(), undefined, "ops_slack");
+      expect(mockDestTest.mock.calls[0][0].data.name).toBe("ops_slack");
+
+      mockDestTest.mockRejectedValue({
+        response: { status: 400, data: { message: "refused", secret_error: "secret_not_found" } },
+      });
+      const result = await testDestination("slack", makeSlackCredentials());
+      expect(mockDestTest.mock.calls[1][0].data).not.toHaveProperty("name");
+      expect(result.error).toBe("A referenced secret doesn't exist.");
+    });
+
     it("returns failure and sets lastTestResult when test service throws", async () => {
       mockGetSystemTemplates.mockResolvedValue({ data: [] });
       mockDestTest.mockRejectedValue(new Error("connection refused"));
@@ -463,6 +500,24 @@ describe("usePrebuiltDestinations", () => {
 
       expect(result.success).toBe(false);
       expect(lastTestResult.value?.success).toBe(false);
+    });
+
+    it.each([
+      ["insecure_transport", "A secret is sent only over https."],
+      [undefined, "server text"],
+      ["some_new_code", "server text"],
+    ])("a Test refused with secret_error %s shows %s", async (secret_error, text) => {
+      mockGetSystemTemplates.mockResolvedValue({ data: [] });
+      mockDestTest.mockRejectedValue(
+        Object.assign(new Error("Request failed with status code 400"), {
+          response: { status: 400, data: { message: "server text", secret_error } },
+        }),
+      );
+
+      const { testDestination } = usePrebuiltDestinations();
+      const result = await testDestination("slack", makeSlackCredentials());
+
+      expect(result).toMatchObject({ success: false, error: text });
     });
 
     it("sets isTestInProgress to false even when an error is thrown", async () => {
@@ -486,6 +541,39 @@ describe("usePrebuiltDestinations", () => {
       const callArg = mockDestTest.mock.calls[0][0];
       expect(callArg.data.type).toBe("email");
       expect(Array.isArray(callArg.data.recipients)).toBe(true);
+    });
+
+    it.each(["ops", undefined])("tests every type under the saved name %s", async (name) => {
+      mockDestTest.mockResolvedValue({ data: { success: true } });
+      mockJiraSetup.mockResolvedValue({ data: { key: "OPS-1", url: "https://jira/OPS-1" } });
+      mockGetByName.mockResolvedValue({ data: { name: "raw", type: "http", body: "{}" } });
+      const { testDestination, testCustomDestination } = usePrebuiltDestinations();
+      const jira = {
+        deployment: "data_center",
+        url: "https://jira.example.com",
+        token: "t",
+        projectKey: "OPS",
+        issueTypeId: "1",
+      };
+
+      await testDestination("slack", makeSlackCredentials(), undefined, name);
+      await testDestination("email", { recipients: "a@example.com" }, undefined, name);
+      await testDestination("jira", jira, undefined, name);
+      await testCustomDestination({
+        url: "https://hooks.example.com/in",
+        method: "post",
+        headers: {},
+        skipTlsVerify: false,
+        template: "raw",
+        name,
+      });
+
+      expect(mockDestTest.mock.calls.map(([request]) => request.destination_name)).toEqual([
+        name,
+        name,
+        name,
+      ]);
+      expect(mockJiraSetup.mock.calls.map((call) => call[2])).toEqual([name]);
     });
 
     it("clears a stale test result on demand", async () => {
@@ -744,7 +832,7 @@ describe("usePrebuiltDestinations", () => {
       expect(teamsMetadata).not.toHaveProperty("credential_webhookUrl");
     });
 
-    it("persists meaningful false toggles and omits empty allowlisted text", async () => {
+    it("persists meaningful false toggles and the default for empty allowlisted text", async () => {
       mockDestCreate.mockResolvedValue({ data: {} });
       const { createDestination } = usePrebuiltDestinations();
 
@@ -756,8 +844,25 @@ describe("usePrebuiltDestinations", () => {
 
       const metadata = mockDestCreate.mock.calls[0][0].data.metadata;
       expect(metadata.credential_euRegion).toBe("false");
-      expect(metadata).not.toHaveProperty("credential_priority");
+      expect(metadata.credential_priority).toBe("P3");
       expect(metadata).not.toHaveProperty("credential_apiKey");
+    });
+
+    it("saves the same metadata the Test sends", async () => {
+      mockDestCreate.mockResolvedValue({ data: {} });
+      mockDestUpdate.mockResolvedValue({ data: {} });
+      mockDestTest.mockResolvedValue({ data: { success: true } });
+      const { createDestination, updateDestination, testDestination } = usePrebuiltDestinations();
+      const credentials = { apiKey: "x".repeat(40), euRegion: false, priority: "" };
+
+      await testDestination("opsgenie", credentials);
+      await createDestination("opsgenie", "opsgenie-dest", credentials);
+      await updateDestination("opsgenie", "opsgenie-dest", "opsgenie-dest", credentials);
+
+      const tested = mockDestTest.mock.calls[0][0].data.metadata;
+      expect(tested.credential_priority).toBe("P3");
+      expect(mockDestCreate.mock.calls[0][0].data.metadata).toEqual(tested);
+      expect(mockDestUpdate.mock.calls[0][0].data.metadata).toEqual(tested);
     });
 
     it("does not duplicate ServiceNow username outside the Authorization header", async () => {
@@ -1046,6 +1151,7 @@ describe("usePrebuiltDestinations", () => {
           issue_type_id: "10004",
           fields: { customfield_10020: { id: "10101" } },
         }),
+        undefined,
       );
       expect(mockDestTest).not.toHaveBeenCalled();
       expect(result).toMatchObject({
@@ -1061,12 +1167,13 @@ describe("usePrebuiltDestinations", () => {
       });
       const { testDestination } = usePrebuiltDestinations();
       const saved = { ...jiraCloud, token: "", savedDestination: "jira-ops" };
-      const result = await testDestination("jira", saved);
+      const result = await testDestination("jira", saved, undefined, "jira-ops");
 
       expect(result).toMatchObject({ success: true });
       expect(mockJiraSetup).toHaveBeenCalledWith(
         "test-org",
         expect.objectContaining({ action: "test_issue", token: "", destination: "jira-ops" }),
+        "jira-ops",
       );
     });
 
@@ -1471,6 +1578,26 @@ describe("usePrebuiltDestinations", () => {
       expect(result).not.toHaveProperty("responseBody");
       expect(lastTestResult.value).toEqual(result);
       expect(isTestInProgress.value).toBe(false);
+    });
+
+    it("sends the saved destination's name only when one is given", async () => {
+      mockDestTest.mockResolvedValue({ data: { success: true, statusCode: 200 } });
+      const { testCustomDestination } = usePrebuiltDestinations();
+
+      await testCustomDestination(customInput({ name: "ops_hook" }));
+      expect(mockDestTest.mock.calls[0][0].data.name).toBe("ops_hook");
+      await testCustomDestination(customInput());
+      expect(mockDestTest.mock.calls[1][0].data).not.toHaveProperty("name");
+    });
+
+    it("names a refused secret ref instead of the bare server text", async () => {
+      mockDestTest.mockRejectedValue({
+        response: { status: 400, data: { message: "refused", secret_error: "use_denied" } },
+      });
+      const { testCustomDestination } = usePrebuiltDestinations();
+
+      const result = await testCustomDestination(customInput());
+      expect(result.error).toContain("permission to use a referenced secret");
     });
 
     it("keeps a user content-type header in any case without adding a second", async () => {

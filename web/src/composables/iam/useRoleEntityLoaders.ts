@@ -411,7 +411,7 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
   // The grant object is `secrets:<id>`; the name is only the label.
   const getSecrets = async () => {
     const org = store.state.selectedOrganization.identifier;
-    const list = (await queryClient.fetchQuery(secretsListQuery(org))).map((s) => ({
+    const list = (await queryClient.fetchQuery(secretsListQuery(org))).secrets.map((s) => ({
       id: s.id,
       name: s.name,
     }));
@@ -808,7 +808,6 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
   };
 
   return {
-    entityLoads,
     getResourceEntities,
     getEnrichmentTables,
     getDashboards,
@@ -820,12 +819,7 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
     getSynthetics,
     getDowntimeFolders,
     getDowntimes,
-    getSyntheticEnvironments,
-    getFleets,
     getAiToolsets,
-    getSecrets,
-    _getGroups,
-    _getRoles,
     getFunctions,
     getDestinations,
     getTemplates,
@@ -853,7 +847,6 @@ export const useRoleEntityLoaders = (deps: LoaderDeps) => {
     getEvalJobs,
     getAnnotationQueues,
     getDatasets,
-    getPromptFolders,
     getPrompts,
   };
 };

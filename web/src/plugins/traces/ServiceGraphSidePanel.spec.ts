@@ -251,11 +251,6 @@ describe("ServiceGraphSidePanel.vue", () => {
   // -------------------------------------------------------------------------
 
   describe("Initialization", () => {
-    it("should mount component successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render panel when visible is true", () => {
       wrapper = createWrapper({ visible: true });
       expect(wrapper.find('[data-test="service-graph-side-panel"]').exists()).toBe(true);
@@ -399,13 +394,6 @@ describe("ServiceGraphSidePanel.vue", () => {
     });
 
     it("should return warning status when error_rate > 5% and <= 10%", () => {
-      wrapper = createWrapper({ selectedNode: mockNodes[1] }); // 7.8%
-      const health = wrapper.vm.serviceHealth;
-      expect(health.status).toBe("warning");
-      expect(health.text).toBe("Warning");
-    });
-
-    it("should return warning status when error_rate > 5% and <= 10%, as the catalog does", () => {
       wrapper = createWrapper({ selectedNode: mockNodes[1] }); // 7.8%
       const health = wrapper.vm.serviceHealth;
       expect(health.status).toBe("warning");

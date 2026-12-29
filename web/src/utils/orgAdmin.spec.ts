@@ -15,12 +15,8 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 
-import {
-  fullConfigLoad,
-  markFullConfigFailed,
-  markFullConfigLoaded,
-} from "@/composables/useFullConfigLoad";
-import { deniedOrgAdmin, isOrgAdmin, orgAdminFlag } from "./orgAdmin";
+import { fullConfigLoad, markFullConfigLoaded } from "@/composables/useFullConfigLoad";
+import { isOrgAdmin, orgAdminFlag } from "./orgAdmin";
 
 const inOrg = (identifier: string, zoConfig: Record<string, unknown>) => ({
   selectedOrganization: { identifier },
@@ -54,18 +50,5 @@ describe("isOrgAdmin", () => {
     expect(isOrgAdmin(inOrg("b", { is_org_admin: true }))).toBe(false);
     markFullConfigLoaded("b");
     expect(orgAdminFlag(state)).toBe(false);
-  });
-
-  it("denies the admin pages to a known member or when the selected org's config failed", () => {
-    const unknown = inOrg("b", {});
-    expect(deniedOrgAdmin(unknown)).toBe(false);
-    markFullConfigFailed("a");
-    expect(deniedOrgAdmin(unknown)).toBe(false);
-    markFullConfigFailed("b");
-    expect(deniedOrgAdmin(unknown)).toBe(true);
-    expect(deniedOrgAdmin({ ...unknown, userInfo: { role: "root" } })).toBe(false);
-    markFullConfigLoaded("b");
-    expect(deniedOrgAdmin(inOrg("b", { is_org_admin: false }))).toBe(true);
-    expect(deniedOrgAdmin(inOrg("b", { is_org_admin: true }))).toBe(false);
   });
 });

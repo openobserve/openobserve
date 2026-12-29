@@ -18,7 +18,7 @@
 // Focused tests for `LLMInsightsDashboard.vue` — covers the dashboard's
 // single fetch entry point (`loadInsights`), the wrapper exposed for
 // the parent (`refresh`), and the stream-change handler. The pure
-// helpers (`computeTrend`, `splitNumberWithUnit`, etc.) are tested in
+// helpers (`splitNumberWithUnit`, etc.) are tested in
 // `llmInsightsDashboard.utils.spec.ts`; the composable's fetch flow is
 // tested in `composables/useLLMInsights.spec.ts`. This file pins the
 // thin glue that lives in the SFC.
@@ -1572,13 +1572,43 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
         $: { setupState: Record<string, unknown> & { onDrill: (d: unknown) => void } };
       }
     ).$.setupState;
-    const drill = (id: string) => {
+    const drill = (id: string, seriesSql?: string, seriesLabel?: string) => {
       const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === id);
-      state.onDrill({ panel, series: "timeout", atMicros: null });
+      state.onDrill({ panel, series: "timeout", atMicros: null, seriesSql, seriesLabel });
       return state.traceListSelection;
     };
-    expect(drill("top-errors")).toMatchObject({ seriesValue: "timeout", llmSpans: true });
-    expect(drill("failing-tools")).toMatchObject({ seriesValue: "timeout", llmSpans: undefined });
+    // The table grouped by an expression built from the stream's columns; the list filters on that one.
+    expect(drill("top-errors", "msg_expr")).toMatchObject({
+      seriesSql: "msg_expr",
+      seriesValue: "timeout",
+      llmSpans: true,
+    });
+    expect(drill("failing-tools")).toMatchObject({
+      seriesSql: "gen_ai_tool_name",
+      seriesValue: "timeout",
+      llmSpans: undefined,
+    });
+  });
+
+  // A row with no error text filters on its span name but must not be titled as if that were the error.
+  it("titles the drawer with the row's label and filters on its value", async () => {
+    const wrapper = mountDashboard();
+    await flushPromises();
+    const state = (
+      wrapper.vm as unknown as {
+        $: { setupState: Record<string, unknown> & { onDrill: (d: unknown) => void } };
+      }
+    ).$.setupState;
+    const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors");
+    state.onDrill({
+      panel,
+      series: "execute_tool grep",
+      atMicros: null,
+      seriesSql: "msg_expr",
+      seriesLabel: "execute_tool grep failed (no error text)",
+    });
+    expect(state.traceListSelection).toMatchObject({ seriesValue: "execute_tool grep" });
+    expect(state.traceListTitle).toContain('"series":"execute_tool grep failed (no error text)"');
   });
 });
 

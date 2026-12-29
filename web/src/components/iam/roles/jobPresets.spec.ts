@@ -41,9 +41,11 @@ describe("Security job presets", () => {
     }
   });
 
-  it("lets a SOC analyst read threat-intel lists", () => {
-    const grants = JOB_PRESETS.find((p) => p.id === "soc_analyst")?.grants;
-    expect(grants?.enrichment_table).toEqual(["AllowList", "AllowGet"]);
+  it("gives tier-1 presets no enrichment-table grant, since Security read serves the intel lists", () => {
+    for (const id of ["security_viewer", "soc_analyst"]) {
+      const grants = JOB_PRESETS.find((p) => p.id === id)?.grants;
+      expect(grants?.enrichment_table, id).toBeUndefined();
+    }
   });
 
   it("gives tier-1 presets no org-wide stream read, since Security read covers the sources", () => {

@@ -119,18 +119,6 @@ export const advancedShape = {
 } as const;
 
 export const createAdvancedSchema = () => z.looseObject({ ...advancedShape });
-export type AdvancedForm = z.infer<ReturnType<typeof createAdvancedSchema>>;
-
-/** Compare-with-past reference-window row. `offSet` is a relative-time string
- *  (e.g. "15m") edited by the bare CustomDateTimePicker. `uuid` is the row
- *  identity used as the v-for `:key` — correct here because the row is bound by
- *  object reference, not by an index-based OForm* `name=` (so the mid-list-delete
- *  index bug that forces `:key="index"` on OForm* arrays does not apply). */
-export const multiTimeRangeRowSchema = z.object({
-  offSet: z.string(),
-  uuid: z.string().optional(),
-});
-export const multiTimeRangeSchema = z.array(multiTimeRangeRowSchema);
 
 /**
  * Full alert form schema. `looseObject` so all the non-form alert fields
@@ -314,8 +302,6 @@ export const makeAddAlertSchema = (t: Translator) =>
         }
       }
     });
-
-export type AddAlertForm = z.infer<ReturnType<typeof makeAddAlertSchema>>;
 
 /** A complete, valid `_meta` block for the form defaults (before QueryConfig
  *  mounts and takes over via its syncMeta watcher). Mirrors QueryConfig's

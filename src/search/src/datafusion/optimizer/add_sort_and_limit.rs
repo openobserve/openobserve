@@ -129,6 +129,28 @@ mod tests {
                 ],
             ),
             (
+                "select * from t offset 1",
+                vec![
+                    "+------------+-------------+",
+                    "| _timestamp | name        |",
+                    "+------------+-------------+",
+                    "| 4          | oo          |",
+                    "| 3          | openobserve |",
+                    "+------------+-------------+",
+                ],
+            ),
+            (
+                "select name from t order by _timestamp offset 1",
+                vec![
+                    "+-------------+",
+                    "| name        |",
+                    "+-------------+",
+                    "| observe     |",
+                    "| openobserve |",
+                    "+-------------+",
+                ],
+            ),
+            (
                 "select name from t limit 3",
                 vec![
                     "+-------------+",

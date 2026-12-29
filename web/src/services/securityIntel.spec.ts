@@ -59,4 +59,45 @@ describe("securityIntel", () => {
       { signal },
     );
   });
+
+  it("adds indicators to a list through its server-side write", async () => {
+    post.mockResolvedValue({ data: {} });
+    await securityIntel.addIndicators("org", "ioc_a b", [
+      {
+        indicator: "1.2.3.4",
+        type: "ip",
+        severity: "high",
+        confidence: 80,
+        source: "feed",
+        description: "d",
+        addedAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "",
+        table: "ignored",
+      } as never,
+    ]);
+    expect(post).toHaveBeenCalledWith("/api/org/security/intel/lists/ioc_a%20b/indicators", {
+      indicators: [
+        {
+          indicator: "1.2.3.4",
+          type: "ip",
+          severity: "high",
+          confidence: 80,
+          source: "feed",
+          description: "d",
+          added_at: "2026-01-01T00:00:00.000Z",
+          expires_at: "",
+        },
+      ],
+    });
+  });
+
+  it("removes indicators by value and type only", async () => {
+    post.mockResolvedValue({ data: {} });
+    await securityIntel.removeIndicators("org", "ioc_list", [
+      { indicator: "evil.com", type: "domain", table: "ioc_list" } as never,
+    ]);
+    expect(post).toHaveBeenCalledWith("/api/org/security/intel/lists/ioc_list/indicators/remove", {
+      indicators: [{ indicator: "evil.com", type: "domain" }],
+    });
+  });
 });

@@ -371,7 +371,10 @@ async fn mark_failure(
         })
         .to_string(),
     );
-    let proof = lease_sha256.map_or(CompletionProof::Tokenless, CompletionProof::Lease);
+    let proof = lease_sha256.map_or(
+        CompletionProof::Tokenless(row.dispatch_attempts),
+        CompletionProof::Lease,
+    );
     let acked = match complete_attempt(
         db,
         &row.id,
@@ -603,10 +606,21 @@ async fn invoke_probe(lease: synthetics_jobs::Lease, stop: crate::StopToken) {
         }
     };
 
+    let holds_refs = crate::job_api::node_writes_result(&row).await;
+    if holds_refs {
+        let db = get_orm_client_rw().await;
+        let stamped =
+            crate::job_api::record_ingest_withheld(db, &row, lease_sha256.as_deref()).await;
+        if let Err(e) = stamped {
+            // Unstamped, resolve refuses this attempt its refs and the lease expires to a requeue.
+            tracing::error!(job_id = %row.id, "[synthetics dispatcher] ingest-withheld stamp: {e}");
+        }
+    }
     let payload = lambda_payload(
         &row,
         probe_token.as_deref(),
         &ingest_token,
+        holds_refs,
         lease_token.as_ref().map(|token| token.expose()),
     );
 
@@ -695,10 +709,12 @@ async fn default_probe_token(row: &synthetics_jobs::LeasedRow) -> Result<String,
 }
 
 /// Exactly one runner credential travels: the lease token in step 2, else the org probe token.
+/// A check that holds a ref gets no ingest token: the node writes its result from the ack.
 fn lambda_payload(
     row: &synthetics_jobs::LeasedRow,
     probe_token: Option<&str>,
     ingest_token: &str,
+    holds_refs: bool,
     lease_token: Option<&str>,
 ) -> serde_json::Value {
     let mut payload = serde_json::json!({
@@ -707,8 +723,11 @@ fn lambda_payload(
         "synthetics_name":   row.synthetics_name,
         "dispatch_attempt":  row.dispatch_attempts,
         "job_api_endpoint":  config::meta::synthetics::api_endpoint(),
-        "ingest_token":      ingest_token,  // o2oi_  — for /{org}/synthetics_results/_json
     });
+    // o2oi_ — for /{org}/synthetics_results/_json
+    if !holds_refs {
+        payload["ingest_token"] = ingest_token.into();
+    }
     match (lease_token, probe_token) {
         (Some(token), _) => payload["lease_token"] = token.into(),
         // o2syn_ — for /resolve + /ack
@@ -904,13 +923,39 @@ mod lease_batch_tests {
             steps_configured: 1,
             metadata: "{}".into(),
         };
-        let step2 = lambda_payload(&row, None, "o2oi_x", Some("o2lease_job.s"));
+        let step2 = lambda_payload(&row, None, "o2oi_x", false, Some("o2lease_job.s"));
         assert_eq!(step2["lease_token"], "o2lease_job.s");
+        assert_eq!(step2["ingest_token"], "o2oi_x");
         assert!(step2.get("job_api_token").is_none());
         assert!(!step2.to_string().contains("o2syn_"));
 
-        let step1 = lambda_payload(&row, Some("o2syn_t"), "o2oi_x", None);
+        let step1 = lambda_payload(&row, Some("o2syn_t"), "o2oi_x", false, None);
         assert_eq!(step1["job_api_token"], "o2syn_t");
         assert!(step1.get("lease_token").is_none());
+    }
+
+    #[test]
+    fn a_check_that_holds_a_ref_gets_no_ingest_token_in_its_payload() {
+        let row = synthetics_jobs::LeasedRow {
+            id: "job".into(),
+            synthetics_id: "check".into(),
+            synthetics_name: "name".into(),
+            org_id: "org".into(),
+            location: "aws-us-east-1".into(),
+            env: None,
+            pool: "aws-browser".into(),
+            scheduled_ts: 1,
+            valid_until: 2,
+            dispatch_attempts: 1,
+            run_id: "run".into(),
+            browser_devices: None,
+            steps_configured: 1,
+            metadata: "{}".into(),
+        };
+        let payload = lambda_payload(&row, None, "o2oi_x", true, Some("o2lease_job.s"));
+        assert!(payload.get("ingest_token").is_none());
+        assert!(!payload.to_string().contains("o2oi_"));
+        let plain = lambda_payload(&row, None, "o2oi_x", false, Some("o2lease_job.s"));
+        assert_eq!(plain["ingest_token"], "o2oi_x");
     }
 }

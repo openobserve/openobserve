@@ -145,11 +145,6 @@ describe("SettingsIndex", () => {
   });
 
   describe("Component mounting", () => {
-    it("should mount successfully", () => {
-      const wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the settings page layout", () => {
       const wrapper = createWrapper();
       const layout = wrapper.find('[data-test-stub="page-layout"]');

@@ -827,7 +827,6 @@ export default defineComponent({
       dataToBeLoaded,
       columnsToBeRendered,
       t,
-      route,
       isLoading,
       forbidden,
       updateDateTime,

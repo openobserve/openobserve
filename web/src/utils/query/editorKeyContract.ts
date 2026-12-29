@@ -81,9 +81,6 @@ export interface WrapFieldTarget {
 
 export const isQueryLanguage = (language: string): boolean => QUERY_LANGUAGES.has(language);
 
-export const followsKeyContract = (mode: EditorSuggestMode, language: string): boolean =>
-  mode !== "off" && isQueryLanguage(language);
-
 export const chainsInMode = (mode: EditorSuggestMode): boolean => mode === "automatic";
 
 /** Registered once per language for every mode, since the mode can arrive after registration; never `!` alone. */

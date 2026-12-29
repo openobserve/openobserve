@@ -48,7 +48,7 @@ import { selectSyntheticsFolder, withCheckFolder } from "@/utils/synthetics/sele
 import { syntheticsListRoute } from "@/utils/synthetics/routes";
 import syntheticsService from "@/services/synthetics";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { hasRef, refusedFieldText } from "@/components/secrets/secretRefs";
+import { hasRef, refErrorText, refusedFieldText } from "@/components/secrets/secretRefs";
 import { templateBindingError } from "@/utils/alerts/templateBindingError";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
@@ -484,6 +484,7 @@ async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
     toast({
       variant: "error",
       message:
+        refErrorText(t, err?.response?.data?.secret_error) ||
         err?.response?.data?.message ||
         err?.response?.data?.error ||
         t("synthetics.newCheck.saveFailed"),

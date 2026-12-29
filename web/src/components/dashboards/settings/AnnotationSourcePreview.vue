@@ -94,6 +94,11 @@ const flags = computed<I18nText[]>(() => {
       t("dashboard.annotationSources.endFieldMissing", { field: raw(props.endTimeField) }),
     );
   }
+  if (summary.endFieldUnusable) {
+    result.push(
+      t("dashboard.annotationSources.endFieldUnusable", { field: raw(props.endTimeField) }),
+    );
+  }
   if (summary.rows.length && summary.rows.every((row) => !row.title)) {
     result.push(t("dashboard.annotationSources.titleEmpty"));
   }

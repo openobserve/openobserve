@@ -106,38 +106,14 @@ pub async fn run() -> Result<(), anyhow::Error> {
     }
 
     // prepare files
-    #[cfg(feature = "enterprise")]
-    let mut drain_backoff_ms = 50u64; // Start with 50ms backoff
     loop {
-        #[cfg(feature = "enterprise")]
-        // Check if we're in draining mode - if so, skip sleep and process immediately
-        let is_draining = o2_enterprise::enterprise::drain::is_draining();
-
-        #[cfg(feature = "enterprise")]
-        if !is_draining {
-            // Normal operation: sleep between scans
-            if cluster::is_offline() {
-                break;
-            }
-            tokio::time::sleep(tokio::time::Duration::from_secs(
-                get_config().limit.file_push_interval,
-            ))
-            .await;
-        } else {
-            log::info!("[INGESTER:JOB] Draining mode active, processing files immediately");
+        if cluster::is_offline() {
+            break;
         }
-
-        #[cfg(not(feature = "enterprise"))]
-        {
-            // Normal operation: sleep between scans
-            if cluster::is_offline() {
-                break;
-            }
-            tokio::time::sleep(tokio::time::Duration::from_secs(
-                get_config().limit.file_push_interval,
-            ))
-            .await;
-        }
+        tokio::time::sleep(tokio::time::Duration::from_secs(
+            get_config().limit.file_push_interval,
+        ))
+        .await;
 
         // check if db is available, skip this iteration to avoid generating
         // orphaned files in object store when db is down
@@ -155,29 +131,6 @@ pub async fn run() -> Result<(), anyhow::Error> {
         // scan wal files
         if let Err(e) = scan_wal_files(tx.clone()).await {
             log::error!("[INGESTER:JOB] Error prepare parquet files: {e}");
-        }
-
-        #[cfg(feature = "enterprise")]
-        {
-            // If draining and no more files to process, we can exit
-            if is_draining {
-                // Check if there are any remaining files to process
-                let processing_count = PROCESSING_FILES.read().await.len();
-                let has_pending_files =
-                    o2_enterprise::enterprise::drain::parquet::check_has_pending_files(
-                        processing_count,
-                    )
-                    .await;
-                if !has_pending_files {
-                    log::info!("[INGESTER:JOB] Draining complete, all files uploaded to S3");
-                    break;
-                } else {
-                    // Backoff to avoid tight loop while draining
-                    tokio::time::sleep(tokio::time::Duration::from_millis(drain_backoff_ms)).await;
-                    // Exponential backoff up to 1 second
-                    drain_backoff_ms = (drain_backoff_ms * 2).min(1000);
-                }
-            }
         }
     }
     log::info!("[INGESTER:JOB] job::files::parquet is stopped");

@@ -12,6 +12,7 @@ import DashboardVariablesScoped from "./dashboardPages/dashboard-variables-scope
 import DashboardQueryVariable from "./dashboardPages/dashboard-query-variable.js";
 import DashboardAutoRun from "./dashboardPages/dashboard-auto-run.js";
 import DashboardLivePreview from "./dashboardPages/dashboard-live-preview.js";
+import DashboardCustomChart from "./dashboardPages/dashboard-custom-chart.js";
 import DashboardPanelDataView from "./dashboardPages/dashboard-panel-data-view.js";
 import ChartTypeSelector from "./dashboardPages/dashboard-chart";
 import DashboardSqlAutocomplete from "./dashboardPages/dashboard-sql-autocomplete";
@@ -31,6 +32,7 @@ import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
 import DashboardFilter from "./dashboardPages/dashboard-filter";
 import DashboardImport from "./dashboardPages/dashboard-import.js";
 import DashboardShareExportPage from "./dashboardPages/dashboard-share-export";
+import { OrgPublicLinksPage, PublicDashboardViewerPage, PublicLinksPanelPage } from "./dashboardPages/dashboard-public-links.js";
 import DashboardPrintPage from "./dashboardPages/dashboard-print";
 import DashboardTvPlaylistPage from "./dashboardPages/dashboard-tv-playlist.js";
 import DashboardTimeRefresh from "./dashboardPages/dashboard-refresh";
@@ -241,6 +243,7 @@ class PageManager {
     this.dashboardQueryVariable = new DashboardQueryVariable(page);
     this.dashboardAutoRun = new DashboardAutoRun(page);
     this.dashboardLivePreview = new DashboardLivePreview(page);
+    this.dashboardCustomChart = new DashboardCustomChart(page, this.dashboardAutoRun);
     this.dashboardPanelDataView = new DashboardPanelDataView(page);
     this.chartTypeSelector = new ChartTypeSelector(page);
     this.dashboardSqlAutocomplete = new DashboardSqlAutocomplete(page);
@@ -258,6 +261,9 @@ class PageManager {
     this.dashboardFilter = new DashboardFilter(page);
     this.dashboardImport = new DashboardImport(page);
     this.dashboardShareExport = new DashboardShareExportPage(page);
+    this.dashboardPublicLinks = new PublicLinksPanelPage(page);
+    this.dashboardPublicLinksList = new OrgPublicLinksPage(page);
+    this.publicDashboardViewer = new PublicDashboardViewerPage(page);
     this.dashboardPrint = new DashboardPrintPage(page);
     this.dashboardTvPlaylist = new DashboardTvPlaylistPage(page);
     this.dashboardTimeRefresh = new DashboardTimeRefresh(page);

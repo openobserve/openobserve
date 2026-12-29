@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <Teleport to="body">
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- hover keeps the pane open; it only listens to keys bubbling from the controls inside, which hold the focus -->
     <div
       v-if="place"
       ref="paneRef"

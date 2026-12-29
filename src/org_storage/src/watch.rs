@@ -46,12 +46,10 @@ pub async fn watch() -> Result<(), anyhow::Error> {
                     continue;
                 };
                 let org_id = entry.org_id.clone();
-                // A failed build replaces the old client too: the org's calls fail, never silently
-                // keep the previous credentials.
-                let provider = crate::build_or_unavailable(&entry).await;
-                log::info!("[org_storage]: received provider info via nats org {org_id}");
-                infra::storage::add_account(&org_id, provider).await;
-                crate::db::update_cached_entry(entry).await;
+                let installed = crate::install_announced(entry).await;
+                log::info!(
+                    "[org_storage]: received provider info via nats org {org_id}, installed: {installed}"
+                );
             }
             Event::Delete(ev) => {
                 let Some(org_id) = ev.key.strip_prefix(OSP_PREFIX).filter(|id| !id.is_empty())

@@ -85,6 +85,7 @@ const REFRESH_STATES: Record<string, ToolsetRefresh> = {
 
 const SIGN_IN_STATES: Record<string, ToolsetSignIn> = {
   reconnect_required: "reconnect",
+  app_changed: "reconnect",
   not_connected: "unconnected",
 };
 

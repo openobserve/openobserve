@@ -58,6 +58,15 @@ describe("toolset form schema and payload", () => {
     expect(issuesOf(values)).toEqual(["mcp.timeout_seconds=assistant.toolsets.form.wholeNumber"]);
   });
 
+  it("accepts a name of 64 characters and rejects 65", () => {
+    const values = toolsetFormDefaults();
+    values.mcp.url = "https://pd.example/mcp";
+    values.name = "a".repeat(64);
+    expect(issuesOf(values)).toEqual([]);
+    values.name = "a".repeat(65);
+    expect(issuesOf(values)).toEqual(["name=aiToolset.nameTooLong"]);
+  });
+
   it("never loads a stored secret into the form", () => {
     const merged = toolsetFormOf(STORED, true);
     expect(merged.mcp.headers).toEqual([

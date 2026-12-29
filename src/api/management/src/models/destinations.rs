@@ -54,6 +54,8 @@ const PLAIN_METADATA_KEYS: &[&str] = &[
     "_index",
     "converted_from_custom",
     "conversion_date",
+    "servicenow_auth",
+    "servicenow_username",
 ];
 
 impl From<meta_dest::Destination> for Destination {
@@ -907,6 +909,21 @@ mod tests {
             }
             _ => panic!("expected Pipeline module"),
         }
+    }
+
+    #[test]
+    fn only_the_servicenow_password_is_hidden_from_a_reader() {
+        let mut metadata: HashMap<String, String> = [
+            ("servicenow_auth", "basic"),
+            ("servicenow_username", "svc-openobserve"),
+            ("servicenow_password", "{{secrets.SN_PW}}"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+        redact_metadata(&mut metadata);
+        assert_eq!(metadata["servicenow_auth"], "basic");
+        assert_eq!(metadata["servicenow_username"], "svc-openobserve");
+        assert_eq!(metadata["servicenow_password"], "");
     }
 
     /// The body `buildSlackAppDestination` and `switchToSlackApp` (web) send.

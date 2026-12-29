@@ -36,7 +36,7 @@ import K8sDrawerMetrics from "./K8sDrawerMetrics.vue";
 import PodDetails from "./PodDetails.vue";
 import NodeDetails from "./NodeDetails.vue";
 import WorkloadDetails from "./WorkloadDetails.vue";
-import { KIND_INFO } from "./kubernetesQueries";
+import { EVENTS_STREAM, KIND_INFO } from "./kubernetesQueries";
 import { detailKindOf, type EventRow } from "./kubernetesEvents";
 import { labelsOf } from "./kubernetesObjects";
 import { encodeDetails, type DetailsRef, type K8sUrlState } from "./kubernetesUrlState";
@@ -65,6 +65,7 @@ const props = defineProps<{
   hasEvents: boolean;
   eventsFailed: boolean;
   eventsScoped: boolean;
+  eventsStream: string | null;
   events: EventRow[] | null;
   range: { start: number; end: number };
   refreshNonce: number;
@@ -243,6 +244,13 @@ const act = (type: K8sAction) => {
   }
   emit("action", type, props.details);
 };
+
+const candidateStreams = computed(() =>
+  t("infra.k8s2.eventsStreamCandidates", {
+    default: raw(EVENTS_STREAM),
+    pattern: raw(`*_${EVENTS_STREAM}`),
+  }),
+);
 
 const showPods = () => emit("navigate", { view: "pods", search: props.details.name });
 </script>
@@ -515,7 +523,7 @@ const showPods = () => emit("navigate", { view: "pods", search: props.details.na
             t("infra.k8s2.drawerEvents")
           }}</OText>
           <OText v-if="!hasEvents" variant="meta" data-test="k8s2-drawer-events-no-stream">{{
-            t("infra.k8s2.drawerEventsNoStream", { stream: raw("k8s_events") })
+            t("infra.k8s2.drawerEventsNoStream", { stream: candidateStreams })
           }}</OText>
           <OText v-else-if="!eventsScoped" variant="meta" data-test="k8s2-drawer-events-unscoped">{{
             t("infra.k8s2.drawerEventsUnscoped")
@@ -528,7 +536,11 @@ const showPods = () => emit("navigate", { view: "pods", search: props.details.na
             v-else-if="!shownEvents.length"
             variant="meta"
             data-test="k8s2-drawer-events-empty"
-            >{{ t("infra.k8s2.drawerEventsEmpty") }}</OText
+            >{{
+              eventsStream === EVENTS_STREAM
+                ? t("infra.k8s2.drawerEventsEmpty")
+                : t("infra.k8s2.drawerEventsEmptyIn", { stream: raw(eventsStream) })
+            }}</OText
           >
           <template v-else>
             <div

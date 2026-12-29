@@ -33,6 +33,7 @@ import type { AiAlertKind } from "@/utils/alerts/prefill/fromAi";
 import { LLM_ERRORS_COLOR, LLM_TRACES_COLOR } from "@/utils/dashboard/colorPalette";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { TRACE_ERRORED_SQL } from "@/plugins/traces/llmTraceOutcome";
+import { spanErrorTextSql } from "@/plugins/traces/utils/traceErrorSummary";
 
 export type LLMPanelType =
   | "stacked-area"
@@ -86,7 +87,7 @@ export interface LLMPanelDef {
   /** Optional row cap for horizontal-bar panels (top N). */
   limit?: number;
   /**
-   * A trace matches when any span has the `seriesSql` value; `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket.
+   * A trace matches when any span has the `seriesSql` value (or the drill's own, when it depends on the stream); `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket.
    * `llmSpans`: the panel reads LLM spans only, so the list matches, dates and fails a trace by its LLM spans.
    */
   drill?: { seriesSql?: string; errored?: true; byTraceStart?: true; llmSpans?: true };
@@ -97,8 +98,24 @@ export interface LLMPanelDef {
 /** The series expressions a drill can select on, shared with the panels. */
 export const MODEL_SERIES_SQL = "gen_ai_response_model";
 const TOOL_SERIES_SQL = "gen_ai_tool_name";
-/** The failing span's status message; a span with none groups under "". */
-export const ERROR_MESSAGE_SQL = "COALESCE(status_message, '')";
+
+export interface ErrorMessageSql {
+  /** A failed span's error text, else its span name; NULL on a span that did not fail. */
+  message: string;
+  /** 1 when the failed span has error text, 0 when `message` is its span name. */
+  described: string;
+}
+
+/** Top errors' message: the span's error text (`spanErrorTextSql`, from the given text columns), else its span name. */
+export function errorMessageSql(textColumns: ReadonlySet<string>): ErrorMessageSql {
+  const text = spanErrorTextSql(textColumns);
+  // The guard keeps the JSON and regex reads to failed spans wherever a drill filters on the expression.
+  const message = text ? `COALESCE(${text}, operation_name)` : "operation_name";
+  return {
+    message: `CASE WHEN span_status = 'ERROR' THEN ${message} END`,
+    described: text ? `CASE WHEN ${text} IS NULL THEN 0 ELSE 1 END` : "0",
+  };
+}
 
 // Time-range pruning is handled by the search engine via the start_time /
 // end_time fields on the request payload — no need to repeat it in WHERE.
@@ -258,20 +275,22 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     titleKey: "aiObservability.panels.topErrors.title",
     type: "error-table",
     layout: { colSpan: 1 },
-    drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true, llmSpans: true },
+    // The message expression depends on the stream's columns, so the table supplies the drill's seriesSql.
+    drill: { errored: true, llmSpans: true },
     query: {
       // An errored child span of an agent trace carries the agent attributes, so it is an LLM span.
       // Ties break on recency, then message, so equal counts keep their order between loads.
       sql: `
         SELECT
-          ${ERROR_MESSAGE_SQL} as message,
+          {{errorMessage}} as message,
+          MAX({{errorDescribed}}) as described,
           MIN(operation_name) as operation,
           approx_distinct(operation_name) as operations,
           approx_distinct(trace_id) as traces,
           MAX(_timestamp) as last_seen
         FROM {{stream}}
         WHERE span_status = 'ERROR' AND ${LLM_SPAN_FILTER}
-        GROUP BY ${ERROR_MESSAGE_SQL}
+        GROUP BY {{errorMessage}}
         ORDER BY traces DESC, last_seen DESC, message
         LIMIT 10
       `,
@@ -389,9 +408,12 @@ export function renderPanelSql(
     agentFilter?: string;
     /** Translated name of the series for usage with no model ({{unattributed}}). */
     unattributedLabel?: string;
+    /** Fills {{errorMessage}} and {{errorDescribed}}; without it a failure is named by its span. */
+    errorMessage?: ErrorMessageSql;
   },
 ): string {
   const marked = sql.includes("{{scope}}");
+  const error = ctx.errorMessage ?? errorMessageSql(new Set());
   const rendered = sql
     .replace(/\{\{stream\}\}/g, () => quoteStream(ctx.stream))
     .replace(/\{\{startTime\}\}/g, String(ctx.startTime))
@@ -402,7 +424,9 @@ export function renderPanelSql(
     .replace(
       /\{\{unattributed\}\}/g,
       () => `'${(ctx.unattributedLabel ?? "Unattributed").replace(/'/g, "''")}'`,
-    );
+    )
+    .replace(/\{\{errorMessage\}\}/g, () => error.message)
+    .replace(/\{\{errorDescribed\}\}/g, () => error.described);
 
   if (!ctx.agentFilter || marked) return compactSql(rendered);
 
@@ -441,37 +465,6 @@ export function compactSql(sql: string): string {
   return sql.replace(/\s+/g, " ").trim();
 }
 
-/**
- * Choose a histogram bucket width that yields roughly 30 buckets across the
- * given window. Mirrors the helper used by KPI sparklines so panels remain
- * visually aligned (same bucket → same x-axis ticks → same tooltips).
- *
- * The breakpoints are chosen so that "Past 15 minutes" → 30 × 30s = 15 min,
- * "Past 1 hour" → 30 × ~2min = ~60 min (rounded to "1 minute" buckets), etc.
- *
- * @param durationMicros window duration in microseconds (endTime - startTime)
- * @returns interval string accepted by DataFusion's `histogram()` function
- *
- * Branch boundaries (strict `<` at each threshold):
- *   duration <  15 min  → "10 seconds"
- *   duration <   1 hr   → "1 minute"
- *   duration <   5 hr   → "5 minutes"
- *   duration <  15 hr   → "15 minutes"
- *   duration <  30 hr   → "30 minutes"
- *   duration <   7.5 d  → "1 hour"
- *   duration <  30 d    → "6 hours"
- *   else                → "1 day"
- *
- * @example
- *   pickInterval(10 * 60 * 1_000_000)     // "10 seconds" (10 min window)
- *   pickInterval(30 * 60 * 1_000_000)     // "1 minute"   (30 min window)
- *   pickInterval(3 * 3600 * 1_000_000)    // "5 minutes"  (3 hr window)
- *   pickInterval(12 * 3600 * 1_000_000)   // "15 minutes" (12 hr window)
- *   pickInterval(24 * 3600 * 1_000_000)   // "30 minutes" (24 hr window)
- *   pickInterval(5 * 86400 * 1_000_000)   // "1 hour"     (5 day window)
- *   pickInterval(14 * 86400 * 1_000_000)  // "6 hours"    (14 day window)
- *   pickInterval(60 * 86400 * 1_000_000)  // "1 day"      (60 day window)
- */
 /** Mirrors `generate_histogram_interval` in histogram_interval.rs so a clicked bar maps back to its range. */
 export function autoHistogramBucketMicros(startMicros: number, endMicros: number): number {
   const HOUR = 3_600_000_000;
@@ -490,19 +483,4 @@ export function autoHistogramBucketMicros(startMicros: number, endMicros: number
   ];
   for (const [atLeast, width] of steps) if (range >= atLeast) return width;
   return 1_000_000;
-}
-
-export function pickInterval(durationMicros: number): string {
-  // Target ~30 buckets across the window — the histogram() arg is chosen
-  // by checking which "round" interval slot the per-bucket width falls in.
-  const seconds = durationMicros / 1_000_000;
-  const target = seconds / 30;
-  if (target < 30) return "10 seconds";
-  if (target < 120) return "1 minute";
-  if (target < 600) return "5 minutes";
-  if (target < 1800) return "15 minutes";
-  if (target < 3600) return "30 minutes";
-  if (target < 21_600) return "1 hour";
-  if (target < 86_400) return "6 hours";
-  return "1 day";
 }

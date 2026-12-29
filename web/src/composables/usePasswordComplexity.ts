@@ -64,7 +64,7 @@ export function usePasswordComplexity() {
   const loaded = computed(() => complexity.value !== null);
   const requirements = computed(() => buildPasswordRequirements(effective.value, t));
 
-  return { complexity: effective, requirements, loaded, loading, error, load };
+  return { complexity: effective, requirements, loaded, error, load };
 }
 
 /** Test seam: drops the module-level cache so each case starts from a known state. */

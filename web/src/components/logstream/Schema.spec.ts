@@ -477,6 +477,20 @@ describe("Schema Component Tests", () => {
       expect(wrapper.vm.isStringFieldType("LargeUtf8")).toBe(true);
     });
 
+    it.each([
+      ["logs", true],
+      ["traces", true],
+      ["metrics", false],
+      ["profiles", false],
+    ])("shows the SDR column on %s: %s", (streamType, shown) => {
+      const w = mount(LogStream, {
+        props: { modelValue: { name: "test-stream", stream_type: streamType } },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      }) as any;
+      expect(w.vm.columns.some((c: any) => c.id === "patterns")).toBe(shown);
+      w.unmount();
+    });
+
     // Test 18: updateDefinedSchemaFields function - removing fields
     it("should update defined schema fields when removing", () => {
       wrapper.vm.indexData.defined_schema_fields = ["field1", "field2", "field3"];
@@ -777,13 +791,6 @@ describe("Schema Component Tests", () => {
 
       const result = wrapper.vm.filterFieldFn(rows, "field@schemaFields");
       expect(result.length).toBe(2);
-    });
-
-    it("should handle empty date value in dateChangeValue", () => {
-      const dateValue = { relativeTimePeriod: "1h" };
-      wrapper.vm.dateChangeValue(dateValue);
-      // Should not add to redDaysList
-      expect(wrapper.vm.redDaysList).toEqual([]);
     });
 
     it("should handle empty stream response in updateStreamResponse", () => {
@@ -3157,15 +3164,6 @@ describe("Schema Component Tests", () => {
         });
       }).not.toThrow();
     });
-
-    it("should handle dateChangeValue with selectedDate but no relativeTimePeriod", () => {
-      // Should not throw even when convertDateToTimestamp fails in jsdom
-      wrapper.vm.dateChangeValue({
-        selectedDate: { from: "2024-06-15", to: "2024-06-16" },
-      });
-      // The function should complete without errors
-      expect(true).toBe(true);
-    });
   });
 
   // ==========================================
@@ -4201,6 +4199,38 @@ describe("Schema Component Tests", () => {
 
       expect(mockUpdateSettings).toHaveBeenCalled();
       expect(mockUpdateSettings.mock.calls[0][3]).not.toHaveProperty("index_all_values");
+    });
+  });
+
+  describe("initialTab", () => {
+    const mountOn = async (extra: Record<string, unknown>) => {
+      const stream = {
+        name: "tab-stream",
+        stream_type: "logs",
+        storage_type: "s3",
+        schema: [{ name: "_timestamp", type: "Int64" }],
+        settings: { extended_retention_days: [] },
+        pattern_associations: [],
+      };
+      mockGetStream.mockResolvedValue(stream);
+      const w = mount(LogStream, {
+        props: { modelValue: stream, ...extra },
+        global: { provide: { store }, plugins: [i18n], stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      return w;
+    };
+
+    it("opens on the tab the caller asks for", async () => {
+      const w = await mountOn({ initialTab: "configuration" });
+      expect(w.vm.activeMainTab).toBe("configuration");
+      w.unmount();
+    });
+
+    it("opens on Schema settings when no tab is asked for and the address names none", async () => {
+      const w = await mountOn({});
+      expect(w.vm.activeMainTab).toBe("schemaSettings");
+      w.unmount();
     });
   });
 });

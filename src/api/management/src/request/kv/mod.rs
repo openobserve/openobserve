@@ -221,7 +221,9 @@ pub async fn list(
 }
 
 fn reserved_key_refused() -> Response {
-    MetaHttpResponse::forbidden("This key is reserved and cannot be read or changed here.")
+    MetaHttpResponse::forbidden(
+        "This key is reserved for OpenObserve features and cannot be read or changed here.",
+    )
 }
 
 /// Internal sample-data state and enterprise-only namespaces share the kv table but not the
@@ -335,9 +337,10 @@ mod tests {
             let (status, body) = send("GET", &format!("/{org}/kv/{uri_key}"), "").await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{uri_key}");
             assert!(
-                body.contains("reserved") && !body.contains("secret"),
+                body.contains("reserved for OpenObserve features") && !body.contains("secret"),
                 "{body}"
             );
+            assert!(!body.contains("alert analysis"), "{body}");
         }
         let (status, body) = send("GET", &format!("/{org}/kv"), "").await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, r#"["cfg/x"]"#));

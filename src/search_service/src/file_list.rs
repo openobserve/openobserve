@@ -12,7 +12,10 @@ use config::{
     metrics::{FILE_LIST_CACHE_HIT_COUNT, FILE_LIST_ID_SELECT_COUNT},
 };
 use hashbrown::HashSet;
-use infra::{errors::Result, file_list as infra_file_list};
+use infra::{
+    errors::Result,
+    file_list::{self as infra_file_list, FileId},
+};
 use rayon::slice::ParallelSliceMut;
 
 use crate::inspector::{SearchInspectorFieldsBuilder, search_inspector_fields};
@@ -90,15 +93,14 @@ pub async fn query_by_ids(
     stream_type: StreamType,
     stream_name: &str,
     time_range: Option<(i64, i64)>,
-    ids: &[i64],
+    ids: &[FileId],
 ) -> Result<Vec<FileKey>> {
     let cfg = get_config();
     FILE_LIST_ID_SELECT_COUNT
         .with_label_values::<&str>(&[])
         .set(ids.len() as i64);
-    let ids_set: HashSet<_> = ids.iter().copied().collect();
-    let (mut files, ids_set) = if cfg.common.local_mode {
-        (Vec::with_capacity(ids.len()), ids_set)
+    let (mut files, ids) = if cfg.common.local_mode {
+        (Vec::with_capacity(ids.len()), ids.to_vec())
     } else {
         let start = std::time::Instant::now();
         let cached_files = match infra_file_list::LOCAL_CACHE
@@ -137,14 +139,15 @@ pub async fn query_by_ids(
         FILE_LIST_CACHE_HIT_COUNT
             .with_label_values::<&str>(&[])
             .set(cached_ids.len() as i64);
-        (
-            cached_files,
-            ids_set.difference(&cached_ids).copied().collect(),
-        )
+        let left_ids = ids
+            .iter()
+            .filter(|file| !cached_ids.contains(&file.id))
+            .cloned()
+            .collect();
+        (cached_files, left_ids)
     };
 
     let start = std::time::Instant::now();
-    let ids: Vec<_> = ids_set.iter().copied().collect();
     let mut db_files = infra_file_list::query_by_ids(&ids, time_range).await?;
     log::info!(
         "{}",
@@ -165,7 +168,11 @@ pub async fn query_by_ids(
         )
     );
     let db_ids: HashSet<_> = db_files.iter().map(|file| file.id).collect();
-    let ids_set = ids_set.difference(&db_ids).copied().collect::<HashSet<_>>();
+    let ids_set: HashSet<_> = ids
+        .iter()
+        .map(|file| file.id)
+        .filter(|id| !db_ids.contains(id))
+        .collect();
     if !ids_set.is_empty() {
         let ids: Vec<_> = ids_set.iter().copied().collect();
         let dumped_files = crate::file_list_dump::query(
@@ -234,7 +241,7 @@ pub async fn query_ids(
     stream_type: StreamType,
     stream_name: &str,
     time_range: (i64, i64),
-) -> Result<Vec<infra_file_list::FileId>> {
+) -> Result<Vec<FileId>> {
     let mut files =
         infra_file_list::query_ids(org_id, stream_type, stream_name, time_range).await?;
     files.extend(

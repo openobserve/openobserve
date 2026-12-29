@@ -197,12 +197,6 @@ describe("TraceDAG", () => {
 
   // -------------------------------------------------------------------------
   describe("Component Mounting & Initialization", () => {
-    it("should mount successfully with valid props", async () => {
-      wrapper = mountDAG();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should show loading state initially before data resolves", () => {
       wrapper = mountDAG();
       expect(wrapper.find('[data-test="traces-trace-dag-loading-container"]').exists()).toBe(true);

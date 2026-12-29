@@ -366,6 +366,11 @@ const ROUTE_OVERRIDES: RouteOverride[] = [
     resource: "dashboards",
     permissions: { POST: "update", DELETE: "update" },
   },
+  {
+    path: /^\/[^/]+\/alerts\/destinations\/[^/]+\/(test|jira\/setup)$/,
+    resource: "destinations",
+    permissions: { POST: "update" },
+  },
   { path: /^\/[^/]+\/pipelines\/backfill$/, resource: "pipelines", permissions: { GET: "list" } },
   {
     path: /^\/[^/]+\/pipelines\/[^/]+\/backfill$/,
@@ -587,9 +592,15 @@ const ROUTE_OVERRIDES: RouteOverride[] = [
     permissions: ITEM_PERMISSIONS,
   },
   {
-    path: /^\/[^/]+\/synthetics\/(agent-setup|agent-tokens(\/.*)?)$/,
+    path: /^\/[^/]+\/synthetics\/agent-setup$/,
     resource: "synthetic_folder",
-    permissions: { GET: "update", POST: "update", PATCH: "update" },
+    permissions: { GET: "update" },
+  },
+  // The server also requires an org admin here, which no role permission grants.
+  {
+    path: /^\/[^/]+\/synthetics\/agent-tokens(\/.*)?$/,
+    resource: null,
+    permissions: { GET: "list", POST: "create", PATCH: "update" },
   },
   {
     path: /^\/[^/]+\/synthetics(\/locations)?$/,

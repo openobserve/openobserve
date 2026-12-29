@@ -26,7 +26,6 @@ vi.mock("@/utils/awsIntegrations", () => ({
   generateCloudFormationURL: vi.fn(
     () => "https://console.aws.amazon.com/cloudformation?stackName=test",
   ),
-  generateDashboardURL: vi.fn(() => "https://example.com/dashboard"),
   awsIntegrations: [],
 }));
 
@@ -183,11 +182,6 @@ describe("AWSIntegrationTile.vue", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();

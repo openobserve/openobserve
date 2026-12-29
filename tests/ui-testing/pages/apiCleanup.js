@@ -491,6 +491,43 @@ class APICleanup {
     }
 
     /**
+     * Read one alert destination and its ETag.
+     * @param {string} name
+     * @returns {Promise<{status: number, etag: string, body: Object}>}
+     */
+    async getAlertDestination(name) {
+        const response = await this._fetch(
+            `${this.baseUrl}/api/${this.org}/alerts/destinations/${encodeURIComponent(name)}`,
+            { method: 'GET', headers: { 'Authorization': this.authHeader } }
+        );
+        const body = await response.json().catch(() => ({}));
+        return { status: response.status, etag: response.headers.get('etag') || '', body };
+    }
+
+    /**
+     * Change a destination's URL through the API, sending the ETag it was read with.
+     * @param {string} name
+     * @param {string} url
+     */
+    async updateAlertDestinationUrl(name, url) {
+        const current = await this.getAlertDestination(name);
+        if (current.status !== 200) {
+            throw new Error(`updateAlertDestinationUrl: read HTTP ${current.status}`);
+        }
+        const response = await this._fetch(
+            `${this.baseUrl}/api/${this.org}/alerts/destinations/${encodeURIComponent(name)}`,
+            {
+                method: 'PUT',
+                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json', 'If-Match': current.etag },
+                body: JSON.stringify({ ...current.body, url })
+            }
+        );
+        if (!response.ok) {
+            throw new Error(`updateAlertDestinationUrl: HTTP ${response.status} — ${await response.text()}`);
+        }
+    }
+
+    /**
      * Delete a single alert destination by name.
      * @param {string} name
      * @returns {Promise<Object>} { code, message }
@@ -960,6 +997,37 @@ class APICleanup {
     }
 
     /**
+     * Create a pipeline from a full payload.
+     * @param {object} payload - Pipeline body
+     * @returns {Promise<string>} The new pipeline id
+     */
+    async createPipelineFromPayload(payload) {
+        const res = await this._fetch(`${this.baseUrl}/api/${this.org}/pipelines`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`createPipelineFromPayload: HTTP ${res.status} — ${await res.text()}`);
+        return (await res.json()).id;
+    }
+
+    /**
+     * Create a composite alert in a folder from a full payload.
+     * @param {string} folderId
+     * @param {object} payload - Composite alert body
+     * @returns {Promise<string>} The new alert id
+     */
+    async createCompositeAlert(folderId, payload) {
+        const res = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts?folder=${folderId}`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`createCompositeAlert: HTTP ${res.status} — ${await res.text()}`);
+        return (await res.json()).id;
+    }
+
+    /**
      * Delete a single pipeline
      * @param {string} pipelineId - The pipeline ID
      * @returns {Promise<Object>} Deletion result
@@ -1065,13 +1133,12 @@ class APICleanup {
 
     /**
      * Publish a public link on a dashboard.
-     * @param {{expiresAt?: number}} [options] - Expiry in microseconds since epoch
-     * @returns {Promise<{id: string, name: string, dashboardId: string}>}
+     * @param {{expiresAt?: number, ranges?: object[], defaultRange?: object}} [options] - Expiry in microseconds since epoch; ranges default to the past hour
+     * @returns {Promise<{id: string, name: string, dashboardId: string, slug: string}>}
      */
-    async createPublicLink(dashboardId, name, { expiresAt = null } = {}) {
-        const range = { type: 'relative', secs: 3600 };
+    async createPublicLink(dashboardId, name, { expiresAt = null, ranges = [{ type: 'relative', secs: 3600 }], defaultRange = ranges[0] } = {}) {
         const payload = {
-            name, visibility: 'public', time_range: { ranges: [range], default: range },
+            name, visibility: 'public', time_range: { ranges, default: defaultRange },
             frozen_variables: {}, refresh_secs: 300, ...(expiresAt ? { expires_at: expiresAt } : {}),
         };
         const response = await this._fetch(`${this.baseUrl}/api/${this.org}/dashboards/${dashboardId}/public_links`, {
@@ -1081,7 +1148,7 @@ class APICleanup {
         });
         if (!response.ok) throw new Error(`createPublicLink: HTTP ${response.status} — ${await response.text()}`);
         const link = await response.json();
-        return { id: link.id, name, dashboardId };
+        return { id: link.id, name, dashboardId, slug: link.slug };
     }
 
     async pausePublicLink(dashboardId, linkId) {
@@ -1098,6 +1165,29 @@ class APICleanup {
             headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
         });
         if (!response.ok) testLogger.error('Failed to delete public link', { linkId, status: response.status });
+    }
+
+    /** Deletes every public link of one dashboard, so none outlives the dashboard it was made on. */
+    async deleteDashboardPublicLinks(dashboardId) {
+        const response = await this._fetch(`${this.baseUrl}/api/${this.org}/dashboards/${dashboardId}/public_links`, {
+            method: 'GET',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+        });
+        if (!response.ok) return testLogger.error('Failed to list public links', { dashboardId, status: response.status });
+        for (const link of (await response.json()).list || []) await this.deletePublicLink(dashboardId, link.id);
+    }
+
+    /** Deletes the org's public links whose name matches any of `patterns` (RegExp). */
+    async cleanupPublicLinks(patterns) {
+        let links = [];
+        try {
+            links = await this.listPublicLinksStrict();
+        } catch (error) {
+            return testLogger.error('Failed to list public links for cleanup', { error: error.message });
+        }
+        const matching = links.filter((link) => patterns.some((pattern) => pattern.test(link.name || '')));
+        for (const link of matching) await this.deletePublicLink(link.dashboard_id, link.id);
+        testLogger.info('Public link cleanup completed', { deleted: matching.length });
     }
 
     /** Every public link of the org with its server-derived status; throws on a failed call. */
@@ -1147,6 +1237,16 @@ class APICleanup {
 
     async publicLinkStatus(linkId) {
         return (await this.listPublicLinksStrict()).find((link) => link.id === linkId)?.status ?? null;
+    }
+
+    // The server turns public dashboards off when ZO_DISK_CACHE_ENABLED=false, which hides every public-link control.
+    async publicDashboardsEnabled() {
+        const response = await this._fetch(`${this.baseUrl}/api/${this.org}/config`, {
+            method: 'GET',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+        });
+        if (!response.ok) throw new Error(`publicDashboardsEnabled: HTTP ${response.status} — ${await response.text()}`);
+        return (await response.json()).public_dashboards_enabled !== false;
     }
 
     /**

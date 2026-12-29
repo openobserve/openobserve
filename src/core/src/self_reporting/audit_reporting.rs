@@ -116,14 +116,13 @@ where
     }
 
     // Never return Err below: each failed destination requeues only for itself.
-    let body = request
-        .data
-        .as_ref()
-        .and_then(|data| without_creds_fetches(&data.data));
     if pending != Pending::Local
-        && let Some(body) = body
         && !settings.url.is_empty()
         && !settings.creds.is_empty()
+        && let Some(body) = request
+            .data
+            .as_ref()
+            .and_then(|data| without_creds_fetches(&data.data))
     {
         spawn_remote_post(settings.clone(), body);
     }

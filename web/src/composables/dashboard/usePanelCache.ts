@@ -39,7 +39,7 @@
 
 import { toRaw } from "vue";
 import { hashKey } from "@tanstack/vue-query";
-import { queryClient } from "@/composables/query/queryClient";
+import { onQueryPurge, queryClient } from "@/composables/query/queryClient";
 import { idbPersister, IDB_PREFIX } from "@/composables/query/persisters";
 import {
   cacheAllRecords,
@@ -49,6 +49,9 @@ import {
 } from "@/composables/query/idbStorage";
 import { PANEL_GC_TIME } from "@/composables/query/cachePolicy";
 import { panelKeys } from "./panel.querykeys";
+
+const isPrimitive = (value: unknown) =>
+  value === null || (typeof value !== "object" && typeof value !== "function");
 
 /**
  * Strip Vue's reactive proxies so structured clone can take the value.
@@ -67,6 +70,9 @@ const toStorable = <T>(value: T, seen = new WeakMap<object, any>()): T => {
   if (value === null || typeof value !== "object") return value;
 
   const raw = toRaw(value as object);
+  // Arrays of primitives, such as a series' [time, value] pairs, hold no proxy and panel state replaces
+  // rather than changes them, so they are shared: copying millions of pairs is the long task.
+  if (Array.isArray(raw) && raw.every(isPrimitive)) return raw as T;
 
   // Result sets repeat the same series object across partitions; without this
   // a shared child is copied once per reference.
@@ -125,6 +131,13 @@ const isPanelKey = (key: readonly unknown[]) => key[0] === "org" && key[2] === "
 // Matches the persisted form of every panel key, any org: the persister keys
 // storage by the hashed array, so `"panels"` sits at the third position.
 const PERSISTED_PANEL_KEY = /^\["org",("(?:[^"\\]|\\.)*"|null),"panels"/;
+
+// Writes still waiting when an org's cache is purged would put its panels back on disk.
+const pendingPersists = new Map<string, ReturnType<typeof setTimeout>>();
+onQueryPurge(() => {
+  for (const timer of pendingPersists.values()) clearTimeout(timer);
+  pendingPersists.clear();
+});
 
 window._o2_removeDashboardCache = async (): Promise<void> => {
   try {
@@ -209,6 +222,22 @@ export const usePanelCache = (
 
   const queryKey = panelKeys.result(org, folderId, dashboardId, panelId);
 
+  const persistKey = hashKey(queryKey);
+  // IndexedDB clones the whole result on write, so it gets its own task, which writes the entry the panel
+  // holds when it runs: an older save never overwrites a newer one.
+  const persistSoon = () => {
+    if (pendingPersists.has(persistKey)) return;
+    const timer = setTimeout(async () => {
+      pendingPersists.delete(persistKey);
+      try {
+        await idbPersister.persistQueryByKey?.(queryKey as any, queryClient);
+      } catch (error) {
+        console.error("Error saving panel cache:", error);
+      }
+    }, 0);
+    pendingPersists.set(persistKey, timer);
+  };
+
   const savePanelCache = async (key: any, data: any, cacheTimeRange: any): Promise<void> => {
     try {
       const entry = toStorable<PanelCacheEntry>({
@@ -223,7 +252,7 @@ export const usePanelCache = (
       // which would collect a panel result on the app's ordinary schedule.
       queryClient.setQueryDefaults(queryKey, panelEntryOptions as any);
       queryClient.setQueryData(queryKey, entry);
-      await idbPersister.persistQueryByKey?.(queryKey as any, queryClient);
+      persistSoon();
     } catch (error) {
       console.error("Error saving panel cache:", error);
     }

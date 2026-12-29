@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::{Arc, LazyLock, Mutex},
 };
@@ -29,12 +30,14 @@ use config::{
         function::Transform,
         pipeline::Pipeline,
         search::Request as SearchRequest,
-        stream::{SecuritySourceSetting, StreamType, UpdateStreamSettings},
+        stream::{SecuritySourceSetting, StreamSettings, StreamType, UpdateStreamSettings},
     },
-    utils::{sql::quote_identifier, time::now_micros},
+    utils::{flatten::format_label_name_cow, sql::quote_identifier, time::now_micros},
 };
+use infra::schema::FieldsAdded;
 use o2_enterprise::enterprise::security::{
     ocsf::severity::{SeveritySql, severity_sql},
+    sigma::{catalog::OCSF_NATIVE, compile::INGEST_FLATTEN_LEVEL},
     sources::{
         activity::{
             ACTIVITY_LOOKBACK_US, Activity, needs_recount_for, newest_timestamp, record_recount,
@@ -44,15 +47,17 @@ use o2_enterprise::enterprise::security::{
             AttachConfig, AttachError, AttachErrorCode, AttachPlan, DetachPlan, DetachSkip,
             ExtendPlan, FunctionPlan, StreamForChecks, attached_setting, detach_target,
             detached_setting, entity_program, find_pack, function_name, new_pipeline, offered_pack,
-            our_node, pick_winner, pipeline_id, plan_attach, plan_detach, plan_extend,
-            plan_function, pre_attach_checks, realtime_pipelines_for, setting_function_name,
+            our_node, overwritten_columns, pick_winner, pipeline_id, plan_attach, plan_detach,
+            plan_extend, plan_function, pre_attach_checks, realtime_pipelines_for,
+            setting_function_name,
         },
         catalog::{source_type, source_types},
         classify::{Classification, best_match, is_security_source},
         listing::{SourceListing, StreamInput, build_listing},
         selection::{
             CLASSIFIER_ACTOR, ClassifyCandidate, ClassifyMemo, StreamRef, StreamVerdict,
-            classify_queue, judge_stream, manual_type_update, unmatched_verdict, verdict_update,
+            classify_queue, judge_stream, manual_type_update, source_reason, unmatched_verdict,
+            verdict_update,
         },
     },
 };
@@ -74,6 +79,7 @@ use openobserve_core::{
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use utoipa::ToSchema;
 
 use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -82,6 +88,12 @@ const SAMPLE_ROWS: i64 = 30;
 /// A day, so a source that is quiet this hour still classifies from its rows.
 const SAMPLE_WINDOW_US: i64 = 24 * 3_600_000_000;
 const CONCURRENCY: usize = 2;
+/// Most columns one request may add; a Sigma rule reads far fewer.
+const MAX_NEW_COLUMNS: usize = 50;
+const MAX_COLUMN_NAME_CHARS: usize = 256;
+/// The types the Sigma compiler creates a rule's unseen columns with.
+const COLUMN_TYPES: [&str; 2] = ["Utf8", "Int64"];
+const NOT_A_SOURCE: &str = "Columns can be added only to a Security source";
 
 /// What this node last learned per (org, stream), so a classify pass skips settled streams.
 static CLASSIFY_MEMO: LazyLock<Mutex<HashMap<(String, String), ClassifyMemo>>> =
@@ -177,7 +189,7 @@ pub struct SourceTypeResponse {
     pub setting: SecuritySourceSetting,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct SourcesResponse {
     #[serde(flatten)]
     pub listing: SourceListing,
@@ -185,6 +197,84 @@ pub struct SourcesResponse {
     pub streams_readable: bool,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ColumnsRequest {
+    pub fields: Vec<ColumnField>,
+}
+
+/// A column a detection reads, with the dotted event path it holds when the compiler knows it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ColumnField {
+    pub name: String,
+    pub r#type: String,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct ColumnsResponse {
+    pub added: Vec<String>,
+    /// Already in the schema, so left as they are.
+    pub present: Vec<String>,
+    /// Owned by ingestion, so never created here.
+    pub reserved: Vec<String>,
+}
+
+/// Why a stream's settings rule out adding a request's columns.
+#[derive(Debug, PartialEq)]
+enum ColumnRefusal {
+    NotASource,
+    /// Columns a user-defined schema would pack into the catch-all field instead of filling.
+    OutsideUds(Vec<String>),
+    /// Columns nested deeper than the stream flattens, which ingestion keeps inside a parent.
+    TooDeep {
+        names: Vec<String>,
+        level: u32,
+    },
+}
+
+impl ColumnRefusal {
+    fn response(self, stream_name: &str) -> Response {
+        match self {
+            Self::NotASource => MetaHttpResponse::forbidden(NOT_A_SOURCE),
+            Self::OutsideUds(names) => MetaHttpResponse::conflict(format!(
+                "Stream {stream_name} stores only its user-defined schema fields, so ingestion \
+                 would never fill {}; add them to its user-defined schema first",
+                names.join(", ")
+            )),
+            Self::TooDeep { names, level } => MetaHttpResponse::bad_request(format!(
+                "Stream {stream_name} flattens nested fields only {level} levels deep, so \
+                 ingestion keeps {} inside a parent field's JSON and never fills them; raise its \
+                 flatten level to {INGEST_FLATTEN_LEVEL} first",
+                names.join(", ")
+            )),
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/security/sources",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "ListSecuritySources",
+    summary = "Streams as Security sources",
+    description = "Every stream the caller can read with its Security source state, source type, attached OCSF pack, health and recent activity, plus undecided suggestions and pack notices",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = SourcesResponse),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
+            "category": "security",
+            "description": "Security sources overview: each log stream's Security source state, source type, health and recent activity; the streams the investigation tools' `plans` name"
+        }))
+    ),
+)]
 pub async fn list_sources(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -346,7 +436,9 @@ pub async fn attach_pack(
     let lock = stream_lock(&org_id, &stream_name);
     let _guard = lock.lock().await;
     match attach(&org_id, &user_id, &stream_name, req).await {
-        Ok(res) => Json(res).into_response(),
+        Ok(res) => config::meta::audit::AuditChange::default()
+            .if_changed(!res.dry_run)
+            .attach(Json(res).into_response()),
         Err(resp) => resp,
     }
 }
@@ -380,7 +472,7 @@ pub async fn get_source_schema(
         "type".to_string(),
         "logs".to_string(),
     )]));
-    crate::request::stream::schema(Path((org_id, stream_name)), query).await
+    crate::request::stream::schema(Path((org_id, stream_name)), Headers(user_email), query).await
 }
 
 pub async fn set_inclusion(
@@ -444,6 +536,57 @@ pub async fn set_source_type(
         Ok(setting) => Json(SourceTypeResponse { setting }).into_response(),
         Err(resp) => resp,
     }
+}
+
+/// Creates the columns a detection reads before any event carries them, on a Security source only.
+pub async fn add_columns(
+    Path((org_id, stream_name)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(req): Json<ColumnsRequest>,
+) -> Response {
+    let user_id = user_email.user_id;
+    if let Err(denied) = require(&org_id, &user_id, "POST").await {
+        return denied;
+    }
+    let fields = match checked_columns(req.fields) {
+        Ok(fields) => fields,
+        Err(message) => return MetaHttpResponse::bad_request(message),
+    };
+    let Some(settings) = infra::schema::get_settings(&org_id, &stream_name, StreamType::Logs).await
+    else {
+        return MetaHttpResponse::not_found("Stream not found");
+    };
+    let (wanted, reserved) = plan_columns(fields);
+    if let Some(refusal) = column_refusal(&settings, &wanted) {
+        return refusal.response(&stream_name);
+    }
+    if let Err(denied) = super::guard_stream_reads(&org_id, &user_id, [stream_name.as_str()]).await
+    {
+        return denied;
+    }
+    let arrow_fields: Vec<arrow_schema::Field> = wanted
+        .iter()
+        .map(|f| arrow_schema::Field::new(&f.name, column_type(&f.r#type), true))
+        .collect();
+    // The cached settings may be stale, so the locked write judges the stored ones again.
+    let locked = db::schema::add_missing_fields(
+        &org_id,
+        &stream_name,
+        StreamType::Logs,
+        arrow_fields,
+        stored_refusal(wanted.clone()),
+    )
+    .await;
+    let added = match locked {
+        Ok(FieldsAdded::Done { added, .. }) => added,
+        Ok(FieldsAdded::Refused(refusal)) => return refusal.response(&stream_name),
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    if !added.is_empty() {
+        // The watcher refreshes the cache later; the detection is validated against it right away.
+        schema::refresh_local_stream_cache(&org_id, &stream_name, StreamType::Logs).await;
+    }
+    Json(column_outcome(wanted, reserved, &added)).into_response()
 }
 
 async fn require(org_id: &str, user_id: &str, method: &str) -> Result<(), Response> {
@@ -859,6 +1002,144 @@ fn all_values_indexed(setting: Option<&SecuritySourceSetting>) -> Option<bool> {
     o2_enterprise::enterprise::security::streams::admits_security_read(setting).then_some(true)
 }
 
+/// The request's columns, deduplicated, with each type in its canonical spelling.
+/// A name asked for twice with different types is refused, since either choice would be a guess.
+fn checked_columns(fields: Vec<ColumnField>) -> Result<Vec<ColumnField>, String> {
+    if fields.len() > MAX_NEW_COLUMNS {
+        return Err(format!(
+            "At most {MAX_NEW_COLUMNS} columns can be added at once"
+        ));
+    }
+    let mut out: Vec<ColumnField> = Vec::with_capacity(fields.len());
+    for field in fields {
+        // The stored name must be the one the detection SQL reads, so no rewrite is accepted.
+        let valid = !field.name.is_empty()
+            && field.name.chars().count() <= MAX_COLUMN_NAME_CHARS
+            && matches!(format_label_name_cow(&field.name), Cow::Borrowed(_));
+        if !valid {
+            return Err(format!("Invalid column name {:?}", field.name));
+        }
+        let Some(data_type) = COLUMN_TYPES
+            .iter()
+            .find(|t| t.eq_ignore_ascii_case(&field.r#type))
+        else {
+            return Err(format!(
+                "Column {} has unsupported type {:?}",
+                field.name, field.r#type
+            ));
+        };
+        match out.iter_mut().find(|f| f.name == field.name) {
+            Some(seen) if seen.r#type != *data_type => {
+                return Err(format!(
+                    "Column {} is asked for as both {} and {data_type}",
+                    field.name, seen.r#type
+                ));
+            }
+            // Two paths for one column leave its depth unknown, and an unknown depth is allowed.
+            Some(seen) if seen.path != field.path => seen.path = None,
+            Some(_) => {}
+            None => out.push(ColumnField {
+                name: field.name,
+                r#type: data_type.to_string(),
+                path: field.path,
+            }),
+        }
+    }
+    Ok(out)
+}
+
+/// Splits checked columns into those to ensure and the names ingestion owns, which stay as they
+/// are.
+fn plan_columns(fields: Vec<ColumnField>) -> (Vec<ColumnField>, Vec<String>) {
+    let (reserved, wanted): (Vec<ColumnField>, Vec<ColumnField>) = fields
+        .into_iter()
+        .partition(|f| config::is_uds_internal_column(&f.name));
+    (wanted, reserved.into_iter().map(|f| f.name).collect())
+}
+
+/// The refusal the stream's settings give the wanted columns, if any.
+fn column_refusal(settings: &StreamSettings, wanted: &[ColumnField]) -> Option<ColumnRefusal> {
+    // Without the Streams update grant, this route may only shape what Security already reads.
+    if source_reason(settings.security.as_ref()).is_none() {
+        return Some(ColumnRefusal::NotASource);
+    }
+    let uncovered = outside_uds(&settings.defined_schema_fields, wanted);
+    if !uncovered.is_empty() {
+        return Some(ColumnRefusal::OutsideUds(uncovered));
+    }
+    let level = settings
+        .flatten_level
+        .filter(|level| *level > 0)
+        .map_or(config::get_config().limit.ingest_flatten_level, |level| {
+            level as u32
+        });
+    let names = too_deep(level, wanted);
+    (!names.is_empty()).then_some(ColumnRefusal::TooDeep { names, level })
+}
+
+/// [column_refusal] judged on the settings a locked schema row stores.
+fn stored_refusal(
+    wanted: Vec<ColumnField>,
+) -> impl FnOnce(&arrow_schema::Schema) -> Option<ColumnRefusal> + Send + 'static {
+    move |schema| {
+        let settings = infra::schema::unwrap_stream_settings(schema).unwrap_or_default();
+        column_refusal(&settings, &wanted)
+    }
+}
+
+/// Wanted columns a user-defined schema would pack into the catch-all field instead of filling.
+fn outside_uds(defined_schema_fields: &[String], wanted: &[ColumnField]) -> Vec<String> {
+    if defined_schema_fields.is_empty() {
+        return Vec::new();
+    }
+    let kept = schema::effective_uds_fields(StreamType::Logs, defined_schema_fields);
+    wanted
+        .iter()
+        .filter(|f| !kept.contains(&f.name))
+        .map(|f| f.name.clone())
+        .collect()
+}
+
+/// Wanted columns whose event path nests deeper than the stream's flatten level (0 is unlimited).
+fn too_deep(level: u32, wanted: &[ColumnField]) -> Vec<String> {
+    // The compiler never reads a column nested deeper than its own level.
+    if level == 0 || level as usize >= INGEST_FLATTEN_LEVEL {
+        return Vec::new();
+    }
+    // A name's underscores may belong to one flat key, so only a known path proves the nesting.
+    let nested_deeper =
+        |path: &str| path.split('.').filter(|s| !s.is_empty()).count() > level as usize;
+    wanted
+        .iter()
+        .filter(|f| f.path.as_deref().is_some_and(nested_deeper))
+        .map(|f| f.name.clone())
+        .collect()
+}
+
+fn column_type(name: &str) -> arrow_schema::DataType {
+    if name == "Int64" {
+        arrow_schema::DataType::Int64
+    } else {
+        arrow_schema::DataType::Utf8
+    }
+}
+
+/// Reports every wanted column as added by this request or already present.
+fn column_outcome(
+    wanted: Vec<ColumnField>,
+    reserved: Vec<String>,
+    added: &[arrow_schema::Field],
+) -> ColumnsResponse {
+    let (added_now, present): (Vec<ColumnField>, Vec<ColumnField>) = wanted
+        .into_iter()
+        .partition(|f| added.iter().any(|a| a.name() == &f.name));
+    ColumnsResponse {
+        added: added_now.into_iter().map(|f| f.name).collect(),
+        present: present.into_iter().map(|f| f.name).collect(),
+        reserved,
+    }
+}
+
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -887,10 +1168,12 @@ async fn attach(
         _ => offered_pack(&source_type),
     }
     .ok_or_else(|| {
-        conflict(AttachError::new(
-            AttachErrorCode::UnknownPack,
-            "Unknown OCSF pack",
-        ))
+        let message = if source_type == OCSF_NATIVE {
+            "This stream is already OCSF, so it needs no pack"
+        } else {
+            "Unknown OCSF pack"
+        };
+        conflict(AttachError::new(AttachErrorCode::UnknownPack, message))
     })?;
 
     for (object_type, method) in [
@@ -958,7 +1241,7 @@ async fn attach(
         .await
         .ok()
         .map(|f| f.function);
-    let plan = plan_attach(
+    let mut plan = plan_attach(
         pack,
         stream_name,
         stored.as_deref(),
@@ -968,6 +1251,11 @@ async fn attach(
     )
     .map_err(conflict)?;
     if req.dry_run {
+        let schema = infra::schema::get(org_id, stream_name, StreamType::Logs)
+            .await
+            .map_err(|e| MetaHttpResponse::internal_error(e.to_string()))?;
+        let columns: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
+        plan.overwrites = overwritten_columns(pack, &columns);
         return Ok(AttachResponse {
             setting: planned,
             pipeline_id: plan.pipeline_id.clone(),
@@ -1624,6 +1912,188 @@ mod tests {
         }
     }
 
+    fn column(name: &str, data_type: &str) -> ColumnField {
+        ColumnField {
+            name: name.to_string(),
+            r#type: data_type.to_string(),
+            path: None,
+        }
+    }
+
+    fn column_at(name: &str, path: &str) -> ColumnField {
+        ColumnField {
+            path: Some(path.to_string()),
+            ..column(name, "Utf8")
+        }
+    }
+
+    #[test]
+    fn test_checked_columns_refuse_names_the_stream_would_rewrite() {
+        for name in ["", "EventID", "process.name", "a b", &"x".repeat(257)] {
+            assert!(
+                checked_columns(vec![column(name, "Utf8")]).is_err(),
+                "{name:?}"
+            );
+        }
+        assert!(checked_columns(vec![column("event_id", "Utf8")]).is_ok());
+    }
+
+    #[test]
+    fn test_checked_columns_accept_only_the_compilers_types() {
+        for data_type in ["Float64", "Boolean", "Binary", "", "Utf8; DROP"] {
+            assert!(
+                checked_columns(vec![column("x", data_type)]).is_err(),
+                "{data_type:?}"
+            );
+        }
+        let checked = checked_columns(vec![
+            column("a", "utf8"),
+            column("b", "INT64"),
+            column("a", "Utf8"),
+        ])
+        .unwrap();
+        let types: Vec<(&str, &str)> = checked
+            .iter()
+            .map(|f| (f.name.as_str(), f.r#type.as_str()))
+            .collect();
+        assert_eq!(types, [("a", "Utf8"), ("b", "Int64")]);
+    }
+
+    #[test]
+    fn test_checked_columns_cap_one_request() {
+        let many: Vec<ColumnField> = (0..=MAX_NEW_COLUMNS)
+            .map(|i| column(&format!("c{i}"), "Utf8"))
+            .collect();
+        assert!(checked_columns(many[..MAX_NEW_COLUMNS].to_vec()).is_ok());
+        assert!(checked_columns(many).is_err());
+    }
+
+    #[test]
+    fn test_checked_columns_refuse_one_name_with_two_types() {
+        let refused = checked_columns(vec![
+            column("event_id", "Utf8"),
+            column("event_id", "Int64"),
+        ]);
+        assert!(refused.is_err(), "{refused:?}");
+        let refused = checked_columns(vec![
+            column("event_id", "Int64"),
+            column("event_id", "utf8"),
+        ]);
+        assert!(refused.is_err(), "{refused:?}");
+    }
+
+    #[test]
+    fn test_plan_columns_sets_aside_every_column_ingestion_owns() {
+        let all = config::get_config().common.column_all.clone();
+        let (wanted, reserved) = plan_columns(vec![
+            column(config::TIMESTAMP_COL_NAME, "Int64"),
+            column(config::ALL_VALUES_COL_NAME, "Utf8"),
+            column(&all, "Int64"),
+            column("event_id", "Int64"),
+        ]);
+        let wanted: Vec<&str> = wanted.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(wanted, ["event_id"]);
+        assert_eq!(
+            reserved,
+            [
+                config::TIMESTAMP_COL_NAME.to_string(),
+                config::ALL_VALUES_COL_NAME.to_string(),
+                all
+            ]
+        );
+    }
+
+    #[test]
+    fn test_outside_uds_names_columns_ingestion_would_pack_away() {
+        let wanted = vec![column("message", "Utf8"), column("eventtype", "Utf8")];
+        assert!(outside_uds(&[], &wanted).is_empty());
+        assert_eq!(
+            outside_uds(&["message".to_string()], &wanted),
+            ["eventtype".to_string()]
+        );
+        let both = ["message".to_string(), "eventtype".to_string()];
+        assert!(outside_uds(&both, &wanted).is_empty());
+    }
+
+    #[test]
+    fn test_columns_deeper_than_a_low_flatten_level_are_refused() {
+        let wanted = vec![
+            column_at("eventtype", "eventType"),
+            column_at("user_name", "user.name"),
+            column_at("actor_user_name", "actor.user.name"),
+        ];
+        assert_eq!(too_deep(1, &wanted), ["user_name", "actor_user_name"]);
+        assert_eq!(too_deep(2, &wanted), ["actor_user_name"]);
+        assert!(too_deep(0, &wanted).is_empty(), "0 flattens every level");
+        assert!(too_deep(3, &wanted).is_empty());
+        let settings = StreamSettings {
+            flatten_level: Some(1),
+            security: Some(SecuritySourceSetting {
+                source_type: "aws_cloudtrail".to_string(),
+                included: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let refusal = column_refusal(&settings, &wanted);
+        assert!(
+            matches!(&refusal, Some(ColumnRefusal::TooDeep { level: 1, names }) if names.len() == 2),
+            "{refusal:?}"
+        );
+        assert_eq!(
+            refusal.unwrap().response("web").status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn test_flat_names_with_underscores_are_never_judged_too_deep() {
+        let flat = vec![
+            column("user_name", "Utf8"),
+            column_at("actor_user_name", "actor_user_name"),
+        ];
+        assert!(too_deep(1, &flat).is_empty());
+        let settings = StreamSettings {
+            flatten_level: Some(1),
+            security: Some(SecuritySourceSetting {
+                source_type: "aws_cloudtrail".to_string(),
+                included: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(column_refusal(&settings, &flat), None);
+        let twice = checked_columns(vec![
+            column_at("user_name", "user.name"),
+            column_at("user_name", "user_name"),
+        ])
+        .unwrap();
+        assert_eq!(twice[0].path, None, "two paths leave the depth unknown");
+        assert!(too_deep(1, &twice).is_empty());
+    }
+
+    #[test]
+    fn test_column_outcome_reports_only_what_the_write_added() {
+        let added = [arrow_schema::Field::new(
+            "event_id",
+            arrow_schema::DataType::Int64,
+            true,
+        )];
+        let outcome = column_outcome(
+            vec![column("event_id", "Int64"), column("message", "Utf8")],
+            vec!["_timestamp".to_string()],
+            &added,
+        );
+        assert_eq!(
+            outcome,
+            ColumnsResponse {
+                added: vec!["event_id".to_string()],
+                present: vec!["message".to_string()],
+                reserved: vec!["_timestamp".to_string()],
+            }
+        );
+    }
+
     #[test]
     fn test_stream_lock_is_shared_per_stream() {
         let a = stream_lock("o", "s");
@@ -1778,6 +2248,11 @@ mod tests {
                 })),
             )
             .await;
+            let change = resp.extensions().get::<config::meta::audit::AuditChange>();
+            assert!(
+                change.is_some_and(|c| c.unchanged),
+                "a dry run is no change"
+            );
             let (status, body) = body_json(resp).await;
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(body["dry_run"], true);
@@ -1788,6 +2263,50 @@ mod tests {
             assert_eq!(body["plan"]["ocsf_classes"], serde_json::json!([0]));
             assert_eq!(functions_and_pipelines(&org).await, (0, 0));
             assert!(stored(&org).await.is_none_or(|s| s.pack_id.is_empty()));
+        }
+
+        #[tokio::test]
+        async fn test_a_dry_run_lists_the_stream_columns_the_pack_writes_over() {
+            let (org, user) = org_with_stream(&["GET", "POST"]).await;
+            openobserve_core::authz::fake_checker().grant_read(
+                &user,
+                &openobserve_core::authz::TypedStream {
+                    org_id: org.clone(),
+                    stream_type: StreamType::Logs,
+                    name: "fw".to_string(),
+                },
+            );
+            let fields = ["message", "severity"].map(|name| StreamField {
+                name: name.to_string(),
+                r#type: "Utf8".to_string(),
+            });
+            let created = stream::create_stream(
+                &org,
+                "fw",
+                StreamType::Logs,
+                StreamCreate {
+                    fields: fields.to_vec(),
+                    settings: StreamSettings::default(),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(created.status(), StatusCode::OK);
+            let resp = attach_pack(
+                Path((org.clone(), "fw".to_string())),
+                as_user(&user),
+                Some(Json(AttachRequest {
+                    dry_run: true,
+                    ..entity_pack()
+                })),
+            )
+            .await;
+            let (status, body) = body_json(resp).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(
+                body["plan"]["overwrites"],
+                serde_json::json!([{"column": "severity", "moves_to": "unmapped_severity"}])
+            );
         }
 
         #[tokio::test]
@@ -2120,6 +2639,360 @@ mod tests {
             assert_status(resp, StatusCode::BAD_REQUEST).await;
             assert_eq!(functions_and_pipelines(&org).await, before);
             assert_eq!(before, (0, 0));
+        }
+
+        async fn add(org: &str, user: &str, fields: Value) -> (StatusCode, Value) {
+            add_to(org, user, "web", fields).await
+        }
+
+        async fn add_to(org: &str, user: &str, stream: &str, fields: Value) -> (StatusCode, Value) {
+            let req: ColumnsRequest =
+                serde_json::from_value(serde_json::json!({ "fields": fields })).unwrap();
+            body_json(
+                add_columns(
+                    Path((org.to_string(), stream.to_string())),
+                    as_user(user),
+                    Json(req),
+                )
+                .await,
+            )
+            .await
+        }
+
+        fn included() -> SecuritySourceSetting {
+            SecuritySourceSetting {
+                included: Some(true),
+                ..Default::default()
+            }
+        }
+
+        async fn included_web(security: &[&'static str]) -> (String, String) {
+            let (org, user) = org_with_stream(security).await;
+            write_security(
+                &org,
+                "web",
+                SecuritySourceSetting {
+                    included: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await;
+            (org, user)
+        }
+
+        async fn has_column(org: &str, name: &str) -> bool {
+            for _ in 0..100 {
+                let schema = infra::schema::get(org, "web", StreamType::Logs)
+                    .await
+                    .unwrap();
+                if schema.field_with_name(name).is_ok() {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            false
+        }
+
+        #[tokio::test]
+        async fn test_adding_columns_needs_the_security_author_grant() {
+            let (org, user) = included_web(&["GET", "PUT"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([{"name": "event_id", "type": "Int64"}]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        }
+
+        #[tokio::test]
+        async fn test_columns_are_added_only_to_a_security_source() {
+            let (org, user) = org_with_stream(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([{"name": "event_id", "type": "Int64"}]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name("event_id").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_an_invalid_column_is_refused_and_nothing_is_added() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([
+                    {"name": "event_id", "type": "Int64"},
+                    {"name": "Bad Name", "type": "Utf8"}
+                ]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name("event_id").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_existing_and_reserved_columns_are_a_no_op() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([
+                    {"name": "message", "type": "Utf8"},
+                    {"name": "_timestamp", "type": "Int64"}
+                ]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["added"], serde_json::json!([]));
+            assert_eq!(body["present"], serde_json::json!(["message"]));
+            assert_eq!(body["reserved"], serde_json::json!(["_timestamp"]));
+        }
+
+        #[tokio::test]
+        async fn test_an_author_adds_a_security_sources_new_columns() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([
+                    {"name": "event_id", "type": "Int64"},
+                    {"name": "process_name", "type": "Utf8"},
+                    {"name": "message", "type": "Utf8"}
+                ]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(
+                body["added"],
+                serde_json::json!(["event_id", "process_name"])
+            );
+            assert_eq!(body["present"], serde_json::json!(["message"]));
+            assert!(has_column(&org, "event_id").await);
+            assert!(has_column(&org, "process_name").await);
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert_eq!(
+                schema.field_with_name("event_id").unwrap().data_type(),
+                &arrow_schema::DataType::Int64
+            );
+        }
+
+        #[tokio::test]
+        async fn test_security_read_alone_admits_an_included_source() {
+            let (org, user) = org_with_stream(&["GET", "POST"]).await;
+            unread_stream(&org, "edr").await;
+            write_security(&org, "edr", included()).await;
+            let fields = serde_json::json!([{"name": "event_id", "type": "Int64"}]);
+            let (status, body) = add_to(&org, &user, "edr", fields).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["added"], serde_json::json!(["event_id"]));
+        }
+
+        #[tokio::test]
+        async fn test_an_author_who_cannot_read_the_source_is_refused() {
+            let (org, user) = org_with_stream(&["GET", "POST"]).await;
+            unread_stream(&org, "edr").await;
+            // A classifier verdict makes a source but admits no Security reader, so only stream
+            // RBAC could let this author read it.
+            write_security(
+                &org,
+                "edr",
+                SecuritySourceSetting {
+                    source_type: "linux_auth".to_string(),
+                    verdict: Some(config::meta::stream::SecurityVerdict::Auto),
+                    confidence: 0.9,
+                    ..Default::default()
+                },
+            )
+            .await;
+            let fields = serde_json::json!([{"name": "event_id", "type": "Int64"}]);
+            let (status, body) = add_to(&org, &user, "edr", fields).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            let schema = infra::schema::get(&org, "edr", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name("event_id").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_a_column_outside_the_user_defined_schema_is_refused() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let uds = UpdateStreamSettings {
+                defined_schema_fields: config::meta::stream::UpdateSettingsWrapper {
+                    add: vec!["message".to_string()],
+                    remove: Vec::new(),
+                },
+                ..Default::default()
+            };
+            stream::update_stream_settings(&org, "web", StreamType::Logs, uds)
+                .await
+                .unwrap();
+            for _ in 0..100 {
+                let settings = infra::schema::get_settings(&org, "web", StreamType::Logs).await;
+                if settings.is_some_and(|s| !s.defined_schema_fields.is_empty()) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([{"name": "eventtype", "type": "Utf8"}]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            assert!(
+                body["message"].as_str().unwrap().contains("eventtype"),
+                "{body}"
+            );
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name("eventtype").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_an_existing_column_keeps_its_type() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([{"name": "message", "type": "Int64"}]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["present"], serde_json::json!(["message"]));
+            let schema = infra::schema::get(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert_eq!(
+                schema.field_with_name("message").unwrap().data_type(),
+                &arrow_schema::DataType::Utf8
+            );
+        }
+
+        #[tokio::test]
+        async fn test_adding_columns_leaves_the_stream_settings_alone() {
+            let (org, user) = included_web(&["GET", "POST"]).await;
+            let before = infra::schema::get_settings(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            let (status, body) = add(
+                &org,
+                &user,
+                serde_json::json!([{"name": "event_id", "type": "Int64"}]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(has_column(&org, "event_id").await);
+            let after = infra::schema::get_settings(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(&*before).unwrap(),
+                serde_json::to_value(&*after).unwrap()
+            );
+        }
+
+        fn field(name: &str, data_type: arrow_schema::DataType) -> arrow_schema::Field {
+            arrow_schema::Field::new(name, data_type, true)
+        }
+
+        #[tokio::test]
+        async fn test_the_locked_write_refuses_from_the_stored_settings() {
+            let (org, _) = org_with_stream(&["GET", "POST"]).await;
+            let wanted = vec![column("event_id", "Int64")];
+            let outcome = db::schema::add_missing_fields(
+                &org,
+                "web",
+                StreamType::Logs,
+                vec![field("event_id", arrow_schema::DataType::Int64)],
+                stored_refusal(wanted.clone()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome, FieldsAdded::Refused(ColumnRefusal::NotASource));
+            write_security(&org, "web", included()).await;
+            let uds = UpdateStreamSettings {
+                defined_schema_fields: config::meta::stream::UpdateSettingsWrapper {
+                    add: vec!["message".to_string()],
+                    remove: Vec::new(),
+                },
+                ..Default::default()
+            };
+            stream::update_stream_settings(&org, "web", StreamType::Logs, uds)
+                .await
+                .unwrap();
+            let outcome = db::schema::add_missing_fields(
+                &org,
+                "web",
+                StreamType::Logs,
+                vec![field("event_id", arrow_schema::DataType::Int64)],
+                stored_refusal(wanted),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                outcome,
+                FieldsAdded::Refused(ColumnRefusal::OutsideUds(vec!["event_id".to_string()]))
+            );
+            let stored = infra::schema::get_from_db(&org, "web", StreamType::Logs)
+                .await
+                .unwrap();
+            assert!(stored.field_with_name("event_id").is_err());
+        }
+
+        #[tokio::test]
+        async fn test_a_replayed_add_keeps_existing_types_and_reports_what_is_stored() {
+            let (org, _) = org_with_stream(&["GET", "POST"]).await;
+            let fields = || {
+                vec![
+                    field("message", arrow_schema::DataType::Int64),
+                    field("event_id", arrow_schema::DataType::Int64),
+                ]
+            };
+            let first =
+                infra::schema::add_missing_fields(&org, "web", StreamType::Logs, fields(), |_| {
+                    None::<()>
+                })
+                .await
+                .unwrap();
+            let want_stored = vec![
+                field("message", arrow_schema::DataType::Utf8),
+                field("event_id", arrow_schema::DataType::Int64),
+            ];
+            assert_eq!(
+                first,
+                FieldsAdded::Done {
+                    added: vec![field("event_id", arrow_schema::DataType::Int64)],
+                    stored: want_stored.clone(),
+                }
+            );
+            // A retry after a failed send adds nothing but still names what to replicate.
+            let retry =
+                infra::schema::add_missing_fields(&org, "web", StreamType::Logs, fields(), |_| {
+                    None::<()>
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                retry,
+                FieldsAdded::Done {
+                    added: Vec::new(),
+                    stored: want_stored,
+                }
+            );
         }
     }
 }

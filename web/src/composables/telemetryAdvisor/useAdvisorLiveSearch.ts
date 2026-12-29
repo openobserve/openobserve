@@ -27,18 +27,20 @@ import {
 export type { LiveGroup };
 
 const DAY_MICROS = 86_400_000_000;
+export const VALUES_DAYS = 7;
 const TOP_VALUES = 20;
 const TOP_SERVICES = 200;
 
 export type LiveState = "idle" | "running" | "done" | "error";
 
-/** One live panel's GROUP BY over the last 24 hours, cut to its `keep` largest groups. */
+/** One live panel's GROUP BY over the last `days` (default 1), cut to its `keep` largest groups. */
 export interface LiveSearch {
   streamType: "logs" | "traces";
   stream: string;
   column: string;
   errors: boolean;
   keep: number;
+  days?: number;
 }
 
 /** One aggregate search the Advisor runs on `_search_stream` between two times. */
@@ -57,6 +59,7 @@ export const valuesSearch = (stream: string, field: string): LiveSearch => ({
   column: field,
   errors: false,
   keep: TOP_VALUES,
+  days: VALUES_DAYS,
 });
 
 export const traceVolumeSearch = (stream: string): LiveSearch => ({
@@ -145,7 +148,7 @@ export function useAdvisorSearch(org: () => string) {
   return { hits, state, partial, error, run, cancel };
 }
 
-/** A value or service ranking over the last 24 hours, kept to its largest groups. */
+/** A value or service ranking over the search's window, kept to its largest groups. */
 export function useAdvisorLiveSearch(org: () => string) {
   const search = useAdvisorSearch(org);
   const keep = ref(TOP_VALUES);
@@ -156,7 +159,7 @@ export function useAdvisorLiveSearch(org: () => string) {
     search.run({
       streamType: live.streamType,
       sql: groupSql(live.stream, live.column, live.errors),
-      startTime: end - DAY_MICROS,
+      startTime: end - (live.days ?? 1) * DAY_MICROS,
       endTime: end,
     });
   };

@@ -21,12 +21,25 @@ export const ATTACKER_IP = "185.220.101.47";
 export const C2_IP = "45.137.21.9";
 
 /** Shared, mutable grants that the `useSecurityAccess` mock reads on every call. */
-export const accessGrants = { triage: true, author: true, admin: true };
+export const accessGrants = {
+  triage: true,
+  author: true,
+  admin: true,
+  openIncident: true,
+  linkIncident: true,
+};
 
 export const grantAll = () => {
   accessGrants.triage = true;
   accessGrants.author = true;
   accessGrants.admin = true;
+  incidentGrants(true, true);
+};
+
+/** Incidents create and update, which decide the Escalate choices. */
+export const incidentGrants = (open: boolean, link: boolean) => {
+  accessGrants.openIncident = open;
+  accessGrants.linkIncident = link;
 };
 
 export const readOnly = () => {
@@ -56,6 +69,8 @@ export const mockSecurityAccess = () => ({
   canTriage: computed(() => accessGrants.triage),
   canAuthor: computed(() => accessGrants.author),
   canAdmin: computed(() => accessGrants.admin),
+  canOpenIncident: computed(() => accessGrants.triage && accessGrants.openIncident),
+  canLinkIncident: computed(() => accessGrants.triage && accessGrants.linkIncident),
   licenseLocked: computed(() => false),
 });
 
@@ -423,6 +438,8 @@ export const settle = async () => {
 
 /** Stream name to the source type the server has stored for it; empty unless a test sets one. */
 export const storedSourceTypes = new Map<string, string>();
+/** The streams the mocked source list reports as Security sources. */
+export const securitySourceNames = new Set<string>();
 
 /** `@/services/securitySources.queries` as the server answers for the fixture streams. */
 export async function sourceQueriesModule() {
@@ -460,11 +477,16 @@ export async function sourceQueriesModule() {
     fetchSourceTypes: async () => SOURCE_TYPES_FIXTURE,
     securitySourcesQuery: (org: string) => ({
       queryKey: ["security-sources", org],
-      queryFn: async () => ({ streams: [], sources: [], suggestions: [], notices: [] }),
+      queryFn: async () => ({
+        streams: [],
+        sources: [...securitySourceNames],
+        suggestions: [],
+        notices: [],
+      }),
     }),
     fetchSecuritySources: async () => ({
       streams: [...storedSourceTypes].map(([name, source_type]) => ({ name, source_type })),
-      sources: [],
+      sources: [...securitySourceNames],
       suggestions: [],
       notices: [],
     }),

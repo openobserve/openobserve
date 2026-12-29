@@ -22,6 +22,10 @@ pub mod detections;
 #[cfg(feature = "enterprise")]
 pub mod intel;
 #[cfg(feature = "enterprise")]
+pub mod intel_inventory;
+#[cfg(feature = "enterprise")]
+pub mod intel_lists;
+#[cfg(feature = "enterprise")]
 pub mod investigate;
 #[cfg(feature = "enterprise")]
 pub mod sigma;
@@ -71,6 +75,10 @@ pub struct SecurityAccessResponse {
     pub triage: bool,
     pub author: bool,
     pub admin: bool,
+    /// Incidents POST, which escalating a case into a new incident needs.
+    pub open_incident: bool,
+    /// Incidents PUT, which linking a case to an existing incident needs.
+    pub link_incident: bool,
 }
 
 /// True when the user holds `method` on the org's `security` module; always true without RBAC.
@@ -202,8 +210,10 @@ pub async fn guard_siem_composite(
 #[cfg(feature = "enterprise")]
 pub async fn incident_touches_siem(org_id: &str, incident_id: &str) -> bool {
     // A converted alert's old firings predate its detection, so the alert's kind cannot decide.
-    match infra::table::alert_incidents::security_case_of(org_id, incident_id).await {
-        Ok(marked) => marked.unwrap_or(false),
+    // The primary, so a case marked a moment ago already reads as a case.
+    let ids = [incident_id.to_string()];
+    match infra::table::alert_incidents::security_cases_of(org_id, &ids).await {
+        Ok(marked) => marked.get(incident_id).copied().unwrap_or(false),
         Err(e) => {
             log::error!("[SECURITY] reading the case marker of {org_id}/{incident_id}: {e}");
             true
@@ -556,8 +566,10 @@ pub async fn get_security_access(
             try_security_allowed(&org_id, &user_id, "PUT"),
             try_security_allowed(&org_id, &user_id, "POST"),
             try_security_allowed(&org_id, &user_id, "DELETE"),
+            try_incidents_allowed(&org_id, &user_id, "POST"),
+            try_incidents_allowed(&org_id, &user_id, "PUT"),
         );
-        let (read, triage, author, admin) = match answers {
+        let (read, triage, author, admin, open_incident, link_incident) = match answers {
             Ok(answers) => answers,
             Err(err) => {
                 use openobserve_core::authz::unavailable as authz;
@@ -569,6 +581,8 @@ pub async fn get_security_access(
             triage,
             author,
             admin,
+            open_incident,
+            link_incident,
         })
         .into_response()
     }
@@ -595,7 +609,7 @@ pub async fn get_security_access(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security"}))
     ),
 )]
 pub async fn list_ocsf_packs() -> Json<OcsfPacksResponse> {
@@ -615,10 +629,10 @@ async fn guard_security(
     if !gated {
         return Ok(());
     }
-    require_permission(try_security_allowed(org_id, user_id, method).await, refusal)?;
+    // Marked before the check: a refused Security write belongs in the Change log on any route.
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::security::audit::mark();
-    Ok(())
+    require_permission(try_security_allowed(org_id, user_id, method).await, refusal)
 }
 
 /// Whether any of `ids` is a SIEM-marked composite of the org; a failed read counts as one.
@@ -708,12 +722,70 @@ pub(crate) mod tests {
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
+    async fn test_the_guard_marks_a_refused_security_request_as_security() {
+        use o2_enterprise::enterprise::security::audit::tracked;
+
+        let (member, author) = ("guard_member@example.com", "guard_author@example.com");
+        grant(member, &["GET"]);
+        grant(author, &["GET", "POST", "DELETE"]);
+        let guard = |user: &'static str, gated: bool| {
+            tracked(guard_security("org", user, "DELETE", gated, "refused"))
+        };
+        let (refused, marked) = guard(member, true).await;
+        assert_eq!(refused.unwrap_err().status(), StatusCode::FORBIDDEN);
+        assert!(marked, "a refusal is a Security row");
+        let (allowed, marked) = guard(author, true).await;
+        assert!(allowed.is_ok() && marked);
+        let (ungated, marked) = guard(member, false).await;
+        assert!(
+            ungated.is_ok() && !marked,
+            "a request on no Security object"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_security_access_reports_each_incident_grant_on_its_own() {
+        let ask = |user_id: &str| {
+            get_security_access(
+                Path("org".to_string()),
+                Headers(UserEmail {
+                    user_id: user_id.to_string(),
+                }),
+            )
+        };
+        let analyst = "access_analyst@example.com";
+        grant(analyst, &["GET", "PUT", "incidents:GET", "incidents:PUT"]);
+        let body = to_bytes(ask(analyst).await.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let access: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            access,
+            serde_json::json!({
+                "read": true, "triage": true, "author": false, "admin": false,
+                "open_incident": false, "link_incident": true
+            })
+        );
+
+        let opener = "access_opener@example.com";
+        grant(opener, &["GET", "PUT", "incidents:POST"]);
+        let body = to_bytes(ask(opener).await.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let access: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(access["open_incident"], true);
+        assert_eq!(access["link_incident"], false);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
     async fn test_list_ocsf_packs_returns_the_version_and_every_pack() {
         let response = list_ocsf_packs().await.into_response();
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(body["ocsf_version"], "1.6.0");
+        assert_eq!(body["ocsf_version"], "1.10.0");
         let packs = body["packs"].as_array().unwrap();
         assert_eq!(packs.len(), ocsf::packs().len());
         let entity = packs.iter().find(|p| p["id"] == "entity").unwrap();

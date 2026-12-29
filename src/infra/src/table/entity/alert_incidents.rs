@@ -6,7 +6,7 @@ use sea_orm::entity::prelude::*;
 #[sea_orm(table_name = "alert_incidents")]
 pub struct Model {
     /// KSUID (27 chars)
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(primary_key, auto_increment = false, save_as = "bpchar")]
     pub id: String,
     pub org_id: String,
 
@@ -58,6 +58,12 @@ pub struct Model {
     pub historical: bool,
     /// When a different detection last joined the case while someone was working it.
     pub last_detection_at: Option<i64>,
+    /// `CaseVerdict` of the latest close; cleared on reopen.
+    pub verdict: Option<String>,
+    /// Who closed it last; the system user when the system did.
+    pub resolved_by: Option<String>,
+    /// When a person first acted on the case; never cleared, so a reopen keeps it.
+    pub triaged_at: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -110,6 +116,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         };
         assert_eq!(m.id, "inc-1");
         assert_eq!(m.status, "open");
@@ -153,6 +162,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         };
         assert_eq!(m.acknowledged_by.as_deref(), Some("user@example.com"));
         assert_eq!(m.acknowledged_at, Some(1500));

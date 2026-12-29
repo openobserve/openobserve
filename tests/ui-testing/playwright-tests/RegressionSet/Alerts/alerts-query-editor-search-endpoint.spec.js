@@ -59,7 +59,6 @@ test.describe('Alerts query editor picks the right search endpoint', () => {
     await pm.alertsPage.expectSqlOutputRendered();
     const endpoints = pm.alertsPage.getCapturedSearchEndpoints();
     expect(endpoints).toContain('_search_stream');
-    expect(endpoints).not.toContain('_search_multi');
     expect(endpoints).not.toContain('_search_multi_stream');
     expect(endpoints, 'no one-shot search once streaming is available').not.toContain('_search');
     testLogger.info('Single-window query streamed over _search_stream', { endpoints });

@@ -68,6 +68,8 @@ pub enum MCPMethod {
     ServerDiscover,
     /// notifications/initialized — sent by client after initialize, no response expected
     NotificationsInitialized,
+    /// notifications/cancelled — the client gave up on an in-flight request
+    NotificationsCancelled,
 }
 
 impl MCPMethod {
@@ -79,12 +81,16 @@ impl MCPMethod {
             Self::ToolsCall => "tools/call",
             Self::ServerDiscover => "server/discover",
             Self::NotificationsInitialized => "notifications/initialized",
+            Self::NotificationsCancelled => "notifications/cancelled",
         }
     }
 
     /// Returns true if this method is a JSON-RPC notification (no response expected)
     pub fn is_notification(&self) -> bool {
-        matches!(self, Self::NotificationsInitialized)
+        matches!(
+            self,
+            Self::NotificationsInitialized | Self::NotificationsCancelled
+        )
     }
 }
 
@@ -99,6 +105,7 @@ impl FromStr for MCPMethod {
             "tools/call" => Ok(Self::ToolsCall),
             "server/discover" => Ok(Self::ServerDiscover),
             "notifications/initialized" => Ok(Self::NotificationsInitialized),
+            "notifications/cancelled" => Ok(Self::NotificationsCancelled),
             _ => Err(format!("'{s}' is not a valid MCP method")),
         }
     }

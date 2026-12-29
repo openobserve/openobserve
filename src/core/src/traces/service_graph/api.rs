@@ -22,17 +22,18 @@ use std::future::Future;
 
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
-#[cfg(feature = "enterprise")]
-use config::meta::service_graph::{
-    MetricEdge, NeighbourhoodStatus, ServiceEdge, ServiceNode, TopologyInput,
-};
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::stream::StreamType;
+#[cfg(feature = "enterprise")]
+use config::meta::{
+    feature::Feature,
+    service_graph::{MetricEdge, NeighbourhoodStatus, ServiceEdge, ServiceNode, TopologyInput},
+};
 #[cfg(feature = "enterprise")]
 use infra::table::alert_incident_links;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::alerts::{
-    incident_links::view::{Listed, visible},
+    incident_links::view::{Listed, decode, metric_stream_names, visible},
     incident_map::{
         layer::AroundFacts,
         stages::{
@@ -146,6 +147,17 @@ struct StreamScope {
     trace_stream: Option<String>,
     /// `None` when the user may read every trace stream.
     visible_streams: Option<Vec<String>>,
+    /// The user may read no trace stream, and the request is for incidents: no graph is read.
+    no_traces: bool,
+}
+
+/// The trace streams one incident response reads, and whether it reads none.
+#[cfg(feature = "enterprise")]
+struct TraceReads<'a> {
+    filter: &'a ReadFilter,
+    streams: &'a [String],
+    readable: Option<&'a [String]>,
+    no_traces: bool,
 }
 
 /// GetCurrentTopology
@@ -166,14 +178,14 @@ struct StreamScope {
         ("end_time" = Option<i64>, Query, description = "End of the window (microseconds); with start_time, replaces the last 60 minutes"),
         ("stream_name" = Option<String>, Query, description = "Optional stream name to filter service graph topology"),
         ("around" = Option<String>, Query, description = "Comma-separated service names; the window's graph, read for the whole organization, keeps only the edges touching them, and their dependencies of the day before end_time are added without traffic from a read narrowed to them"),
-        ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes, and the links among them; needs the permission to list incidents"),
+        ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes and the network devices, and the links among them; needs the permission to list incidents and the Incidents license feature, and answers without the Traces license feature or a readable trace stream, with an empty graph"),
         ("around_incidents" = Option<bool>, Query, description = "With incidents: as around, for the incidents' services"),
         ("subject" = Option<String>, Query, description = "With incidents: the id of the incident whose tab this is; it is listed whatever its key, and the impact walk runs from its graph nodes"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::ServiceGraphData),
         (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days), a stream name the metrics query cannot quote, a subject sent without incidents=true, or a subject that is not an incident of the organization", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, the user may not read the requested trace stream or any trace stream, or incidents were asked for without the permission to list them or without the Incidents license feature", content_type = "application/json", body = String),
+        (status = 403, description = "Forbidden: without incidents=true, the Traces license feature is missing or the user may read no trace stream; the user may not read the requested trace stream; or incidents were asked for without the permission to list them or without the Incidents license feature", content_type = "application/json", body = String),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
         (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
             headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
@@ -189,6 +201,11 @@ pub async fn get_current_topology(
     user_id: &str,
     query: ServiceGraphQuery,
 ) -> HttpResponse {
+    let incidents = query.incidents == Some(true);
+    let traces_licensed = o2_enterprise::enterprise::license::check_features(&[Feature::Traces]);
+    if !incidents && !traces_licensed {
+        return traces_denial();
+    }
     let now = chrono::Utc::now().timestamp_micros();
     let window = match resolve_window(
         query.start_time,
@@ -208,11 +225,12 @@ pub async fn get_current_topology(
             Err(err) => return crate::authz::list::authz_unavailable_response(err),
         };
     let viewer_streams = readable.clone();
-    let Some(scope) = scope_streams(selected, readable) else {
+    let Some(scope) = scope_streams(selected, readable, incidents) else {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     };
+    let no_traces = scope.no_traces || !traces_licensed;
     let filter = v4_read_filter(&query, scope);
-    if let Err(e) = filter.validate() {
+    if !no_traces && let Err(e) = filter.validate() {
         return MetaHttpResponse::bad_request(e);
     }
     let Some(listed) = (match listed_incidents(org_id, user_id, &query, window).await {
@@ -226,8 +244,16 @@ pub async fn get_current_topology(
         org: org_id,
         user_id,
     };
-    let streams = trace_streams_to_read(org_id, &filter, &viewer_streams).await;
-    let reads = (&filter, streams.as_slice(), viewer_streams.as_deref());
+    let streams = match no_traces {
+        true => Vec::new(),
+        false => trace_streams_to_read(org_id, &filter, &viewer_streams).await,
+    };
+    let reads = TraceReads {
+        filter: &filter,
+        streams: streams.as_slice(),
+        readable: viewer_streams.as_deref(),
+        no_traces,
+    };
     incident_response(&viewer, &query, (listed, (window, now)), reads).await
 }
 
@@ -282,7 +308,7 @@ pub async fn get_edge_history(
         Ok(readable) => readable,
         Err(err) => return crate::authz::list::authz_unavailable_response(err),
     };
-    let Some(scope) = scope_streams(selected, readable) else {
+    let Some(scope) = scope_streams(selected, readable, false) else {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     };
     let non_empty = |v: Option<String>| v.filter(|s| !s.is_empty());
@@ -445,6 +471,67 @@ pub async fn viewer_trace_streams(
     readable_trace_streams(org_id, user_id, None, &Scope::every()).await
 }
 
+/// The metric streams among `names` that `user_id` may read in `org_id`, `None` for all of them;
+/// read once per request, for the cable links whose evidence names streams.
+#[cfg(feature = "enterprise")]
+pub async fn viewer_metric_streams(
+    org_id: &str,
+    user_id: &str,
+    names: std::collections::BTreeSet<String>,
+) -> Option<Vec<String>> {
+    if names.is_empty() {
+        return None;
+    }
+    let wanted: StreamSet = names
+        .into_iter()
+        .map(|name| (StreamType::Metrics, name))
+        .collect();
+    let checker = crate::authz::active_checker();
+    let readable = crate::authz::list::readable_streams(
+        checker.as_ref(),
+        SITE_SERVICE_GRAPH,
+        user_id,
+        org_id,
+        wanted,
+        &Scope::every(),
+    )
+    .await;
+    readable_names(readable)
+}
+
+/// An outage reads no stream, so the links that need one are hidden.
+#[cfg(feature = "enterprise")]
+fn readable_names<E: std::fmt::Display>(
+    readable: Result<Option<StreamSet>, E>,
+) -> Option<Vec<String>> {
+    match readable {
+        Ok(None) => None,
+        Ok(Some(streams)) => {
+            let mut names: Vec<String> = streams.into_iter().map(|(_, name)| name).collect();
+            names.sort();
+            Some(names)
+        }
+        Err(e) => {
+            log::warn!("[ServiceGraph] metric stream permissions unavailable: {e}");
+            Some(Vec::new())
+        }
+    }
+}
+
+/// The 403 the router answers when the licence lacks `Traces`.
+#[cfg(feature = "enterprise")]
+fn traces_denial() -> HttpResponse {
+    use axum::response::IntoResponse;
+
+    let feature: &str = Feature::Traces.into();
+    let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled(feature.to_string());
+    (
+        axum::http::StatusCode::FORBIDDEN,
+        axum::Json(MetaHttpResponse::error_code(err)),
+    )
+        .into_response()
+}
+
 /// The incidents the overlay lists when asked for; a viewer who may not list incidents is
 /// refused, on top of the graph's own check.
 #[cfg(feature = "enterprise")]
@@ -597,8 +684,14 @@ async fn incident_response(
     viewer: &incidents::Viewer<'_>,
     query: &ServiceGraphQuery,
     (listed, (window, now)): (Listed, ((i64, i64), i64)),
-    (filter, streams, readable): (&ReadFilter, &[String], Option<&[String]>),
+    reads: TraceReads<'_>,
 ) -> HttpResponse {
+    let TraceReads {
+        filter,
+        streams,
+        readable,
+        no_traces,
+    } = reads;
     let org_id = viewer.org;
     let may_get = incident_get(org_id, viewer.user_id).await;
     let subject = query.subject.as_deref();
@@ -617,7 +710,7 @@ async fn incident_response(
     };
     let mut ctx = Context::new((listed, anchored), asked, may_get);
     apply_past_services(&mut ctx, (window.1, now));
-    let (data, settled, around) = if ctx.nothing_to_read() {
+    let (data, settled, around) = if no_traces || ctx.nothing_to_read() {
         (
             empty_graph(),
             settle_without_graph(&ctx),
@@ -662,10 +755,15 @@ async fn incident_response(
         Ok(stored) => stored,
         Err(e) => return read_failed(org_id, e.into()),
     };
+    let links = decode(&stored);
+    let metrics = viewer_metric_streams(org_id, viewer.user_id, metric_stream_names(&links)).await;
     MetaHttpResponse::json(finish(
         &ctx,
         data,
-        (placed, visible(&stored, readable, may_get)),
+        (
+            placed,
+            visible(links, (readable, metrics.as_deref()), may_get),
+        ),
     ))
 }
 
@@ -861,17 +959,24 @@ async fn legacy_trace_stream_set<'s>(
 
 /// `None` when the user may read no requested stream, which the handlers answer with 403.
 #[cfg(any(feature = "enterprise", test))]
-fn scope_streams(requested: Option<String>, readable: Option<Vec<String>>) -> Option<StreamScope> {
+fn scope_streams(
+    requested: Option<String>,
+    readable: Option<Vec<String>>,
+    incidents: bool,
+) -> Option<StreamScope> {
     match (requested, readable) {
         (trace_stream, None) => Some(StreamScope {
             trace_stream,
             visible_streams: None,
+            no_traces: false,
         }),
         (Some(stream), Some(readable)) => readable.contains(&stream).then_some(StreamScope {
             trace_stream: Some(stream),
             visible_streams: Some(readable),
+            no_traces: false,
         }),
-        (None, Some(readable)) => (!readable.is_empty()).then_some(StreamScope {
+        (None, Some(readable)) => (incidents || !readable.is_empty()).then_some(StreamScope {
+            no_traces: readable.is_empty(),
             trace_stream: None,
             visible_streams: Some(readable),
         }),
@@ -1064,11 +1169,26 @@ mod tests {
         assert_eq!(resolve_window(None, Some(-5), NOW, SPAN, MAX_DAYS), default);
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_metric_streams_a_viewer_may_read_fail_closed_on_an_outage() {
+        let set = |names: &[&str]| -> StreamSet {
+            names
+                .iter()
+                .map(|n| (StreamType::Metrics, n.to_string()))
+                .collect()
+        };
+        assert_eq!(readable_names::<String>(Ok(None)), None);
+        let some = readable_names::<String>(Ok(Some(set(&["b", "a"]))));
+        assert_eq!(some, Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(readable_names(Err("down")), Some(Vec::new()));
+    }
+
     #[test]
     fn test_scope_streams_keeps_a_request_inside_the_readable_streams() {
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let scope = |requested: Option<&str>, readable: Option<&[&str]>| {
-            scope_streams(requested.map(str::to_string), readable.map(names))
+            scope_streams(requested.map(str::to_string), readable.map(names), false)
                 .map(|s| (s.trace_stream, s.visible_streams))
         };
         let ab = names(&["a", "b"]);
@@ -1427,7 +1547,7 @@ mod tests {
             if user == on_user {
                 assert_eq!(readable, Some(vec![]));
             }
-            assert_eq!(scope_streams(Some("sel".into()), readable), None);
+            assert_eq!(scope_streams(Some("sel".into()), readable, false), None);
         }
         let on = checker.calls(on_user);
         let off = checker.calls(off_user);
@@ -1470,7 +1590,10 @@ mod tests {
                 if mode == ListMode::On {
                     assert_eq!(readable, Some(vec![]));
                 }
-                assert_eq!(scope_streams(Some(selected.to_string()), readable), None);
+                assert_eq!(
+                    scope_streams(Some(selected.to_string()), readable, false),
+                    None
+                );
             }
             if mode == ListMode::On {
                 let calls = checker.calls(user);
@@ -1978,6 +2101,7 @@ mod tests {
         let unscoped = || StreamScope {
             trace_stream: None,
             visible_streams: None,
+            no_traces: false,
         };
         assert!(v4_read_filter(&query(None, Some("")), unscoped()).is_empty());
         let f = v4_read_filter(
@@ -1985,6 +2109,7 @@ mod tests {
             StreamScope {
                 trace_stream: Some("default".to_string()),
                 visible_streams: Some(vec!["default".to_string()]),
+                no_traces: false,
             },
         );
         assert_eq!(f.trace_stream.as_deref(), Some("default"));
@@ -2135,6 +2260,121 @@ mod tests {
             assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
             assert!(incidents_refusal(true).is_none());
         }
+    }
+
+    #[cfg(all(feature = "enterprise", feature = "test-utils"))]
+    mod handler {
+        use axum::http::StatusCode;
+        use config::meta::feature::Feature;
+        use o2_enterprise::enterprise::license::entitle_for_tests;
+
+        use super::*;
+
+        const HANDLER_ORG: &str = "fabric-handler";
+
+        /// The meta store CI configures through `ZO_META_STORE`, migrated once per binary.
+        async fn meta_store() -> bool {
+            static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+            if std::env::var("ZO_META_STORE").is_err() {
+                eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+                return false;
+            }
+            ONCE.get_or_init(|| async {
+                infra::db_init().await.expect("meta store");
+                infra::table::migrate().await.expect("migrations");
+            })
+            .await;
+            true
+        }
+
+        /// Lets `user` pass the permission checks that name no stream, as the root user does.
+        fn as_root(user: &str) {
+            use common::infra::config::ORG_USERS;
+            use config::meta::user::UserRole;
+            ORG_USERS.insert(
+                format!("{}/{user}", config::DEFAULT_ORG),
+                infra::table::org_users::OrgUserRecord::new(
+                    config::DEFAULT_ORG,
+                    user,
+                    UserRole::Root,
+                    "",
+                    None,
+                ),
+            );
+        }
+
+        fn asked(incidents: bool, stream: Option<&str>) -> ServiceGraphQuery {
+            ServiceGraphQuery {
+                incidents: incidents.then_some(true),
+                stream_name: stream.map(str::to_string),
+                ..Default::default()
+            }
+        }
+
+        async fn body(response: HttpResponse) -> serde_json::Value {
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
+        #[tokio::test]
+        async fn without_the_traces_licence_incidents_answer_200_with_an_empty_graph() {
+            if !meta_store().await {
+                return;
+            }
+            let _licence = entitle_for_tests(&[Feature::Incidents, Feature::Metrics]).await;
+            as_root("root@example.com");
+            let plain =
+                get_current_topology(HANDLER_ORG, "root@example.com", asked(false, None)).await;
+            assert_eq!(plain.status(), StatusCode::FORBIDDEN);
+            let denied = body(plain).await;
+            assert!(denied.to_string().contains("traces"), "{denied}");
+            let response =
+                get_current_topology(HANDLER_ORG, "root@example.com", asked(true, None)).await;
+            let status = response.status();
+            let overlay_or_error = body(response).await;
+            assert_eq!(status, StatusCode::OK, "{overlay_or_error}");
+            let overlay = overlay_or_error;
+            assert_eq!(overlay["nodes"], serde_json::json!([]));
+            assert_eq!(overlay["edges"], serde_json::json!([]));
+            assert!(overlay["incidents"].is_object());
+        }
+
+        #[tokio::test]
+        async fn an_rbac_viewer_with_no_readable_trace_stream_gets_the_overlay_and_no_graph() {
+            if !meta_store().await {
+                return;
+            }
+            let _licence =
+                entitle_for_tests(&[Feature::Incidents, Feature::Metrics, Feature::Traces]).await;
+            let checker = crate::authz::fake_checker();
+            let user = "fabric-viewer@example.com";
+            as_root(user);
+            checker.set_list_mode(user, ListMode::On);
+            let response = get_current_topology(HANDLER_ORG, user, asked(true, None)).await;
+            let status = response.status();
+            let overlay = body(response).await;
+            assert_eq!(status, StatusCode::OK, "{overlay}");
+            assert_eq!(overlay["nodes"], serde_json::json!([]));
+            assert!(overlay["incidents"].is_object());
+            let plain = get_current_topology(HANDLER_ORG, user, asked(false, None)).await;
+            assert_eq!(plain.status(), StatusCode::FORBIDDEN);
+            let named = get_current_topology(HANDLER_ORG, user, asked(true, Some("secret"))).await;
+            assert_eq!(named.status(), StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[test]
+    fn test_an_empty_readable_list_is_a_no_trace_scope_only_for_incidents() {
+        let readable = Some(Vec::new());
+        assert_eq!(scope_streams(None, readable.clone(), false), None);
+        let scope = scope_streams(None, readable.clone(), true).expect("a scope");
+        assert!(scope.no_traces && scope.trace_stream.is_none());
+        assert_eq!(scope.visible_streams, Some(Vec::new()));
+        assert_eq!(scope_streams(Some("a".to_string()), readable, true), None);
+        let some = scope_streams(None, Some(vec!["a".to_string()]), true).expect("a scope");
+        assert!(!some.no_traces);
     }
 
     #[cfg(feature = "enterprise")]

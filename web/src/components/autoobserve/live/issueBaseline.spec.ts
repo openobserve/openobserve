@@ -83,6 +83,29 @@ describe("toIssueBaseline", () => {
     expect(usualBetween(b, T0 + 3 * Q, T0 + 4 * Q)).toBeNull();
   });
 
+  it("shades a busy stream's empty quarter-hours only in runs of two or more", () => {
+    const b = toIssueBaseline(
+      series({
+        buckets: [
+          bucket(T0, { class: "busy_missing" }),
+          bucket(T0 + 2 * Q, { class: "busy_missing" }),
+          bucket(T0 + 3 * Q, { class: "busy_missing" }),
+          bucket(T0 + 5 * Q, { class: "missing" }),
+        ],
+      }),
+      w,
+    );
+    expect(b.outside).toEqual([
+      { from: T0 + 2 * Q, to: T0 + 4 * Q },
+      { from: T0 + 5 * Q, to: T0 + 6 * Q },
+    ]);
+    const hourly = toIssueBaseline(
+      series({ width_secs: 3600, buckets: [bucket(T0, { class: "busy_missing" })] }),
+      w,
+    );
+    expect(hourly.outside).toEqual([{ from: T0, to: T0 + 4 * Q }]);
+  });
+
   it("a series with no judged level draws no line", () => {
     const b = toIssueBaseline(
       series({ status: "warmup", buckets: [bucket(T0, { expected: null })] }),

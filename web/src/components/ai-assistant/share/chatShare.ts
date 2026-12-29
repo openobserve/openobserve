@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { parseAttachmentBlocks, type ShareSummary, type Tri } from "@/composables/assistant/pure";
+import { parseAttachmentBlocks, type Tri } from "@/composables/assistant/pure";
 import type {
   CreateShareRequest,
   ShareMode,
@@ -77,18 +77,9 @@ export const DEFAULT_PUBLIC_MAX_EXPIRY_DAYS = 90;
 
 export const QUICK_SHARE_EXPIRY_SECS = 90 * DAY;
 
-export const WARM_EXPIRY_MS = DAY * 1000;
-
 const PREFERRED_PUBLIC_EXPIRY = 30 * DAY;
 
 const ADMIN_ROLES = ["root", "admin"];
-
-export const defaultShareForm = (): ShareForm => ({
-  mode: "snapshot",
-  visibility: "org",
-  expiresInSecs: 0,
-  redactTools: false,
-});
 
 /** Longest lifetime the server accepts for a public link, in seconds. */
 export const publicMaxExpirySecs = (zoConfig: any): number => {
@@ -112,19 +103,6 @@ const defaultPublicExpiry = (maxPublicSecs: number): number => {
   const allowed = expiryPresetsFor("public", maxPublicSecs);
   const preferred = allowed.find((preset) => preset.value === PREFERRED_PUBLIC_EXPIRY);
   return (preferred ?? allowed[allowed.length - 1])?.value ?? maxPublicSecs;
-};
-
-/** Switch visibility, resetting tool redaction to its default for it and keeping a public expiry valid. */
-export const applyVisibility = (
-  form: ShareForm,
-  visibility: ShareVisibility,
-  maxPublicSecs: number,
-): void => {
-  form.visibility = visibility;
-  form.redactTools = visibility === "public";
-  if (visibility === "public" && !validPublicExpiry(form.expiresInSecs, maxPublicSecs)) {
-    form.expiresInSecs = defaultPublicExpiry(maxPublicSecs);
-  }
 };
 
 /** The one-click link: an org snapshot with tool data hidden that expires in 90 days. */
@@ -184,9 +162,6 @@ export const isAdminInMembers = (
   return ADMIN_ROLES.includes(String(mine?.role ?? "").toLowerCase());
 };
 
-export const visibilityChoices = (publicEnabled: boolean): ShareVisibility[] =>
-  publicEnabled ? ["org", "public"] : ["org"];
-
 /** The server refuses `public` while public links are off, and a public link without a bounded expiry. */
 export const buildCreateRequest = (
   form: ShareForm,
@@ -209,31 +184,6 @@ export const buildCreateRequest = (
     request.expires_in_secs = form.expiresInSecs;
   }
   return request;
-};
-
-/** A chat can be shared once it is stored server-side and has a finished turn. */
-export const canShareChat = (chat: {
-  persistenceEnabled: boolean;
-  sessionId: string | null | undefined;
-  hasMessages: boolean;
-  isStreaming?: boolean;
-}): boolean => chat.persistenceEnabled && !!chat.sessionId && chat.hasMessages && !chat.isStreaming;
-
-/** What the thread's chip shows for a chat's links; `null` when the chat is private. */
-export const summarizeShares = (
-  shares: readonly ShareView[] | undefined,
-  lastSeq: number | null,
-): ShareSummary | null => {
-  const first = shares?.[0];
-  if (!first) return null;
-  return {
-    id: first.id,
-    visibility: first.visibility,
-    mode: first.mode,
-    expiresAt: first.expires_at === null ? null : Math.floor(first.expires_at / 1000),
-    outOfDate: isOutOfDate(first, lastSeq),
-    count: shares.length,
-  };
 };
 
 /** A snapshot stops at `snapshot_seq`; anything the chat stored after it is missing from the link. */
@@ -297,13 +247,3 @@ export const statusOfError = (error: unknown): number | undefined => {
   const e = error as { status?: number; response?: { status?: number } } | null;
   return e?.response?.status ?? e?.status;
 };
-
-export const serverMessageOf = (error: unknown): string | undefined => {
-  const data = (error as { response?: { data?: { message?: string; error?: string } } } | null)
-    ?.response?.data;
-  return data?.message || data?.error || undefined;
-};
-
-/** Microsecond server timestamps to a local date-time string. */
-export const formatMicros = (micros: number | null | undefined): string =>
-  micros ? new Date(micros / 1000).toLocaleString() : "";

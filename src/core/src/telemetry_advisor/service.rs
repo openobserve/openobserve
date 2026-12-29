@@ -22,13 +22,12 @@ use std::{
 
 use config::{
     meta::{
-        promql::METRICS_STRUCTURAL_LABELS,
         stream::StreamType,
         telemetry_advisor::{
             FACTS_STREAM, FINDINGS_STREAM, LogPattern, RETENTION_DAYS, RUN_BUDGET_SECS, RefRole,
             SAMPLED_STREAM_TYPES, is_product_owned_stream,
         },
-        telemetry_advisor_rules::{pattern_target, validate_target},
+        telemetry_advisor_rules::{is_mergeable_label, pattern_target, validate_target},
     },
     utils::time::{day_micros, hour_micros, now_micros, second_micros},
 };
@@ -277,7 +276,7 @@ pub async fn stream_fields(
     let mut page = field_views(&fields, &kinds, &refs, sample.as_ref(), &flags, params);
     if stream_type == StreamType::Metrics {
         for field in &mut page.items {
-            field.mergeable = !METRICS_STRUCTURAL_LABELS.contains(&field.name.as_str());
+            field.mergeable = is_mergeable_label(&field.name);
         }
     }
     Ok(FieldsView {

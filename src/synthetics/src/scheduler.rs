@@ -1135,7 +1135,32 @@ pub(crate) async fn post_json(
         .send()
         .await
     {
-        Ok(resp) if resp.status().is_success() => true,
+        Ok(resp) if resp.status().is_success() => {
+            // a cut-off reply may hide rejected rows, so only a body read in full counts
+            let text = match resp.text().await {
+                Ok(text) => text,
+                Err(e) => {
+                    tracing::error!(
+                        synthetics_id = %synthetics_id,
+                        url = %url,
+                        "[synthetics scheduler] ingest reply could not be read: {e}"
+                    );
+                    return false;
+                }
+            };
+            match reply_stored(&text) {
+                Ok(()) => true,
+                Err(reason) => {
+                    tracing::error!(
+                        synthetics_id = %synthetics_id,
+                        url = %url,
+                        "[synthetics scheduler] ingest rejected the row: {}",
+                        reason.chars().take(512).collect::<String>()
+                    );
+                    false
+                }
+            }
+        }
         Ok(resp) => {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
@@ -1157,6 +1182,37 @@ pub(crate) async fn post_json(
             false
         }
     }
+}
+
+/// A non-JSON 2xx body counts as stored, so an unexpected reply shape cannot
+/// stall every result write.
+fn reply_stored(text: &str) -> Result<(), String> {
+    let Ok(reply) = serde_json::from_str::<serde_json::Value>(text) else {
+        tracing::warn!("[synthetics scheduler] ingest 2xx body is not JSON; treated as stored");
+        return Ok(());
+    };
+    rows_stored(&reply)
+}
+
+/// A missing `status` array keeps the 2xx as stored, so an unexpected reply
+/// shape cannot stall every result write.
+fn rows_stored(body: &serde_json::Value) -> Result<(), String> {
+    let Some(streams) = body.get("status").and_then(|s| s.as_array()) else {
+        tracing::warn!("[synthetics scheduler] ingest 2xx body has no status array");
+        return Ok(());
+    };
+    let count = |s: &serde_json::Value, key: &str| s.get(key).and_then(|v| v.as_u64()).unwrap_or(0);
+    let successful: u64 = streams.iter().map(|s| count(s, "successful")).sum();
+    let failed: u64 = streams.iter().map(|s| count(s, "failed")).sum();
+    if failed == 0 && successful > 0 {
+        return Ok(());
+    }
+    let reason = streams
+        .iter()
+        .filter_map(|s| s.get("error").and_then(|e| e.as_str()))
+        .find(|e| !e.is_empty())
+        .unwrap_or("no row stored");
+    Err(reason.to_string())
 }
 
 /// Compute a check's next run time, anchored to its SCHEDULED time (`anchor`,
@@ -1271,7 +1327,7 @@ mod tests {
 
     use config::meta::synthetics::{SyntheticFrequency, SyntheticFrequencyType};
 
-    use super::{compute_next_run_at, dedup_slot, jitter_offset_us};
+    use super::{compute_next_run_at, dedup_slot, jitter_offset_us, reply_stored, rows_stored};
 
     fn freq(t: SyntheticFrequencyType, interval: i64, cron: &str) -> SyntheticFrequency {
         SyntheticFrequency {
@@ -1286,6 +1342,81 @@ mod tests {
     /// care which one. Real `synthetics_checks.id` values are 27-char base62
     /// KSUIDs, so tests exercise the hash over the shape it sees in production.
     const ID: &str = "2iRXmH4pQ7bLtVzKcN9sYdFgWjE";
+
+    #[test]
+    fn rows_stored_accepts_a_successful_row() {
+        let body =
+            serde_json::json!({"code":200,"status":[{"name":"s","successful":1,"failed":0}]});
+        assert_eq!(rows_stored(&body), Ok(()));
+    }
+
+    #[test]
+    fn rows_stored_rejects_a_failed_row_with_its_reason() {
+        let body = serde_json::json!({"code":200,"status":[{"name":"s","successful":0,"failed":1,"error":"too long"}]});
+        assert_eq!(rows_stored(&body), Err("too long".to_string()));
+    }
+
+    #[test]
+    fn rows_stored_rejects_an_empty_status() {
+        let body = serde_json::json!({"code":200,"status":[]});
+        assert_eq!(rows_stored(&body), Err("no row stored".to_string()));
+    }
+
+    #[test]
+    fn rows_stored_rejects_a_partial_failure_across_streams() {
+        let body = serde_json::json!({"code":200,"status":[
+            {"name":"a","successful":1,"failed":0},
+            {"name":"b","successful":0,"failed":1,"error":"bad field"}
+        ]});
+        assert_eq!(rows_stored(&body), Err("bad field".to_string()));
+    }
+
+    #[test]
+    fn rows_stored_keeps_a_reply_without_status_as_stored() {
+        assert_eq!(rows_stored(&serde_json::json!({"code":200})), Ok(()));
+    }
+
+    #[test]
+    fn a_non_json_2xx_body_is_stored() {
+        assert_eq!(reply_stored("OK"), Ok(()));
+        assert_eq!(reply_stored(""), Ok(()));
+        let failed =
+            r#"{"code":200,"status":[{"name":"s","successful":0,"failed":1,"error":"too long"}]}"#;
+        assert_eq!(reply_stored(failed), Err("too long".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_2xx_whose_body_cannot_be_read_is_not_stored() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/ingest", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            for body in [
+                "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nOK",
+                "HTTP/1.1 200 OK\r\ncontent-length: 64\r\n\r\n{\"sta",
+            ] {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                let (mut request, mut chunk) = (Vec::new(), [0u8; 1024]);
+                while !request.ends_with(b"{}") {
+                    let n = conn.read(&mut chunk).await.unwrap();
+                    assert!(n > 0, "the request ended early");
+                    request.extend_from_slice(&chunk[..n]);
+                }
+                conn.write_all(body.as_bytes()).await.unwrap();
+            }
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .pool_max_idle_per_host(0)
+            .build()
+            .unwrap();
+        let body = serde_json::json!({});
+        let post = || super::post_json(&client, &url, "t", &body, "id");
+
+        assert!(post().await, "a full non-JSON reply is stored");
+        assert!(!post().await, "a reply cut off mid-body is not stored");
+    }
 
     /// Deterministic KSUID-shaped id generator — an LCG, not an RNG, so the
     /// whole suite is reproducible byte-for-byte on every run and every machine.

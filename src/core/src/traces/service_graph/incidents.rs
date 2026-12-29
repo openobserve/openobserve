@@ -22,6 +22,7 @@ use config::meta::{feature::Feature, service_graph::ServiceGraphData, stream::St
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::Listed,
     incident_map::{
+        fabric_reads::FABRIC_STREAMS,
         flows::FLOW_STREAM,
         kube::{KUBE_PRESENCE_STREAM, KUBE_STREAMS},
         layer::AroundFacts,
@@ -91,6 +92,7 @@ pub(super) async fn read_live(
         .map(|row| IncidentLabels {
             id: &row.id,
             group_values: &row.group_values,
+            opened_at: row.first_alert_at,
         })
         .collect();
     let groups = crate::db::system_settings::get_semantic_field_groups(viewer.org).await;
@@ -140,6 +142,12 @@ async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {
             infra::schema::exists(viewer.org, StreamType::Metrics, FLOW_STREAM),
         )
         .await,
+        fabric: stream_reads_allowed(
+            licensed(&[Feature::Metrics]),
+            metrics_readable(viewer, &FABRIC_STREAMS),
+            fabric_streams_exist(viewer.org),
+        )
+        .await,
     }
 }
 
@@ -150,6 +158,15 @@ async fn stream_reads_allowed(
     present: impl Future<Output = bool>,
 ) -> bool {
     licensed && readable.await && present.await
+}
+
+async fn fabric_streams_exist(org: &str) -> bool {
+    for stream in FABRIC_STREAMS {
+        if !infra::schema::exists(org, StreamType::Metrics, stream).await {
+            return false;
+        }
+    }
+    true
 }
 
 async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
@@ -222,6 +239,7 @@ mod tests {
                 host_metrics: true,
                 kubernetes: false,
                 flows: false,
+                fabric: false,
             },
             shared: Shared::default(),
         };
@@ -237,6 +255,34 @@ mod tests {
         assert!(std::ptr::eq(anchors.limiter, around.limiter));
         assert!(std::ptr::eq(anchors.rows, around.rows));
         assert_eq!(around.windows, Windows::of((0, 1_000_000)));
+    }
+
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn a_viewer_who_cannot_read_both_port_state_streams_gets_no_fabric_reads() {
+        use crate::authz::{TypedStream, list::ListMode};
+
+        let checker = crate::authz::fake_checker();
+        let user = "fabric-reader@example.com";
+        checker.set_list_mode(user, ListMode::On);
+        let viewer = Viewer {
+            org: "acme",
+            user_id: user,
+        };
+        let grant = |name: &str| {
+            checker.grant_read(
+                user,
+                &TypedStream {
+                    org_id: "acme".to_string(),
+                    stream_type: StreamType::Metrics,
+                    name: name.to_string(),
+                },
+            );
+        };
+        grant(FABRIC_STREAMS[0]);
+        assert!(!metrics_readable(&viewer, &FABRIC_STREAMS).await);
+        grant(FABRIC_STREAMS[1]);
+        assert!(metrics_readable(&viewer, &FABRIC_STREAMS).await);
     }
 
     #[tokio::test]

@@ -27,7 +27,13 @@ vi.mock("@/composables/useStreamingSearch", () => ({
 }));
 
 import { READ_CAP } from "@/components/telemetry_advisor/advisorFormat";
-import { type AdvisorSearch, useAdvisorSearch } from "./useAdvisorLiveSearch";
+import {
+  type AdvisorSearch,
+  traceVolumeSearch,
+  useAdvisorLiveSearch,
+  useAdvisorSearch,
+  valuesSearch,
+} from "./useAdvisorLiveSearch";
 
 const search: AdvisorSearch = { streamType: "logs", sql: "SELECT 1", startTime: 0, endTime: 1 };
 
@@ -89,5 +95,20 @@ describe("useAdvisorSearch", () => {
     handlers.data({}, page(Array.from({ length: READ_CAP }, (_, n) => ({ n }))));
     expect(state.partial.value).toBe(true);
     scope.stop();
+  });
+
+  it("looks back 7 days for values and 1 day for every other live search", () => {
+    const DAY = 86_400_000_000;
+    const window = (live: Parameters<ReturnType<typeof useAdvisorLiveSearch>["run"]>[0]) => {
+      const scope = effectScope();
+      const state = scope.run(() => useAdvisorLiveSearch(() => "default"))!;
+      fetchStream.mockClear();
+      state.run(live);
+      const { start_time, end_time } = fetchStream.mock.calls[0][0].queryReq.query;
+      scope.stop();
+      return Math.round((end_time - start_time) / DAY);
+    };
+    expect(window(valuesSearch("app", "event"))).toBe(7);
+    expect(window(traceVolumeSearch("app"))).toBe(1);
   });
 });

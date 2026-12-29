@@ -21,6 +21,7 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import i18n from "@/locales";
 import type { FindingParams } from "@/services/telemetry_advisor";
 import AdvisorIndexTab from "./AdvisorIndexTab.vue";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
 
 const { findings, push } = vi.hoisted(() => ({ findings: vi.fn(), push: vi.fn() }));
 
@@ -155,7 +156,9 @@ describe("AdvisorIndexTab", () => {
     });
     await flushPromises();
     await wrapper.get('[data-test="o2-table-row-action-open-host"]').trigger("click");
-    expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "logstreams" }));
+    expect(push).not.toHaveBeenCalled();
+    expect(wrapper.getComponent(AdvisorStreamSettingsDrawer).props("open")).toBe(true);
+    expect(wrapper.getComponent(AdvisorStreamSettingsDrawer).props("tab")).toBe("schemaSettings");
     await wrapper.get('[data-test="o2-table-row-action-open-message"]').trigger("click");
     expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "logs" }));
     wrapper.unmount();

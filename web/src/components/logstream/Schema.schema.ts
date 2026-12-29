@@ -51,9 +51,3 @@ export const makeSchemaFieldsSchema = (t: (_key: string) => string) =>
       )
       .default([]),
   });
-
-export type SchemaFieldsForm = z.infer<ReturnType<typeof makeSchemaFieldsSchema>>;
-
-export const schemaFieldsDefaults = (): SchemaFieldsForm => ({
-  newSchemaFields: [],
-});

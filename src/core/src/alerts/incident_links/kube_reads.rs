@@ -36,10 +36,8 @@ use o2_enterprise::enterprise::alerts::incident_map::{
 };
 use promql_service::search::CallerKind;
 
+use super::reads::{complete, series_bytes, take};
 use crate::traces::service_graph::v4::read::{instant_fetched, range_fetched};
-
-/// What a series costs the request's budget besides its labels.
-const SERIES_OVERHEAD_BYTES: usize = 32;
 
 pub(super) async fn read_unhealthy(
     scope: &ReadScope<'_>,
@@ -350,9 +348,9 @@ async fn instant(scope: &ReadScope<'_>, query: &str) -> Result<Vec<InstantValue>
     let fetched = within(read)
         .await
         .map_err(|e| format!("kubernetes read: {e}"))?;
-    complete(&fetched.warnings)?;
+    complete("kubernetes read", &fetched.warnings)?;
     let bytes = fetched.value.iter().map(|r| series_bytes(&r.labels)).sum();
-    take(scope, bytes)?;
+    take("kubernetes read", scope.budget, bytes)?;
     Ok(fetched.value)
 }
 
@@ -365,13 +363,13 @@ async fn range(scope: &ReadScope<'_>, query: &str) -> Result<Vec<RangeValue>, St
     let fetched = within(read)
         .await
         .map_err(|e| format!("kubernetes read: {e}"))?;
-    complete(&fetched.warnings)?;
+    complete("kubernetes read", &fetched.warnings)?;
     let bytes = fetched
         .value
         .iter()
         .map(|r| series_bytes(&r.labels) + r.samples.len() * std::mem::size_of::<i64>() * 2)
         .sum();
-    take(scope, bytes)?;
+    take("kubernetes read", scope.budget, bytes)?;
     Ok(fetched.value)
 }
 
@@ -382,28 +380,6 @@ fn gate(scope: &ReadScope<'_>) -> Result<(), String> {
         );
     }
     Ok(())
-}
-
-fn complete(warnings: &[String]) -> Result<(), String> {
-    match warnings.is_empty() {
-        true => Ok(()),
-        false => Err(format!(
-            "kubernetes read incomplete: {}",
-            warnings.join("; ")
-        )),
-    }
-}
-
-fn take(scope: &ReadScope<'_>, bytes: usize) -> Result<(), String> {
-    match scope.budget.take(bytes) {
-        true => Ok(()),
-        false => Err("kubernetes read past the read budget".to_string()),
-    }
-}
-
-fn series_bytes(labels: &config::meta::promql::value::Labels) -> usize {
-    let text: usize = labels.iter().map(|l| l.name.len() + l.value.len()).sum();
-    text + SERIES_OVERHEAD_BYTES
 }
 
 #[cfg(test)]
@@ -428,6 +404,7 @@ mod tests {
                 host_metrics: true,
                 kubernetes,
                 flows: false,
+                fabric: false,
             },
             budget,
             limiter,
@@ -480,12 +457,12 @@ mod tests {
 
     #[test]
     fn warnings_and_a_spent_budget_fail_a_read() {
-        assert!(complete(&[]).is_ok());
-        assert!(complete(&["node 3 failed".to_string()]).is_err());
+        assert!(complete("kubernetes read", &[]).is_ok());
+        assert!(complete("kubernetes read", &["node 3 failed".to_string()]).is_err());
         let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
         let scope = scope_with(true, (&budget, &limiter, &rows));
-        assert!(take(&scope, 1024).is_ok());
-        assert!(take(&scope, usize::MAX).is_err());
+        assert!(take("kubernetes read", scope.budget, 1024).is_ok());
+        assert!(take("kubernetes read", scope.budget, usize::MAX).is_err());
         assert!(scope.budget.is_spent());
     }
 

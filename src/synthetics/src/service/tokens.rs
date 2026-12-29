@@ -12,7 +12,7 @@ use super::*;
 pub struct AgentTokenInfo {
     pub name: String,
     /// Raw token value, e.g. `o2syn_…`. Listed in full so an operator can
-    /// re-copy it (the IAM page is RBAC-gated); trades the shown-once secrecy
+    /// re-copy it (the handler requires an org admin); trades the shown-once secrecy
     /// for retrievability by explicit product decision.
     pub token: String,
     pub is_default: bool,
@@ -24,8 +24,7 @@ pub struct AgentTokenInfo {
     pub created_at: i64,
 }
 
-/// A freshly created/rotated token — the ONLY response that carries the raw
-/// value (shown once, then only ever masked).
+/// A freshly created/rotated token with its raw value, which [`list_agent_tokens`] also returns.
 #[derive(Debug, Serialize)]
 pub struct AgentTokenSecret {
     pub name: String,
@@ -33,7 +32,7 @@ pub struct AgentTokenSecret {
 }
 
 /// List all of an org's agent tokens (enabled + disabled), with raw values so the
-/// UI can re-copy them (RBAC-gated; shown-once secrecy deliberately traded away).
+/// UI can re-copy them (org admins only; shown-once secrecy deliberately traded away).
 pub async fn list_agent_tokens(org_id: &str) -> anyhow::Result<Vec<AgentTokenInfo>> {
     let rows = infra::table::synthetics_probe_tokens::list_by_org(org_id).await?;
     let counts = infra::table::synthetics_agents::count_by_token(org_id).await?;
@@ -58,7 +57,7 @@ pub async fn list_agent_tokens(org_id: &str) -> anyhow::Result<Vec<AgentTokenInf
 /// let an operator scope a credential to a region/site by convention (Prabhat
 /// "one per region/agent") and embed it in that region's agents — without
 /// touching the default token the Lambda dispatcher uses. Returns the raw value
-/// (shown once). Fails if the name is taken (unique `(org, name)`).
+/// Fails if the name is taken (unique `(org, name)`).
 pub async fn create_agent_token(
     org_id: &str,
     name: &str,
@@ -121,7 +120,7 @@ pub async fn create_agent_token(
 /// The operator disables the old token (via [`set_agent_token_enabled`]) once
 /// every agent has been re-provisioned. `name` lets an operator label a
 /// per-region/per-agent token; omitted → a timestamped name. Returns the raw
-/// value (shown once).
+/// value.
 pub async fn rotate_agent_token(
     org_id: &str,
     name: Option<String>,
@@ -132,21 +131,10 @@ pub async fn rotate_agent_token(
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| format!("agent-token-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
     let token = tokens::generate_token();
-    let now = chrono::Utc::now().timestamp_micros();
+    let previous = tokens::find_default(org_id).await?;
     // Insert as non-default first, then flip via set_default (clears the old
     // default's flag in one txn) so there is never a two-default window.
-    let record = tokens::SyntheticsProbeTokenRecord {
-        id: config::ider::uuid(),
-        org_id: org_id.to_string(),
-        name: name.clone(),
-        token: token.clone(),
-        is_default: false,
-        enabled: true,
-        created_by: created_by.to_string(),
-        created_at: now,
-        updated_at: now,
-        location_id: None,
-    };
+    let record = rotated_token(org_id, &name, &token, created_by, previous.as_ref());
     tokens::add(&record).await?;
     tokens::set_default(org_id, &name).await?;
     // One message for both writes. Splitting them would let a region apply the
@@ -203,6 +191,29 @@ pub async fn set_agent_token_enabled(
     Ok(())
 }
 
+/// The token that replaces `previous` as the default; it stays bound to the same location.
+fn rotated_token(
+    org_id: &str,
+    name: &str,
+    token: &str,
+    created_by: &str,
+    previous: Option<&infra::table::synthetics_probe_tokens::SyntheticsProbeTokenRecord>,
+) -> infra::table::synthetics_probe_tokens::SyntheticsProbeTokenRecord {
+    let now = chrono::Utc::now().timestamp_micros();
+    infra::table::synthetics_probe_tokens::SyntheticsProbeTokenRecord {
+        id: config::ider::uuid(),
+        org_id: org_id.to_string(),
+        name: name.to_string(),
+        token: token.to_string(),
+        is_default: false,
+        enabled: true,
+        created_by: created_by.to_string(),
+        created_at: now,
+        updated_at: now,
+        location_id: previous.and_then(|p| p.location_id.clone()),
+    }
+}
+
 /// `id` when it names an enabled private location of `org_id`; a token may be bound only there.
 async fn own_private_location(org_id: &str, id: &str) -> anyhow::Result<String> {
     use infra::table::synthetics_locations as locations;
@@ -215,5 +226,30 @@ async fn own_private_location(org_id: &str, id: &str) -> anyhow::Result<String> 
             Ok(l.id)
         }
         _ => anyhow::bail!("location_id is required to name a private location of this org: {id}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use infra::table::synthetics_probe_tokens::SyntheticsProbeTokenRecord;
+
+    use super::rotated_token;
+
+    #[test]
+    fn a_rotated_default_token_keeps_its_location_binding() {
+        let previous = SyntheticsProbeTokenRecord {
+            location_id: Some("loc-dc1".into()),
+            ..rotated_token("org", "old", "o2syn_old", "a@b.c", None)
+        };
+        let rotated = rotated_token("org", "new", "o2syn_new", "a@b.c", Some(&previous));
+        assert_eq!(rotated.location_id.as_deref(), Some("loc-dc1"));
+        assert_eq!(rotated.token, "o2syn_new");
+        assert!(!rotated.is_default && rotated.enabled);
+        assert_ne!(rotated.id, previous.id);
+        assert!(
+            rotated_token("org", "n", "t", "a@b.c", None)
+                .location_id
+                .is_none()
+        );
     }
 }

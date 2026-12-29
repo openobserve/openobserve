@@ -16,11 +16,6 @@
 import { reactive } from "vue";
 import store from "@/stores";
 
-export interface ListViewSort {
-  sortBy: string;
-  sortOrder: "asc" | "desc";
-}
-
 const views = reactive<Record<string, Record<string, unknown>>>({});
 
 const viewKey = (key: string) => `${store.state.selectedOrganization?.identifier ?? ""}:${key}`;

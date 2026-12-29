@@ -93,5 +93,3 @@ export const makeSloAlertSchema = (t: Translator) =>
         add(["condition", "short_window_secs"], t("slos.validation.shortInsideLong"));
       }
     });
-
-export type SloAlertForm = z.infer<ReturnType<typeof makeSloAlertSchema>>;

@@ -16,7 +16,7 @@
 // utoipa builds every IncidentEventType variant's schema in one generated function.
 #![allow(clippy::large_unopt_stack_frames)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -32,6 +32,8 @@ pub const NO_FURTHER_ACTIVITY_REASON: &str = "No further activity";
 
 /// The author of the events and verdicts the system records on its own.
 pub const SYSTEM_USER_EMAIL: &str = "system@openobserve.ai";
+/// The author of system notes on a timeline, as `incident_events::SYSTEM_COMMENTER` writes them.
+const SYSTEM_COMMENTER: &str = "system";
 
 pub const FIRING_LABELS_MAX_KEYS: usize = 64;
 pub const FIRING_LABELS_MAX_BYTES: usize = 4096;
@@ -40,6 +42,49 @@ const FIRING_LABEL_VALUE_MAX_BYTES: usize = 256;
 pub const MAX_RELATED_CASES: usize = 10;
 /// Shared entities a related case names; `shared_count` counts them all.
 pub const MAX_SHARED_ENTITIES: usize = 3;
+/// Other-row label sets one firing stores in `row_labels`; the rest are cut.
+pub const ROW_LABEL_SETS_MAX: usize = 200;
+/// Bytes of one firing's serialized `row_labels`; sets past it are cut.
+pub const ROW_LABELS_MAX_BYTES: usize = 32 * 1024;
+
+/// The anchor keys of a firing's other rows, as `alert_incident_alerts.row_labels` stores them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowLabels {
+    pub sets: Vec<BTreeMap<String, String>>,
+    /// Sets were left out at a cap.
+    pub cut: bool,
+}
+
+impl RowLabels {
+    /// `None` for a value that is not this shape, so one bad row never hides its incident.
+    pub fn parse(json: &str) -> Option<Self> {
+        serde_json::from_str(json).ok()
+    }
+}
+
+/// Where a firing's labels come from, resolved once per alert instead of once per row.
+pub enum LabelSource {
+    Series,
+    Columns(Vec<String>),
+    Nothing,
+}
+
+impl LabelSource {
+    pub fn labels(
+        &self,
+        row: &serde_json::Map<String, serde_json::Value>,
+    ) -> HashMap<String, String> {
+        match self {
+            Self::Series => super::dispatch::promql_series_labels(row)
+                .into_iter()
+                .collect(),
+            Self::Columns(columns) => super::dispatch::row_group_labels(row, columns)
+                .into_iter()
+                .collect(),
+            Self::Nothing => HashMap::new(),
+        }
+    }
+}
 
 /// Incident status lifecycle: Open → Acknowledged → Resolved
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
@@ -838,6 +883,106 @@ pub struct IncidentStats {
     pub alerts_per_incident_avg: f64,
 }
 
+/// The span SOC metrics are read over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum StatsWindow {
+    #[serde(rename = "24h")]
+    Day,
+    #[default]
+    #[serde(rename = "7d")]
+    Week,
+    #[serde(rename = "30d")]
+    Month,
+}
+
+impl StatsWindow {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Day => "24h",
+            Self::Week => "7d",
+            Self::Month => "30d",
+        }
+    }
+
+    pub fn micros(&self) -> i64 {
+        const HOUR: i64 = 3_600_000_000;
+        match self {
+            Self::Day => 24 * HOUR,
+            Self::Week => 7 * 24 * HOUR,
+            Self::Month => 30 * 24 * HOUR,
+        }
+    }
+}
+
+impl std::str::FromStr for StatsWindow {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim() {
+            "24h" => Ok(Self::Day),
+            "7d" => Ok(Self::Week),
+            "30d" => Ok(Self::Month),
+            other => Err(format!("window is 24h, 7d or 30d, not {other:?}")),
+        }
+    }
+}
+
+/// Median, p90 and mean of a set of durations, in whole seconds; all `None` when it is empty.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct DurationSummary {
+    pub count: u64,
+    pub median_seconds: Option<i64>,
+    pub p90_seconds: Option<i64>,
+    pub mean_seconds: Option<i64>,
+}
+
+/// The security cases not yet closed, whatever their age.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct OpenCaseStats {
+    pub total: u64,
+    pub by_status: BTreeMap<String, u64>,
+    pub by_severity: BTreeMap<String, u64>,
+    pub oldest_age_seconds: Option<i64>,
+    pub median_age_seconds: Option<i64>,
+}
+
+/// The security cases closed within the window; a close without a verdict counts as `none`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ClosedCaseStats {
+    pub total: u64,
+    pub by_verdict: BTreeMap<String, u64>,
+    pub by_severity: BTreeMap<String, u64>,
+}
+
+/// Verdicts on one detection's cases closed within the window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct DetectionVerdicts {
+    pub fp: u64,
+    pub tp: u64,
+    pub benign: u64,
+    /// Every verdict on the merits, stale included, so it can exceed `fp + tp + benign`.
+    pub total: u64,
+    pub fp_rate: Option<f64>,
+}
+
+/// SOC metrics of an org's security cases over a window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SecurityCaseStats {
+    pub window: StatsWindow,
+    /// Microseconds.
+    pub from: i64,
+    pub to: i64,
+    /// Creation to first acknowledgement, of cases first acknowledged in the window.
+    pub mtta: DurationSummary,
+    /// Creation to close, of cases closed in the window.
+    pub mttr: DurationSummary,
+    pub open: OpenCaseStats,
+    pub closed: ClosedCaseStats,
+    /// By detection id; only when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_detection: Option<BTreeMap<String, DetectionVerdicts>>,
+}
+
 // ==================== INCIDENT EVENTS ====================
 
 /// Classification of how AI/RCA analysis was triggered
@@ -889,6 +1034,27 @@ impl CaseVerdict {
             Self::Stale => "stale",
             Self::Undetermined => "undetermined",
         }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [
+            Self::TruePositive,
+            Self::FalsePositive,
+            Self::Benign,
+            Self::Duplicate,
+            Self::Stale,
+            Self::Undetermined,
+        ]
+        .into_iter()
+        .find(|v| v.as_str() == s)
+    }
+
+    /// A judgement of the activity itself, as a detection's false-positive rate counts it.
+    pub fn on_the_merits(&self) -> bool {
+        matches!(
+            self,
+            Self::TruePositive | Self::FalsePositive | Self::Benign | Self::Stale
+        )
     }
 }
 
@@ -1267,6 +1433,50 @@ impl IncidentEventType {
         raw.get("type")
             .and_then(|t| t.as_str())
             .is_some_and(|tag| Self::KNOWN_TAGS.contains(&tag))
+    }
+
+    /// An analysis run's own activity; an unknown `ai_analysis*` tag counts, so history stays
+    /// hidden from an older node.
+    pub fn is_ai_analysis(&self) -> bool {
+        match self {
+            Self::AIAnalysisBegin
+            | Self::AIAnalysisComplete
+            | Self::AIAnalysisFailed { .. }
+            | Self::AIAnalysisCancelled { .. }
+            | Self::AiAnalysisSteered { .. }
+            | Self::AiAnalysisNeedsInput { .. } => true,
+            Self::Unknown(raw) => raw
+                .get("type")
+                .and_then(|t| t.as_str())
+                .is_some_and(|tag| tag.starts_with("ai_analysis")),
+            _ => false,
+        }
+    }
+
+    /// A person acting on the case, which ends its wait for an acknowledgement (MTTA).
+    pub fn person_triage(&self) -> bool {
+        match self {
+            Self::Acknowledged { user_id }
+            | Self::SeverityOverride { user_id, .. }
+            | Self::TitleChanged { user_id, .. }
+            | Self::Verdict { user_id, .. }
+            | Self::AlertsAttached { user_id, .. }
+            | Self::EventAttached { user_id, .. }
+            | Self::Comment { user_id, .. } => is_person(user_id),
+            Self::Resolved {
+                user_id: Some(user_id),
+                ..
+            }
+            | Self::AssignmentChanged {
+                to: Some(_),
+                user_id: Some(user_id),
+                ..
+            } => is_person(user_id),
+            Self::AutoResolveDecided {
+                by, reason: None, ..
+            } => is_person(by),
+            _ => false,
+        }
     }
 }
 
@@ -1757,6 +1967,30 @@ pub fn related_cases(
     (related, more)
 }
 
+pub fn affected_services(
+    group_values: &serde_json::Value,
+    topology: Option<&IncidentTopology>,
+) -> Vec<String> {
+    let grouped = group_values
+        .get("service")
+        .and_then(serde_json::Value::as_str);
+    let nodes = topology.into_iter().flat_map(|topology| &topology.nodes);
+    let mut services = Vec::new();
+    for service in grouped
+        .into_iter()
+        .chain(nodes.map(|node| node.service_name.as_str()))
+    {
+        if service.is_empty() || service == "unknown" || services.iter().any(|s| s == service) {
+            continue;
+        }
+        services.push(service.to_string());
+        if services.len() == 20 {
+            break;
+        }
+    }
+    services
+}
+
 /// Counts a firing into the trailing block of Alert events, or appends a new Alert event.
 pub fn push_alert_event(
     events: &mut Vec<IncidentEvent>,
@@ -1778,23 +2012,30 @@ pub fn push_alert_event(
 
 /// A firing's labels as stored on its membership row; `None` when it has none.
 pub fn firing_labels_json(labels: &HashMap<String, String>) -> Option<String> {
-    let mut kept: std::collections::BTreeMap<&str, &str> = labels
+    let kept = capped_labels(labels);
+    if kept.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&kept).ok()
+}
+
+/// `labels` cut to the stored firing's bounds: values, keys and total size.
+pub fn capped_labels(labels: &HashMap<String, String>) -> BTreeMap<String, String> {
+    let mut kept: BTreeMap<&str, &str> = labels
         .iter()
         .map(|(k, v)| (k.as_str(), truncate_utf8(v, FIRING_LABEL_VALUE_MAX_BYTES)))
         .collect();
     while kept.len() > FIRING_LABELS_MAX_KEYS {
         kept.pop_last();
     }
-    loop {
-        if kept.is_empty() {
-            return None;
-        }
-        let json = serde_json::to_string(&kept).ok()?;
-        if json.len() <= FIRING_LABELS_MAX_BYTES {
-            return Some(json);
-        }
+    while !kept.is_empty()
+        && serde_json::to_string(&kept).is_ok_and(|json| json.len() > FIRING_LABELS_MAX_BYTES)
+    {
         kept.pop_last();
     }
+    kept.into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// A firing's group-by dimensions, SQL GROUP BY columns included: never its measured values or the
@@ -1803,27 +2044,31 @@ pub fn firing_labels(
     query: &super::QueryCondition,
     row: &serde_json::Map<String, serde_json::Value>,
 ) -> HashMap<String, String> {
+    firing_label_source(query).labels(row)
+}
+
+/// The label source of `query`, which parses its SQL at most once.
+pub fn firing_label_source(query: &super::QueryCondition) -> LabelSource {
     let group_by = query
         .aggregation
         .as_ref()
         .and_then(|a| a.group_by.as_deref())
         .filter(|g| !g.is_empty());
     match (&query.query_type, group_by) {
-        (super::QueryType::PromQL, _) => super::dispatch::promql_series_labels(row)
-            .into_iter()
-            .collect(),
-        (_, Some(group_by)) => super::dispatch::row_group_labels(row, group_by)
-            .into_iter()
-            .collect(),
+        (super::QueryType::PromQL, _) => LabelSource::Series,
+        (_, Some(group_by)) => LabelSource::Columns(group_by.to_vec()),
         (super::QueryType::SQL, None) => {
             let sql = query.sql.as_deref().unwrap_or_default();
-            let group_by = crate::utils::sql::group_by_columns(sql);
-            super::dispatch::row_group_labels(row, &group_by)
-                .into_iter()
-                .collect()
+            LabelSource::Columns(crate::utils::sql::group_by_columns(sql))
         }
-        _ => HashMap::new(),
+        _ => LabelSource::Nothing,
     }
+}
+
+/// Whether `user` is a person rather than the system writing on its own.
+pub fn is_person(user: &str) -> bool {
+    let user = user.trim();
+    !user.is_empty() && user != SYSTEM_USER_EMAIL && user != SYSTEM_COMMENTER
 }
 
 /// Whether no firing followed the latest manual reopen; metadata edits do not end the wait.
@@ -2167,6 +2412,12 @@ mod tests {
     }
 
     #[test]
+    fn row_labels_without_cut_do_not_parse() {
+        assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}],"cut":false}"#).is_some());
+        assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}]}"#).is_none());
+    }
+
+    #[test]
     fn firing_labels_are_sorted_and_capped_by_keys_and_bytes() {
         let many: HashMap<String, String> = (0..100)
             .map(|i| (format!("k{i:03}"), "v".to_string()))
@@ -2426,6 +2677,26 @@ mod tests {
             IncidentEventType::AiAnalysisNeedsInput { .. }
         ));
         assert_eq!(serde_json::to_value(&back).unwrap(), v);
+    }
+
+    #[test]
+    fn only_analysis_events_and_unknown_analysis_tags_are_ai_analysis() {
+        let asked = IncidentEvent::ai_analysis_needs_input("r1", "q1", "need", "q?", 42);
+        assert!(asked.event_type.is_ai_analysis());
+        assert!(
+            IncidentEvent::ai_analysis_begin()
+                .event_type
+                .is_ai_analysis()
+        );
+        assert!(!IncidentEvent::created().event_type.is_ai_analysis());
+        let newer: IncidentEvent = serde_json::from_value(serde_json::json!(
+            {"timestamp": 1, "type": "ai_analysis_paused", "data": {"need": "secret"}}
+        ))
+        .unwrap();
+        assert!(newer.event_type.is_ai_analysis());
+        let other: IncidentEvent =
+            serde_json::from_value(serde_json::json!({"timestamp": 1, "type": "Pinned"})).unwrap();
+        assert!(!other.event_type.is_ai_analysis());
     }
 
     /// Known variants must still win over the untagged catch-all.
@@ -3790,5 +4061,126 @@ mod tests {
                 "links are omitted until filled"
             );
         }
+    }
+
+    #[test]
+    fn affected_services_prefers_group_then_topology_and_caps_unique_services() {
+        let topology = IncidentTopology {
+            nodes: ["checkout".to_string(), "unknown".to_string(), String::new()]
+                .into_iter()
+                .chain((0..25).map(|n| format!("service-{n}")))
+                .map(|service_name| AlertNode {
+                    alert_id: String::new(),
+                    alert_name: String::new(),
+                    service_name,
+                    alert_count: 1,
+                    first_fired_at: 1,
+                    last_fired_at: 1,
+                    display_name: None,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let services =
+            affected_services(&serde_json::json!({"service": "checkout"}), Some(&topology));
+        assert_eq!(services.len(), 20);
+        assert_eq!(services[0], "checkout");
+        assert_eq!(services[1], "service-0");
+        assert_eq!(services[19], "service-18");
+        assert_eq!(services.iter().filter(|s| *s == "checkout").count(), 1);
+        assert!(!services.iter().any(|s| s == "unknown" || s.is_empty()));
+        assert!(affected_services(&serde_json::json!({"service": "unknown"}), None).is_empty());
+    }
+
+    #[test]
+    fn person_triage_counts_a_persons_action_and_never_the_systems() {
+        let analyst = "a@acme.io";
+        let person = [
+            IncidentEventType::Acknowledged {
+                user_id: analyst.into(),
+            },
+            IncidentEventType::Comment {
+                user_id: analyst.into(),
+                comment: "looking".into(),
+            },
+            IncidentEventType::AssignmentChanged {
+                from: None,
+                to: Some("b@acme.io".into()),
+                user_id: Some(analyst.into()),
+            },
+            IncidentEventType::Resolved {
+                user_id: Some(analyst.into()),
+                reason: None,
+            },
+            IncidentEvent::verdict(analyst, CaseVerdict::Benign, "ok").event_type,
+        ];
+        for event in &person {
+            assert!(event.person_triage(), "{event:?}");
+        }
+        let not = [
+            IncidentEventType::Comment {
+                user_id: "system".into(),
+                comment: "Resolved while muted".into(),
+            },
+            IncidentEvent::verdict(SYSTEM_USER_EMAIL, CaseVerdict::Undetermined, "quiet")
+                .event_type,
+            IncidentEventType::AssignmentChanged {
+                from: None,
+                to: Some("b@acme.io".into()),
+                user_id: None,
+            },
+            IncidentEventType::AssignmentChanged {
+                from: Some("b@acme.io".into()),
+                to: None,
+                user_id: Some(analyst.into()),
+            },
+            IncidentEventType::Resolved {
+                user_id: None,
+                reason: Some(NO_FURTHER_ACTIVITY_REASON.into()),
+            },
+            IncidentEventType::Reopened {
+                user_id: analyst.into(),
+                reason: MANUAL_REOPEN_REASON.into(),
+            },
+            IncidentEventType::Created,
+        ];
+        for event in &not {
+            assert!(!event.person_triage(), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn verdicts_parse_back_and_only_judgements_count_on_the_merits() {
+        for verdict in [
+            CaseVerdict::TruePositive,
+            CaseVerdict::FalsePositive,
+            CaseVerdict::Benign,
+            CaseVerdict::Duplicate,
+            CaseVerdict::Stale,
+            CaseVerdict::Undetermined,
+        ] {
+            assert_eq!(CaseVerdict::parse(verdict.as_str()), Some(verdict));
+        }
+        assert_eq!(CaseVerdict::parse("maybe"), None);
+        assert!(CaseVerdict::Stale.on_the_merits());
+        assert!(!CaseVerdict::Duplicate.on_the_merits());
+        assert!(!CaseVerdict::Undetermined.on_the_merits());
+    }
+
+    #[test]
+    fn stats_windows_parse_and_serialize_as_the_query_spells_them() {
+        assert_eq!("24h".parse::<StatsWindow>(), Ok(StatsWindow::Day));
+        assert_eq!("30d".parse::<StatsWindow>(), Ok(StatsWindow::Month));
+        assert!("1y".parse::<StatsWindow>().is_err());
+        assert_eq!(StatsWindow::default(), StatsWindow::Week);
+        assert_eq!(StatsWindow::Week.micros(), 7 * 86_400_000_000);
+        assert_eq!(
+            serde_json::to_value(StatsWindow::Day).unwrap(),
+            serde_json::json!("24h")
+        );
+        let stats = SecurityCaseStats::default();
+        let json = serde_json::to_value(&stats).unwrap();
+        assert!(json.get("by_detection").is_none());
+        assert!(json["mtta"]["median_seconds"].is_null());
     }
 }

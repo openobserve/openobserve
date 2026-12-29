@@ -69,27 +69,3 @@ export const byString = (o: any, s: string) => {
   }
   return ToString(o);
 };
-
-export const deepKeys = (o: any) => {
-  if (!(o instanceof Object)) {
-    return [];
-  }
-  const results = [];
-  const keys = Object.keys(o);
-  for (const i in keys) {
-    // Check if we can use === instead of ==
-    if (o[keys[i]] == undefined || o[keys[i]].length) {
-      results.push(keys[i]);
-    } else {
-      const subKeys = deepKeys(o[keys[i]]);
-      if (subKeys.length > 0) {
-        subKeys.forEach((key) => {
-          results.push(keys[i] + "." + key);
-        });
-      } else {
-        results.push(keys[i]);
-      }
-    }
-  }
-  return results;
-};

@@ -55,10 +55,17 @@ export const incidentReachGap = (zo: IncidentReachConfig | null | undefined): In
 
 /** Whether a firing reaches a person: a target of its own, or an incident that pages on-call. */
 export const reachesSomeone = (
-  alert: DeliveryTargets & { creates_incident?: boolean | null },
+  alert: DeliveryTargets & {
+    creates_incident?: boolean | null;
+    is_real_time?: string | boolean | null;
+  },
   zo: IncidentReachConfig | null | undefined,
 ): boolean =>
-  hasDeliveryTarget(alert) || (!!alert.creates_incident && incidentReachGap(zo) === null);
+  hasDeliveryTarget(alert) ||
+  // A real-time alert opens no incident, whatever a hidden creates_incident still holds.
+  (!!alert.creates_incident &&
+    String(alert.is_real_time) !== "true" &&
+    incidentReachGap(zo) === null);
 
 const UNREACHABLE_KEYS = {
   incidents: "alerts.reach.incidentsOff",

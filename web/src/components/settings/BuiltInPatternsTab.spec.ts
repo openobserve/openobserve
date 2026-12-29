@@ -177,12 +177,6 @@ describe("BuiltInPatternsTab", () => {
   });
 
   describe("initial render", () => {
-    it("should render without errors", async () => {
-      wrapper = mountComponent();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should fetch patterns on mount", async () => {
       wrapper = mountComponent();
       await flushPromises();

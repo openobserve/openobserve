@@ -228,12 +228,6 @@ describe("AlertsDestinationList", () => {
   // ── rendering ──────────────────────────────────────────────────────────────
 
   describe("initial rendering", () => {
-    it("renders the component root", async () => {
-      wrapper = mountComponent();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("titles itself with the SECTION, so the peer tabs never move", async () => {
       // Identical on all four alerting pages — see TemplateList.spec.ts.
       wrapper = mountComponent();
@@ -1199,9 +1193,33 @@ describe("AlertsDestinationList", () => {
       });
     });
 
+    it("does nothing when the switch-back confirmation is cancelled", async () => {
+      await text("destination-switch-back-switched-slack").trigger("click");
+      await flushPromises();
+      const dialogs = wrapper!.findAllComponents({ name: "ConfirmDialog" });
+      const switchDialog = dialogs.find(
+        (d) => d.props("messageKeypath") === "slackApp.destination.switchBackMessage",
+      )!;
+      switchDialog.vm.$emit("update:modelValue", false);
+      switchDialog.vm.$emit("update:cancel");
+      await flushPromises();
+      expect(switchDialog.props("modelValue")).toBe(false);
+      expect(destinationService.update).not.toHaveBeenCalled();
+    });
+
     it("switches back only a row that kept its webhook", async () => {
       expect(text("destination-switch-back-sre-prod-slack").exists()).toBe(false);
       await text("destination-switch-back-switched-slack").trigger("click");
+      await flushPromises();
+      expect(destinationService.update).not.toHaveBeenCalled();
+      const dialogs = wrapper!.findAllComponents({ name: "ConfirmDialog" });
+      const switchDialog = dialogs.find(
+        (d) => d.props("messageKeypath") === "slackApp.destination.switchBackMessage",
+      )!;
+      expect(switchDialog.props("modelValue")).toBe(true);
+      // ConfirmDialog closes itself before it emits update:ok.
+      switchDialog.vm.$emit("update:modelValue", false);
+      switchDialog.vm.$emit("update:ok");
       await flushPromises();
       const call = (destinationService.update as any).mock.calls[0][0];
       expect(call).toMatchObject({

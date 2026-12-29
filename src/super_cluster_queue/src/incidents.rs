@@ -135,6 +135,7 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
             correlation_reason,
             labels,
             severity,
+            row_labels,
         } => {
             log::debug!(
                 "[SUPER_CLUSTER:incidents] Add alert to org_id={org_id} incident id={incident_id} alert={alert_id}",
@@ -146,6 +147,7 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
                 correlation_reason: &correlation_reason,
                 labels: labels.as_deref(),
                 severity: severity.as_deref(),
+                row_labels: row_labels.as_deref(),
             };
             let at = alert_fired_at;
             let linked =
@@ -396,6 +398,7 @@ mod tests {
                 correlation_reason: "t".to_string(),
                 labels: None,
                 severity: Some("P3".to_string()),
+                row_labels: None,
             })
             .await;
             let recovery = process_msg(IncidentMessage::ResolveAlert {
@@ -556,5 +559,42 @@ mod tests {
             .unwrap()
             .into_iter()
             .find(|row| row.incident_b == b)
+    }
+
+    #[tokio::test]
+    async fn a_replicated_firing_keeps_its_row_labels_and_one_without_them_stores_none() {
+        meta_store().await;
+        let incident = alert_incidents::create(
+            "demo-org",
+            "P2",
+            serde_json::json!({}),
+            "AlertId",
+            ONSET,
+            None,
+        )
+        .await
+        .unwrap();
+        let rows = r#"{"sets":[{"chassis_id":"c2"}],"cut":true}"#;
+        let add = |alert_fired_at: i64, row_labels: Option<&str>| IncidentMessage::AddAlert {
+            org_id: "demo-org".to_string(),
+            incident_id: incident.id.clone(),
+            alert_id: "switch-down".to_string(),
+            alert_name: "switch down".to_string(),
+            alert_fired_at,
+            correlation_reason: "alert_id".to_string(),
+            labels: Some(r#"{"chassis_id":"c1"}"#.to_string()),
+            severity: None,
+            row_labels: row_labels.map(str::to_string),
+        };
+        process_msg(add(ONSET, Some(rows))).await.unwrap();
+        process_msg(add(LATER, None)).await.unwrap();
+        let mut stored: Vec<_> = alert_incidents::get_incident_alerts_rw(&incident.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|link| (link.alert_fired_at, link.row_labels))
+            .collect();
+        stored.sort();
+        assert_eq!(stored, [(ONSET, Some(rows.to_string())), (LATER, None)]);
     }
 }

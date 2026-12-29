@@ -182,7 +182,6 @@
       "addSource": "添加数据流作为数据源",
       "removeSource": "从数据源中移除",
       "autoSource": "自动选择：{label}，{n}% 匹配",
-      "nameSource": "因其名称看起来像安全数据源而选中",
       "autoTag": "自动",
       "suggested": "推荐",
       "suggestedSource": "看起来像 {label}（{n}% 匹配）",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "时间线和严重性细分遵循构建器的过滤器。切换回构建器以查看此搜索的结果。",
       "noStreamTitle": "没有可搜索的数据流",
       "noStreamHint": "摄取安全日志以开始威胁狩猎。数据到达后，数据流会立即显示在此处。",
-      "showingOf": "显示最新 {shown} / {total} 个事件",
       "count": "{n} 个事件 | {n} 个事件",
       "hideTimeline": "隐藏时间线",
       "showTimeline": "显示时间线",
@@ -233,7 +231,6 @@
       "searchFailed": "搜索失败",
       "cancel": "取消",
       "cancelled": "搜索已取消",
-      "latestCount": "最新 {n} 条匹配事件 | 最新 {n} 条匹配事件",
       "sql": "SQL",
       "invertFilter": "在包含与排除之间切换",
       "timeColumnAlwaysShown": "始终显示为时间列",
@@ -385,7 +382,6 @@
         "evaluation": "评估耗时",
         "windowRange": "评估窗口",
         "group": "分组",
-        "error": "错误",
         "evaluatedAt": "评估时间"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "案例",
       "subtitle": "关联触发记录，经分诊得出结论",
       "eyebrow": "案例",
-      "search": "按标题、ID、负责人或实体筛选此页面",
       "refresh": "刷新",
       "loadError": "无法加载案例",
       "openError": "无法打开案例",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "优先级",
         "title": "案例",
-        "entity": "实体",
         "status": "状态",
         "alerts": "告警",
         "assignee": "负责人",
@@ -639,7 +633,6 @@
         "loadFailed": "无法加载案例设置",
         "saveFailed": "无法保存案例设置",
         "wholeNumber": "请输入整数",
-        "range": "请输入 0 到 {max} 之间的值",
         "quietAfterHours": "在以下时间后显示“无新告警”",
         "quietAfterHoursHint": "案件在此长的时间内没有告警后，“最近一次出现”会显示“无新告警 · N 天”。其状态不会改变；下一条告警会将其清除。",
         "autoCloseLowPriorityDays": "在以下时间后关闭静默的 P3/P4 案件",
@@ -659,7 +652,17 @@
         "casesPerHour": "案件/小时",
         "rangeFrom": "请输入 {min} 到 {max} 之间的整数",
         "readOnly": "只有安全管理员可以更改案件设置。",
-        "readOnlyOff": "关闭"
+        "readOnlyOff": "关闭",
+        "grouping": "告警如何成为案例",
+        "groupingHint": "适用于保留组织默认设置的检测；检测自身的案例分组优先。",
+        "groupingEntity": "按实体",
+        "groupingEntityHint": "每个主机、用户或地址只有一个案例，在其上触发的每个检测都会加入。",
+        "groupingAutomatic": "自动",
+        "groupingAutomaticHint": "每个检测一个案例，直到第二个检测在某个实体上触发，或该实体持续触发；之后该实体拥有自己的案例。",
+        "groupingDetection": "整个检测",
+        "groupingDetectionHint": "所有实体都归入一个案例，并在其中列出。",
+        "groupWindowHours": "在以下时间内对实体上的检测进行分组",
+        "groupWindowHint": "同一主机、用户或地址在此时间内的告警共享一个案例。0 表示每个检测开一个案例。"
       },
       "assignedTo": "已分配给 {to}",
       "unassignedToast": "案例已取消分配",
@@ -736,7 +739,6 @@
         "error": "无法抑制类似告警",
         "noEntity": "无法抑制类似项：此案例未指明主机、用户或地址"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "以良性关闭并抑制",
       "moreActions": "更多操作",
       "noEvidence": "未找到与此次触发匹配的事件。",
@@ -912,6 +914,15 @@
           "cancelled": "已取消"
         },
         "stepRunning": "运行中"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "中位数",
+        "mttaHint": "从案例创建到有人首次处理（确认、分配、评论或关闭）的时间。过去 7 天的中位数。",
+        "mttrHint": "从案例创建到关闭的时间。过去 7 天的中位数。",
+        "detail": "p90 {p90}，平均 {mean}，共 {n} 个案例。 | p90 {p90}，平均 {mean}，共 {n} 个案例。",
+        "excluded": "不包括回溯创建、已合并和自动关闭的案例。"
       }
     },
     "mitrePage": {
@@ -1002,7 +1013,8 @@
         "schedule": "计划",
         "enabled": "已启用",
         "fired24h": "触发次数（24 小时）",
-        "lastRun": "上次运行"
+        "lastRun": "上次运行",
+        "fpRate": "误报率"
       },
       "state": {
         "enabled": "已启用",
@@ -1111,7 +1123,6 @@
         "hours": "{n} 小时前",
         "days": "{n} 天前"
       },
-      "firingsError": "无法加载触发历史",
       "firingsErrorBanner": "触发次数不可用：{reason}",
       "validation": {
         "positive": "必须至少为 1 分钟",
@@ -1124,6 +1135,10 @@
       "notifyFailingHint": "此规则已触发，但其最近一次通知未能送达。请在“历史”中检查其通知目标。",
       "correlationWindow": "由关联规则的时间跨度决定",
       "createForbidden": "创建检测需要安全权限",
+      "columnsForbidden": "添加此规则读取的列需要对你可读取的安全数据源拥有安全作者权限",
+      "columnsFailed": "无法添加此规则读取的列",
+      "columnsRefused": "无法添加此规则读取的列：{reason}",
+      "unseenNotSource": "{stream} 不是安全数据源，因此无法添加此规则读取的列（{fields}）。请先将该流纳入安全数据源。",
       "preview": {
         "run": "在历史数据上预览",
         "hint": "按调度器的方式在选定的时间范围内运行该规则，并说明哪些会触发",
@@ -1207,8 +1222,8 @@
       "caseGrouping": {
         "heading": "案例分组",
         "grouping": "告警如何成为案例",
-        "default": "自动",
-        "defaultHint": "每个检测对应一个案例；持续触发的实体会单独生成案例。",
+        "default": "组织默认",
+        "defaultHint": "遵循组织的案例设置。",
         "entity": "按实体",
         "entityHint": "每个实体单独生成一个案例。",
         "detection": "整个检测",
@@ -1239,13 +1254,19 @@
         "readOnly": "只有检测作者可以更改案例分组。",
         "noRule": "此检测没有已存储的规则，因此无法在此编辑其案例分组。",
         "column": "案例分组",
-        "columnHint": "自动：每个检测一个案例；持续触发的实体会单独生成案例。",
+        "columnHint": "组织默认：遵循组织的案例设置。",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} 分钟 | {n} 分钟",
           "hours": "{n} 小时 | {n} 小时",
           "days": "{n} 天 | {n} 天"
         }
+      },
+      "fpRate": {
+        "hint": "过去 30 天内关闭的此检测案例的所有判定中误报判定的比例。关闭案例达到 {min} 个时显示。",
+        "detail": "过去 30 天内关闭的 {total} 个案例中有 {fp} 个为误报",
+        "tooFew": "样本过少",
+        "tooFewHint": "过去 30 天内有 {n} 个带判定的已关闭案例；达到 {min} 个时显示比例 | 过去 30 天内有 {n} 个带判定的已关闭案例；达到 {min} 个时显示比例"
       }
     },
     "tuning": {
@@ -1342,7 +1363,7 @@
         "ready": "可安装",
         "installed": "已安装",
         "applies": "匹配您的来源",
-        "readyHint": "至少可在您的一个数据流上运行且尚未安装的规则",
+        "readyHint": "在您的至少一个数据流上可运行但尚未安装的规则",
         "appliesHint": "适用于您已有日志源的规则，无论是否已安装；包含所有可安装的规则",
         "allRules": "所有规则",
         "detected": "在您的数据中发现",
@@ -1371,6 +1392,7 @@
       "noMatchingData": "无匹配的源",
       "installed": "已安装",
       "readyToInstall": "可安装",
+      "readyOnMore": "还可安装到 {n} 个数据流 | 还可安装到 {n} 个数据流",
       "noRules": "没有匹配的规则",
       "noSources": "没有匹配的源",
       "telemetryOnly": "仅限遥测",
@@ -1418,7 +1440,7 @@
       "showAllRules": "显示全部规则",
       "installSelected": "安装所选",
       "selectRunnable": "选择可运行项",
-      "selectRunnableHint": "选择当前显示的、可在您的数据上运行且尚未安装的所有规则",
+      "selectRunnableHint": "选择显示的所有可在您的数据流上运行但尚未安装的规则",
       "bulk": {
         "title": "安装 {n} 条规则 | 安装 {n} 条规则",
         "subtitle": "每条规则都会在服务器上针对其数据流编译，并按这些设置保存为检测规则。",
@@ -1612,8 +1634,7 @@
       "stat": {
         "critical": "严重风险",
         "high": "高风险",
-        "medium": "中风险",
-        "all": "已分析用户"
+        "medium": "中风险"
       },
       "signal": {
         "volume": "事件量激增",
@@ -1669,7 +1690,6 @@
       "currentPartial": "当前时间窗返回的数据不完整；计数可能偏低。",
       "limited": "{stream}：在 {window} 及其 {baseline} 基线中约有 {rows} 行。仅读取最后 {slice} 和窗口之前的 {slice}，因此不会评估首次出现、新 IP 和异常时段信号，也不会评估其用户的数据量和失败率信号。",
       "limitedMany": "{n} 个大型数据源仅读取 {window} 的最后 {slice} 及其之前的 {slice}，而非完整的 {baseline} 基线，因此不会为它们评估首次出现、新 IP 和异常时段信号，也不会为其用户评估数据量和失败率信号：{streams}",
-      "provisional": "仍在读取数据源：所有数据源都响应后，才会显示首次出现、新 IP 和异常时段信号。",
       "limitedTag": "最近 {slice}",
       "limitedTagHint": "该用户的部分事件来自一个对完整时间窗而言过大的数据源；这些事件仅按最近 {slice} 统计。",
       "excluded": "已排除（无法在两个时间窗中都读取其数据）：{streams}。",
@@ -1771,12 +1791,10 @@
       "remove": {
         "action": "移除",
         "title": "移除指标",
-        "message": "要从 {table} 中移除 {indicator} 吗？系统会读取该列表并在写回时去掉该项，其余各行保持原样。此操作不是原子的：操作期间其他人添加到 {table} 的指标将会丢失。",
+        "message": "从 {table} 中移除 {indicator}？服务器会删除包含该项的所有行，并保留其他所有行和列。对 {table} 的编辑会逐个执行，如果移除失败，列表将恢复原状。",
         "confirm": "移除",
         "done": "已移除 {indicator} | 已移除包含 {indicator} 的 {n} 行",
         "failed": "无法移除该指标",
-        "tooLarge": "{table} 有 {n} 行，超出本页面可读取的数量，因此无法安全地重写。请在富化表页面中编辑。",
-        "unverified": "{table} 未能完整读取，因此无法安全重写。请重试，或在富化表页面中编辑。",
         "feedHint": "该列表由情报源刷新；请在情报源处移除该指标。",
         "feedUnknown": "无法检查此列表是否由 URL 提供。请重新加载页面以移除指标。",
         "notFound": "{indicator} 已不在 {table} 中；可能已被移除。"
@@ -1829,7 +1847,6 @@
         "allPresent": "所有指示器都已在 {table} 中",
         "addedSkippedDupes": "已向 {table} 添加 {n} 个指示器；{dupes} 个已存在 | 已向 {table} 添加 {n} 个指示器；{dupes} 个已存在",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} 没有 indicator、ioc 或 value 列，因此无法向其中添加指示器。请选择其他列表。",
         "replaceTitle": "替换列表",
         "replaceMessage": "关闭追加导入会完全替换 {table}：所有现有行、其列和设置都将被移除，仅保留此文件中的指示器。",
         "replaceConfirm": "替换",
@@ -1859,7 +1876,6 @@
     },
     "sources": {
       "title": "数据源",
-      "comingSoon": "使用 OCSF 规范化模板的引导式接入即将推出。在此之前，可像任意数据流一样摄取安全日志；事件页面会自动识别并规范化它们。",
       "subtitle": "附加 OCSF 包以在摄取时规范化数据流，或将其原样作为安全源纳入。",
       "colStream": "数据流",
       "colSourceType": "来源类型",
@@ -1913,6 +1929,7 @@
       "previewPipelineCreate": "创建 {name}：{stream} → 函数 → {stream}",
       "previewPipelineExtend": "在 {name} 中紧接数据源之后添加一个函数节点，输出到 {feeds}",
       "previewPipelineAlready": "{name} 已在运行此包；仅写入记录",
+      "previewOverwrites": "它会覆盖写入的数据流列（不同的值会移动）",
       "confirmAttach": "附加",
       "cancel": "取消",
       "detachedSkipped": "包已分离。管道 {id} 未更改：{reason}。",
@@ -1966,7 +1983,9 @@
         "changed": "已更改",
         "deleted": "已删除",
         "enabled": "已开启",
-        "disabled": "已关闭"
+        "disabled": "已关闭",
+        "refused": "已拒绝 ({code})",
+        "unchanged": "无更改"
       }
     },
     "access": {

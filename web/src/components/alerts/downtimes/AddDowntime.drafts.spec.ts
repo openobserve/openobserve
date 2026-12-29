@@ -156,7 +156,11 @@ const mountEdit = () =>
 const form = () =>
   (
     wrapper!.findComponent(AddDowntime).findComponent(OForm).vm as unknown as {
-      form: { setFieldValue: (k: string, v: unknown) => void };
+      form: {
+        setFieldValue: (k: string, v: unknown) => void;
+        handleSubmit: () => Promise<void>;
+        state: { values: Record<string, unknown> };
+      };
     }
   ).form;
 
@@ -397,5 +401,111 @@ describe("AddDowntime drafts", () => {
 
     expect(byTest("editor-draft-leave-dialog")).toBeNull();
     expect(readEditorDraft(editScope)).toBeNull();
+  });
+
+  describe("while the saved downtime is loading", () => {
+    const body = () => byTest("add-downtime-form-body")!;
+    const saveButton = () => byTest("add-downtime-save")!;
+    const LOCKED_PARTS = ["add-downtime-form-body", "add-downtime-name", "add-downtime-subtitle"];
+    const mountDuplicate = () =>
+      mountAt({ name: "addDowntime", query: { org_identifier: "default", duplicate: "d1" } });
+    const holdRow = () => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      vi.mocked(downtimes.get).mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })) as never,
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      for (const part of LOCKED_PARTS) expect(byTest(part)!.hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+    };
+    const expectUnlocked = () => {
+      for (const part of LOCKED_PARTS) expect(byTest(part)!.hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+    };
+    const submitValid = async () => {
+      form().setFieldValue("name", "Typed early");
+      form().setFieldValue("targets.alerts.ids", ["a1"]);
+      await flushPromises();
+      click("add-downtime-save");
+      await form().handleSubmit();
+      await flushPromises();
+    };
+
+    it.each([
+      ["an edit", mountEdit, "Nightly deploy"],
+      ["a duplicate", mountDuplicate, "Copy of Nightly deploy"],
+    ])("locks %s and Save, then opens with the saved values", async (_, open, name) => {
+      vi.mocked(downtimes.create).mockReset();
+      const row = holdRow();
+      await open();
+      expectLocked();
+      expect(body().contains(byTest("add-downtime-reason")!)).toBe(true);
+      for (const button of ["add-downtime-back", "add-downtime-cancel"])
+        expect(byTest(button)!.closest("[inert]")).toBeNull();
+
+      await submitValid();
+      expect(downtimes.update).not.toHaveBeenCalled();
+      expect(downtimes.create).not.toHaveBeenCalled();
+      expect(byTest("add-downtime-mute-all-dialog")).toBeNull();
+
+      row.resolve({ data: { ...stored(3), reason: "Saved reason" } });
+      await vi.waitFor(expectUnlocked);
+      expect(form().state.values).toMatchObject({ name, reason: "Saved reason" });
+      expect(reasonValue()).toBe("Saved reason");
+    });
+
+    it.each([403, 404])("unlocks when the downtime fails to load with %i", async (status) => {
+      const row = holdRow();
+      await mountEdit();
+      expectLocked();
+      row.reject({ response: { status } });
+      await vi.waitFor(expectUnlocked);
+    });
+
+    it("does not lock a loaded form while it is fetched again", async () => {
+      await mountEdit();
+      expectUnlocked();
+      holdRow();
+      vi.mocked(downtimes.get).mockClear();
+      void queryClient.invalidateQueries();
+      await flushPromises();
+      expect(downtimes.get).toHaveBeenCalledTimes(1);
+      expectUnlocked();
+    });
+
+    it("opens the draft dialog as soon as it unlocks, outside the locked parts", async () => {
+      writeEditorDraft(editScope, {
+        data: { ...defaultDowntimeValues(Date.now(), "UTC"), reason: "From the draft" },
+      });
+      const row = holdRow();
+      await mountEdit();
+      expectLocked();
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+      row.resolve({ data: stored(3) });
+      await vi.waitFor(expectUnlocked);
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      click("editor-draft-continue");
+      await flushPromises();
+      expect(reasonValue()).toBe("From the draft");
+    });
+
+    it("Cancel leaves without asking", async () => {
+      holdRow();
+      await mountEdit();
+      expectLocked();
+      click("add-downtime-cancel");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("downtimes"));
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("never locks a new downtime", async () => {
+      vi.mocked(common.list_Folders).mockReturnValue(new Promise(() => {}) as never);
+      await mountNew();
+      expectUnlocked();
+    });
   });
 });

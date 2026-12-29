@@ -140,8 +140,20 @@ fn cell_value(hit: &json::Value, column: &str) -> String {
 /// models mis-parse records that span lines); commas/quotes still get the
 /// standard quoting so the row stays machine-parsable.
 fn csv_escape(value: &str) -> String {
+    csv_cell(value, false)
+}
+
+/// A text cell that reads as a number or boolean is quoted, so a reader can tell it from one.
+fn csv_text_cell(hit: &json::Value, column: &str) -> String {
+    let text = cell_value(hit, column);
+    let typed_look = matches!(hit.get(column), Some(json::Value::String(s))
+        if matches!(json::from_str::<json::Value>(s), Ok(json::Value::Number(_) | json::Value::Bool(_))));
+    csv_cell(&text, typed_look)
+}
+
+fn csv_cell(value: &str, quote: bool) -> String {
     let value = escape_newlines(value);
-    if value.contains(',') || value.contains('"') {
+    if quote || value.contains(',') || value.contains('"') {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
         value
@@ -170,7 +182,7 @@ fn render_csv(columns: &[String], hits: &[json::Value]) -> String {
         out.push_str(
             &columns
                 .iter()
-                .map(|c| csv_escape(&cell_value(hit, c)))
+                .map(|c| csv_text_cell(hit, c))
                 .collect::<Vec<_>>()
                 .join(","),
         );

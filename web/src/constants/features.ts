@@ -28,8 +28,6 @@
 import featuresData from "./features.json";
 import type { I18nKey } from "@/types/i18n";
 
-export type EditionType = "opensource" | "enterprise" | "cloud";
-
 /** The string arm is an i18n key for a qualifying note (e.g. "Requires HA mode").
  *  Keep it `I18nKey`, not `string`, or features.json's keys stay invisible to
  *  every static check and read as dead. */
@@ -81,22 +79,4 @@ export const FEATURE_REGISTRY: FeatureDefinition[] = featuresData.features as Fe
  */
 export function getFeatureNameKey(feature: FeatureDefinition): string {
   return feature.nameKey || `about.feature_${feature.id}`;
-}
-
-/**
- * Helper function to get features by category
- */
-export function getFeaturesByCategory(category: FeatureDefinition["category"]) {
-  return FEATURE_REGISTRY.filter((f) => f.category === category);
-}
-
-/**
- * Helper function to get all features sorted by order
- */
-export function getSortedFeatures(): FeatureDefinition[] {
-  return [...FEATURE_REGISTRY].sort((a, b) => {
-    const orderA = a.order ?? Number.MAX_SAFE_INTEGER;
-    const orderB = b.order ?? Number.MAX_SAFE_INTEGER;
-    return orderA - orderB;
-  });
 }

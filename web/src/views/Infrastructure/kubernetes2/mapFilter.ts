@@ -21,6 +21,7 @@ import type { MapRow } from "./mapFill";
 export interface MapObjects {
   state: "loading" | "skipped" | "failed" | "ok";
   reason?: "noStream" | "unscoped" | "anchor" | "noCluster";
+  stream?: string;
 }
 
 export interface LabelKeyStats {

@@ -211,6 +211,25 @@ describe("AdvisorApplied row actions", () => {
     );
   });
 
+  it("speaks of labels, not of dropped data, for a merge rule", async () => {
+    confirm.mockResolvedValue(true);
+    stopTracking.mockResolvedValue({
+      data: { outcome: "version_published", config_id: "c1", version: 7 },
+    });
+    const actions = await mount();
+    await stop(actions, rule({ kind: "aggregation", path: "fleet" }));
+    await stop(actions, rule({ kind: "aggregation", path: "collector_manual" }));
+    const texts = [
+      confirm.mock.calls[0][0].message,
+      toast.mock.calls[0][0].message,
+      confirm.mock.calls[1][0].message,
+    ];
+    for (const text of texts) {
+      expect(text).toContain("labels");
+      expect(text).not.toMatch(/drop/i);
+    }
+  });
+
   it("shows why a rule was not turned off", async () => {
     confirm.mockResolvedValue(true);
     stopTracking.mockRejectedValue({ response: { data: { message: "the pipeline is paused" } } });

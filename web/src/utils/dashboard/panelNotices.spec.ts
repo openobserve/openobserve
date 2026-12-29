@@ -73,3 +73,65 @@ describe("buildPanelNotices on a host map with unmapped text", () => {
     expect(buildPanelNotices({ hostmapNotice: null }, gt)).toEqual([]);
   });
 });
+
+describe("buildPanelNotices on a heatmap", () => {
+  it("titles a cut and duplicate rows as themselves, never as a series limit", () => {
+    const notices = buildPanelNotices(
+      { heatmapNotice: { limits: ["Showing 1 of 2 rows"], duplicateRows: 2300 }, canEdit: true },
+      gt,
+    );
+    expect(notices.map((notice) => notice.id)).toEqual(["heatmap-limit", "duplicate-rows"]);
+    for (const notice of notices) {
+      expect(`${notice.title} ${notice.chipLabel}`).not.toContain("Series");
+      expect(notice.action).toBeUndefined();
+    }
+    expect(notices.map((notice) => String(notice.title))).toEqual([
+      "Display limit reached",
+      "Duplicate rows",
+    ]);
+    expect(String(notices[0].body)).toBe("Showing 1 of 2 rows");
+    expect(String(notices[1].body)).toBe(
+      "Duplicate (x, y) rows found: 2,300; each affected cell shows the first row's value",
+    );
+  });
+
+  it("keeps the series limit beside it when a query also passed the series cap", () => {
+    const notices = buildPanelNotices(
+      {
+        seriesLimit: { shown: 100, total: 200, cap: 100 },
+        heatmapNotice: { limits: ["cut"], duplicateRows: 0 },
+      },
+      gt,
+    );
+    expect(notices.map((notice) => notice.id)).toEqual(["series-cap", "heatmap-limit"]);
+  });
+});
+
+describe("buildPanelNotices with a failed query (o2-enterprise#4381)", () => {
+  it("leads with an error that carries the server's message", () => {
+    const notices = buildPanelNotices(
+      { queryFailures: ["invalid promql query"], functionErrors: ["bad vrl"] },
+      gt,
+    );
+    expect(notices.map((notice) => notice.id)).toEqual(["query-failed", "function-error"]);
+    const [notice] = notices;
+    expect(notice.tone).toBe("error");
+    expect(String(notice.chipLabel)).toBe("1 query failed");
+    expect(String(notice.body)).toBe("The chart shows only the queries that returned results.");
+    expect(notice.details).toEqual(["invalid promql query"]);
+    expect(notice.copyText).toBe("invalid promql query");
+  });
+
+  it("counts every failed query and shows nothing without one", () => {
+    const [notice] = buildPanelNotices({ queryFailures: ["a", "b"] }, gt);
+    expect(String(notice.chipLabel)).toBe("2 queries failed");
+    expect(buildPanelNotices({ queryFailures: [] }, gt)).toEqual([]);
+  });
+
+  it("counts two queries with the same error as two, and lists the error once", () => {
+    const [notice] = buildPanelNotices({ queryFailures: ["boom", "boom"] }, gt);
+    expect(String(notice.chipLabel)).toBe("2 queries failed");
+    expect(notice.details).toEqual(["boom"]);
+    expect(notice.copyText).toBe("boom");
+  });
+});

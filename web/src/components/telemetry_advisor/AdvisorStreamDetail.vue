@@ -26,7 +26,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     }"
     bleed
     tabs-below
-    overflow-first
     data-test="telemetry-advisor-stream-detail"
   >
     <template #actions-overflow>
@@ -35,12 +34,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="sm"
         icon-left="tune"
         data-test="telemetry-advisor-stream-settings"
-        @click="router.push(streamSettingsLocation(orgId, streamType, stream))"
+        @click="settingsOpen = true"
       >
         {{ t("telemetryAdvisor.actions.streamSettings") }}
       </OButton>
-    </template>
-    <template #actions>
       <OButton
         v-if="streamType === 'logs'"
         variant="outline"
@@ -145,6 +142,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :bytes-per-day="volume?.bytes_per_day ?? null"
       />
     </div>
+    <AdvisorStreamSettingsDrawer
+      v-model:open="settingsOpen"
+      :stream="stream"
+      :stream-type="streamType"
+    />
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
   </OPageLayout>
 </template>
@@ -175,6 +177,7 @@ import {
   restoreFindingMutation,
 } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import AdvisorRunStatus from "./AdvisorRunStatus.vue";
 import AdvisorUnusedBanner from "./AdvisorUnusedBanner.vue";
@@ -190,7 +193,6 @@ import {
   listTabBefore,
   logsLocation,
   streamLocation,
-  streamSettingsLocation,
   subTabsOf,
   type StreamSubTab,
 } from "./advisorRoute";
@@ -202,6 +204,7 @@ const route = useRoute();
 const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
+const settingsOpen = ref(false);
 const restore = useMutation(() => restoreFindingMutation(orgId.value));
 
 const summaryQuery = useQuery(() =>

@@ -182,7 +182,6 @@
       "addSource": "Add a stream as a source",
       "removeSource": "Remove from sources",
       "autoSource": "Selected automatically: {label}, {n}% match",
-      "nameSource": "Selected because its name looks like a security source",
       "autoTag": "auto",
       "suggested": "Suggested",
       "suggestedSource": "Looks like {label} ({n}% match)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "The timeline and severity breakdown follow the builder filters. Switch back to Builder to see them for this search.",
       "noStreamTitle": "No streams to search",
       "noStreamHint": "Ingest security logs to start hunting. Streams appear here as soon as data arrives.",
-      "showingOf": "Showing latest {shown} of {total} events",
       "count": "{n} event | {n} events",
       "hideTimeline": "Hide timeline",
       "showTimeline": "Show timeline",
@@ -233,7 +231,6 @@
       "searchFailed": "Search failed",
       "cancel": "Cancel",
       "cancelled": "Search cancelled",
-      "latestCount": "Latest {n} matching event | Latest {n} matching events",
       "sql": "SQL",
       "invertFilter": "Switch between include and exclude",
       "timeColumnAlwaysShown": "Always shown as the Time column",
@@ -385,7 +382,6 @@
         "evaluation": "Evaluation took",
         "windowRange": "Evaluated window",
         "group": "Group",
-        "error": "Error",
         "evaluatedAt": "Evaluated at"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Cases",
       "subtitle": "Correlated firings, triaged to a verdict",
       "eyebrow": "Case",
-      "search": "Filter this page by title, id, assignee or entity",
       "refresh": "Refresh",
       "loadError": "Could not load cases",
       "openError": "Could not open the case",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Priority",
         "title": "Case",
-        "entity": "Entity",
         "status": "Status",
         "alerts": "Alerts",
         "assignee": "Owner",
@@ -639,7 +633,6 @@
         "loadFailed": "Could not load the case settings",
         "saveFailed": "Could not save the case settings",
         "wholeNumber": "Enter a whole number",
-        "range": "Enter a value from 0 to {max}",
         "quietAfterHours": "Show “No new alerts” after",
         "quietAfterHoursHint": "Last seen reads “No new alerts · N d” once a case has had no alert for this long. Its status does not change; the next alert clears it.",
         "autoCloseLowPriorityDays": "Close quiet P3/P4 cases after",
@@ -659,7 +652,17 @@
         "casesPerHour": "cases an hour",
         "rangeFrom": "Enter a whole number from {min} to {max}",
         "readOnly": "Only Security admins can change case settings.",
-        "readOnlyOff": "Off"
+        "readOnlyOff": "Off",
+        "grouping": "How alerts become cases",
+        "groupingHint": "Applies to detections left on Org default; a detection's own case grouping wins.",
+        "groupingEntity": "Per entity",
+        "groupingEntityHint": "Each host, user or address gets one case, and every detection that fires on it joins.",
+        "groupingAutomatic": "Automatic",
+        "groupingAutomaticHint": "One case per detection until a second detection fires on an entity, or it keeps firing; then the entity gets its own case.",
+        "groupingDetection": "Whole detection",
+        "groupingDetectionHint": "Every entity goes into one case and is listed inside it.",
+        "groupWindowHours": "Group detections on an entity within",
+        "groupWindowHint": "Alerts on the same host, user or address this close together share a case. 0 opens one case per detection."
       },
       "assignedTo": "Assigned to {to}",
       "unassignedToast": "Case unassigned",
@@ -736,7 +739,6 @@
         "error": "Couldn't suppress similar alerts",
         "noEntity": "Suppress similar is unavailable: this case names no host, user or address"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Close as benign and suppress",
       "moreActions": "More actions",
       "noEvidence": "No matching events were found for this firing.",
@@ -912,6 +914,15 @@
           "cancelled": "Cancelled"
         },
         "stepRunning": "running"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "median",
+        "mttaHint": "Time from a case opening to the first person acting on it: an acknowledgement, an assignment, a comment or a close. Median over the last 7 days.",
+        "mttrHint": "Time from a case opening to its close. Median over the last 7 days.",
+        "detail": "p90 {p90}, mean {mean}, over {n} case. | p90 {p90}, mean {mean}, over {n} cases.",
+        "excluded": "Backfilled, merged and automatically closed cases are left out."
       }
     },
     "mitrePage": {
@@ -1002,7 +1013,8 @@
         "schedule": "Schedule",
         "enabled": "Enabled",
         "fired24h": "Fired (24h)",
-        "lastRun": "Last run"
+        "lastRun": "Last run",
+        "fpRate": "False positive rate"
       },
       "state": {
         "enabled": "Enabled",
@@ -1111,7 +1123,6 @@
         "hours": "{n}h ago",
         "days": "{n}d ago"
       },
-      "firingsError": "Could not load firing history",
       "firingsErrorBanner": "Firing counts are unavailable: {reason}",
       "validation": {
         "positive": "Must be at least 1 minute",
@@ -1124,6 +1135,10 @@
       "notifyFailingHint": "This rule fired but its last notification could not be delivered. Check its destinations in History.",
       "correlationWindow": "Set by the correlation's timespan",
       "createForbidden": "Creating a detection needs the Security permission",
+      "columnsForbidden": "Adding the columns this rule reads needs the Security author permission, on a Security source you can read",
+      "columnsFailed": "Could not add the columns this rule reads",
+      "columnsRefused": "Could not add the columns this rule reads: {reason}",
+      "unseenNotSource": "{stream} is not a Security source, so the columns this rule reads ({fields}) cannot be added. Include the stream in Security sources first.",
       "preview": {
         "run": "Preview on history",
         "hint": "Runs the rule over the chosen range the way the scheduler does and says what would have fired",
@@ -1207,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Case grouping",
         "grouping": "How alerts become cases",
-        "default": "Automatic",
-        "defaultHint": "One case for the detection; an entity that keeps firing gets its own case.",
+        "default": "Org default",
+        "defaultHint": "Follows the org's case settings.",
         "entity": "Per entity",
         "entityHint": "Each entity gets its own case.",
         "detection": "Whole detection",
@@ -1239,13 +1254,19 @@
         "readOnly": "Only detection authors can change case grouping.",
         "noRule": "This detection has no stored rule, so its case grouping can't be edited here.",
         "column": "Case grouping",
-        "columnHint": "Automatic: one case for the detection; an entity that keeps firing gets its own case.",
+        "columnHint": "Org default: follows the org's case settings.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minute | {n} minutes",
           "hours": "{n} hour | {n} hours",
           "days": "{n} day | {n} days"
         }
+      },
+      "fpRate": {
+        "hint": "False positive verdicts out of all verdicts on this detection's cases closed in the last 30 days. Shown from {min} closed cases.",
+        "detail": "{fp} of {total} closed cases were false positives in the last 30 days",
+        "tooFew": "n too small",
+        "tooFewHint": "{n} closed case with a verdict in the last 30 days; the rate shows from {min} | {n} closed cases with a verdict in the last 30 days; the rate shows from {min}"
       }
     },
     "tuning": {
@@ -1342,7 +1363,7 @@
         "ready": "Ready to install",
         "installed": "Installed",
         "applies": "Match your sources",
-        "readyHint": "Rules that run on at least one of your streams and are not installed yet",
+        "readyHint": "Rules that run on at least one of your streams where they are not installed yet",
         "appliesHint": "Rules for a log source you have, installed or not; includes every rule ready to install",
         "allRules": "All rules",
         "detected": "Found in your data",
@@ -1371,6 +1392,7 @@
       "noMatchingData": "No matching source",
       "installed": "Installed",
       "readyToInstall": "Ready to install",
+      "readyOnMore": "Ready to install on {n} more stream | Ready to install on {n} more streams",
       "noRules": "No rules match",
       "noSources": "No sources match",
       "telemetryOnly": "Telemetry only",
@@ -1418,7 +1440,7 @@
       "showAllRules": "Show all rules",
       "installSelected": "Install selected",
       "selectRunnable": "Select runnable",
-      "selectRunnableHint": "Select every rule shown that runs on your data and is not installed yet",
+      "selectRunnableHint": "Select every rule shown that runs on a stream of yours where it is not installed yet",
       "bulk": {
         "title": "Install {n} rule | Install {n} rules",
         "subtitle": "Each rule is compiled for its stream on the server and saved as a detection with these settings.",
@@ -1612,8 +1634,7 @@
       "stat": {
         "critical": "Critical risk",
         "high": "High risk",
-        "medium": "Medium risk",
-        "all": "Users analyzed"
+        "medium": "Medium risk"
       },
       "signal": {
         "volume": "Volume spike",
@@ -1669,7 +1690,6 @@
       "currentPartial": "The current window returned partial data; counts may be low.",
       "limited": "{stream}: ~{rows} rows in {window} and its {baseline} baseline. Reading only the last {slice} and the {slice} before the window, so first-seen, new-IP and unusual-hours signals are not evaluated, nor volume and failure-rate signals for its users.",
       "limitedMany": "{n} large sources are read over only the last {slice} of {window} and the {slice} before it, not the full {baseline} baseline, so first-seen, new-IP and unusual-hours signals are not evaluated for them, nor volume and failure-rate signals for their users: {streams}",
-      "provisional": "Still reading sources: first-seen, new-IP and unusual-hours signals appear once every source has answered.",
       "limitedTag": "Last {slice}",
       "limitedTagHint": "Some of this user's events come from a source too large for the full window; those are counted over the last {slice} only.",
       "excluded": "Left out (their data could not be read in both windows): {streams}.",
@@ -1771,12 +1791,10 @@
       "remove": {
         "action": "Remove",
         "title": "Remove indicator",
-        "message": "Remove {indicator} from {table}? The list is read and written back without it, keeping every other row as stored. This is not atomic: indicators added to {table} by anyone else while this runs would be lost.",
+        "message": "Remove {indicator} from {table}? The server removes every row holding it and keeps every other row and column. Edits to {table} run one at a time, and a failed removal puts the list back.",
         "confirm": "Remove",
         "done": "Removed {indicator} | Removed {n} rows holding {indicator}",
         "failed": "Could not remove the indicator",
-        "tooLarge": "{table} has {n} rows, more than this page can read, so it cannot be rewritten safely. Edit it on the Enrichment Tables page.",
-        "unverified": "{table} could not be read completely, so it cannot be rewritten safely. Try again, or edit it on the Enrichment Tables page.",
         "feedHint": "This list is refreshed from a feed; remove the indicator at the feed.",
         "feedUnknown": "Could not check whether this list is fed from a URL. Reload the page to remove indicators.",
         "notFound": "{indicator} is no longer in {table}; it may have been removed already."
@@ -1829,7 +1847,6 @@
         "allPresent": "Every indicator is already in {table}",
         "addedSkippedDupes": "Added {n} indicator to {table}; {dupes} already there | Added {n} indicators to {table}; {dupes} already there",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} has no indicator, ioc or value column, so indicators cannot be added to it. Pick another list.",
         "replaceTitle": "Replace the list",
         "replaceMessage": "Importing with append off replaces {table} entirely: every existing row, its columns and settings are removed and only this file's indicators remain.",
         "replaceConfirm": "Replace",
@@ -1859,7 +1876,6 @@
     },
     "sources": {
       "title": "Data Sources",
-      "comingSoon": "Guided onboarding with OCSF normalization templates is coming. Until then, ingest security logs as any stream; the Events page identifies and normalizes them automatically.",
       "subtitle": "Attach an OCSF pack to normalize a stream at ingest, or include it as a security source as-is.",
       "colStream": "Stream",
       "colSourceType": "Source type",
@@ -1913,6 +1929,7 @@
       "previewPipelineCreate": "Create {name}: {stream} → function → {stream}",
       "previewPipelineExtend": "Add a function node to {name}, right after the source, feeding {feeds}",
       "previewPipelineAlready": "{name} already runs this pack; only the record is written",
+      "previewOverwrites": "Stream columns it writes over (a different value moves)",
       "confirmAttach": "Attach",
       "cancel": "Cancel",
       "detachedSkipped": "Pack detached. Pipeline {id} was not changed: {reason}.",
@@ -1966,7 +1983,9 @@
         "changed": "Changed",
         "deleted": "Deleted",
         "enabled": "Turned on",
-        "disabled": "Turned off"
+        "disabled": "Turned off",
+        "refused": "Refused ({code})",
+        "unchanged": "No change"
       }
     },
     "access": {

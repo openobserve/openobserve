@@ -273,14 +273,6 @@ describe("SortByBtnGrp", () => {
   });
 
   describe("Styling and CSS Classes", () => {
-    it("should apply selected class correctly", () => {
-      const fieldObjAsc = { ...defaultFieldObj, sortBy: "ASC" };
-      wrapper = createWrapper({ fieldObj: fieldObjAsc });
-
-      const ascBtn = wrapper.find('[data-test="dashboard-sort-by-item-asc"]');
-      expect(ascBtn.classes()).toContain("bg-button-primary");
-    });
-
     it("should not apply selected class to non-active buttons", () => {
       const fieldObjAsc = { ...defaultFieldObj, sortBy: "ASC" };
       wrapper = createWrapper({ fieldObj: fieldObjAsc });
@@ -300,14 +292,6 @@ describe("SortByBtnGrp", () => {
       const clearBtn = wrapper.find('[data-test="dashboard-sort-by-item-clear"]');
       expect(clearBtn.exists()).toBe(true);
     });
-
-    it("should have icon on clear button", () => {
-      wrapper = createWrapper();
-
-      const clearBtn = wrapper.find('[data-test="dashboard-sort-by-item-clear"]');
-      // The clear button should exist and be part of the component
-      expect(clearBtn.exists()).toBe(true);
-    });
   });
 
   describe("Dashboard Panel Integration", () => {
@@ -315,13 +299,6 @@ describe("SortByBtnGrp", () => {
       wrapper = createWrapper();
 
       expect(wrapper.vm.dashboardPanelData).toBeDefined();
-    });
-
-    it("should work with injected dashboard panel data key", () => {
-      wrapper = createWrapper();
-
-      // Component should render without errors when dashboard panel data is provided
-      expect(wrapper.exists()).toBe(true);
     });
   });
 

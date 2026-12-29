@@ -676,6 +676,11 @@ pub struct OrganizationSetting {
     #[cfg(feature = "enterprise")]
     #[serde(default)]
     pub security_cases: o2_enterprise::enterprise::security::cases::CaseSettings,
+    /// Set only through the AutoObserve mode routes; the general settings writes keep it.
+    #[cfg(feature = "enterprise")]
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub autoobserve: o2_enterprise::enterprise::autoobserve::org_mode::AoOrgSettings,
     /// Set through the Security tuning routes; the org settings response leaves it out.
     #[cfg(feature = "enterprise")]
     #[serde(default)]
@@ -743,6 +748,8 @@ impl Default for OrganizationSetting {
             oncall_require_unlock: false,
             #[cfg(feature = "enterprise")]
             security_cases: Default::default(),
+            #[cfg(feature = "enterprise")]
+            autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]
@@ -1795,6 +1802,8 @@ mod tests {
             #[cfg(feature = "enterprise")]
             security_cases: Default::default(),
             #[cfg(feature = "enterprise")]
+            autoobserve: Default::default(),
+            #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]
             claim_parser_function: String::new(),
@@ -1843,6 +1852,8 @@ mod tests {
             ai_rca_thread_tool_output: false,
             #[cfg(feature = "enterprise")]
             security_cases: Default::default(),
+            #[cfg(feature = "enterprise")]
+            autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]

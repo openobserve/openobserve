@@ -16,8 +16,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildInventory, type Series } from "./kubernetesModel";
 import type { QueryId } from "./kubernetesQueries";
-import { setStreamColumns } from "./kubernetesFlatten";
-import { SCHEMAS, missingColumns } from "./__fixtures__/flattenSchemas";
+import { registerStreamColumns, setStreamColumns } from "./kubernetesFlatten";
+import {
+  LEVEL2_COLUMNS,
+  LEVEL3_COLUMNS,
+  SCHEMAS,
+  missingColumns,
+} from "./__fixtures__/flattenSchemas";
 import {
   LIST_OBJECT_KINDS,
   MAP_COLUMNS,
@@ -36,6 +41,8 @@ const ksm = (metric: Record<string, string>, value = 1): Series => ({
 const results = (entries: Partial<Record<QueryId, Series[]>>) =>
   new Map(Object.entries(entries) as [QueryId, Series[]][]);
 
+const STREAM = "k8s_events";
+
 const PARTITION =
   "ROW_NUMBER() OVER (PARTITION BY k8s_cluster, k8s_resource_name, COALESCE(k8s_namespace_name, ''), event_name ORDER BY _timestamp DESC)";
 
@@ -49,7 +56,7 @@ const record = (extra: Record<string, unknown>) => ({
 
 describe("object SQL", () => {
   it("keeps the latest record per identity and ends ORDER BY … DESC LIMIT n", () => {
-    const sql = objectListSql("deployment", "prod", ["data", "o'b"]);
+    const sql = objectListSql("deployment", "prod", ["data", "o'b"], undefined, STREAM);
     expect(sql).toContain(PARTITION);
     expect(sql).toContain("WHERE k8s_resource_name = 'deployments' AND k8s_cluster = 'prod'");
     expect(sql).toContain("AND k8s_namespace_name IN ('data', 'o''b')");
@@ -58,7 +65,7 @@ describe("object SQL", () => {
   });
 
   it("reads only conditions and container statuses for the overview variant", () => {
-    const sql = objectListSql("pod", "prod", [], OVERVIEW_COLUMNS.pod);
+    const sql = objectListSql("pod", "prod", [], OVERVIEW_COLUMNS.pod, STREAM);
     expect(sql).toContain("json_get_json(body_object_status,'conditions') AS conditions");
     expect(sql).toContain(
       "json_get_json(body_object_status,'containerStatuses') AS container_statuses",
@@ -76,21 +83,43 @@ describe("object SQL", () => {
 
   it("uses replicasets as the ReplicaSet resource name", () => {
     expect(
-      objectDetailSql("replicaset", "prod", { namespace: "a", name: "b", uid: null }),
+      objectDetailSql("replicaset", "prod", { namespace: "a", name: "b", uid: null }, STREAM),
     ).toContain("k8s_resource_name = 'replicasets'");
   });
 
   it("has no namespace term for nodes and namespaces", () => {
-    expect(objectListSql("node", "prod", ["data"])).not.toContain("k8s_namespace_name IN");
-    expect(objectListSql("namespace", "prod", ["data"])).not.toContain("k8s_namespace_name IN");
+    expect(objectListSql("node", "prod", ["data"], undefined, STREAM)).not.toContain(
+      "k8s_namespace_name IN",
+    );
+    expect(objectListSql("namespace", "prod", ["data"], undefined, STREAM)).not.toContain(
+      "k8s_namespace_name IN",
+    );
   });
 
   it("reads the full object for one drawer, matching a pod on its KSM uid", () => {
-    const sql = objectDetailSql("pod", "prod", { namespace: "data", name: "x", uid: "u1" });
+    const sql = objectDetailSql("pod", "prod", { namespace: "data", name: "x", uid: "u1" }, STREAM);
     expect(sql).toContain("body_object_metadata, body_object_spec, body_object_status");
     expect(sql).toContain("AND event_name = 'x' AND k8s_namespace_name = 'data'");
     expect(sql).toContain("AND json_get_str(body_object_metadata,'uid') = 'u1'");
     expect(sql).toMatch(/ORDER BY _timestamp DESC LIMIT 1$/);
+  });
+});
+
+describe("object SQL for another stream", () => {
+  afterEach(() => setStreamColumns(null));
+
+  it("reads the given stream, quoted, with that stream's columns", () => {
+    registerStreamColumns(STREAM, LEVEL3_COLUMNS);
+    registerStreamColumns("team_b_k8s_events", LEVEL2_COLUMNS);
+    const target = { namespace: "ns", name: "web", uid: null };
+    const list = objectListSql("pod", "prod", [], undefined, "team_b_k8s_events");
+    const detail = objectDetailSql("pod", "prod", target, 'team "b"_k8s_events');
+    expect(list).toContain('FROM "team_b_k8s_events" WHERE k8s_resource_name');
+    expect(list).toContain("json_get_str(body_object,'metadata','uid')");
+    expect(detail).toContain('FROM "team ""b""_k8s_events" WHERE');
+    expect(objectListSql("pod", "prod", [], undefined, STREAM)).toContain(
+      "json_get_str(body_object_metadata,'uid')",
+    );
   });
 });
 
@@ -316,17 +345,20 @@ describe("flatten-level aware object SQL", () => {
   afterEach(() => setStreamColumns(null));
   const build = () => ({
     ...Object.fromEntries(
-      LIST_OBJECT_KINDS.map((k) => [`list ${k}`, objectListSql(k, "prod", ["data"])]),
+      LIST_OBJECT_KINDS.map((k) => [
+        `list ${k}`,
+        objectListSql(k, "prod", ["data"], undefined, STREAM),
+      ]),
     ),
-    mapPod: objectListSql("pod", "prod", [], MAP_COLUMNS.pod),
-    mapNode: objectListSql("node", "prod", [], MAP_COLUMNS.node),
-    overviewPod: objectListSql("pod", "prod", [], OVERVIEW_COLUMNS.pod),
-    detail: objectDetailSql("pod", "prod", { namespace: "data", name: "x", uid: "u1" }),
+    mapPod: objectListSql("pod", "prod", [], MAP_COLUMNS.pod, STREAM),
+    mapNode: objectListSql("node", "prod", [], MAP_COLUMNS.node, STREAM),
+    overviewPod: objectListSql("pod", "prod", [], OVERVIEW_COLUMNS.pod, STREAM),
+    detail: objectDetailSql("pod", "prod", { namespace: "data", name: "x", uid: "u1" }, STREAM),
   });
 
   for (const [level, schema] of Object.entries(SCHEMAS)) {
     it(`reads only columns that exist at ${level}`, () => {
-      setStreamColumns(schema);
+      registerStreamColumns(STREAM, schema);
       for (const [id, sql] of Object.entries(build())) {
         expect(missingColumns(sql, schema), id).toEqual([]);
       }
@@ -335,20 +367,20 @@ describe("flatten-level aware object SQL", () => {
 
   it("leaves the level 3 SQL identical to the schema-less SQL", () => {
     const before = build();
-    setStreamColumns(SCHEMAS["level 3"]);
+    registerStreamColumns(STREAM, SCHEMAS["level 3"]);
     expect(build()).toEqual(before);
   });
 
   it("reads json parents from body_object at level 2 and keeps the aliases", () => {
-    setStreamColumns(SCHEMAS["level 2"]);
-    const sql = objectDetailSql("pod", "prod", { namespace: "data", name: "x", uid: null });
+    registerStreamColumns(STREAM, SCHEMAS["level 2"]);
+    const sql = objectDetailSql("pod", "prod", { namespace: "data", name: "x", uid: null }, STREAM);
     expect(sql).toContain("json_get_json(body_object,'metadata') AS body_object_metadata");
     expect(sql).toContain("json_get_str(body_object,'metadata','uid') AS uid");
   });
 
   it("uses the flattened column at level 0 and a null for what cannot be rebuilt", () => {
-    setStreamColumns(SCHEMAS["level 0"]);
-    const sql = objectListSql("pod", "prod", []);
+    registerStreamColumns(STREAM, SCHEMAS["level 0"]);
+    const sql = objectListSql("pod", "prod", [], undefined, STREAM);
     expect(sql).toContain("body_object_status_qosclass AS qos_class");
     expect(sql).toContain("body_object_metadata_uid AS uid");
     expect(sql).toContain("body_object_metadata_creationtimestamp AS created");

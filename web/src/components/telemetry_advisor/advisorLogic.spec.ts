@@ -17,7 +17,6 @@ import { ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import type { AdvisorSummary } from "@/services/telemetry_advisor";
 
-vi.mock("@/composables/useListViewState", () => ({ useListViewState: () => ({}) }));
 import { runNotices } from "./advisorStatus";
 import {
   dailySeries,
@@ -34,7 +33,6 @@ import {
   listTabBefore,
   openBreakdown,
   patternWhere,
-  streamSettingsLocation,
   subTabFor,
   subTabsOf,
   valueWhere,
@@ -143,17 +141,6 @@ describe("routes and links", () => {
     expect(listTabBefore("/advisor?tab=logs&stream=app", "metrics")).toBe("metrics");
     expect(listTabBefore("/logs?tab=applied", "traces")).toBe("traces");
     expect(listTabBefore(null, "logs")).toBe("logs");
-  });
-
-  it("opens a stream's settings on Configuration only when asked, for Shorten retention", () => {
-    expect(streamSettingsLocation("o", "logs", "app", "configuration")).toEqual({
-      name: "logstreams",
-      query: { org_identifier: "o", dialog: "app", dialog_tab: "configuration" },
-    });
-    expect(streamSettingsLocation("o", "logs", "app")).toEqual({
-      name: "logstreams",
-      query: { org_identifier: "o", dialog: "app" },
-    });
   });
 
   it("shows an unused log stream its usage and sensitive tabs, and fields when it has too many", () => {

@@ -25,6 +25,9 @@ vi.mock("@/services/alerts", async (importOriginal) => {
   });
 });
 
+const access = vi.hoisted(() => ({ loaded: { value: true }, canEnter: { value: false } }));
+vi.mock("@/composables/security/useSecurityAccess", () => ({ useSecurityAccess: () => access }));
+
 import AlertEvaluationHistory from "./AlertEvaluationHistory.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -242,5 +245,39 @@ describe("AlertEvaluationHistory — anomaly detection configs", () => {
     // The cell itself, not the row: any timestamp digit would satisfy a
     // whole-table `toContain`.
     expect(wrapper.find('[data-test="o2-table-cell-anomaly_count"]').text().trim()).toBe("4");
+  });
+});
+
+describe("AlertEvaluationHistory — Security detections", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    access.canEnter.value = false;
+  });
+
+  it("reads a detection's runs from Security for a reader with Security read", async () => {
+    access.canEnter.value = true;
+    vi.mocked(alertsService.getHistory).mockResolvedValue({
+      data: { hits: [makeEvaluation()], total: 1 },
+    } as any);
+    const wrapper = mount(AlertEvaluationHistory, {
+      props: { alertId: "det-1", isSiem: true },
+      global: { plugins: [i18n, store] },
+    });
+    await flushPromises();
+    const query = vi.mocked(alertsService.getHistory).mock.calls[0][1];
+    expect(query).toMatchObject({ alert_id: "det-1", siem: true });
+    wrapper.unmount();
+  });
+
+  it("points a viewer without Security read to Security instead of an empty table", async () => {
+    const wrapper = mount(AlertEvaluationHistory, {
+      props: { alertId: "det-1", isSiem: true },
+      global: { plugins: [i18n, store] },
+    });
+    await flushPromises();
+    expect(alertsService.getHistory).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-test="alerts-alertevaluationhistory-table"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="alert-siem-runs-note"]').exists()).toBe(true);
+    wrapper.unmount();
   });
 });

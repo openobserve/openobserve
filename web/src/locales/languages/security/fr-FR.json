@@ -182,7 +182,6 @@
       "addSource": "Ajouter un flux comme source",
       "removeSource": "Retirer des sources",
       "autoSource": "Sélectionné automatiquement : {label}, {n}% de correspondance",
-      "nameSource": "Sélectionné car son nom ressemble à une source de sécurité",
       "autoTag": "auto",
       "suggested": "Suggéré",
       "suggestedSource": "Ressemble à {label} ({n}% de correspondance)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "La chronologie et la répartition par gravité suivent les filtres du constructeur. Revenez au constructeur pour les voir pour cette recherche.",
       "noStreamTitle": "Aucun flux à rechercher",
       "noStreamHint": "Ingérez des logs de sécurité pour commencer la chasse. Les flux apparaissent ici dès que les données arrivent.",
-      "showingOf": "Affichage des {shown} derniers événements sur {total}",
       "count": "{n} événement | {n} événements",
       "hideTimeline": "Masquer la chronologie",
       "showTimeline": "Afficher la chronologie",
@@ -233,7 +231,6 @@
       "searchFailed": "Échec de la recherche",
       "cancel": "Annuler",
       "cancelled": "Recherche annulée",
-      "latestCount": "{n} événement correspondant le plus récent | {n} événements correspondants les plus récents",
       "sql": "SQL",
       "invertFilter": "Basculer entre l’inclusion et l’exclusion",
       "timeColumnAlwaysShown": "Toujours affiché comme colonne Heure",
@@ -385,7 +382,6 @@
         "evaluation": "Durée de l'évaluation",
         "windowRange": "Fenêtre évaluée",
         "group": "Groupe",
-        "error": "Erreur",
         "evaluatedAt": "Évalué à"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Cas",
       "subtitle": "Déclenchements corrélés, qualifiés jusqu'à un verdict",
       "eyebrow": "Cas",
-      "search": "Filtrer cette page par titre, id, assigné ou entité",
       "refresh": "Actualiser",
       "loadError": "Impossible de charger les cas",
       "openError": "Impossible d'ouvrir le cas",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Priorité",
         "title": "Cas",
-        "entity": "Entité",
         "status": "Statut",
         "alerts": "Alertes",
         "assignee": "Propriétaire",
@@ -639,7 +633,6 @@
         "loadFailed": "Impossible de charger les paramètres des cas",
         "saveFailed": "Impossible d'enregistrer les paramètres des cas",
         "wholeNumber": "Saisissez un nombre entier",
-        "range": "Saisissez une valeur de 0 à {max}",
         "quietAfterHours": "Afficher « Aucune nouvelle alerte » après",
         "quietAfterHoursHint": "La dernière activité affiche « Aucune nouvelle alerte · N j » une fois qu'un cas n'a reçu aucune alerte pendant cette durée. Son statut ne change pas ; la prochaine alerte l'efface.",
         "autoCloseLowPriorityDays": "Clôturer les cas P3/P4 silencieux après",
@@ -659,7 +652,17 @@
         "casesPerHour": "cas par heure",
         "rangeFrom": "Saisissez un nombre entier de {min} à {max}",
         "readOnly": "Seuls les administrateurs de sécurité peuvent modifier les paramètres des cas.",
-        "readOnlyOff": "Désactivé"
+        "readOnlyOff": "Désactivé",
+        "grouping": "Comment les alertes deviennent des cas",
+        "groupingHint": "S'applique aux détections laissées sur la valeur par défaut de l'organisation ; le regroupement de cas propre à une détection l'emporte.",
+        "groupingEntity": "Par entité",
+        "groupingEntityHint": "Chaque hôte, utilisateur ou adresse a un seul cas, et chaque détection qui se déclenche dessus le rejoint.",
+        "groupingAutomatic": "Automatique",
+        "groupingAutomaticHint": "Un cas par détection jusqu'à ce qu'une deuxième détection se déclenche sur une entité, ou qu'elle continue de se déclencher ; l'entité a alors son propre cas.",
+        "groupingDetection": "Toute la détection",
+        "groupingDetectionHint": "Toutes les entités sont regroupées dans un seul cas et y sont listées.",
+        "groupWindowHours": "Regrouper les détections sur une entité dans un délai de",
+        "groupWindowHint": "Les alertes sur le même hôte, utilisateur ou adresse aussi rapprochées partagent un cas. 0 ouvre un cas par détection."
       },
       "assignedTo": "Assigné à {to}",
       "unassignedToast": "Cas non assigné",
@@ -736,7 +739,6 @@
         "error": "Impossible de supprimer les alertes similaires",
         "noEntity": "Supprimer les similaires est indisponible : ce cas ne désigne aucun hôte, utilisateur ni adresse"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Clore comme bénin et supprimer",
       "moreActions": "Plus d'actions",
       "noEvidence": "Aucun événement correspondant n'a été trouvé pour ce déclenchement.",
@@ -912,6 +914,15 @@
           "cancelled": "Annulé"
         },
         "stepRunning": "en cours d'exécution"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "médiane",
+        "mttaHint": "Délai entre l'ouverture d'un cas et la première action d'une personne : prise en charge, attribution, commentaire ou clôture. Médiane des 7 derniers jours.",
+        "mttrHint": "Délai entre l'ouverture d'un cas et sa clôture. Médiane des 7 derniers jours.",
+        "detail": "p90 {p90}, moyenne {mean}, sur {n} cas. | p90 {p90}, moyenne {mean}, sur {n} cas.",
+        "excluded": "Les cas rétroactifs, fusionnés et clôturés automatiquement sont exclus."
       }
     },
     "mitrePage": {
@@ -1002,7 +1013,8 @@
         "schedule": "Planification",
         "enabled": "Activée",
         "fired24h": "Déclenchements (24 h)",
-        "lastRun": "Dernière exécution"
+        "lastRun": "Dernière exécution",
+        "fpRate": "Taux de faux positifs"
       },
       "state": {
         "enabled": "Activée",
@@ -1111,7 +1123,6 @@
         "hours": "il y a {n} h",
         "days": "il y a {n} j"
       },
-      "firingsError": "Impossible de charger l'historique des déclenchements",
       "firingsErrorBanner": "Les compteurs de déclenchements sont indisponibles : {reason}",
       "validation": {
         "positive": "Doit être d'au moins 1 minute",
@@ -1124,6 +1135,10 @@
       "notifyFailingHint": "Cette règle s'est déclenchée, mais sa dernière notification n'a pas pu être livrée. Vérifiez ses destinations dans l'historique.",
       "correlationWindow": "Défini par la durée de la corrélation",
       "createForbidden": "La création d'une détection nécessite l'autorisation Security",
+      "columnsForbidden": "L'ajout des colonnes lues par cette règle nécessite l'autorisation d'auteur Security, sur une source Security que vous pouvez lire",
+      "columnsFailed": "Impossible d'ajouter les colonnes lues par cette règle",
+      "columnsRefused": "Impossible d'ajouter les colonnes lues par cette règle : {reason}",
+      "unseenNotSource": "{stream} n'est pas une source Security, les colonnes lues par cette règle ({fields}) ne peuvent donc pas être ajoutées. Incluez d'abord le flux dans les sources Security.",
       "preview": {
         "run": "Aperçu sur l'historique",
         "hint": "Exécute la règle sur la plage choisie comme le fait le planificateur et indique ce qui se serait déclenché",
@@ -1207,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Regroupement des cas",
         "grouping": "Comment les alertes deviennent des cas",
-        "default": "Automatique",
-        "defaultHint": "Un seul cas pour la détection ; une entité dont les alertes continuent de se déclencher obtient son propre cas.",
+        "default": "Par défaut de l'organisation",
+        "defaultHint": "Suit les paramètres des cas de l'organisation.",
         "entity": "Par entité",
         "entityHint": "Chaque entité obtient son propre cas.",
         "detection": "Toute la détection",
@@ -1239,13 +1254,19 @@
         "readOnly": "Seuls les auteurs de la détection peuvent modifier le regroupement des cas.",
         "noRule": "Cette détection n'a pas de règle enregistrée ; son regroupement des cas ne peut donc pas être modifié ici.",
         "column": "Regroupement des cas",
-        "columnHint": "Automatique : un cas pour la détection ; une entité dont les alertes continuent de se déclencher obtient son propre cas.",
+        "columnHint": "Par défaut de l'organisation : suit les paramètres des cas de l'organisation.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minute | {n} minutes",
           "hours": "{n} heure | {n} heures",
           "days": "{n} jour | {n} jours"
         }
+      },
+      "fpRate": {
+        "hint": "Verdicts faux positif parmi tous les verdicts des cas de cette détection clôturés au cours des 30 derniers jours. Affiché à partir de {min} cas clôturés.",
+        "detail": "{fp} cas clôturés sur {total} étaient des faux positifs au cours des 30 derniers jours",
+        "tooFew": "n trop petit",
+        "tooFewHint": "{n} cas clôturé avec verdict au cours des 30 derniers jours ; le taux s'affiche à partir de {min} | {n} cas clôturés avec verdict au cours des 30 derniers jours ; le taux s'affiche à partir de {min}"
       }
     },
     "tuning": {
@@ -1342,7 +1363,7 @@
         "ready": "Prêt à installer",
         "installed": "Installé",
         "applies": "Correspond à vos sources",
-        "readyHint": "Règles qui s'exécutent sur au moins un de vos flux et ne sont pas encore installées",
+        "readyHint": "Règles qui s'exécutent sur au moins un de vos flux où elles ne sont pas encore installées",
         "appliesHint": "Règles pour une source de journaux que vous avez, installées ou non ; inclut toutes les règles prêtes à installer",
         "allRules": "Toutes les règles",
         "detected": "Trouvés dans vos données",
@@ -1371,6 +1392,7 @@
       "noMatchingData": "Aucune source correspondante",
       "installed": "Installé",
       "readyToInstall": "Prêt à installer",
+      "readyOnMore": "Prêt à installer sur {n} flux de plus | Prêt à installer sur {n} flux de plus",
       "noRules": "Aucune règle ne correspond",
       "noSources": "Aucune source ne correspond",
       "telemetryOnly": "Télémétrie uniquement",
@@ -1418,7 +1440,7 @@
       "showAllRules": "Afficher toutes les règles",
       "installSelected": "Installer la sélection",
       "selectRunnable": "Sélectionner les exécutables",
-      "selectRunnableHint": "Sélectionner toutes les règles affichées qui s’exécutent sur vos données et ne sont pas encore installées",
+      "selectRunnableHint": "Sélectionnez chaque règle affichée qui s'exécute sur l'un de vos flux où elle n'est pas encore installée",
       "bulk": {
         "title": "Installer {n} règle | Installer {n} règles",
         "subtitle": "Chaque règle est compilée pour son flux sur le serveur et enregistrée comme détection avec ces paramètres.",
@@ -1612,8 +1634,7 @@
       "stat": {
         "critical": "Risque critique",
         "high": "Risque élevé",
-        "medium": "Risque moyen",
-        "all": "Utilisateurs analysés"
+        "medium": "Risque moyen"
       },
       "signal": {
         "volume": "Pic de volume",
@@ -1669,7 +1690,6 @@
       "currentPartial": "La fenêtre actuelle a renvoyé des données partielles ; les comptages peuvent être sous-estimés.",
       "limited": "{stream} : ~{rows} lignes dans {window} et sa référence de {baseline}. Seuls les {slice} derniers et les {slice} précédant la fenêtre sont lus ; les signaux de première détection, de nouvelle IP et d'heures inhabituelles ne sont donc pas évalués, pas plus que les signaux de volume et de taux d'échec pour ses utilisateurs.",
       "limitedMany": "{n} grandes sources ne sont lues que sur les {slice} derniers de {window} et les {slice} qui le précèdent, et non sur l'intégralité de la référence de {baseline} ; les signaux de première détection, de nouvelle IP et d'heures inhabituelles ne sont donc pas évalués pour elles, pas plus que les signaux de volume et de taux d'échec pour leurs utilisateurs : {streams}",
-      "provisional": "Lecture des sources en cours : les signaux de première détection, de nouvelle IP et d'heures inhabituelles apparaîtront une fois que toutes les sources auront répondu.",
       "limitedTag": "Derniers {slice}",
       "limitedTagHint": "Certains événements de cet utilisateur proviennent d'une source trop volumineuse pour la fenêtre complète ; ceux-ci ne sont comptés que sur les {slice} derniers.",
       "excluded": "Exclus (leurs données n'ont pas pu être lues dans les deux fenêtres) : {streams}.",
@@ -1771,12 +1791,10 @@
       "remove": {
         "action": "Supprimer",
         "title": "Supprimer l’indicateur",
-        "message": "Supprimer {indicator} de {table} ? La liste est lue puis réécrite sans cet indicateur, en conservant chaque autre ligne telle qu’elle est stockée. Cette opération n’est pas atomique : les indicateurs ajoutés à {table} par quiconque pendant son exécution seraient perdus.",
+        "message": "Retirer {indicator} de {table} ? Le serveur supprime chaque ligne qui le contient et conserve toutes les autres lignes et colonnes. Les modifications de {table} s'exécutent une à la fois, et un échec du retrait rétablit la liste.",
         "confirm": "Supprimer",
         "done": "Indicateur {indicator} supprimé | {n} lignes contenant {indicator} supprimées",
         "failed": "Impossible de supprimer l’indicateur",
-        "tooLarge": "{table} contient {n} lignes, soit plus que ce que cette page peut lire ; elle ne peut donc pas être réécrite en toute sécurité. Modifiez-la dans la page Tables d’enrichissement.",
-        "unverified": "{table} n'a pas pu être lue entièrement, elle ne peut donc pas être réécrite en toute sécurité. Réessayez ou modifiez-la sur la page Tables d'enrichissement.",
         "feedHint": "Cette liste est actualisée depuis un flux ; supprimez l’indicateur à la source du flux.",
         "feedUnknown": "Impossible de vérifier si cette liste est alimentée depuis une URL. Rechargez la page pour supprimer des indicateurs.",
         "notFound": "{indicator} n’est plus présent dans {table} ; il a peut-être déjà été supprimé."
@@ -1829,7 +1847,6 @@
         "allPresent": "Tous les indicateurs sont déjà dans {table}",
         "addedSkippedDupes": "{n} indicateur ajouté à {table} ; {dupes} déjà présent | {n} indicateurs ajoutés à {table} ; {dupes} déjà présents",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} n'a pas de colonne indicator, ioc ou value, il est donc impossible d'y ajouter des indicateurs. Choisissez une autre liste.",
         "replaceTitle": "Remplacer la liste",
         "replaceMessage": "Un import avec l'ajout désactivé remplace entièrement {table} : toutes les lignes existantes ainsi que ses colonnes et ses paramètres sont supprimés, et seuls les indicateurs de ce fichier restent.",
         "replaceConfirm": "Remplacer",
@@ -1859,7 +1876,6 @@
     },
     "sources": {
       "title": "Sources de données",
-      "comingSoon": "L'intégration guidée avec des modèles de normalisation OCSF arrive bientôt. En attendant, ingérez les logs de sécurité comme n'importe quel flux ; la page Événements les identifie et les normalise automatiquement.",
       "subtitle": "Attachez un pack OCSF pour normaliser un flux lors de l'ingestion, ou incluez-le tel quel comme source de sécurité.",
       "colStream": "Flux",
       "colSourceType": "Type de source",
@@ -1913,6 +1929,7 @@
       "previewPipelineCreate": "Créer {name} : {stream} → fonction → {stream}",
       "previewPipelineExtend": "Ajouter un nœud de fonction à {name}, juste après la source, alimentant {feeds}",
       "previewPipelineAlready": "{name} exécute déjà ce pack ; seul l’enregistrement est écrit",
+      "previewOverwrites": "Colonnes du flux qu'il écrase (une valeur différente est déplacée)",
       "confirmAttach": "Attacher",
       "cancel": "Annuler",
       "detachedSkipped": "Pack détaché. Le pipeline {id} n’a pas été modifié : {reason}.",
@@ -1966,7 +1983,9 @@
         "changed": "Modifié",
         "deleted": "Supprimé",
         "enabled": "Activé",
-        "disabled": "Désactivé"
+        "disabled": "Désactivé",
+        "refused": "Refusé ({code})",
+        "unchanged": "Aucun changement"
       }
     },
     "access": {

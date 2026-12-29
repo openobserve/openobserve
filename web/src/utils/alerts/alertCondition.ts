@@ -103,12 +103,6 @@ export function alertWarningConditionText(alert: any): string {
   return `${measureOf(qc)} ${agg.having?.operator || ""} ${agg.warning_value}`;
 }
 
-/** How long a window the rule evaluates, in minutes. `null` when unset. */
-export function alertPeriodMinutes(alert: any): number | null {
-  const period = Number(alert?.trigger_condition?.period);
-  return Number.isFinite(period) && period > 0 ? period : null;
-}
-
 type QueryMode = "custom" | "sql" | "promql";
 
 /** The SQL the form writes into an empty SQL tab; it is not the user's query. */

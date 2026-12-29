@@ -83,6 +83,18 @@ describe("EditorDraftRestoreDialog", () => {
     expect(byTest("editor-draft-credentials-not-saved")).not.toBeNull();
   });
 
+  it("says the save will be refused, not replace, for a draft that carries a revision", async () => {
+    await mountDialog({ changedOnServer: "refused" });
+    const text = byTest("editor-draft-changed-on-server")?.textContent ?? "";
+    expect(text).toContain("will be refused");
+    expect(text).not.toContain("will replace");
+    expect(byTest("editor-draft-restore-notices")?.getAttribute("role")).toBe("alert");
+    wrapper?.unmount();
+
+    await mountDialog({ changedOnServer: "refused", serverDraftItem: true });
+    expect(byTest("editor-draft-changed-on-server")?.textContent).not.toContain("draft");
+  });
+
   it("uses a custom title", async () => {
     await mountDialog({ title: raw("Unsaved local changes") });
     expect(byTest("editor-draft-restore-dialog")?.textContent).toContain("Unsaved local changes");

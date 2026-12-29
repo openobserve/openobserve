@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import config from "@/aws-exports";
 import SecretPicker from "@/components/secrets/SecretPicker.vue";
 import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
+import AiToolsetToolPicker from "@/components/ai_toolsets/AiToolsetToolPicker.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import aiToolsets from "@/services/ai_toolsets";
 
@@ -716,6 +717,149 @@ describe("AssistantToolsetForm", () => {
     expect(data.auth).toMatchObject({ client_secret: "{{secrets.DT_CLIENT}}" });
   });
 
+  it("saves every write entry as destructive except an exact tool the server marks harmless", async () => {
+    const write = ["create_*", "drop_index", "purge", "search_logs", "update_monitor", "unlisted"];
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: {
+        ...OAUTH,
+        data: { ...OAUTH.data, write_tools: write, destructive_tools: ["stale_*"] },
+      },
+    } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({
+      data: {
+        tools: [
+          // Marked a write by the admin though the server says it only reads.
+          { name: "search_logs", read_only_hint: true },
+          { name: "drop.index", read_only_hint: false, destructive_hint: true },
+          { name: "purge", destructive_hint: null },
+          { name: "create_issue", read_only_hint: false, destructive_hint: false },
+          { name: "update_monitor", read_only_hint: false, destructive_hint: false },
+        ],
+      },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.write_tools).toEqual(write);
+    expect(data.destructive_tools).toEqual([
+      "create_*",
+      "drop_index",
+      "purge",
+      "search_logs",
+      "unlisted",
+    ]);
+  });
+
+  it("saves no destructive list without a write list, so every write stays destructive", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...OAUTH, data: { ...OAUTH.data, destructive_tools: ["stale_*"] } },
+    } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({
+      data: { tools: [{ name: "search_logs", read_only_hint: false, destructive_hint: false }] },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data).not.toHaveProperty("write_tools");
+    expect(data).not.toHaveProperty("destructive_tools");
+  });
+
+  it("re-saving a row saved without tool lists stores the writes the picker shows", async () => {
+    const { allowed_tools: _allowed, ...noLists } = OAUTH.data;
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: { ...OAUTH, data: noLists } } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({
+      data: {
+        tools: [
+          { name: "search_logs", read_only_hint: true },
+          { name: "create_issue", read_only_hint: false, destructive_hint: false },
+        ],
+      },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.allowed_tools).toEqual(["search_logs", "create_issue"]);
+    expect(data.write_tools).toEqual(["create_issue"]);
+    expect(data.destructive_tools).toEqual([]);
+  });
+
+  it("re-saving a read-only row saved without tool lists stores an empty write list", async () => {
+    const { allowed_tools: _allowed, ...noLists } = OAUTH.data;
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: { ...OAUTH, data: noLists } } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({
+      data: { tools: [{ name: "search_logs", read_only_hint: true }] },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.write_tools).toEqual([]);
+    expect(data.destructive_tools).toEqual([]);
+  });
+
+  it("keeps the stored destructive tools when no current discovery lists the tools", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: {
+        ...OAUTH,
+        data: { ...OAUTH.data, write_tools: ["delete_*"], destructive_tools: ["delete_*"] },
+      },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.destructive_tools).toEqual(["delete_*"]);
+
+    w.unmount();
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: OAUTH } as never);
+    const fresh = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(fresh);
+    await save(fresh);
+    const unlisted = vi.mocked(aiToolsets.update).mock.calls[1][2].data!;
+    expect(unlisted).not.toHaveProperty("destructive_tools");
+  });
+
+  it("makes a write entry added without a current discovery destructive", async () => {
+    const stored = (destructive: string[] | undefined) => ({
+      data: {
+        ...OAUTH,
+        data: {
+          ...OAUTH.data,
+          write_tools: ["create_*", "delete_*"],
+          ...(destructive && { destructive_tools: destructive }),
+        },
+      },
+    });
+    const addWipe = async (w: ReturnType<typeof mount>) => {
+      const picker = w.findComponent(AiToolsetToolPicker);
+      picker.vm.$emit("update:lists", {
+        allowed: ["search_*"],
+        blocked: null,
+        write: ["create_*", "delete_*", "wipe_*"],
+      });
+      await settle();
+    };
+    vi.mocked(aiToolsets.get).mockResolvedValue(stored(["delete_*"]) as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await addWipe(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.write_tools).toEqual(["create_*", "delete_*", "wipe_*"]);
+    // `create_*` keeps its stored state: not destructive.
+    expect(data.destructive_tools).toEqual(["delete_*", "wipe_*"]);
+
+    w.unmount();
+    vi.mocked(aiToolsets.get).mockResolvedValue(stored(undefined) as never);
+    const absent = (wrapper = await mountForm({ editId: "ts_1" }));
+    await addWipe(absent);
+    await save(absent);
+    const kept = vi.mocked(aiToolsets.update).mock.calls[1][2].data!;
+    expect(kept).not.toHaveProperty("destructive_tools");
+  });
+
   it("warns about a long skill and saves an edit of only its content", async () => {
     const skill = { ...STORED, kind: "skill", data: { content: "## Old" } };
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: skill } as never);
@@ -1046,6 +1190,22 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
+  it("keeps no draft of a preset form that was opened and left untouched", async () => {
+    localStorage.clear();
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [PAGERDUTY] },
+    } as never);
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-pagerduty"]').trigger("click");
+    // The click on Continue takes the draft baseline before the preset fills the form.
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-mcp-url"] input').exists()).toBe(true);
+    wrapper.unmount();
+    wrapper = null;
+    expect(Object.keys(localStorage).filter((key) => key.includes("draft"))).toEqual([]);
+  });
+
   it("never offers the authorization-code fields on a custom MCP", async () => {
     const w = (wrapper = await mountForm({}, {}, MCP_CREATE));
     expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(false);
@@ -1151,6 +1311,18 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     } as never);
     const w = (wrapper = await mountForm({ editId: "ts_1" }));
     expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
+  });
+
+  it("shows the app-changed text and no Connected when the shared app changed", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...CODE, status: { state: "failing", since: 1, connection: "app_changed" } },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').text()).toBe(
+      en.aiToolset.oauth.appChanged,
+    );
+    expect(w.find('[data-test="ai-toolset-oauth-connected-as"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
   });
 
   it("does not ask to reconnect from a stale health text once the sign-in is OK", async () => {

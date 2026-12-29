@@ -544,20 +544,23 @@ describe("y_axis_hard_min / hard_max", () => {
     expect(prom.yAxis.max).toBe(300);
   });
 
-  it("pins the right axis but leaves a hidden series axis on its own scale", async () => {
+  it("pins the left axis only: right and hidden series axes keep their own scale", async () => {
     const options = await viaPanel(
       sqlPanel(
         "line",
         {
+          y_axis_hard_min: 2,
           y_axis_hard_max: 45,
           ...overrides({ value: "web", yAxis: "right" }, { value: "api", yAxis: "hidden" }),
         },
         { x: [timeX], y: [yField()], breakdown: [breakdown] },
       ),
-      [timeRows({ api: [1, 2, 3], web: [40, 50, 60] })],
+      [timeRows({ api: [1, 2, 3], web: [40, 50, 600] })],
     );
-    expect(options.yAxis[0].max).toBe(45);
-    expect(options.yAxis[1].max).toBe(45);
+    expect(options.yAxis[0]).toMatchObject({ min: 2, max: 45 });
+    expect(options.yAxis[1].position).toBe("right");
+    expect(options.yAxis[1].min).toBeUndefined();
+    expect(options.yAxis[1].max).toBeUndefined();
     expect(options.yAxis[2].max).toBeUndefined();
   });
 

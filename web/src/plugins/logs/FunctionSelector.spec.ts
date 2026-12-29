@@ -101,12 +101,6 @@ describe("FunctionSelector", () => {
     vi.restoreAllMocks();
   });
 
-  // Basic Component Tests
-  it("should mount FunctionSelector component", () => {
-    expect(wrapper.exists()).toBeTruthy();
-    expect(wrapper.vm).toBeTruthy();
-  });
-
   it("should accept functionOptions prop", () => {
     expect(wrapper.props().functionOptions).toEqual(mockFunctionOptions);
     expect(wrapper.props().functionOptions).toHaveLength(5);

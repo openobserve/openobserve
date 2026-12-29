@@ -179,7 +179,7 @@ pub async fn search(
 
     // 4. wait in the work group queue and for node slots
     let admission =
-        Admission::acquire(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
+        Admission::leader(query_tracker, &mut req, deadline, &nodes, &file_id_list_vec).await?;
 
     // 5. partition file list
     let partitioned_file_lists = partition_file_lists(file_id_list, &nodes, role_group).await?;
@@ -278,7 +278,10 @@ pub async fn search(
 
     res.scan_stats.file_list_took += file_id_list_took as i64;
     res.scan_stats.wait_in_queue = admission.waited as i64;
-    res.work_group = admission.work_group;
+    #[cfg(feature = "enterprise")]
+    {
+        res.work_group = Some(admission.work_group);
+    }
     Ok(res)
 }
 
@@ -288,7 +291,7 @@ pub async fn run_datafusion(
     req: PartitionRequest,
     sql: Arc<Sql>,
     nodes: Vec<Node>,
-    partitioned_file_lists: HashMap<TableReference, Vec<Vec<i64>>>,
+    partitioned_file_lists: HashMap<TableReference, Vec<Vec<FileId>>>,
 ) -> Result<SearchResult> {
     let cfg = get_config();
 
@@ -423,7 +426,7 @@ pub async fn partition_file_lists(
     file_id_lists: HashMap<TableReference, Vec<FileId>>,
     nodes: &[Node],
     group: Option<RoleGroup>,
-) -> Result<HashMap<TableReference, Vec<Vec<i64>>>> {
+) -> Result<HashMap<TableReference, Vec<Vec<FileId>>>> {
     let mut file_partitions = HashMap::with_capacity(file_id_lists.len());
     for (stream_name, file_id_list) in file_id_lists {
         let partitions = partition_file_list(file_id_list, nodes, group).await?;
@@ -436,7 +439,7 @@ pub async fn partition_file_list(
     file_id_list: Vec<FileId>,
     nodes: &[Node],
     group: Option<RoleGroup>,
-) -> Result<Vec<Vec<i64>>> {
+) -> Result<Vec<Vec<FileId>>> {
     let cfg = get_config();
     let querier_num = nodes.iter().filter(|node| node.is_querier()).count();
     let mut partition_strategy = cfg.common.feature_query_partition_strategy.clone();
@@ -463,7 +466,7 @@ pub async fn partition_file_list(
     Ok(partition_file_list)
 }
 
-pub fn partition_file_by_nums(file_id_list: Vec<FileId>, querier_num: usize) -> Vec<Vec<i64>> {
+pub fn partition_file_by_nums(file_id_list: Vec<FileId>, querier_num: usize) -> Vec<Vec<FileId>> {
     let file_distribute = distribute(file_id_list.len(), querier_num);
 
     let mut partitions = vec![Vec::new(); querier_num];
@@ -474,7 +477,7 @@ pub fn partition_file_by_nums(file_id_list: Vec<FileId>, querier_num: usize) -> 
         }
         let start = file_distribute.iter().take(i).sum::<usize>();
         let end = start + num;
-        partitions[i] = file_id_list[start..end].iter().map(|f| f.id).collect();
+        partitions[i] = file_id_list[start..end].to_vec();
     }
 
     partitions
@@ -490,7 +493,7 @@ fn distribute(total: usize, n: usize) -> Vec<usize> {
     buckets
 }
 
-pub fn partition_file_by_bytes(file_id_list: Vec<FileId>, querier_num: usize) -> Vec<Vec<i64>> {
+pub fn partition_file_by_bytes(file_id_list: Vec<FileId>, querier_num: usize) -> Vec<Vec<FileId>> {
     let mut partitions = vec![Vec::new(); querier_num];
     let sum_original_size = file_id_list.iter().map(|fk| fk.original_size).sum::<i64>();
     let avg_size = sum_original_size / querier_num as i64;
@@ -501,10 +504,10 @@ pub fn partition_file_by_bytes(file_id_list: Vec<FileId>, querier_num: usize) ->
         if node_size >= avg_size && node_k != querier_num - 1 && !partitions[node_k].is_empty() {
             node_size = fk.original_size;
             node_k += 1;
-            partitions[node_k].push(fk.id);
+            partitions[node_k].push(fk);
             continue;
         }
-        partitions[node_k].push(fk.id);
+        partitions[node_k].push(fk);
     }
     partitions
 }
@@ -513,7 +516,7 @@ pub async fn partition_file_by_hash(
     file_id_list: Vec<FileId>,
     nodes: &[Node],
     group: Option<RoleGroup>,
-) -> Vec<Vec<i64>> {
+) -> Vec<Vec<FileId>> {
     let mut node_idx = HashMap::with_capacity(nodes.len());
     let mut idx = 0;
     for node in nodes {
@@ -559,7 +562,7 @@ pub async fn partition_file_by_hash(
                 0
             }
         };
-        partitions[idx].push(fk.id);
+        partitions[idx].push(fk);
     }
     partitions
 }
@@ -605,8 +608,15 @@ mod tests {
             id,
             records: 10,
             original_size: size,
-            deleted: false,
+            day: id as i32,
+            ..Default::default()
         }
+    }
+
+    /// Every file keeps its own day, which `make_file_id` sets to the id.
+    fn ids(files: &[FileId]) -> Vec<i64> {
+        assert!(files.iter().all(|f| f.day as i64 == f.id));
+        files.iter().map(|f| f.id).collect()
     }
 
     #[test]
@@ -638,9 +648,9 @@ mod tests {
         let files: Vec<FileId> = (1..=6).map(|i| make_file_id(i, 100)).collect();
         let parts = partition_file_by_nums(files, 3);
         assert_eq!(parts.len(), 3);
-        assert_eq!(parts[0], vec![1, 2]);
-        assert_eq!(parts[1], vec![3, 4]);
-        assert_eq!(parts[2], vec![5, 6]);
+        assert_eq!(ids(&parts[0]), vec![1, 2]);
+        assert_eq!(ids(&parts[1]), vec![3, 4]);
+        assert_eq!(ids(&parts[2]), vec![5, 6]);
     }
 
     #[test]
@@ -648,8 +658,8 @@ mod tests {
         let files: Vec<FileId> = (1..=2).map(|i| make_file_id(i, 100)).collect();
         let parts = partition_file_by_nums(files, 5);
         assert_eq!(parts.len(), 5);
-        assert_eq!(parts[0], vec![1]);
-        assert_eq!(parts[1], vec![2]);
+        assert_eq!(ids(&parts[0]), vec![1]);
+        assert_eq!(ids(&parts[1]), vec![2]);
         // remaining partitions empty
         assert!(parts[2].is_empty());
         assert!(parts[3].is_empty());
@@ -667,7 +677,7 @@ mod tests {
         let parts = partition_file_by_bytes(files, 2);
         assert_eq!(parts.len(), 2);
         // total = 400, avg = 200, so 2 files per partition
-        let total_ids: Vec<i64> = parts.iter().flatten().cloned().collect();
+        let total_ids: Vec<i64> = parts.iter().flat_map(|files| ids(files)).collect();
         assert_eq!(total_ids.len(), 4);
     }
 }

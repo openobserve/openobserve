@@ -193,11 +193,6 @@ describe("PrivateLocationDetail", () => {
   });
 
   describe("initial render", () => {
-    it("should render the page shell", () => {
-      wrapper = mountPage();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the status badge when detail is loaded", async () => {
       wrapper = mountPage();
       await flushPromises();

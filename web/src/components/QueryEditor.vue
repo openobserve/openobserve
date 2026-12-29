@@ -605,11 +605,6 @@ watch(
 // Expose methods for parent components
 defineExpose({
   // AI generation
-  generateQuery: async () => {
-    if (editorRef.value?.handleGenerateSQL) {
-      await editorRef.value.handleGenerateSQL();
-    }
-  },
   handleGenerateSQL: async (naturalLanguage?: string) => {
     if (editorRef.value?.handleGenerateSQL) {
       await editorRef.value.handleGenerateSQL(naturalLanguage);
@@ -648,16 +643,7 @@ defineExpose({
   },
 
   // NL Mode control
-  toggleNlpMode: (enabled: boolean) => {
-    nlpMode.value = enabled;
-  },
   openAiMode: onAiToggleClick,
-
-  // Language control
-  getCurrentLanguage: () => currentLanguage.value,
-  setLanguage: (lang: Language) => {
-    currentLanguage.value = lang;
-  },
 
   // Layout
   resetEditorLayout: () => {
@@ -680,8 +666,5 @@ defineExpose({
 
   // State (for parent components that need to read generation status)
   isGenerating: computed(() => isGenerating.value),
-
-  // Streaming response (for AI status display)
-  streamingResponse: computed(() => editorRef.value?.streamingResponse),
 });
 </script>

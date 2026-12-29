@@ -262,7 +262,7 @@ fn partition_request(
     request.set_use_index(req.use_index);
     request.set_analyze_profile(req.query.analyze_profile);
     request.set_raw_streams(sql.raw_streams.clone());
-    request.limit = sql.limit_clause.unwrap_or(req.query.size);
+    request.limit = req.query.size;
     request.offset = req.query.from;
     request
 }

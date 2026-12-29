@@ -147,7 +147,7 @@ pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex
     (format!("http://127.0.0.1:{port}"), heads)
 }
 
-#[cfg(feature = "enterprise")]
+#[cfg(all(feature = "enterprise", target_os = "linux"))]
 pub(crate) async fn tls_body_echo_server(
     cert_file: &std::path::Path,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
@@ -186,6 +186,26 @@ pub(crate) async fn tls_body_echo_server(
         }
     });
     (format!("https://localhost:{port}"), seen)
+}
+
+/// Base URL of a local server that answers what `reply` makes of each request head and keeps it.
+pub(crate) async fn reply_server(
+    reply: fn(&str) -> String,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::AsyncWriteExt;
+    let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let kept = heads.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let head = read_request(&mut sock).await;
+            let answer = reply(&head);
+            kept.lock().unwrap().push(head);
+            let _ = sock.write_all(answer.as_bytes()).await;
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), heads)
 }
 
 /// The request line and headers; the body is drained so the client never sees a reset.

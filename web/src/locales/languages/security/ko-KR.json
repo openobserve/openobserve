@@ -182,7 +182,6 @@
       "addSource": "스트림을 소스로 추가",
       "removeSource": "소스에서 제거",
       "autoSource": "자동 선택됨: {label}, {n}% 일치",
-      "nameSource": "이름이 보안 소스로 보여 선택됨",
       "autoTag": "자동",
       "suggested": "제안됨",
       "suggestedSource": "{label}처럼 보임 ({n}% 일치)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "타임라인과 심각도 분석은 빌더 필터를 따릅니다. 이 검색에 대한 결과를 보려면 빌더로 다시 전환하세요.",
       "noStreamTitle": "검색할 스트림이 없습니다",
       "noStreamHint": "보안 로그를 수집하여 헌팅을 시작하세요. 데이터가 도착하면 스트림이 여기에 표시됩니다.",
-      "showingOf": "최신 {total}개 이벤트 중 {shown}개 표시 중",
       "count": "{n}개 이벤트 | {n}개 이벤트",
       "hideTimeline": "타임라인 숨기기",
       "showTimeline": "타임라인 보기",
@@ -233,7 +231,6 @@
       "searchFailed": "검색 실패",
       "cancel": "취소",
       "cancelled": "검색 취소됨",
-      "latestCount": "최근 일치 이벤트 {n}개 | 최근 일치 이벤트 {n}개",
       "sql": "SQL",
       "invertFilter": "포함과 제외 간 전환",
       "timeColumnAlwaysShown": "항상 시간 열로 표시됩니다",
@@ -385,7 +382,6 @@
         "evaluation": "평가 소요 시간",
         "windowRange": "평가 기간",
         "group": "그룹",
-        "error": "오류",
         "evaluatedAt": "평가 시각"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "케이스",
       "subtitle": "판정으로 트리아지된 상관 발생",
       "eyebrow": "케이스",
-      "search": "제목, ID, 담당자 또는 엔터티로 이 페이지 필터링",
       "refresh": "새로 고침",
       "loadError": "케이스를 불러올 수 없습니다",
       "openError": "케이스를 열 수 없습니다",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "우선순위",
         "title": "케이스",
-        "entity": "엔터티",
         "status": "상태",
         "alerts": "알림",
         "assignee": "담당자",
@@ -639,7 +633,6 @@
         "loadFailed": "케이스 설정을 불러오지 못했습니다",
         "saveFailed": "케이스 설정을 저장하지 못했습니다",
         "wholeNumber": "정수를 입력하세요",
-        "range": "0부터 {max} 사이의 값을 입력하세요",
         "quietAfterHours": "다음 시간 후 “새 알림 없음” 표시",
         "quietAfterHoursHint": "케이스에 이 기간 동안 알림이 없으면 마지막 확인 시각이 “새 알림 없음 · N일”로 표시됩니다. 상태는 변경되지 않으며, 다음 알림이 오면 이 표시가 사라집니다.",
         "autoCloseLowPriorityDays": "다음 기간 후 알림이 없는 P3/P4 케이스 종료",
@@ -659,7 +652,17 @@
         "casesPerHour": "시간당 케이스",
         "rangeFrom": "{min}에서 {max} 사이의 정수를 입력하세요",
         "readOnly": "보안 관리자만 케이스 설정을 변경할 수 있습니다.",
-        "readOnlyOff": "꺼짐"
+        "readOnlyOff": "꺼짐",
+        "grouping": "알림이 케이스가 되는 방식",
+        "groupingHint": "조직 기본값으로 둔 탐지에 적용됩니다. 탐지 자체의 케이스 그룹화가 우선합니다.",
+        "groupingEntity": "엔티티별",
+        "groupingEntityHint": "각 호스트, 사용자 또는 주소마다 하나의 케이스가 생기며, 해당 대상에서 발생한 모든 탐지가 합류합니다.",
+        "groupingAutomatic": "자동",
+        "groupingAutomaticHint": "두 번째 탐지가 엔터티에서 발생하거나 계속 발생할 때까지는 탐지당 하나의 케이스이며, 그 후 엔터티가 자체 케이스를 갖습니다.",
+        "groupingDetection": "탐지 전체",
+        "groupingDetectionHint": "모든 엔티티가 하나의 케이스에 포함되어 그 안에 나열됩니다.",
+        "groupWindowHours": "엔터티에 대한 탐지를 그룹화할 기간",
+        "groupWindowHint": "같은 호스트, 사용자 또는 주소에 대해 이 기간 안에 발생한 알림은 하나의 케이스를 공유합니다. 0이면 탐지마다 케이스를 엽니다."
       },
       "assignedTo": "{to}에게 할당됨",
       "unassignedToast": "케이스 할당이 해제되었습니다",
@@ -736,7 +739,6 @@
         "error": "유사 알림을 억제할 수 없습니다",
         "noEntity": "유사 항목 억제를 사용할 수 없습니다: 이 케이스에는 호스트, 사용자, 주소가 없습니다"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "무해로 종료하고 억제",
       "moreActions": "추가 작업",
       "noEvidence": "이 발생에 해당하는 이벤트를 찾지 못했습니다.",
@@ -912,6 +914,15 @@
           "cancelled": "취소됨"
         },
         "stepRunning": "실행 중"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "중앙값",
+        "mttaHint": "케이스가 열린 후 사람이 처음 조치하기까지의 시간: 확인, 할당, 댓글 또는 종료. 최근 7일 중앙값입니다.",
+        "mttrHint": "케이스가 열린 후 종료되기까지의 시간. 최근 7일 중앙값입니다.",
+        "detail": "p90 {p90}, 평균 {mean}, 케이스 {n}건 기준. | p90 {p90}, 평균 {mean}, 케이스 {n}건 기준.",
+        "excluded": "소급 생성, 병합, 자동 종료된 케이스는 제외됩니다."
       }
     },
     "mitrePage": {
@@ -1002,7 +1013,8 @@
         "schedule": "일정",
         "enabled": "활성화됨",
         "fired24h": "발생 (24시간)",
-        "lastRun": "마지막 실행"
+        "lastRun": "마지막 실행",
+        "fpRate": "오탐률"
       },
       "state": {
         "enabled": "활성화됨",
@@ -1111,7 +1123,6 @@
         "hours": "{n}시간 전",
         "days": "{n}일 전"
       },
-      "firingsError": "발생 기록을 불러올 수 없습니다",
       "firingsErrorBanner": "발생 횟수를 사용할 수 없습니다: {reason}",
       "validation": {
         "positive": "1분 이상이어야 합니다",
@@ -1124,6 +1135,10 @@
       "notifyFailingHint": "이 규칙은 발생했지만 마지막 알림을 전달하지 못했습니다. 기록에서 알림 대상을 확인하세요.",
       "correlationWindow": "상관 규칙의 시간 범위로 정해집니다",
       "createForbidden": "탐지를 생성하려면 Security 권한이 필요합니다",
+      "columnsForbidden": "이 규칙이 읽는 열을 추가하려면 읽을 수 있는 Security 소스에 대한 Security 작성자 권한이 필요합니다",
+      "columnsFailed": "이 규칙이 읽는 열을 추가할 수 없습니다",
+      "columnsRefused": "이 규칙이 읽는 열을 추가할 수 없습니다: {reason}",
+      "unseenNotSource": "{stream}은(는) Security 소스가 아니므로 이 규칙이 읽는 열({fields})을 추가할 수 없습니다. 먼저 스트림을 Security 소스에 포함하세요.",
       "preview": {
         "run": "이력으로 미리보기",
         "hint": "선택한 범위에서 스케줄러와 같은 방식으로 규칙을 실행하고 무엇이 발생했을지 보여줍니다",
@@ -1207,8 +1222,8 @@
       "caseGrouping": {
         "heading": "케이스 그룹화",
         "grouping": "알림이 케이스가 되는 방식",
-        "default": "자동",
-        "defaultHint": "탐지당 하나의 케이스이며, 계속 발생하는 엔티티는 자체 케이스를 갖습니다.",
+        "default": "조직 기본값",
+        "defaultHint": "조직의 케이스 설정을 따릅니다.",
         "entity": "엔티티별",
         "entityHint": "각 엔티티마다 자체 케이스가 생성됩니다.",
         "detection": "탐지 전체",
@@ -1239,13 +1254,19 @@
         "readOnly": "탐지 작성자만 케이스 그룹화를 변경할 수 있습니다.",
         "noRule": "이 탐지에는 저장된 규칙이 없으므로 여기에서 케이스 그룹화를 편집할 수 없습니다.",
         "column": "케이스 그룹화",
-        "columnHint": "자동: 탐지당 하나의 케이스이며, 계속 발생하는 엔티티는 자체 케이스를 갖습니다.",
+        "columnHint": "조직 기본값: 조직의 케이스 설정을 따릅니다.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n}분 | {n}분",
           "hours": "{n}시간 | {n}시간",
           "days": "{n}일 | {n}일"
         }
+      },
+      "fpRate": {
+        "hint": "최근 30일 동안 종료된 이 탐지의 케이스 판정 중 오탐 판정의 비율. 종료된 케이스가 {min}건 이상일 때 표시됩니다.",
+        "detail": "최근 30일 동안 종료된 케이스 {total}건 중 {fp}건이 오탐이었습니다",
+        "tooFew": "표본 부족",
+        "tooFewHint": "최근 30일 동안 판정과 함께 종료된 케이스 {n}건; 비율은 {min}건부터 표시됩니다 | 최근 30일 동안 판정과 함께 종료된 케이스 {n}건; 비율은 {min}건부터 표시됩니다"
       }
     },
     "tuning": {
@@ -1342,7 +1363,7 @@
         "ready": "설치 준비 완료",
         "installed": "설치됨",
         "applies": "소스와 일치",
-        "readyHint": "스트림 중 하나 이상에서 실행되며 아직 설치되지 않은 규칙",
+        "readyHint": "아직 설치되지 않은 내 스트림 중 하나 이상에서 실행되는 규칙",
         "appliesHint": "보유한 로그 소스용 규칙(설치 여부와 무관). 설치 준비된 모든 규칙을 포함합니다",
         "allRules": "모든 규칙",
         "detected": "내 데이터에서 발견됨",
@@ -1371,6 +1392,7 @@
       "noMatchingData": "일치하는 소스 없음",
       "installed": "설치됨",
       "readyToInstall": "설치 준비 완료",
+      "readyOnMore": "{n}개 스트림에 추가 설치 가능 | {n}개 스트림에 추가 설치 가능",
       "noRules": "일치하는 규칙 없음",
       "noSources": "일치하는 소스 없음",
       "telemetryOnly": "텔레메트리 전용",
@@ -1418,7 +1440,7 @@
       "showAllRules": "모든 규칙 표시",
       "installSelected": "선택 항목 설치",
       "selectRunnable": "실행 가능 항목 선택",
-      "selectRunnableHint": "표시된 규칙 중 내 데이터에서 실행되고 아직 설치되지 않은 규칙을 모두 선택",
+      "selectRunnableHint": "아직 설치되지 않은 내 스트림에서 실행되는 표시된 모든 규칙을 선택하세요",
       "bulk": {
         "title": "규칙 {n}개 설치 | 규칙 {n}개 설치",
         "subtitle": "각 규칙은 서버에서 해당 스트림용으로 컴파일되고 이 설정으로 탐지로 저장됩니다.",
@@ -1612,8 +1634,7 @@
       "stat": {
         "critical": "심각 위험",
         "high": "높은 위험",
-        "medium": "중간 위험",
-        "all": "분석된 사용자"
+        "medium": "중간 위험"
       },
       "signal": {
         "volume": "이벤트량 급증",
@@ -1669,7 +1690,6 @@
       "currentPartial": "현재 기간의 데이터가 일부만 반환되어 집계가 낮을 수 있습니다.",
       "limited": "{stream}: {window} 및 해당 {baseline} 기준선에 약 {rows}개 행이 있습니다. 마지막 {slice}와 기간 이전의 {slice}만 읽으므로 최초 발견, 신규 IP, 비정상 시간대 시그널은 평가되지 않으며, 해당 사용자의 볼륨 및 실패율 시그널도 평가되지 않습니다.",
       "limitedMany": "대형 소스 {n}개는 전체 {baseline} 기준선이 아니라 {window}의 마지막 {slice}와 그 이전 {slice}만 읽으므로, 해당 소스의 최초 발견, 신규 IP, 비정상 시간대 시그널은 평가되지 않으며, 해당 소스 사용자의 볼륨 및 실패율 시그널도 평가되지 않습니다: {streams}",
-      "provisional": "아직 소스를 읽는 중입니다. 모든 소스가 응답하면 최초 발견, 신규 IP, 비정상 시간대 시그널이 표시됩니다.",
       "limitedTag": "최근 {slice}",
       "limitedTagHint": "이 사용자의 일부 이벤트는 전체 기간에 비해 너무 큰 소스에서 오며, 해당 이벤트는 마지막 {slice}에서만 집계됩니다.",
       "excluded": "제외됨(두 기간 모두에서 데이터를 읽을 수 없음): {streams}.",
@@ -1771,12 +1791,10 @@
       "remove": {
         "action": "제거",
         "title": "인디케이터 제거",
-        "message": "{table}에서 {indicator}을(를) 제거할까요? 목록을 읽어 해당 항목 없이 다시 쓰며, 나머지 행은 저장된 그대로 유지됩니다. 이 작업은 원자적이지 않습니다: 실행 중 다른 사람이 {table}에 추가한 인디케이터는 유실됩니다.",
+        "message": "{table}에서 {indicator}을(를) 제거하시겠습니까? 서버는 해당 값을 포함하는 모든 행을 제거하고 다른 모든 행과 열은 유지합니다. {table}에 대한 편집은 한 번에 하나씩 실행되며, 제거에 실패하면 목록이 원래대로 복원됩니다.",
         "confirm": "제거",
         "done": "{indicator} 제거됨 | {indicator}을(를) 담고 있는 {n}개 행 제거됨",
         "failed": "인디케이터를 제거할 수 없습니다",
-        "tooLarge": "{table}의 행이 {n}개로 이 페이지에서 읽을 수 있는 양을 초과하므로 안전하게 다시 쓸 수 없습니다. 보강 테이블 페이지에서 편집하세요.",
-        "unverified": "{table}을(를) 완전히 읽을 수 없어 안전하게 다시 쓸 수 없습니다. 다시 시도하거나 보강 테이블 페이지에서 편집하세요.",
         "feedHint": "이 목록은 피드에서 새로 고쳐집니다. 피드에서 인디케이터를 제거하세요.",
         "feedUnknown": "이 목록이 URL에서 공급되는지 확인할 수 없습니다. 인디케이터를 제거하려면 페이지를 새로고침하세요.",
         "notFound": "{table}에 {indicator}이(가) 더 이상 없습니다. 이미 제거되었을 수 있습니다."
@@ -1829,7 +1847,6 @@
         "allPresent": "모든 지표가 이미 {table}에 있습니다",
         "addedSkippedDupes": "{table}에 지표 {n}개를 추가했습니다. {dupes}개는 이미 있었습니다 | {table}에 지표 {n}개를 추가했습니다. {dupes}개는 이미 있었습니다",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table}에 indicator, ioc 또는 value 열이 없어 지표를 추가할 수 없습니다. 다른 목록을 선택하세요.",
         "replaceTitle": "목록 교체",
         "replaceMessage": "추가(append)를 끄고 가져오면 {table}이(가) 완전히 교체됩니다. 기존의 모든 행과 해당 열, 설정이 제거되고 이 파일의 지표만 남습니다.",
         "replaceConfirm": "교체",
@@ -1859,7 +1876,6 @@
     },
     "sources": {
       "title": "데이터 소스",
-      "comingSoon": "OCSF 정규화 템플릿을 사용한 안내형 온보딩이 곧 제공됩니다. 그때까지는 보안 로그를 일반 스트림처럼 수집하세요. 이벤트 페이지에서 자동으로 식별하고 정규화합니다.",
       "subtitle": "수집 시 스트림을 정규화하려면 OCSF 팩을 연결하거나, 그대로 보안 소스로 포함하세요.",
       "colStream": "스트림",
       "colSourceType": "소스 유형",
@@ -1913,6 +1929,7 @@
       "previewPipelineCreate": "{name} 생성: {stream} → 함수 → {stream}",
       "previewPipelineExtend": "{name}의 소스 바로 다음에 함수 노드를 추가하여 {feeds}에 전달",
       "previewPipelineAlready": "{name}이(가) 이미 이 팩을 실행 중이므로 레코드만 기록됩니다",
+      "previewOverwrites": "덮어쓰는 스트림 컬럼(다른 값은 이동)",
       "confirmAttach": "연결",
       "cancel": "취소",
       "detachedSkipped": "팩 연결이 해제되었습니다. 파이프라인 {id}은(는) 변경되지 않았습니다: {reason}.",
@@ -1966,7 +1983,9 @@
         "changed": "변경",
         "deleted": "삭제",
         "enabled": "켰음",
-        "disabled": "껐음"
+        "disabled": "껐음",
+        "refused": "거부됨 ({code})",
+        "unchanged": "변경 없음"
       }
     },
     "access": {

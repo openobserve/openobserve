@@ -17,7 +17,7 @@ import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { ProgressBarVariant } from "@/lib/data/ProgressBar/OProgressBar.types";
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
-import { utilizationTint } from "../useHostsList";
+import { utilizationTint } from "../hostsFormat";
 import { KIND_INFO, type DetailKind, type MetricFamily, type QueryId } from "./kubernetesQueries";
 import { encodeCompound } from "./kubernetesUrlState";
 

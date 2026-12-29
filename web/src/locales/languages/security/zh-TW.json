@@ -182,7 +182,6 @@
       "addSource": "新增串流作為來源",
       "removeSource": "從來源移除",
       "autoSource": "已自動選取：{label}，{n}% 相符",
-      "nameSource": "因其名稱看似安全來源而選取",
       "autoTag": "自動",
       "suggested": "建議",
       "suggestedSource": "看起來像 {label}（{n}% 相符）",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "時間軸與嚴重性分佈會套用建構器的篩選條件。切回建構器即可查看此搜尋的結果。",
       "noStreamTitle": "沒有可搜尋的串流",
       "noStreamHint": "擷取安全日誌以開始追查。資料送達後，串流就會顯示在這裡。",
-      "showingOf": "顯示最新 {shown} 筆，共 {total} 筆事件",
       "count": "{n} 筆事件 | {n} 筆事件",
       "hideTimeline": "隱藏時間軸",
       "showTimeline": "顯示時間軸",
@@ -233,7 +231,6 @@
       "searchFailed": "搜尋失敗",
       "cancel": "取消",
       "cancelled": "搜尋已取消",
-      "latestCount": "最新 {n} 筆符合的事件 | 最新 {n} 筆符合的事件",
       "sql": "SQL",
       "invertFilter": "切換包含與排除",
       "timeColumnAlwaysShown": "一律顯示為時間欄",
@@ -385,7 +382,6 @@
         "evaluation": "評估耗時",
         "windowRange": "評估視窗",
         "group": "群組",
-        "error": "錯誤",
         "evaluatedAt": "評估於"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "案件",
       "subtitle": "相關聯的觸發中警示，經分診後得出判定",
       "eyebrow": "案件",
-      "search": "依標題、ID、指派對象或實體篩選此頁面",
       "refresh": "重新整理",
       "loadError": "無法載入案件",
       "openError": "無法開啟案件",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "優先級",
         "title": "案件",
-        "entity": "實體",
         "status": "狀態",
         "alerts": "警示",
         "assignee": "負責人",
@@ -639,7 +633,6 @@
         "loadFailed": "無法載入案件設定",
         "saveFailed": "無法儲存案件設定",
         "wholeNumber": "請輸入整數",
-        "range": "請輸入 0 到 {max} 之間的值",
         "quietAfterHours": "超過此時間後顯示「無新警示」",
         "quietAfterHoursHint": "上次出現會顯示「無新警示 · N 天」，只要案件已有這麼久沒有警示。其狀態不會改變；下一次警示會將其清除。",
         "autoCloseLowPriorityDays": "超過此時間後關閉沉寂的 P3/P4 案件",
@@ -659,7 +652,17 @@
         "casesPerHour": "每小時案件數",
         "rangeFrom": "請輸入 {min} 至 {max} 的整數",
         "readOnly": "只有安全管理員可以變更案件設定。",
-        "readOnlyOff": "關閉"
+        "readOnlyOff": "關閉",
+        "grouping": "警示如何成為案件",
+        "groupingHint": "適用於保留組織預設設定的偵測；偵測本身的案例分組優先。",
+        "groupingEntity": "依實體",
+        "groupingEntityHint": "每個主機、使用者或位址只有一個案例，在其上觸發的每個偵測都會加入。",
+        "groupingAutomatic": "自動",
+        "groupingAutomaticHint": "每個偵測一個案例，直到第二個偵測在某個實體上觸發，或該實體持續觸發；之後該實體擁有自己的案例。",
+        "groupingDetection": "整項偵測",
+        "groupingDetectionHint": "所有實體都歸入同一個案件，並列於其中。",
+        "groupWindowHours": "在以下時間內將實體上的偵測分組",
+        "groupWindowHint": "同一主機、使用者或位址在此時間內的警示共用一個案例。0 表示每個偵測開一個案例。"
       },
       "assignedTo": "已指派給 {to}",
       "unassignedToast": "案件已取消指派",
@@ -736,7 +739,6 @@
         "error": "無法抑制類似警示",
         "noEntity": "無法抑制類似項：此案件未指明主機、使用者或位址"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "以良性關閉並抑制",
       "moreActions": "更多動作",
       "noEvidence": "找不到與此次觸發相符的事件。",
@@ -912,6 +914,15 @@
           "cancelled": "已取消"
         },
         "stepRunning": "執行中"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "中位數",
+        "mttaHint": "從案例建立到有人首次處理（確認、指派、留言或關閉）的時間。過去 7 天的中位數。",
+        "mttrHint": "從案例建立到關閉的時間。過去 7 天的中位數。",
+        "detail": "p90 {p90}，平均 {mean}，共 {n} 個案例。 | p90 {p90}，平均 {mean}，共 {n} 個案例。",
+        "excluded": "不包含回溯建立、已合併和自動關閉的案例。"
       }
     },
     "mitrePage": {
@@ -1002,7 +1013,8 @@
         "schedule": "排程",
         "enabled": "已啟用",
         "fired24h": "已觸發（24 小時）",
-        "lastRun": "上次執行"
+        "lastRun": "上次執行",
+        "fpRate": "誤報率"
       },
       "state": {
         "enabled": "已啟用",
@@ -1111,7 +1123,6 @@
         "hours": "{n} 小時前",
         "days": "{n} 天前"
       },
-      "firingsError": "無法載入觸發歷史",
       "firingsErrorBanner": "觸發次數無法取得：{reason}",
       "validation": {
         "positive": "必須至少 1 分鐘",
@@ -1124,6 +1135,10 @@
       "notifyFailingHint": "此規則已觸發，但其最近一次通知未能送達。請在「歷程記錄」中檢查其通知目標。",
       "correlationWindow": "由關聯規則的時間跨度決定",
       "createForbidden": "建立偵測需要安全權限",
+      "columnsForbidden": "新增此規則讀取的欄位需要對你可讀取的安全資料來源擁有安全作者權限",
+      "columnsFailed": "無法新增此規則讀取的欄位",
+      "columnsRefused": "無法新增此規則讀取的欄位：{reason}",
+      "unseenNotSource": "{stream} 不是安全資料來源，因此無法新增此規則讀取的欄位（{fields}）。請先將該串流納入安全資料來源。",
       "preview": {
         "run": "以歷史資料預覽",
         "hint": "依排程器的方式在所選範圍內執行規則，並說明會觸發哪些項目",
@@ -1207,8 +1222,8 @@
       "caseGrouping": {
         "heading": "案件分組",
         "grouping": "警示如何成為案件",
-        "default": "自動",
-        "defaultHint": "每項偵測建立一個案件；持續觸發的實體會各自建立案件。",
+        "default": "組織預設",
+        "defaultHint": "遵循組織的案件設定。",
         "entity": "依實體",
         "entityHint": "每個實體各自建立一個案件。",
         "detection": "整項偵測",
@@ -1239,13 +1254,19 @@
         "readOnly": "僅偵測作者可以變更案件分組。",
         "noRule": "此偵測沒有已儲存的規則，因此無法在此編輯其案件分組。",
         "column": "案件分組",
-        "columnHint": "自動：每項偵測建立一個案件；持續觸發的實體會各自建立案件。",
+        "columnHint": "組織預設：遵循組織的案件設定。",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} 分鐘 | {n} 分鐘",
           "hours": "{n} 小時 | {n} 小時",
           "days": "{n} 天 | {n} 天"
         }
+      },
+      "fpRate": {
+        "hint": "過去 30 天內關閉的此偵測案例的所有判定中誤報判定的比例。已關閉案例達 {min} 個時顯示。",
+        "detail": "過去 30 天內關閉的 {total} 個案例中有 {fp} 個為誤報",
+        "tooFew": "樣本過少",
+        "tooFewHint": "過去 30 天內有 {n} 個附判定的已關閉案例；達 {min} 個時顯示比例 | 過去 30 天內有 {n} 個附判定的已關閉案例；達 {min} 個時顯示比例"
       }
     },
     "tuning": {
@@ -1342,7 +1363,7 @@
         "ready": "可安裝",
         "installed": "已安裝",
         "applies": "符合您的來源",
-        "readyHint": "至少可在您的一個資料流上執行且尚未安裝的規則",
+        "readyHint": "至少在一個您尚未安裝它們的串流上執行的規則",
         "appliesHint": "適用於您已有日誌來源的規則，無論是否已安裝；包含所有可安裝的規則",
         "allRules": "所有規則",
         "detected": "在您的資料中發現",
@@ -1371,6 +1392,7 @@
       "noMatchingData": "沒有相符的來源",
       "installed": "已安裝",
       "readyToInstall": "可安裝",
+      "readyOnMore": "還可安裝到 {n} 個串流 | 還可安裝到 {n} 個串流",
       "noRules": "沒有符合的規則",
       "noSources": "沒有符合的來源",
       "telemetryOnly": "僅限遙測",
@@ -1418,7 +1440,7 @@
       "showAllRules": "顯示全部規則",
       "installSelected": "安裝所選項目",
       "selectRunnable": "選取可執行項目",
-      "selectRunnableHint": "選取目前顯示、可在您的資料上執行且尚未安裝的所有規則",
+      "selectRunnableHint": "選取所有顯示的規則，且該規則會在您尚未安裝它的串流上執行",
       "bulk": {
         "title": "安裝 {n} 條規則 | 安裝 {n} 條規則",
         "subtitle": "每條規則都會在伺服器上針對其串流編譯，並以這些設定儲存為偵測。",
@@ -1612,8 +1634,7 @@
       "stat": {
         "critical": "重大風險",
         "high": "高風險",
-        "medium": "中風險",
-        "all": "已分析使用者"
+        "medium": "中風險"
       },
       "signal": {
         "volume": "事件量暴增",
@@ -1669,7 +1690,6 @@
       "currentPartial": "目前時間範圍傳回部分資料；計數可能偏低。",
       "limited": "{stream}：在 {window} 及其 {baseline} 基準中約有 {rows} 列資料。僅讀取最後 {slice} 以及時間範圍之前的 {slice}，因此不會評估首次出現、新 IP 與異常時段訊號，其使用者的流量與失敗率訊號亦然。",
       "limitedMany": "{n} 個大型來源僅讀取 {window} 的最後 {slice} 及其之前的 {slice}，而非完整的 {baseline} 基準，因此不會為它們評估首次出現、新 IP 與異常時段訊號，其使用者的流量與失敗率訊號亦然：{streams}",
-      "provisional": "仍在讀取來源：所有來源回應後才會顯示首次出現、新 IP 與異常時段訊號。",
       "limitedTag": "最近 {slice}",
       "limitedTagHint": "此使用者的部分事件來自一個對完整時間範圍而言過大的來源；這些事件僅計入最近 {slice}。",
       "excluded": "已排除（其資料無法在兩個時間範圍中都讀取）：{streams}。",
@@ -1771,12 +1791,10 @@
       "remove": {
         "action": "移除",
         "title": "移除指標",
-        "message": "要從 {table} 移除 {indicator} 嗎？系統會讀取清單後在缺少該項的情況下寫回，其餘每一列都保持原樣。此操作並非原子性：執行期間其他人新增至 {table} 的指標將會遺失。",
+        "message": "要從 {table} 移除 {indicator} 嗎？伺服器會移除含有該項目的每一列，並保留其他所有列與欄。對 {table} 的編輯會逐一執行，若移除失敗會還原清單。",
         "confirm": "移除",
         "done": "已移除 {indicator} | 已移除 {n} 列含 {indicator} 的資料",
         "failed": "無法移除該指標",
-        "tooLarge": "{table} 有 {n} 列，超過此頁面可讀取的數量，因此無法安全地重寫。請在「擴充資料表」頁面編輯。",
-        "unverified": "{table} 無法完整讀取，因此無法安全地重寫。請再試一次，或至「擴充資料表」頁面編輯。",
         "feedHint": "此清單會從情報來源更新；請在情報來源端移除該指標。",
         "feedUnknown": "無法檢查此清單是否由 URL 提供。請重新載入頁面以移除指標。",
         "notFound": "{indicator} 已不在 {table} 中；可能已被移除。"
@@ -1829,7 +1847,6 @@
         "allPresent": "所有入侵指標都已在 {table} 中",
         "addedSkippedDupes": "已將 {n} 個入侵指標新增至 {table}；{dupes} 個已存在 | 已將 {n} 個入侵指標新增至 {table}；{dupes} 個已存在",
         "urlPlaceholder": "https://feeds.example/indicators.csv",
-        "noIndicatorColumnIn": "{table} 沒有 indicator、ioc 或 value 欄位，因此無法將入侵指標新增至其中。請選擇其他清單。",
         "replaceTitle": "取代清單",
         "replaceMessage": "關閉附加後匯入會完全取代 {table}：所有現有資料列、其欄位與設定都會被移除，只保留此檔案的入侵指標。",
         "replaceConfirm": "取代",
@@ -1859,7 +1876,6 @@
     },
     "sources": {
       "title": "資料來源",
-      "comingSoon": "搭配 OCSF 正規化範本的引導式上線流程即將推出。在此之前，請像一般串流一樣擷取安全日誌；事件頁面會自動識別並正規化它們。",
       "subtitle": "附加 OCSF 套件以在擷取時正規化串流，或直接將其納為安全來源。",
       "colStream": "串流",
       "colSourceType": "來源類型",
@@ -1913,6 +1929,7 @@
       "previewPipelineCreate": "建立 {name}：{stream} → 函式 → {stream}",
       "previewPipelineExtend": "在 {name} 中緊接來源之後新增一個函式節點，輸出至 {feeds}",
       "previewPipelineAlready": "{name} 已在執行此套件；只會寫入記錄",
+      "previewOverwrites": "它覆寫的串流欄位（不同的值會移動）",
       "confirmAttach": "附加",
       "cancel": "取消",
       "detachedSkipped": "套件已卸離。管線 {id} 未變更：{reason}。",
@@ -1966,7 +1983,9 @@
         "changed": "已變更",
         "deleted": "已刪除",
         "enabled": "已開啟",
-        "disabled": "已關閉"
+        "disabled": "已關閉",
+        "refused": "已拒絕 ({code})",
+        "unchanged": "無變更"
       }
     },
     "access": {

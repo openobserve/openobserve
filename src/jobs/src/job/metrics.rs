@@ -312,7 +312,7 @@ async fn update_memory_budget_metrics() {
 }
 
 /// `None` for the DataFusion pools, which update their gauge as they reserve, and for the
-/// AutoObserve listener, whose enterprise caches set their own.
+/// AutoObserve listener and learning caches, which set their own in enterprise code.
 async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
     let used = match consumer {
         MemoryConsumer::MemTable => metrics::INGEST_MEMTABLE_ARROW_BYTES
@@ -348,7 +348,7 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
             openobserve_core::telemetry_advisor::port::sample_bytes_held()
         }
         #[cfg(feature = "enterprise")]
-        MemoryConsumer::AutoObserveListener => return None,
+        MemoryConsumer::AutoObserveListener | MemoryConsumer::AutoObserveLearning => return None,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::ServiceVersionsDetect => {
             openobserve_core::service_identity::signals::deploys::history_bytes()

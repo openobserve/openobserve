@@ -29,6 +29,7 @@ import { buildConditionsString, conditionHasValue } from "@/utils/alerts/conditi
 import { SINGLE_CLOSED_TOKEN_RE } from "@/lib/forms/TemplateInput/useTemplateSuggest";
 import { TEXT_SWATCHES } from "@/composables/dashboard/useColumnFormatting";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import { raw } from "@/types/i18n";
 
 export { MAX_ANNOTATION_SOURCES, validateAnnotationSources } from "./validateAnnotationSources";
 
@@ -64,6 +65,12 @@ export interface RenderedTemplate {
 }
 
 export type AnnotationRow = Record<string, unknown>;
+
+/** One column of a source's stream, as the schema lists it. */
+export interface AnnotationSchemaField {
+  name: string;
+  type?: string;
+}
 
 export interface AnnotationVariable {
   name: string;
@@ -199,6 +206,7 @@ const resolveAnnotationFilterColumns = (
 export const buildAnnotationFiltersSql = (
   filters: AnnotationConditionGroup | null | undefined,
   variables: AnnotationVariable[] = [],
+  schemaFields: AnnotationSchemaField[] | null = [],
 ): string => {
   if (!filters || filters.filterType !== "group") return "";
   const resolved = resolveAnnotationFilterColumns(
@@ -208,8 +216,13 @@ export const buildAnnotationFiltersSql = (
   return buildConditionsString(resolved, {
     sqlMode: true,
     formatValues: true,
-    // Must be an empty map, not absent: an absent map pre-quotes values, double-quoting sqlLike's own wrap.
-    streamFieldsMap: {},
+    // Must be a map even with no schema: an absent map pre-quotes values, double-quoting sqlLike's own wrap.
+    streamFieldsMap: Object.fromEntries(
+      (schemaFields ?? []).flatMap(({ name, type }) =>
+        type ? [[name, { label: raw(name), value: name, type }]] : [],
+      ),
+    ),
+    numericLiterals: true,
     quoteColumn: quoteSqlIdentifierIfNeeded,
   });
 };
@@ -217,7 +230,7 @@ export const buildAnnotationFiltersSql = (
 /** Columns the builder selects: `_timestamp`, then each template and end-time field the schema has. */
 export const annotationSourceColumns = (
   source: Pick<AnnotationSource, "title" | "description" | "endTimeField">,
-  schemaFields: string[] | null = [],
+  schemaFields: AnnotationSchemaField[] | null = [],
 ): string[] => {
   const columns = [TIMESTAMP_COLUMN];
   [
@@ -227,7 +240,8 @@ export const annotationSourceColumns = (
   ].forEach((field) => {
     // A field the schema lacks renders empty instead of failing the query; `null` excludes every field.
     const known =
-      schemaFields === null ? false : !schemaFields.length || schemaFields.includes(field);
+      schemaFields !== null &&
+      (!schemaFields.length || schemaFields.some(({ name }) => name === field));
     if (field && known && !columns.includes(field)) columns.push(field);
   });
   return columns;
@@ -235,11 +249,11 @@ export const annotationSourceColumns = (
 
 export const buildAnnotationBuilderSql = (
   source: Pick<AnnotationSource, "stream" | "filters" | "title" | "description" | "endTimeField">,
-  schemaFields: string[] | null = [],
+  schemaFields: AnnotationSchemaField[] | null = [],
   variables: AnnotationVariable[] = [],
 ): string => {
   const columns = annotationSourceColumns(source, schemaFields).map(sqlColumn).join(", ");
-  const where = buildAnnotationFiltersSql(source.filters, variables);
+  const where = buildAnnotationFiltersSql(source.filters, variables, schemaFields);
   const lines = [`SELECT ${columns}`, `FROM ${quoteSqlIdentifierIfNeeded(source.stream ?? "")}`];
   if (where) lines.push(`WHERE ${where}`);
   // Without an explicit order, which 500 rows the engine keeps at the cap is implementation-defined.
@@ -250,7 +264,7 @@ export const buildAnnotationBuilderSql = (
 /** The SQL a source runs; `schemaFields` (the builder stream's schema) trims unknown columns. */
 export const getAnnotationSourceSql = (
   source: AnnotationSource,
-  schemaFields: string[] | null = [],
+  schemaFields: AnnotationSchemaField[] | null = [],
   variables: AnnotationVariable[] = [],
 ): string =>
   source.mode === "sql"
@@ -267,6 +281,17 @@ export const annotationSourceTargetsPanel = (
   if (!ANNOTATION_PANEL_TYPES.includes(panelType)) return false;
   if (source.panels === undefined || source.panels === null) return true;
   return source.panels.includes(panelId);
+};
+
+/** The stream a builder source reads; a `$variable` one is its current value, or empty while that is unknown. */
+export const resolveAnnotationStream = (
+  stream: string,
+  variables: AnnotationVariable[] = [],
+): string => {
+  if (!stream.includes("$")) return stream;
+  const value = variables.find((variable) => `$${variable.name}` === stream)?.value;
+  const resolved = Array.isArray(value) ? value[0] : value;
+  return typeof resolved === "string" ? resolved : "";
 };
 
 /** The stream a custom query reads, from its first FROM clause. */
@@ -339,13 +364,15 @@ export interface AnnotationPreviewSummary {
   missingFields: string[];
   /** The end-time field is set but the source cannot fill it. */
   endFieldMissing: boolean;
+  /** Rows carry the end-time field, but none of it is a time after the row's start, so every band falls back to a line. */
+  endFieldUnusable: boolean;
   /** The query cannot give markers a time: it never names `_timestamp`, or its rows lack one. */
   timestampMissing: boolean;
   /** The query returned exactly `ANNOTATION_PREVIEW_ROW_LIMIT` rows, so more may exist beyond it. */
   truncated: boolean;
 }
 
-/** What Run and the Save check show; without `knownFields` (the schema) a field is missing only if rows came back without it. */
+/** What Run and the Save check show; `resultColumns` (the query's own output) decides a missing field over `knownFields` (the schema), and rows alone decide without either. */
 export const summarizeAnnotationPreview = (
   source: AnnotationSource,
   rows: AnnotationRow[],
@@ -356,16 +383,18 @@ export const summarizeAnnotationPreview = (
   const markers = annotationRowsToMarkers(source, rows, variables);
   const inRows = (field: string) =>
     rows.some((row) => Object.prototype.hasOwnProperty.call(row, field));
-  const isMissing = (field: string) =>
-    knownFields.length
-      ? !knownFields.includes(field) && !inRows(field)
-      : rows.length > 0 && !inRows(field);
+  // Rows leave null cells out, so a field no row carries is missing only when the query cannot return it.
+  const isMissing = (field: string) => {
+    if (inRows(field)) return false;
+    if (resultColumns !== null) return !resultColumns.includes(field);
+    return knownFields.length ? !knownFields.includes(field) : rows.length > 0;
+  };
   const fields = [
     ...extractTemplateFields(source.title),
     ...extractTemplateFields(source.description),
   ].filter((field, index, all) => all.indexOf(field) === index);
   const endField = source.endTimeField?.trim();
-  // The actual result decides this, never the SQL text; with no rows, fall back to the response's own columns, when the server sent any.
+  // The actual result decides this, never the SQL text; with no rows, fall back to the query's output columns, when the server resolved them.
   const timestampMissing =
     rows.length > 0
       ? markers.length === 0
@@ -379,6 +408,8 @@ export const summarizeAnnotationPreview = (
     })),
     missingFields: fields.filter(isMissing),
     endFieldMissing: !!endField && isMissing(endField),
+    endFieldUnusable:
+      !!endField && inRows(endField) && markers.every((marker) => marker.end_time === null),
     timestampMissing,
     truncated: rows.length === ANNOTATION_PREVIEW_ROW_LIMIT,
   };

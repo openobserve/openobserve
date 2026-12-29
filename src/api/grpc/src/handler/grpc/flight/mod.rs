@@ -34,7 +34,7 @@ use search::{
     datafusion::{distributed::analyze::profile, request::FlightSearchRequest},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
-use search_service::{grpc::flight as grpcFlight, work_group::DeferredLock};
+use search_service::{admission::Admission, grpc::flight as grpcFlight};
 use tonic::{Request, Response, Status, Streaming};
 use tracing::Instrument;
 #[cfg(feature = "enterprise")]
@@ -137,7 +137,7 @@ impl FlightService for FlightServiceImpl {
         });
 
         // prepare dataufion context
-        let (ctx, plan, lock, scan_stats) = match result {
+        let (ctx, plan, admission, scan_stats) = match result {
             Ok(v) => v,
             Err(e) => {
                 log::error!(
@@ -185,7 +185,7 @@ impl FlightService for FlightServiceImpl {
         let mut stream = FlightEncoderStreamBuilder::new(session_guard, node_messages)
             .with_trace_id(trace_id.to_string())
             .with_is_super(is_super_cluster)
-            .with_defer_lock(lock)
+            .with_admission(admission)
             .with_start(start)
             .build(streams, span);
 
@@ -300,7 +300,7 @@ impl Drop for SessionGuard {
 type PlanResult = (
     SessionContext,
     Arc<dyn ExecutionPlan>,
-    Option<DeferredLock>,
+    Option<Admission>,
     ScanStats,
 );
 
@@ -313,9 +313,9 @@ async fn get_ctx_and_physical_plan(
     if req.super_cluster_info.is_super_cluster {
         // registered only while the plan is built: that is where this node waits in its work group
         let registration = SEARCH_SERVER.register_follower(&req.query_identifier.org_id, trace_id);
-        let (ctx, physical_plan, lock, scan_stats) =
+        let (ctx, physical_plan, admission, scan_stats) =
             search_service::super_cluster::follower::search(registration.tracker(), req).await?;
-        Ok((ctx, physical_plan, Some(lock), scan_stats))
+        Ok((ctx, physical_plan, Some(admission), scan_stats))
     } else {
         let (ctx, physical_plan, scan_stats) = grpcFlight::search(trace_id, req).await?;
         Ok((ctx, physical_plan, None, scan_stats))

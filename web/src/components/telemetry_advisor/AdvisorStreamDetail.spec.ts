@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import AdvisorUnusedBanner from "./AdvisorUnusedBanner.vue";
 import AdvisorStreamDetail from "./AdvisorStreamDetail.vue";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
 
 const { findings, streams, summary, push, replace } = vi.hoisted(() => ({
   findings: vi.fn(),
@@ -69,7 +70,7 @@ function render(items: object[], sub: string) {
         OPageLayout: {
           props: ["title", "back"],
           template: `<div><h1>{{ title }}</h1><button data-test="back" @click="back.onClick" />
-            <slot name="header-tabs" /><slot /></div>`,
+            <slot name="actions-overflow" /><slot name="header-tabs" /><slot /></div>`,
         },
       },
     },
@@ -124,6 +125,17 @@ describe("AdvisorStreamDetail", () => {
     const wrapper = render([unused], "usage");
     await flushPromises();
     expect(wrapper.getComponent(AdvisorUnusedBanner).props("quiet")).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("opens the stream settings drawer in place from the header button", async () => {
+    const wrapper = render([], "usage");
+    await flushPromises();
+    const drawer = () => wrapper.getComponent(AdvisorStreamSettingsDrawer);
+    expect(drawer().props("open")).toBe(false);
+    await wrapper.get('[data-test="telemetry-advisor-stream-settings"]').trigger("click");
+    expect(drawer().props()).toMatchObject({ open: true, stream: "app", streamType: "logs" });
+    expect(push).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 });

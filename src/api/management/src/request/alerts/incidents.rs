@@ -226,6 +226,7 @@ pub async fn list_incidents(
     Path(org_id): Path<String>,
     Query(query): Query<ListIncidentsQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     let cases = if query.siem {
         if let Err(resp) =
@@ -248,7 +249,12 @@ pub async fn list_incidents(
     )
     .await
     {
-        Ok((incidents, total)) => {
+        Ok((mut incidents, total)) => {
+            let ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
+            let hidden = case_histories_hidden(&org_id, &ids, &headers, &user_email.user_id).await;
+            for incident in incidents.iter_mut().filter(|i| hidden.contains(&i.id)) {
+                incident.rca = None;
+            }
             MetaHttpResponse::json(ListIncidentsResponse { incidents, total })
         }
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -286,6 +292,7 @@ pub async fn list_incidents(
 pub async fn get_incident(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     match openobserve_core::alerts::incidents::get_incident_with_alerts(
         &org_id,
@@ -310,6 +317,9 @@ pub async fn get_incident(
                     Ok(links) => links,
                     Err(resp) => return resp,
                 };
+            if case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await {
+                incident.incident.rca = None;
+            }
             MetaHttpResponse::json(incident)
         }
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
@@ -347,7 +357,7 @@ async fn linked_incidents(
     let readable = api::viewer_trace_streams(org_id, user_id)
         .await
         .map_err(outage)?;
-    match detail_links(org_id, incident_id, readable.as_deref()).await {
+    match detail_links((org_id, user_id), incident_id, readable.as_deref()).await {
         Ok(links) => Ok(Some(links)),
         Err(e) => {
             log::warn!("[INCIDENTS] links of {incident_id} unreadable: {e}");
@@ -507,21 +517,44 @@ pub async fn update_incident(
             .await
             {
                 Ok(incident) if status == IncidentStatus::Resolved => {
-                    if let Some((verdict, reason)) = verdict
-                        && let Err(e) = openobserve_core::incidents::append_event(
-                            &org_id,
-                            &incident_id,
-                            config::meta::alerts::incidents::IncidentEvent::verdict(
-                                &user_id, verdict, reason,
-                            ),
-                        )
-                        .await
-                    {
-                        log::error!(
-                            "[INCIDENTS] could not record the verdict of {incident_id}: {e}"
-                        );
+                    let lost = match (verdict, incident.resolved_at) {
+                        (Some((verdict, reason)), Some(at)) => {
+                            match infra::table::alert_incidents::record_verdict(
+                                &org_id,
+                                &incident_id,
+                                at,
+                                &user_id,
+                                verdict,
+                                &reason,
+                            )
+                            .await
+                            {
+                                Ok(true) => None,
+                                Ok(false) => Some(
+                                    "The case was reopened or closed again before its verdict \
+                                     was recorded"
+                                        .to_string(),
+                                ),
+                                Err(e) => {
+                                    log::error!(
+                                        "[INCIDENTS] could not record the verdict of {incident_id}: {e}"
+                                    );
+                                    Some(format!(
+                                        "The case closed but its verdict was not recorded; close \
+                                         it again to record it: {e}"
+                                    ))
+                                }
+                            }
+                        }
+                        _ => None,
+                    };
+                    // A close that lost its verdict may be stale; its retry ends the ack.
+                    match lost {
+                        Some(msg) => MetaHttpResponse::internal_error(msg),
+                        None => {
+                            end_ack_after_resolve(org_id, incident_id, &user_id, incident).await
+                        }
                     }
-                    end_ack_after_resolve(org_id, incident_id, &user_id, incident).await
                 }
                 Ok(incident) => MetaHttpResponse::json(incident),
                 Err(e) => {
@@ -648,6 +681,15 @@ pub struct UpdateSeverityResponse {
     #[serde(flatten)]
     pub incident: config::meta::alerts::incidents::Incident,
     pub analysis_in_flight: bool,
+}
+
+/// The timeline `get_incident_events` answers with.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IncidentEventsResponse {
+    pub events: Vec<config::meta::alerts::incidents::IncidentEvent>,
+    /// Set when a lost timeline was rebuilt from the incident's rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partial_reconstruction: Option<bool>,
 }
 
 /// Response for a started RCA analysis (202)
@@ -1088,11 +1130,18 @@ pub async fn cancel_incident_rca(
 pub async fn list_incident_rca_runs(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Query(query): Query<ListRcaRunsQuery>,
 ) -> Response {
     if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
     {
         return resp;
+    }
+    if case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await {
+        return MetaHttpResponse::json(config::meta::alerts::rca_runs::ListRcaRunsResponse {
+            runs: Vec::new(),
+            has_more: false,
+        });
     }
     let incident = match infra::table::alert_incidents::get(&org_id, &incident_id).await {
         Ok(Some(incident)) => incident,
@@ -1142,10 +1191,14 @@ pub async fn list_incident_rca_runs(
 pub async fn get_incident_rca_run(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
     {
         return resp;
+    }
+    if case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await {
+        return MetaHttpResponse::not_found("Run not found");
     }
     if config::meta::alerts::rca_runs::is_v1_run_id(&run_id) {
         return match openobserve_core::alerts::rca_runs::v1_run(&org_id, &incident_id, &run_id)
@@ -1305,6 +1358,48 @@ fn steer_error_response(
         error.code(),
         error.retry_after_secs(),
     )
+}
+
+/// An AI agent's read of a security case gets no earlier analysis. MCP tool calls carry the
+/// loopback marker; a forged one only hides more from its sender.
+#[cfg(feature = "enterprise")]
+async fn case_history_hidden(
+    org_id: &str,
+    incident_id: &str,
+    headers: &axum::http::HeaderMap,
+    user_id: &str,
+) -> bool {
+    let ids = [incident_id.to_string()];
+    case_histories_hidden(org_id, &ids, headers, user_id)
+        .await
+        .contains(incident_id)
+}
+
+/// The incidents among `ids` whose earlier analysis [`case_history_hidden`] hides.
+#[cfg(feature = "enterprise")]
+async fn case_histories_hidden(
+    org_id: &str,
+    ids: &[String],
+    headers: &axum::http::HeaderMap,
+    user_id: &str,
+) -> std::collections::HashSet<String> {
+    let ai_originated = headers.contains_key(config::utils::mcp_marker::HEADER)
+        || openobserve_core::organization::is_system_service_account(user_id);
+    if !ai_originated || ids.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    // The primary, so a case marked a moment ago is already hidden; an unreadable marker hides.
+    match infra::table::alert_incidents::security_cases_of(org_id, ids).await {
+        Ok(cases) => ids
+            .iter()
+            .filter(|id| cases.get(*id).copied().unwrap_or(false))
+            .cloned()
+            .collect(),
+        Err(e) => {
+            log::error!("[INCIDENTS] reading the case markers of {org_id}: {e}");
+            ids.iter().cloned().collect()
+        }
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1809,15 +1904,41 @@ pub async fn get_incident_rca_live_stream(
 
 /// Get incident events timeline
 #[cfg(feature = "enterprise")]
+#[utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events",
+    context_path = "/api",
+    tag = "Alerts",
+    operation_id = "GetIncidentEvents",
+    summary = "Timeline of an incident",
+    description = "Every event of an incident or security case in order: firings, status and priority changes, assignments, comments, verdicts and analysis runs; `partial_reconstruction` is set when a lost timeline was rebuilt from the incident's rows",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("incident_id" = String, Path, description = "Incident or case id"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = IncidentEventsResponse),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+        (status = 500, description = "Internal Server Error", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "alerts", "description": "Timeline of an incident or Security case: firings, status, priority and assignee changes, comments and close verdicts, oldest first"}))
+    ),
+)]
 pub async fn get_incident_events(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
     {
         return resp;
     }
-    let events = match infra::table::incident_events::get(&org_id, &incident_id).await {
+    // An agent reads a case without history access; earlier runs' questions stay hidden.
+    let hide_analysis =
+        case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await;
+    let mut events = match infra::table::incident_events::get(&org_id, &incident_id).await {
         Ok(events) => events,
         Err(e) => return MetaHttpResponse::internal_error(format!("Failed to get events: {e}")),
     };
@@ -1829,7 +1950,10 @@ pub async fn get_incident_events(
     if events.is_empty() {
         match infra::table::incident_events::reconstruct_if_empty(&org_id, &incident_id).await {
             Ok(Some(_)) => match infra::table::incident_events::get(&org_id, &incident_id).await {
-                Ok(rebuilt) => {
+                Ok(mut rebuilt) => {
+                    if hide_analysis {
+                        rebuilt.retain(|e| !e.event_type.is_ai_analysis());
+                    }
                     return MetaHttpResponse::json(serde_json::json!({
                         "events": rebuilt,
                         // Flags that the timeline was rebuilt from incident/alert rows and is
@@ -1850,6 +1974,9 @@ pub async fn get_incident_events(
         }
     }
 
+    if hide_analysis {
+        events.retain(|e| !e.event_type.is_ai_analysis());
+    }
     MetaHttpResponse::json(serde_json::json!({ "events": events }))
 }
 
@@ -2131,11 +2258,24 @@ pub async fn resume_incident_rca_run(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "enterprise")]
+    use axum::http::HeaderMap;
+
     use super::*;
 
     #[test]
     fn test_default_limit() {
         assert_eq!(default_limit(), 50);
+    }
+
+    #[test]
+    fn the_timeline_schema_describes_the_timeline() {
+        let schema =
+            serde_json::to_value(<IncidentEventsResponse as utoipa::PartialSchema>::schema())
+                .unwrap();
+        let description = schema["description"].as_str().unwrap_or_default();
+        assert!(description.contains("timeline"), "{description}");
+        assert!(!description.contains("RCA"), "{description}");
     }
 
     #[test]
@@ -2902,6 +3042,7 @@ mod tests {
             change_rows: None,
             result_summary,
             inner_tools: Vec::new(),
+            coverage: None,
         }];
         let submit = parse_submit(&json!({
             "markdown": "report",
@@ -3441,7 +3582,9 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(run.state, "failed");
-            assert_eq!(run.error.as_ref().unwrap()["code"], "usage_denied");
+            let error =
+                infra::table::rca_runs::decode::<serde_json::Value>(run.error.as_deref()).unwrap();
+            assert_eq!(error["code"], "usage_denied");
             assert!(run.ended_at.is_some());
             assert_eq!(trial_quota::get_used(&org), 0);
             let guidance = infra::table::rca_steering::list_for_run(&org, &run_id)
@@ -3523,6 +3666,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
             .exec(conn)
@@ -5112,12 +5258,13 @@ mod tests {
         };
 
         let refused = [
-            get_incident_events(case(), stranger()).await,
-            list_incident_rca_runs(case(), stranger(), runs()).await,
+            get_incident_events(case(), stranger(), HeaderMap::new()).await,
+            list_incident_rca_runs(case(), stranger(), HeaderMap::new(), runs()).await,
             cancel_incident_rca(case(), stranger()).await,
             get_incident_rca_run(
                 Path((org.clone(), sid(&org, "case"), "run".to_string())),
                 stranger(),
+                HeaderMap::new(),
             )
             .await,
         ];
@@ -5125,7 +5272,12 @@ mod tests {
             assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
 
-        let ops = get_incident_events(Path((org.clone(), sid(&org, "ops"))), stranger()).await;
+        let ops = get_incident_events(
+            Path((org.clone(), sid(&org, "ops"))),
+            stranger(),
+            HeaderMap::new(),
+        )
+        .await;
         assert_eq!(ops.status(), StatusCode::OK);
 
         let admin = format!("admin-{org}");
@@ -5140,7 +5292,8 @@ mod tests {
             let user = Headers(UserEmail {
                 user_id: admin.clone(),
             });
-            let resp = list_incidents(Path(org.clone()), Query(query), user).await;
+            let resp =
+                list_incidents(Path(org.clone()), Query(query), user, HeaderMap::new()).await;
             assert_eq!(resp.status(), StatusCode::OK);
             let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
                 .await
@@ -5156,6 +5309,206 @@ mod tests {
             assert_eq!(page["total"], 1, "siem={siem}");
         }
     }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_the_analysis_agent_reads_a_case_timeline_without_analysis_events() {
+        use config::meta::alerts::incidents::IncidentEvent;
+
+        const ANALYST: &str = "analyst@steering.incidents.test";
+        let conn = steering_tables().await;
+        let org = steering_org("caseevents");
+        let agent = format!(
+            "{}{org}{}",
+            config::meta::user::SRE_AGENT_EMAIL_PREFIX,
+            config::meta::user::SRE_AGENT_EMAIL_SUFFIX
+        );
+        steering_incident(conn, &org, "case", None).await;
+        steering_incident(conn, &org, "ops", None).await;
+        infra::table::alert_incidents::mark_security_case(&org, &sid(&org, "case"))
+            .await
+            .unwrap();
+        for name in ["case", "ops"] {
+            for event in [
+                IncidentEvent::comment(ANALYST, "looking"),
+                IncidentEvent::ai_analysis_needs_input("run", "q1", "earlier need", "q?", 42),
+            ] {
+                infra::table::incident_events::append(&org, &sid(&org, name), event)
+                    .await
+                    .unwrap();
+            }
+        }
+        crate::request::security::tests::grant(&agent, &["GET"]);
+        crate::request::security::tests::grant(ANALYST, &["GET"]);
+        let types = |response: Response| async move {
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            body["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["type"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let mut tool_call = HeaderMap::new();
+        tool_call.insert(
+            config::utils::mcp_marker::HEADER,
+            "v1.marker".parse().unwrap(),
+        );
+        let read = |user: &str, name: &str, headers: &HeaderMap| {
+            get_incident_events(
+                Path((org.clone(), sid(&org, name))),
+                Headers(UserEmail {
+                    user_id: user.to_string(),
+                }),
+                headers.clone(),
+            )
+        };
+
+        // A person's chat turn calls tools with their own credential; the marker tells it apart.
+        for (user, headers) in [
+            (agent.as_str(), HeaderMap::new()),
+            (ANALYST, tool_call.clone()),
+        ] {
+            let case = types(read(user, "case", &headers).await).await;
+            assert!(case.iter().any(|t| t == "Comment"));
+            assert!(!case.iter().any(|t| t.starts_with("ai_analysis")), "{user}");
+        }
+        for (user, name, headers) in [
+            (agent.as_str(), "ops", HeaderMap::new()),
+            (ANALYST, "ops", tool_call.clone()),
+            (ANALYST, "case", HeaderMap::new()),
+        ] {
+            let events = types(read(user, name, &headers).await).await;
+            assert!(events.iter().any(|t| t == "ai_analysis_needs_input"));
+        }
+
+        steering_run(conn, &org, "case_run", "case", "completed").await;
+        let runs = |headers: HeaderMap| {
+            list_incident_rca_runs(
+                Path((org.clone(), sid(&org, "case"))),
+                Headers(UserEmail {
+                    user_id: ANALYST.to_string(),
+                }),
+                headers,
+                Query(ListRcaRunsQuery {
+                    limit: None,
+                    before: None,
+                }),
+            )
+        };
+        let listed = |response: Response| async move {
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            body["runs"].as_array().unwrap().len()
+        };
+        assert_eq!(listed(runs(tool_call.clone()).await).await, 0);
+        assert_eq!(listed(runs(HeaderMap::new()).await).await, 1);
+
+        steering_run(conn, &org, "ops_run", "ops", "completed").await;
+        let get_run = |user: &str, name: &str, run: &str, headers: HeaderMap| {
+            get_incident_rca_run(
+                Path((org.clone(), sid(&org, name), sid(&org, run))),
+                Headers(UserEmail {
+                    user_id: user.to_string(),
+                }),
+                headers,
+            )
+        };
+        assert_eq!(
+            get_run(&agent, "case", "case_run", HeaderMap::new())
+                .await
+                .status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get_run(ANALYST, "case", "case_run", tool_call.clone())
+                .await
+                .status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get_run(ANALYST, "case", "case_run", HeaderMap::new())
+                .await
+                .status(),
+            axum::http::StatusCode::OK
+        );
+        assert_eq!(
+            get_run(&agent, "ops", "ops_run", HeaderMap::new())
+                .await
+                .status(),
+            axum::http::StatusCode::OK
+        );
+        assert_eq!(
+            get_run(ANALYST, "ops", "ops_run", tool_call).await.status(),
+            axum::http::StatusCode::OK
+        );
+    }
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_ai_read_of_the_case_list_gets_no_earlier_analysis() {
+        use infra::table::entity::alert_incidents;
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+
+        const ANALYST: &str = "analyst@steering.incidents.test";
+        let conn = steering_tables().await;
+        let org = steering_org("caselist");
+        steering_incident(conn, &org, "case", Some("case_run")).await;
+        infra::table::alert_incidents::mark_security_case(&org, &sid(&org, "case"))
+            .await
+            .unwrap();
+        alert_incidents::Entity::update_many()
+            .col_expr(alert_incidents::Column::RcaState, Expr::value("completed"))
+            .col_expr(
+                alert_incidents::Column::RcaOutcome,
+                Expr::value("root_cause_found"),
+            )
+            .filter(alert_incidents::Column::Id.eq(sid(&org, "case")))
+            .exec(conn)
+            .await
+            .unwrap();
+        crate::request::security::tests::grant(ANALYST, &["GET"]);
+        let mut tool_call = HeaderMap::new();
+        tool_call.insert(
+            config::utils::mcp_marker::HEADER,
+            "v1.marker".parse().unwrap(),
+        );
+        let rca_of_case = |headers: HeaderMap| {
+            let org = org.clone();
+            async move {
+                let query = ListIncidentsQuery {
+                    status: None,
+                    limit: 10,
+                    offset: 0,
+                    siem: true,
+                };
+                let user = Headers(UserEmail {
+                    user_id: ANALYST.to_string(),
+                });
+                let resp = list_incidents(Path(org.clone()), Query(query), user, headers).await;
+                assert_eq!(resp.status(), axum::http::StatusCode::OK);
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let page: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let case = &page["incidents"][0];
+                assert_eq!(case["id"], sid(&org, "case"));
+                case["rca"].clone()
+            }
+        };
+
+        assert_eq!(
+            rca_of_case(HeaderMap::new()).await["outcome"],
+            "root_cause_found"
+        );
+        assert!(rca_of_case(tool_call).await.is_null());
+    }
+
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_the_org_run_list_hides_a_case_run_without_the_security_grant() {

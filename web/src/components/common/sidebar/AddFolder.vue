@@ -109,8 +109,8 @@ export default defineComponent({
         (item: any) => item.folderId === props.folderId,
       );
 
-    // Renaming a folder that already carries an icon must not re-suggest one.
-    const startIconTouched = computed(() => props.editMode && !!iconFor(findFolder()));
+    // Renaming must not suggest an icon: a folder without one keeps none until the user picks it.
+    const startIconTouched = computed(() => props.editMode);
 
     // The OForm is the single source of truth. OForm reads `defaultValues`
     // once at mount, and ODialog remounts the body on open — so this computed

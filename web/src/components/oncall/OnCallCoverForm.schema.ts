@@ -75,5 +75,3 @@ export const makeOnCallCoverSchema = (
       message: t("oncall.coverTooFarAhead"),
       path: ["window"],
     });
-
-export type OnCallCoverValue = z.infer<ReturnType<typeof makeOnCallCoverSchema>>;

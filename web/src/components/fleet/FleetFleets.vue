@@ -68,17 +68,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="px-page-edge border-border-default flex shrink-0 flex-col gap-3 border-b py-3"
           data-test="fleet-fleets-panel"
         >
-          <div class="flex items-center gap-2 max-md:flex-wrap">
-            <OText variant="card-title" truncate data-test="fleet-fleets-name">{{
-              fleetName
-            }}</OText>
-            <OTag
-              v-if="rolloutTag"
-              type="fleetRolloutStatus"
-              :value="rolloutTag"
-              data-test="fleet-fleets-rollout-status"
-            />
-            <div class="ms-auto flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex min-w-0 grow items-center gap-2">
+              <OText variant="card-title" truncate data-test="fleet-fleets-name">{{
+                fleetName
+              }}</OText>
+              <OTag
+                v-if="rolloutTag"
+                type="fleetRolloutStatus"
+                :value="rolloutTag"
+                data-test="fleet-fleets-rollout-status"
+              />
+            </div>
+            <div class="flex flex-wrap items-center gap-2 @max-4xl/page:gap-x-0">
               <OButton
                 variant="ghost"
                 size="sm"
@@ -227,7 +229,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <FleetInstallDialog v-model:open="installOpen" :fleet-id="activeFleetId" />
-    <FleetTokens v-model:open="tokensOpen" :fleet-id="activeFleetId" :fleet-name="fleetName" />
+    <FleetTokens
+      :open="tokensOpen"
+      :start-create="tokensCreate"
+      :fleet-id="activeFleetId"
+      :fleet-name="fleetName"
+      @update:open="onTokensOpen"
+    />
     <FleetFleetSettingsDrawer
       v-model:open="settingsOpen"
       :fleet-id="activeFleetId"
@@ -250,7 +258,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -267,6 +275,7 @@ import FleetNewRolloutDialog from "./FleetNewRolloutDialog.vue";
 import FleetRail from "./FleetRail.vue";
 import FleetRollouts from "./FleetRollouts.vue";
 import FleetTokens from "./FleetTokens.vue";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { fleetLocation, type FleetTab } from "./fleetRoute";
 import { useRolloutText } from "./rolloutText";
 import {
@@ -291,6 +300,7 @@ const rollouts = useFleetRollouts();
 const changeOpen = ref(false);
 const installOpen = ref(false);
 const tokensOpen = ref(false);
+const tokensCreate = ref(false);
 const settingsOpen = ref(false);
 const rolloutsOpen = ref(false);
 
@@ -312,6 +322,69 @@ const allFleets = computed({
   set: (v: boolean) => router.replace({ query: { ...route.query, scope: v ? "all" : undefined } }),
 });
 const fleet = computed(() => fleets.rows.value.find((f) => f.id === activeFleetId.value));
+
+function onTokensOpen(open: boolean) {
+  tokensOpen.value = open;
+  if (!open) tokensCreate.value = false;
+}
+
+// The panel buttons exist only for a readable fleet outside All mode, so a pick waits for that panel.
+const pick = ref<"fleet" | "token" | "collector" | null>(null);
+const palette = { routeName: () => route.name };
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (pick.value = "fleet"),
+  {
+    ...palette,
+    action: "addFleet",
+  },
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (pick.value = "token"),
+  {
+    ...palette,
+    action: "addToken",
+  },
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (pick.value = "collector"),
+  {
+    ...palette,
+    action: "addCollector",
+  },
+);
+watchEffect(
+  () => {
+    const wanted = pick.value;
+    if (!wanted) return;
+    if (wanted === "fleet") {
+      pick.value = null;
+      rail.value?.create();
+      return;
+    }
+    if (allFleets.value) {
+      // One replace: a second one racing the pick's own cleanup would restore the pick params.
+      const { action: _action, palette_intent: _intent, scope: _scope, ...rest } = route.query;
+      void router.replace({ query: rest });
+      return;
+    }
+    if (fleet.value?.readable) {
+      pick.value = null;
+      if (wanted === "token") {
+        tokensCreate.value = true;
+        tokensOpen.value = true;
+      } else installOpen.value = true;
+      return;
+    }
+    if (!fleets.loading.value) pick.value = null;
+  },
+  { flush: "post" },
+);
 const fleetName = computed(() => raw(fleet.value?.name ?? activeFleetId.value));
 const activeRollout = computed(() => {
   const id = fleet.value?.rollout?.id;

@@ -25,13 +25,17 @@ use config::meta::{
     alerts::content_spec::ContentSpec,
     audit::{ChangeAction, ObjectType},
     destinations::Module,
+    servicenow,
 };
 use db::alerts::destinations::DestinationError;
 use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::{
     alerts::{
         destinations,
-        notifications::{TestSendError, jira, secret_headers, test_send as core_test_send},
+        notifications::{
+            TestSendError, jira, secret_headers, servicenow::SignInRefused,
+            test_send as core_test_send,
+        },
     },
     auth::UserEmail,
     http::{destination_error_response, secret_ref_response},
@@ -54,6 +58,9 @@ pub struct TestDestinationRequest {
     pub method: Option<String>,
     pub headers: Option<HashMap<String, String>>,
     pub body: Option<String>,
+    /// The form's metadata; when sent, `body` is a template the server renders on a sample alert.
+    #[serde(default)]
+    pub metadata: Option<HashMap<String, String>>,
     pub skip_tls_verify: Option<bool>,
     /// Destination type: "http" (default) or "email"
     #[serde(rename = "type", default)]
@@ -66,6 +73,9 @@ pub struct TestDestinationRequest {
     /// The `slack_app` target under test, with the destination body's snake_case fields.
     #[serde(default)]
     pub slack_app: Option<crate::models::destinations::SlackAppFields>,
+    /// The saved destination the form edits; absent or empty for a form never saved.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
@@ -123,6 +133,49 @@ pub async fn test_destination(
             error: Some(format!("Unsupported destination type for testing: {other}")),
         }),
     }
+}
+
+/// TestNamedDestination
+#[utoipa::path(
+    post,
+    path = "/{org_id}/alerts/destinations/{destination_name}/test",
+    context_path = "/api",
+    tag = "Alerts",
+    operation_id = "TestNamedDestination",
+    summary = "Test changes to a saved alert destination",
+    description = "Tests the destination configuration in the body, as TestDestination does, for a caller who may \
+                   update the named destination but not create one. The body is tested as sent, not the saved copy; its `name` is ignored.",
+    security(
+        ("Authorization"= [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("destination_name" = String, Path, description = "Destination name"),
+      ),
+    request_body(content = inline(TestDestinationRequest), description = "Test request data", content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = inline(TestDestinationResponse)),
+        (status = 400, description = "Error",   content_type = "application/json", body = ()),
+        (status = 403, description = "No update permission on the destination, or a `{{secrets.NAME}}` header ref the caller may not use (`secret_error`)", content_type = "application/json", body = ()),
+        (status = 404, description = "NotFound", content_type = "application/json", body = ()),
+        (status = 502, description = "A header ref's provider could not be read (`secret_error`)", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn test_named_destination(
+    Path((org_id, name)): Path<(String, String)>,
+    user_email: Headers<UserEmail>,
+    Json(mut test_req): Json<TestDestinationRequest>,
+) -> Response {
+    if let Err(e) = destinations::get(&org_id, &name).await {
+        return destination_error_response(e);
+    }
+    // Update was checked on the path's destination only, so a body naming another must not count.
+    test_req.name = Some(name);
+    test_destination(Path(org_id), user_email, Json(test_req)).await
 }
 
 async fn test_email_destination(org_id: &str, test_req: &TestDestinationRequest) -> Response {
@@ -199,27 +252,65 @@ async fn test_http_destination(
             error: Some("HTTP destination must have a url".to_string()),
         });
     }
-    let endpoint = config::meta::destinations::Endpoint {
+    let metadata = test_req.metadata.take();
+    let mut endpoint = config::meta::destinations::Endpoint {
         url: test_req.url.clone(),
         skip_tls_verify: test_req.skip_tls_verify.unwrap_or(false),
         headers: test_req.headers.take().map(|h| h.into_iter().collect()),
+        metadata: metadata
+            .iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         ..Default::default()
     };
-    let form = config::meta::destinations::DestinationType::Http(endpoint);
-    if let Err(refused) = secret_headers::check_unsent(org_id, user_id, "", &form).await {
+    // The request names no type, so the sign-in keys are what make it ServiceNow, as saved.
+    if servicenow::has_sign_in_key(&endpoint) {
+        endpoint.destination_type = Some(servicenow::SERVICENOW_DESTINATION_TYPE.to_string());
+        if let Err(refused) = servicenow::check(&endpoint) {
+            return destination_error_response(DestinationError::ServiceNowSignIn(refused));
+        }
+    }
+    let unsent = config::meta::destinations::DestinationType::Http(endpoint);
+    let name = test_req.name.take().unwrap_or_default();
+    if let Err(refused) = secret_headers::check_unsent(org_id, user_id, &name, &unsent).await {
         return secret_ref_response(refused.0, &refused.to_string());
     }
-    let resolved = match secret_headers::resolve_send_type(org_id, "", &form).await {
+    let resolved = match secret_headers::resolve_send_type(org_id, &name, &unsent).await {
         Ok(resolved) => resolved,
         Err(refused) => return secret_ref_response(refused.0, &refused.to_string()),
     };
-    let (form, sent) = resolved.map_or((form, None), |(t, s)| (t, Some(std::sync::Arc::new(s))));
+    let (form, sent) = match resolved {
+        Some((t, s)) => (t, Some(std::sync::Arc::new(s))),
+        None => (unsent.clone(), None),
+    };
+    if metadata.is_some() {
+        let template = test_req.body.take().unwrap_or_default();
+        test_req.body = Some(
+            openobserve_core::alerts::notifications::test_send::render_form_body(
+                org_id, &template, &unsent, &form,
+            ),
+        );
+    }
+    let mut sign_in = None;
     if let config::meta::destinations::DestinationType::Http(endpoint) = form {
+        sign_in = match servicenow::signed(&endpoint) {
+            Ok(sign_in) => sign_in,
+            Err(unsigned) => {
+                return MetaHttpResponse::json(TestDestinationResponse {
+                    success: false,
+                    status_code: None,
+                    error: Some(unsigned),
+                });
+            }
+        };
         test_req.headers = endpoint.headers.map(|h| h.into_iter().collect());
     }
     let (mut res, outcome) = match &sent {
-        Some(sent) => secret_headers::scoped(sent, send_test_request(org_id, &test_req)).await,
-        None => send_test_request(org_id, &test_req).await,
+        Some(sent) => {
+            secret_headers::scoped(sent, send_test_request(org_id, &test_req, sign_in)).await
+        }
+        None => send_test_request(org_id, &test_req, sign_in).await,
     };
     if let (Some(sent), Some(error)) = (&sent, res.error.as_mut()) {
         *error = sent.redactor().redact(error);
@@ -232,6 +323,7 @@ async fn test_http_destination(
 async fn send_test_request(
     org_id: &str,
     test_req: &TestDestinationRequest,
+    sign_in: Option<servicenow::SignIn>,
 ) -> (TestDestinationResponse, OutboundOutcome) {
     let method = test_req
         .method
@@ -312,11 +404,14 @@ async fn send_test_request(
     match request_builder.send().await {
         Ok(response) => {
             let status = response.status();
+            let hide_rule = config::utils::ssrf_guard::admitted_only_by_allowlist(&response);
+            let refused = SignInRefused::of(sign_in, &response, hide_rule);
+            let answered = || format!("The destination answered with HTTP {}", status.as_u16());
             let res = TestDestinationResponse {
                 success: status.is_success(),
                 status_code: Some(status.as_u16()),
                 error: (!status.is_success())
-                    .then(|| format!("The destination answered with HTTP {}", status.as_u16())),
+                    .then(|| refused.map_or_else(answered, |refused| refused.to_string())),
             };
             (res, OutboundOutcome::Status(status.as_u16()))
         }
@@ -404,7 +499,52 @@ pub async fn jira_setup(
         return refused;
     }
 
-    match jira::setup(&org_id, req).await {
+    jira_setup_response(&org_id, req).await
+}
+
+/// NamedJiraDestinationSetup
+#[utoipa::path(
+    post,
+    path = "/{org_id}/alerts/destinations/{destination_name}/jira/setup",
+    context_path = "/api",
+    tag = "Alerts",
+    operation_id = "NamedJiraDestinationSetup",
+    summary = "Look up Jira data for a saved Jira destination",
+    description = "Answers the same lookups as JiraDestinationSetup for a caller who may update the named destination. \
+                   An empty token uses that destination's saved token; `destination` in the body is ignored.",
+    security(
+        ("Authorization"= [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("destination_name" = String, Path, description = "Destination name"),
+      ),
+    request_body(content = inline(jira::SetupRequest), description = "Jira credentials and the lookup to run", content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = Object),
+        (status = 400, description = "Error",   content_type = "application/json", body = ()),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+        (status = 404, description = "NotFound", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn named_jira_setup(
+    Path((org_id, name)): Path<(String, String)>,
+    Json(mut req): Json<jira::SetupRequest>,
+) -> Response {
+    if let Err(e) = destinations::get(&org_id, &name).await {
+        return destination_error_response(e);
+    }
+    // The route authorised only the destination in the path, so no other saved token may be used.
+    req.destination = Some(name);
+    jira_setup_response(&org_id, req).await
+}
+
+async fn jira_setup_response(org_id: &str, req: jira::SetupRequest) -> Response {
+    match jira::setup(org_id, req).await {
         Ok(body) => MetaHttpResponse::json(body),
         Err(e) => MetaHttpResponse::bad_request(e),
     }
@@ -1148,8 +1288,8 @@ mod tests {
     use openobserve_core::http::destination_error_response;
 
     use super::{
-        Headers, TestDestinationRequest, UserEmail, jira, saved_token_refusal, secret_headers,
-        send_test_request, test_destination,
+        Headers, TestDestinationRequest, UserEmail, jira, named_jira_setup, saved_token_refusal,
+        secret_headers, send_test_request, test_destination, test_named_destination,
     };
     use crate::{
         models::destinations::DestinationType,
@@ -1196,9 +1336,8 @@ mod tests {
         }
     }
 
-    /// The JSON and audit target a destination test of `url` returns.
-    async fn tested(url: String) -> (serde_json::Value, Option<OutboundAudit>) {
-        let req = TestDestinationRequest {
+    fn get_request(url: String) -> TestDestinationRequest {
+        TestDestinationRequest {
             url,
             method: Some("GET".to_string()),
             headers: None,
@@ -1208,7 +1347,14 @@ mod tests {
             recipients: None,
             template: None,
             slack_app: None,
-        };
+            metadata: None,
+            name: None,
+        }
+    }
+
+    /// The JSON and audit target a destination test of `url` returns.
+    async fn tested(url: String) -> (serde_json::Value, Option<OutboundAudit>) {
+        let req = get_request(url);
         let user = Headers(UserEmail {
             user_id: "tester@example.com".to_string(),
         });
@@ -1294,6 +1440,8 @@ mod tests {
             recipients: None,
             template: None,
             slack_app: None,
+            metadata: None,
+            name: None,
         };
         let user = Headers(UserEmail {
             user_id: "member@example.com".to_string(),
@@ -1307,6 +1455,177 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["secret_error"], "use_denied");
         assert!(audits.is_empty(), "{audits:?}");
+    }
+
+    /// A form Test of `url` with `headers` and `metadata`, named `name`, and its JSON body.
+    #[cfg(feature = "enterprise")]
+    async fn form_test(
+        org: &str,
+        url: &str,
+        headers: Option<std::collections::HashMap<String, String>>,
+        metadata: Option<std::collections::HashMap<String, String>>,
+        name: Option<&str>,
+    ) -> (StatusCode, serde_json::Value) {
+        let req = TestDestinationRequest {
+            url: url.to_string(),
+            method: Some("POST".to_string()),
+            headers,
+            body: Some(r#"{"routing_key":"{routing_key}"}"#.to_string()),
+            skip_tls_verify: None,
+            destination_type: DestinationType::Http,
+            recipients: None,
+            template: None,
+            slack_app: None,
+            metadata,
+            name: name.map(str::to_string),
+        };
+        let user = Headers(UserEmail {
+            user_id: "member@example.com".to_string(),
+        });
+        let resp = test_destination(Path(org.to_string()), user, Json(req)).await;
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_named_form_test_keeps_the_refs_its_saved_destination_was_checked_with() {
+        use config::meta::destinations::{
+            Destination as Stored, DestinationType as Kind, Endpoint, Module,
+        };
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_member, licensed, local_secret, meta_store, save_destination_refs,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("dt_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234").await;
+        // The send to loopback port 9 fails at once, after every ref check has run.
+        let url = "https://127.0.0.1:9/x";
+        let headers: std::collections::HashMap<String, String> =
+            [("X-Key".to_string(), "{{secrets.HOOK_KEY}}".to_string())].into();
+        let saved = Stored {
+            org_id: org.clone(),
+            name: "hook".to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: Kind::Http(Endpoint {
+                    url: url.to_string(),
+                    headers: Some(headers.clone().into_iter().collect()),
+                    ..Default::default()
+                }),
+            },
+            ..Default::default()
+        };
+        save_destination_refs(&org, &saved).await;
+        infra::table::destinations::put(saved).await.unwrap();
+
+        let elsewhere = "https://127.0.0.2:9/x";
+        for (url, name, refused) in [
+            (url, None, true),
+            (url, Some(""), true),
+            (elsewhere, Some("hook"), true),
+            (url, Some("hook"), false),
+        ] {
+            let tested = form_test(&org, url, Some(headers.clone()), None, name);
+            let (status, body) = licensed(as_member(tested)).await;
+            if refused {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{name:?}: {body}");
+                assert_eq!(body["secret_error"], "use_denied", "{name:?}: {body}");
+            } else {
+                assert_eq!(status, StatusCode::OK, "{name:?}: {body}");
+                assert!(body.get("secret_error").is_none(), "{body}");
+                assert!(!body.to_string().contains("key-1234"), "{body}");
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_named_test_checks_refs_as_the_destination_in_the_path_not_the_body() {
+        use config::meta::destinations::{
+            Destination as Stored, DestinationType as Kind, Endpoint, Module,
+        };
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_member, licensed, local_secret, meta_store, save_destination_refs,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("dt_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234").await;
+        let url = "https://127.0.0.1:9/x";
+        let with_ref = [("X-Key".to_string(), "{{secrets.HOOK_KEY}}".to_string())];
+        for (name, headers) in [("hook", Some(with_ref.into())), ("plain", None)] {
+            let saved = Stored {
+                org_id: org.clone(),
+                name: name.to_string(),
+                module: Module::Alert {
+                    template: None,
+                    destination_type: Kind::Http(Endpoint {
+                        url: url.to_string(),
+                        headers,
+                        ..Default::default()
+                    }),
+                },
+                ..Default::default()
+            };
+            save_destination_refs(&org, &saved).await;
+            infra::table::destinations::put(saved).await.unwrap();
+        }
+
+        for (path, body_name, expected) in [
+            ("plain", "hook", StatusCode::FORBIDDEN),
+            ("hook", "plain", StatusCode::OK),
+            ("hook", "", StatusCode::OK),
+        ] {
+            let req = serde_json::from_value(serde_json::json!({
+                "url": url,
+                "headers": {"X-Key": "{{secrets.HOOK_KEY}}"},
+                "name": body_name,
+            }))
+            .unwrap();
+            let user = Headers(UserEmail {
+                user_id: "member@example.com".to_string(),
+            });
+            let tested = test_named_destination(named(&org, path), user, Json(req));
+            let status = licensed(as_member(tested)).await.status();
+            assert_eq!(status, expected, "path {path}, body {body_name:?}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_form_test_resolves_a_ref_held_only_in_its_metadata() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, fetch_audits, licensed, local_secret, meta_store,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("dt_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "PD_KEY", "pd-key-1234").await;
+        let url = "https://127.0.0.1:9/v2/enqueue";
+        let metadata =
+            || Some([("routing_key".to_string(), "{{secrets.PD_KEY}}".to_string())].into());
+
+        let denied = form_test(&org, url, None, metadata(), None);
+        let ((status, body), audits) = licensed(fetch_audits(as_member(denied))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["secret_error"], "use_denied", "{body}");
+        assert!(audits.is_empty(), "{audits:?}");
+
+        let tested = form_test(&org, url, None, metadata(), None);
+        let ((status, body), audits) = licensed(fetch_audits(as_admin(tested))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.get("secret_error").is_none(), "{body}");
+        assert!(!body.to_string().contains("pd-key-1234"), "{body}");
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["slot"], "metadata.routing_key", "{audits:?}");
     }
 
     /// The port of a local server that answers every request with `reply`.
@@ -1362,6 +1681,37 @@ mod tests {
                     let error = res["error"].as_str();
                     assert_eq!(error.is_none(), code == 200, "{res}");
                     assert!(error.is_none_or(|e| e.contains("503")), "{res}");
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn a_form_test_explains_a_refused_servicenow_sign_in_and_no_other_refusal() {
+        use config::meta::servicenow::SignIn;
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_form_test_explains_a_refused_servicenow_sign_in_and_no_other_refusal"
+            ),
+            &[&[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ]],
+            || async {
+                let refused = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 6\r\n\r\nsecret";
+                let port = local_server(refused.to_string()).await;
+                let req = get_request(format!("http://127.0.0.1:{port}/x"));
+                for (sign_in, expected) in [
+                    (Some(SignIn::Basic), "snc_basic_auth_api_access"),
+                    (Some(SignIn::ApiKey), "REST API access policy"),
+                    (None, "The destination answered with HTTP 401"),
+                ] {
+                    let (res, _) = send_test_request("default", &req, sign_in).await;
+                    let error = res.error.unwrap();
+                    assert!(error.contains(expected), "{sign_in:?}: {error}");
+                    assert!(!error.contains("secret"), "{error}");
+                    assert_eq!(res.status_code, Some(401));
                 }
             },
         );
@@ -1437,8 +1787,10 @@ mod tests {
                     recipients: None,
                     template: None,
                     slack_app: None,
+                    metadata: None,
+                    name: None,
                 };
-                let (unresolved, outcome) = send_test_request("default", &req).await;
+                let (unresolved, outcome) = send_test_request("default", &req, None).await;
                 assert_eq!(outcome, OutboundOutcome::NotSent, "{unresolved:?}");
                 assert!(seen.lock().unwrap().is_empty(), "a template is never sent");
 
@@ -1451,7 +1803,7 @@ mod tests {
                     rendered,
                 ));
                 let (res, outcome) =
-                    secret_headers::scoped(&sent, send_test_request("default", &req)).await;
+                    secret_headers::scoped(&sent, send_test_request("default", &req, None)).await;
                 assert_eq!(outcome, OutboundOutcome::Status(200), "{res:?}");
                 assert!(res.success);
                 let requests = seen.lock().unwrap().clone();
@@ -1460,6 +1812,124 @@ mod tests {
                     "{requests:?}"
                 );
                 assert!(!requests[0].to_lowercase().contains("referer"));
+            },
+        );
+    }
+
+    /// What a form test of `url` with `metadata` and `headers` returns.
+    async fn tested_servicenow(
+        url: &str,
+        metadata: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, serde_json::Value) {
+        let owned = |pairs: &[(&str, &str)]| {
+            let pairs = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            Some(pairs.collect())
+        };
+        let req = TestDestinationRequest {
+            url: url.to_string(),
+            method: Some("POST".to_string()),
+            headers: owned(headers),
+            body: Some("{}".to_string()),
+            skip_tls_verify: None,
+            destination_type: DestinationType::Http,
+            recipients: None,
+            template: None,
+            slack_app: None,
+            metadata: owned(metadata),
+            name: None,
+        };
+        let user = Headers(UserEmail {
+            user_id: "u@example.com".to_string(),
+        });
+        let resp = test_destination(Path("default".to_string()), user, Json(req)).await;
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_servicenow_form_test_refuses_the_sign_in_a_save_refuses() {
+        let secret = "{{secrets.SN}}";
+        for (metadata, headers, field) in [
+            (
+                &[("servicenow_auth", "oauth")][..],
+                &[][..],
+                "servicenow_auth",
+            ),
+            (
+                &[
+                    ("servicenow_auth", "basic"),
+                    ("servicenow_username", "a:b"),
+                    ("servicenow_password", secret),
+                ][..],
+                &[][..],
+                "servicenow_username",
+            ),
+            (
+                &[("servicenow_password", secret)][..],
+                &[][..],
+                "servicenow_password",
+            ),
+            (
+                &[("servicenow_auth", "api_key")][..],
+                &[("x-sn-apikey", "typed")][..],
+                "x-sn-apikey",
+            ),
+            (
+                &[("servicenow_auth", "api_key")][..],
+                &[("X-SN-ApiKey ", secret)][..],
+                "spaces",
+            ),
+        ] {
+            let url = "https://acme.service-now.invalid/incident";
+            let (status, body) = tested_servicenow(url, metadata, headers).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{field}: {body}");
+            assert!(
+                body["message"].as_str().unwrap().contains(field),
+                "{field}: {body}"
+            );
+        }
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[test]
+    fn a_servicenow_form_test_without_a_store_sends_nothing() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_servicenow_form_test_without_a_store_sends_nothing"
+            ),
+            &[&[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")]],
+            || async {
+                let ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_string();
+                let url = format!("http://127.0.0.1:{}/", local_server(ok).await);
+                let secret = "{{secrets.SN}}";
+                let basic = [
+                    ("servicenow_auth", "basic"),
+                    ("servicenow_username", "abcd"),
+                    ("servicenow_password", secret),
+                ];
+                for (metadata, headers) in [
+                    (&basic[..], &[][..]),
+                    (
+                        &[("servicenow_auth", "api_key")][..],
+                        &[("x-sn-apikey", secret)][..],
+                    ),
+                ] {
+                    let (status, body) = tested_servicenow(&url, metadata, headers).await;
+                    assert_eq!(status, StatusCode::OK, "{body}");
+                    assert_eq!(
+                        body["success"], false,
+                        "the server would answer 200: {body}"
+                    );
+                    let error = body["error"].as_str().unwrap();
+                    assert!(error.contains("not resolved"), "{body}");
+                }
+                let (_, body) = tested_servicenow(&url, &[], &[]).await;
+                assert_eq!(body["success"], true, "no sign-in tests as before: {body}");
             },
         );
     }
@@ -1639,10 +2109,157 @@ mod tests {
     }
 
     #[test]
+    fn test_servicenow_sign_in_refusal_is_bad_request() {
+        assert_eq!(
+            status(DestinationError::ServiceNowSignIn(
+                "servicenow_auth must be basic or api_key.".to_string()
+            )),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
     fn test_email_send_failed_is_bad_request() {
         assert_eq!(
             status(DestinationError::EmailSendFailed("timeout".to_string())),
             StatusCode::BAD_REQUEST
+        );
+    }
+
+    fn tester() -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: "tester@example.com".to_string(),
+        })
+    }
+
+    fn named(org: &str, name: &str) -> Path<(String, String)> {
+        Path((org.to_string(), name.to_string()))
+    }
+
+    fn jira_req(url: &str, token: &str, destination: Option<&str>) -> Json<jira::SetupRequest> {
+        Json(
+            serde_json::from_value(serde_json::json!({
+                "url": url, "deployment": "data_center", "token": token,
+                "destination": destination, "action": "connect",
+            }))
+            .unwrap(),
+        )
+    }
+
+    /// Caches a saved Jira destination, so the handlers find it without a database.
+    fn cache_jira(org: &str, name: &str, url: &str, token: &str) {
+        use config::meta::destinations::{
+            Destination, DestinationType as Kind, Endpoint, HTTPType, Module,
+        };
+        let endpoint = Endpoint {
+            url: url.to_string(),
+            method: HTTPType::POST,
+            headers: Some([("Authorization".to_string(), format!("Bearer {token}"))].into()),
+            destination_type: Some("jira".to_string()),
+            metadata: [("jira_deployment".to_string(), "data_center".to_string())].into(),
+            ..Default::default()
+        };
+        let saved = Destination {
+            org_id: org.to_string(),
+            name: name.to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: Kind::Http(endpoint),
+            },
+            ..Default::default()
+        };
+        common::infra::config::DESTINATIONS.insert(format!("{org}/{name}"), saved);
+    }
+
+    #[tokio::test]
+    async fn the_named_test_routes_answer_404_for_a_destination_the_org_does_not_have() {
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        cache_jira("other_org", "ops", "https://jira.example.com", "t");
+
+        let req: TestDestinationRequest =
+            serde_json::from_value(serde_json::json!({"url": "http://169.254.169.254/x"})).unwrap();
+        let tested = test_named_destination(named("this_org", "ops"), tester(), Json(req)).await;
+        assert_eq!(tested.status(), StatusCode::NOT_FOUND);
+        assert!(tested.extensions().get::<OutboundAudit>().is_none());
+
+        let typed = jira_req("http://169.254.169.254", "typed", None);
+        let looked_up = named_jira_setup(named("this_org", "ops"), typed).await;
+        assert_eq!(looked_up.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_named_test_sends_the_form_values_through_the_shared_guard_and_audit() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_named_test_sends_the_form_values_through_the_shared_guard_and_audit"
+            ),
+            &[&[]],
+            || async {
+                cache_jira("default", "ops", "https://jira.example.com", "t");
+                let req: TestDestinationRequest = serde_json::from_value(
+                    serde_json::json!({"url": "http://user:pw@169.254.169.254:9/x"}),
+                )
+                .unwrap();
+                let mut resp =
+                    test_named_destination(named("default", "ops"), tester(), Json(req)).await;
+                assert_eq!(resp.status(), StatusCode::OK);
+                assert_eq!(
+                    resp.extensions_mut().remove::<OutboundAudit>(),
+                    Some(OutboundAudit(
+                        "http://169.254.169.254:9 blocked".to_string()
+                    ))
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn named_jira_setup_uses_only_the_saved_token_of_the_destination_in_the_path() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::named_jira_setup_uses_only_the_saved_token_of_the_destination_in_the_path"
+            ),
+            &[&[("ZO_SKIP_SSRF_CHECKS", "true")]],
+            || async {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let url = format!("http://{}", listener.local_addr().unwrap());
+                let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
+                tokio::spawn(async move {
+                    while let Ok((mut sock, _)) = listener.accept().await {
+                        let mut buf = vec![0u8; 8192];
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        let _ = sent.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+                        let reply =
+                            "HTTP/1.1 500 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = sock.write_all(reply.as_bytes()).await;
+                    }
+                });
+                cache_jira("default", "a", &url, "token-a");
+                cache_jira("default", "b", &url, "token-b");
+                for (token, body_destination, expected) in [
+                    ("", None, "Bearer token-a"),
+                    (" ", Some("b"), "Bearer token-a"),
+                    ("typed", Some("b"), "Bearer typed"),
+                ] {
+                    let req = jira_req(&url, token, body_destination);
+                    let resp = named_jira_setup(named("default", "a"), req).await;
+                    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
+                    let request = requests.try_recv().unwrap_or_else(|_| panic!("{body:?}"));
+                    let authorization = request.lines().find_map(|line| {
+                        let (name, value) = line.split_once(": ")?;
+                        name.eq_ignore_ascii_case("authorization").then_some(value)
+                    });
+                    assert_eq!(authorization, Some(expected), "{body_destination:?}");
+                }
+            },
         );
     }
 

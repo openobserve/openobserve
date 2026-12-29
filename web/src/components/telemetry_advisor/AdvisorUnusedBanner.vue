@@ -24,6 +24,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <span class="font-medium">{{ t("telemetryAdvisor.kind.unused_stream") }}</span>
     {{ raw("·") }} {{ raw(finding.evidence) }}
+    <AdvisorStreamSettingsDrawer
+      v-model:open="settingsOpen"
+      :stream="finding.stream_name"
+      :stream-type="finding.stream_type"
+      tab="configuration"
+    />
     <template #actions>
       <template v-if="tracked">
         <span class="text-sm" data-test="telemetry-advisor-banner-tracked">{{
@@ -76,7 +82,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -89,8 +95,9 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { FindingView } from "@/services/telemetry_advisor";
 import { advisorRulesQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
+import AdvisorStreamSettingsDrawer from "./AdvisorStreamSettingsDrawer.vue";
 import { dropTargetOf, openDrop } from "./advisorRule";
-import { advisorLocation, streamSettingsLocation } from "./advisorRoute";
+import { advisorLocation } from "./advisorRoute";
 
 interface BannerAction {
   id: "drop" | "retention" | "ignore";
@@ -110,6 +117,7 @@ const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
 
+const settingsOpen = ref(false);
 const target = computed(() => dropTargetOf(props.finding));
 const rulesQuery = useQuery(() =>
   Object.assign(advisorRulesQuery(orgId.value), { enabled: !!orgId.value && !!target.value }),
@@ -129,17 +137,15 @@ const tracked = computed(
 );
 
 const actions = computed<BannerAction[]>(() => {
-  const { stream_type, stream_name } = props.finding;
   const drop = target.value;
   const list: BannerAction[] = [
     {
       id: "retention",
       label: t("telemetryAdvisor.actions.shortenRetention"),
       icon: "hourglass-empty",
-      run: () =>
-        void router.push(
-          streamSettingsLocation(orgId.value, stream_type, stream_name, "configuration"),
-        ),
+      run: () => {
+        settingsOpen.value = true;
+      },
     },
     {
       id: "ignore",

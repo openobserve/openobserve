@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }"
         :before-class="
           activeTab === 'service-graph' || activeTab === 'services-catalog'
-            ? 'z-auto overflow-visible max-h-[3.125rem]! max-md:h-auto! max-md:max-h-none!'
+            ? 'z-auto overflow-visible h-auto! min-h-[3.125rem]'
             : 'z-auto overflow-visible'
         "
         @update:model-value="onSplitterUpdate"
@@ -269,6 +269,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :error-msg="searchObj.data.errorMsg"
                         :error-detail="searchObj.data.errorDetail"
                         :resource-name="searchObj.data.stream.selectedStream.value"
+                        :filter="searchObj.data.appliedEditorValue ?? undefined"
                         size="hero"
                         @configure-resource="onConfigureTracesStream"
                       >
@@ -485,8 +486,14 @@ import {
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { tracesDoorBase, tracingQueryBuild } from "@/plugins/traces/tracesDoors";
-import { isStreamPick } from "@/components/commandPalette/resourceRoutes";
-import { useRouter, type LocationQuery } from "vue-router";
+import { isStreamPick } from "@/components/commandPalette/streamPick";
+import {
+  isNavigationFailure,
+  NavigationFailureType,
+  useRouter,
+  type LocationQuery,
+  type LocationQueryRaw,
+} from "vue-router";
 import {
   ASSISTANT_SET_QUERY_KEY,
   decodeAssistantSet,
@@ -499,7 +506,7 @@ import { HOME_RETURN_QUERY_KEY } from "@/composables/goto/homeReturn";
 import { TRACES_DRILLDOWN_URL_KEYS } from "@/plugins/traces/metrics/tracesDrillDownState";
 
 import useTraces from "@/composables/useTraces";
-import { useTracesHistoryRestore } from "@/composables/useTracesHistoryRestore";
+import { ranSearchEntry, useTracesHistoryRestore } from "@/composables/useTracesHistoryRestore";
 import { contextRegistry, createTracesContextProvider } from "@/composables/contextProviders";
 
 import TransformService from "@/services/jstransform";
@@ -550,6 +557,7 @@ import {
 import { createStreamingHits } from "@/utils/traces/streamingHits";
 import { withSqlTieBreaks } from "./tracesIndex.utils";
 import { fieldsStoredInAll } from "@/utils/traces/tracesAllFields";
+import { isUsablePickerValue } from "@/utils/dashboard/panelTimeUtils";
 import TracesSqlAwaitingRun from "./components/TracesSqlAwaitingRun.vue";
 import TracesSqlErrorState from "./components/TracesSqlErrorState.vue";
 import TracesNoEventsState from "@/plugins/traces/TracesNoEventsState.vue";
@@ -702,6 +710,9 @@ const {
   normalizeTracesView,
 } = useTraces();
 
+// Read with the link, since the page can write an empty query into the URL before the streams have loaded.
+let unfilteredLinkStream: unknown = null;
+
 const correlationFilters = useCorrelationFilters({
   orgId: () => store.state.selectedOrganization.identifier,
   streamType: () => "traces",
@@ -712,6 +723,8 @@ const correlationFilters = useCorrelationFilters({
     searchObj.data.editorValue = whereClause;
   },
   querySource: () => searchObj.data.editorValue,
+  // The viewer's own filter must not run under a link whose query is empty or unreadable.
+  skipRestore: (stream: string) => stream === unfilteredLinkStream,
   keyScope: "traces_page",
 });
 correlationFilters.watchQuery();
@@ -797,18 +810,16 @@ const splitterModel = ref(90);
 const fieldValues = ref({});
 
 const { isMobile, isTablet } = useBreakpoint();
+// Below lg the toolbar wraps to a second row, so the pane needs that much more to leave the editor its line.
+const queryPaneBase = computed(() => (isMobile.value ? 150 : isTablet.value ? 128 : 90));
 const mobileFieldsOpen = ref(false);
 watch(
   isMobile,
   (mobile, wasMobile) => {
     if (mobile) {
       searchObj.config.splitterModel = 0;
-      splitterModel.value = 150;
-    } else if (wasMobile) {
-      if (searchObj.config.splitterModel === 0 && searchObj.meta.showFields) {
-        searchObj.config.splitterModel = searchObj.config.lastSplitterPosition || 20;
-      }
-      splitterModel.value = 90;
+    } else if (wasMobile && searchObj.config.splitterModel === 0 && searchObj.meta.showFields) {
+      searchObj.config.splitterModel = searchObj.config.lastSplitterPosition || 20;
     }
   },
   { immediate: true },
@@ -816,15 +827,26 @@ watch(
 // Pixels the filter builder has grown past one line; null while the text editor is shown.
 const filterBuilderGrowth = ref<number | null>(null);
 let autoSplitterHeight = 0;
+// A dragged height that a wrapped toolbar outgrew, for the way back to a wider screen.
+let outgrownHeight: number | null = null;
 // The query pane grows with the builder and shrinks back, but never overrides a larger user-set height.
-watch([filterBuilderGrowth, isMobile], ([growth, mobile]) => {
-  const base = mobile ? 150 : 90;
-  const target = base + (growth ?? 0);
-  if (splitterModel.value < target || splitterModel.value <= Math.max(base, autoSplitterHeight)) {
-    splitterModel.value = target;
-  }
-  autoSplitterHeight = target;
-});
+watch(
+  [filterBuilderGrowth, queryPaneBase],
+  ([growth, base], [, lastBase = base]) => {
+    const target = base + (growth ?? 0);
+    const height = splitterModel.value;
+    if (base > lastBase && height > autoSplitterHeight && height < target) outgrownHeight = height;
+    const widened = base < lastBase;
+    // Dragged since, so that height is no longer the one to go back to.
+    if (widened && height !== autoSplitterHeight) outgrownHeight = null;
+    if (height < target || height <= Math.max(base, autoSplitterHeight)) {
+      splitterModel.value = Math.max(target, (widened && outgrownHeight) || 0);
+    }
+    if (widened && !isTablet.value) outgrownHeight = null;
+    autoSplitterHeight = target;
+  },
+  { immediate: true },
+);
 // md–lg: the desktop 20% pane is ~140px, too narrow for the stream picker.
 let preTabletSplitter: number | null = null;
 watch(
@@ -862,7 +884,19 @@ const fieldSource = useTracesFieldSource({
   onGroupByChange: (field: string) => onGroupByChange(field),
 });
 // Only once the new stream's fields and query are final, or open fields fetch from a half-applied state.
-const refreshOpenFieldValues = () => fieldSource.refreshOpenFieldValues();
+const refreshOpenFieldValues = () => {
+  openFieldsOwner = fieldsOwner;
+  fieldSource.refreshOpenFieldValues();
+};
+// Open fields are never refetched by a run; each one whose counts predate it offers its own refresh.
+watch(
+  () => searchObj.loading,
+  (loading, wasLoading) => {
+    if (wasLoading && !loading) fieldSource.markStaleFields();
+  },
+  // The grouped run sets loading back within one tick, which a deferred watcher never sees.
+  { flush: "sync" },
+);
 const { getStreams, getStream } = useStreams(t);
 const chartRedrawTimeout = ref(null);
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -902,6 +936,8 @@ let lastSettledViewKey = "";
 let shownPage = 0;
 // The org and stream the rail's fields were read for; only a reload of the same stream may keep them.
 let fieldsOwner = "";
+// The owner the open fields' values were last read for; a load that lands another one refreshes them.
+let openFieldsOwner = "";
 let fieldsLoadSeq = 0;
 // The parser only shapes the search's filter, so it loads alongside the stream list and the search waits for it.
 let parserReady: Promise<unknown> = Promise.resolve();
@@ -996,6 +1032,7 @@ async function getStreamList(): Promise<{ fieldsReady: Promise<void> } | null> {
     // Wrapped, because an async function returning a promise would wait for it.
     const fieldsReady = extractFields().then(() => {
       if (generation !== pageGeneration) return;
+      if (fieldsOwner && fieldsOwner !== openFieldsOwner) refreshOpenFieldValues();
       // Restore filter chips from the editor value; the search itself is owned by loadPageData().
       if (searchObj.data.editorValue && searchObj.data.stream.selectedStreamFields.length)
         nextTick(() => {
@@ -1144,6 +1181,33 @@ function followServerClamp(range: { start: number; end: number } | null, sent: a
 const canWriteTracesUrl = () =>
   router.currentRoute.value.name === "traces" && !isLeavingRoute("traces");
 
+// The last search that ran and the history entry it wrote; typing and tab switches write over that entry.
+let ranQuery: LocationQueryRaw | null = null;
+let ranPosition: unknown = null;
+let runWrite: Promise<void> = Promise.resolve();
+
+// Back must return to the search before this one, so its entry gets that search back before the new step.
+async function writeRunToUrl(query: LocationQueryRaw) {
+  const history = router.options.history;
+  const ran = ranPosition === history.state.position ? ranQuery : null;
+  const ranEntry = ran && ranSearchEntry(router.currentRoute.value.query, ran);
+  let failure: Awaited<ReturnType<typeof router.push>>;
+  if (replaceNextUrlWrite) {
+    failure = await router.replace({ query });
+  } else if (ran && ranEntry) {
+    // Written to the history alone: a route change would move the page to the old search's tab.
+    history.replace(router.resolve({ query: ranEntry }).fullPath);
+    // The route already holds the typed text, so without force this step counts as a duplicate.
+    failure = await router.push({ query, force: true, replace: !ranSearchEntry(query, ran) });
+  } else {
+    failure = await router.push({ query });
+  }
+  // A newer navigation took this step over, so the entry still holds the search before it.
+  if (isNavigationFailure(failure, NavigationFailureType.cancelled)) return;
+  ranQuery = query;
+  ranPosition = history.state.position;
+}
+
 function buildSearch(
   reuseLastWindow = false,
   resolvedWindow?: { startTime: number; endTime: number },
@@ -1195,7 +1259,10 @@ function buildSearch(
 
       builtWhereClause = whereClause;
       builtFromClause = "";
-      req.query.sql = req.query.sql.replace("[WHERE_CLAUSE]", " WHERE " + whereClause);
+      req.query.sql = req.query.sql.replace(
+        "[WHERE_CLAUSE]",
+        whereClause ? " WHERE " + whereClause : "",
+      );
     } else {
       builtWhereClause = "";
       builtFromClause = "";
@@ -1213,10 +1280,7 @@ function buildSearch(
 
     const queryParams = { ...getUrlQueryParams(), ...carriedQuery() };
 
-    if (canWriteTracesUrl()) {
-      if (replaceNextUrlWrite) router.replace({ query: queryParams });
-      else router.push({ query: queryParams });
-    }
+    if (canWriteTracesUrl()) runWrite = writeRunToUrl(queryParams).catch(() => {});
     return req;
   } catch (e) {
     console.error("Error while constructing the search query", e);
@@ -1525,6 +1589,7 @@ async function getQueryData(
   isSort: boolean = false,
   recordRun: boolean = false,
   lookupId?: string | null,
+  manual: boolean = false,
 ) {
   let boundTraceId: string | null = null;
   try {
@@ -1652,6 +1717,7 @@ async function getQueryData(
       sqlRanView.value = searchObj.meta.sqlMode ? searchObj.meta.searchMode : null;
       dropStaleSelection();
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
+      fieldSource.noteRun({ manual });
     }
     let sqlPaged = false;
     if (submittedSql && searchObj.meta.searchMode === "spans") {
@@ -1700,6 +1766,7 @@ async function getQueryData(
       // Loading flips back in this tick, so the results' watcher never dates this run or clears its notice.
       searchObj.meta.lastRunAt = Date.now();
       if (!searchObj.meta.chartRefreshFailed) searchObj.meta.refreshFailedAt = null;
+      fieldSource.landRun();
       searchObj.loading = false;
       // The Groups table loads its own rows; the count chips above it still come from the count.
       refreshResultCount();
@@ -1964,6 +2031,8 @@ async function getQueryData(
           if (!isPagination && tracesRequestState[searchTraceId]) {
             if (!searchObj.meta.chartRefreshFailed) searchObj.meta.refreshFailedAt = null;
             lastSettledViewKey = dispatchViewKey;
+            // A run that ran out of memory with no rows completes with only an error.
+            if (!searchObj.data.errorMsg) fieldSource.landRun();
           }
           searchObj.loading = false;
           currentSearchTraceId = null;
@@ -2366,13 +2435,15 @@ async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
   if (generation !== pageGeneration) return;
   pageLoaded = true;
   pendingLanding = null;
+  const linkRun = pendingLinkRun && !searchObj.meta.sqlMode && !urlFromLeftOrg;
+  pendingLinkRun = false;
   if (searchObj.data.stream.selectedStream.value && !fromAssistant()) {
     // Only a restore from recent searches is a user run; any other landing runs without recording.
     if (landing) {
       if (landing.run) searchData("auto");
     } else if (
-      (streamFromUrl || !isAutoRunOff()) &&
-      (forcedRun || forceRun || !reopensStagedEdit())
+      (streamFromUrl || linkRun || !isAutoRunOff()) &&
+      (forcedRun || forceRun || linkRun || !reopensStagedEdit())
     ) {
       searchData("landing");
     }
@@ -2404,6 +2475,8 @@ const reopensStagedEdit = () =>
 const pageActive = ref(true);
 let activatedBefore = false;
 let shownQueryKey = "";
+// A new link that names a stream or filter is not a staged edit, so its search runs; kept until a load acts on it.
+let pendingLinkRun = false;
 let searchInterrupted = false;
 let countInterrupted = false;
 let fieldsInterrupted = false;
@@ -2535,9 +2608,18 @@ onActivated(async () => {
   const left = () => generation !== pageGeneration || !pageActive.value;
   // The menu link carries no query; it means "show what I had", so the URL gets the shown view back.
   const menuReturn = !!shownQuery && isBareTracesQuery(router.currentRoute.value.query, shownQuery);
-  if (menuReturn) router.replace({ query: shownQuery });
+  if (menuReturn) {
+    // The menu link opened a new entry, which now holds the search that ran in the one it left.
+    void router.replace({ query: shownQuery! }).then(() => {
+      if (canWriteTracesUrl()) ranPosition = router.options.history.state.position;
+    });
+  }
   const queryChanged = !menuReturn && routeQueryKey() !== shownQueryKey;
   if (!menuReturn) shownQueryKey = routeQueryKey();
+  if (queryChanged) {
+    const { stream, filter } = router.currentRoute.value.query;
+    pendingLinkRun = typeof stream === "string" || typeof filter === "string";
+  }
   const rerunSearch = searchInterrupted;
   const rerunCount = countInterrupted;
   const reloadFields = fieldsInterrupted;
@@ -2576,10 +2658,9 @@ onActivated(async () => {
   if (queryChanged && typeof params.filter === "string") {
     restoreUrlQueryParams();
     if (applyHandoffFilter()) {
+      // A reload or org switch above may have used it up on the load without the filter.
+      pendingLinkRun = true;
       await loadPageData();
-      await nextTick();
-      if (left()) return;
-      runQueryFn(false);
       reloaded = true;
     }
   }
@@ -2602,11 +2683,11 @@ onActivated(async () => {
 });
 
 /** Runs the search; `record` is false for runs no user asked for, such as a page landing. */
-const runQueryFn = (record = true, lookupId?: string | null) => {
+const runQueryFn = (record = true, lookupId?: string | null, manual = false) => {
   searchObj.data.resultGrid.currentPage = pendingUrlPage ?? 0;
   pendingUrlPage = null;
   searchObj.runQuery = false;
-  getQueryData(false, false, record, lookupId);
+  getQueryData(false, false, record, lookupId, manual);
 };
 
 /** What a run records once it settles, captured when it is dispatched. */
@@ -2634,7 +2715,13 @@ const runQueryOnSort = () => {
 
 /** `keepDraft`: false for a history step, whose entry is new intent even when it holds the SQL that ran. */
 function restoreUrlQueryParams({ keepDraft = true } = {}) {
+  ranQuery = null;
   const queryParams = router.currentRoute.value.query;
+  const org = store.state.selectedOrganization.identifier;
+  const isThisOrg = (queryParams.org_identifier ?? org) === org;
+  const linkHoldsNoFilter =
+    queryParams.query !== undefined && !b64DecodeUnicodeSafe(String(queryParams.query ?? ""), "");
+  unfilteredLinkStream = isThisOrg && linkHoldsNoFilter ? queryParams.stream : null;
 
   const date = {
     startTime: typeof queryParams.from === "string" ? Number(queryParams.from) : queryParams.from,
@@ -2643,8 +2730,18 @@ function restoreUrlQueryParams({ keepDraft = true } = {}) {
     type: queryParams.period ? "relative" : "absolute",
   };
 
-  if (date && ((date.startTime && date.endTime) || date.relativeTimePeriod)) {
+  if (((date.startTime && date.endTime) || date.relativeTimePeriod) && isUsablePickerValue(date)) {
     searchObj.data.datetime = date;
+  } else if (
+    [queryParams.period, queryParams.from, queryParams.to].some((value) => value !== undefined)
+  ) {
+    // A link whose range cannot be queried opens on the page's default range.
+    searchObj.data.datetime = {
+      startTime: 0,
+      endTime: 0,
+      relativeTimePeriod: "15m",
+      type: "relative",
+    };
   }
 
   const view = supportedTraceSearchMode(queryParams.tab);
@@ -3197,7 +3294,7 @@ const searchData = (source: "run" | "auto" | "landing" = "run") => {
     source === "run" && searchObj.meta.searchMode === "traces" && !searchObj.meta.sqlMode
       ? exactTraceId(searchObj.data.editorValue?.trim(), tracesParser.value)
       : null;
-  runQueryFn(source !== "landing", lookupId);
+  runQueryFn(source !== "landing", lookupId, source === "run");
 
   analytics.track("traces_search_run", {
     stream_name: searchObj.data.stream.selectedStream.value,
@@ -3510,9 +3607,6 @@ const showFields = computed(() => {
 const moveSplitter = computed(() => {
   return searchObj.config.splitterModel;
 });
-// const updateSelectedColumns = computed(() => {
-//   return searchObj.data.stream.selectedFields.length;
-// });
 
 watch(
   () => searchObj.data.stream.selectedStream.value,
@@ -3541,14 +3635,6 @@ watch(showFields, () => {
     ? searchObj.config.lastSplitterPosition
     : 0;
 });
-
-// watch(showHistogram, () => {
-//   if (searchObj.meta.showHistogram) {
-//     setTimeout(() => {
-//       if (this.searchResultRef) this.searchResultRef.reDrawChart();
-//     }, 100);
-//   }
-// });
 
 watch(moveSplitter, () => {
   if (searchObj.meta.showFields == false) {
@@ -3645,18 +3731,13 @@ const applyHandoffFilter = (): boolean => {
   return true;
 };
 
-// watch(updateSelectedColumns, () => {
-//   searchObj.meta.resultGrid.manualRemoveFields = true;
-//   setTimeout(() => {
-//     // updateGridColumns();
-//   }, 300);
-// });
-
 // Watch for active tab changes and update URL
 watch(
   () => searchObj.meta.searchMode,
-  (mode) => {
-    if (!canWriteTracesUrl()) return;
+  async (mode) => {
+    // A run in the new tab writes the tab itself; a write during it would cancel its history step.
+    await runWrite;
+    if (!canWriteTracesUrl() || mode !== searchObj.meta.searchMode) return;
     if (
       router.currentRoute.value.query.tab === mode &&
       router.currentRoute.value.query.search_mode === undefined

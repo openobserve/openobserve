@@ -15,7 +15,6 @@
 
 import type { LocationQuery, RouteLocationRaw } from "vue-router";
 import type { AdvisorStreamType, FindingKind } from "@/services/telemetry_advisor";
-import { useListViewState } from "@/composables/useListViewState";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 
 export type AdvisorTab =
@@ -118,30 +117,6 @@ export const streamLocation = (
   stream: string,
   sub?: StreamSubTab,
 ) => advisorLocation(org, { tab: type, stream, sub });
-
-/** Opens the streams page filtered to one stream with its settings drawer, as `?dialog=` does. */
-export function streamSettingsLocation(
-  org: string,
-  type: AdvisorStreamType,
-  stream: string,
-  tab?: "configuration",
-): RouteLocationRaw {
-  const view = useListViewState("logStreams", {
-    filterQuery: "",
-    streamType: "logs",
-    pageSize: 20,
-    currentPage: 1,
-    sortBy: "name",
-    sortOrder: "asc" as "asc" | "desc",
-  });
-  view.streamType = type;
-  view.filterQuery = stream;
-  view.currentPage = 1;
-  return {
-    name: "logstreams",
-    query: { org_identifier: org, dialog: stream, ...(tab && { dialog_tab: tab }) },
-  };
-}
 
 const DAY_MS = 86_400_000;
 

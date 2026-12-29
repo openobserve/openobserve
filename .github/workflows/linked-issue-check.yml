@@ -9,7 +9,8 @@ on:
   merge_group:
 
 permissions:
-  pull-requests: read
+  # Commenting on a PR through the issues API needs pull-requests: write, not only issues: write.
+  pull-requests: write
   issues: write
   statuses: write
 

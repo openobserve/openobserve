@@ -23,7 +23,6 @@ import {
   trellisCellExtent,
   trellisCellSplitNumber,
   trellisIndependentAxisLabel,
-  echartsDefaultAxisLabel,
   trellisCellLabelRoom,
   trellisTickLabelWidth,
   trellisTitleShift,
@@ -199,14 +198,6 @@ describe("trellisAxisTickStep", () => {
       trellisAxisTickStep({}, { y_axis_scale: "log" }, { min: 1, max: 10 }, 5),
     ).toBeUndefined();
     expect(trellisAxisTickStep({}, {}, null, 5)).toBeUndefined();
-  });
-});
-
-describe("echartsDefaultAxisLabel", () => {
-  it("groups thousands like ECharts and keeps decimals", () => {
-    expect(echartsDefaultAxisLabel(1400000)).toBe("1,400,000");
-    expect(echartsDefaultAxisLabel(-12345.5)).toBe("-12,345.5");
-    expect(echartsDefaultAxisLabel(950)).toBe("950");
   });
 });
 

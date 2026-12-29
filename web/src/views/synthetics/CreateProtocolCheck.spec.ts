@@ -438,5 +438,28 @@ describe("CreateProtocolCheck", () => {
       await flushPromises();
       expect(configure.props("validationErrors").template).toBeUndefined();
     });
+
+    it.each([
+      [
+        "maps a secret_error code to its message",
+        { secret_error: "ref_follows_redirects", message: "raw server text" },
+        "secrets.ref.error.followsRedirects",
+      ],
+      [
+        "falls back to the server message for an unknown code",
+        { secret_error: "something_new", message: "raw server text" },
+        "raw server text",
+      ],
+    ])("%s on a failed save", async (_label, data, expected) => {
+      mockToast.mockReturnValue(() => {});
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockServiceCreate.mockRejectedValue({ response: { status: 400, data } });
+      wrapper = mountPage("http");
+      await flushPromises();
+      await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
+      await flushPromises();
+      expect(mockToast).toHaveBeenCalledWith({ variant: "error", message: expected });
+      log.mockRestore();
+    });
   });
 });

@@ -200,6 +200,7 @@ export function useToolsetTools(options: {
     tools,
     status,
     error,
+    current,
     lists,
     discover,
     verifiedAt,

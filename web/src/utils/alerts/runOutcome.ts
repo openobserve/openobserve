@@ -29,10 +29,6 @@
  * and OverviewTab, which is how the three ended up disagreeing about `completed`.
  */
 
-/** Canonical outcomes the backend can send. */
-export type RunOutcome =
-  "firing" | "normal" | "succeeded" | "error" | "notify_failed" | "skipped" | "pending";
-
 /**
  * Coarse bucket used for colouring and counting.
  *
@@ -140,70 +136,6 @@ export function shouldShowRunOutcome(
   lastOutcome: string | null | undefined,
 ): boolean {
   return Boolean(enabled) && Boolean(lastOutcome);
-}
-
-// ── Alert LEVEL (alerts_2.md Feature 1) ─────────────────────────────────────
-// A separate axis from RunOutcome above: outcome answers "did the evaluation
-// fire?", level answers "how bad?". An alert can be `firing` at `warning`, or
-// `notify_failed` at `critical`. Never merge the two.
-
-/** Levels the backend can send. */
-export type AlertLevel = "ok" | "warning" | "critical" | "no_data";
-
-/**
- * Severity ordering, mirroring `AlertLevel::severity_rank` in Rust.
- *
- * Deliberately NOT the storage id: `no_data` persists as 3 but ranks below
- * `warning` — "we don't know" is not worse than "we know it's bad". Used for
- * the most-severe rollup across groups.
- */
-const LEVEL_RANK: Record<AlertLevel, number> = {
-  ok: 0,
-  no_data: 1,
-  warning: 2,
-  critical: 3,
-};
-
-export function levelRank(level: unknown): number {
-  const v = String(level ?? "")
-    .trim()
-    .toLowerCase();
-  return LEVEL_RANK[v as AlertLevel] ?? -1;
-}
-
-/** Levels that mean the alert is currently triggered. */
-export function isFiringLevel(level: unknown): boolean {
-  const v = String(level ?? "")
-    .trim()
-    .toLowerCase();
-  return v === "warning" || v === "critical";
-}
-
-/** Most severe of a set of levels; null when empty or all unrecognised. */
-export function mostSevereLevel(levels: unknown[]): AlertLevel | null {
-  let best: AlertLevel | null = null;
-  for (const l of levels) {
-    const v = String(l ?? "")
-      .trim()
-      .toLowerCase() as AlertLevel;
-    if (!(v in LEVEL_RANK)) continue;
-    if (best === null || LEVEL_RANK[v] > LEVEL_RANK[best]) best = v;
-  }
-  return best;
-}
-
-/**
- * Whether to render a level badge at all.
- *
- * Same rule as the run-outcome badge: a disabled alert freezes whatever level
- * it last had, so showing it would advertise "Critical" forever on something
- * that is not running (alerts_2.md §7.6).
- */
-export function shouldShowLevel(
-  enabled: boolean | undefined,
-  level: string | null | undefined,
-): boolean {
-  return Boolean(enabled) && Boolean(level) && levelRank(level) >= 0;
 }
 
 /**

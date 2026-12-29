@@ -22,9 +22,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="bg-card-glass-bg border-border-default px-page-edge border-b py-1.5"
           data-drawer-anchor="rum-sessions-toolbar"
         >
-          <div class="flex items-start gap-1 max-md:flex-wrap">
+          <div class="flex items-start gap-1 max-lg:flex-wrap @max-4xl/page:flex-wrap">
             <!-- Query editor (flex-grow to fill available space) -->
-            <div class="relative min-w-0 flex-1 max-md:basis-full">
+            <div
+              class="relative min-w-0 flex-1 max-md:min-w-[calc(100%-2.5rem)] md:max-lg:basis-full md:@max-4xl/page:basis-full"
+            >
               <QueryEditor
                 ref="sessionQueryEditorRef"
                 editor-id="session-replay-query-editor"
@@ -56,7 +58,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
 
             <!-- Controls on the right -->
-            <div class="flex shrink-0 items-start gap-1 max-md:w-full max-md:flex-wrap">
+            <div
+              class="flex shrink-0 items-start gap-1 max-md:contents md:max-lg:ms-auto md:@max-4xl/page:ms-auto"
+            >
               <OButton
                 variant="outline"
                 size="icon-toolbar"
@@ -72,6 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :key="datePickerKey"
                 auto-apply
                 menu-align="end"
+                class="max-md:[&_.date-time-label]:hidden"
                 :default-type="sessionState.data.datetime.valueType"
                 :default-absolute-time="{
                   startTime: sessionState.data.datetime.startTime,
@@ -104,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 icon-left="refresh"
                 :loading="isLoading.length > 0"
                 data-test="rum-app-sessions-refresh-btn"
-                class="shrink-0"
+                class="shrink-0 max-md:hidden"
                 @click="runQuery"
               >
                 <OTooltip

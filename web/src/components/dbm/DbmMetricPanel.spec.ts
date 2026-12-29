@@ -132,3 +132,14 @@ describe("DbmMetricPanel on the server stream's columns", () => {
     expect(wrapper.emitted("setup")).toHaveLength(1);
   });
 });
+
+describe("DbmMetricPanel title", () => {
+  it("keeps no room for a breakdown picker the panel does not have", () => {
+    const heading = (props: Record<string, unknown>) =>
+      mountPanel({ metrics: "enabled" }, props).get("h4").element.parentElement!;
+    const options = [{ label: "by host", value: "host" }];
+    expect(heading({}).children.length).toBe(
+      heading({ byOptions: options, by: "host" }).children.length - 1,
+    );
+  });
+});

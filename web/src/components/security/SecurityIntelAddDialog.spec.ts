@@ -57,7 +57,6 @@ const addTo = async (unwritableTables: string[]) => {
       open: true,
       tables: [list("ioc_manual"), list("ioc_other")],
       existingKeys: {},
-      tableColumns: {},
       unwritableTables,
       ready: true,
     },
@@ -86,7 +85,7 @@ describe("SecurityIntelAddDialog", () => {
       ),
     );
     expect(securityIntel.validate).not.toHaveBeenCalled();
-    expect(threatIntel.upload).not.toHaveBeenCalled();
+    expect(threatIntel.addIndicators).not.toHaveBeenCalled();
   });
 
   it("still appends to a confirmed list while another list is unconfirmed", async () => {
@@ -101,10 +100,10 @@ describe("SecurityIntelAddDialog", () => {
         room: 9_999,
       },
     } as never);
-    vi.mocked(threatIntel.upload).mockResolvedValue({ data: {} } as never);
+    vi.mocked(threatIntel.addIndicators).mockResolvedValue({ added: 1 } as never);
     await addTo(["ioc_other"]);
-    await vi.waitFor(() => expect(threatIntel.upload).toHaveBeenCalled());
-    expect(vi.mocked(threatIntel.upload).mock.calls[0][1]).toBe("ioc_manual");
+    await vi.waitFor(() => expect(threatIntel.addIndicators).toHaveBeenCalled());
+    expect(vi.mocked(threatIntel.addIndicators).mock.calls[0][1]).toBe("ioc_manual");
   });
 
   it("does not upload when a refresh stops confirming the list during validation", async () => {
@@ -117,7 +116,6 @@ describe("SecurityIntelAddDialog", () => {
         open: true,
         tables: [list("ioc_manual")],
         existingKeys: {},
-        tableColumns: {},
         unwritableTables: [],
         ready: true,
       },
@@ -139,10 +137,63 @@ describe("SecurityIntelAddDialog", () => {
       },
     });
     await flushPromises();
-    expect(threatIntel.upload).not.toHaveBeenCalled();
+    expect(threatIntel.addIndicators).not.toHaveBeenCalled();
     expect(toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "error", message: expect.stringContaining("ioc_manual") }),
     );
+  });
+
+  it("writes nothing when the org changes while the indicators are validated", async () => {
+    const home = store.state.selectedOrganization;
+    let answer!: (v: unknown) => void;
+    vi.mocked(securityIntel.validate).mockReturnValue(
+      new Promise((resolve) => (answer = resolve)) as never,
+    );
+    try {
+      await addTo([]);
+      await vi.waitFor(() => expect(securityIntel.validate).toHaveBeenCalled());
+      expect(vi.mocked(securityIntel.validate).mock.calls[0][0]).toBe(home.identifier);
+      store.state.selectedOrganization = { ...home, identifier: "other_org" };
+      answer({
+        data: {
+          parsed: {
+            valid: [{ indicator: "185.220.101.47", type: "ip" }],
+            invalid: [],
+            duplicates: 0,
+          },
+          max_indicators: 10_000,
+          room: 9_999,
+        },
+      });
+      await flushPromises();
+      expect(threatIntel.addIndicators).not.toHaveBeenCalled();
+    } finally {
+      store.state.selectedOrganization = home;
+    }
+  });
+
+  it("writes nothing when the dialog closes while the indicators are validated", async () => {
+    let answer!: (v: unknown) => void;
+    vi.mocked(securityIntel.validate).mockReturnValue(
+      new Promise((resolve) => (answer = resolve)) as never,
+    );
+    await addTo([]);
+    await vi.waitFor(() => expect(securityIntel.validate).toHaveBeenCalled());
+    await wrapper!.setProps({ open: false });
+    answer({
+      data: {
+        parsed: {
+          valid: [{ indicator: "185.220.101.47", type: "ip" }],
+          invalid: [],
+          duplicates: 0,
+        },
+        max_indicators: 10_000,
+        room: 9_999,
+      },
+    });
+    await flushPromises();
+    expect(threatIntel.addIndicators).not.toHaveBeenCalled();
+    expect(wrapper!.emitted("update:open")).toBeUndefined();
   });
 
   it("adds nothing while the page's lists are not loaded", async () => {
@@ -151,7 +202,6 @@ describe("SecurityIntelAddDialog", () => {
         open: true,
         tables: [],
         existingKeys: {},
-        tableColumns: {},
         unwritableTables: [],
         ready: false,
       },
@@ -164,6 +214,6 @@ describe("SecurityIntelAddDialog", () => {
       expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" })),
     );
     expect(securityIntel.validate).not.toHaveBeenCalled();
-    expect(threatIntel.upload).not.toHaveBeenCalled();
+    expect(threatIntel.addIndicators).not.toHaveBeenCalled();
   });
 });

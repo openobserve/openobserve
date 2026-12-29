@@ -51,14 +51,6 @@ export interface SourcesWindow {
   now?: number;
 }
 
-export interface FieldWindow {
-  stream_type: string;
-  stream_name: string;
-  field: string;
-  from: number;
-  to: number;
-}
-
 const nowUs = (): number => Date.now() * 1000;
 
 const orgOf = (): string => String(store.state.selectedOrganization?.identifier ?? "");
@@ -120,32 +112,4 @@ export const logsForSources = (o: SourcesWindow): RouteLocationRaw | null => {
   if (!values.length || !o.field) return null;
   const window = { from: o.from - LEAD_US, to: o.to ?? o.now ?? nowUs() };
   return routeFor(o.stream_type, o.stream_name, window, { where: inList(o.field, values) });
-};
-
-/** A came-back outage's gap, from the stop to the recovery, so the histogram shows the volume over it. */
-export const logsForGap = (o: SourcesWindow & { to: number }): RouteLocationRaw | null => {
-  if (!isAutoObserveBuild()) return null;
-  const values = [...new Set(o.values.filter(Boolean))];
-  if (!values.length || !o.field) return null;
-  return routeFor(
-    o.stream_type,
-    o.stream_name,
-    { from: o.from, to: o.to },
-    {
-      where: inList(o.field, values),
-    },
-  );
-};
-
-/** A candidate field's values with their counts, for "Choose a field" when a signal cannot be measured yet. */
-export const logsForField = (o: FieldWindow): RouteLocationRaw | null => {
-  if (!isAutoObserveBuild() || !o.field || o.stream_type === "traces") return null;
-  return routeFor(
-    o.stream_type,
-    o.stream_name,
-    { from: o.from, to: o.to },
-    {
-      sql: groupedSql(o.stream_name, o.field),
-    },
-  );
 };

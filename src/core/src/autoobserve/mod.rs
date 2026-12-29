@@ -17,8 +17,10 @@
 
 pub mod causes;
 pub mod incidents;
+mod managed;
 pub mod next_step;
 pub mod ports;
+pub mod self_alerts;
 
 use config::{
     cluster::LOCAL_NODE,

@@ -27,9 +27,8 @@ use o2_enterprise::enterprise::{
 };
 
 use crate::{
-    QueryTracker,
-    datafusion::request::PartitionRequest,
-    work_group::{DeferredLock, acquire_work_group_lock},
+    QueryTracker, datafusion::request::PartitionRequest, utils::AsyncDefer,
+    work_group::QueuedSearch,
 };
 
 /// Counts a leader search as pending, then running once admitted; dropping it uncounts it.
@@ -81,78 +80,132 @@ impl Drop for QueryGauge {
     }
 }
 
-/// A cluster leader search admitted to run: it holds its queue place and node slots and counts
-/// as running until dropped.
+/// A search admitted to run: it holds its queue place and node slots until dropped.
 pub struct Admission {
     /// Milliseconds the search waited in the queue and for node slots.
     pub waited: usize,
-    /// The work group the search runs in; only enterprise picks one.
-    pub work_group: Option<String>,
-    _lock: DeferredLock,
-    _gauge: QueryGauge,
+    /// The work group the search runs in.
+    pub work_group: String,
+    _place: AsyncDefer,
+    _gauge: Option<QueryGauge>,
     #[cfg(feature = "enterprise")]
     _node_slots: Option<NodeSlotGuard>,
 }
 
 impl Admission {
-    /// Waits in the work group queue, then for node slots, until `deadline`, and adds the work
-    /// group to `req`.
-    pub async fn acquire(
+    /// Admits a cluster leader's search, which counts as pending and then running, and adds the
+    /// work group to `req`.
+    pub async fn leader(
         query_tracker: &QueryTracker,
         req: &mut PartitionRequest,
         deadline: Instant,
         nodes: &[Node],
         files: &[&FileId],
     ) -> Result<Self> {
-        let trace_id = query_tracker.trace_id();
         let mut gauge = QueryGauge::pending(&req.org_id);
-        let lock =
-            acquire_work_group_lock(query_tracker, req, deadline, "logs", nodes, files).await?;
-        req.add_work_group(Some(lock.work_group_str.clone()));
-
-        #[cfg(feature = "enterprise")]
-        let work_group = lock.work_group.clone().unwrap_or(WorkGroup::Short);
-        #[cfg(feature = "enterprise")]
-        let (node_slots, slot_wait) =
-            reserve_node_slots(trace_id, nodes, &work_group, deadline).await?;
-        #[cfg(not(feature = "enterprise"))]
-        let slot_wait = 0;
-        let waited = lock.took_wait + slot_wait;
-        log::info!("[trace_id {trace_id}] flight->search: total wait in queue took: {waited} ms");
+        let search = queued_search(query_tracker, req, deadline, "logs");
+        let mut admission = Self::acquire(search, nodes, Some(files), true).await?;
+        req.add_work_group(Some(admission.work_group.clone()));
 
         gauge.mark_running();
+        admission._gauge = Some(gauge);
+        Ok(admission)
+    }
+
+    /// Admits a super cluster follower's search, which takes no node slots, and adds the work
+    /// group to `req`.
+    pub async fn follower(
+        query_tracker: &QueryTracker,
+        req: &mut PartitionRequest,
+        deadline: Instant,
+        nodes: &[Node],
+        files: &[&FileId],
+    ) -> Result<Self> {
+        let search = queued_search(query_tracker, req, deadline, "super_cluster_follower");
+        let admission = Self::acquire(search, nodes, Some(files), false).await?;
+        req.add_work_group(Some(admission.work_group.clone()));
+        Ok(admission)
+    }
+
+    pub async fn promql(search: QueuedSearch<'_>, nodes: &[Node]) -> Result<Self> {
+        Self::acquire(search, nodes, None, true).await
+    }
+
+    async fn acquire(
+        search: QueuedSearch<'_>,
+        nodes: &[Node],
+        files: Option<&[&FileId]>,
+        _takes_node_slots: bool,
+    ) -> Result<Self> {
+        let (trace_id, caller) = (search.query_tracker.trace_id(), search.caller);
+        let start = Instant::now();
+
+        let work_group = search.pick_work_group(nodes, files);
+        let place = search.enter_queue(&work_group).await?;
+        log::info!(
+            "[trace_id {trace_id}] {caller}->search: wait in queue took: {} ms",
+            start.elapsed().as_millis()
+        );
+
+        #[cfg(feature = "enterprise")]
+        let node_slots = if _takes_node_slots {
+            reserve_node_slots(&search, nodes, &work_group).await?
+        } else {
+            None
+        };
+
+        let waited = start.elapsed().as_millis() as usize;
+        log::info!(
+            "[trace_id {trace_id}] {caller}->search: total wait in queue took: {waited} ms, work_group: {work_group}"
+        );
+
         Ok(Self {
             waited,
-            #[cfg(feature = "enterprise")]
-            work_group: Some(work_group.to_string()),
-            #[cfg(not(feature = "enterprise"))]
-            work_group: None,
-            _lock: lock,
-            _gauge: gauge,
+            work_group: work_group.to_string(),
+            _place: place,
+            _gauge: None,
             #[cfg(feature = "enterprise")]
             _node_slots: node_slots,
         })
     }
 }
 
-/// Reserves the search's slots on its nodes when slot admission is on; returns the wait in ms.
+fn queued_search<'a>(
+    query_tracker: &'a QueryTracker,
+    req: &'a PartitionRequest,
+    deadline: Instant,
+    caller: &'a str,
+) -> QueuedSearch<'a> {
+    QueuedSearch {
+        query_tracker,
+        org_id: &req.org_id,
+        user_id: req.user_id.as_deref(),
+        search_type: req.search_event_type.as_ref().and_then(|t| t.parse().ok()),
+        deadline,
+        caller,
+    }
+}
+
+/// Reserves the search's slots on its nodes when slot admission is on.
 #[cfg(feature = "enterprise")]
 async fn reserve_node_slots(
-    trace_id: &str,
+    search: &QueuedSearch<'_>,
     nodes: &[Node],
     work_group: &WorkGroup,
-    deadline: Instant,
-) -> Result<(Option<NodeSlotGuard>, usize)> {
+) -> Result<Option<NodeSlotGuard>> {
     if get_o2_config().work_group.max_nodes_per_query == 0 {
-        return Ok((None, 0));
+        return Ok(None);
     }
 
+    let (trace_id, caller) = (search.query_tracker.trace_id(), search.caller);
     let start = Instant::now();
-    let remaining_ms = deadline.saturating_duration_since(start).as_millis() as u64;
+    let remaining_ms = search.deadline.saturating_duration_since(start).as_millis() as u64;
     let guard = acquire_node_slots(trace_id, nodes, work_group, remaining_ms).await?;
-    let took = start.elapsed().as_millis() as usize;
-    log::info!("[trace_id {trace_id}] flight->search: wait in node slot queue took: {took} ms");
-    Ok((Some(guard), took))
+    log::info!(
+        "[trace_id {trace_id}] {caller}->search: wait in node slot queue took: {} ms",
+        start.elapsed().as_millis()
+    );
+    Ok(Some(guard))
 }
 
 #[cfg(test)]

@@ -38,7 +38,10 @@ use openobserve_mcp::{
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{capabilities, error};
+use super::{
+    capabilities, error,
+    toolset_calls::{self, ToolsetCall},
+};
 
 const FIELD_MAX_CHARS: usize = 256;
 const SPENT_APPROVAL_PREFIX: &str = "/ai_approval_spent/";
@@ -50,6 +53,7 @@ const GRANT_NO_TOOL: &str = "no_tool";
 const GRANT_UNKNOWN_TOOL: &str = "unknown_tool";
 const GRANT_READ_ONLY: &str = "read_only";
 const GRANT_DELETE_NOT_ALWAYS: &str = "delete_not_always";
+const GRANT_DESTRUCTIVE: &str = "destructive";
 const GRANT_NO_MEMBER: &str = "no_member";
 const GRANT_STORE_FAILED: &str = "store_failed";
 
@@ -112,6 +116,13 @@ struct Requested {
     tool: String,
     operation: String,
     scope: &'static str,
+}
+
+/// How a confirmed tool is read: one of OpenObserve's own, or a toolset's.
+#[derive(Debug, Clone)]
+enum GrantClass {
+    Own(ToolClass),
+    Toolset(ToolsetCall),
 }
 
 pub async fn list_grants(
@@ -185,7 +196,19 @@ pub(crate) async fn record_from_confirm(
     resolved: &Value,
     tool: Option<&str>,
 ) -> Option<GrantOutcome> {
-    let requested = match requested(resolved, tool, tools::tool_class) {
+    // Only a grant that is asked for a tool not OpenObserve's own reads the toolsets.
+    let toolset = match tool.map(str::trim) {
+        Some(tool) if asked_scope(resolved).is_some() && tools::tool_class(tool).is_none() => {
+            toolset_calls::classify_for(org_id, user_id, tool).await
+        }
+        _ => None,
+    };
+    let class_of = |tool: &str| {
+        tools::tool_class(tool)
+            .map(GrantClass::Own)
+            .or_else(|| toolset.clone().map(GrantClass::Toolset))
+    };
+    let requested = match requested(resolved, tool, class_of) {
         Ok(Some(requested)) => requested,
         Ok(None) => return None,
         Err((scope, reason)) => {
@@ -220,40 +243,49 @@ pub(crate) async fn record_from_confirm(
 }
 
 /// `Ok(None)` when no grant is asked, else the asked scope and why it is refused; the class is
-/// the server's own.
+/// the server's own. A destructive toolset tool is never granted ahead, in any scope.
 fn requested(
     resolved: &Value,
     tool: Option<&str>,
-    class_of: impl Fn(&str) -> Option<ToolClass>,
+    class_of: impl Fn(&str) -> Option<GrantClass>,
 ) -> Result<Option<Requested>, (&'static str, &'static str)> {
-    let scope = match resolved.get("scope").and_then(Value::as_str) {
-        Some(SCOPE_ALWAYS) => SCOPE_ALWAYS,
-        Some(SCOPE_CHAT) => SCOPE_CHAT,
-        _ => return Ok(None),
-    };
-    if resolved.get("approved").and_then(Value::as_bool) != Some(true) {
+    let Some(scope) = asked_scope(resolved) else {
         return Ok(None);
-    }
+    };
     let Some(tool) = tool
         .map(str::trim)
         .filter(|t| !t.is_empty() && t.chars().count() <= FIELD_MAX_CHARS)
     else {
         return Err((scope, GRANT_NO_TOOL));
     };
-    let Some(class) = class_of(tool) else {
-        return Err((scope, GRANT_UNKNOWN_TOOL));
+    let operation = match class_of(tool) {
+        None => return Err((scope, GRANT_UNKNOWN_TOOL)),
+        Some(GrantClass::Own(class)) if class.read_only => return Err((scope, GRANT_READ_ONLY)),
+        Some(GrantClass::Own(class)) if scope == SCOPE_ALWAYS && class.destructive => {
+            return Err((scope, GRANT_DELETE_NOT_ALWAYS));
+        }
+        Some(GrantClass::Own(class)) => class.operation.to_string(),
+        Some(GrantClass::Toolset(call)) if !call.write => return Err((scope, GRANT_READ_ONLY)),
+        Some(GrantClass::Toolset(call)) if call.destructive => {
+            return Err((scope, GRANT_DESTRUCTIVE));
+        }
+        Some(GrantClass::Toolset(call)) => call.operation(),
     };
-    if class.read_only {
-        return Err((scope, GRANT_READ_ONLY));
-    }
-    if scope == SCOPE_ALWAYS && class.destructive {
-        return Err((scope, GRANT_DELETE_NOT_ALWAYS));
-    }
     Ok(Some(Requested {
         tool: tool.to_string(),
-        operation: class.operation.to_string(),
+        operation,
         scope,
     }))
+}
+
+/// The scope an approved `resolved` frame asks a grant for, if any.
+fn asked_scope(resolved: &Value) -> Option<&'static str> {
+    let scope = match resolved.get("scope").and_then(Value::as_str) {
+        Some(SCOPE_ALWAYS) => SCOPE_ALWAYS,
+        Some(SCOPE_CHAT) => SCOPE_CHAT,
+        _ => return None,
+    };
+    (resolved.get("approved").and_then(Value::as_bool) == Some(true)).then_some(scope)
 }
 
 /// Whether the grant `query` names is still stored for that member, tool and chat.
@@ -416,20 +448,31 @@ mod tests {
     use super::*;
 
     /// The server's reading of the tools these tests name.
-    fn class_of(tool: &str) -> Option<ToolClass> {
+    fn class_of(tool: &str) -> Option<GrantClass> {
         let class = |operation, destructive| ToolClass {
             read_only: false,
             destructive,
             operation,
             telemetry: false,
         };
+        let toolset = |write, destructive| {
+            GrantClass::Toolset(ToolsetCall {
+                id: "ts1".into(),
+                toolset: "github".into(),
+                write,
+                destructive,
+            })
+        };
         match tool {
-            "UpdateDashboard" | "DestroyThing" => Some(class("update", false)),
-            "DeleteAlert" | "BulkCleanup" => Some(class("delete", true)),
-            "SearchSQL" => Some(ToolClass {
+            "UpdateDashboard" | "DestroyThing" => Some(GrantClass::Own(class("update", false))),
+            "DeleteAlert" | "BulkCleanup" => Some(GrantClass::Own(class("delete", true))),
+            "SearchSQL" => Some(GrantClass::Own(ToolClass {
                 read_only: true,
                 ..class("read", false)
-            }),
+            })),
+            "github_create_issue" => Some(toolset(true, false)),
+            "github_delete_repo" => Some(toolset(true, true)),
+            "github_list_issues" => Some(toolset(false, false)),
             _ => None,
         }
     }
@@ -491,6 +534,130 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(granted.operation, "delete");
+    }
+
+    #[test]
+    fn a_toolset_write_is_granted_for_the_chat_or_always_on_its_own_toolset() {
+        for scope in [SCOPE_CHAT, SCOPE_ALWAYS] {
+            let asked = json!({"approved": true, "scope": scope, "operation": "toolset"});
+            assert_eq!(
+                requested(&asked, Some("github_create_issue"), class_of),
+                Ok(Some(Requested {
+                    tool: "github_create_issue".into(),
+                    operation: "toolset:ts1".into(),
+                    scope,
+                })),
+                "{scope}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_destructive_or_read_toolset_tool_is_never_granted() {
+        for scope in [SCOPE_CHAT, SCOPE_ALWAYS] {
+            let asked = json!({"approved": true, "scope": scope});
+            let refused = |reason| Err((scope, reason));
+            assert_eq!(
+                requested(&asked, Some("github_delete_repo"), class_of),
+                refused(GRANT_DESTRUCTIVE),
+                "{scope}"
+            );
+            assert_eq!(
+                requested(&asked, Some("github_list_issues"), class_of),
+                refused(GRANT_READ_ONLY),
+                "{scope}"
+            );
+            assert_eq!(
+                requested(&asked, Some("gitlab_create_issue"), class_of),
+                refused(GRANT_UNKNOWN_TOOL),
+                "{scope}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_confirm_records_a_toolset_grant_only_for_a_known_non_destructive_write() {
+        use infra::table::org_ai_toolsets::{self, OrgToolset};
+        if !super::super::memory::tests::meta_store().await {
+            return;
+        }
+        let org = format!("grants_toolset_{}", config::ider::ksuid());
+        let data = json!({
+            "url": "https://mcp.example.com/mcp",
+            "write_tools": ["create_*", "delete_*"],
+            "destructive_tools": ["delete_*"],
+        });
+        let id = config::ider::ksuid().to_string();
+        org_ai_toolsets::add(OrgToolset {
+            id: id.clone(),
+            org: org.clone(),
+            name: "GitHub".into(),
+            kind: "mcp".into(),
+            description: None,
+            data: Some(data.to_string()),
+            created_by: "a@x".into(),
+            created_at: 1,
+            updated_at: 1,
+            region_only: false,
+            origin_region: None,
+            enabled: true,
+            status_state: None,
+            status_since: None,
+            last_error: None,
+            last_used_at: None,
+        })
+        .await
+        .unwrap();
+        let confirm = async |scope: &str, tool: &str| {
+            let resolved =
+                json!({"type": "confirmation_resolved", "approved": true, "scope": scope});
+            let outcome = record_from_confirm(&org, "s1", "a@x", &resolved, Some(tool)).await;
+            serde_json::to_value(outcome).unwrap()
+        };
+        for scope in ["chat", "always"] {
+            let stored = confirm(scope, "github_create_issue").await;
+            assert_eq!(stored["stored"], json!(true), "{scope}: {stored}");
+            let refused = |reason: &str| json!({"stored": false, "scope": scope, "reason": reason});
+            assert_eq!(
+                confirm(scope, "github_delete_repo").await,
+                refused("destructive")
+            );
+            assert_eq!(
+                confirm(scope, "github_list_issues").await,
+                refused("read_only")
+            );
+            assert_eq!(
+                confirm(scope, "gitlab_create_issue").await,
+                refused("unknown_tool")
+            );
+        }
+        let grants = ai_grants::list(&org, Some("a@x")).await.unwrap();
+        let mut kept: Vec<_> = grants
+            .iter()
+            .map(|g| {
+                (
+                    g.tool.as_str(),
+                    g.operation.as_str(),
+                    g.scope.as_str(),
+                    g.chat_id.as_deref(),
+                )
+            })
+            .collect();
+        kept.sort();
+        let operation = format!("toolset:{id}");
+        assert!(operation.len() <= 128, "fits the operation column");
+        assert_eq!(
+            kept,
+            vec![
+                ("github_create_issue", operation.as_str(), "always", None),
+                (
+                    "github_create_issue",
+                    operation.as_str(),
+                    "chat",
+                    Some("s1")
+                ),
+            ]
+        );
     }
 
     #[test]
