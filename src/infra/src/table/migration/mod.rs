@@ -347,6 +347,8 @@ mod m20261231_000024_add_row_labels_to_alert_incident_alerts;
 mod m20261231_000025_service_streams_id_to_varchar;
 mod m20261231_000026_add_security_entity_evaluations_entity_index;
 mod m20261231_000027_add_soc_metrics_to_alert_incidents;
+mod m20261231_000028_add_scheduler_facts_to_eval_job_states;
+mod m20261231_000029_delete_eval_watermark_kv;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1164,6 +1166,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000025_service_streams_id_to_varchar::Migration),
             Box::new(m20261231_000026_add_security_entity_evaluations_entity_index::Migration),
             Box::new(m20261231_000027_add_soc_metrics_to_alert_incidents::Migration),
+            Box::new(m20261231_000028_add_scheduler_facts_to_eval_job_states::Migration),
+            Box::new(m20261231_000029_delete_eval_watermark_kv::Migration),
         ]
     }
 }
@@ -1381,6 +1385,7 @@ mod tests {
             "m20261231_000026_add_security_entity_evaluations_entity_index",
         ),
         (213, "m20261231_000027_add_soc_metrics_to_alert_incidents"),
+        (214, "m20261231_000029_delete_eval_watermark_kv"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1834,6 +1839,14 @@ mod tests {
             (
                 "m20261218_000001_add_security_case_to_alert_incidents",
                 "m20261231_000027_add_soc_metrics_to_alert_incidents",
+            ),
+            (
+                "m20261020_000001_create_eval_job_states_tables",
+                "m20261231_000028_add_scheduler_facts_to_eval_job_states",
+            ),
+            (
+                "m20251128_000001_create_kv_store_table",
+                "m20261231_000029_delete_eval_watermark_kv",
             ),
         ] {
             assert!(
