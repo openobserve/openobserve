@@ -78,6 +78,13 @@ export class TracesFieldListFixesPage {
     return (process.env.ZO_BASE_URL || "").replace(/\/+$/, "");
   }
 
+  /** The server's `build_type` from the unauthenticated `/config`. */
+  async buildType() {
+    const res = await this.page.request.get(`${this.baseUrl()}/config`);
+    expect(res.ok(), `GET /config: ${res.status()}`).toBe(true);
+    return (await res.json()).build_type;
+  }
+
   /** Opens the Spans view of `stream` over the last 15 minutes with `query` in the editor, in SQL Mode when `sql`. */
   async openSpans(stream, query = "", { sql = false } = {}) {
     const q = query ? `&query=${encodeURIComponent(b64(query))}` : "";

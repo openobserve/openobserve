@@ -339,6 +339,10 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     "B56 (ENT#3759, #18066): a slow Group by can be cancelled and its late answer is not drawn",
     { tag: ["@bug-3759", ...TAGS] },
     async () => {
+      test.skip(
+        (await fl.buildType()) === "opensource",
+        "The search Cancel button is enterprise-only (SearchBar.vue isEnterprise gate)",
+      );
       await fl.openSpans(stream);
       await fl.run();
       await fl.expectSpansFound(SEEDED.total);
