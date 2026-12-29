@@ -31106,6 +31106,7 @@
     "mineTeamsLoadFailed": "Nie udało się wczytać Twoich zespołów",
     "myDeliveriesLoadFailed": "Nie udało się wczytać tego, co do Ciebie wysłano",
     "bulkSnoozeNoTeam": "Nie odroczono wezwań bez zespołu: {count}. Najpierw przekaż je zespołowi. | Nie odroczono wezwań bez zespołu: {count}. Najpierw przekaż je zespołowi.",
+    "bulkSnoozeNobodyLeft": "Nie odroczono wezwań, bo nie ma już kogo wezwać: {count} | Nie odroczono wezwań, bo nie ma już kogo wezwać: {count}",
     "exhaustedBanner": "Nikt nie odpowiedział. Wszystkie kroki wykonano do {time}. Potwierdź, aby je przejąć, albo przekaż je dalej.",
     "holdBanner": "Triage AI sprawdza najpierw · wezwanie w ciągu {n} s",
     "pageNow": "Wezwij teraz",

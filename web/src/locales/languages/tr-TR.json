@@ -31106,6 +31106,7 @@
     "mineTeamsLoadFailed": "Ekipleriniz yüklenemedi",
     "myDeliveriesLoadFailed": "Size gönderilenler yüklenemedi",
     "bulkSnoozeNoTeam": "Ekibi olmayan {count} çağrı ertelenmedi. Önce bir ekibe devredin. | Ekibi olmayan {count} çağrı ertelenmedi. Önce bir ekibe devredin.",
+    "bulkSnoozeNobodyLeft": "Çağrı gönderilecek kimse kalmadığı için {count} çağrı ertelenmedi | Çağrı gönderilecek kimse kalmadığı için {count} çağrı ertelenmedi",
     "exhaustedBanner": "Kimse yanıt vermedi. Tüm kademeler {time} itibarıyla çalıştı. Üstlenmek için onaylayın ya da devredin.",
     "holdBanner": "Yapay Zeka triyajı önce kontrol ediyor · en geç {n} sn içinde çağrı",
     "pageNow": "Şimdi çağır",

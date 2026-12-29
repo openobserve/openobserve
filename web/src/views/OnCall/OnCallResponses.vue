@@ -1781,7 +1781,16 @@ async function bulkSnooze(minutes: number) {
       message: t("oncall.bulkSnoozeNoTeam", { count: teamless }, teamless),
     });
   }
-  const ids = selectedRecords((r) => r.escalating.filter((e) => !!e.team_id));
+  const finished = selectedRecords((r) =>
+    r.escalating.filter((e) => !!e.team_id && ladderFinished(e)),
+  ).length;
+  if (finished) {
+    toast({
+      variant: "warning",
+      message: t("oncall.bulkSnoozeNobodyLeft", { count: finished }, finished),
+    });
+  }
+  const ids = selectedRecords((r) => r.escalating.filter((e) => !!e.team_id && !ladderFinished(e)));
   if (!ids.length) return;
   await runBulk(
     ids,

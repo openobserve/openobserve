@@ -757,11 +757,7 @@ pub fn plan(steps: &[LadderStep], elapsed_micros: i64, already_notified: &[i64])
 
 // ── A rung that woke nobody (03 §9) ──────────────────────────────────────────
 
-/// How many times one rung is tried when every channel errors.
-///
-/// Four, which with the backoff below spans three and a half minutes. Long
-/// enough to sit out an SMTP restart or a DNS blip, short enough that a
-/// provider which is genuinely gone does not hold the ladder still.
+/// How many times one rung is tried: enough to outlast a blip without holding the ladder still.
 pub const MAX_TRANSPORT_ATTEMPTS: u32 = 4;
 
 /// The wait before the first re-send of a rung the transport lost.
@@ -823,23 +819,13 @@ pub enum PageContact {
 }
 
 /// How long to wait before sending a lost rung again: 30 s → 1 m → 2 m.
-/// Doubling, because a later failure means something the first did not: the
-/// first is a blip, the third is close to an outage.
 fn transport_backoff_micros(attempts_made: u32) -> i64 {
     TRANSPORT_BACKOFF_MICROS
         .saturating_mul(1i64 << attempts_made.min(16))
         .min(MAX_TRANSPORT_BACKOFF_MICROS)
 }
 
-/// What the ladder does next, from what the rung achieved and how many times
-/// the transport had already lost it. The try that spends the budget gives the
-/// rung up at once: there is no wait after it, because nothing is sent again.
-///
-/// Only [`RungOutcome::NoRecipients`] consumes the ladder without pausing.
-/// Applying §9's "advance immediately" to a transport failure too is what let
-/// thirty seconds of SMTP retire a P1: every rung read as sent, `elapsed`
-/// walked forward inside one tick, and the record wrote its own "nobody
-/// acknowledged" eleven seconds after it opened.
+/// The ladder's next move; the try that spends the budget gives the rung up at once. [pure]
 pub fn after_rung(outcome: RungOutcome, attempts_made: u32, now: i64) -> AfterRung {
     match outcome {
         RungOutcome::Reached => AfterRung::NextRung,
@@ -1878,9 +1864,7 @@ mod tests {
         );
     }
 
-    /// It has to end: the fourth failed try gives the rung up at once, and the
-    /// ladder carries on at its configured pace, on to `Exhausted`. A stored
-    /// count past the budget gives up too.
+    /// The fourth failed try gives the rung up at once, and so does a stored count past the budget.
     #[test]
     fn test_a_dead_transport_gives_the_rung_up_rather_than_retrying_forever() {
         let now = 5_000;
@@ -1916,7 +1900,6 @@ mod tests {
         assert_eq!(ended, Some(AfterRung::GiveUpRung));
     }
 
-    /// 30 s → 1 m → 2 m, and no further.
     #[test]
     fn test_the_backoff_doubles_and_is_capped() {
         let waits: Vec<i64> = (0..5).map(transport_backoff_micros).collect();

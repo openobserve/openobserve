@@ -1024,8 +1024,6 @@ describe("OnCallResponses", () => {
       expect(cell.querySelectorAll(":scope > span.size-8[aria-hidden='true']").length).toBe(0);
     });
 
-    /// Snoozing only makes sense while the ladder is still climbing, so a
-    /// handled row's menu must not offer it.
     /// The record's own flag answers for a row past the progress cap.
     it.each([
       [
@@ -1092,6 +1090,8 @@ describe("OnCallResponses", () => {
       expect(service.snoozeResponse.mock.calls.map(([call]) => call.response_id)).toEqual(["b"]);
     });
 
+    /// Snoozing only makes sense while the ladder is still climbing, so a
+    /// handled row's menu must not offer it.
     it("offers no snooze once nothing is escalating", async () => {
       const wrapper = await withPages([
         page({ state: "acknowledged", acked_by: "engineer@example.com" }),
@@ -2312,6 +2312,39 @@ describe("OnCallResponses", () => {
         variant: "warning",
         message: "1 page has no team, so it was not snoozed. Hand it off to a team first.",
       });
+    });
+
+    it("leaves a finished page out of a bulk snooze, counting a teamless one only as teamless", async () => {
+      answerProgress((id) => ({
+        fired: [],
+        next_targets: [],
+        next_at: null,
+        exhausted: id !== "a",
+      }));
+      service.snoozeResponse.mockResolvedValue(axiosReply({}));
+      const wrapper = await withPages([
+        page({ id: "a" }),
+        page({ id: "b" }, "al_done"),
+        page({ id: "c", team_id: null }, "al_pay"),
+      ]);
+      vi.mocked(toast).mockClear();
+
+      wrapper
+        .findComponent({ name: "OTable" })
+        .vm.$emit("update:selectedIds", ["alert:al_ckt", "alert:al_done", "alert:al_pay"]);
+      await flushPromises();
+      await wrapper.find('[data-test="oncall-bulk-snooze-30"]').trigger("click");
+      await flushPromises();
+
+      expect(service.snoozeResponse.mock.calls.map(([call]) => call.response_id)).toEqual(["a"]);
+      const warnings = vi
+        .mocked(toast)
+        .mock.calls.map(([shown]) => shown)
+        .filter((shown) => shown.variant === "warning");
+      expect(warnings.map((shown) => shown.message)).toEqual([
+        "1 page has no team, so it was not snoozed. Hand it off to a team first.",
+        "1 page has nobody left to page, so it was not snoozed",
+      ]);
     });
 
     it("snoozes nothing when every selected page has no team", async () => {
