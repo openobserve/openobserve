@@ -74,9 +74,9 @@ export function humanizeElapsed(ms: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
-/** "18:49 GMT+5:30": the viewer's zone, named because the other RCA times are UTC. */
-export const formatRcaLocalClock = (us: number, timezone: string): string =>
-  `${formatTimestampInTimezone(us, "HH:mm", timezone)} ${timezoneAbbr(timezone, new Date(us / 1000))}`;
+/** "18:49 GMT+5:30": the viewer's zone, named because the agent writes its own times in UTC. */
+export const formatRcaLocalClock = (us: number, timezone: string, format = "HH:mm"): string =>
+  `${formatTimestampInTimezone(us, format, timezone)} ${timezoneAbbr(timezone, new Date(us / 1000))}`;
 
 /** "a.rao@acme.io" → "a.rao"; a value without "@" is returned unchanged. */
 export function userLocalPart(user: string): string {

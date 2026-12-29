@@ -258,7 +258,7 @@ describe("RcaVerdictCard", () => {
       const wrapper = mountCard({
         cardState: "investigating",
         stale: true,
-        staleSince: "14:07:04",
+        staleSince: "14:07:04 UTC",
         hasEarlierReport: true,
       });
 
@@ -318,7 +318,7 @@ describe("RcaVerdictCard", () => {
 
       it.each([
         ["a live run", { cardState: "investigating", liveMode: "fresh", hasEarlierReport: true }],
-        ["a stale run", { cardState: "investigating", stale: true, staleSince: "14:07:04" }],
+        ["a stale run", { cardState: "investigating", stale: true, staleSince: "14:07:04 UTC" }],
         ["an analyzed run", { cardState: "analyzed", summary: rcaRunSummary() }],
       ])("never on %s, even with canResume", (_label, props) => {
         const wrapper = mountCard({ ...props, canResume: true });
@@ -356,7 +356,7 @@ describe("RcaVerdictCard", () => {
         "N",
         "rca-stale-banner",
         "text-banner-warning-text",
-        { cardState: "investigating", stale: true, staleSince: "14:07:04" },
+        { cardState: "investigating", stale: true, staleSince: "14:07:04 UTC" },
       ],
       ["M", "rca-reanalyzing-banner", "text-banner-info-text", { cardState: "investigating" }],
       [
@@ -630,6 +630,13 @@ describe("RcaVerdictCard", () => {
         "orders-db pool exhausted · from 09:00 UTC · High confidence",
         "cache eviction storm · Medium confidence",
       ]);
+
+      const inTokyo = mountCard({
+        cardState: "analyzed",
+        summary: rcaRunSummary({ card }),
+        timezone: "Asia/Tokyo",
+      });
+      expect(inTokyo.get('[data-test="rca-verdict-cause"]').text()).toContain("from 18:00 GMT+9");
 
       // Another outcome never lists causes.
       const single = mountCard({

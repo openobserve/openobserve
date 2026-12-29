@@ -31,7 +31,8 @@ import type {
   RcaVerdictDetails,
 } from "@/services/incidents";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import { formatRcaClock } from "@/utils/incidents/rcaThread";
+import { formatTimestampInTimezone } from "@/utils/date";
+import { formatRcaLocalClock } from "@/utils/incidents/rcaCell";
 
 export type RcaPillTone = "ok" | "warn" | "err" | "neutral" | "strong" | "dash" | "warn-dash";
 
@@ -188,15 +189,15 @@ export const RCA_HYPOTHESIS_TONE: Record<RcaHypothesisStatus, RcaPillTone> = {
   blocked: "warn-dash",
 };
 
-/** "14:07:04 UTC · Testing (agent · after a.rao)" for one status change. */
-export function rcaStatusHistoryLine(change: RcaSummaryStatusChange): I18nText {
+/** "14:07:04 GMT+9 · Testing (agent · after a.rao)" for one status change. */
+export function rcaStatusHistoryLine(change: RcaSummaryStatusChange, zone: string): I18nText {
   const actor = change.run_ended
     ? gt("alerts.incidents.rcaSummary.historyActorRunEnded")
     : change.steered_by
       ? gt("alerts.incidents.rcaSummary.historyActorSteered", { author: change.steered_by })
       : gt("alerts.incidents.rcaSummary.historyActorAgent");
   return gt("alerts.incidents.rcaSummary.historyLine", {
-    time: formatRcaClock(change.at),
+    time: formatRcaLocalClock(change.at, zone, "HH:mm:ss"),
     status: rcaHypothesisStatusWord(change.status),
     actor,
   });
@@ -262,13 +263,16 @@ function rcaSignalLabel(signal: RcaSignalClass): I18nText {
   }
 }
 
-/** "14:02–14:35 UTC" from µs, or empty when the entry has no range. */
-export function rcaUtcRange(startUs?: number, endUs?: number): I18nText {
+/** "14:02:11–14:35:00 GMT+9" from µs, or empty when the entry has no range. */
+export function rcaTimeRange(
+  startUs: number | undefined,
+  endUs: number | undefined,
+  zone: string,
+): I18nText {
   if (typeof startUs !== "number" || typeof endUs !== "number") return raw("");
-  return gt("alerts.incidents.rcaSummary.utcRange", {
-    start: formatRcaClock(startUs),
-    end: formatRcaClock(endUs),
-  });
+  return raw(
+    `${formatTimestampInTimezone(startUs, "HH:mm:ss", zone)}–${formatRcaLocalClock(endUs, zone, "HH:mm:ss")}`,
+  );
 }
 
 const rcaObservation = (entry: RcaEvidenceEntry): string | undefined =>

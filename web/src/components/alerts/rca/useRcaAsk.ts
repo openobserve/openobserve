@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { computed } from "vue";
+import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
 import { useStore } from "vuex";
 import type { RcaRunItem } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
@@ -42,6 +43,7 @@ export function useRcaAsk(
 
   // Ask is about the run whose record shows, else the run whose report shows.
   const displayedRunId = computed(() => props.viewedRun?.run_id ?? props.reportRun?.run_id ?? null);
+  const timezone = useViewerTimezone();
   const askRun = computed<RcaRunItem | null>(() => {
     if (threadView.recordSummary) return findRun(threadView.recordSummary.run_id);
     return props.reportText ? findRun(displayedRunId.value) : null;
@@ -53,7 +55,7 @@ export function useRcaAsk(
     const run = askRun.value;
     if (!run) return null;
     const summary = threadView.recordSummary;
-    const runLabel = rcaRunLabel(t, run, rcaRunTime(run.started_at, "UTC"));
+    const runLabel = rcaRunLabel(t, run, rcaRunTime(run.started_at, timezone.value));
     const query = buildRcaAskAttachment({
       incidentId: threadView.analysisId,
       incidentTitle: (props.fromCase ? props.fromCase.title : props.incidentTitle) || null,

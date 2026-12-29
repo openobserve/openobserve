@@ -178,7 +178,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="text-text-secondary m-0 flex list-none flex-col gap-0.5 p-0 ps-35 font-mono text-xs max-md:ps-0 @max-xl/hypotheses:ps-0"
           >
             <li v-for="(change, idx) in hypothesis.history" :key="idx">
-              {{ rcaStatusHistoryLine(change) }}
+              {{ rcaStatusHistoryLine(change, timezone) }}
             </li>
           </ol>
           <RcaEvidenceCard
@@ -207,6 +207,7 @@ import {
   watch,
   type ComponentPublicInstance,
 } from "vue";
+import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import type {
@@ -260,6 +261,7 @@ defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const timezone = useViewerTimezone();
 const baseId = useId();
 const section = ref<ComponentPublicInstance | null>(null);
 

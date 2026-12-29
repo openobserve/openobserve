@@ -22,7 +22,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { alertDetailQuery } from "@/services/alerts.queries";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { gt, raw, type I18nText } from "@/types/i18n";
-import { formatTimestampInTimezone } from "@/utils/date";
+import { rcaRunTime } from "@/components/alerts/rca/rcaRunLabel";
 import { formatBytes } from "@/utils/formatters";
 
 import type {
@@ -228,7 +228,7 @@ async function resolveIncident(id: string, ctx: DeepLinkContext) {
     title: incident.title ?? "",
     severity: incident.severity,
     status: incident.status,
-    ...(run && { runId: run.id, report: run.report, reportLabel: reportLabel(run) }),
+    ...(run && { runId: run.id, report: run.report, reportLabel: reportLabel(run, ctx.timeZone) }),
     ...(firstMs > 0 && {
       window: {
         from: firstMs - INCIDENT_WINDOW_PAD_MS,
@@ -238,13 +238,12 @@ async function resolveIncident(id: string, ctx: DeepLinkContext) {
   });
 }
 
-function reportLabel(run: IncidentReportRun): I18nText {
-  // The run label names UTC, as the analysis tab's run selector does.
-  const time = formatTimestampInTimezone(run.startedAt, "MMM D, HH:mm", "UTC");
+function reportLabel(run: IncidentReportRun, zone: string): I18nText {
+  const time = rcaRunTime(run.startedAt, zone);
   const name =
     run.number === null
-      ? raw(`${time} UTC`)
-      : gt("alerts.incidents.rcaRun.runAt", { number: run.number, time });
+      ? raw(time)
+      : gt("alerts.incidents.rcaLight.runAt", { number: run.number, time });
   return gt("assistant.rca.reportChip", {
     run: name,
     size: raw(formatBytes(new TextEncoder().encode(run.report).length)),

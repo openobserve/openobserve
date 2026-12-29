@@ -233,6 +233,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import { useRouter } from "vue-router";
+import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -248,7 +249,7 @@ import type {
   RcaSummaryHypothesis,
 } from "@/services/incidents";
 import { rcaEvidenceLink, rcaEvidenceQuery } from "@/utils/incidents/rcaEvidenceLinks";
-import { rcaEvidenceKindIcon, rcaEvidenceTitle, rcaUtcRange } from "@/utils/incidents/rcaSummary";
+import { rcaEvidenceKindIcon, rcaEvidenceTitle, rcaTimeRange } from "@/utils/incidents/rcaSummary";
 import AssistantResultTable from "@/components/ai-assistant/evidence/AssistantResultTable.vue";
 import RcaInlineText from "./RcaInlineText.vue";
 import RcaPill from "./RcaPill.vue";
@@ -279,6 +280,7 @@ defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const timezone = useViewerTimezone();
 const router = useRouter();
 
 const link = computed(() => rcaEvidenceLink(props.entry.link, props.org));
@@ -296,11 +298,11 @@ const weightLabel = computed(() =>
     : t("alerts.incidents.rcaSummary.supporting"),
 );
 
-/** "checkout_api · 14:02:11–14:35:00 UTC"; the result summary already carries the query time. */
+/** "checkout_api · 14:02:11–14:35:00 GMT+9"; the result summary already carries the query time. */
 const source = computed(() => {
   const parts: string[] = [];
   if (props.entry.link.streams.length > 0) parts.push(props.entry.link.streams.join(", "));
-  const range = rcaUtcRange(props.entry.link.start_us, props.entry.link.end_us);
+  const range = rcaTimeRange(props.entry.link.start_us, props.entry.link.end_us, timezone.value);
   if (range) parts.push(range);
   return raw(parts.join(" · "));
 });

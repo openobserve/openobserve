@@ -467,7 +467,7 @@ import {
   type RcaPillTone,
   type RcaVerdictView,
 } from "@/utils/incidents/rcaSummary";
-import { formatTimestampInTimezone } from "@/utils/date";
+import { formatRcaLocalClock } from "@/utils/incidents/rcaCell";
 import { rcaBlindSpotRoute } from "@/utils/incidents/rcaEvidenceLinks";
 import { isOrgAdmin } from "@/utils/orgAdmin";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -781,13 +781,13 @@ const belowHeadline = computed<I18nText | null>(() => {
 const causes = computed(() =>
   outcome.value === "multiple_root_causes" ? (card.value?.causes ?? []) : [],
 );
-/** "from 14:02 UTC · Medium confidence"; a cause with no onset shows only its band. */
+/** "from 14:02 GMT+9 · Medium confidence"; a cause with no onset shows only its band. */
 const causeMeta = (cause: RcaSummaryCause): I18nText => {
   const parts: string[] = [];
   if (typeof cause.onset_us === "number") {
     parts.push(
       t("alerts.incidents.rcaSummary.causeOnset", {
-        time: formatTimestampInTimezone(cause.onset_us, "HH:mm", "UTC"),
+        time: formatRcaLocalClock(cause.onset_us, props.timezone),
       }),
     );
   }
@@ -801,7 +801,7 @@ const blindSpotCount = computed(() =>
   partial.value ? (props.summary?.blind_spots.length ?? 0) : 0,
 );
 
-/** "Deploy 4f2c1e · 14:02 UTC (diff not read) (from a.rao)"; null hides the row. */
+/** "Deploy 4f2c1e · 14:02 GMT+9 (diff not read) (from a.rao)"; null hides the row. */
 const suspectText = computed<I18nText | null>(() => {
   const change = card.value?.suspect_change;
   if (!change) return null;
@@ -809,7 +809,7 @@ const suspectText = computed<I18nText | null>(() => {
     t("alerts.incidents.rcaSummary.suspectRef", {
       kind: rcaChangeKindLabel(t, change.kind),
       reference: change.reference,
-      time: formatTimestampInTimezone(change.occurred_at, "HH:mm", "UTC"),
+      time: formatRcaLocalClock(change.occurred_at, props.timezone),
     }),
     ...rcaChangeRemarks(t, change),
   ];
