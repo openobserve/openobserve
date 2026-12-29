@@ -21509,7 +21509,10 @@
           "dimensionNotCounted": "No contado",
           "dimensionNotCountedHint": "Este evaluador no tiene política de comparación en su Configuración de Puntuación, por lo que sus valores se informan pero nunca se juzgan como mejorados o empeorados — y no puede afectar el resultado. Dale una dirección y un umbral para que se tenga en cuenta.",
           "dimensionNoneCompared": "Nada comparado",
-          "dimensionNoneComparedHint": "Ninguna fila fue medida en ambos lados. Una fila que se ejecutó solo en un experimento no tiene de dónde partir, por lo que no cuenta para ninguna dirección."
+          "dimensionNoneComparedHint": "Ninguna fila fue medida en ambos lados. Una fila que se ejecutó solo en un experimento no tiene de dónde partir, por lo que no cuenta para ninguna dirección.",
+          "noHealthyThreshold": "Ninguna de estas puntuaciones tiene un umbral saludable, así que ninguna fila puede juzgarse como empeorada o mejorada.",
+          "noHealthyThresholdDescription": "Un umbral solo se aplica a las puntuaciones registradas con la versión de la configuración de puntuación que lo incluye. Después de definirlo, abre cada evaluador que la use, elige «Usar la última versión» y guarda; luego vuelve a ejecutar los experimentos.",
+          "noHealthyThresholdAction": "Definir un umbral saludable"
         },
         "rowDrawer": {
           "fallbackTitle": "Fila de comparación",
@@ -22793,6 +22796,8 @@
       "authConfigured": "configurada",
       "rangeLabel": "Rango:",
       "healthyLabel": "Saludable:",
+      "scoreConfigVersionOutdated": "Este evaluador registra la versión {current} de la configuración de puntuación. La más reciente es la versión {latest}.",
+      "useLatestScoreConfigVersion": "Usar la última versión",
       "typeLabel": "Tipo:",
       "promptVariablesLabel": "Variables en este prompt:",
       "identitySection": "Identidad",

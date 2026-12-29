@@ -1641,6 +1641,9 @@
           "dimensionRegressed": "7dcfa802d13dd279",
           "dimensionUnchanged": "74aab6a98ddf45dd",
           "input": "36ecb4f8669133ce",
+          "noHealthyThreshold": "e50c7e556a56f537",
+          "noHealthyThresholdAction": "a708e7ac6bddb316",
+          "noHealthyThresholdDescription": "c6c8957a9c2cee3c",
           "noOutcomeDimensions": "2f127b152117d4e8",
           "oneSided": "a83090e433d21399",
           "outcome": "4e80abb5b14656d4",
@@ -28907,6 +28910,7 @@
       "requestBodyLabel": "c5f8246069d60575",
       "requestBodySection": "a9b31e3716c01a6b",
       "saveError": "20354bc384081c3f",
+      "scoreConfigVersionOutdated": "ebf118ce083ba0b0",
       "searchPlaceholder": "b73c243999e70f74",
       "temperatureHelp": "159b6f26f887d3e5",
       "temperatureLabel": "b958ce8b871ab36b",
@@ -28933,6 +28937,7 @@
         "valuePlaceholder": "3ddb8cc8469eed7f"
       },
       "typeLabel": "6cc5ad2e47e3be35",
+      "useLatestScoreConfigVersion": "09ca98731b023314",
       "usedByJob": "489359c854571119",
       "validation": {
         "apiKeyHeaderRequired": "d5b5e9c40333cced",
