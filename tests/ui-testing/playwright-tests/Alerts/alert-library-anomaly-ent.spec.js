@@ -1,4 +1,4 @@
-const { test } = require('../utils/enhanced-baseFixtures.js');
+const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const PageManager = require('../../pages/page-manager.js');
 const testLogger = require('../utils/test-logger.js');
 const {
@@ -70,6 +70,22 @@ test.describe('Alert Library Anomaly Alerts enterprise testcases', () => {
       await lib.expectCardAbsent(scheduled.id);
       await lib.pickAlertType('all');
       await lib.expectCardVisible(scheduled.id);
+    },
+  );
+
+  test(
+    'on a 390px screen the search field stays usable beside the type toggle',
+    { tag: ['@alert-library-anomaly', '@alerts', '@P2', '@all'] },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await lib.openViaUrl();
+      await lib.expectCardVisible(scheduled.id);
+      await lib.expectAlertTypeToggleVisible();
+      expect(await lib.searchWidth()).toBeGreaterThanOrEqual(160);
+
+      await lib.search('PW Scheduled');
+      await lib.expectCardVisible(scheduled.id);
+      await lib.expectCardAbsent(anomalyAlert.id);
     },
   );
 });

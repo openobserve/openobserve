@@ -14593,8 +14593,8 @@
           "sourceLabel": "แนะนำโดย AutoObserve สำหรับ {service}"
         },
         "assistant": {
-          "label": "สร้างด้วย AI",
-          "toast": "ร่างโดย AI จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
+          "label": "สร้างด้วย @:{'brand.autobot'}",
+          "toast": "ร่างโดย @:{'brand.autobot'} จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
         }
       },
       "warnings": {
@@ -15498,7 +15498,9 @@
     },
     "siemDetection": {
       "notice": "การแจ้งเตือนนี้เป็นการตรวจจับของ Security คิวรีของการแจ้งเตือนถูกคอมไพล์จากกฎ Sigma ดังนั้นกฎ สตรีม และกำหนดเวลาจะต้องแก้ไขใน Security ซึ่งช่วยให้กฎและคิวรีสอดคล้องกันเสมอ",
-      "open": "แก้ไขใน Security"
+      "open": "แก้ไขใน Security",
+      "runsInSecurity": "การทำงานของการตรวจจับด้านความปลอดภัยอยู่ใน Security",
+      "openRuns": "เปิดใน Security"
     },
     "form": {
       "warning": {
@@ -16501,6 +16503,9 @@
     "statReady": "พร้อมใช้งาน",
     "statNeedsData": "ยังไม่ได้นำเข้า",
     "statAll": "ทั้งหมด",
+    "statAllDescription": "การแจ้งเตือนทั้งหมดที่ตรงกับตัวกรองอื่นของคุณ",
+    "statReadyDescription": "สตรีมที่การแจ้งเตือนเหล่านี้คิวรีมีอยู่ที่นี่แล้ว",
+    "statNeedsDataDescription": "การแจ้งเตือนเหล่านี้คิวรีสตรีมที่คุณยังไม่ได้ส่งเข้ามา",
     "notIngestedHint": "องค์กรนี้ไม่ได้รับ {stream} การแจ้งเตือนนี้จึงจะไม่มีวันแจ้งเตือน คุณเพิ่มไว้ก่อนได้ และจะเริ่มทำงานเมื่อข้อมูลเข้ามา",
     "alertCount": "การแจ้งเตือน {count} รายการ | การแจ้งเตือน {count} รายการ",
     "noCollectorTitle": "ยังไม่มีรายการใดที่ตรงกับข้อมูลของคุณ",
@@ -16800,7 +16805,6 @@
   },
   "alert_sources": {
     "header": "แหล่งการแจ้งเตือนภายนอก",
-    "subtitle": "ส่งการแจ้งเตือนจาก Grafana, Prometheus Alertmanager หรือเครื่องมือใดก็ได้ที่เรียก webhook ได้ — การแจ้งเตือนจะแสดงที่นี่และเชื่อมโยงเข้ากับเหตุการณ์ขัดข้องโดยอัตโนมัติ",
     "acceptsAnyFormat": "รองรับ webhook ทุกรูปแบบ",
     "revealToken": "แสดง URL เต็ม",
     "hideToken": "ซ่อน URL เต็ม",
@@ -16840,13 +16844,13 @@
     "incidentDestinationHintOncall": "ปลายทางที่จะส่งการแจ้งเตือนเมื่อการแจ้งเตือนของแหล่งที่มานี้สร้างหรือเข้าร่วมเหตุการณ์ขัดข้อง นอกเหนือจากการเรียกเวรประจำการ เว้นว่างไว้เพื่อใช้ค่าเริ่มต้นขององค์กร",
     "noDestinationSet": "ยังไม่ได้ตั้งค่าปลายทางของเหตุการณ์ขัดข้อง",
     "oncallOnly": "เวรประจำการเท่านั้น",
-    "setupStep1Title": "1. สร้าง webhook",
+    "setupStep1Title": "สร้างเว็บฮุก",
     "setupStep1Body": "ใน Grafana, Alertmanager หรือเครื่องมือใดก็ตามที่สามารถ POST JSON ได้ ให้สร้าง contact point / receiver แบบ webhook",
     "setupRemainingStepsHint": "บันทึกแหล่งที่มานี้เพื่อรับ URL และโทเค็น จากนั้นวางลงในการกำหนดค่า webhook ดังกล่าว",
-    "setupStep2Title": "2. วาง URL และโทเค็น",
+    "setupStep2Title": "วาง URL และโทเค็น",
     "setupStep2Body": "จะแสดงด้านล่างเมื่อสร้างแหล่งที่มานี้แล้ว ให้คัดลอกไปยังการกำหนดค่า webhook ของเครื่องมือ",
     "curlLabel": "หรือส่งการแจ้งเตือนทดสอบด้วย curl:",
-    "setupStep3Title": "3. ส่งการแจ้งเตือนทดสอบ",
+    "setupStep3Title": "ส่งการแจ้งเตือนทดสอบ",
     "setupStep3Body": "ยืนยันการเชื่อมต่อตั้งแต่ต้นจนจบ สถานะด้านล่างจะอัปเดตโดยอัตโนมัติ",
     "waitingForEvent": "กำลังรอเหตุการณ์แรก…",
     "connectedFormat": "เชื่อมต่อแล้ว — ตรวจพบรูปแบบ: {format}",
@@ -21701,7 +21705,7 @@
         "title": "ข้อผิดพลาดอันดับสูงสุด",
         "empty": "ไม่มีข้อผิดพลาดในช่วงเวลานี้",
         "loadFailed": "ไม่สามารถโหลดข้อผิดพลาดได้",
-        "noMessage": "ไม่มีข้อความข้อผิดพลาด",
+        "failedSpan": "{span} ล้มเหลว (ไม่มีข้อความข้อผิดพลาด)",
         "columns": {
           "message": "ข้อผิดพลาด",
           "where": "ตำแหน่ง",
@@ -23808,7 +23812,7 @@
     "environments": {
       "newButton": "สภาพแวดล้อมใหม่",
       "capReached": "การตรวจสอบหนึ่งรายการกำหนดเป้าหมายได้สูงสุด {cap} สภาพแวดล้อม",
-      "cardEmpty": "ยังไม่มีสภาพแวดล้อม สร้างได้ที่ การตรวจสอบสังเคราะห์ → สภาพแวดล้อมและตัวแปร",
+      "cardEmpty": "ยังไม่มีสภาพแวดล้อม สร้างได้ที่ การตรวจสอบสังเคราะห์ (Synthetics) → สภาพแวดล้อมและตัวแปร",
       "cardLocked": "เลือกโดยผู้ใช้ที่มีสิทธิ์เข้าถึง คุณเปลี่ยนไม่ได้ การตรวจสอบยังคงรันที่นั่น",
       "cardTitle": "สภาพแวดล้อม",
       "checksCount": "ไม่ได้ใช้ | การตรวจสอบ {count} รายการ | การตรวจสอบ {count} รายการ",
@@ -24019,7 +24023,7 @@
       "hostTarget": "โฮสต์",
       "hostTargetPlaceholder": "example.com หรือ example.com:8443",
       "name": "ชื่อ",
-      "namePlaceholder": "การตรวจสอบเบราว์เซอร์ของฉัน",
+      "namePlaceholder": "การตรวจสอบของฉัน",
       "removeTag": "นำแท็ก {tag} ออก",
       "startingUrl": "URL เริ่มต้น",
       "startingUrlNotOpened": "ไม่ได้เปิด ขั้นตอนแรกจะนำทางไปเอง",
@@ -24027,6 +24031,7 @@
       "tagPlaceholder": "เพิ่มแท็กแล้วกด Enter",
       "tags": "แท็ก",
       "title": "รายละเอียดการตรวจสอบ",
+      "unboundVariables": "{names} ไม่ได้กำหนดไว้ในการตรวจสอบนี้ ในสภาพแวดล้อมของการตรวจสอบนี้ หรือในระดับส่วนกลาง ดังนั้นการทำงานจึงใช้ตามที่เขียนไว้ | {names} ไม่ได้กำหนดไว้ในการตรวจสอบนี้ ในสภาพแวดล้อมของการตรวจสอบนี้ หรือในระดับส่วนกลาง ดังนั้นการทำงานจึงใช้ตามที่เขียนไว้",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -25141,6 +25146,13 @@
     "validation": {
       "locationsRequired": "เลือกตำแหน่งอย่างน้อยหนึ่งรายการ",
       "nameRequired": "ต้องระบุชื่อ",
+      "nameTooLong": "ชื่อยาวเกินไป ใช้ชื่อที่สั้นลง",
+      "targetUrlRequired": "ต้องระบุ URL",
+      "hostRequired": "ต้องระบุโฮสต์",
+      "hostInvalid": "ป้อนโฮสต์หรือ host:port โดยไม่มีโปรโตคอลหรือช่องว่าง",
+      "wholeNumberMin": "ป้อนจำนวนเต็ม {min} หรือมากกว่า",
+      "portInvalid": "ป้อนพอร์ตตั้งแต่ 1 ถึง {max}",
+      "usernameRequired": "ต้องระบุชื่อผู้ใช้",
       "startUrlHostMismatch": "การทดสอบนี้เปิด {host} แต่ขั้นตอนนำทางไปยัง {other}",
       "stepIdReserved": "id ของขั้นตอนนี้สงวนไว้สำหรับ URL เริ่มต้นของการทำงาน",
       "locatorRequired": "เพิ่มตัวระบุตำแหน่งอย่างน้อยหนึ่งรายการ เพื่อให้ขั้นตอนนี้ทราบว่าจะกระทำกับองค์ประกอบใด",
@@ -26815,6 +26827,9 @@
     "newAlert": "การแจ้งเตือนใหม่",
     "overRolling": "ในช่วงเลื่อน {window}",
     "searchPlaceholder": "ค้นหา SLO หรือแท็ก เช่น team:payments",
+    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
+    "searchThisFolder": "โฟลเดอร์นี้",
+    "searchAllFolders": "โฟลเดอร์ทั้งหมด",
     "loadFailed": "โหลด SLO ไม่สำเร็จ",
     "requestFailed": "คำขอล้มเหลว ({code})",
     "saveFailed": "บันทึก SLO ไม่สำเร็จ",
@@ -27136,10 +27151,7 @@
       "minutes": "{count} นาที | {count} นาที",
       "hours": "{count} ชั่วโมง | {count} ชั่วโมง",
       "days": "{count} วัน | {count} วัน"
-    },
-    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
-    "searchThisFolder": "โฟลเดอร์นี้",
-    "searchAllFolders": "โฟลเดอร์ทั้งหมด"
+    }
   },
   "solutionSwitcher": {
     "title": "โซลูชัน",
@@ -36567,19 +36579,19 @@
       "failedReason": "ไม่สามารถทดสอบได้: {reason}"
     },
     "shell": {
-      "aiDescription": "อธิบายรายละเอียด แล้วคุณจะได้ตรวจสอบก่อนบันทึก",
-      "createWithAi": "สร้างด้วย AI",
+      "aiDescription": "อธิบายด้วยคำของคุณเอง จากนั้นตรวจสอบ",
+      "createWithAi": "สร้างด้วย @:{'brand.autobot'}",
       "aiPrompt": "สร้างการแจ้งเตือนที่จะแจ้งเตือนเมื่อ",
-      "dialogTitle": "เริ่มสร้างการแจ้งเตือนใหม่",
-      "libraryDescription": "การแจ้งเตือนสำเร็จรูปที่ตรงกับข้อมูลของคุณ",
-      "formName": "แบบฟอร์ม",
-      "formDescription": "สร้างทีละขั้นตอน",
+      "dialogTitle": "การแจ้งเตือนใหม่",
+      "libraryDescription": "เลือกการแจ้งเตือนสำเร็จรูป",
+      "formName": "สร้างตั้งแต่เริ่มต้น",
+      "formDescription": "เลือกข้อมูลและเงื่อนไขด้วยตนเอง",
       "anotherWay": "เริ่มด้วยวิธีอื่น",
       "resume": "ดำเนินการต่อ",
       "draftWaiting": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึก",
       "draftWaitingSince": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึกตั้งแต่ {date}",
       "addSelected": "เพิ่มการแจ้งเตือน {count} รายการ | เพิ่มการแจ้งเตือน {count} รายการ",
-      "library": "คลัง"
+      "library": "สร้างจากคลัง"
     },
     "library": {
       "detailApply": "นำไปใช้กับแบบฟอร์ม",

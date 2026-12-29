@@ -14595,8 +14595,8 @@
           "sourceLabel": "Von AutoObserve für {service} vorgeschlagen"
         },
         "assistant": {
-          "label": "Mit KI erstellen",
-          "toast": "Von KI aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
+          "label": "Mit @:{'brand.autobot'} erstellen",
+          "toast": "Von @:{'brand.autobot'} aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
         }
       },
       "warnings": {
@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Dieser Alert ist eine Security-Erkennung. Seine Abfrage wird aus der Sigma-Regel kompiliert, daher werden Regel, Stream und Zeitplan in Security bearbeitet, damit Regel und Abfrage übereinstimmen.",
-      "open": "In Security bearbeiten"
+      "open": "In Security bearbeiten",
+      "runsInSecurity": "Läufe für Security-Erkennungen befinden sich unter Security.",
+      "openRuns": "In Security öffnen"
     },
     "form": {
       "warning": {
@@ -16503,6 +16505,9 @@
     "statReady": "Einsatzbereit",
     "statNeedsData": "Nicht erfasst",
     "statAll": "Alle",
+    "statAllDescription": "Alle Alarme, die zu Ihren übrigen Filtern passen.",
+    "statReadyDescription": "Die von diesen Alarmen abgefragten Streams sind hier bereits vorhanden.",
+    "statNeedsDataDescription": "Diese Alarme fragen Streams ab, die Sie noch nicht senden.",
     "notIngestedHint": "Diese Organisation empfängt {stream} nicht, daher würde dieser Alarm nie ausgelöst. Fügen Sie ihn trotzdem hinzu, und er funktioniert, sobald die Daten eintreffen.",
     "alertCount": "{count} Alarm | {count} Alarme",
     "noCollectorTitle": "Hier passt noch nichts zu Ihren Daten.",
@@ -16802,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Externe Alarmquellen",
-    "subtitle": "Senden Sie Alarme von Grafana, Prometheus Alertmanager oder jedem Tool, das einen Webhook aufrufen kann – sie werden hier angezeigt und automatisch mit Vorfällen verknüpft.",
     "acceptsAnyFormat": "akzeptiert jedes Webhook-Format",
     "revealToken": "Vollständige URL anzeigen",
     "hideToken": "Vollständige URL ausblenden",
@@ -16842,13 +16846,13 @@
     "incidentDestinationHintOncall": "Wohin Benachrichtigungen zusätzlich zum On-Call-Paging gehen, wenn Alarme dieser Quelle einen Vorfall erstellen oder sich ihm anschließen. Leer lassen, um den Org-Standard zu verwenden.",
     "noDestinationSet": "Kein Ziel für Vorfälle festgelegt",
     "oncallOnly": "Nur On-Call",
-    "setupStep1Title": "1. Webhook erstellen",
+    "setupStep1Title": "Webhook erstellen",
     "setupStep1Body": "Erstellen Sie in Grafana, Alertmanager oder einem beliebigen Tool, das JSON POSTen kann, einen Webhook-Kontaktpunkt / Empfänger.",
     "setupRemainingStepsHint": "Speichern Sie diese Quelle, um ihre URL und ihr Token zu erhalten, und fügen Sie sie dann in die Webhook-Konfiguration ein.",
-    "setupStep2Title": "2. URL und Token einfügen",
+    "setupStep2Title": "URL und Token einfügen",
     "setupStep2Body": "Wird unten angezeigt, sobald diese Quelle erstellt wurde – kopieren Sie es in die Webhook-Konfiguration Ihres Tools.",
     "curlLabel": "Oder senden Sie einen Testalarm mit curl:",
-    "setupStep3Title": "3. Testalarm senden",
+    "setupStep3Title": "Testalarm senden",
     "setupStep3Body": "Bestätigt die End-to-End-Verkabelung. Der Status unten wird automatisch aktualisiert.",
     "waitingForEvent": "Warten auf das erste Ereignis…",
     "connectedFormat": "Verbunden — Format erkannt: {format}",
@@ -21703,7 +21707,7 @@
         "title": "Top-Fehler",
         "empty": "Keine Fehler in diesem Zeitfenster",
         "loadFailed": "Fehler konnten nicht geladen werden",
-        "noMessage": "Keine Fehlermeldung",
+        "failedSpan": "{span} fehlgeschlagen (kein Fehlertext)",
         "columns": {
           "message": "Fehler",
           "where": "Wo",
@@ -23810,7 +23814,7 @@
     "environments": {
       "newButton": "Neue Umgebung",
       "capReached": "Ein Check kann höchstens {cap} Umgebungen abdecken.",
-      "cardEmpty": "Noch keine Umgebungen. Erstellen Sie sie unter Synthetics → Variablen.",
+      "cardEmpty": "Noch keine Umgebungen. Erstellen Sie sie unter Synthetics → Umgebungen & Variablen.",
       "cardLocked": "Von einem Benutzer mit Zugriff ausgewählt. Sie können das nicht ändern — der Check wird dort weiter ausgeführt.",
       "cardTitle": "Umgebungen",
       "checksCount": "Ungenutzt | {count} Check | {count} Checks",
@@ -24021,7 +24025,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com oder example.com:8443",
       "name": "Name",
-      "namePlaceholder": "Mein Browser-Check",
+      "namePlaceholder": "Mein Check",
       "removeTag": "Tag {tag} entfernen",
       "startingUrl": "Start-URL",
       "startingUrlNotOpened": "Nicht geöffnet — der erste Schritt navigiert.",
@@ -24029,6 +24033,7 @@
       "tagPlaceholder": "Tag hinzufügen und Enter drücken",
       "tags": "Tags",
       "title": "Prüfungsdetails",
+      "unboundVariables": "{names} ist in diesem Check, seinen Umgebungen oder global nicht definiert, daher verwenden Läufe die Angabe so wie geschrieben. | {names} sind in diesem Check, seinen Umgebungen oder global nicht definiert, daher verwenden Läufe die Angaben so wie geschrieben.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -25143,6 +25148,13 @@
     "validation": {
       "locationsRequired": "Wählen Sie mindestens einen Standort aus",
       "nameRequired": "Name ist erforderlich",
+      "nameTooLong": "Name ist zu lang. Verwenden Sie einen kürzeren Namen",
+      "targetUrlRequired": "URL ist erforderlich",
+      "hostRequired": "Host ist erforderlich",
+      "hostInvalid": "Geben Sie einen Host oder Host:Port ohne Protokoll oder Leerzeichen ein",
+      "wholeNumberMin": "Geben Sie eine ganze Zahl mit mindestens {min} ein",
+      "portInvalid": "Geben Sie einen Port von 1 bis {max} ein",
+      "usernameRequired": "Benutzername ist erforderlich",
       "startUrlHostMismatch": "Dieser Test öffnet {host}, aber seine Schritte navigieren zu {other}.",
       "stepIdReserved": "Diese Schritt-Id ist für die Start-URL des Laufs reserviert",
       "locatorRequired": "Fügen Sie mindestens einen Locator hinzu, damit dieser Schritt weiß, auf welches Element er einwirken soll.",
@@ -26817,6 +26829,9 @@
     "newAlert": "Neuer Alarm",
     "overRolling": "über gleitende {window}",
     "searchPlaceholder": "SLO oder Tag suchen, z. B. team:payments",
+    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
+    "searchThisFolder": "Dieser Ordner",
+    "searchAllFolders": "Alle Ordner",
     "loadFailed": "SLOs konnten nicht geladen werden",
     "requestFailed": "Anfrage fehlgeschlagen ({code})",
     "saveFailed": "Das SLO konnte nicht gespeichert werden",
@@ -27138,10 +27153,7 @@
       "minutes": "{count} Minute | {count} Minuten",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage"
-    },
-    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
-    "searchThisFolder": "Dieser Ordner",
-    "searchAllFolders": "Alle Ordner"
+    }
   },
   "solutionSwitcher": {
     "title": "Lösung",
@@ -36569,19 +36581,19 @@
       "failedReason": "Test nicht möglich: {reason}"
     },
     "shell": {
-      "aiDescription": "Beschreiben Sie ihn; Sie prüfen ihn, bevor er gespeichert wird",
-      "createWithAi": "Mit KI erstellen",
+      "aiDescription": "Beschreiben Sie es in eigenen Worten und prüfen Sie es dann",
+      "createWithAi": "Mit @:{'brand.autobot'} erstellen",
       "aiPrompt": "Erstellen Sie einen Alarm, der auslöst, wenn",
-      "dialogTitle": "Neuen Alarm starten",
-      "libraryDescription": "Fertige Alarme, die zu Ihren Daten passen",
-      "formName": "Das Formular",
-      "formDescription": "Schritt für Schritt erstellen",
+      "dialogTitle": "Neuer Alarm",
+      "libraryDescription": "Wählen Sie einen fertigen Alarm",
+      "formName": "Von Grund auf erstellen",
+      "formDescription": "Wählen Sie Daten und Bedingungen selbst",
       "anotherWay": "Anders starten",
       "resume": "Fortsetzen",
       "draftWaiting": "Sie haben einen ungespeicherten neuen Alarm.",
       "draftWaitingSince": "Sie haben einen ungespeicherten neuen Alarm vom {date}.",
       "addSelected": "{count} Alarm hinzufügen | {count} Alarme hinzufügen",
-      "library": "Bibliothek"
+      "library": "Aus Bibliothek erstellen"
     },
     "library": {
       "detailApply": "Auf Formular anwenden",

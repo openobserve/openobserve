@@ -14595,8 +14595,8 @@
           "sourceLabel": "Sugerido pelo AutoObserve para {service}"
         },
         "assistant": {
-          "label": "Criar com IA",
-          "toast": "Redigido por IA a partir de “{sourceLabel}”. Nada é guardado até que guarde."
+          "label": "Criar com o @:{'brand.autobot'}",
+          "toast": "Redigido pelo @:{'brand.autobot'} a partir de “{sourceLabel}”. Nada é guardado até que guarde."
         }
       },
       "warnings": {
@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Este alerta é uma deteção de Segurança. A consulta é compilada a partir da regra Sigma, por isso a regra, o stream e o agendamento são editados em Segurança, que mantém a regra e a consulta alinhadas.",
-      "open": "Editar em Segurança"
+      "open": "Editar em Segurança",
+      "runsInSecurity": "As execuções das deteções de Segurança estão em Segurança.",
+      "openRuns": "Abrir em Segurança"
     },
     "form": {
       "warning": {
@@ -16503,6 +16505,9 @@
     "statReady": "Pronto para usar",
     "statNeedsData": "Não ingerido",
     "statAll": "Todos",
+    "statAllDescription": "Todos os alertas que correspondem aos seus outros filtros.",
+    "statReadyDescription": "Os streams consultados por estes alertas já existem aqui.",
+    "statNeedsDataDescription": "Estes alertas consultam streams que ainda não está a enviar.",
     "notIngestedHint": "Esta organização não está a receber {stream}, por isso este alerta nunca dispararia. Adicione-o mesmo assim e começará a funcionar quando os dados chegarem.",
     "alertCount": "{count} alerta | {count} alertas",
     "noCollectorTitle": "Ainda nada aqui corresponde aos seus dados",
@@ -16802,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Fontes de alerta externas",
-    "subtitle": "Envie alertas do Grafana, Prometheus Alertmanager ou qualquer ferramenta que possa chamar um webhook — aparecerão aqui e serão correlacionados em Incidentes automaticamente.",
     "acceptsAnyFormat": "aceita qualquer formato de webhook",
     "revealToken": "Revelar URL completo",
     "hideToken": "Ocultar URL completo",
@@ -16842,13 +16846,13 @@
     "incidentDestinationHintOncall": "Para onde as notificações vão, além do aviso On-Call, quando os alertas desta fonte criam ou entram num incidente. Deixe vazio para usar o padrão da organização.",
     "noDestinationSet": "Nenhum destino de incidente definido",
     "oncallOnly": "Apenas On-Call",
-    "setupStep1Title": "1. Crie um webhook",
+    "setupStep1Title": "Criar um webhook",
     "setupStep1Body": "No Grafana, Alertmanager ou qualquer ferramenta que possa enviar JSON via POST, crie um ponto de contacto / recetor de webhook.",
     "setupRemainingStepsHint": "Guarde esta fonte para obter o seu URL e token e cole-os na configuração do webhook.",
-    "setupStep2Title": "2. Cole o URL e o token",
+    "setupStep2Title": "Cole o URL e o token",
     "setupStep2Body": "Exibido abaixo quando esta fonte for criada — copie-o para a configuração do webhook da sua ferramenta.",
     "curlLabel": "Ou envie um alerta de teste com curl:",
-    "setupStep3Title": "3. Enviar um alerta de teste",
+    "setupStep3Title": "Enviar um alerta de teste",
     "setupStep3Body": "Confirma a integração de ponta a ponta. O estado abaixo é atualizado automaticamente.",
     "waitingForEvent": "A aguardar o primeiro evento…",
     "connectedFormat": "Ligado — formato detetado: {format}",
@@ -21703,7 +21707,7 @@
         "title": "Principais erros",
         "empty": "Sem erros neste intervalo",
         "loadFailed": "Não foi possível carregar os erros",
-        "noMessage": "Sem mensagem de erro",
+        "failedSpan": "{span} falhou (sem texto de erro)",
         "columns": {
           "message": "Erro",
           "where": "Onde",
@@ -23810,7 +23814,7 @@
     "environments": {
       "newButton": "Novo ambiente",
       "capReached": "Uma verificação pode ter como alvo no máximo {cap} ambientes.",
-      "cardEmpty": "Ainda não há ambientes. Crie-os em Sintéticos → Variáveis.",
+      "cardEmpty": "Ainda não existem ambientes. Crie-os em Sintéticos → Ambientes e variáveis.",
       "cardLocked": "Selecionado por um utilizador com acesso. Não pode alterá-lo — a verificação continua a ser executada lá.",
       "cardTitle": "Ambientes",
       "checksCount": "Não usado | {count} verificação | {count} verificações",
@@ -24021,7 +24025,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com ou example.com:8443",
       "name": "Nome",
-      "namePlaceholder": "A minha verificação de navegador",
+      "namePlaceholder": "A minha verificação",
       "removeTag": "Remover tag {tag}",
       "startingUrl": "URL inicial",
       "startingUrlNotOpened": "Não aberto — o primeiro passo navega.",
@@ -24029,6 +24033,7 @@
       "tagPlaceholder": "Adicione uma tag e prima Enter",
       "tags": "Tags",
       "title": "Detalhes da verificação",
+      "unboundVariables": "{names} não está definido nesta verificação, nos respetivos ambientes nem a nível global, pelo que as execuções o usam tal como está escrito. | {names} não estão definidos nesta verificação, nos respetivos ambientes nem a nível global, pelo que as execuções os usam tal como estão escritos.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -25143,6 +25148,13 @@
     "validation": {
       "locationsRequired": "Selecione pelo menos um local",
       "nameRequired": "O nome é obrigatório",
+      "nameTooLong": "O nome é demasiado longo. Utilize um nome mais curto",
+      "targetUrlRequired": "O URL é obrigatório",
+      "hostRequired": "O host é obrigatório",
+      "hostInvalid": "Introduza um host ou host:port, sem protocolo nem espaços",
+      "wholeNumberMin": "Introduza um número inteiro, {min} ou mais",
+      "portInvalid": "Introduza uma porta de 1 a {max}",
+      "usernameRequired": "O nome de utilizador é obrigatório",
       "startUrlHostMismatch": "Este teste abre {host}, mas os seus passos navegam para {other}.",
       "stepIdReserved": "Este id de passo está reservado para o URL inicial da execução",
       "locatorRequired": "Adicione pelo menos um localizador para que esta etapa saiba sobre que elemento agir",
@@ -26817,6 +26829,9 @@
     "newAlert": "Novo alerta",
     "overRolling": "em janela contínua de {window}",
     "searchPlaceholder": "Pesquisar SLO ou tag, ex.: team:payments",
+    "searchAllFoldersPlaceholder": "Pesquisar SLO ou etiqueta em todas as pastas",
+    "searchThisFolder": "Esta pasta",
+    "searchAllFolders": "Todas as pastas",
     "loadFailed": "Não foi possível carregar SLOs",
     "requestFailed": "Falha no pedido ({code})",
     "saveFailed": "Não foi possível guardar o SLO",
@@ -27138,10 +27153,7 @@
       "minutes": "{count} minuto | {count} minutos",
       "hours": "{count} hora | {count} horas",
       "days": "{count} dia | {count} dias"
-    },
-    "searchAllFoldersPlaceholder": "Pesquisar SLO ou etiqueta em todas as pastas",
-    "searchThisFolder": "Esta pasta",
-    "searchAllFolders": "Todas as pastas"
+    }
   },
   "solutionSwitcher": {
     "title": "Solução",
@@ -36569,19 +36581,19 @@
       "failedReason": "Não foi possível testar: {reason}"
     },
     "shell": {
-      "aiDescription": "Descreva-o; reveja antes de guardar",
-      "createWithAi": "Criar com IA",
+      "aiDescription": "Descreva-o por palavras suas e depois reveja-o",
+      "createWithAi": "Criar com o @:{'brand.autobot'}",
       "aiPrompt": "Crie um alerta que dispare quando",
-      "dialogTitle": "Criar um novo alerta",
-      "libraryDescription": "Alertas prontos a usar que correspondem aos seus dados",
-      "formName": "O formulário",
-      "formDescription": "Construa-o passo a passo",
+      "dialogTitle": "Novo alerta",
+      "libraryDescription": "Escolha um alerta já pronto",
+      "formName": "Criar de raiz",
+      "formDescription": "Escolha os dados e as condições por si próprio",
       "anotherWay": "Começar de outra forma",
       "resume": "Retomar",
       "draftWaiting": "Tem um novo alerta não guardado.",
       "draftWaitingSince": "Tem um novo alerta não guardado de {date}.",
       "addSelected": "Adicionar {count} alerta | Adicionar {count} alertas",
-      "library": "Biblioteca"
+      "library": "Criar a partir da biblioteca"
     },
     "library": {
       "detailApply": "Aplicar ao formulário",

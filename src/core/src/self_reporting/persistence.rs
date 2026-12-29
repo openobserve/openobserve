@@ -22,7 +22,7 @@ use config::{
         self_reporting::{
             ReportingData, RowKind,
             redaction::{EvidenceScope, GapReason, REDACTION_EVIDENCE_STREAM, RedactionEvidence},
-            usage::{ERROR_STREAM, TRIGGERS_STREAM, TriggerData},
+            usage::{ERROR_STREAM, SIEM_TRIGGERS_STREAM, TRIGGERS_STREAM, TriggerData},
         },
         stream::{StreamParams, StreamType},
     },
@@ -58,23 +58,38 @@ struct BufferedData {
 }
 
 /// Every trigger goes to each additional org; an org's own triggers also go to its own stream.
+/// `siem` runs go only to their own org's SIEM stream.
 pub(super) fn split_triggers(
     triggers: Vec<json::Value>,
     additional_orgs: &[String],
     own: HashMap<String, Vec<json::Value>>,
+    siem: HashMap<String, Vec<json::Value>>,
 ) -> Vec<PendingWrite> {
     let all = Arc::new(triggers);
-    let stream = |org: &str| Destination::Stream {
+    let stream = |org: &str, stream: &str| Destination::Stream {
         org: org.to_string(),
-        stream: TRIGGERS_STREAM.to_string(),
+        stream: stream.to_string(),
+    };
+    let write = |org: &str, name: &str, values: Arc<Vec<json::Value>>| {
+        PendingWrite::new(RowKind::Trigger, stream(org, name), values)
     };
     additional_orgs
         .iter()
-        .map(|org| PendingWrite::new(RowKind::Trigger, stream(org), all.clone()))
-        .chain(own.into_iter().map(|(org, values)| {
-            PendingWrite::new(RowKind::Trigger, stream(&org), Arc::new(values))
-        }))
+        .map(|org| write(org, TRIGGERS_STREAM, all.clone()))
+        .chain(
+            own.into_iter()
+                .map(|(org, values)| write(&org, TRIGGERS_STREAM, Arc::new(values))),
+        )
+        .chain(
+            siem.into_iter()
+                .map(|(org, values)| write(&org, SIEM_TRIGGERS_STREAM, Arc::new(values))),
+        )
         .collect()
+}
+
+/// A SIEM detection run, which only Security readers of its own org may see.
+fn is_siem_run(trigger: &json::Value) -> bool {
+    trigger.get("siem").and_then(json::Value::as_bool) == Some(true)
 }
 
 fn collect_additional_reporting_orgs(configured: &str) -> Vec<String> {
@@ -153,12 +168,15 @@ async fn plan_buffered_data(thread_id: usize, buffered: Vec<ReportingData>) -> V
 async fn plan_triggers(triggers: Vec<json::Value>) -> Vec<PendingWrite> {
     let additional_reporting_orgs =
         collect_additional_reporting_orgs(&get_config().common.additional_reporting_orgs);
+    let (siem, triggers): (Vec<_>, Vec<_>) = triggers.into_iter().partition(is_siem_run);
     let own = if super::ingestion::reporting_mode() != "remote" {
         own_org_triggers(&triggers, &additional_reporting_orgs).await
     } else {
         HashMap::new()
     };
-    split_triggers(triggers, &additional_reporting_orgs, own)
+    // Security data stays in the alert's org, whatever the reporting mode or extra orgs say.
+    let siem = own_org_triggers(&siem, &[]).await;
+    split_triggers(triggers, &additional_reporting_orgs, own, siem)
 }
 
 /// Each org's own triggers, for orgs the additional-org fan-out does not already cover.
@@ -326,6 +344,83 @@ mod tests {
         assert!(orgs.iter().any(|i| i == "default"));
         assert!(orgs.iter().any(|i| i == META_ORG_ID));
         assert!(!orgs.iter().any(|i| i == "other"));
+    }
+
+    fn written(writes: &[PendingWrite]) -> Vec<(String, String, Vec<String>)> {
+        let mut out: Vec<_> = writes
+            .iter()
+            .map(|w| match &w.destination {
+                Destination::Stream { org, stream } => (
+                    org.clone(),
+                    stream.clone(),
+                    w.rows
+                        .iter()
+                        .map(|r| r["key"].as_str().unwrap_or_default().to_string())
+                        .collect(),
+                ),
+                other => panic!("unexpected destination {other:?}"),
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[tokio::test]
+    async fn siem_runs_go_only_to_their_own_orgs_siem_stream() {
+        let run = |org: &str, key: &str, siem: Option<bool>| {
+            let mut row = json::to_value(TriggerData {
+                org: org.to_string(),
+                key: key.to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+            if let Some(siem) = siem {
+                row["siem"] = json::json!(siem);
+            }
+            row
+        };
+        let triggers = vec![
+            run("acme", "ops", None),
+            run("acme", "rule", Some(true)),
+            run("acme", "plain", Some(false)),
+            run("extra", "extra_rule", Some(true)),
+        ];
+        let additional = vec![META_ORG_ID.to_string(), "extra".to_string()];
+        let (siem, shared): (Vec<_>, Vec<_>) = triggers.into_iter().partition(is_siem_run);
+        let own = own_org_triggers(&shared, &additional).await;
+        let siem = own_org_triggers(&siem, &[]).await;
+        let writes = written(&split_triggers(shared, &additional, own, siem));
+        let strings = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            writes,
+            vec![
+                (
+                    "_meta".to_string(),
+                    TRIGGERS_STREAM.to_string(),
+                    strings(&["ops", "plain"])
+                ),
+                (
+                    "acme".to_string(),
+                    SIEM_TRIGGERS_STREAM.to_string(),
+                    strings(&["rule"])
+                ),
+                (
+                    "acme".to_string(),
+                    TRIGGERS_STREAM.to_string(),
+                    strings(&["ops", "plain"])
+                ),
+                (
+                    "extra".to_string(),
+                    SIEM_TRIGGERS_STREAM.to_string(),
+                    strings(&["extra_rule"])
+                ),
+                (
+                    "extra".to_string(),
+                    TRIGGERS_STREAM.to_string(),
+                    strings(&["ops", "plain"])
+                ),
+            ]
+        );
     }
 
     #[test]

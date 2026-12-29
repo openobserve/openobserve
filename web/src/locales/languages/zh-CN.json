@@ -14595,8 +14595,8 @@
           "sourceLabel": "由 AutoObserve 为 {service} 推荐"
         },
         "assistant": {
-          "label": "用 AI 创建",
-          "toast": "由 AI 根据“{sourceLabel}”起草。在您保存之前不会保存任何内容。"
+          "label": "使用 @:{'brand.autobot'} 创建",
+          "toast": "由 @:{'brand.autobot'} 根据“{sourceLabel}”起草。在您保存之前不会保存任何内容。"
         }
       },
       "warnings": {
@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "此告警是一个安全检测。其查询由 Sigma 规则编译而来，因此规则、数据流和计划需在安全模块中编辑，以保持规则与查询一致。",
-      "open": "在安全模块中编辑"
+      "open": "在安全模块中编辑",
+      "runsInSecurity": "Security 检测的运行记录位于 Security 中。",
+      "openRuns": "在 Security 中打开"
     },
     "form": {
       "warning": {
@@ -16503,6 +16505,9 @@
     "statReady": "可立即使用",
     "statNeedsData": "未摄取",
     "statAll": "全部",
+    "statAllDescription": "符合其他筛选条件的所有告警。",
+    "statReadyDescription": "这些告警查询的数据流在此已存在。",
+    "statNeedsDataDescription": "这些告警查询的数据流您尚未发送。",
     "notIngestedHint": "此组织未接收 {stream}，因此此告警永远不会触发。仍要添加，数据到达后它将开始工作。",
     "alertCount": "{count} 个告警 | {count} 个告警",
     "noCollectorTitle": "这里还没有与你的数据匹配的内容",
@@ -16802,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "外部告警源",
-    "subtitle": "发送来自 Grafana、Prometheus Alertmanager 或任何可调用 webhook 的工具的告警——它们将显示在此处，并自动关联到事件中。",
     "acceptsAnyFormat": "接受任何 webhook 格式",
     "revealToken": "显示完整 URL",
     "hideToken": "隐藏完整 URL",
@@ -16842,13 +16846,13 @@
     "incidentDestinationHintOncall": "当此源的告警创建或加入事件时，除 On-Call 呼叫外，通知还会发送到哪里。留空以使用组织默认。",
     "noDestinationSet": "未设置事件目标",
     "oncallOnly": "仅 On-Call",
-    "setupStep1Title": "1. 创建 webhook",
+    "setupStep1Title": "创建 Webhook",
     "setupStep1Body": "在 Grafana、Alertmanager 或任何可以 POST JSON 的工具中，创建一个 webhook 联系点/接收器。",
     "setupRemainingStepsHint": "保存此源以获取其 URL 和令牌，然后将它们粘贴到该 webhook 配置中。",
-    "setupStep2Title": "2. 粘贴 URL 和令牌",
+    "setupStep2Title": "粘贴 URL 和令牌",
     "setupStep2Body": "创建此源后将在下方显示——将其复制到您工具的 webhook 配置中。",
     "curlLabel": "或使用 curl 发送测试告警：",
-    "setupStep3Title": "3. 发送测试告警",
+    "setupStep3Title": "发送测试告警",
     "setupStep3Body": "确认端到端连接。下方状态将自动更新。",
     "waitingForEvent": "正在等待第一个事件…",
     "connectedFormat": "已连接 — 检测到格式：{format}",
@@ -21703,7 +21707,7 @@
         "title": "热门错误",
         "empty": "此时间窗口内没有错误",
         "loadFailed": "无法加载错误",
-        "noMessage": "无错误消息",
+        "failedSpan": "{span} 失败（无错误文本）",
         "columns": {
           "message": "错误",
           "where": "位置",
@@ -23810,7 +23814,7 @@
     "environments": {
       "newButton": "新建环境",
       "capReached": "一个检查最多可作用于 {cap} 个环境。",
-      "cardEmpty": "暂无环境。请在“合成监控 → 变量”中创建。",
+      "cardEmpty": "尚无环境。请在 合成监控 → 环境与变量 下创建。",
       "cardLocked": "由有权限的用户选定。您无法更改——检查会继续在该环境中运行。",
       "cardTitle": "环境",
       "checksCount": "未使用 | {count} 个检查 | {count} 个检查",
@@ -24021,7 +24025,7 @@
       "hostTarget": "主机",
       "hostTargetPlaceholder": "example.com 或 example.com:8443",
       "name": "名称",
-      "namePlaceholder": "我的浏览器检查",
+      "namePlaceholder": "我的检查",
       "removeTag": "删除标签 {tag}",
       "startingUrl": "起始 URL",
       "startingUrlNotOpened": "未打开 — 第一步执行导航。",
@@ -24029,6 +24033,7 @@
       "tagPlaceholder": "添加标签并按回车",
       "tags": "标签",
       "title": "检查详情",
+      "unboundVariables": "未在此检查、其环境或全局中定义 {names}，因此运行时会按原样使用。 | 未在此检查、其环境或全局中定义 {names}，因此运行时会按原样使用。",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -25143,6 +25148,13 @@
     "validation": {
       "locationsRequired": "至少选择一个位置",
       "nameRequired": "名称是必填项",
+      "nameTooLong": "名称过长。请使用较短的名称",
+      "targetUrlRequired": "URL 必填",
+      "hostRequired": "主机必填",
+      "hostInvalid": "请输入主机或主机:端口，不要包含协议或空格",
+      "wholeNumberMin": "请输入不小于 {min} 的整数",
+      "portInvalid": "请输入 1 到 {max} 之间的端口",
+      "usernameRequired": "用户名必填",
       "startUrlHostMismatch": "此测试打开 {host}，但其步骤导航到 {other}。",
       "stepIdReserved": "此步骤 ID 已保留给本次运行的起始 URL",
       "locatorRequired": "至少添加一个定位器，以便此步骤知道要对哪个元素执行操作。",
@@ -26817,6 +26829,9 @@
     "newAlert": "新建告警",
     "overRolling": "在滚动 {window} 内",
     "searchPlaceholder": "搜索 SLO 或标签，例如 team:payments",
+    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
+    "searchThisFolder": "此文件夹",
+    "searchAllFolders": "所有文件夹",
     "loadFailed": "无法加载 SLOs",
     "requestFailed": "请求失败（{code}）",
     "saveFailed": "无法保存 SLO",
@@ -27138,10 +27153,7 @@
       "minutes": "{count} 分钟 | {count} 分钟",
       "hours": "{count} 小时 | {count} 小时",
       "days": "{count} 天 | {count} 天"
-    },
-    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
-    "searchThisFolder": "此文件夹",
-    "searchAllFolders": "所有文件夹"
+    }
   },
   "solutionSwitcher": {
     "title": "解决方案",
@@ -36569,19 +36581,19 @@
       "failedReason": "无法测试：{reason}"
     },
     "shell": {
-      "aiDescription": "描述需求；保存前由您审核",
-      "createWithAi": "使用 AI 创建",
+      "aiDescription": "用您自己的话描述，然后进行审核",
+      "createWithAi": "使用 @:{'brand.autobot'} 创建",
       "aiPrompt": "创建在以下情况时触发的告警",
-      "dialogTitle": "开始新建告警",
-      "libraryDescription": "与您的数据匹配的现成告警",
-      "formName": "表单",
-      "formDescription": "逐步构建",
+      "dialogTitle": "新建告警",
+      "libraryDescription": "选择现成的告警",
+      "formName": "从零开始创建",
+      "formDescription": "自行选择数据和条件",
       "anotherWay": "以其他方式开始",
       "resume": "继续",
       "draftWaiting": "您有一个未保存的新告警。",
       "draftWaitingSince": "您有一个自 {date} 起未保存的新告警。",
       "addSelected": "添加 {count} 个告警 | 添加 {count} 个告警",
-      "library": "库"
+      "library": "从库中创建"
     },
     "library": {
       "detailApply": "应用到表单",

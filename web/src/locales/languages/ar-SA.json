@@ -14595,8 +14595,8 @@
           "sourceLabel": "مقترح من AutoObserve لـ {service}"
         },
         "assistant": {
-          "label": "الإنشاء بالذكاء الاصطناعي",
-          "toast": "صيغ بالذكاء الاصطناعي من “{sourceLabel}”. لن يُحفظ أي شيء حتى تحفظ."
+          "label": "إنشاء باستخدام @:{'brand.autobot'}",
+          "toast": "صاغه @:{'brand.autobot'} من “{sourceLabel}”. لن يُحفظ أي شيء حتى تحفظ."
         }
       },
       "warnings": {
@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "هذا التنبيه اكتشاف من Security. يُترجَم استعلامه من قاعدة Sigma الخاصة به، لذا تُحرَّر القاعدة والتدفق والجدولة في Security، مما يُبقي القاعدة والاستعلام متطابقين.",
-      "open": "التحرير في Security"
+      "open": "التحرير في Security",
+      "runsInSecurity": "تشغيلات اكتشافات الأمان موجودة في الأمان.",
+      "openRuns": "فتح في الأمان"
     },
     "form": {
       "warning": {
@@ -16503,6 +16505,9 @@
     "statReady": "جاهز للاستخدام",
     "statNeedsData": "لم يتم استيعابه",
     "statAll": "الجميع",
+    "statAllDescription": "جميع التنبيهات المطابقة لعوامل التصفية الأخرى.",
+    "statReadyDescription": "التدفقات التي تستعلم عنها هذه التنبيهات موجودة هنا بالفعل.",
+    "statNeedsDataDescription": "تستعلم هذه التنبيهات عن تدفقات لا ترسلها بعد.",
     "notIngestedHint": "هذه المؤسسة لا تتلقى {stream}، لذا لن يتم تفعيل هذا التنبيه أبدا. أضفه على أي حال وسيبدأ العمل بمجرد وصول البيانات.",
     "alertCount": "تنبيه {count} تنبيهات | {count}",
     "noCollectorTitle": "لا شيء هنا يطابق بياناتك حتى الآن",
@@ -16802,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "مصادر تنبيه خارجية",
-    "subtitle": "أرسل تنبيهات من Grafana أو Prometheus Alertmanager أو أي أداة يمكنها استدعاء webhook — ستظهر هنا ويتم ربطها تلقائيا بالحوادث.",
     "acceptsAnyFormat": "يقبل أي صيغة ويب هوك",
     "revealToken": "كشف الرابط الكامل",
     "hideToken": "إخفاء الرابط الكامل",
@@ -16842,13 +16846,13 @@
     "incidentDestinationHintOncall": "حيث تذهب الإشعارات، بالإضافة إلى استدعاء On-Call، عندما تنشئ تنبيهات هذا المصدر حادثًا أو تنضم إليه. اترك فارغا لاستخدام الإعداد الافتراضي للمؤسسة.",
     "noDestinationSet": "لم يتم تعيين وجهة للحوادث",
     "oncallOnly": "On-Call فقط",
-    "setupStep1Title": "1. إنشاء webhook",
+    "setupStep1Title": "إنشاء Webhook",
     "setupStep1Body": "في Grafana أو Alertmanager أو أي أداة يمكنها إرسال JSON عبر POST، أنشئ نقطة اتصال / مستقبِل webhook.",
     "setupRemainingStepsHint": "احفظ هذا المصدر للحصول على رابط الرابط والرمز، ثم الصقها في إعداد webhook هذا.",
-    "setupStep2Title": "2. الصق الرابط والرمز",
+    "setupStep2Title": "لصق URL والرمز المميز",
     "setupStep2Body": "موضح أدناه بمجرد إنشاء هذا المصدر — انسخه إلى إعدادات webhook الخاصة بأداتك.",
     "curlLabel": "أو أرسل تنبيه اختبار مع تمارين التجعيد:",
-    "setupStep3Title": "3. إرسال تنبيه اختبار",
+    "setupStep3Title": "إرسال تنبيه اختباري",
     "setupStep3Body": "تأكيد الأسلاك من طرف إلى طرف. الحالة أدناه تتحدث تلقائيا.",
     "waitingForEvent": "في انتظار أول حدث...",
     "connectedFormat": "متصل — تم اكتشاف الصيغة: {format}",
@@ -21703,7 +21707,7 @@
         "title": "أهم الأخطاء",
         "empty": "لا توجد أخطاء في هذه الفترة",
         "loadFailed": "تعذّر تحميل الأخطاء",
-        "noMessage": "لا توجد رسالة خطأ",
+        "failedSpan": "فشل {span} (بلا نص خطأ)",
         "columns": {
           "message": "الخطأ",
           "where": "المكان",
@@ -23810,7 +23814,7 @@
     "environments": {
       "newButton": "بيئة جديدة",
       "capReached": "الحد الأقصى لعدد البيئات التي يستهدفها الفحص هو {cap}.",
-      "cardEmpty": "لا توجد بيئات بعد. أنشئها من «المراقبة الاصطناعية ← المتغيرات».",
+      "cardEmpty": "لا توجد بيئات بعد. أنشئها ضمن المراقبة الاصطناعية → البيئات والمتغيرات.",
       "cardLocked": "تم اختيارها من قبل مستخدم لديه صلاحية وصول. لا يمكنك تغييرها — يستمر الفحص في العمل هناك.",
       "cardTitle": "البيئات",
       "checksCount": "غير مستخدمة | {count} فحص | الفحوصات: {count}",
@@ -24021,7 +24025,7 @@
       "hostTarget": "المضيف",
       "hostTargetPlaceholder": "example.com أو example.com:8443",
       "name": "الاسم",
-      "namePlaceholder": "فحص متصفحي",
+      "namePlaceholder": "فحصي",
       "removeTag": "إزالة العلامة {tag}",
       "startingUrl": "رابط البداية",
       "startingUrlNotOpened": "لم يُفتح — الخطوة الأولى تقوم بالتنقل.",
@@ -24029,6 +24033,7 @@
       "tagPlaceholder": "أضف علامة واضغط على Enter",
       "tags": "الوسوم",
       "title": "تحقق من التفاصيل",
+      "unboundVariables": "{names} غير مُعرَّف في هذا الفحص أو بيئاته أو النطاق العام، لذا تستخدمه عمليات التشغيل كما هو مكتوب. | {names} غير مُعرَّفة في هذا الفحص أو بيئاته أو النطاق العام، لذا تستخدمها عمليات التشغيل كما هي مكتوبة.",
       "urlTarget": "الرابط",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -25143,6 +25148,13 @@
     "validation": {
       "locationsRequired": "اختر موقعا واحدا على الأقل",
       "nameRequired": "الاسم مطلوب",
+      "nameTooLong": "الاسم طويل جدًا. استخدم اسمًا أقصر",
+      "targetUrlRequired": "عنوان URL مطلوب",
+      "hostRequired": "المضيف مطلوب",
+      "hostInvalid": "أدخل المضيف أو المضيف:المنفذ، بدون بروتوكول أو مسافات",
+      "wholeNumberMin": "أدخل عددًا صحيحًا، {min} أو أكثر",
+      "portInvalid": "أدخل منفذًا من 1 إلى {max}",
+      "usernameRequired": "اسم المستخدم مطلوب",
       "startUrlHostMismatch": "يفتح هذا الاختبار {host}، لكن خطواته تنتقل إلى {other}.",
       "stepIdReserved": "معرّف الخطوة هذا محجوز لعنوان URL الابتدائي للتشغيل",
       "locatorRequired": "أضف على الأقل محددا واحدا حتى تعرف هذه الخطوة أي عنصر يجب أن تتصرف عليه",
@@ -26817,6 +26829,9 @@
     "newAlert": "تنبيه جديد",
     "overRolling": "على مدى {window} المتجدد",
     "searchPlaceholder": "ابحث عن هدف الخدمة أو الوسم، مثل team:payments",
+    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
+    "searchThisFolder": "هذا المجلد",
+    "searchAllFolders": "جميع المجلدات",
     "loadFailed": "تعذر تحميل أهداف الخدمة",
     "requestFailed": "فشل الطلب ({code})",
     "saveFailed": "تعذر حفظ هدف الخدمة",
@@ -27138,10 +27153,7 @@
       "minutes": "{count} دقيقة | {count} من الدقائق",
       "hours": "{count} ساعة | {count} من الساعات",
       "days": "{count} يوم | {count} من الأيام"
-    },
-    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
-    "searchThisFolder": "هذا المجلد",
-    "searchAllFolders": "جميع المجلدات"
+    }
   },
   "solutionSwitcher": {
     "title": "الحل",
@@ -36569,19 +36581,19 @@
       "failedReason": "تعذّر الاختبار: {reason}"
     },
     "shell": {
-      "aiDescription": "صفه؛ راجع قبل حفظه.",
-      "createWithAi": "إنشاء باستخدام الذكاء الاصطناعي",
+      "aiDescription": "صِفه بكلماتك الخاصة، ثم راجعه",
+      "createWithAi": "إنشاء باستخدام @:{'brand.autobot'}",
       "aiPrompt": "أنشئ تنبيهًا يُطلق عندما",
-      "dialogTitle": "بدء تنبيه جديد",
-      "libraryDescription": "تنبيهات جاهزة تطابق بياناتك",
-      "formName": "النموذج",
-      "formDescription": "أنشئه خطوة بخطوة",
+      "dialogTitle": "تنبيه جديد",
+      "libraryDescription": "اختر تنبيهًا جاهزًا",
+      "formName": "الإنشاء من الصفر",
+      "formDescription": "اختر البيانات والشروط بنفسك",
       "anotherWay": "ابدأ بطريقة أخرى",
       "resume": "استئناف",
       "draftWaiting": "لديك تنبيه جديد غير محفوظ.",
       "draftWaitingSince": "لديك تنبيه جديد غير محفوظ من {date}.",
       "addSelected": "إضافة {count} تنبيه | إضافة {count} تنبيهات",
-      "library": "المكتبة"
+      "library": "الإنشاء من المكتبة"
     },
     "library": {
       "detailApply": "تطبيق على النموذج",

@@ -321,6 +321,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template v-else>
+        <SiemRunsNote v-if="canReadSiemRuns" class="mb-2" />
         <OTable
           :data="suppressedRows"
           :columns="suppressedColumns"
@@ -418,6 +419,8 @@ import { useOrgId } from "@/composables/query";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { foldersQuery, optionalFoldersQuery } from "@/services/common.queries";
 import { alertHistoryQuery } from "@/services/alerts.queries";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import {
   cancelDowntimeMutation,
   downtimeDetailQuery,
@@ -491,6 +494,8 @@ const { t } = useI18nTyped();
 const route = useRoute();
 const router = useRouter();
 const orgId = useOrgId();
+// Security detections record their runs in Security's own stream, which this page does not read.
+const { canEnter: canReadSiemRuns } = useSecurityAccess();
 const { toast } = useToast();
 
 const id = computed(() => String(route.params.id ?? ""));

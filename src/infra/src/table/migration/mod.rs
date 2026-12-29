@@ -345,12 +345,15 @@ mod m20261231_000022_secret_store_integration;
 mod m20261231_000023_add_autoresolve_run_incident_index;
 mod m20261231_000024_add_row_labels_to_alert_incident_alerts;
 mod m20261231_000025_service_streams_id_to_varchar;
+mod m20261231_000026_add_security_entity_evaluations_entity_index;
+mod m20261231_000027_add_soc_metrics_to_alert_incidents;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
 pub(crate) use m20261021_000001_create_public_dashboards::forget_draft_migrations;
 pub(crate) use m20261218_000001_add_security_case_to_alert_incidents::forget_renamed_migrations;
 pub(crate) use m20261225_000001_add_agent_to_ai_chat_turns::forget_renamed_ai_migrations;
+pub(crate) use m20261231_000027_add_soc_metrics_to_alert_incidents::backfill_once as backfill_soc_metrics;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn create_public_dashboards_schema_for_test(
@@ -1159,6 +1162,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000023_add_autoresolve_run_incident_index::Migration),
             Box::new(m20261231_000024_add_row_labels_to_alert_incident_alerts::Migration),
             Box::new(m20261231_000025_service_streams_id_to_varchar::Migration),
+            Box::new(m20261231_000026_add_security_entity_evaluations_entity_index::Migration),
+            Box::new(m20261231_000027_add_soc_metrics_to_alert_incidents::Migration),
         ]
     }
 }
@@ -1371,6 +1376,11 @@ mod tests {
             "m20261231_000024_add_row_labels_to_alert_incident_alerts",
         ),
         (211, "m20261231_000025_service_streams_id_to_varchar"),
+        (
+            212,
+            "m20261231_000026_add_security_entity_evaluations_entity_index",
+        ),
+        (213, "m20261231_000027_add_soc_metrics_to_alert_incidents"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1816,6 +1826,14 @@ mod tests {
             (
                 "m20260318_000001_recreate_service_streams_schema",
                 "m20261231_000025_service_streams_id_to_varchar",
+            ),
+            (
+                "m20261231_000005_create_security_entity_evaluations",
+                "m20261231_000026_add_security_entity_evaluations_entity_index",
+            ),
+            (
+                "m20261218_000001_add_security_case_to_alert_incidents",
+                "m20261231_000027_add_soc_metrics_to_alert_incidents",
             ),
         ] {
             assert!(
