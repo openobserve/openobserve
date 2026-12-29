@@ -49,16 +49,28 @@ test.describe("Traces explorer, saved views and trace details fixes (ENT#4313, E
   });
 
   test.afterEach(async ({ page }, testInfo) => {
+    // Every cleanup step runs even if an earlier one throws; the first error is rethrown after all of them.
+    const errors = [];
+    const attempt = async (fn) => {
+      try {
+        await fn();
+      } catch (e) {
+        errors.push(e);
+      }
+    };
     // A view saved through the UI is found by name, so one whose test failed mid-way is still removed.
     for (const name of uiViewNames.splice(0)) {
-      const id = await findViewIdByName(page.request, name);
-      if (id && !viewIds.includes(id)) viewIds.push(id);
+      await attempt(async () => {
+        const id = await findViewIdByName(page.request, name);
+        if (id && !viewIds.includes(id)) viewIds.push(id);
+      });
     }
     for (const id of viewIds.splice(0)) {
-      if (id) await removeView(page.request, id);
+      if (id) await attempt(() => removeView(page.request, id));
     }
-    await deleteTraceStream(page.request, stream);
+    await attempt(() => deleteTraceStream(page.request, stream));
     testLogger.testEnd(testInfo.title, testInfo.status);
+    if (errors.length) throw errors[0];
   });
 
   test(
