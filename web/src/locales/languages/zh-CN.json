@@ -21705,7 +21705,7 @@
         "title": "热门错误",
         "empty": "此时间窗口内没有错误",
         "loadFailed": "无法加载错误",
-        "noMessage": "无错误消息",
+        "failedSpan": "{span} 失败（无错误文本）",
         "columns": {
           "message": "错误",
           "where": "位置",
