@@ -250,4 +250,57 @@ mod tests {
             "run_synthetic_now resets region-local state only"
         );
     }
+
+    /// `source` up to its test module, so test fixtures don't count as calls.
+    fn production_code(source: &str) -> &str {
+        const TEST_ONLY: &str = "\n#[cfg(test)]\n";
+        // The attribute also marks single test-only items, which don't end the code.
+        let end = source
+            .match_indices(TEST_ONLY)
+            .map(|(at, _)| at)
+            .find(|at| {
+                let item = source[at + TEST_ONLY.len()..].lines().next();
+                item.is_some_and(|line| line.contains("mod "))
+            })
+            .unwrap_or(source.len());
+        &source[..end]
+    }
+
+    /// A folder row written without its OpenFGA tuples is never registered
+    /// afterwards, because every later create finds the row and skips them. So
+    /// within this service, the raw table write lives only in
+    /// `create_default_synthetics_folder`.
+    #[test]
+    fn folders_are_only_created_where_they_are_registered_in_openfga() {
+        const RAW_CREATE: &str = "folders::get_or_create(";
+
+        // Reads the directory, so a new service file is covered without being listed here.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/service");
+        let callers: Vec<String> = std::fs::read_dir(dir)
+            .expect("service directory")
+            .map(|entry| entry.expect("service file").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+            .flat_map(|path| {
+                let source = std::fs::read_to_string(&path).expect("service source");
+                let calls = production_code(&source).matches(RAW_CREATE).count();
+                vec![path.file_name().unwrap().to_string_lossy().into_owned(); calls]
+            })
+            .collect();
+        assert_eq!(
+            callers,
+            ["mod.rs"],
+            "create folders through create_default_synthetics_folder"
+        );
+
+        let module = production_code(include_str!("mod.rs"));
+        let start = module
+            .find("pub async fn create_default_synthetics_folder")
+            .expect("create_default_synthetics_folder moved");
+        let end = start + module[start..].find("\n}\n").expect("function end");
+        let body = &module[start..end];
+        assert!(
+            body.contains(RAW_CREATE) && body.contains("set_ownership("),
+            "the one raw folder write must be the registering one"
+        );
+    }
 }
