@@ -385,6 +385,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_logs_panel$/,            // dashboard-config-logs.spec.js seed stream (rows scoped by run_id, re-seeded each run)
         /^e2e_trellis_yaxis$/,         // dashboard-config-trellis-y-axis.spec.js seed stream (re-seeded each test)
         /^e2e_hostmap$/,               // dashboard-config-hostmap.spec.js seed stream (re-seeded each test)
+        /^e2e_gauge_dials$/,           // dashboard-config-gauge.spec.js seed stream (re-seeded each test)
         /^e2e_trellis17500_/,          // dashboard-17500-trellis-axis-labels.spec.js (#17500) narrow/shared/sparse streams
         /^e2e_17737_/,                 // logs-17737-drilldown-layout.spec.js (#17737) Drill down log stream
         /^sanitylogstream_/,           // sanitylogstream_61hj, etc.
@@ -574,6 +575,8 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e7030[a-z0-9]+[-_](alpha|beta)_src$/,  // pipeline-export.spec.js source streams
         /^e2e_live_preview_\d+_\d+$/,              // dashboard-panel-live-preview.spec.js per-run stream
         /^e2e_14796_/,                             // alerts-14796-destination-usage-ent.spec.js pipeline source
+        /^e2e_gauge4381_[a-z0-9]+_rows$/,         // dashboard-4381-gauge-display.spec.js
+        /^e2e_gauge17942_[a-z0-9]+_req$/,         // dashboard-17942-gauge-dial-menu.spec.js
         /^(ack_(detail|groups|incident|list_[abm])|mute_(detail|groups|list)|qm_(clear|dialog|group)|dt_(extend|group))_s_[a-z0-9]{8,12}$/, // alert-ack/alert-mute/downtimes-group firing streams
         /^e2e_dt_(sup|qmute|notif|inc|slo|create|synth|list|banner|anom)_/, // Downtimes/*.spec.js data and sink streams
       ],
