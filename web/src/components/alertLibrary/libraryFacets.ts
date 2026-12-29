@@ -44,7 +44,7 @@ export const SEVERITY_ORDER: readonly LibrarySeverity[] = ["critical", "warning"
 /** Drops empty code spans; matching whole pairs keeps side-by-side spans like `a` `b` intact. */
 export const displayDescription = (description: unknown): string =>
   typeof description === "string"
-    ? description.replace(/\s*`([^`]*)`/g, (span, code: string) => (code.trim() ? span : ""))
+    ? description.replace(/\s*`([^`]*)`/g, (span, code: string) => (code.trim() ? span : "")).trim()
     : "";
 
 /** Sort rank for a library severity; unknown values sort last. */

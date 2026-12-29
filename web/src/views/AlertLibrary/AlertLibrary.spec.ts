@@ -449,6 +449,17 @@ describe("AlertLibrary", () => {
     );
   });
 
+  it("searches the description as the card shows it, without empty code spans", async () => {
+    manifestRef.value = {
+      ...manifestFixture,
+      alerts: [entry({ description: "Error rate for `` is high." })],
+    };
+    const wrapper = await mountView();
+    wrapper.findComponent({ name: "OSearchInput" }).vm.$emit("update:modelValue", "for is high");
+    await flushPromises();
+    expect(wrapper.find('[data-test="alert-library-card-k8s/pod-oom-killed"]').exists()).toBe(true);
+  });
+
   it("offers a way back when a filter matches nothing", async () => {
     const wrapper = await mountView();
     wrapper.findComponent({ name: "OSearchInput" }).vm.$emit("update:modelValue", "zzzz");
@@ -688,10 +699,34 @@ describe("AlertLibrary", () => {
       ).toBe(true);
     });
 
+    it("does not reopen the mobile Filters drawer once the rail comes back", async () => {
+      isMobileRef.value = true;
+      const wrapper = await mountView();
+      const drawer = () =>
+        wrapper.findAllComponents({ name: "ODrawer" }).find((d) => d.props("side") === "left");
+      await wrapper.get(FILTERS).trigger("click");
+      expect(drawer()?.props("open")).toBe(true);
+
+      emptyCatalog();
+      await flushPromises();
+      manifestRef.value = manifestFixture;
+      await flushPromises();
+      expect(drawer()?.props("open")).toBe(false);
+    });
+
     it("keeps the rail during the first load without claiming no category matches", async () => {
       manifestRef.value = null;
       isLoadingRef.value = true;
       const wrapper = await mountView();
+      expect(wrapper.find(RAIL).exists()).toBe(true);
+      expect(wrapper.find(NO_CATEGORY).exists()).toBe(false);
+    });
+
+    it("does not claim no category matches while the streams are still pending", async () => {
+      getStreams.mockReset().mockReturnValue(new Promise(() => {}));
+      const wrapper = await mountView({ firstOpen: true });
+      await wrapper.find('[data-test="alert-library-stat-missing"]').trigger("click");
+      await flushPromises();
       expect(wrapper.find(RAIL).exists()).toBe(true);
       expect(wrapper.find(NO_CATEGORY).exists()).toBe(false);
     });
@@ -708,7 +743,8 @@ describe("AlertLibrary", () => {
     it("floors the search field on mobile so the type toggle wraps below it", async () => {
       const wrapper = await mountView();
       const classes = wrapper.get('[data-test="alert-library-search"]').classes();
-      expect(classes).toEqual(expect.arrayContaining(["max-md:min-w-40", "md:min-w-48"]));
+      expect(classes).toEqual(expect.arrayContaining(["min-w-40", "md:min-w-48"]));
+      expect(classes).not.toContain("min-w-0");
     });
 
     it("explains each readiness tile", async () => {
@@ -932,7 +968,7 @@ describe("AlertLibrary", () => {
       ],
     });
 
-    it("docks the selection bar below the grid, so selecting never moves a card", async () => {
+    it("draws the selection bar last but tabs to it before the cards", async () => {
       const wrapper = await mountView();
       await tick(wrapper, BOX);
 
@@ -941,7 +977,9 @@ describe("AlertLibrary", () => {
       const footer = wrapper.get(`[data-test="${BAR}"]`).element;
       expect(toolbar.contains(footer)).toBe(false);
       expect(grid.contains(footer)).toBe(false);
-      expect(grid.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(footer.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(footer.parentElement).toBe(grid.parentElement);
+      expect(footer.classList).toContain("order-last");
     });
 
     it("lets the footer wrap on a narrow screen", async () => {

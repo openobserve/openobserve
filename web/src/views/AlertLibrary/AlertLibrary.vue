@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="w-rail border-border-default h-full shrink-0 border-e max-md:hidden"
         >
           <LibraryRail
-            :loading="!manifest"
+            :loading="!manifest || isBusy"
             :categories="categoryFacets"
             :selected-categories="selectedCategories"
             :severities="severityFacets"
@@ -89,7 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="alert-library-mobile-filters-drawer"
         >
           <LibraryRail
-            :loading="!manifest"
+            :loading="!manifest || isBusy"
             :categories="categoryFacets"
             :selected-categories="selectedCategories"
             :severities="severityFacets"
@@ -137,7 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OSearchInput
                 v-model="search"
                 size="sm"
-                class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48"
+                class="min-w-40 flex-1 md:min-w-48"
                 :debounce="200"
                 :placeholder="t('alert_library.searchPlaceholder')"
                 data-test="alert-library-search"
@@ -199,6 +199,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :count="scopedEntries.length"
                 @action="goToIngestion"
               />
+            </div>
+
+            <!-- Ahead of the grid for tab order, drawn last so appearing never pushes the cards down. -->
+            <div
+              v-if="selectedCount > 0"
+              class="border-border-default px-page-edge order-last flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t py-2"
+              data-test="alert-library-selection-bar"
+              :data-selected="selectedCount"
+              :data-offscreen="offscreenCount"
+            >
+              <!-- Only the counts are live: wrapping the buttons too would re-read every label. -->
+              <span role="status" class="text-text-heading text-xs font-medium">
+                {{ t("alert_library.selectionCount", { count: selectedCount }, selectedCount) }}
+              </span>
+              <span v-if="offscreenCount > 0" role="status" class="text-text-secondary text-xs">
+                &middot;
+                {{
+                  t("alert_library.selectionOffscreen", { count: offscreenCount }, offscreenCount)
+                }}
+              </span>
+              <OSeparator vertical class="my-auto h-4 max-md:hidden" />
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <OButton
+                  variant="outline"
+                  size="sm"
+                  data-test="alert-library-clear-selection"
+                  @click="clearSelection"
+                >
+                  {{ t("alert_library.clearSelection") }}
+                </OButton>
+                <OButton
+                  variant="primary"
+                  size="sm"
+                  data-test="alert-library-add-selected"
+                  @click="addSelected"
+                >
+                  {{ t("alert_library.addSelected", { count: selectedCount }, selectedCount) }}
+                </OButton>
+              </div>
             </div>
 
             <div
@@ -302,45 +341,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </section>
               </template>
             </div>
-
-            <!-- Below the grid: anywhere above it, appearing would push the cards down. -->
-            <div
-              v-if="selectedCount > 0"
-              class="border-border-default px-page-edge flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t py-2"
-              data-test="alert-library-selection-bar"
-              :data-selected="selectedCount"
-              :data-offscreen="offscreenCount"
-            >
-              <!-- Only the counts are live: wrapping the buttons too would re-read every label. -->
-              <span role="status" class="text-text-heading text-xs font-medium">
-                {{ t("alert_library.selectionCount", { count: selectedCount }, selectedCount) }}
-              </span>
-              <span v-if="offscreenCount > 0" role="status" class="text-text-secondary text-xs">
-                &middot;
-                {{
-                  t("alert_library.selectionOffscreen", { count: offscreenCount }, offscreenCount)
-                }}
-              </span>
-              <span class="bg-border-default h-4 w-px shrink-0 max-md:hidden" aria-hidden="true" />
-              <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <OButton
-                  variant="outline"
-                  size="sm"
-                  data-test="alert-library-clear-selection"
-                  @click="clearSelection"
-                >
-                  {{ t("alert_library.clearSelection") }}
-                </OButton>
-                <OButton
-                  variant="primary"
-                  size="sm"
-                  data-test="alert-library-add-selected"
-                  @click="addSelected"
-                >
-                  {{ t("alert_library.addSelected", { count: selectedCount }, selectedCount) }}
-                </OButton>
-              </div>
-            </div>
           </template>
         </div>
       </div>
@@ -383,6 +383,7 @@ import {
   alertTypeLabel,
   alertTypeOf,
   categoryLabel,
+  displayDescription,
   packLabel,
   severityLabel,
   severityRank,
@@ -415,6 +416,7 @@ import useBreakpoint from "@/composables/useBreakpoint";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -495,6 +497,10 @@ const loadFailed = computed(() => !!error.value && !manifest.value);
 const showRail = computed(
   () => !loadFailed.value && !(manifest.value && entries.value.length === 0),
 );
+// The drawer unmounts with the rail, so a stale `true` would reopen it on the way back.
+watch(showRail, (visible) => {
+  if (!visible) mobileFiltersOpen.value = false;
+});
 /**
  * Skeleton until there is something honest to draw.
  *
@@ -560,7 +566,7 @@ const matchesSearch = (entry: AlertLibraryEntry, needle: string): boolean => {
   if (!needle) return true;
   // Joined from the fields that exist, so a missing description cannot put the
   // literal string "undefined" into the haystack and make it searchable.
-  const haystack = [entry.title, entry.id, entry.description, entry.stream]
+  const haystack = [entry.title, entry.id, displayDescription(entry.description), entry.stream]
     .filter((part): part is string => typeof part === "string")
     .join(" ");
   return haystack.toLowerCase().includes(needle);

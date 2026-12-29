@@ -250,6 +250,7 @@ test.describe('Alert Library', () => {
       else await page.reload();
       // Distinct error surface with a retry, never a silent empty catalog.
       await lib.expectErrorState(m.label);
+      await lib.expectRailAbsent();
     }
 
     // B3: a valid-but-empty manifest is its OWN state, not an error.
@@ -262,6 +263,7 @@ test.describe('Alert Library', () => {
     );
     await page.reload();
     await lib.expectEmptyCatalog();
+    await lib.expectRailAbsent();
 
     // B7: restoring a good manifest and hitting Retry recovers the gallery.
     await page.unroute(MANIFEST_GLOB);
@@ -270,32 +272,12 @@ test.describe('Alert Library', () => {
     );
     await lib.clickEmptyCatalogRetry();
     await lib.expectGalleryVisible();
-  });
-
-  test('the rail is hidden when the load fails or the catalog is empty', async ({ page }) => {
-    await lib.openViaUrl();
     await lib.expectRailVisible();
-
-    await page.unroute(MANIFEST_GLOB);
-    await page.route(MANIFEST_GLOB, (route) => route.fulfill({ status: 500, body: '{}' }));
-    await page.reload();
-    await lib.expectErrorState('http 500');
-    await lib.expectRailAbsent();
-
-    await page.unroute(MANIFEST_GLOB);
-    await page.route(MANIFEST_GLOB, (route) =>
-      route.fulfill({
-        status: 200, contentType: 'application/json',
-        body: JSON.stringify(buildManifest([])),
-      }),
-    );
-    await page.reload();
-    await lib.expectEmptyCatalog();
-    await lib.expectRailAbsent();
   });
 
   test('selecting a card does not move the grid', async () => {
     await lib.openViaUrl();
+    await lib.expectCardVisible(entries[0].id);
     const before = await lib.gridBox();
 
     await lib.selectCard(entries[0].id);
@@ -306,9 +288,36 @@ test.describe('Alert Library', () => {
   });
 
   test('the search field stays usable on a 390px screen', async ({ page }) => {
+    const buildType = await lib.detectBuildType();
+    test.skip(buildType === 'opensource', 'The type toggle needs anomaly alerts, which are hidden on an OSS build');
+
+    const ready = entries[0];
+    const other = entries[2];
+    const anomaly = makeEntry(4, {
+      name: `${ready.name}_anom`, title: 'PW Anomaly Alert', pack: 'observability',
+      category: 'anomaly-signals', stream: readyStream, required_streams: [readyStream],
+    });
+    await page.unroute(MANIFEST_GLOB);
+    await page.unroute(FILE_GLOB);
+    await routeLibrary(page, {
+      manifest: {
+        ...buildManifest([ready, other]),
+        format_version: '1.1.0',
+        anomaly_alert_count: 1,
+        anomaly_alerts: [anomaly],
+      },
+      entries: [ready, other, anomaly],
+    });
+
     await page.setViewportSize({ width: 390, height: 844 });
     await lib.openViaUrl();
+    await lib.expectCardVisible(ready.id);
+    test.skip(!(await lib.isAlertTypeToggleVisible()), 'The type toggle is hidden when anomaly detection is disabled');
     expect(await lib.searchWidth()).toBeGreaterThanOrEqual(160);
+
+    await lib.search('PW Ready');
+    await lib.expectCardVisible(ready.id);
+    await lib.expectCardAbsent(other.id);
   });
 
   test('Customize opens the alert editor prefilled from the library file', async ({ page }) => {

@@ -281,6 +281,7 @@ export class AlertLibraryPage {
   async expectCardReady(id) { await expect(this.needsDataChip(id)).toHaveCount(0); }
   async expectNoEnterpriseTag(id) { await expect(this.cardEnterprise(id)).toHaveCount(0); }
   async expectNoAnomalyCard() { await expect(this.page.locator(this.l.cardAnomalyTag)).toHaveCount(0); }
+  async isAlertTypeToggleVisible() { return this.page.locator(this.l.alertType).isVisible(); }
   async expectAlertTypeToggleVisible() { await expect(this.page.locator(this.l.alertType)).toBeVisible(); }
   async expectAlertTypeToggleAbsent() { await expect(this.page.locator(this.l.alertType)).toHaveCount(0); }
   async expectDrawerPreviewVisible() { await expect(this.page.locator(this.l.drawerPreview)).toBeVisible(); }
