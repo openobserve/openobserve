@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-if="cluster.available"
     ref="card"
     variant="glass"
-    class="shrink-0"
+    class="shrink-0 overflow-clip! [&_.o-collapsible-content]:overflow-clip"
     data-test="incident-cluster-events"
   >
     <OCollapsible
@@ -60,6 +60,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :show-global-filter="false"
             pagination="client"
             :page-size="PAGE"
+            sticky-pagination
+            enable-column-resize
             sorting="none"
             wrap
           >
@@ -120,6 +122,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :show-global-filter="false"
             pagination="client"
             :page-size="PAGE"
+            sticky-pagination
+            enable-column-resize
             sorting="none"
             wrap
           >
@@ -160,6 +164,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :show-global-filter="false"
             pagination="client"
             :page-size="PAGE"
+            sticky-pagination
+            enable-column-resize
             sorting="none"
             wrap
           >
@@ -285,7 +291,8 @@ const eventColumns = computed<OTableColumnDef<EventRow>[]>(() => [
     id: "reason",
     header: t("alerts.incidents.v8.telemetry.reason"),
     accessorKey: "reason",
-    meta: { autoWidth: true, fillRemaining: true },
+    minSize: 220,
+    meta: { flex: true },
   },
   {
     id: "object",
@@ -309,7 +316,8 @@ const moveColumns = computed<OTableColumnDef<PodMove>[]>(() => [
     id: "pod",
     header: t("alerts.incidents.v8.telemetry.pod"),
     accessorKey: "pod",
-    meta: { autoWidth: true, fillRemaining: true, cellClass: "font-mono text-xs" },
+    minSize: 220,
+    meta: { flex: true, cellClass: "font-mono text-xs" },
   },
   {
     id: "node",
@@ -324,7 +332,8 @@ const imageColumns = computed<OTableColumnDef<ImageRow>[]>(() => [
     id: "image",
     header: t("alerts.incidents.v8.telemetry.image"),
     accessorKey: "image",
-    meta: { autoWidth: true, fillRemaining: true, cellClass: "font-mono text-xs" },
+    minSize: 220,
+    meta: { flex: true, cellClass: "font-mono text-xs" },
   },
   {
     id: "pods",

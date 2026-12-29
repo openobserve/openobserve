@@ -27,8 +27,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </CorrelationEventHeader>
 
+    <!-- The end space is the last card's margin: as padding it would leave rows showing under a stuck pager. -->
     <div
-      class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto py-3"
+      class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto pt-3 [&>:last-child]:mb-3"
     >
       <OInlineNotice
         v-if="scope.leftOut.length"
@@ -55,7 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </OCard>
 
-      <OCard variant="glass" class="min-h-96 flex-1">
+      <OCard variant="glass" class="min-h-96 flex-1 overflow-clip!">
         <div
           class="border-border-subtle flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2"
         >
@@ -151,6 +152,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           hide-reset-filters-button
           hide-header
           readable
+          sticky-pagination
           @row-hover="hovered = $event"
         />
         <IncidentLogPatterns v-else :org="org" :searches="searches" :range="shownRange" />

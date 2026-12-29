@@ -201,18 +201,47 @@ describe("IncidentAlertsTab", () => {
     expect(wrapper.findComponent(OTable).props("currentPage")).toBe(2);
   });
 
-  it("scrolls the table, not the page, to a row picked on the timeline", async () => {
-    const wrapper = await mountTab();
-    const box = find(wrapper, "o2-table-scroll-container").element;
-    const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
-    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect");
-    measured.mockImplementation(function (this: Element) {
-      return this === box ? rect(100, 300) : rect(420, 460);
+  describe("a row picked on the timeline", () => {
+    // The table's box ends at 300 and the row at 460; `reach` is how far the box can scroll.
+    const pickLast = async (reach: number, pagerTop: number) => {
+      const wrapper = await mountTab();
+      const box = find(wrapper, "o2-table-scroll-container").element;
+      const pager = find(wrapper, "o2-table-pagination-bottom").element;
+      const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+      const toPage = vi.fn();
+      const original = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = toPage;
+      const measured = vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: Element) {
+          if (this === box) return rect(100, 300);
+          if (this === pager) return rect(pagerTop, pagerTop + 40);
+          const moved = Math.min(box.scrollTop, reach);
+          return rect(420 - moved, 460 - moved);
+        });
+      timeline(wrapper).vm.$emit("select", `a@${T0}`);
+      await flushPromises();
+      measured.mockRestore();
+      Element.prototype.scrollIntoView = original;
+      return { scrolled: box.scrollTop, toPage };
+    };
+
+    it("scrolls the table and leaves the page on the timeline", async () => {
+      const { scrolled, toPage } = await pickLast(500, 300);
+      expect(scrolled).toBe(160);
+      expect(toPage).not.toHaveBeenCalled();
     });
-    timeline(wrapper).vm.$emit("select", `a@${T0}`);
-    await flushPromises();
-    measured.mockRestore();
-    expect(box.scrollTop).toBe(160);
+
+    it("comes out from under a stuck pager", async () => {
+      const { scrolled, toPage } = await pickLast(500, 260);
+      expect(scrolled).toBe(200);
+      expect(toPage).not.toHaveBeenCalled();
+    });
+
+    it("moves the page when the table has no more room to scroll", async () => {
+      const { toPage } = await pickLast(160, 260);
+      expect(toPage).toHaveBeenCalledWith({ block: "center" });
+    });
   });
 
   it("sorts by name on request", async () => {

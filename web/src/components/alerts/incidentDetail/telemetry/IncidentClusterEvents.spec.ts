@@ -15,6 +15,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createRouter, createMemoryHistory } from "vue-router";
+import OTable from "@/lib/core/Table/OTable.vue";
+import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import i18n from "@/locales";
 import { StreamSearchError } from "@/plugins/correlation/correlationStream";
 import store from "@/test/unit/helpers/store";
@@ -176,6 +178,18 @@ describe("IncidentClusterEvents", () => {
     expect(find("incident-kubernetes-events").exists()).toBe(true);
     expect(find("incident-pod-moves").exists()).toBe(false);
     expect(find("incident-image-history").exists()).toBe(false);
+  });
+
+  it("keeps each pager in view and never crushes the text column", async () => {
+    await render();
+    await setOpen(true);
+    const tables = wrapper.findAllComponents(OTable);
+    expect(tables).toHaveLength(3);
+    for (const table of tables) {
+      expect(table.props("stickyPagination")).toBe(true);
+      const filler = table.props("columns").find((column: OTableColumnDef) => column.meta?.flex);
+      expect(filler.minSize).toBeGreaterThanOrEqual(200);
+    }
   });
 
   it("fails, is refused and is empty part by part", async () => {

@@ -14,7 +14,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
-  <div class="px-page-edge flex flex-1 flex-col gap-3 overflow-y-auto pt-4 pb-6">
+  <!-- The end space is the last card's margin: as padding it would leave rows showing under a stuck pager. -->
+  <div class="px-page-edge flex flex-1 flex-col gap-3 overflow-y-auto pt-4 [&>:last-child]:mb-6">
     <OCard variant="glass" class="shrink-0" data-test="incident-alerts-timeline">
       <OCardSection role="header" dense class="flex flex-wrap items-baseline gap-x-2">
         <h2 class="text-text-heading m-0 text-sm font-semibold">
@@ -67,7 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Side by side, the card takes the rest of the screen, so the pagination stays on its bottom edge. -->
     <OCard
       variant="glass"
-      class="shrink-0 xl:@4xl/page:min-h-96 xl:@4xl/page:flex-1"
+      class="shrink-0 overflow-clip! xl:@4xl/page:min-h-96 xl:@4xl/page:flex-1"
       data-test="incident-alerts-firings"
     >
       <OCardSection role="header" dense class="flex flex-wrap items-baseline gap-x-2">

@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       row-key="key"
       pagination="client"
       :page-size="pageSize"
+      sticky-pagination
       :page-size-options="[20, 50, 100, 250, 500]"
       :current-page="page"
       keep-page-on-data-change
@@ -143,12 +144,17 @@ const showSelected = async () => {
   const row = root.value?.querySelector<HTMLElement>('[data-active-row="true"]');
   const box = row?.closest<HTMLElement>('[data-test="o2-table-scroll-container"]');
   if (!row || !box) return;
-  const at = row.getBoundingClientRect();
+  const pager = root.value?.querySelector('[data-test="o2-table-pagination-bottom"]');
   const view = box.getBoundingClientRect();
-  // scrollIntoView would also move the page away from the timeline and ignore the sticky header.
+  // The header and a stuck pager both lie over the rows.
   const top = view.top + (box.querySelector("thead")?.offsetHeight ?? 0);
+  const bottom = Math.min(view.bottom, pager?.getBoundingClientRect().top ?? view.bottom);
+  const at = row.getBoundingClientRect();
   if (at.top < top) box.scrollTop -= top - at.top;
-  else if (at.bottom > view.bottom) box.scrollTop += at.bottom - view.bottom;
+  else if (at.bottom > bottom) box.scrollTop += at.bottom - bottom;
+  // The page moves away from the timeline only for a picked row the table alone cannot bring into view.
+  if (props.picked && row.getBoundingClientRect().bottom > bottom + 1)
+    row.scrollIntoView?.({ block: "center" });
 };
 // Only the reader's own picks turn the page: a new firing must not pull them back to the first one.
 watch([() => props.picked, () => props.range], showSelected, { immediate: true });

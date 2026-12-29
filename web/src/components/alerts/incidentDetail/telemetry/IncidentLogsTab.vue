@@ -36,8 +36,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </div>
   <div
     v-else
-    class="flex h-full min-w-0 flex-1 flex-col pt-4 pb-2"
-    :class="unmatched ? 'overflow-x-hidden overflow-y-auto' : 'overflow-hidden'"
+    class="flex h-full min-w-0 flex-1 flex-col pt-4"
+    :class="unmatched ? 'overflow-x-hidden overflow-y-auto' : 'overflow-hidden pb-2'"
   >
     <IncidentTelemetryState
       :state="correlation.state"
@@ -83,7 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- What the cluster did needs no correlated stream, and Overview links to it. -->
     <IncidentClusterEvents
       v-if="unmatched"
-      class="mx-page-edge"
+      class="mx-page-edge mb-2"
       :org="org"
       :place="place"
       :range="wholeRange"

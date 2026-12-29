@@ -16,7 +16,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="correlated-logs-table relative flex h-full w-full flex-col overflow-hidden"
+    class="correlated-logs-table relative flex h-full w-full flex-col"
+    :class="props.stickyPagination ? 'overflow-clip' : 'overflow-hidden'"
     data-test="correlated-logs-table"
   >
     <!-- Header with Inline Filters -->
@@ -170,7 +171,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </CorrelationEventHeader>
 
     <!-- Main Content Area -->
-    <div class="relative flex-1 overflow-hidden">
+    <div
+      class="relative flex-1"
+      :class="props.stickyPagination ? 'min-h-0 overflow-clip' : 'overflow-hidden'"
+    >
       <!-- Logs Table or Skeleton -->
       <div class="flex h-full flex-col">
         <div class="logs-table-container w-full flex-1 overflow-auto">
@@ -329,7 +333,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Pagination bar -->
         <div
           v-if="hasResults && totalPages > 1"
-          class="border-card-glass-border bg-card-glass-bg flex shrink-0 items-center justify-between border-t border-solid px-4 py-2 text-xs"
+          class="border-card-glass-border flex shrink-0 items-center justify-between border-t border-solid px-4 py-2 text-xs"
+          :class="
+            props.stickyPagination ? 'bg-surface-base sticky bottom-0 z-30' : 'bg-card-glass-bg'
+          "
           data-test="correlated-logs-pagination"
         >
           <span class="opacity-60">
@@ -410,6 +417,8 @@ const props = defineProps<
     readable?: boolean;
     /** The host shows the "Correlated by" chips and the wrap button itself. */
     hideHeader?: boolean;
+    /** Keeps the pager in view while the host scrolls the table. */
+    stickyPagination?: boolean;
   }
 >();
 const wrapTableCells = defineModel<boolean>("wrap", { default: false });
