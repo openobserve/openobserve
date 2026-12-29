@@ -294,13 +294,25 @@ export const buildPromqlSeriesNames = (
     ? varying
     : [...new Set(allMetrics.flatMap((metric) => Object.keys(metric ?? {})))];
   const preferred = getPreferredLabels(identityKeys, semanticGroups);
+  // A lone series with exactly one non-metric label is named by that label's value rather than JSON.
+  const lonePreferred =
+    allMetrics.length === 1 &&
+    !varying.length &&
+    !preferred.length &&
+    identityKeys.length === 1 &&
+    identityKeys[0] !== "__name__"
+      ? [identityKeys[0]]
+      : preferred;
 
   const fallbackFor = new Map<any, string | undefined>();
   for (const query of auto)
     for (const metric of query.metrics) fallbackFor.set(metric, fallbackOf(query, metric));
 
   for (const metric of allMetrics) {
-    names.set(metric, getPromqlLegendName(metric, "", fallbackFor.get(metric), varying, preferred));
+    names.set(
+      metric,
+      getPromqlLegendName(metric, "", fallbackFor.get(metric), varying, lonePreferred),
+    );
   }
 
   // Disambiguate only what actually collides, and only as far as it takes.

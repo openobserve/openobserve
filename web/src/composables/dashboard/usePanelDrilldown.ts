@@ -263,20 +263,25 @@ export function usePanelDrilldown({
   );
 
   // drilldown
-  const replacePlaceholders = (str: any, obj: any, missing?: string[]) => {
+  const replacePlaceholders = (
+    str: any,
+    obj: any,
+    missing?: string[],
+    encodeValue?: (key: string, value: unknown, offset: number, source: string) => unknown,
+  ) => {
     str = normalizeVariableSyntax(str);
     // if the str is same as the key, return it's value(it can be an string or array).
     for (const key in obj) {
       // ${varName} == str or {{varName}} == str
       if (`$\{${key}}` === str || `{{${key}}}` === str) {
-        return obj[key];
+        return encodeValue ? encodeValue(key, obj[key], 0, str) : obj[key];
       }
     }
 
     // Replace both {{key}} and ${key} patterns
     return str.replace(
       /(?:\{\{([^}]+)\}\})|(?:\$\{([^}]+)\})/g,
-      function (_: any, mustacheKey: any, dollarKey: any) {
+      function (_: any, mustacheKey: any, dollarKey: any, offset: number, source: string) {
         const key = (mustacheKey || dollarKey).trim();
         // Split the key into parts by either a dot or a ["xyz"] pattern and filter out empty strings
         let parts = key.split(/\.|\["(.*?)"\]/).filter(Boolean);
@@ -290,9 +295,28 @@ export function usePanelDrilldown({
             return mustacheKey ? "{{" + key + "}}" : "${" + key + "}";
           }
         }
-        if (value === undefined) missing?.push(key);
-        return value;
+        if (value === undefined) {
+          missing?.push(key);
+          return value;
+        }
+        return encodeValue ? encodeValue(key, value, offset, source) : value;
       },
+    );
+  };
+
+  // Encodes values placed in a URL's path, query, or fragment while leaving scheme/host variables raw.
+  const replaceUrlPlaceholders = (
+    template: string,
+    obj: Record<string, unknown>,
+    preEncodedKeys?: ReadonlySet<string>,
+  ): string => {
+    const normalized = normalizeVariableSyntax(template);
+    const schemeEnd = normalized.indexOf("://");
+    const searchFrom = schemeEnd >= 0 ? schemeEnd + 3 : 0;
+    const rel = normalized.slice(searchFrom).search(/[/?#]/);
+    const encodeFrom = rel >= 0 ? searchFrom + rel : normalized.length;
+    return replacePlaceholders(normalized, obj, undefined, (key, value, offset) =>
+      offset >= encodeFrom && !preEncodedKeys?.has(key) ? encodeURIComponent(String(value)) : value,
     );
   };
 
@@ -1861,9 +1885,11 @@ export function usePanelDrilldown({
             ).getTime();
           }
 
-          // Add query and encoded query
+          // Add query and encoded query from the clicked series' own query when known.
           drilldownVariables.query =
-            metadata?.value?.queries[0]?.query ?? panelSchema?.value?.queries[0]?.query ?? "";
+            metadata?.value?.queries[querySource?.run ?? 0]?.query ??
+            panelSchema?.value?.queries[querySource?.panelQuery ?? 0]?.query ??
+            "";
           drilldownVariables.query_encoded = b64EncodeUnicode(drilldownVariables.query);
 
           // Handle different chart types
@@ -1972,11 +1998,27 @@ export function usePanelDrilldown({
 
       // param to pass current query
       // use metadata query[replaced variables values] or panelSchema query
+      const clickedSeriesIndex = drilldownParams[0]?.seriesIndex;
+      const clickedSeries: SeriesQueryRef | undefined =
+        clickedSeriesIndex !== undefined
+          ? panelData.value?.options?.series?.[clickedSeriesIndex]
+          : undefined;
+      const clickedQuerySource =
+        (panelSchema.value.type === "heatmap" ? sqlSeriesOrigin(drilldownParams[0]) : null) ??
+        seriesQuerySource(clickedSeries);
+      const clickedRunIndex =
+        clickedQuerySource && "resultIndex" in clickedQuerySource
+          ? clickedQuerySource.resultIndex
+          : (clickedQuerySource?.run ?? 0);
+      const clickedPanelQueryIndex =
+        clickedQuerySource && "panelQueryIndex" in clickedQuerySource
+          ? clickedQuerySource.panelQueryIndex
+          : (clickedQuerySource?.panelQuery ?? 0);
       drilldownVariables.query =
-        metadata?.value?.queries[0]?.query ?? panelSchema?.value?.queries[0]?.query ?? "";
-      drilldownVariables.query_encoded = b64EncodeUnicode(
-        metadata?.value?.queries[0]?.query ?? panelSchema?.value?.queries[0]?.query ?? "",
-      );
+        metadata?.value?.queries[clickedRunIndex]?.query ??
+        panelSchema?.value?.queries[clickedPanelQueryIndex]?.query ??
+        "";
+      drilldownVariables.query_encoded = b64EncodeUnicode(drilldownVariables.query);
 
       // if chart type is 'table' then we need to pass the table name
       if (panelSchema.value.type == "table") {
@@ -2035,8 +2077,15 @@ export function usePanelDrilldown({
                       .join("/"),
                   },
                 };
-          const resolved = replacePlaceholders(drilldownData.data.url, urlVariables);
-          if (!isSafeNavigableUrl(resolved)) return;
+          const resolved = replaceUrlPlaceholders(
+            drilldownData.data.url,
+            urlVariables,
+            new Set(["series.__path"]),
+          );
+          if (!isSafeNavigableUrl(resolved)) {
+            showErrorNotification(t("dashboard.invalidUrl"));
+            return;
+          }
           // open url
           return window.open(
             resolved,

@@ -22,16 +22,23 @@ import {
   type SparklineConfig,
 } from "./sql/charts/convertSQLMetricChart";
 
-// Smallest cell that still fits a 12px value above an 11px label.
+// Smallest cell that still fits a 12px value above an 11px label (taller with a bottom sparkline).
 const METRIC_MIN_CELL_W = 64;
 const METRIC_MIN_CELL_H = 40;
+const METRIC_MIN_CELL_H_SPARK = 64;
 
 /** Largest cell count, up to `max`, whose grid keeps every cell legible on this panel. */
-export const metricCellsThatFit = (panelW: number, panelH: number, max: number): number => {
+export const metricCellsThatFit = (
+  panelW: number,
+  panelH: number,
+  max: number,
+  sparkBottom = false,
+): number => {
   if (!(panelW > 0 && panelH > 0)) return max;
+  const minH = sparkBottom ? METRIC_MIN_CELL_H_SPARK : METRIC_MIN_CELL_H;
   for (let n = max; n > 1; n--) {
     const { gridWidth, gridHeight } = calculateGridPositions(panelW, panelH, n);
-    if (gridWidth >= METRIC_MIN_CELL_W && gridHeight >= METRIC_MIN_CELL_H) return n;
+    if (gridWidth >= METRIC_MIN_CELL_W && gridHeight >= minH) return n;
   }
   return 1;
 };
@@ -51,9 +58,12 @@ export const layoutMetricGrid = (
   );
   const labelFontSize = Math.max(11, Math.min(14, Math.round(gridData.gridWidth / 30)));
 
-  const sparkOn = !!panelSpark?.enabled;
+  const hasSparkData = cells.some(
+    (s: any) => Array.isArray(s?._metricSparkData) && s._metricSparkData.length >= 2,
+  );
+  const sparkOn = !!panelSpark?.enabled && hasSparkData;
   const sparkBackground = sparkOn && panelSpark?.layout === "background";
-  const sparkBottom = sparkOn && !sparkBackground;
+  const sparkBottom = sparkOn && !sparkBackground && gridData.gridHeight >= METRIC_MIN_CELL_H_SPARK;
 
   // The label sits below the value in the same cell, so it comes out of the value's height budget.
   const valueBandHeight = sparkBottom
@@ -178,7 +188,7 @@ export const layoutMetricGrid = (
             silent: true,
           });
         }
-        if (sparkOn && Array.isArray(s._metricSparkData)) {
+        if ((sparkBackground || sparkBottom) && Array.isArray(s._metricSparkData)) {
           children.push(
             ...buildCellSparkline(
               s._metricSparkData,
