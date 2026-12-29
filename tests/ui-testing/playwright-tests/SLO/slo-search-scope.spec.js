@@ -1,10 +1,4 @@
-/**
- * SLO list — search scope (This folder / All folders)
- *
- * A term typed with "All folders" selected reads SLOs from every folder and
- * adds a Folder column; "This folder" and an empty term stay on the open folder.
- * Names are derived before anything is seeded so afterAll can always sweep them.
- */
+// Names are derived before seeding so afterAll can always sweep them.
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');

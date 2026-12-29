@@ -280,7 +280,6 @@ export class SloListPage {
     await expect(this.scopeToggle(scope === 'all' ? 'this' : 'all')).toHaveAttribute('data-state', 'off');
   }
 
-  /** The cross-folder Folder cell of one row. */
   folderCell(name) {
     return this.page.locator(`tr:has(${this.editButton(name)}) ${this.locators.folderCells}`);
   }
@@ -293,7 +292,6 @@ export class SloListPage {
     await expect(this.page.locator(this.locators.folderCells)).toHaveCount(0, { timeout: 15000 });
   }
 
-  /** Click a folder in the rail by its name. */
   async clickRailFolder(folderName) {
     await this.page.locator(`[data-test="dashboard-folder-tab-name-${folderName}"]`).click();
   }
