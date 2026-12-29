@@ -14,31 +14,6 @@ const MINUTES = 8;
 const ORDERED = "heatmap ordered by count";
 const DUPLICATED = "heatmap over duplicate cells";
 
-// The older the minute, the more rows it holds, so ORDER BY count lists the newest minute first.
-function rowsOlderMinutesHeavier() {
-  const rows = [];
-  for (let k = 0; k < MINUTES; k++) {
-    const minuteAgo = 3 + k;
-    for (let i = 0; i < 2 * (k + 1); i++) {
-      rows.push({
-        _timestamp: (seed.minuteStartMs(minuteAgo) + 1000 + i * 100) * 1000,
-        level: i % 2 ? "info" : "error",
-        latency: i,
-      });
-    }
-  }
-  return rows;
-}
-
-function heatmapQuery(stream, sql) {
-  const query = seed.customQuery(stream, "logs", sql, {
-    x: ["x_axis_1"],
-    y: ["y_axis_1"],
-  });
-  query.fields.z = [{ label: "", alias: "z_axis_1", column: "z_axis_1", type: "custom", color: null, functionName: null, args: [] }];
-  return query;
-}
-
 test.describe.configure({ mode: "serial" });
 
 test.describe(
@@ -53,7 +28,7 @@ test.describe(
 
     test.beforeAll(async () => {
       test.setTimeout(120000);
-      await ingestLogRowsAndWaitForCount(stream, rowsOlderMinutesHeavier());
+      await ingestLogRowsAndWaitForCount(stream, seed.rowsOlderMinutesHeavier(MINUTES));
       const x = `histogram(_timestamp, '1 minute') as "x_axis_1"`;
       dashboardId = await seed.createDashboard(`${run}_dash`, [
         seed.panel(
@@ -61,7 +36,7 @@ test.describe(
           ORDERED,
           "heatmap",
           [
-            heatmapQuery(
+            seed.heatmapQuery(
               stream,
               `SELECT ${x}, level as "y_axis_1", count(*) as "z_axis_1" FROM "${stream}" GROUP BY x_axis_1, y_axis_1 ORDER BY z_axis_1 ASC`,
             ),
@@ -73,7 +48,7 @@ test.describe(
           DUPLICATED,
           "heatmap",
           [
-            heatmapQuery(
+            seed.heatmapQuery(
               stream,
               `SELECT ${x}, level as "y_axis_1", latency as "z_axis_1" FROM "${stream}"`,
             ),
