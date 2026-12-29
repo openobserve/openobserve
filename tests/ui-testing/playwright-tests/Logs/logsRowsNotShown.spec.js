@@ -14,9 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
-const { ingestRows } = require('../utils/auto-run-helpers.js');
-const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
-const APICleanup = require('../../pages/apiCleanup.js');
+const { ingestRows, deleteStreamOrFail } = require('../utils/auto-run-helpers.js');
+const { getOrgIdentifier } = require('../utils/cloud-auth.js');
 const { LogsRowsNotShownPage } = require('../../pages/logsPages/logsRowsNotShownPage.js');
 
 const ORG = getOrgIdentifier() || 'default';
@@ -26,42 +25,28 @@ const BASE_US = (Date.now() - 10 * 60 * 1000) * 1000;
 const PAGE_SIZE = 50;
 const DROP_TOTAL = 120;
 
-const dropRows = () =>
-  Array.from({ length: DROP_TOTAL }, (_, i) => ({
-    _timestamp: BASE_US + i * 1e6,
-    keep: i % 4 === 0 ? 'no' : 'yes',
-    message: `rn-${i}`,
-  }));
-
-async function countRows(request, stream) {
-  const now = Date.now() * 1000;
-  const response = await request.post(`${process.env.ZO_BASE_URL}/api/${ORG}/_search?type=logs`, {
-    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-    data: {
-      query: {
-        sql: `SELECT * FROM "${stream}"`,
-        start_time: now - 3600e6,
-        end_time: now,
-        from: 0,
-        size: 0,
-        track_total_hits: true,
-      },
-    },
-  });
-  expect(response.ok(), await response.text()).toBe(true);
-  return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
-}
-
 test.describe.configure({ mode: 'serial' });
 
 test.describe('Logs says how many rows of a page are not shown', () => {
   test.beforeAll(async ({ request }) => {
-    await ingestRows(request, ORG, DROP_STREAM, dropRows());
-    await expect.poll(() => countRows(request, DROP_STREAM), { timeout: 120000 }).toBe(DROP_TOTAL);
+    await ingestRows(
+      request,
+      ORG,
+      DROP_STREAM,
+      LogsRowsNotShownPage.buildDropRows({
+        total: DROP_TOTAL,
+        baseUs: BASE_US,
+      }),
+    );
+    await expect
+      .poll(() => LogsRowsNotShownPage.countRows(request, ORG, DROP_STREAM), {
+        timeout: 120000,
+      })
+      .toBe(DROP_TOTAL);
   });
 
-  test.afterAll(async () => {
-    await new APICleanup().deleteStream(DROP_STREAM);
+  test.afterAll(async ({ request }) => {
+    await deleteStreamOrFail(request, ORG, DROP_STREAM);
   });
 
   test.beforeEach(async ({ page }) => {
@@ -81,20 +66,31 @@ test.describe('Logs says how many rows of a page are not shown', () => {
     const droppedOnPage1 = Array.from({ length: PAGE_SIZE }, (_, k) => DROP_TOTAL - 1 - k).filter(
       (i) => i % 4 === 0,
     ).length;
-    await rows.expectChip(`${droppedOnPage1} rows not shown`, `${droppedOnPage1} rows were dropped by the VRL function`);
+    await rows.expectChip(
+      `${droppedOnPage1} rows not shown`,
+      `${droppedOnPage1} rows were dropped by the VRL function`,
+    );
   });
 
   test('A page of only all-NULL rows says so', async ({ page }) => {
     const rows = new LogsRowsNotShownPage(page);
     await rows.reportNullRows({ nullRows: PAGE_SIZE, hideHits: true });
-    await rows.open({ org: ORG, stream: DROP_STREAM, sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC` });
+    await rows.open({
+      org: ORG,
+      stream: DROP_STREAM,
+      sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC`,
+    });
     await rows.expectEmptyPageText('Every row on this page had only NULL values.');
   });
 
   test('A page with some all-NULL rows counts them in the chip', async ({ page }) => {
     const rows = new LogsRowsNotShownPage(page);
     await rows.reportNullRows({ nullRows: 10, hideHits: false });
-    await rows.open({ org: ORG, stream: DROP_STREAM, sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC` });
+    await rows.open({
+      org: ORG,
+      stream: DROP_STREAM,
+      sql: `SELECT * FROM "${DROP_STREAM}" ORDER BY _timestamp DESC`,
+    });
     await rows.expectChip('10 rows not shown', '10 rows had only NULL values');
   });
 

@@ -16,6 +16,7 @@
 // Page object for the "rows not shown" chip and the empty-page text on the Logs results.
 
 import { expect } from '@playwright/test';
+import { getAuthHeaders } from '../../playwright-tests/utils/cloud-auth.js';
 
 const b64 = (text) =>
   Buffer.from(text, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '.');
@@ -30,6 +31,35 @@ export class LogsRowsNotShownPage {
     this.table = '[data-test="logs-search-result-logs-table"]';
     this.pager = '[data-test="logs-search-result-pagination"]';
     this.editor = '[data-test="logs-search-bar-query-editor"] .monaco-editor';
+  }
+
+  /** Rows for the drop test: every fourth one has keep=no, which the VRL aborts. */
+  static buildDropRows({ total, baseUs }) {
+    return Array.from({ length: total }, (_, i) => ({
+      _timestamp: baseUs + i * 1e6,
+      keep: i % 4 === 0 ? 'no' : 'yes',
+      message: `rn-${i}`,
+    }));
+  }
+
+  /** Total rows the server holds for the stream in the last hour. */
+  static async countRows(request, org, stream) {
+    const now = Date.now() * 1000;
+    const response = await request.post(`${process.env.ZO_BASE_URL}/api/${org}/_search?type=logs`, {
+      headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+      data: {
+        query: {
+          sql: `SELECT * FROM "${stream}"`,
+          start_time: now - 3600e6,
+          end_time: now,
+          from: 0,
+          size: 0,
+          track_total_hits: true,
+        },
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
   }
 
   /** Opens the Logs page on a stream with the SQL and optional VRL given in the URL. */
@@ -95,6 +125,8 @@ export class LogsRowsNotShownPage {
   }
 
   async expectEmptyPageText(text) {
-    await expect(this.page.locator(this.emptyPage)).toContainText(text, { timeout: 60000 });
+    await expect(this.page.locator(this.emptyPage)).toContainText(text, {
+      timeout: 60000,
+    });
   }
 }
