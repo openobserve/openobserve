@@ -42,7 +42,7 @@ struct GetOrgStorageResponse {
 
 fn enforce_checks(provider: ProviderType, data: String) -> Result<String, anyhow::Error> {
     let cfg = o2_enterprise::enterprise::common::config::get_config();
-    openobserve_org_storage::enforce_checks(
+    let data = openobserve_org_storage::enforce_checks(
         provider,
         data,
         &openobserve_org_storage::StorageProviderPolicy {
@@ -51,7 +51,9 @@ fn enforce_checks(provider: ProviderType, data: String) -> Result<String, anyhow
             region: &cfg.org_storage.region,
             server_url: &cfg.org_storage.server_url,
         },
-    )
+    )?;
+    openobserve_org_storage::validate_fields(provider, &data)?;
+    Ok(data)
 }
 
 /// Store a key credential in db
@@ -119,7 +121,11 @@ pub async fn save(
         Ok(None) => {}
     }
 
-    let validated_data = match enforce_checks(req.provider, req.data.to_string()) {
+    let data = match req.provider.trim(&req.data.to_string()) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::bad_request(e),
+    };
+    let validated_data = match enforce_checks(req.provider, data) {
         Ok(v) => v,
         Err(e) => {
             return HttpResponse::bad_request(e);
@@ -256,16 +262,18 @@ pub async fn update(
         return HttpResponse::bad_request("cannot change provider type after initial setup");
     }
 
-    let new_creds = match openobserve_org_storage::merge_configs(
-        existing.provider_type,
-        &existing.data,
-        &req.data.to_string(),
-    ) {
+    let data = match req.provider.trim(&req.data.to_string()) {
         Ok(v) => v,
-        Err(e) => {
-            return HttpResponse::bad_request(format!("error setting new config : {e}"));
-        }
+        Err(e) => return HttpResponse::bad_request(e),
     };
+    let new_creds =
+        match openobserve_org_storage::merge_configs(existing.provider_type, &existing.data, &data)
+        {
+            Ok(v) => v,
+            Err(e) => {
+                return HttpResponse::bad_request(format!("error setting new config : {e}"));
+            }
+        };
 
     let validated_data = match enforce_checks(req.provider, new_creds) {
         Ok(v) => v,
