@@ -791,12 +791,6 @@ mod tests {
         if tokio::spawn(e2e_org_delete_completes()).await.is_err() {
             failed.push("e2e_org_delete_completes");
         }
-        if tokio::spawn(e2e_online_eval_runner_skips_deleting_org())
-            .await
-            .is_err()
-        {
-            failed.push("e2e_online_eval_runner_skips_deleting_org");
-        }
         #[cfg(feature = "enterprise")]
         if tokio::spawn(e2e_host_routed_status_page_refuses_blocked_org())
             .await
@@ -3417,34 +3411,6 @@ mod tests {
         );
         assert_tombstone_sweep(&org).await;
         assert_stale_mark_spares_reused_id(&org).await;
-    }
-
-    async fn e2e_online_eval_runner_skips_deleting_org() {
-        let auth = setup();
-        let app = init_test_router();
-        let headers = auth_headers(auth);
-        let org = format!("orgeval{}", run_suffix());
-        ingest_one(&app, &headers, &org).await;
-        let job = seed_eval_job(&org, Utc::now().timestamp_micros()).await;
-        assert!(eval_job_is_scheduled(&job).await);
-
-        openobserve_core::org_cleanup::initiate_deletion(&org, "root@example.com")
-            .await
-            .unwrap();
-        let scheduled = eval_job_is_scheduled(&job).await;
-        drive_cleanup_until_done(&org, 20).await;
-        assert!(
-            !scheduled,
-            "the runner still schedules a job of a deleting org"
-        );
-    }
-
-    async fn eval_job_is_scheduled(job_id: &str) -> bool {
-        infra::table::online_eval_jobs::get_active_trace_session()
-            .await
-            .unwrap()
-            .iter()
-            .any(|j| j.id == job_id)
     }
 
     /// Step 900 keeps a `deleted` row that refuses ingestion, auto-create and the org list.

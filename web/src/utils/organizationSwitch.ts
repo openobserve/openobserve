@@ -14,10 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { isNavigationFailure, type RouteLocationRaw, type Router } from "vue-router";
+import { ref } from "vue";
 import type { Store } from "vuex";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { orgSwitchListRoute, orgSwitchPending } from "@/utils/orgScopedRoutes";
 import { useLocalOrganization } from "@/utils/zincutils";
+
+/** Counts repaired switches. Part of the page's key, as a repair must reload the page though the org stays the same. */
+export const organizationRepairs = ref(0);
 
 export interface OrganizationSwitchContext {
   store: Store<any>;
@@ -42,6 +46,17 @@ export function toOrganizationOption(org: Record<string, any>, userEmail: string
   };
 }
 
+/** True when picking `identifier` changes nothing; a URL still on another organization is a stuck switch to repair. */
+function isCurrentOrganization(
+  { store, router }: Pick<OrganizationSwitchContext, "store" | "router">,
+  identifier?: string,
+): boolean {
+  if (identifier !== store.state.selectedOrganization?.identifier) return false;
+  const param = router.currentRoute.value.query.org_identifier;
+  const urlOrg = Array.isArray(param) ? param[0] : param;
+  return !identifier || !urlOrg || urlOrg === identifier;
+}
+
 /**
  * Selects `org` and goes to `target`, or to the list of a page whose id belongs to the organization being left.
  * Resolves false when nothing changed. Every switch control calls this, so none can keep the old organization's cached data.
@@ -53,8 +68,11 @@ export async function switchOrganization(
 ): Promise<boolean> {
   const { name, query } = router.currentRoute.value;
   const listRoute = orgSwitchListRoute(name, query);
+  const repairing =
+    org.identifier === store.state.selectedOrganization?.identifier &&
+    !isCurrentOrganization({ store, router }, org.identifier);
   if (listRoute) {
-    if (org.identifier === store.state.selectedOrganization?.identifier) return false;
+    if (isCurrentOrganization({ store, router }, org.identifier)) return false;
     // Left before anything resets: the page's id is org-scoped and would fail to load in the new organization.
     orgSwitchPending.value = true;
     const failure = await router
@@ -68,9 +86,18 @@ export async function switchOrganization(
   resetStreams();
   store.dispatch("logs/resetLogs");
   store.dispatch("setIsDataIngested", false);
-  if (!listRoute) void router.push(target);
+  let reloadPage = false;
+  if (!listRoute) {
+    const navigation = router.push(target);
+    if (repairing) {
+      // The reloaded page may read its org from the URL, so the URL has to be right first.
+      if (isNavigationFailure(await navigation)) return false;
+      reloadPage = router.currentRoute.value.name === name;
+    }
+  }
   useLocalOrganization(org);
   store.dispatch("setSelectedOrganization", { ...org });
+  if (reloadPage) organizationRepairs.value++;
   return true;
 }
 
@@ -112,7 +139,7 @@ export async function switchOrganizationConfirmed(
   const { store, router } = ctx;
   if ((await settleAssistantForSwitch(store, org.identifier)) === "cancel") return "cancelled";
   // Re-picking the current org switches nothing, so it must not ask to discard the page's edits.
-  if (org.identifier === store.state.selectedOrganization?.identifier) return "kept";
+  if (isCurrentOrganization({ store, router }, org.identifier)) return "kept";
   // Asked before anything is committed: the switch unmounts the page, and its edits cannot be brought back.
   if (!(await confirmLeave())) return "kept";
   const { name, query } = router.currentRoute.value;
