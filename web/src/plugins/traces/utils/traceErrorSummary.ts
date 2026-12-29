@@ -22,24 +22,54 @@ export interface ErrorSpanSummary {
   message: string;
 }
 
+/** The useful line of a failed tool's output is its last; a result keeps its final 2000 characters for it. */
+const TOOL_RESULT_TAIL = 2000;
+const EXIT_CODE = String.raw`\[exit code (-?\d+)\]\s*$`;
+// One-argument btrim strips only spaces; JS trim() also strips tabs and line breaks.
+const WHITESPACE_SQL = "concat(' ', chr(9), chr(10), chr(13))";
+const TOOL_RESULT_TEXT_SQL = `right(json_get_str(gen_ai_tool_call_result, 'content', 0, 'text'), ${TOOL_RESULT_TAIL})`;
+const TOOL_RESULT_LINE_SQL = String.raw`NULLIF(btrim(regexp_replace(regexp_replace(regexp_replace(${TOOL_RESULT_TEXT_SQL}, '\s*\[exit code -?\d+\]\s*$', ''), '\s+$', ''), '(?s)^.*\n', ''), ${WHITESPACE_SQL}), '')`;
+const TOOL_RESULT_EXIT_SQL = String.raw`CASE WHEN ${TOOL_RESULT_TEXT_SQL} ~ '${EXIT_CODE}' THEN 'exit ' || regexp_replace(${TOOL_RESULT_TEXT_SQL}, '(?s)^.*${EXIT_CODE}', '\1') END`;
+
+/**
+ * Where a span carries its error text, most specific first: `[column, SQL]`, the order {@link spanErrorText} reads.
+ * SQL reads an exception only from the last event; Top errors and its drill both use this SQL, so they agree.
+ */
+const ERROR_TEXT_SQL_SOURCES: ReadonlyArray<readonly [string, string]> = [
+  ["status_message", "status_message"],
+  ["exception_message", "exception_message"],
+  ["events", "json_get_str(events, -1, 'exception.message')"],
+  ["error_message", "error_message"],
+  ["error_type", "error_type"],
+  ["exception_type", "exception_type"],
+  ["events", "json_get_str(events, -1, 'exception.type')"],
+  [
+    "gen_ai_tool_call_result",
+    `CASE WHEN json_get_bool(gen_ai_tool_call_result, 'isError') THEN concat_ws(' · ', ${TOOL_RESULT_LINE_SQL}, ${TOOL_RESULT_EXIT_SQL}) END`,
+  ],
+];
+
 const text = (value: unknown): string =>
   value === null || value === undefined ? "" : String(value).trim();
 
-const exceptionMessage = (rawEvents: unknown): string => {
-  let events: unknown = rawEvents;
-  if (typeof rawEvents === "string") {
-    try {
-      events = JSON.parse(rawEvents);
-    } catch {
-      return "";
-    }
+const parsed = (raw: unknown): unknown => {
+  if (typeof raw !== "string") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
   }
-  if (!Array.isArray(events)) return "";
-  for (const event of events) {
-    const message = text((event as RawSpan | null)?.["exception.message"]);
-    if (message) return message;
+};
+
+/** The span's latest exception event, or {} when it has none; a later log event must not hide it. */
+const lastExceptionEvent = (rawEvents: unknown): RawSpan => {
+  const events = parsed(rawEvents);
+  if (!Array.isArray(events)) return {};
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i] as RawSpan | null;
+    if (text(event?.["exception.message"]) || text(event?.["exception.type"])) return event!;
   }
-  return "";
+  return {};
 };
 
 const httpErrorCode = (span: RawSpan): string => {
@@ -51,17 +81,54 @@ const httpErrorCode = (span: RawSpan): string => {
 };
 
 export interface SpanErrorText {
-  /** First non-empty of status_message, exception.message, error_type; "" when none. */
+  /** First non-empty source of {@link ERROR_TEXT_SQL_SOURCES}, in its order; "" when none. */
   message: string;
   /** HTTP error code (4xx/5xx), or "" when the span has none. */
   code: string;
 }
 
-/** The error text sources of one span, shared by the Spans list and the trace detail. */
-export const spanErrorText = (span: RawSpan): SpanErrorText => ({
-  message: text(span.status_message) || exceptionMessage(span.events) || text(span.error_type),
-  code: httpErrorCode(span),
-});
+/** A failed MCP-style tool result (`isError: true`): its last non-empty line, a trailing `[exit code N]` as "exit N". */
+export const toolResultErrorLine = (rawResult: unknown): string => {
+  const result = parsed(rawResult) as { isError?: unknown; content?: unknown } | null;
+  if (result?.isError !== true || !Array.isArray(result.content)) return "";
+  const tail = text((result.content[0] as RawSpan | undefined)?.text).slice(-TOOL_RESULT_TAIL);
+  const exit = new RegExp(EXIT_CODE).exec(tail);
+  const body = exit ? tail.slice(0, exit.index) : tail;
+  const line = text(body.trimEnd().split("\n").pop());
+  return [line, exit ? `exit ${exit[1]}` : ""].filter(Boolean).join(" · ");
+};
+
+/** The error text sources of one span, shared by the Spans list, the trace detail and {@link spanErrorTextSql}. */
+export const spanErrorText = (span: RawSpan): SpanErrorText => {
+  let exception: RawSpan | undefined;
+  const fromException = (field: string) =>
+    text((exception ??= lastExceptionEvent(span.events))[field]);
+  return {
+    message:
+      text(span.status_message) ||
+      text(span.exception_message) ||
+      fromException("exception.message") ||
+      text(span.error_message) ||
+      text(span.error_type) ||
+      text(span.exception_type) ||
+      fromException("exception.type") ||
+      toolResultErrorLine(span.gen_ai_tool_call_result),
+    code: httpErrorCode(span),
+  };
+};
+
+/** {@link spanErrorText}'s message in SQL, NULL when empty; null when the stream has none of the source columns. */
+export const spanErrorTextSql = (textColumns: ReadonlySet<string>): string | null => {
+  const texts = ERROR_TEXT_SQL_SOURCES.filter(([column]) => textColumns.has(column)).map(
+    ([, sql]) => `NULLIF(btrim(${sql}, ${WHITESPACE_SQL}), '')`,
+  );
+  if (!texts.length) return null;
+  return texts.length === 1 ? texts[0] : `COALESCE(${texts.join(", ")})`;
+};
+
+/** The text columns of a stream schema: naming any other column in {@link spanErrorTextSql} would fail the query. */
+export const textColumns = (fields: ReadonlyArray<{ name: string; type?: string }>): Set<string> =>
+  new Set(fields.filter((f) => /utf8/i.test(f.type ?? "")).map((f) => f.name));
 
 /** The span's error message, else its HTTP error code. */
 export const spanErrorMessage = (span: RawSpan): string => {

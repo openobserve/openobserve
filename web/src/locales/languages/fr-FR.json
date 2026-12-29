@@ -21705,7 +21705,7 @@
         "title": "Principales erreurs",
         "empty": "Aucune erreur dans cette fenêtre",
         "loadFailed": "Impossible de charger les erreurs",
-        "noMessage": "Aucun message d'erreur",
+        "failedSpan": "Échec de {span} (aucun texte d'erreur)",
         "columns": {
           "message": "Erreur",
           "where": "Emplacement",
