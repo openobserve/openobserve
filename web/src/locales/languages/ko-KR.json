@@ -14595,8 +14595,8 @@
           "sourceLabel": "AutoObserve가 {service}에 대해 제안함"
         },
         "assistant": {
-          "label": "AI로 생성",
-          "toast": "“{sourceLabel}”에서 AI가 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
+          "label": "@:{'brand.autobot'}(으)로 생성",
+          "toast": "“{sourceLabel}”에서 @:{'brand.autobot'}이(가) 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "사용 준비 완료",
     "statNeedsData": "수집되지 않음",
     "statAll": "모두",
+    "statAllDescription": "다른 필터와 일치하는 모든 알림입니다.",
+    "statReadyDescription": "이 알림들이 쿼리하는 스트림이 이미 여기에 있습니다.",
+    "statNeedsDataDescription": "이 알림들은 아직 전송하지 않는 스트림을 쿼리합니다.",
     "notIngestedHint": "이 조직은 {stream}을(를) 수신하지 않으므로 이 알림은 절대 트리거되지 않습니다. 그래도 추가하면 데이터가 도착하는 즉시 작동합니다.",
     "alertCount": "{count}개 알림 | {count}개 알림",
     "noCollectorTitle": "아직 여기에 데이터와 일치하는 것이 없습니다",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "외부 알림 소스",
-    "subtitle": "Grafana, Prometheus Alertmanager 또는 웹훅을 호출할 수 있는 모든 도구에서 알림을 보내세요 — 여기에 표시되고 자동으로 인시던트로 연관됩니다.",
     "acceptsAnyFormat": "모든 웹훅 형식 허용",
     "revealToken": "전체 URL 표시",
     "hideToken": "전체 URL 숨기기",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "이 소스의 알림이 인시던트를 생성하거나 참여할 때 On-Call 호출 외에 알림이 전달되는 위치입니다. 비워 두면 조직 기본값을 사용합니다.",
     "noDestinationSet": "설정된 인시던트 대상 없음",
     "oncallOnly": "On-Call만",
-    "setupStep1Title": "1. 웹훅 만들기",
+    "setupStep1Title": "웹훅 생성",
     "setupStep1Body": "Grafana, Alertmanager 또는 JSON을 POST할 수 있는 도구에서 웹훅 연락처/수신자를 만드세요.",
     "setupRemainingStepsHint": "이 소스를 저장하여 URL과 토큰을 얻은 다음 해당 웹훅 구성에 붙여넣으세요.",
-    "setupStep2Title": "2. URL과 토큰 붙여넣기",
+    "setupStep2Title": "URL 및 토큰 붙여넣기",
     "setupStep2Body": "이 소스가 생성되면 아래에 표시됩니다. 이를 도구의 웹훅 구성에 복사하세요.",
     "curlLabel": "또는 curl로 테스트 알림을 보내세요:",
-    "setupStep3Title": "3. 테스트 알림 보내기",
+    "setupStep3Title": "테스트 알림 보내기",
     "setupStep3Body": "엔드투엔드 연결을 확인합니다. 아래 상태가 자동으로 업데이트됩니다.",
     "waitingForEvent": "첫 번째 이벤트를 기다리는 중…",
     "connectedFormat": "연결됨 — 감지된 형식: {format}",
@@ -21507,7 +21509,10 @@
           "dimensionNotCounted": "집계되지 않음",
           "dimensionNotCountedHint": "이 스코어러에는 Score Config에 비교 정책이 없으므로 값은 보고되지만 개선 또는 저하로 판정되지 않으며 결과에 영향을 미칠 수 없습니다. 집계에 포함하려면 방향과 임계값을 설정하세요.",
           "dimensionNoneCompared": "비교된 항목 없음",
-          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다."
+          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다.",
+          "noHealthyThreshold": "이 점수들에는 정상 임계값이 없어 어떤 행도 악화 또는 개선으로 판정할 수 없습니다.",
+          "noHealthyThresholdDescription": "임계값은 해당 임계값이 있는 점수 구성 버전으로 기록된 점수에만 적용됩니다. 설정한 후 이를 사용하는 각 채점기를 열어 \"최신 버전 사용\"을 선택하고 저장한 다음 실험을 다시 실행하세요.",
+          "noHealthyThresholdAction": "정상 임계값 설정"
         },
         "rowDrawer": {
           "fallbackTitle": "비교 행",
@@ -22791,6 +22796,8 @@
       "authConfigured": "구성됨",
       "rangeLabel": "범위:",
       "healthyLabel": "정상:",
+      "scoreConfigVersionOutdated": "이 채점기는 점수 구성 버전 {current}을(를) 기록합니다. 최신 버전은 {latest}입니다.",
+      "useLatestScoreConfigVersion": "최신 버전 사용",
       "typeLabel": "유형:",
       "promptVariablesLabel": "이 프롬프트의 변수:",
       "identitySection": "식별 정보",
@@ -23812,7 +23819,7 @@
     "environments": {
       "newButton": "새 환경",
       "capReached": "하나의 체크는 최대 {cap}개의 환경을 대상으로 할 수 있습니다.",
-      "cardEmpty": "아직 환경이 없습니다. Synthetics → 변수에서 생성하세요.",
+      "cardEmpty": "아직 환경이 없습니다. Synthetics → 환경 및 변수에서 생성하세요.",
       "cardLocked": "액세스 권한이 있는 사용자가 선택했습니다. 변경할 수 없습니다 — 체크는 계속 실행됩니다.",
       "cardTitle": "환경",
       "checksCount": "미사용 | {count}개 체크 | {count}개 체크",
@@ -24023,7 +24030,7 @@
       "hostTarget": "호스트",
       "hostTargetPlaceholder": "example.com 또는 example.com:8443",
       "name": "이름",
-      "namePlaceholder": "내 브라우저 검사",
+      "namePlaceholder": "내 체크",
       "removeTag": "태그 {tag} 제거",
       "startingUrl": "시작 URL",
       "startingUrlNotOpened": "열리지 않음 — 첫 단계가 이동을 수행합니다.",
@@ -24031,6 +24038,7 @@
       "tagPlaceholder": "태그를 추가하고 Enter를 누르세요",
       "tags": "태그",
       "title": "검사 세부정보",
+      "unboundVariables": "{names}이(가) 이 체크, 해당 환경 또는 전역에 정의되어 있지 않아 실행 시 입력된 그대로 사용합니다. | {names}이(가) 이 체크, 해당 환경 또는 전역에 정의되어 있지 않아 실행 시 입력된 그대로 사용합니다.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -25145,6 +25153,13 @@
     "validation": {
       "locationsRequired": "위치를 하나 이상 선택하세요",
       "nameRequired": "이름은 필수입니다.",
+      "nameTooLong": "이름이 너무 깁니다. 더 짧은 이름을 사용하세요",
+      "targetUrlRequired": "URL은 필수입니다",
+      "hostRequired": "호스트는 필수입니다",
+      "hostInvalid": "프로토콜이나 공백 없이 호스트 또는 host:port를 입력하세요",
+      "wholeNumberMin": "{min} 이상의 정수를 입력하세요",
+      "portInvalid": "1에서 {max} 사이의 포트를 입력하세요",
+      "usernameRequired": "사용자 이름은 필수입니다",
       "startUrlHostMismatch": "이 테스트는 {host}을(를) 열지만 단계들은 {other}(으)로 이동합니다.",
       "stepIdReserved": "이 단계 ID는 실행의 시작 URL용으로 예약되어 있습니다",
       "locatorRequired": "이 단계가 작동할 요소를 알 수 있도록 로케이터를 하나 이상 추가하세요.",
@@ -26819,6 +26834,9 @@
     "newAlert": "새 알림",
     "overRolling": "롤링 {window} 동안",
     "searchPlaceholder": "SLO 또는 태그 검색, 예: team:payments",
+    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
+    "searchThisFolder": "이 폴더",
+    "searchAllFolders": "모든 폴더",
     "loadFailed": "SLO를 불러올 수 없습니다",
     "requestFailed": "요청 실패 ({code})",
     "saveFailed": "SLO를 저장할 수 없습니다",
@@ -27140,10 +27158,7 @@
       "minutes": "{count}분 | {count}분",
       "hours": "{count}시간 | {count}시간",
       "days": "{count}일 | {count}일"
-    },
-    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
-    "searchThisFolder": "이 폴더",
-    "searchAllFolders": "모든 폴더"
+    }
   },
   "solutionSwitcher": {
     "title": "솔루션",
@@ -36571,19 +36586,19 @@
       "failedReason": "테스트할 수 없음: {reason}"
     },
     "shell": {
-      "aiDescription": "설명만 하세요. 저장 전에 검토합니다",
-      "createWithAi": "AI로 생성",
+      "aiDescription": "직접 설명한 뒤 검토하세요",
+      "createWithAi": "@:{'brand.autobot'}(으)로 생성",
       "aiPrompt": "다음 조건일 때 발생하는 알림 생성",
-      "dialogTitle": "새 알림 시작",
-      "libraryDescription": "데이터에 맞는 바로 사용 가능한 알림",
-      "formName": "양식",
-      "formDescription": "단계별로 생성",
+      "dialogTitle": "새 알림",
+      "libraryDescription": "미리 만든 알림 선택",
+      "formName": "처음부터 생성",
+      "formDescription": "데이터와 조건을 직접 선택하세요",
       "anotherWay": "다른 방법으로 시작",
       "resume": "이어서 하기",
       "draftWaiting": "저장되지 않은 새 알림이 있습니다.",
       "draftWaitingSince": "{date}부터 저장되지 않은 새 알림이 있습니다.",
       "addSelected": "알림 {count}개 추가 | 알림 {count}개 추가",
-      "library": "라이브러리"
+      "library": "라이브러리에서 생성"
     },
     "library": {
       "detailApply": "양식에 적용",

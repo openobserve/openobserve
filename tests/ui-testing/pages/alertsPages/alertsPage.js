@@ -692,6 +692,19 @@ export class AlertsPage {
         return this.page.locator(this.locators.helpDrawerOverlay);
     }
 
+    /** Waits until the help drawer and its overlay have finished opening. */
+    async waitForHelpDrawerOpened() {
+        // Only running, finite animations count, so a cancelled, paused or endless one cannot hang the wait.
+        const runningAnimations = (locator) => locator.evaluate((el) =>
+            el.getAnimations().filter((a) =>
+                a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)
+            ).length
+        );
+        for (const locator of [this.getHelpDrawerOverlay(), this.getAlertSettingsHelpDrawer()]) {
+            await expect.poll(() => runningAnimations(locator), { timeout: 5000 }).toBe(0);
+        }
+    }
+
     /** First built-in variable chip in the Additional Variables help panel. */
     getFirstHelpBuiltinVar() {
         return this.page.locator(this.locators.helpBuiltinVar).first();
@@ -3132,7 +3145,7 @@ export class AlertsPage {
     // Methods for comprehensive testing of PromQL alert creation and validation
     // These support the Sentinel-compliant test pattern (no raw selectors in spec files)
 
-    /** Opens the blank alert form: Add opens the starter menu, whose "The form" row leads to the editor. */
+    /** Opens the blank alert form: Add opens the starter menu, whose "Create from scratch" row leads to the editor. */
     async clickAddAlertButton() {
         await openNewAlertForm(this.page);
     }

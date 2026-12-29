@@ -22,7 +22,7 @@ import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 export const llmDatasetsQuery = (org: string) =>
   queryOptions({
     queryKey: llmDatasetKeys.list(org),
-    queryFn: (): Promise<LlmDataset[]> => llmDatasetsService.list(org),
+    queryFn: ({ signal }): Promise<LlmDataset[]> => llmDatasetsService.list(org, signal),
     staleTime: MEDIUM_STALE_TIME,
   });
 

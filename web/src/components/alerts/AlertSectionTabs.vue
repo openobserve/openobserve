@@ -15,13 +15,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <!--
-  AlertSectionTabs — the section switcher across the alerting siblings
-  (All Alerts / Destinations / Templates / Library), rendered in an
-  OPageLayout's #header-tabs slot on each of them.
-
-  The routes stay FLAT top-level siblings (see shared/router.ts) — this is
-  presentation, not nesting. Modelled on PipelineSectionTabs, which already
-  ships this pattern for Stream Pipelines / Functions.
+  Section switcher across the alerting pages, rendered in each page's #header-tabs slot.
+  The routes stay flat siblings (shared/router.ts): this is presentation, not nesting.
 -->
 <template>
   <!-- The tabs only navigate, so a license-locked alert page still reaches the free destinations and templates. -->
@@ -70,6 +65,7 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { featureState } from "@/utils/featureGate";
+import { gatedEntryState } from "@/utils/enterpriseFeatures";
 
 const TAB_ORDER_KEY = "o2_alert_section_tab_order";
 
@@ -99,36 +95,43 @@ interface Section {
   licenseLocked?: boolean;
 }
 
+const currentRouteName = computed(() => router.currentRoute?.value?.name as string | undefined);
+
 const sections = computed<Section[]>(() => {
   const query = { org_identifier: orgIdentifier.value };
   // Raw split (no trim) to match how the rest of the app reads the flag.
-  const hideLibrary = (store.state.zoConfig?.custom_hide_menus ?? "")
-    .split(",")
-    .includes("alertLibrary");
+  const hiddenMenus = (store.state.zoConfig?.custom_hide_menus ?? "").split(",");
+  // The side rail drops these four along with `alertList`.
+  const hideAlertMenu = hiddenMenus.includes("alertList");
+  const hideLibrary = hideAlertMenu || hiddenMenus.includes("alertLibrary");
+  // Same rule as the side rail, which also hides Sources along with Incidents.
+  const sources = gatedEntryState(
+    "incidents",
+    store.state.zoConfig,
+    !!store.state.zoConfig?.incidents_enabled,
+  );
+  const hideSources =
+    !sources.visible || ["incidentList", "alertSources"].some((name) => hiddenMenus.includes(name));
   const alerts = featureState(store.state.zoConfig?.features, "alerts");
   const alertsHidden = alerts === "hidden";
   const licenseLocked = alerts === "locked";
-  return [
-    // "All Alerts", not "Alerts": the page title above this strip already says
-    // "Alerts", so a tab repeating it names nothing. The rail's Alerts
-    // subsection uses the same string for the same reason.
-    ...(alertsHidden
-      ? []
-      : [
-          {
-            key: "alertList",
-            label: t("alerts.allAlerts"),
-            icon: "shield-alert-outline" as IconName,
-            to: { name: "alertList", query },
-            licenseLocked,
-          },
-        ]),
+  const all: (Section & { hidden: boolean })[] = [
+    // "All Alerts", not "Alerts": the page title above this strip already says "Alerts".
+    {
+      key: "alertList",
+      label: t("alerts.allAlerts"),
+      icon: "shield-alert-outline",
+      to: { name: "alertList", query },
+      licenseLocked,
+      hidden: hideAlertMenu || alertsHidden,
+    },
     {
       key: "alertDestinations",
       label: t("alert_destinations.header"),
       icon: "location-on",
       to: { name: "alertDestinations", query },
       licenseLocked,
+      hidden: hideAlertMenu,
     },
     {
       key: "alertTemplates",
@@ -136,20 +139,28 @@ const sections = computed<Section[]>(() => {
       icon: "description",
       to: { name: "alertTemplates", query },
       licenseLocked,
+      hidden: hideAlertMenu,
     },
-    // Last: the catalog is where you go once to fetch an alert, not where you work.
-    ...(hideLibrary || alertsHidden
-      ? []
-      : [
-          {
-            key: "alertLibrary",
-            label: t("alert_library.header"),
-            icon: "menu-book" as IconName,
-            to: { name: "alertLibrary", query },
-            licenseLocked,
-          },
-        ]),
+    // After the working pages: the catalog is where you go once to fetch an alert.
+    {
+      key: "alertLibrary",
+      label: t("alert_library.header"),
+      icon: "menu-book",
+      to: { name: "alertLibrary", query },
+      licenseLocked,
+      hidden: hideLibrary || alertsHidden,
+    },
+    {
+      key: "alertSources",
+      label: t("alert_sources.header"),
+      icon: "webhook",
+      to: { name: "alertSources", query },
+      licenseLocked: sources.licenseLocked,
+      hidden: hideSources,
+    },
   ];
+  // A hidden page reached directly (bookmark, dialog link) still names itself.
+  return all.filter((section) => !section.hidden || section.key === currentRouteName.value);
 });
 
 // A saved key with no section is dropped, and a section the save never knew is appended.
@@ -181,7 +192,7 @@ const onReorder = (move: { from: string | number; to: string | number; before: b
 // Empty on any other route, so a page that renders this strip outside the
 // siblings highlights nothing rather than lying about where you are.
 const activeSectionKey = computed(() => {
-  const name = router.currentRoute?.value?.name as string | undefined;
+  const name = currentRouteName.value;
   return sections.value.some((section) => section.key === name) ? (name as string) : "";
 });
 

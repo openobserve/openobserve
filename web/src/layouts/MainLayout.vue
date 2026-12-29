@@ -154,7 +154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <HomeReturnBar v-if="!store.state.kioskMode" />
             <div
               v-if="isLoading && fullConfigSettled && !holdForOnboarding"
-              :key="store.state.selectedOrganization?.identifier"
+              :key="`${store.state.selectedOrganization?.identifier}:${organizationRepairs}`"
               :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
               <FirstDataNotice
@@ -256,7 +256,7 @@ import {
   routeLockedFeature,
   type FeatureState,
 } from "@/utils/featureGate";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { gatedEntryState } from "@/utils/enterpriseFeatures";
 import AppHeader from "../components/Header.vue";
 import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";
 import { usePageVisitHistory } from "@/components/commandPalette/usePageVisitHistory";
@@ -329,7 +329,11 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import { switchOrganizationConfirmed, toOrganizationOption } from "@/utils/organizationSwitch";
+import {
+  organizationRepairs,
+  switchOrganizationConfirmed,
+  toOrganizationOption,
+} from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
 import SlackIcon from "@/components/icons/SlackIcon.vue";
 import ManagementIcon from "@/components/icons/ManagementIcon.vue";
@@ -1116,17 +1120,14 @@ export default defineComponent({
       entry: Omit<NavItem, "locked" | "lockedMessage">,
     ) => {
       const existingIndex = linksList.value.findIndex((link) => link.name === name);
-      const access = checkFeatureAccess(featureKey, buildFeatureGateContext(store.state.zoConfig));
-      // The license map applies once the edition allows the feature; a locked license also turns its runtime flag off.
-      const license = access.allowed ? featureState(features.value, featureKey) : "enabled";
-      const locked = !access.allowed;
       // The real page renders locked, so a license lock keeps the entry navigable.
-      const licenseLocked = license === "locked";
-      const lockedMessage = access.message;
-      const shouldShow =
-        access.visible && license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
+      const { visible, locked, licenseLocked, lockedMessage } = gatedEntryState(
+        featureKey,
+        store.state.zoConfig,
+        enabledByRuntimeFlag,
+      );
 
-      if (!shouldShow) {
+      if (!visible) {
         if (existingIndex !== -1) linksList.value.splice(existingIndex, 1);
         return;
       }
@@ -1956,6 +1957,7 @@ export default defineComponent({
       user,
       zoBackendUrl,
       isLoading,
+      organizationRepairs,
       fullConfigSettled,
       KEPT_ALIVE_VIEWS,
       routeEnterClass,

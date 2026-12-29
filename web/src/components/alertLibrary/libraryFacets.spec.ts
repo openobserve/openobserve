@@ -20,6 +20,7 @@ import {
   alertTypeLabel,
   alertTypeOf,
   categoryLabel,
+  displayDescription,
   packLabel,
   severityBadgeValue,
   severityLabel,
@@ -83,6 +84,12 @@ describe("libraryFacets", () => {
 
     it("does not read through the prototype chain", () => {
       expect(packLabel("constructor")).toBe("constructor");
+    });
+  });
+
+  describe("displayDescription", () => {
+    it("reads a description of only empty code spans and spaces as no description", () => {
+      expect(displayDescription("  ``  ")).toBe("");
     });
   });
 

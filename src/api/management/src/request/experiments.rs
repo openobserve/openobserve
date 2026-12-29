@@ -1060,16 +1060,22 @@ pub async fn compare_experiments(
             Ok(status) => status,
             Err(response) => return response,
         };
-    // Comparison Policies orient every Score dimension. Without one a dimension
-    // is descriptive and cannot mark a row improved or regressed.
-    let score_configs = match infra::table::score_configs::get_all_by_org(&org_id).await {
-        Ok(configs) => configs,
+    // Each Score is judged by the Score Config version it was recorded under, not the latest one.
+    let policy = match ComparisonPolicy::load_pinned(
+        &org_id,
+        baseline_results
+            .scores
+            .iter()
+            .chain(&candidate_results.scores),
+    )
+    .await
+    {
+        Ok(policy) => policy,
         Err(error) => {
             log::error!("[Experiment] failed to load Score Configs for comparison: {error}");
             return MetaHttpResponse::internal_error("Failed to compare Experiments");
         }
     };
-    let policy = ComparisonPolicy::from_configs(&score_configs);
     let outcome_dimensions = query.selected_dimensions();
     let comparison = match compare_experiments(CompareExperimentsInput {
         baseline_id: baseline.id,

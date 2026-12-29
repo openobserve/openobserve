@@ -14595,8 +14595,8 @@
           "sourceLabel": "Voorgesteld door AutoObserve voor {service}"
         },
         "assistant": {
-          "label": "Maken met AI",
-          "toast": "Opgesteld door AI op basis van “{sourceLabel}”. Er wordt niets opgeslagen totdat je opslaat."
+          "label": "Maken met @:{'brand.autobot'}",
+          "toast": "Opgesteld door @:{'brand.autobot'} op basis van “{sourceLabel}”. Er wordt niets opgeslagen totdat je opslaat."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "Klaar voor gebruik",
     "statNeedsData": "Niet opgenomen",
     "statAll": "Alle",
+    "statAllDescription": "Alle alarmen die aan uw andere filters voldoen.",
+    "statReadyDescription": "De streams die deze alarmen bevragen, bestaan hier al.",
+    "statNeedsDataDescription": "Deze alarmen bevragen streams die u nog niet verzendt.",
     "notIngestedHint": "Deze organisatie ontvangt geen {stream}, dus dit alarm zou nooit afgaan. Voeg het toch toe en het zal werken zodra de gegevens arriveren.",
     "alertCount": "{count} melding | {count} meldingen",
     "noCollectorTitle": "Niets hier komt nog overeen met uw gegevens.",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Externe alarmbronnen",
-    "subtitle": "Verstuur alarmen vanuit Grafana, Prometheus Alertmanager of een ander hulpmiddel dat een webhook kan aanroepen — ze verschijnen hier en worden automatisch gecorreleerd tot incidenten.",
     "acceptsAnyFormat": "accepteert elk webhook-formaat",
     "revealToken": "Volledige URL tonen",
     "hideToken": "Volledige URL verbergen",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "Waar meldingen naartoe gaan, naast On-Call-paging, wanneer alarmen van deze bron een incident creëren of eraan deelnemen. Laat leeg om de organisatiestandaard te gebruiken.",
     "noDestinationSet": "Geen incidentbestemming ingesteld",
     "oncallOnly": "Alleen On-Call",
-    "setupStep1Title": "1. Maak een webhook",
+    "setupStep1Title": "Webhook maken",
     "setupStep1Body": "Maak in Grafana, Alertmanager of een tool die JSON kan POSTEN, een webhook-contactpunt / -receiver.",
     "setupRemainingStepsHint": "Sla deze bron op om de URL en token te krijgen en plak ze vervolgens in die webhook-configuratie.",
-    "setupStep2Title": "2. Plak de URL en token",
+    "setupStep2Title": "Plak de URL en token",
     "setupStep2Body": "Hieronder weergegeven zodra deze bron is aangemaakt — kopieer het naar de webhook-configuratie van je tool.",
     "curlLabel": "Of stuur een testalert met curl:",
-    "setupStep3Title": "3. Verzend een testalarm",
+    "setupStep3Title": "Verstuur een testalarm",
     "setupStep3Body": "Bevestigt de end-to-end koppeling. De status hieronder wordt automatisch bijgewerkt.",
     "waitingForEvent": "Wachten op eerste gebeurtenis…",
     "connectedFormat": "Verbonden — formaat gedetecteerd: {format}",
@@ -21507,7 +21509,10 @@
           "dimensionNotCounted": "Niet meegeteld",
           "dimensionNotCountedHint": "Deze scorer heeft geen vergelijkingsbeleid in zijn Score Config, dus de waarden worden gerapporteerd maar nooit beoordeeld als verbeterd of verslechterd — en het kan de uitkomst niet beïnvloeden. Geef het een richting en een drempelwaarde om het mee te laten tellen.",
           "dimensionNoneCompared": "Niets vergeleken",
-          "dimensionNoneComparedHint": "Geen enkele rij is aan beide zijden gemeten. Een rij die in slechts één experiment liep, heeft niets om van te vertrekken en telt dus voor geen enkele richting mee."
+          "dimensionNoneComparedHint": "Geen enkele rij is aan beide zijden gemeten. Een rij die in slechts één experiment liep, heeft niets om van te vertrekken en telt dus voor geen enkele richting mee.",
+          "noHealthyThreshold": "Geen van deze scores heeft een gezonde drempel, dus geen enkele rij kan als verslechterd of verbeterd worden beoordeeld.",
+          "noHealthyThresholdDescription": "Een drempel geldt alleen voor scores die zijn vastgelegd met de scoreconfiguratieversie die hem bevat. Open na het instellen elke scorer die deze gebruikt, kies \"Nieuwste versie gebruiken\" en sla op, en voer de experimenten daarna opnieuw uit.",
+          "noHealthyThresholdAction": "Gezonde drempel instellen"
         },
         "rowDrawer": {
           "fallbackTitle": "Vergelijkingsrij",
@@ -22791,6 +22796,8 @@
       "authConfigured": "geconfigureerd",
       "rangeLabel": "Bereik:",
       "healthyLabel": "Gezond:",
+      "scoreConfigVersionOutdated": "Deze scorer legt versie {current} van de scoreconfiguratie vast. De nieuwste is versie {latest}.",
+      "useLatestScoreConfigVersion": "Nieuwste versie gebruiken",
       "typeLabel": "Type:",
       "promptVariablesLabel": "Variabelen in deze prompt:",
       "identitySection": "Identiteit",
@@ -23812,7 +23819,7 @@
     "environments": {
       "newButton": "Nieuwe omgeving",
       "capReached": "Een controle kan in maximaal {cap} omgevingen worden uitgevoerd.",
-      "cardEmpty": "Nog geen omgevingen. Maak ze aan onder Synthetics → Variabelen.",
+      "cardEmpty": "Nog geen omgevingen. Maak ze aan onder Synthetics → Omgevingen & Variabelen.",
       "cardLocked": "Geselecteerd door een gebruiker met toegang. Je kunt het niet wijzigen — de controle blijft daar draaien.",
       "cardTitle": "Omgevingen",
       "checksCount": "Ongebruikt | {count} controle | {count} controles",
@@ -24023,7 +24030,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com of example.com:8443",
       "name": "Naam",
-      "namePlaceholder": "Mijn browsercontrole",
+      "namePlaceholder": "Mijn check",
       "removeTag": "Verwijder tag {tag}",
       "startingUrl": "Start-URL",
       "startingUrlNotOpened": "Niet geopend — de eerste stap navigeert.",
@@ -24031,6 +24038,7 @@
       "tagPlaceholder": "Voeg een tag toe en druk op Enter",
       "tags": "Tags",
       "title": "Controledetails",
+      "unboundVariables": "{names} is niet gedefinieerd in deze check, de bijbehorende omgevingen of globaal, dus runs gebruiken het zoals geschreven. | {names} zijn niet gedefinieerd in deze check, de bijbehorende omgevingen of globaal, dus runs gebruiken ze zoals geschreven.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -25145,6 +25153,13 @@
     "validation": {
       "locationsRequired": "Selecteer minstens één locatie",
       "nameRequired": "Naam is verplicht",
+      "nameTooLong": "Naam is te lang. Gebruik een kortere naam",
+      "targetUrlRequired": "URL is vereist",
+      "hostRequired": "Host is vereist",
+      "hostInvalid": "Voer een host of host:port in, zonder protocol of spaties",
+      "wholeNumberMin": "Voer een geheel getal in van {min} of meer",
+      "portInvalid": "Voer een poort in van 1 tot {max}",
+      "usernameRequired": "Gebruikersnaam is vereist",
       "startUrlHostMismatch": "Deze test opent {host}, maar de stappen navigeren naar {other}.",
       "stepIdReserved": "Deze stap-id is gereserveerd voor de start-URL van de run",
       "locatorRequired": "Voeg ten minste één locator toe zodat deze stap weet op welk element te handelen",
@@ -26819,6 +26834,9 @@
     "newAlert": "Nieuw alarm",
     "overRolling": "over rollend {window}",
     "searchPlaceholder": "Zoek SLO of tag, bijv. team:payments",
+    "searchAllFoldersPlaceholder": "Zoek SLO of tag in alle mappen",
+    "searchThisFolder": "Deze map",
+    "searchAllFolders": "Alle mappen",
     "loadFailed": "Kon SLO's niet laden",
     "requestFailed": "Aanvraag mislukt ({code})",
     "saveFailed": "Kon de SLO niet opslaan",
@@ -27140,10 +27158,7 @@
       "minutes": "{count} minuut | {count} minuten",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen"
-    },
-    "searchAllFoldersPlaceholder": "Zoek SLO of tag in alle mappen",
-    "searchThisFolder": "Deze map",
-    "searchAllFolders": "Alle mappen"
+    }
   },
   "solutionSwitcher": {
     "title": "Oplossing",
@@ -36571,19 +36586,19 @@
       "failedReason": "Kon niet testen: {reason}"
     },
     "shell": {
-      "aiDescription": "Beschrijf het; je controleert het voordat het wordt opgeslagen",
-      "createWithAi": "Maak met AI",
+      "aiDescription": "Beschrijf het in je eigen woorden en bekijk het daarna",
+      "createWithAi": "Maken met @:{'brand.autobot'}",
       "aiPrompt": "Maak een alarm dat afgaat wanneer",
-      "dialogTitle": "Start een nieuw alarm",
-      "libraryDescription": "Kant-en-klare alarmen die bij je gegevens passen",
-      "formName": "Het formulier",
-      "formDescription": "Bouw het stap voor stap",
+      "dialogTitle": "Nieuw alarm",
+      "libraryDescription": "Kies een kant-en-klaar alarm",
+      "formName": "Vanaf nul aanmaken",
+      "formDescription": "Kies zelf de gegevens en voorwaarden",
       "anotherWay": "Start op een andere manier",
       "resume": "Hervatten",
       "draftWaiting": "Je hebt een nieuw alarm dat niet is opgeslagen.",
       "draftWaitingSince": "Je hebt een nieuw alarm van {date} dat niet is opgeslagen.",
       "addSelected": "Voeg {count} alarm toe | Voeg {count} alarmen toe",
-      "library": "Bibliotheek"
+      "library": "Uit bibliotheek aanmaken"
     },
     "library": {
       "detailApply": "Toepassen op formulier",
