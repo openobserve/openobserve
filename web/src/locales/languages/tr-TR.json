@@ -21705,7 +21705,7 @@
         "title": "En sık hatalar",
         "empty": "Bu pencerede hata yok",
         "loadFailed": "Hatalar yüklenemedi",
-        "noMessage": "Hata mesajı yok",
+        "failedSpan": "{span} başarısız oldu (hata metni yok)",
         "columns": {
           "message": "Hata",
           "where": "Nerede",

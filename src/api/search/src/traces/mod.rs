@@ -236,7 +236,7 @@ pub async fn traces_write(
     tag = "Traces",
     operation_id = "GetLatestTraces",
     summary = "Get recent trace data",
-    description = "Retrieves the most recent trace data from a specific stream within a time range. Returns trace summaries including trace IDs, span counts, service names, and timing information. Use filters and pagination to narrow the results. If is_partial is true, the trace search, summary or service breakdown returned incomplete data. A time index lookup failure alone does not set this flag.",
+    description = "Retrieves the most recent trace data from a specific stream within a time range. Returns trace summaries including trace IDs, span counts, service names, and timing information. Use filters and pagination to narrow the results. If is_partial is true, the trace search, summary or service breakdown returned incomplete data. A time index lookup failure alone does not set this flag. gen_ai_input_messages is a preview, not the whole prompt: the text of the last user message in the trace's first prompt, as a one-message JSON prompt cut to 400 characters (with a trailing … when cut), or null when that prompt is not a JSON array of messages, has no user message, or its last user message holds no text (only an image or a tool result); has_input_messages says whether any span stored a prompt at all. Read whole prompts from the trace's spans.",
     security(
         ("Authorization"= [])
     ),
@@ -264,7 +264,8 @@ pub async fn traces_write(
                     "first_event": {
                         "start_time": 1234567890,
                         "operation_name": "operation_name"
-                    }
+                    },
+                    "gen_ai_input_messages": "[{\"role\":\"user\",\"content\":\"Summarize the failing checks\"}]"
                 }
             ]
         })),
@@ -272,7 +273,7 @@ pub async fn traces_write(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent traces with summaries (trace_id, span count, service names, duration). Supports filter and sort by start_time/duration.", "category": "traces", "pinned": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent traces with summaries (trace_id, span count, service names, duration, a 400-character preview of an LLM trace's request). Supports filter and sort by start_time/duration.", "category": "traces", "pinned": true})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -370,7 +371,7 @@ pub async fn get_latest_traces(
     tag = "Traces",
     operation_id = "GetLatestTracesStream",
     summary = "Stream recent trace data",
-    description = "Streams the most recent trace data from a specific stream within a time range using HTTP/2 server-sent events. Check is_partial in search_response_metadata events. Once a trace search, summary or service breakdown returns incomplete data, the flag stays true for subsequent pages. If a query fails part way, each reason is in the function_error field of one page. A final empty page can report a partial result or a failure before the stream ends. With sort_by=duration, ranking across partitions is approximate; each page is sorted by full trace duration.",
+    description = "Streams the most recent trace data from a specific stream within a time range using HTTP/2 server-sent events. Check is_partial in search_response_metadata events. Once a trace search, summary or service breakdown returns incomplete data, the flag stays true for subsequent pages. If a query fails part way, each reason is in the function_error field of one page. A final empty page can report a partial result or a failure before the stream ends. With sort_by=duration, ranking across partitions is approximate; each page is sorted by full trace duration. Each hit's gen_ai_input_messages is the same 400-character request preview as in GetLatestTraces.",
     security(
         ("Authorization"= [])
     ),
