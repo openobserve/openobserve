@@ -41,19 +41,12 @@ test.describe('Dashboard annotation source form checks (#18472)', { tag: ['@dash
     }
   });
 
-  async function openForm(page) {
+  test('Run names a {field} the query leaves out and Save waits', async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     const pm = new PageManager(page);
     const src = pm.dashboardAnnotationSources;
-    await src.openDashboard(UI, api.orgIdentifier(), created.dashboardId);
-    await pm.dashboardSetting.openSetting();
-    await src.openNewSourceForm();
-    return src;
-  }
-
-  test('Run names a {field} the query leaves out and Save waits', async ({ page }, testInfo) => {
-    testLogger.testStart(testInfo.title, testInfo.file);
-    const src = await openForm(page);
+    await src.openNewSourceFormOnDashboard(pm.dashboardSetting, UI, api.orgIdentifier(), created.dashboardId);
     await src.fillCustomSqlSource({ name: 'missing field', sql: `SELECT _timestamp, message FROM "${stream}"`, titleTemplate: '{service}' });
     await src.run();
     await expect(src.previewFlags.filter({ hasText: '{service}' })).toBeVisible({ timeout: 30000 });
@@ -62,7 +55,10 @@ test.describe('Dashboard annotation source form checks (#18472)', { tag: ['@dash
 
   test('Run queries over _search_stream', async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
-    const src = await openForm(page);
+    await navigateToBase(page);
+    const pm = new PageManager(page);
+    const src = pm.dashboardAnnotationSources;
+    await src.openNewSourceFormOnDashboard(pm.dashboardSetting, UI, api.orgIdentifier(), created.dashboardId);
     await src.fillCustomSqlSource({ name: 'stream search', sql: `SELECT _timestamp, message FROM "${stream}"`, titleTemplate: '{message}' });
     const urls = [];
     page.on('request', (r) => urls.push(new URL(r.url()).pathname));

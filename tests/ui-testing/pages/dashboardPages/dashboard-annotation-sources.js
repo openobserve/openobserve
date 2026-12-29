@@ -22,6 +22,12 @@ export class DashboardAnnotationSourcesPage {
     await this.page.locator('[data-test="dashboard-more-options-btn"]').waitFor({ state: "visible", timeout: 30000 });
   }
 
+  async openNewSourceFormOnDashboard(dashboardSetting, baseUrl, org, dashboardId) {
+    await this.openDashboard(baseUrl, org, dashboardId);
+    await dashboardSetting.openSetting();
+    await this.openNewSourceForm();
+  }
+
   async openNewSourceForm() {
     await this.tab.click();
     await this.addBtn.click();
