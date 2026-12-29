@@ -209,7 +209,11 @@ test.describe("Logs and Traces follow in-app links and history (#16952)", () => 
           { timeout: 30000 },
         )
         .toBe("");
-      expect(new URL(page.url()).searchParams.get("query")).toBeNull();
+      // The link's own landing search writes an empty query back into the URL.
+      expect(
+        new URL(page.url()).searchParams.get("query") ?? "",
+        "the URL must not carry the previous filter",
+      ).toBe("");
       await pm.tracesPage.runSearch();
       await expect
         .poll(() => sent.length, {
