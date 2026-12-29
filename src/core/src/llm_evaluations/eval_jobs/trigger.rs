@@ -180,7 +180,20 @@ pub async fn reconcile_rows_at_startup() {
             return;
         }
     };
-    for job in jobs {
+    for listed in jobs {
+        // A pause or resume after the list was read must not be undone by its stale status.
+        let job = match online_eval_jobs::get_by_org(&listed.id, &listed.org_id).await {
+            Ok(Some(job)) => job,
+            Ok(None) => continue,
+            Err(e) => {
+                log::error!(
+                    "[EvalJob] org={} job={} could not reload job to reconcile its row: {e}",
+                    listed.org_id,
+                    listed.id
+                );
+                continue;
+            }
+        };
         if let Err(e) = reconcile_row(&job).await {
             log::error!(
                 "[EvalJob] org={} job={} scheduler row not reconciled: {e}",
