@@ -10,6 +10,11 @@ const bindAccess = vi.hoisted(() => vi.fn());
 const appMount = vi.hoisted(() => vi.fn());
 const reoInit = vi.hoisted(() => vi.fn());
 const warmLocaleSections = vi.hoisted(() => vi.fn());
+const firstPage = vi.hoisted(() => {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open: () => open(), opened };
+});
 
 vi.mock("@/services/config.queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/config.queries")>()),
@@ -25,7 +30,9 @@ vi.mock("./stores", () => ({
   default: { state: { zoConfig: {}, API_ENDPOINT: "http://localhost:5080" }, dispatch: vi.fn() },
 }));
 vi.mock("./App.vue", () => ({ default: {} }));
-vi.mock("./router", () => ({ default: () => ({ onError: routerOnError }) }));
+vi.mock("./router", () => ({
+  default: () => ({ onError: routerOnError, isReady: () => firstPage.opened }),
+}));
 vi.mock("./locales", () => ({
   default: { global: { t: (key: string) => key } },
   applyDocumentLocale: vi.fn(),
@@ -97,12 +104,12 @@ describe("main.ts access store", () => {
 });
 
 describe("main.ts text", () => {
-  it("mounts although the language file failed, and only then fetches the other text", async () => {
+  it("mounts although the language file failed, and fetches the other text once the first page is open", async () => {
+    await vi.waitFor(() => expect(appMount).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(warmLocaleSections).not.toHaveBeenCalled();
+    firstPage.open();
     await vi.waitFor(() => expect(warmLocaleSections).toHaveBeenCalledTimes(1));
-    expect(appMount).toHaveBeenCalled();
-    expect(warmLocaleSections.mock.invocationCallOrder[0]).toBeGreaterThan(
-      appMount.mock.invocationCallOrder[0],
-    );
   });
 });
 

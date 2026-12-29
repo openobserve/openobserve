@@ -19,6 +19,15 @@ declare module "virtual:locale-section-loaders" {
   export default loaders;
 }
 
+// The other languages by file name. Only a build divides them; elsewhere `first` is the whole file.
+declare module "virtual:locale-text-loaders" {
+  type LoadText = () => Promise<{ default: Record<string, unknown> }>;
+  const loaders: Record<string, { first: LoadText; rest?: LoadText } | undefined>;
+  export default loaders;
+  /** en-US sections whose text in another language comes with `first`. */
+  export const signInSections: string[];
+}
+
 // Virtual modules provided by unplugin-icons — resolved at build time, never at runtime.
 declare module "~icons/*" {
   import type { FunctionalComponent, SVGAttributes } from "vue";

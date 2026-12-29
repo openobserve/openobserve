@@ -514,9 +514,8 @@ export interface OTableProps<TData = any> {
   /** Fixed row height for virtual scroll calculations (default 48) */
   virtualScrollItemSize?: number;
   /**
-   * Rows rendered beyond the visible window on each side while virtualizing
-   * (default 100). Lower it (e.g. 10–20) for heavy rows / moderate datasets so
-   * the DOM stays small; the default suits long, light lists that scroll fast.
+   * Rows rendered beyond the visible window on each side while virtualizing.
+   * Defaults to 20; lists of up to 100 rows, or with unmeasured expansion, use 100.
    */
   overscan?: number;
   /** Container max height; falls back to parent height when not set */

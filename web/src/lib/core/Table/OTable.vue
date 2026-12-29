@@ -1028,6 +1028,16 @@ const useDynamicRowHeight = computed(
   () => !!props.virtualScroll && (!!props.wrap || measuresExpandedRows.value),
 );
 
+const FULLY_DRAWN_ROWS = 100;
+const SPARE_ROWS = 20;
+// A short list is drawn whole so find-in-page reaches every row.
+// Unmeasured expanded rows are taller than the virtualizer thinks, so a narrow margin would leave a gap.
+const defaultOverscan = computed(() => {
+  const count = rowModelWindowed.value ? tableData.value.length : displayRows.value.length;
+  const unmeasuredExpansion = expansion.isEnabled.value && !measuresExpandedRows.value;
+  return count <= FULLY_DRAWN_ROWS || unmeasuredExpansion ? FULLY_DRAWN_ROWS : SPARE_ROWS;
+});
+
 const {
   virtualRows,
   totalSize,
@@ -1044,7 +1054,7 @@ const {
   // Keep this in sync with the --table-row-height-* tokens (dense = 38px) so the
   // virtualizer's measured height matches the actual rendered row height.
   rowHeight: () => effectiveRowHeight.value ?? (props.compact ? 25 : props.dense ? 38 : 54),
-  overscan: props.overscan ?? 100,
+  overscan: () => props.overscan ?? defaultOverscan.value,
   dynamicRowHeight: () => useDynamicRowHeight.value,
   includeExpansionRow: () => measuresExpandedRows.value,
   // A delegated scroller can contain a histogram or other content before this

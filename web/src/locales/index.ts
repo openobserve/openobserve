@@ -24,6 +24,7 @@ import { setBadgeTranslator } from "@/lib/core/Badge/badgeI18n";
 // The other en-US keys load in section chunks with the modules that name them (scripts/localeSplitPlugin.ts).
 import enLocale from "./languages/en-US.json?split";
 import sectionLoaders from "virtual:locale-section-loaders";
+import languageLoaders, { signInSections } from "virtual:locale-text-loaders";
 import { loadedLocaleSections, setLocaleSectionSink } from "./sectionRegistry";
 
 // Maps an i18n locale code to its source file name (without extension).
@@ -108,10 +109,10 @@ const i18n = createI18n({
   },
 });
 
-/** Fetches every en-US section chunk when the first screen is idle, so a menu click does not wait for its text. */
+/** Fetches all other text when the first screen is idle, so a menu click does not wait for it. */
 export const warmLocaleSections = (): void => {
   if (navigator.connection?.saveData) return;
-  const queue = Object.values(sectionLoaders);
+  const queue = [() => loadRestOfLanguage(activeLocale()), ...Object.values(sectionLoaders)];
   // Two at a time, so the fetches leave most connections to the page that is still loading.
   const next = (): Promise<void> => {
     const load = queue.shift();
@@ -124,8 +125,6 @@ export const warmLocaleSections = (): void => {
   if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 3000 });
   else setTimeout(run, 1500);
 };
-
-setLocaleSectionSink((messages) => i18n.global.mergeLocaleMessage("en-us", messages as never));
 
 // Wire the badge registry's i18n resolver (OTag labelKey → translated text)
 // without coupling the low-level OTag component to this module graph.
@@ -141,31 +140,57 @@ const activeLocale = (): string => {
 /** BCP 47 tag of the active UI language, for Intl date formatting outside a component. */
 export const getIntlLocale = (): string => localeFileMap[activeLocale()] ?? "en-US";
 
+const restLoads = new Map<string, Promise<void>>();
+
+/** Fetches what a language's first part leaves out. Never rejects: a page without it shows English. */
+const loadRestOfLanguage = (locale: string): Promise<void> => {
+  const load = languageLoaders[localeFileMap[locale]]?.rest;
+  if (!load) return Promise.resolve();
+  let pending = restLoads.get(locale);
+  if (!pending) {
+    pending = load().then(
+      (text) => i18n.global.mergeLocaleMessage(locale, text.default as never),
+      () => void restLoads.delete(locale),
+    );
+    restLoads.set(locale, pending);
+  }
+  return pending;
+};
+
+// The build appends this to every lazy import of app code (scripts/localeSplitPlugin.ts).
+(globalThis as { __localeTextReady?: <T>(page: T) => Promise<T> }).__localeTextReady = async (
+  page,
+) => {
+  await Promise.all(restLoads.values());
+  return page;
+};
+
+setLocaleSectionSink((messages, section) => {
+  i18n.global.mergeLocaleMessage("en-us", messages as never);
+  // The first page after the sign-in page asks for the rest here, before it can show.
+  if (!signInSections.includes(section)) void loadRestOfLanguage(activeLocale());
+});
+
 type LocaleMessageSchema = Parameters<typeof i18n.global.setLocaleMessage>[1];
 
-const localeLoaders = import.meta.glob<{ default: LocaleMessageSchema }>([
-  "./languages/*.json",
-  "!./languages/en-US.json",
-]);
-
 /**
- * Loads and registers the messages for a locale on demand. No-op when the
- * locale is already loaded (e.g. the statically bundled en-us fallback) or
- * unknown (the fallback locale then handles missing keys).
+ * Loads and registers a locale's text for the first screen. No-op when the locale is already
+ * loaded (e.g. the bundled en-us fallback) or unknown (the fallback then handles missing keys).
  */
 export const loadLocaleMessages = async (locale: string): Promise<void> => {
   const availableLocales: readonly string[] = i18n.global.availableLocales;
   if (availableLocales.includes(locale)) {
     return;
   }
-  const file = localeFileMap[locale];
-  const loader = file && localeLoaders[`./languages/${file}.json`];
-  if (!loader) {
+  const load = languageLoaders[localeFileMap[locale]]?.first;
+  if (!load) {
     return;
   }
-  const messages = await loader();
+  // Only the sign-in page can do without the rest, so any other page starts it now.
+  if (!/\/login\/?$/.test(window.location.pathname)) void loadRestOfLanguage(locale);
+  const text = await load();
   // Merge, not set: a Security load may have merged its namespace into this locale first.
-  i18n.global.mergeLocaleMessage(locale, messages.default);
+  i18n.global.mergeLocaleMessage(locale, text.default as never);
 };
 
 // The `siem` namespace ships as its own chunk per locale so the entry does not carry it.

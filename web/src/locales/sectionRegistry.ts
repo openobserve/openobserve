@@ -16,8 +16,10 @@
 // No imports: a section chunk can then load before the i18n instance exists without an import cycle.
 type Messages = Record<string, unknown>;
 
-let sink: ((messages: Messages) => void) | null = null;
-const queued: Messages[] = [];
+type Sink = (messages: Messages, name: string) => void;
+
+let sink: Sink | null = null;
+const queued: Parameters<Sink>[] = [];
 
 /** en-US sections whose build-time chunk has run (scripts/localeSplitPlugin.ts). */
 export const loadedLocaleSections = new Set<string>();
@@ -25,11 +27,11 @@ export const loadedLocaleSections = new Set<string>();
 /** Called by each en-US section chunk; merges into en-us at once, or when the i18n instance is created. */
 export const addLocaleSection = (name: string, messages: Messages): void => {
   loadedLocaleSections.add(name);
-  if (sink) sink(messages);
-  else queued.push(messages);
+  if (sink) sink(messages, name);
+  else queued.push([messages, name]);
 };
 
-export const setLocaleSectionSink = (next: (messages: Messages) => void): void => {
+export const setLocaleSectionSink = (next: Sink): void => {
   sink = next;
-  for (const messages of queued.splice(0)) next(messages);
+  for (const section of queued.splice(0)) next(...section);
 };

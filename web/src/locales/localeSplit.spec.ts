@@ -143,6 +143,26 @@ describe("en-US text split at build time", () => {
     expect(linked).toContain("brand.autobot");
   });
 
+  it("divides every other language into the sign-in page's text and the rest, and loses none", () => {
+    expect(split.signInSections).toContain("login");
+    for (const file of globSync("locales/languages/*.json", { cwd: SRC })) {
+      if (file.endsWith("en-US.json")) continue;
+      const messages = JSON.parse(readFileSync(join(SRC, file), "utf8")) as Messages;
+      const { first, rest } = split.splitLanguage(messages);
+      const flat = (node: Messages, prefix = ""): string[] =>
+        Object.entries(node).flatMap(([key, value]) =>
+          value && typeof value === "object" && !Array.isArray(value)
+            ? flat(value as Messages, `${prefix}${key}.`)
+            : [`${prefix}${key}`],
+        );
+      const isFirst = (key: string) =>
+        has(split.entry, key) || split.signInSections.includes(key.split(".")[0]);
+      const lost = flat(messages).filter((key) => !has(isFirst(key) ? first : rest, key));
+      expect(lost, file).toEqual([]);
+      expect(JSON.stringify(first).length, file).toBeLessThan(JSON.stringify(rest).length / 4);
+    }
+  }, 60_000);
+
   // A section with no source files around it: nothing is eager, so the entry is empty.
   const bare = mkdtempSync(join(tmpdir(), "locale-split-"));
 
@@ -188,16 +208,20 @@ describe("en-US text split at build time", () => {
 
   describe("build hooks", () => {
     const section = (name: string) => `\0virtual:locale-section/${name}`;
-    const build = (inject = true) => {
+    const build = (inject = true, command = "build") => {
       const root = mkdtempSync(join(tmpdir(), "locale-split-build-"));
       mkdirSync(join(root, "src/locales/languages"), { recursive: true });
       writeFileSync(
         join(root, "src/locales/languages/en-US.json"),
         JSON.stringify({ a: { x: "X" }, b: { y: "Y" } }),
       );
+      writeFileSync(
+        join(root, "src/locales/languages/de-DE.json"),
+        JSON.stringify({ a: { x: "X-de @:b.y" }, b: { y: "Y-de" }, c: { z: "Z-de" } }),
+      );
       const [load, attach] = localeSplitPlugin({ inject }) as any[];
-      load.configResolved({ root });
-      attach.configResolved({ root });
+      load.configResolved({ root, command });
+      attach.configResolved({ root, command });
       const check = (bundle: Record<string, object>) =>
         attach.generateBundle.call(
           {
@@ -318,6 +342,49 @@ describe("en-US text split at build time", () => {
           ...chunk("text.js", "", { texts: ["a"] }),
         }),
       ).toThrow("page.js: a");
+    });
+
+    const text = (load: any, path: string) =>
+      load.load.call({ addWatchFile: vi.fn() }, `\0virtual:locale-text${path}`) as string;
+
+    it("ships another language as two parts, a linked text with the one that links to it", () => {
+      const { load, file } = build();
+      writeFileSync(file("main.ts"), 't("a.x")');
+      const loaders = text(load, "-loaders");
+      expect(loaders).toContain('first: () => import("virtual:locale-text/first/de-DE")');
+      expect(loaders).toContain('rest: () => import("virtual:locale-text/rest/de-DE")');
+      expect(loaders).toContain("export const signInSections = []");
+      const first = text(load, "/first/de-DE");
+      expect(first).toContain("X-de");
+      expect(first).toContain("Y-de");
+      expect(first).not.toContain("Z-de");
+      expect(text(load, "/rest/de-DE")).toContain("Z-de");
+    });
+
+    it.each([
+      ["the dev server", true, "serve"],
+      ["unit tests", false, "serve"],
+    ])("keeps another language whole for %s, where pages do not wait", (_name, inject, command) => {
+      const { load, file } = build(inject, command);
+      const loaders = text(load, "-loaders");
+      expect(loaders).toContain(JSON.stringify(file("locales/languages/de-DE.json")));
+      expect(loaders).not.toContain("rest:");
+    });
+
+    it("makes a lazy import of app code wait for its text, and no other import", () => {
+      const { attach, file } = build();
+      expect(attach.renderDynamicImport({ targetModuleId: file("Page.vue") })).toEqual({
+        left: "import(",
+        right: ").then(globalThis.__localeTextReady)",
+      });
+      for (const targetModuleId of [
+        section("a"),
+        "\0virtual:locale-text/rest/de-DE",
+        file("locales/languages/security/de-DE.json"),
+        "/repo/node_modules/echarts/index.js",
+        null,
+      ])
+        expect(attach.renderDynamicImport({ targetModuleId })).toBeNull();
     });
 
     it("fails on a section that en-US.json does not have", () => {

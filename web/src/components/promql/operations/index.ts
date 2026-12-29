@@ -18,18 +18,18 @@ import { gt, raw } from "@/types/i18n";
 import { PromqlStepArgSpec, PromqlStepSpec, PromqlStepId, PromqlStepGroup } from "../types";
 
 /** Trails the `by` labels, so panels saved before it existed still read as `by`. */
-const WITHOUT_PARAM: PromqlStepArgSpec = {
+const withoutParam = (): PromqlStepArgSpec => ({
   name: gt("metrics.operationsList.params.withoutLabel"),
   type: "boolean",
   optional: true,
   descriptionKey: "metrics.operationsList.params.withoutDesc",
-};
+});
 
 /**
  * Get all operation definitions for PromQL query builder
  *
- * `gt` rather than a threaded `t`: this catalog is built at import time by a
- * module-scope singleton, so there is no setup context to take `t` from.
+ * `gt` rather than a threaded `t`: this catalog is built by a module-scope
+ * singleton on first use, so there is no setup context to take `t` from.
  * `raw()` marks the labels that ARE the PromQL token they emit (`Rate` ->
  * `rate()`); English description goes through `gt()`.
  */
@@ -241,7 +241,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
           descriptionKey: "metrics.operationsList.params.byLabelsDesc",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [[]],
       group: PromqlStepGroup.Aggregation,
@@ -258,7 +258,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [[]],
       group: PromqlStepGroup.Aggregation,
@@ -275,7 +275,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [[]],
       group: PromqlStepGroup.Aggregation,
@@ -292,7 +292,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [[]],
       group: PromqlStepGroup.Aggregation,
@@ -309,7 +309,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [[]],
       group: PromqlStepGroup.Aggregation,
@@ -326,7 +326,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [[]],
       group: PromqlStepGroup.Aggregation,
@@ -349,7 +349,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [10, []],
       group: PromqlStepGroup.Aggregation,
@@ -371,7 +371,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [10, []],
       group: PromqlStepGroup.Aggregation,
@@ -394,7 +394,7 @@ export function buildPromqlStepCatalog(): PromqlStepSpec[] {
           options: true,
           placeholderKey: "metrics.operationsList.params.selectLabelsPlaceholder",
         },
-        WITHOUT_PARAM,
+        withoutParam(),
       ],
       defaultParams: [0.95, []],
       group: PromqlStepGroup.Aggregation,

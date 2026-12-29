@@ -279,7 +279,8 @@ window.addEventListener("vite:preloadError", async (event) => {
 // bundled en-us messages (no console noise) and the app still mounts.
 Promise.allSettled([loadLocaleMessages(activeLocale)]).finally(() => {
   app.mount("#app");
-  warmLocaleSections();
+  // Not earlier: the page's own code may still be downloading, and the two would share its connections.
+  router.isReady().then(warmLocaleSections, warmLocaleSections);
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
   const startReo = () => {
     void reoInit();

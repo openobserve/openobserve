@@ -39,18 +39,12 @@ const SCALAR_PRECEDENCE: Partial<Record<string, number>> = {
 const UNION_PRECEDENCE = 0;
 
 class PromqlRendererImpl implements PromqlRenderer {
-  private operations: Map<string, PromqlStepSpec>;
+  private catalog?: Map<string, PromqlStepSpec>;
 
-  constructor() {
-    this.operations = new Map();
-    this.initOperations();
-  }
-
-  private initOperations() {
-    const ops = buildPromqlStepCatalog();
-    ops.forEach((op) => {
-      this.operations.set(op.id, op);
-    });
+  // Built on first use: this file can load before the reader's language text does.
+  private get operations(): Map<string, PromqlStepSpec> {
+    this.catalog ??= new Map(buildPromqlStepCatalog().map((op) => [op.id, op]));
+    return this.catalog;
   }
 
   /**
@@ -258,8 +252,4 @@ class PromqlRendererImpl implements PromqlRenderer {
   }
 }
 
-// The constructor resolves the catalog's strings through gt() at IMPORT TIME.
-// Safe only while every importer is reached via a lazy route (i.e. after
-// main.ts has awaited loadLocaleMessages) — eager-import this module and the
-// docs render as raw keys.
 export const promqlRenderer = new PromqlRendererImpl();

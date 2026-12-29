@@ -1020,6 +1020,8 @@ export default defineComponent({
     };
 
     const chartInitialSetUp = () => {
+      // Callers wait a few ticks first, and a listener added after the unmount is never removed.
+      if (!chart) return;
       chart?.on("rendered", onRendered);
       chart?.on("mousedown", pressNode);
       chart?.getZr().on("mouseup", keepDroppedNode);

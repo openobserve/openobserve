@@ -1577,6 +1577,7 @@ export default defineComponent({
       searchObj.meta.logsVisualizeToggle = "logs";
       // Clear schema cache to free up memory
       clearSchemaCache();
+      autoRun.detachPage();
     });
 
     onBeforeMount(() => {
