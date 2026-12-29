@@ -111,7 +111,6 @@ pub(crate) async fn get_provider(
 /// Routes new files to BYOB only after the provider builds successfully.
 pub async fn load(rows: Vec<OrgStorageProvider>) -> Result<(), anyhow::Error> {
     load_with(rows, build).await;
-    org_storage_providers::mark_routes_loaded();
     Ok(())
 }
 
@@ -601,7 +600,6 @@ mod tests {
     async fn startup_queues_an_unreadable_row_without_routing_to_it() {
         let org = format!("osp_unreadable_boot_{}", config::ider::ksuid());
         load(vec![row(&org, 3)]).await.unwrap();
-        assert!(org_storage_providers::routes_loaded());
         assert_eq!(
             infra::storage::get_account(
                 &org,

@@ -1116,7 +1116,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
         admission::ledger::spawn_ttl_cleanup_task(sweep_ms);
     }
 
-    #[cfg(not(feature = "enterprise"))]
+    #[cfg(feature = "enterprise")]
+    {
+        tokio::task::spawn(openobserve_org_storage::watch::watch());
+        org_storage::run().await?;
+    }
     tokio::task::spawn(files::run());
     tokio::task::spawn(stats::run());
     tokio::task::spawn(compactor::run());
@@ -1759,8 +1763,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(o2_enterprise::enterprise::pipeline::pipeline_job::run());
         tokio::task::spawn(db::keys::cache::cache());
         tokio::task::spawn(db::keys::watch::watch());
-        tokio::task::spawn(org_storage::run());
-        tokio::task::spawn(openobserve_org_storage::watch::watch());
     }
 
     #[cfg(feature = "enterprise")]
@@ -1996,6 +1998,22 @@ mod tests {
             anomaly_claim_transition(false, true),
             AnomalyClaimTransition::Stop
         );
+    }
+
+    #[test]
+    fn org_storage_load_precedes_uploads_and_compaction() {
+        let init = include_str!("mod.rs")
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let load = init
+            .find("org_storage::run().await?;")
+            .expect("storage load");
+        assert_eq!(init.matches("spawn(files::run())").count(), 1);
+        assert!(!include_str!("org_storage.rs").contains("files::run()"));
+        assert!(load < init.find("spawn(files::run())").expect("file uploads"));
+        assert!(load < init.find("spawn(compactor::run())").expect("compaction"));
     }
 
     #[test]

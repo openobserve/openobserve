@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::{LazyLock as Lazy, OnceLock, RwLock};
+use std::sync::{LazyLock as Lazy, RwLock};
 
 use futures::StreamExt;
 use hashbrown::HashMap;
@@ -43,7 +43,6 @@ const DECRYPT_CONCURRENCY: usize = 16;
 // A present entry with no active provider keeps the org's bloom location during fallback.
 static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
-static ROUTES_LOADED: OnceLock<()> = OnceLock::new();
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub enum ProviderType {
@@ -244,7 +243,7 @@ pub async fn get_for_org(org_id: &str) -> Result<Option<OrgStorageProvider>, err
         return Ok(Some(provider));
     }
 
-    // A config read must not restore a route disabled by a failed build or validation.
+    // A config read must not restore an account disabled by a failed build or validation.
     get_on(get_orm_client_rw().await, org_id).await
 }
 
@@ -266,15 +265,7 @@ pub fn get_for_org_from_cache(org_id: &str) -> Option<OrgStorageProvider> {
     cache.get(org_id).cloned().flatten()
 }
 
-pub fn mark_routes_loaded() {
-    let _ = ROUTES_LOADED.set(());
-}
-
-pub fn routes_loaded() -> bool {
-    ROUTES_LOADED.get().is_some()
-}
-
-pub(crate) fn routes_to_org(org_id: &str, path: &str) -> bool {
+pub(crate) fn uses_org_account(org_id: &str, path: &str) -> bool {
     // Bloom versions carry no account. Their reads and deletes must follow the original placement.
     CACHE
         .read()
