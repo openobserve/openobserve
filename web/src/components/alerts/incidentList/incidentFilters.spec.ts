@@ -19,7 +19,9 @@ import { queryClient } from "@/composables/query/queryClient";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
+import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import i18n from "@/locales";
+import alerts from "@/services/alerts";
 import incidentInsights from "@/services/incidentInsights";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import store from "@/test/unit/helpers/store";
@@ -29,6 +31,8 @@ import { changeListState, defaultListState, type IncidentListState } from "./inc
 import { labelKey } from "./labelKeys";
 
 const labels = vi.spyOn(incidentInsights, "labels");
+const insights = vi.spyOn(incidentInsights, "insights");
+const ownAlerts = vi.spyOn(alerts, "listByFolderId");
 const global = { plugins: [i18n, store] };
 const stateOf = (patch: Partial<IncidentListState> = {}) =>
   changeListState(defaultListState(), patch);
@@ -38,6 +42,27 @@ beforeEach(() => {
   labels.mockReset();
   labels.mockResolvedValue(
     axiosReply({ labels: [{ key: "app", value: "api", count: 4 }], cut: true }),
+  );
+  insights.mockReset();
+  insights.mockResolvedValue(
+    axiosReply({
+      open: {
+        by_alert: [
+          { alert_id: "ext", alert_name: "Outside alert", count: 2 },
+          { alert_id: "a1", alert_name: "CPU high", count: 1 },
+          { alert_id: "gone", alert_name: null, count: 1 },
+        ],
+      },
+    }) as any,
+  );
+  ownAlerts.mockReset();
+  ownAlerts.mockResolvedValue(
+    axiosReply({
+      list: [
+        { alert_id: "a1", name: "CPU high" },
+        { alert_id: "a2", name: "Disk full" },
+      ],
+    }) as any,
   );
 });
 
@@ -95,18 +120,60 @@ describe("IncidentListFilterBar", () => {
     expect(wrapper.text()).toContain("Label: zone=b");
   });
 
-  it("shows a filter only a link sets, with a way to remove it", async () => {
-    const resolvedSince = Date.UTC(2026, 11, 21) * 1000;
-    const alert = { id: "a1", name: "Disk full" };
-    const wrapper = mountBar({ view: "resolved", alert, resolvedSince });
-    const byAlert = wrapper.get('[data-test="incident-filter-alert"]');
-    expect(byAlert.text()).toBe("Opened by Disk full");
-    await byAlert.trigger("click");
-    const since = wrapper.get('[data-test="incident-filter-resolved-since"]');
-    expect(since.text()).toContain("Resolved since Dec 2");
-    await since.trigger("click");
-    expect(wrapper.emitted("change")).toEqual([[{ alert: null }], [{ resolvedSince: null }]]);
-    expect(wrapper.find('[data-test="incident-filters-clear"]').exists()).toBe(true);
+  it("offers the alerts behind open incidents, then the organization's own, once opened", async () => {
+    const wrapper = mountBar({ alert: { id: "a9", name: "Linked" } });
+    await flushPromises();
+    expect(insights).not.toHaveBeenCalled();
+    expect(ownAlerts).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("Opening alert: Linked");
+
+    select(wrapper, "incident-filter-alert").vm.$emit("open");
+    await flushPromises();
+    expect(values(wrapper, "incident-filter-alert")).toEqual(["all", "a9", "ext", "a1", "a2"]);
+
+    select(wrapper, "incident-filter-alert").vm.$emit("update:modelValue", "ext");
+    select(wrapper, "incident-filter-alert").vm.$emit("update:modelValue", "all");
+    expect(wrapper.emitted("change")).toEqual([
+      [{ alert: { id: "ext", name: "Outside alert" } }],
+      [{ alert: null }],
+    ]);
+  });
+
+  it("keeps the alerts it could read when the other list fails", async () => {
+    ownAlerts.mockRejectedValue(new Error("down"));
+    const wrapper = mountBar();
+    select(wrapper, "incident-filter-alert").vm.$emit("open");
+    await flushPromises();
+    expect(values(wrapper, "incident-filter-alert")).toEqual(["all", "ext", "a1"]);
+  });
+
+  it("offers a resolved time in the Resolved view, and names the one a link set", () => {
+    expect(select(mountBar(), "incident-filter-resolved-since")).toBeUndefined();
+    const plain = mountBar({ view: "resolved" });
+    expect(values(plain, "incident-filter-resolved-since")).toEqual(["any", "7", "30", "90"]);
+
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 29), toFake: ["Date"] });
+    try {
+      select(plain, "incident-filter-resolved-since").vm.$emit("update:modelValue", "7");
+      expect(plain.emitted("change")).toEqual([[{ resolvedSince: Date.UTC(2026, 11, 22) * 1000 }]]);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const linked = mountBar({ view: "resolved", resolvedSince: Date.UTC(2026, 11, 21, 12) * 1000 });
+    expect(linked.text()).toContain("Resolved time: Since Dec 21");
+    select(linked, "incident-filter-resolved-since").vm.$emit("update:modelValue", "current");
+    select(linked, "incident-filter-resolved-since").vm.$emit("update:modelValue", "any");
+    expect(linked.emitted("change")).toEqual([[{ resolvedSince: null }]]);
+  });
+
+  it("gives the menus of short buttons room for their longest choice", () => {
+    const wrapper = mountBar();
+    for (const name of ["incident-filter-ai", "incident-filter-owner", "incident-filter-alert"]) {
+      expect(select(wrapper, name).props("dropdownStyle")).toMatchObject({
+        minWidth: expect.stringMatching(/^1\drem$/),
+      });
+    }
   });
 
   it("sends each filter as its own change", async () => {
@@ -151,7 +218,7 @@ describe("IncidentListFilterBar", () => {
     const toggle = wrapper.get('[data-test="incident-recurring-toggle"]');
 
     expect(toggle.attributes("aria-pressed")).toBe("true");
-    expect(wrapper.findAllComponents(OSelect)).toHaveLength(3);
+    expect(wrapper.findAllComponents(OSelect)).toHaveLength(4);
     await toggle.trigger("click");
     expect(wrapper.emitted("recurring")).toHaveLength(1);
   });
@@ -231,11 +298,14 @@ describe("IncidentListToolbar", () => {
     expect(wrapper.emitted("severity")).toEqual([[["P1", "P3"]]]);
   });
 
-  it("shows Acknowledged only while a link opened the list on it", () => {
-    const shown = (wrapper: ReturnType<typeof mountToolbar>) =>
-      wrapper.find('[data-test="incident-status-filter-acknowledged"]').exists();
-    expect(shown(mountToolbar())).toBe(false);
-    expect(shown(mountToolbar({ state: { ...stateOf(), view: "acknowledged" } }))).toBe(true);
+  it("always offers the same views, whichever one a link opened", () => {
+    const shown = (view: IncidentListState["view"]) =>
+      mountToolbar({ state: stateOf({ view }) })
+        .findAllComponents(OToggleGroupItem)
+        .map((item) => item.text());
+    const all = ["Active", "Open", "Acknowledged", "Resolved", "All"];
+    expect(shown("active")).toEqual(all);
+    expect(shown("acknowledged")).toEqual(all);
   });
 
   it("waits for a pause in typing before it searches", async () => {

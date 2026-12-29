@@ -16,14 +16,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- The words on a filter's button: its name, or "Owner: Nobody" in accent once it is set. -->
 <template>
-  <span
-    class="inline-block max-w-60 truncate align-bottom"
+  <OTruncatedText
+    class="inline-block max-w-60 align-bottom"
     :class="value ? 'text-accent font-medium' : undefined"
-    >{{ value ? t("alerts.incidents.v8.list.filterIs", { name, value }) : name }}</span
+    :focusable="false"
+    >{{ value ? t("alerts.incidents.v8.list.filterIs", { name, value }) : name }}</OTruncatedText
   >
 </template>
 
 <script setup lang="ts">
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 
 defineProps<{ name: I18nText; value: I18nText | null }>();

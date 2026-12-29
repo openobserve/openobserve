@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @update:model-value="chooseView"
     >
       <OToggleGroupItem
-        v-for="view in views"
+        v-for="view in VIEWS"
         :key="view.value"
         :value="view.value"
         size="sm"
@@ -117,10 +117,6 @@ const VIEWS: { value: IncidentStatusView; label: I18nKey; icon: IconName }[] = [
   { value: "resolved", label: "alerts.incidents.statusResolved", icon: "task-alt" },
   { value: "all", label: "alerts.incidents.filterAll", icon: "format-list-bulleted" },
 ];
-/** Acknowledged is reached from Insights, and shows only while it is the view. */
-const views = computed(() =>
-  VIEWS.filter(({ value }) => value !== "acknowledged" || props.state.view === value),
-);
 const SEVERITY_LOOK: Record<IncidentSeverity, { name: I18nKey; icon: IconName; tone: StatTone }> = {
   P1: { name: "alerts.incidents.severityCritical", icon: "error", tone: "error" },
   P2: { name: "alerts.incidents.severityHigh", icon: "warning", tone: "orange" },

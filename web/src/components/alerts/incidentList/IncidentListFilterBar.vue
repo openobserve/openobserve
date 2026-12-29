@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Label, AI analysis, owner and sort, with Clear and the Recurring switch. -->
+<!-- Every filter of the list and its sort, with Clear and the Recurring switch. -->
 <template>
   <div
     class="px-page-edge flex flex-wrap items-center gap-1.5 pb-2"
@@ -74,6 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="xs"
       class="w-auto!"
       :disabled="unsupported"
+      :dropdown-style="{ minWidth: '14rem' }"
       :aria-label="t('alerts.incidents.aiAnalysis.column')"
       data-test="incident-filter-ai"
       @update:model-value="chooseAi"
@@ -90,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="xs"
       class="w-auto!"
       :disabled="unsupported"
+      :dropdown-style="{ minWidth: '16rem', maxWidth: '24rem' }"
       :aria-label="t(`${LIST}.columns.owner`)"
       data-test="incident-filter-owner"
       @update:model-value="chooseOwner"
@@ -98,6 +100,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <IncidentFilterTrigger :name="t(`${LIST}.columns.owner`)" :value="ownerValue" />
       </template>
     </OSelect>
+
+    <IncidentAlertFilter
+      :org="org"
+      :alert="state.alert"
+      :unsupported="unsupported"
+      @change="$emit('change', { alert: $event })"
+    />
+
+    <IncidentResolvedFilter
+      v-if="state.view === 'resolved'"
+      :since="state.resolvedSince"
+      :unsupported="unsupported"
+      @change="$emit('change', { resolvedSince: $event })"
+    />
 
     <OSelect
       v-if="sortable"
@@ -126,20 +142,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </OSelect>
 
-    <!-- Filters only a link sets: they have no menu, so each shows as a button that removes it. -->
-    <OButton
-      v-for="linked in linkedFilters"
-      :key="linked.key"
-      variant="outline"
-      size="xs"
-      icon-right="close"
-      active
-      :aria-label="t(`${LIST}.removeFilter`, { name: linked.label })"
-      :data-test="`incident-filter-${linked.key}`"
-      @click="$emit('change', linked.cleared)"
-      >{{ linked.label }}</OButton
-    >
-
     <OButton
       v-if="hasFilters(state)"
       variant="ghost-primary"
@@ -166,7 +168,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useQuery } from "@tanstack/vue-query";
-import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue, SelectOption } from "@/lib/forms/Select/OSelect.types";
@@ -175,8 +176,9 @@ import type { IncidentAiFilter } from "@/services/incidents";
 import { incidentLabelsQuery } from "@/services/incidentInsights.queries";
 import { FINDING_ENTITY_DIMENSION, isOncallLinkKey } from "@/utils/incidents/findingDimensions";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
-import { formatTimestampInTimezone } from "@/utils/date";
+import IncidentAlertFilter from "./IncidentAlertFilter.vue";
 import IncidentFilterTrigger from "./IncidentFilterTrigger.vue";
+import IncidentResolvedFilter from "./IncidentResolvedFilter.vue";
 import {
   AI_FILTERS,
   hasFilters,
@@ -302,33 +304,6 @@ const ownerValue = computed(() =>
     ? (ownerOptions.value.find(({ value }) => value === props.state.owner)?.label ?? null)
     : null,
 );
-
-const timezone = useViewerTimezone();
-const linkedFilters = computed(() => {
-  const { alert, resolvedSince } = props.state;
-  return [
-    ...(alert
-      ? [
-          {
-            key: "alert",
-            label: t(`${LIST}.openedByAlert`, { alert: raw(alert.name) }),
-            cleared: { alert: null },
-          },
-        ]
-      : []),
-    ...(resolvedSince !== null
-      ? [
-          {
-            key: "resolved-since",
-            label: t(`${LIST}.resolvedSince`, {
-              time: formatTimestampInTimezone(resolvedSince, "MMM D, HH:mm", timezone.value),
-            }),
-            cleared: { resolvedSince: null },
-          },
-        ]
-      : []),
-  ];
-});
 
 const sortOptions = computed<SelectOption[]>(() =>
   sortChoices(props.state.view, props.state.sort).map((sort) => ({
