@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { sqlSources, sqlSourcesFromAst } from "./sqlSources";
 
 const sorted = (sql: string) => [...sqlSources(sql).sources].sort();
@@ -45,6 +46,15 @@ describe("sqlSources (P1 SQL scope rule)", () => {
   it("reads a nested subquery in WHERE and in FROM", () => {
     expect(sorted("SELECT * FROM a WHERE x IN (SELECT x FROM b)")).toEqual(["a", "b"]);
     expect(sorted("SELECT * FROM (SELECT * FROM c) t")).toEqual(["c"]);
+  });
+
+  it("skips other stream types and enrichment tables when a stream type is given", () => {
+    const parser = new Parser();
+    const ast = parser.astify(
+      'SELECT * FROM LOGS.a JOIN enrich.b ON 1 = 1 JOIN "traces".c ON 1 = 1',
+    );
+
+    expect(sqlSourcesFromAst(ast, "logs").sources).toEqual(["a"]);
   });
 
   it("ignores line comments before parsing", () => {
