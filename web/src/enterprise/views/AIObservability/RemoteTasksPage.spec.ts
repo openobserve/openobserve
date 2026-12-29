@@ -191,6 +191,8 @@ describe("RemoteTasksPage", () => {
     const wrapper = mountPage();
     await flushPromises();
     expect(wrapper.text()).toContain("2 experiments");
+    // Only each run's task is read, so the list is asked for without its summaries.
+    expect(listExperiments).toHaveBeenCalledWith("acme");
   });
 
   it("still renders the list when the experiment lookup fails", async () => {

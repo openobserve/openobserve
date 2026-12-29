@@ -331,7 +331,7 @@ import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefresh
 import ScorerVersionsTab from "./ScorerVersionsTab.vue";
 import { genAiAgentsQuery } from "@/services/gen-ai-agent-mapping.queries";
 import { queryClient } from "@/composables/query/queryClient";
-import { experimentsListQuery } from "@/services/llm-experiments.queries";
+import { experimentsBareListQuery } from "@/services/llm-experiments.queries";
 import type { LlmExperiment } from "@/services/llm-experiments.service";
 import { aiExperimentDetailRoute } from "@/enterprise/views/AIObservability/experimentRoutes";
 import onlineEvalsService, {
@@ -470,7 +470,7 @@ const experimentsLoading = ref(false);
 async function loadExperiments() {
   experimentsLoading.value = true;
   try {
-    experiments.value = await queryClient.fetchQuery(experimentsListQuery(orgId.value));
+    experiments.value = await queryClient.fetchQuery(experimentsBareListQuery(orgId.value));
   } catch {
     experiments.value = [];
   } finally {
