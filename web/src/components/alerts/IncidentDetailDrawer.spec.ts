@@ -2194,7 +2194,7 @@ describe("IncidentDetailDrawer.vue", () => {
         triggers: [findingTrigger(5)],
       });
       const body = byTest("incident-trigger-details-body");
-      expect(body.classes()).toEqual(["flex-1", "overflow-auto", "p-3"]);
+      expect(body.classes()).toEqual(["flex-auto", "shrink-0", "overflow-x-auto", "p-3"]);
       expect(body.text()).toBe(
         "AutoObserve opened this incident from a finding. Its details are not available.",
       );
