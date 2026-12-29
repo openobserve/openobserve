@@ -157,6 +157,16 @@ describe("LibraryDrawer", () => {
     vi.clearAllMocks();
   });
 
+  it("shows the description without its empty backtick pairs, leaving the entry as it was", async () => {
+    const description = "Provider ` ` in Graph node ` ` is slow, see `up`.";
+    const entry = { ...promqlEntry, description };
+    const wrapper = await mountDrawer({ entry });
+    expect(wrapper.get('[data-test="alert-library-drawer-description"]').text()).toBe(
+      "Provider in Graph node is slow, see `up`.",
+    );
+    expect(entry.description).toBe(description);
+  });
+
   it("fetches the alert file on open — the gallery never had the query", async () => {
     await mountDrawer();
     expect(mocks.loadAlertFile).toHaveBeenCalledWith(promqlEntry);

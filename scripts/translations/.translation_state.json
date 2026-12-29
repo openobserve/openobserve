@@ -4165,8 +4165,11 @@
     "severityInfo": "170322a32f3c35b2",
     "severityWarning": "e981ddae45d8f4ca",
     "statAll": "a52ace420f2175d0",
+    "statAllDescription": "ee0b2dff208daf5d",
     "statNeedsData": "78682547ea359c4f",
+    "statNeedsDataDescription": "53ee457dc8c99655",
     "statReady": "996f87b386e1a749",
+    "statReadyDescription": "6453d81143891448",
     "subtitle": "1afa2b3c2f7fb9ac"
   },
   "alert_list": {
