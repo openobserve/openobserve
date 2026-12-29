@@ -61,6 +61,8 @@ describe("loadSecurityAccess", () => {
       triage: false,
       author: false,
       admin: false,
+      open_incident: false,
+      link_incident: false,
     });
     expect(getAccess).not.toHaveBeenCalled();
   });
@@ -83,6 +85,8 @@ describe("loadSecurityAccess", () => {
       triage: false,
       author: false,
       admin: false,
+      open_incident: false,
+      link_incident: false,
     });
   });
 
@@ -124,6 +128,47 @@ describe("useSecurityAccess", () => {
     expect(access.canTriage.value).toBe(false);
     expect(access.canAuthor.value).toBe(false);
     expect(access.canAdmin.value).toBe(false);
+  });
+
+  it("offers each escalation only with its own incidents grant, on top of triage", async () => {
+    getAccess.mockResolvedValue({
+      data: {
+        read: true,
+        triage: true,
+        author: false,
+        admin: false,
+        open_incident: false,
+        link_incident: true,
+      },
+    });
+    const analyst = mountAccess();
+    await flushPromises();
+    expect(analyst.canOpenIncident.value).toBe(false);
+    expect(analyst.canLinkIncident.value).toBe(true);
+
+    queryClient.clear();
+    getAccess.mockResolvedValue({
+      data: {
+        read: true,
+        triage: false,
+        author: false,
+        admin: false,
+        open_incident: true,
+        link_incident: true,
+      },
+    });
+    const viewer = mountAccess();
+    await flushPromises();
+    expect(viewer.canOpenIncident.value).toBe(false);
+    expect(viewer.canLinkIncident.value).toBe(false);
+  });
+
+  it("allows both escalations on a server that predates the incident flags", async () => {
+    answer(true, true);
+    const access = mountAccess();
+    await flushPromises();
+    expect(access.canOpenIncident.value).toBe(true);
+    expect(access.canLinkIncident.value).toBe(true);
   });
 
   it("keeps triage and authoring separate", async () => {
@@ -209,8 +254,8 @@ describe("securityPresetFor", () => {
     expect(securityPresetFor([viewDenial(key, "list")])).toBe("security_viewer");
   });
 
-  it("points a missing threat-intel list read at the analyst preset, which grants it", () => {
-    expect(securityPresetFor([viewDenial("enrichment_tables", "list")])).toBe("soc_analyst");
+  it("names no preset for an enrichment-table read, which no Security reading preset grants", () => {
+    expect(securityPresetFor([viewDenial("enrichment_tables", "list")])).toBeNull();
   });
 
   it("names no preset for a denial outside Security", () => {

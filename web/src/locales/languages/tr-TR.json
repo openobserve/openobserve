@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Bu uyarı bir Security algılamasıdır. Sorgusu Sigma kuralından derlenir; bu nedenle kural, akış ve zamanlama, kuralı ve sorguyu uyumlu tutan Security bölümünde düzenlenir.",
-      "open": "Security'de düzenle"
+      "open": "Security'de düzenle",
+      "runsInSecurity": "Güvenlik algılamaları için çalıştırmalar Güvenlik bölümündedir.",
+      "openRuns": "Güvenlik'te Aç"
     },
     "form": {
       "warning": {

@@ -79,6 +79,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OTabs>
     </template>
 
+    <div v-if="canReadSiemRuns" class="px-page-edge shrink-0 pt-2">
+      <SiemRunsNote />
+    </div>
     <!-- Filters Section -->
     <div
       v-if="show"
@@ -265,6 +268,8 @@ import { useAlertInsights } from "@/composables/useAlertInsights";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
 import insightsConfig from "@/utils/alerts/insights-metrics.json";
 import alertsService from "@/services/alerts";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
@@ -277,6 +282,8 @@ import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDi
 const router = useRouter();
 const route = useRoute();
 const store = useStore();
+// Security detections record their runs in Security's own stream, which this page does not read.
+const { canEnter: canReadSiemRuns } = useSecurityAccess();
 const { t } = useI18nTyped();
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 

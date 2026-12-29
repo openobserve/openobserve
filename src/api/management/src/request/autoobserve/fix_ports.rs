@@ -617,6 +617,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         }
     }
 

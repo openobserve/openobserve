@@ -15498,7 +15498,9 @@
     },
     "siemDetection": {
       "notice": "This alert is a Security detection. Its query is compiled from its Sigma rule, so the rule, stream and schedule are edited in Security, which keeps the rule and the query in step.",
-      "open": "Edit in Security"
+      "open": "Edit in Security",
+      "runsInSecurity": "Runs for Security detections are in Security.",
+      "openRuns": "Open in Security"
     },
     "form": {
       "warning": {

@@ -49,6 +49,7 @@ use openobserve_core::{
 use search_service as SearchService;
 use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -61,7 +62,7 @@ const CONCURRENCY: usize = 4;
 const MAX_HUNT_PAGE: i64 = 500;
 
 /// A window and the stream plans to read it with.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EntitiesRequest {
     /// Microseconds.
@@ -74,7 +75,7 @@ pub struct EntitiesRequest {
 }
 
 /// The entities of one kind.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityKindResult {
     pub rows: Vec<ScoredEntity>,
@@ -85,7 +86,7 @@ pub struct EntityKindResult {
 }
 
 /// How one stream's queries went.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamRunStatus {
     pub stream: String,
@@ -96,7 +97,7 @@ pub struct StreamRunStatus {
     pub window: RunWindow,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EntitiesResponse {
     pub user: EntityKindResult,
@@ -105,7 +106,7 @@ pub struct EntitiesResponse {
     pub streams: Vec<StreamRunStatus>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityGraphResponse {
     #[serde(flatten)]
@@ -115,7 +116,7 @@ pub struct EntityGraphResponse {
 }
 
 /// One entity's activity and counterparts.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityDetailRequest {
     pub start_time: i64,
@@ -132,15 +133,16 @@ pub struct EntityDetailRequest {
 }
 
 /// Events in one histogram bucket.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TimelineBucket {
     /// The histogram key as the engine returned it.
+    #[schema(value_type = Object)]
     pub key: Value,
     pub ok: f64,
     pub failed: f64,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityDetailResponse {
     pub timeline: Vec<TimelineBucket>,
@@ -151,7 +153,7 @@ pub struct EntityDetailResponse {
 }
 
 /// The current window, the baseline before it, and the plans to read them with.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UebaRequest {
     #[serde(flatten)]
@@ -162,7 +164,7 @@ pub struct UebaRequest {
 }
 
 /// One page of a hunt over every planned source.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EventSearchRequest {
     pub start_time: i64,
@@ -180,13 +182,13 @@ pub struct EventSearchRequest {
     pub count: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct SourceCount {
     pub stream: String,
     pub n: f64,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EventSearchResponse {
     pub rows: Vec<HuntRow>,
@@ -213,6 +215,27 @@ fn default_true() -> bool {
     true
 }
 
+/// ListSecurityEntities
+#[utoipa::path(
+    post,
+    path = "/{org_id}/security/entities",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "ListSecurityEntities",
+    summary = "Users, IPs and hosts across the Security sources",
+    description = "Counts every user, source IP and host in the planned streams over the window, folds each identity's spellings into one row, and flags failures, spread and public addresses; searches run with the caller's own permissions",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = EntitiesRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = EntitiesResponse),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "List the users, IPs and hosts seen across Security sources in a window, scored by failures, spread and cases. `plans`: one per Security source stream naming its user, ip and host columns (OCSF sources: actor_user_name, src_endpoint_ip, device_hostname); times in microseconds"}))
+    ),
+)]
 pub async fn list_entities(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -227,6 +250,27 @@ pub async fn list_entities(
     MetaHttpResponse::json(response)
 }
 
+/// GetSecurityEntityGraph
+#[utoipa::path(
+    post,
+    path = "/{org_id}/security/entities/graph",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "GetSecurityEntityGraph",
+    summary = "Risk graph of the Security entities",
+    description = "Links users, IPs and hosts that appear in the same stored events or are named by the same SIEM case, and scores each from the cases naming it, its failed events and a capped share of its neighbours' detections",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = EntitiesRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = EntityGraphResponse),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "Risk graph linking users, IPs and hosts that share events or Security cases, with a risk score per node; `plans` as for ListSecurityEntities"}))
+    ),
+)]
 pub async fn get_entity_graph(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -269,6 +313,27 @@ pub async fn get_entity_graph(
     })
 }
 
+/// GetSecurityEntityDetail
+#[utoipa::path(
+    post,
+    path = "/{org_id}/security/entities/detail",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "GetSecurityEntityDetail",
+    summary = "One Security entity's activity, counterparts and cases",
+    description = "Events over time, split into ok and failed, the top related users, IPs and hosts of one entity across every spelling of it, and the SIEM cases naming it",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = EntityDetailRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = EntityDetailResponse),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "One user, IP or host across Security sources: events over time split ok and failed, top related entities, and the Security cases naming it; `values` are its spellings, `plans` as for ListSecurityEntities"}))
+    ),
+)]
 pub async fn get_entity_detail(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -284,6 +349,27 @@ pub async fn get_entity_detail(
     MetaHttpResponse::json(entity_detail(&org_id, &user_id, &req).await)
 }
 
+/// ScoreSecurityUsers
+#[utoipa::path(
+    post,
+    path = "/{org_id}/security/ueba",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "ScoreSecurityUsers",
+    summary = "Per-user behaviour scores against each user's own baseline",
+    description = "Scores every user active in the current window against their own baseline window: volume, new IPs, failure jumps, unusual hours and first sightings, with peer outliers while a baseline builds and the signals withheld when the data behind them is incomplete",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = UebaRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = UebaReport),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "UEBA: score each user active in the current window against their own baseline (volume, new IPs, failure jumps, unusual hours, first sightings); `plans` as for ListSecurityEntities"}))
+    ),
+)]
 pub async fn score_users(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -310,6 +396,27 @@ pub async fn score_users(
     MetaHttpResponse::json(ueba(&org_id, &user_id, &req).await)
 }
 
+/// SearchSecurityEvents
+#[utoipa::path(
+    post,
+    path = "/{org_id}/security/events/search",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "SearchSecurityEvents",
+    summary = "Hunt for a user, IP or host across every Security source",
+    description = "Projects each planned source onto common columns, matches a user however each source spells them, and pages and sorts the union on the server, with match counts per source",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    request_body(content = EventSearchRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = EventSearchResponse),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "Hunt a user, IP, host or text across every Security source, paged on the server (`size` at most 500) with match counts per source; `plans` as for ListSecurityEntities"}))
+    ),
+)]
 pub async fn search_events(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

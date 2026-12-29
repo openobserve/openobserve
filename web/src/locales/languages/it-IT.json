@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Questo avviso è un rilevamento di Sicurezza. La sua query è compilata dalla regola Sigma, quindi regola, stream e pianificazione si modificano in Sicurezza, che mantiene allineate regola e query.",
-      "open": "Modifica in Sicurezza"
+      "open": "Modifica in Sicurezza",
+      "runsInSecurity": "Le esecuzioni per i rilevamenti di Security sono in Security.",
+      "openRuns": "Apri in Security"
     },
     "form": {
       "warning": {
