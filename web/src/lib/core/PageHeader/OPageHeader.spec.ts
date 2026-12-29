@@ -270,6 +270,27 @@ describe("OPageHeader with a status", () => {
     beside.unmount();
   });
 
+  it("grows with a wrapping subtitle only when the trail is in the title", () => {
+    const header = (props: Record<string, unknown>) =>
+      mount(OPageHeader, {
+        props: { title: raw("Incident"), ...props },
+        slots: { subtitle: "<span data-test='facts'>Cluster prod</span>" },
+        global: { plugins: [i18n, createRouter({ history: createMemoryHistory(), routes: [] })] },
+      });
+    const lines = (w: ReturnType<typeof header>) =>
+      w.find('[data-test="facts"]').element.parentElement!.classList;
+    const inTitle = header({ trailInTitle: true });
+    expect(inTitle.find("header").classes()).toContain("min-h-15");
+    expect(inTitle.find("header").classes()).not.toContain("h-15");
+    expect([...lines(inTitle)]).toContain("min-h-5");
+    expect([...lines(inTitle)]).not.toContain("h-5");
+    inTitle.unmount();
+    const plain = header({});
+    expect(plain.find("header").classes()).toContain("h-15");
+    expect([...lines(plain)]).toContain("h-5");
+    plain.unmount();
+  });
+
   it("keeps a floored title's 10rem row floor unless the trail floor is asked for", () => {
     const className = trailBlock({});
     expect(className).toContain("md:@max-4xl/page:min-w-40");

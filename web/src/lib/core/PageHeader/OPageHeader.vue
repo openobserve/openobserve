@@ -198,8 +198,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="hasSubtitle()"
             variant="meta"
             as="div"
-            class="flex h-5 min-w-0 items-center max-md:hidden"
-            :class="trailInTitle ? 'mt-1' : '-mt-0.5'"
+            class="flex min-w-0 items-center max-md:hidden"
+            :class="trailInTitle ? 'mt-1 min-h-5' : '-mt-0.5 h-5'"
           >
             <slot name="subtitle">
               <!-- leading-normal (not the meta variant's leading-none): truncate
@@ -385,12 +385,15 @@ const ownRow = computed(() => props.tabsBelow || !!props.contentSize);
 // Fixed h-15 so h-full slot content (inline tabs, dividers) spans the row; < lg it may wrap.
 // The @page half repeats the max-lg half against the page container: a wide viewport whose content column is narrow collapses the same way.
 const ROW_CLASS =
-  "flex h-15 items-center justify-between gap-4 max-md:gap-x-2 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
-const rowClass = computed(() =>
+  "flex items-center justify-between gap-4 max-md:gap-x-2 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
+const rowClass = computed(() => [
+  // A subtitle under a title with its own trail can wrap, so that row grows instead of overlapping.
+  props.trailInTitle ? "min-h-15 py-1.25" : "h-15",
+  ROW_CLASS,
   props.wrapBelowXl
-    ? `${ROW_CLASS} max-xl:h-auto max-xl:min-h-15 max-xl:flex-wrap max-xl:gap-y-1 max-xl:py-1.5`
-    : ROW_CLASS,
-);
+    ? "max-xl:h-auto max-xl:min-h-15 max-xl:flex-wrap max-xl:gap-y-1 max-xl:py-1.5"
+    : "",
+]);
 // Tailwind's `4xl` container width, the `@max-4xl/page` threshold above.
 const PAGE_WRAP_REM = 56;
 
