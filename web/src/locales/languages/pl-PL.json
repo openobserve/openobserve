@@ -14595,8 +14595,8 @@
           "sourceLabel": "Zasugerowane przez AutoObserve dla {service}"
         },
         "assistant": {
-          "label": "Utwórz z AI",
-          "toast": "Utworzono szkic za pomocą AI na podstawie „{sourceLabel}”. Nic nie zostanie zapisane, dopóki nie zapiszesz."
+          "label": "Utwórz z @:{'brand.autobot'}",
+          "toast": "Utworzono szkic za pomocą @:{'brand.autobot'} na podstawie „{sourceLabel}”. Nic nie zostanie zapisane, dopóki nie zapiszesz."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "Opisz go własnymi słowami, a następnie zweryfikuj",
-      "createWithAi": "Utwórz z AI",
+      "createWithAi": "Utwórz z @:{'brand.autobot'}",
       "aiPrompt": "Utwórz alert, który wyzwala się, gdy",
       "dialogTitle": "Nowy alert",
       "libraryDescription": "Wybierz gotowy alert",

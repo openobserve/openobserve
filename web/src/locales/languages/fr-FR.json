@@ -14595,8 +14595,8 @@
           "sourceLabel": "Suggéré par AutoObserve pour {service}"
         },
         "assistant": {
-          "label": "Créer avec l'IA",
-          "toast": "Rédigé par l'IA à partir de « {sourceLabel} ». Rien n'est enregistré tant que vous n'avez pas enregistré."
+          "label": "Créer avec @:{'brand.autobot'}",
+          "toast": "Rédigé par @:{'brand.autobot'} à partir de « {sourceLabel} ». Rien n'est enregistré tant que vous n'avez pas enregistré."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "Décrivez-le avec vos propres mots, puis vérifiez-le",
-      "createWithAi": "Créer avec l'IA",
+      "createWithAi": "Créer avec @:{'brand.autobot'}",
       "aiPrompt": "Créer une alerte qui se déclenche lorsque",
       "dialogTitle": "Nouvelle alerte",
       "libraryDescription": "Choisissez une alerte prête à l'emploi",

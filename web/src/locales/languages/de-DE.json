@@ -14595,8 +14595,8 @@
           "sourceLabel": "Von AutoObserve für {service} vorgeschlagen"
         },
         "assistant": {
-          "label": "Mit KI erstellen",
-          "toast": "Von KI aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
+          "label": "Mit @:{'brand.autobot'} erstellen",
+          "toast": "Von @:{'brand.autobot'} aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "Beschreiben Sie es in eigenen Worten und prüfen Sie es dann",
-      "createWithAi": "Mit KI erstellen",
+      "createWithAi": "Mit @:{'brand.autobot'} erstellen",
       "aiPrompt": "Erstellen Sie einen Alarm, der auslöst, wenn",
       "dialogTitle": "Neuer Alarm",
       "libraryDescription": "Wählen Sie einen fertigen Alarm",

@@ -14595,8 +14595,8 @@
           "sourceLabel": "由 AutoObserve 为 {service} 推荐"
         },
         "assistant": {
-          "label": "用 AI 创建",
-          "toast": "由 AI 根据“{sourceLabel}”起草。在您保存之前不会保存任何内容。"
+          "label": "使用 @:{'brand.autobot'} 创建",
+          "toast": "由 @:{'brand.autobot'} 根据“{sourceLabel}”起草。在您保存之前不会保存任何内容。"
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "用您自己的话描述，然后进行审核",
-      "createWithAi": "使用 AI 创建",
+      "createWithAi": "使用 @:{'brand.autobot'} 创建",
       "aiPrompt": "创建在以下情况时触发的告警",
       "dialogTitle": "新建告警",
       "libraryDescription": "选择现成的告警",

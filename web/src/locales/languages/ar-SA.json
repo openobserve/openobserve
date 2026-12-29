@@ -14595,8 +14595,8 @@
           "sourceLabel": "مقترح من AutoObserve لـ {service}"
         },
         "assistant": {
-          "label": "الإنشاء بالذكاء الاصطناعي",
-          "toast": "صيغ بالذكاء الاصطناعي من “{sourceLabel}”. لن يُحفظ أي شيء حتى تحفظ."
+          "label": "إنشاء باستخدام @:{'brand.autobot'}",
+          "toast": "صاغه @:{'brand.autobot'} من “{sourceLabel}”. لن يُحفظ أي شيء حتى تحفظ."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "صِفه بكلماتك الخاصة، ثم راجعه",
-      "createWithAi": "إنشاء باستخدام الذكاء الاصطناعي",
+      "createWithAi": "إنشاء باستخدام @:{'brand.autobot'}",
       "aiPrompt": "أنشئ تنبيهًا يُطلق عندما",
       "dialogTitle": "تنبيه جديد",
       "libraryDescription": "اختر تنبيهًا جاهزًا",

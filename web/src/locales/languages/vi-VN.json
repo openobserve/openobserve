@@ -14595,8 +14595,8 @@
           "sourceLabel": "Được AutoObserve đề xuất cho {service}"
         },
         "assistant": {
-          "label": "Tạo bằng AI",
-          "toast": "Được AI soạn thảo từ “{sourceLabel}”. Không có gì được lưu cho đến khi bạn lưu."
+          "label": "Tạo bằng @:{'brand.autobot'}",
+          "toast": "Được @:{'brand.autobot'} soạn thảo từ “{sourceLabel}”. Không có gì được lưu cho đến khi bạn lưu."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "Mô tả bằng lời của bạn, sau đó xem lại",
-      "createWithAi": "Tạo bằng AI",
+      "createWithAi": "Tạo bằng @:{'brand.autobot'}",
       "aiPrompt": "Tạo cảnh báo kích hoạt khi",
       "dialogTitle": "Cảnh báo mới",
       "libraryDescription": "Chọn một cảnh báo có sẵn",

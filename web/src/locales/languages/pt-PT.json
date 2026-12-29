@@ -14595,8 +14595,8 @@
           "sourceLabel": "Sugerido pelo AutoObserve para {service}"
         },
         "assistant": {
-          "label": "Criar com IA",
-          "toast": "Redigido por IA a partir de “{sourceLabel}”. Nada é guardado até que guarde."
+          "label": "Criar com o @:{'brand.autobot'}",
+          "toast": "Redigido pelo @:{'brand.autobot'} a partir de “{sourceLabel}”. Nada é guardado até que guarde."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "Descreva-o por palavras suas e depois reveja-o",
-      "createWithAi": "Criar com IA",
+      "createWithAi": "Criar com o @:{'brand.autobot'}",
       "aiPrompt": "Crie um alerta que dispare quando",
       "dialogTitle": "Novo alerta",
       "libraryDescription": "Escolha um alerta já pronto",

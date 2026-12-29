@@ -14593,8 +14593,8 @@
           "sourceLabel": "แนะนำโดย AutoObserve สำหรับ {service}"
         },
         "assistant": {
-          "label": "สร้างด้วย AI",
-          "toast": "ร่างโดย AI จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
+          "label": "สร้างด้วย @:{'brand.autobot'}",
+          "toast": "ร่างโดย @:{'brand.autobot'} จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
         }
       },
       "warnings": {
@@ -36570,7 +36570,7 @@
     },
     "shell": {
       "aiDescription": "อธิบายด้วยคำของคุณเอง จากนั้นตรวจสอบ",
-      "createWithAi": "สร้างด้วย AI",
+      "createWithAi": "สร้างด้วย @:{'brand.autobot'}",
       "aiPrompt": "สร้างการแจ้งเตือนที่จะแจ้งเตือนเมื่อ",
       "dialogTitle": "การแจ้งเตือนใหม่",
       "libraryDescription": "เลือกการแจ้งเตือนสำเร็จรูป",

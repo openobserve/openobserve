@@ -14595,8 +14595,8 @@
           "sourceLabel": "AutoObserve による {service} への提案"
         },
         "assistant": {
-          "label": "AI で作成",
-          "toast": "AI が“{sourceLabel}”から下書きを作成しました。保存するまで内容は保存されません。"
+          "label": "@:{'brand.autobot'} で作成",
+          "toast": "@:{'brand.autobot'} が“{sourceLabel}”から下書きを作成しました。保存するまで内容は保存されません。"
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "自分の言葉で説明してから、内容を確認してください",
-      "createWithAi": "AI で作成",
+      "createWithAi": "@:{'brand.autobot'} で作成",
       "aiPrompt": "次のときに発火するアラートを作成",
       "dialogTitle": "新規アラート",
       "libraryDescription": "既製のアラートを選択",

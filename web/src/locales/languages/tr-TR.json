@@ -14595,8 +14595,8 @@
           "sourceLabel": "{service} için AutoObserve tarafından önerildi"
         },
         "assistant": {
-          "label": "Yapay zeka ile oluştur",
-          "toast": "“{sourceLabel}” kaynağından yapay zeka ile taslak oluşturuldu. Siz kaydedene kadar hiçbir şey kaydedilmez."
+          "label": "@:{'brand.autobot'} ile oluştur",
+          "toast": "“{sourceLabel}” kaynağından @:{'brand.autobot'} ile taslak oluşturuldu. Siz kaydedene kadar hiçbir şey kaydedilmez."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "Kendi kelimelerinizle açıklayın, ardından gözden geçirin",
-      "createWithAi": "Yapay zeka ile oluştur",
+      "createWithAi": "@:{'brand.autobot'} ile oluştur",
       "aiPrompt": "Şu koşulda tetiklenen bir uyarı oluştur",
       "dialogTitle": "Yeni uyarı",
       "libraryDescription": "Hazır bir uyarı seçin",

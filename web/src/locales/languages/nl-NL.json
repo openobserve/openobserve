@@ -14595,8 +14595,8 @@
           "sourceLabel": "Voorgesteld door AutoObserve voor {service}"
         },
         "assistant": {
-          "label": "Maken met AI",
-          "toast": "Opgesteld door AI op basis van “{sourceLabel}”. Er wordt niets opgeslagen totdat je opslaat."
+          "label": "Maken met @:{'brand.autobot'}",
+          "toast": "Opgesteld door @:{'brand.autobot'} op basis van “{sourceLabel}”. Er wordt niets opgeslagen totdat je opslaat."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "Beschrijf het in je eigen woorden en bekijk het daarna",
-      "createWithAi": "Maak met AI",
+      "createWithAi": "Maken met @:{'brand.autobot'}",
       "aiPrompt": "Maak een alarm dat afgaat wanneer",
       "dialogTitle": "Nieuw alarm",
       "libraryDescription": "Kies een kant-en-klaar alarm",

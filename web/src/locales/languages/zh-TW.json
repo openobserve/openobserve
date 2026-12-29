@@ -14590,8 +14590,8 @@
           "sourceLabel": "由 AutoObserve 為 {service} 建議"
         },
         "assistant": {
-          "label": "使用 AI 建立",
-          "toast": "由 AI 根據「{sourceLabel}」草擬。在您儲存前，不會儲存任何內容。"
+          "label": "使用 @:{'brand.autobot'} 建立",
+          "toast": "由 @:{'brand.autobot'} 根據「{sourceLabel}」草擬。在您儲存前，不會儲存任何內容。"
         }
       },
       "warnings": {
@@ -36567,7 +36567,7 @@
     },
     "shell": {
       "aiDescription": "用您自己的話描述，然後檢視",
-      "createWithAi": "以 AI 建立",
+      "createWithAi": "使用 @:{'brand.autobot'} 建立",
       "aiPrompt": "建立警示，觸發條件為",
       "dialogTitle": "新警示",
       "libraryDescription": "選擇現成的警示",

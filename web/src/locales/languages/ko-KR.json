@@ -14595,8 +14595,8 @@
           "sourceLabel": "AutoObserve가 {service}에 대해 제안함"
         },
         "assistant": {
-          "label": "AI로 생성",
-          "toast": "“{sourceLabel}”에서 AI가 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
+          "label": "@:{'brand.autobot'}(으)로 생성",
+          "toast": "“{sourceLabel}”에서 @:{'brand.autobot'}이(가) 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
         }
       },
       "warnings": {
@@ -36572,7 +36572,7 @@
     },
     "shell": {
       "aiDescription": "직접 설명한 뒤 검토하세요",
-      "createWithAi": "AI로 생성",
+      "createWithAi": "@:{'brand.autobot'}(으)로 생성",
       "aiPrompt": "다음 조건일 때 발생하는 알림 생성",
       "dialogTitle": "새 알림",
       "libraryDescription": "미리 만든 알림 선택",
