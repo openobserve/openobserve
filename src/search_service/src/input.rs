@@ -41,8 +41,8 @@ pub struct SearchInput {
 }
 
 impl SearchInput {
-    /// A search of `req` as no user, cut to its streams' max query range. `trace_id` comes from
-    /// `ider::generate_trace_id`, as no other id can name a trace; an empty one gets generated.
+    /// A search of `req` as no user, cut to its streams' max query range; an empty trace id gets
+    /// one generated.
     pub fn new(
         trace_id: impl Into<String>,
         org_id: impl Into<String>,

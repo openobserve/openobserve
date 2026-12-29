@@ -334,7 +334,7 @@ pub(super) async fn query(
             .with_regions(vec!["local".to_string()], vec![config::get_cluster_name()]);
         record_query();
         record_search();
-        let input = SearchInput::internal(config::ider::generate_trace_id(), org, kind, request);
+        let input = SearchInput::internal(config::ider::generate(), org, kind, request);
         let response = search_service::search(input).await?;
         record_scan(response.scan_records);
         anyhow::ensure!(!response.is_partial, "partial service signals search");

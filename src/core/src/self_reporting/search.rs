@@ -68,7 +68,7 @@ pub async fn get_usage_as(
         .with_search_type(search_type)
         .with_regions(regions, clusters);
 
-    let trace_id = ider::generate_trace_id();
+    let trace_id = ider::ksuid();
     let input = SearchInput::internal(&trace_id, META_ORG_ID, StreamType::Logs, req)
         .with_cache(CacheMode::from_flags(default_use_cache(), false));
     let resp = if LOCAL_NODE.is_querier() {

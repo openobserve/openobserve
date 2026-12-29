@@ -19,7 +19,6 @@ mod response;
 use std::{sync::Arc, time::Instant};
 
 use arrow::array::RecordBatch;
-use common::meta::grpc::set_parent_or_trace_id;
 use config::{cluster::LOCAL_NODE, get_config, ider, meta::search};
 use infra::errors::Error;
 #[cfg(feature = "enterprise")]
@@ -207,13 +206,8 @@ pub async fn search_batches(
             search_event_context: None,
         },
     );
-    let span = span_in_trace(
-        tracing::info_span!("service:search:search_batches"),
-        &req.trace_id,
-    );
     scope
         .search(req, registration.tracker(), Arc::new(sql))
-        .instrument(span)
         .await
 }
 
@@ -232,12 +226,6 @@ pub fn leader_trace_id(trace_id: &str) -> String {
         }
     }
     ider::generate_trace_id()
-}
-
-/// Puts a new `span` in the trace `trace_id` names, so its events are stored under the id they log.
-pub fn span_in_trace(span: tracing::Span, trace_id: &str) -> tracing::Span {
-    set_parent_or_trace_id(&span, opentelemetry::Context::current(), trace_id);
-    span
 }
 
 /// The role a leader's search logs name: "super" when super cluster is on, else "leader".
@@ -281,81 +269,7 @@ fn partition_request(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::{search::Request, stream::StreamType};
-    use opentelemetry::{global, trace::TracerProvider};
-    use opentelemetry_sdk::{
-        propagation::TraceContextPropagator,
-        trace::{InMemorySpanExporter, SdkTracerProvider, SpanData},
-    };
-    use tracing_subscriber::layer::SubscriberExt;
-
     use super::*;
-
-    const LOGGED: &str = "01a2bfcf86897d12a4d0a44e449f8450";
-
-    /// Runs `search` inside a span of another trace and returns the spans it left, by name.
-    async fn spans_of<F: Future>(search: F) -> Vec<SpanData> {
-        global::set_text_map_propagator(TraceContextPropagator::new());
-        let exporter = InMemorySpanExporter::default();
-        let provider = SdkTracerProvider::builder()
-            .with_simple_exporter(exporter.clone())
-            .build();
-        let layer = tracing_opentelemetry::layer().with_tracer(provider.tracer("test"));
-        // a lone dispatcher lets parallel tests cache the span callsites as disabled
-        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
-        search.instrument(tracing::info_span!("outer")).await;
-        let mut spans = exporter.get_finished_spans().unwrap();
-        spans.retain(|span| span.name != "outer");
-        spans
-    }
-
-    fn bad_search() -> SearchInput {
-        SearchInput::new(LOGGED, "org", StreamType::Logs, Request::default())
-    }
-
-    #[tokio::test]
-    async fn every_search_entry_stores_its_spans_under_the_id_it_logs() {
-        let multi: search::MultiStreamRequest =
-            config::utils::json::from_str(r#"{"start_time":0,"end_time":0}"#).unwrap();
-        let runs = [
-            spans_of(crate::search(bad_search())).await,
-            spans_of(crate::search_by_partitions(bad_search())).await,
-            spans_of(crate::search_multi(vec![bad_search()], false, None)).await,
-            spans_of(crate::grpc_search::grpc_search(bad_search())).await,
-            spans_of(crate::grpc_search::grpc_search_multi(
-                LOGGED,
-                "org",
-                StreamType::Logs,
-                None,
-                &multi,
-            ))
-            .await,
-        ];
-        for spans in runs {
-            assert!(!spans.is_empty());
-            for span in spans {
-                let trace_id = span.span_context.trace_id().to_string();
-                assert_eq!(trace_id, LOGGED, "{}", span.name);
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn a_span_already_in_the_trace_keeps_its_parent() {
-        let spans = spans_of(async {
-            let parent = span_in_trace(tracing::info_span!("parent"), LOGGED);
-            async { span_in_trace(tracing::info_span!("child"), &format!("{LOGGED}-0")) }
-                .instrument(parent)
-                .await
-        })
-        .await;
-        let id = |name| spans.iter().find(|span| span.name == name).unwrap();
-        assert_eq!(
-            id("child").parent_span_id,
-            id("parent").span_context.span_id()
-        );
-    }
 
     #[test]
     fn test_an_unset_trace_id_gets_a_fresh_one() {

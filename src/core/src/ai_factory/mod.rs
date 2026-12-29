@@ -74,7 +74,7 @@ impl AiFactoryPort for CorePort {
             SEARCH_SIZE,
             SEARCH_TIMEOUT_SECS,
         );
-        let trace_id = config::ider::generate_trace_id();
+        let trace_id = config::ider::generate();
         let input = SearchInput::internal(&trace_id, org, stream_type, req);
         let resp = match search_service::search(input).await {
             Ok(resp) => resp,

@@ -134,12 +134,7 @@ impl DecisionSource for MetaStream {
             .with_search_type(SearchEventType::Other)
             .with_regions(vec!["local".to_string()], vec!["local".to_string()]);
         // The router sends this route to a querier, so the search runs here.
-        let input = SearchInput::internal(
-            ider::generate_trace_id(),
-            META_ORG_ID,
-            StreamType::Logs,
-            req,
-        );
+        let input = SearchInput::internal(ider::ksuid(), META_ORG_ID, StreamType::Logs, req);
         let resp = SearchService::search(input).await?;
         if resp.is_partial {
             log::warn!(

@@ -61,5 +61,4 @@ usage_reporting.workspace = true
 
 [dev-dependencies]
 o2_enterprise = { workspace = true, default-features = false, features = ["test-utils"] }
-opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing-subscriber.workspace = true

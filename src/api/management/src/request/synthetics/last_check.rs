@@ -104,13 +104,8 @@ async fn latest_result_per_check(
     .with_size(ids.len() as i64);
 
     let resp = search_service::search(
-        SearchInput::new(
-            config::ider::generate_trace_id(),
-            org_id,
-            StreamType::Logs,
-            req,
-        )
-        .with_range_limit(RangeLimit::Skip),
+        SearchInput::new(config::ider::uuid(), org_id, StreamType::Logs, req)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await;
 

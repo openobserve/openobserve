@@ -703,7 +703,7 @@ async fn run_metrics_search(
     );
     // `user_id` carries the role-derived query-range limit and attribution, NOT
     // authorization — the handler above checked that already.
-    let trace_id = config::ider::generate_trace_id();
+    let trace_id = config::ider::generate();
     let resp = search_service::search(
         SearchInput::new(&trace_id, org_id, StreamType::Metrics, req)
             .with_cache(CacheMode::Use)

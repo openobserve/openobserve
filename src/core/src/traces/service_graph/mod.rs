@@ -55,7 +55,7 @@ pub(crate) async fn run_graph_search(
         .with_timeout(300)
         .with_search_type(SearchEventType::Other);
 
-    let trace_id = config::ider::generate_trace_id();
+    let trace_id = config::ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
     let resp = search_service::search(input).await?;
     Ok(resp.hits)

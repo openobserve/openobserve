@@ -11473,7 +11473,6 @@ dependencies = [
  "o2_enterprise",
  "o2_openfga",
  "opentelemetry",
- "opentelemetry_sdk",
  "parking_lot 0.12.5",
  "parquet",
  "proto",

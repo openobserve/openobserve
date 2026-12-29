@@ -34,15 +34,14 @@ impl Extractor for MetadataMap<'_> {
     }
 }
 
-/// Attach `parent_cx` to `span` when it is in the trace `trace_id` names, else a remote parent
-/// built from that id. A no-op once `span` was entered, as in a `#[tracing::instrument]` body.
+/// Attach `parent_cx` to `span`, falling back to a remote parent built from the logical `trace_id`.
 pub fn set_parent_or_trace_id(
     span: &tracing::Span,
     parent_cx: opentelemetry::Context,
     trace_id: &str,
 ) {
-    let cx = if let Some(base) = logical_trace_id_base(trace_id)
-        && parent_cx.span().span_context().trace_id().to_string() != base
+    let cx = if !parent_cx.span().span_context().is_valid()
+        && let Some(base) = logical_trace_id_base(trace_id)
     {
         // same synthetic-traceparent trick get_or_create_trace_id uses for RUM headers
         let carrier = std::collections::HashMap::from([(

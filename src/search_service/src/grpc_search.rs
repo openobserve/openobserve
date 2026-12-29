@@ -31,10 +31,7 @@ use infra::{
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use tracing::{Instrument, info_span};
 
-use crate::{
-    cluster::span_in_trace,
-    input::{CacheMode, SearchInput},
-};
+use crate::input::{CacheMode, SearchInput};
 
 /// What a querier hands back.
 #[derive(Debug)]
@@ -59,25 +56,8 @@ impl GrpcOutput {
 
 /// Runs the search on the querier its org and SQL hash to, so the leader holding the aggregation
 /// cache stays the same across runs. A job or `AgentSearchMode::Partition` runs by partitions.
+#[tracing::instrument(name = "service:search:grpc_search", skip_all)]
 pub async fn grpc_search(input: SearchInput) -> Result<GrpcOutput, Error> {
-    let span = span_in_trace(info_span!("service:search:grpc_search"), &input.trace_id);
-    search_on_hashed_querier(input).instrument(span).await
-}
-
-pub async fn grpc_search_multi(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::MultiStreamRequest,
-) -> Result<search::Response, Error> {
-    let span = span_in_trace(info_span!("service:search:grpc_search_multi"), trace_id);
-    search_multi_on_querier(trace_id, org_id, stream_type, user_id, in_req)
-        .instrument(span)
-        .await
-}
-
-async fn search_on_hashed_querier(input: SearchInput) -> Result<GrpcOutput, Error> {
     let in_req = &input.req;
     let nodes = online_queriers(&input.trace_id).await?;
     // the aggregation cache is per org, so the org spreads shared SQL across queriers
@@ -101,7 +81,8 @@ async fn search_on_hashed_querier(input: SearchInput) -> Result<GrpcOutput, Erro
     grpc_output(response)
 }
 
-async fn search_multi_on_querier(
+#[tracing::instrument(name = "service:search:grpc_search_multi", skip_all)]
+pub async fn grpc_search_multi(
     trace_id: &str,
     org_id: &str,
     stream_type: StreamType,

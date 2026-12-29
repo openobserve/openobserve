@@ -53,7 +53,7 @@ impl AlertCalibrationSearchPort for SearchAdapter {
     ) -> Pin<Box<dyn Future<Output = Result<Response, anyhow::Error>> + Send>> {
         Box::pin(async move {
             grpc_search(SearchInput::internal(
-                ider::generate_trace_id(),
+                ider::generate(),
                 &org_id,
                 StreamType::Logs,
                 request,

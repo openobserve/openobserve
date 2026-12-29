@@ -58,12 +58,7 @@ use search::inspector::{
 };
 #[cfg(feature = "enterprise")]
 use search_service::QueryPhase;
-use search_service::{
-    LeaderInfo, SEARCH_SERVER,
-    admission::Admission,
-    cluster::{leader_trace_id, span_in_trace},
-    work_group::QueuedSearch,
-};
+use search_service::{LeaderInfo, SEARCH_SERVER, admission::Admission, work_group::QueuedSearch};
 use tracing::{Instrument, info_span};
 
 use crate::MetricsQueryRequest;
@@ -123,27 +118,16 @@ pub async fn search(
     .await
 }
 
+#[tracing::instrument(name = "search", skip_all, fields(org_id = org_id))]
 pub async fn search_with(
-    trace_id: &str,
-    org_id: &str,
-    req: &MetricsQueryRequest,
-    caller: (&str, i64, bool),
-    kind: CallerKind,
-) -> Result<SearchResponse> {
-    let trace_id = leader_trace_id(trace_id);
-    let span = span_in_trace(info_span!("search", org_id), &trace_id);
-    lead_search(&trace_id, org_id, req, caller, kind)
-        .instrument(span)
-        .await
-}
-
-async fn lead_search(
     trace_id: &str,
     org_id: &str,
     req: &MetricsQueryRequest,
     (user_email, timeout, is_super_cluster): (&str, i64, bool),
     kind: CallerKind,
 ) -> Result<SearchResponse> {
+    let trace_id = search_service::cluster::leader_trace_id(trace_id);
+    let trace_id = trace_id.as_str();
     // callers such as Grafana share one trace_id across concurrent requests
     let registration = SEARCH_SERVER.register_leader(
         org_id,

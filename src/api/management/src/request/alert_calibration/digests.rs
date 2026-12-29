@@ -930,7 +930,7 @@ async fn search_at(
     let request = SearchRequest::new(sql, start_time, end_time)
         .with_from(from)
         .with_size(size);
-    let trace_id = ider::generate_trace_id();
+    let trace_id = ider::generate();
     let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
     config::meta::self_reporting::protected_streams::as_reader(
