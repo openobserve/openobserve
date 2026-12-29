@@ -394,6 +394,50 @@ describe("ScorerFormPage", () => {
     });
   });
 
+  describe("score config version", () => {
+    const pinnedRow = {
+      id: "scorer-1",
+      entity_id: "scorer-1",
+      name: "judge",
+      version: 1,
+      scorer_type: "llm_judge",
+      template: "Rate {{ output }}.",
+      produces_score_config_id: "sc1",
+      produces_score_config_version: 1,
+      params: { provider_id: "p1" },
+    };
+    const versions = {
+      sc1: [
+        { ...scoreConfigs[0], version: 2 },
+        { ...scoreConfigs[0], version: 1 },
+      ],
+    };
+
+    it("moves a saved scorer onto the config version an edit created", async () => {
+      wrapper = createWrapper({ mode: "edit", row: pinnedRow, scoreConfigVersions: versions });
+      await flushPromises();
+      const outdated = wrapper.get('[data-test="scorer-form-score-config-outdated"]');
+      expect(outdated.text()).toContain("version 1");
+      expect(outdated.text()).toContain("version 2");
+
+      await wrapper.get('[data-test="scorer-form-use-latest-score-config-btn"]').trigger("click");
+      await submit(wrapper);
+
+      expect(wrapper.find('[data-test="scorer-form-score-config-outdated"]').exists()).toBe(false);
+      const [, , payload] = vi.mocked(onlineEvalsService.scorers.update).mock.calls[0];
+      expect(payload.scorer.producesScoreConfigVersion).toBe(2);
+    });
+
+    it("keeps the pinned version when the scorer is saved without choosing the latest", async () => {
+      wrapper = createWrapper({ mode: "edit", row: pinnedRow, scoreConfigVersions: versions });
+      await flushPromises();
+      await submit(wrapper);
+
+      const [, , payload] = vi.mocked(onlineEvalsService.scorers.update).mock.calls[0];
+      expect(payload.scorer.producesScoreConfigVersion).toBe(1);
+    });
+  });
+
   describe("code scorer", () => {
     const starter = (key: string) => CODE_SCORER_STARTERS.find((s) => s.key === key)!.source;
 

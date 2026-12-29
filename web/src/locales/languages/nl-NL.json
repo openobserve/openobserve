@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Niets vergeleken",
           "dimensionNoneComparedHint": "Geen enkele rij is aan beide zijden gemeten. Een rij die in slechts één experiment liep, heeft niets om van te vertrekken en telt dus voor geen enkele richting mee.",
           "noHealthyThreshold": "Geen van deze scores heeft een gezonde drempel, dus geen enkele rij kan als verslechterd of verbeterd worden beoordeeld.",
-          "noHealthyThresholdDescription": "Een drempel geldt alleen voor scores die zijn vastgelegd met de scoreconfiguratieversie die hem bevat. Sla na het instellen de scorers op die deze gebruiken, zodat ze de nieuwe versie vastleggen, en voer de experimenten daarna opnieuw uit.",
+          "noHealthyThresholdDescription": "Een drempel geldt alleen voor scores die zijn vastgelegd met de scoreconfiguratieversie die hem bevat. Open na het instellen elke scorer die deze gebruikt, kies \"Nieuwste versie gebruiken\" en sla op, en voer de experimenten daarna opnieuw uit.",
           "noHealthyThresholdAction": "Gezonde drempel instellen"
         },
         "rowDrawer": {
@@ -22794,6 +22794,8 @@
       "authConfigured": "geconfigureerd",
       "rangeLabel": "Bereik:",
       "healthyLabel": "Gezond:",
+      "scoreConfigVersionOutdated": "Deze scorer legt versie {current} van de scoreconfiguratie vast. De nieuwste is versie {latest}.",
+      "useLatestScoreConfigVersion": "Nieuwste versie gebruiken",
       "typeLabel": "Type:",
       "promptVariablesLabel": "Variabelen in deze prompt:",
       "identitySection": "Identiteit",

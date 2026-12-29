@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Aucune comparaison",
           "dimensionNoneComparedHint": "Aucune ligne n'a été mesurée des deux côtés. Une ligne qui n'apparaît que dans une seule expérience n'a pas de point de comparaison, elle ne compte donc dans aucune direction.",
           "noHealthyThreshold": "Aucun de ces scores n’a de seuil sain, donc aucune ligne ne peut être jugée en régression ou en amélioration.",
-          "noHealthyThresholdDescription": "Un seuil ne s’applique qu’aux scores enregistrés avec la version de la configuration de score qui le contient. Après l’avoir défini, enregistrez les évaluateurs qui l’utilisent pour qu’ils enregistrent la nouvelle version, puis relancez les expériences.",
+          "noHealthyThresholdDescription": "Un seuil ne s’applique qu’aux scores enregistrés avec la version de la configuration de score qui le contient. Après l’avoir défini, ouvrez chaque scoreur qui l’utilise, choisissez « Utiliser la dernière version » et enregistrez, puis relancez les expériences.",
           "noHealthyThresholdAction": "Définir un seuil sain"
         },
         "rowDrawer": {
@@ -22794,6 +22794,8 @@
       "authConfigured": "configurée",
       "rangeLabel": "Plage :",
       "healthyLabel": "Sain :",
+      "scoreConfigVersionOutdated": "Ce scoreur enregistre la version {current} de la configuration de score. La plus récente est la version {latest}.",
+      "useLatestScoreConfigVersion": "Utiliser la dernière version",
       "typeLabel": "Type :",
       "promptVariablesLabel": "Variables de ce prompt :",
       "identitySection": "Identité",

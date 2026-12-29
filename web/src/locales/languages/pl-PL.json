@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Nic nie porównano",
           "dimensionNoneComparedHint": "Żaden wiersz nie został zmierzony po obu stronach. Wiersz, który działał tylko w jednym eksperymencie, nie ma punktu wyjścia, więc nie jest zaliczany do żadnego kierunku.",
           "noHealthyThreshold": "Żaden z tych wyników nie ma progu prawidłowości, więc żadnego wiersza nie można ocenić jako pogorszonego ani poprawionego.",
-          "noHealthyThresholdDescription": "Próg dotyczy tylko wyników zapisanych w wersji konfiguracji wyniku, która go zawiera. Po jego ustawieniu zapisz oceniające, które jej używają, aby zapisywały nową wersję, a potem uruchom eksperymenty ponownie.",
+          "noHealthyThresholdDescription": "Próg dotyczy tylko wyników zapisanych w wersji konfiguracji wyniku, która go zawiera. Po jego ustawieniu otwórz każdego oceniającego, który jej używa, wybierz „Użyj najnowszej wersji” i zapisz, a następnie uruchom eksperymenty ponownie.",
           "noHealthyThresholdAction": "Ustaw próg prawidłowości"
         },
         "rowDrawer": {
@@ -22794,6 +22794,8 @@
       "authConfigured": "skonfigurowane",
       "rangeLabel": "Zakres:",
       "healthyLabel": "Zdrowy:",
+      "scoreConfigVersionOutdated": "Ten oceniający zapisuje wersję {current} konfiguracji wyniku. Najnowsza to wersja {latest}.",
+      "useLatestScoreConfigVersion": "Użyj najnowszej wersji",
       "typeLabel": "Typ:",
       "promptVariablesLabel": "Zmienne w tym prompcie:",
       "identitySection": "Tożsamość",

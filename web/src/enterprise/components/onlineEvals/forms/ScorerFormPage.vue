@@ -95,6 +95,29 @@
                     <span class="font-mono">{{ selectedHealthy }}</span>
                   </span>
                 </p>
+
+                <div
+                  v-if="newerScoreConfigVersion"
+                  class="text-text-secondary mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+                  data-test="scorer-form-score-config-outdated"
+                >
+                  <span>
+                    {{
+                      t("onlineEvals.scorer.scoreConfigVersionOutdated", {
+                        current: formValues.producesScoreConfigVersion,
+                        latest: newerScoreConfigVersion,
+                      })
+                    }}
+                  </span>
+                  <OButton
+                    variant="outline"
+                    size="sm"
+                    data-test="scorer-form-use-latest-score-config-btn"
+                    @click="useLatestScoreConfigVersion"
+                  >
+                    {{ t("onlineEvals.scorer.useLatestScoreConfigVersion") }}
+                  </OButton>
+                </div>
               </div>
             </div>
           </OFormSection>
@@ -1274,6 +1297,15 @@ const selectedScoreConfig = computed(
     props.scoreConfigs.find((c) => entityId(c) === formValues.value.producesScoreConfigId) || null,
 );
 
+// Edit keeps the saved pin, so a threshold added to a later config version never reaches this scorer's scores.
+const newerScoreConfigVersion = computed(() => {
+  const selectedId = formValues.value.producesScoreConfigId;
+  const current = Number(formValues.value.producesScoreConfigVersion);
+  if (props.mode !== "edit" || !selectedId || !current) return null;
+  const latest = props.scoreConfigVersions[selectedId]?.[0]?.version;
+  return latest && latest > current ? latest : null;
+});
+
 const selectedRange = computed(() => {
   const config = selectedScoreConfig.value;
   if (!config) return "";
@@ -1469,6 +1501,10 @@ function initForm(row: Scorer | null, scorerType: ScorerType): ScorerForm {
     ...auth,
     customHeaders: readCustomHeaders(row.params?.custom_headers),
   };
+}
+
+function useLatestScoreConfigVersion() {
+  form.setFieldValue("producesScoreConfigVersion", String(newerScoreConfigVersion.value));
 }
 
 async function handleScoreConfigSelection() {

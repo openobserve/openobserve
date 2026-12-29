@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Nichts verglichen",
           "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung.",
           "noHealthyThreshold": "Keiner dieser Scores hat einen Gesundheitsschwellenwert, daher kann keine Zeile als verschlechtert oder verbessert bewertet werden.",
-          "noHealthyThresholdDescription": "Ein Schwellenwert gilt nur für Scores, die mit der Score-Config-Version erfasst wurden, die ihn enthält. Speichern Sie danach die Scorer, die sie verwenden, damit sie die neue Version erfassen, und führen Sie die Experimente erneut aus.",
+          "noHealthyThresholdDescription": "Ein Schwellenwert gilt nur für Scores, die mit der Score-Config-Version erfasst wurden, die ihn enthält. Öffnen Sie danach jeden Scorer, der sie verwendet, wählen Sie „Neueste Version verwenden“ und speichern Sie, und führen Sie die Experimente dann erneut aus.",
           "noHealthyThresholdAction": "Gesundheitsschwellenwert festlegen"
         },
         "rowDrawer": {
@@ -22794,6 +22794,8 @@
       "authConfigured": "konfiguriert",
       "rangeLabel": "Bereich:",
       "healthyLabel": "Gesund:",
+      "scoreConfigVersionOutdated": "Dieser Scorer erfasst Version {current} der Score-Config. Die neueste ist Version {latest}.",
+      "useLatestScoreConfigVersion": "Neueste Version verwenden",
       "typeLabel": "Typ:",
       "promptVariablesLabel": "Variablen in diesem Prompt:",
       "identitySection": "Identität",

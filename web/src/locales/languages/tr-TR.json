@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Hiçbir şey karşılaştırılmadı",
           "dimensionNoneComparedHint": "Her iki tarafta da ölçülen satır yok. Yalnızca bir deneyde çalışan bir satırın karşılaştırma tabanı yoktur, bu nedenle hiçbir yöne katkı sayılmaz.",
           "noHealthyThreshold": "Bu skorların hiçbirinin sağlıklı eşiği yok, bu yüzden hiçbir satır gerilemiş veya iyileşmiş olarak değerlendirilemez.",
-          "noHealthyThresholdDescription": "Eşik yalnızca onu içeren skor yapılandırması sürümüyle kaydedilen skorlara uygulanır. Ayarladıktan sonra onu kullanan puanlayıcıları kaydedin ki yeni sürümü kaydetsinler, ardından deneyleri yeniden çalıştırın.",
+          "noHealthyThresholdDescription": "Eşik yalnızca onu içeren skor yapılandırması sürümüyle kaydedilen skorlara uygulanır. Ayarladıktan sonra onu kullanan her puanlayıcıyı açın, \"En son sürümü kullan\"ı seçip kaydedin, ardından deneyleri yeniden çalıştırın.",
           "noHealthyThresholdAction": "Sağlıklı eşik belirle"
         },
         "rowDrawer": {
@@ -22794,6 +22794,8 @@
       "authConfigured": "yapılandırıldı",
       "rangeLabel": "Aralık:",
       "healthyLabel": "Sağlıklı:",
+      "scoreConfigVersionOutdated": "Bu puanlayıcı skor yapılandırmasının {current} sürümünü kaydediyor. En yenisi {latest} sürümü.",
+      "useLatestScoreConfigVersion": "En son sürümü kullan",
       "typeLabel": "Tür:",
       "promptVariablesLabel": "Bu istemdeki değişkenler:",
       "identitySection": "Kimlik",

@@ -21504,7 +21504,7 @@
           "dimensionNoneCompared": "無可比對",
           "dimensionNoneComparedHint": "沒有任何一行在兩側都被測量。只在一個實驗中執行的行沒有可比較的起點，因此不會計入任何方向。",
           "noHealthyThreshold": "這些評分都沒有健康閾值，因此無法判定任何列是退步還是改善。",
-          "noHealthyThresholdDescription": "閾值只適用於依包含它的評分設定版本記錄的評分。設定後，請儲存使用該設定的評分器以記錄新版本，然後重新執行實驗。",
+          "noHealthyThresholdDescription": "閾值只適用於依包含它的評分設定版本記錄的評分。設定後，請開啟使用該設定的每個評分器，選擇「使用最新版本」並儲存，然後重新執行實驗。",
           "noHealthyThresholdAction": "設定健康閾值"
         },
         "rowDrawer": {
@@ -22789,6 +22789,8 @@
       "authConfigured": "已設定",
       "rangeLabel": "範圍：",
       "healthyLabel": "健康：",
+      "scoreConfigVersionOutdated": "此評分器記錄評分設定的版本 {current}，最新版本為 {latest}。",
+      "useLatestScoreConfigVersion": "使用最新版本",
       "typeLabel": "類型：",
       "promptVariablesLabel": "此提示中的變數：",
       "identitySection": "識別",

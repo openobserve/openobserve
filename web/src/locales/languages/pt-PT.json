@@ -21509,7 +21509,7 @@
           "dimensionNoneCompared": "Nada comparado",
           "dimensionNoneComparedHint": "Nenhuma linha foi medida em ambos os lados. Uma linha que foi executada em apenas um experimento não tem de onde partir, pelo que não conta para nenhuma direção.",
           "noHealthyThreshold": "Nenhuma destas pontuações tem um limiar saudável, por isso nenhuma linha pode ser considerada como regredida ou melhorada.",
-          "noHealthyThresholdDescription": "Um limiar só se aplica às pontuações registadas com a versão da configuração de pontuação que o contém. Depois de o definir, guarde os avaliadores que a utilizam para que registem a nova versão e execute novamente as experiências.",
+          "noHealthyThresholdDescription": "Um limiar só se aplica às pontuações registadas com a versão da configuração de pontuação que o contém. Depois de o definir, abra cada avaliador que a utiliza, escolha \"Usar a versão mais recente\" e guarde; depois execute novamente as experiências.",
           "noHealthyThresholdAction": "Definir um limiar saudável"
         },
         "rowDrawer": {
@@ -22794,6 +22794,8 @@
       "authConfigured": "configurado",
       "rangeLabel": "Intervalo:",
       "healthyLabel": "Saudável:",
+      "scoreConfigVersionOutdated": "Este avaliador regista a versão {current} da configuração de pontuação. A mais recente é a versão {latest}.",
+      "useLatestScoreConfigVersion": "Usar a versão mais recente",
       "typeLabel": "Tipo:",
       "promptVariablesLabel": "Variáveis neste prompt:",
       "identitySection": "Identidade",

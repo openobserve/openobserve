@@ -38,7 +38,7 @@ describe("ExperimentNoHealthyThresholdNotice", () => {
     const text = mountNotice(["recall"]).text();
 
     expect(text).toContain("None of these scores has a healthy threshold");
-    expect(text).toContain("save the scorers that use it");
+    expect(text).toContain("choose Use latest version and save");
     expect(text).toContain("run the experiments again");
   });
 
