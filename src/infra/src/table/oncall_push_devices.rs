@@ -309,10 +309,11 @@ async fn delete_for_user_in_org_in<C: TransactionTrait>(
 ) -> Result<Vec<String>, errors::Error> {
     let email = user_email.to_lowercase();
     let txn = db.begin().await?;
-    let installs = list_for_in(&txn, org_id, &email)
+    let installs = locked_rows(org_id, &email)
+        .all(&txn)
         .await?
         .into_iter()
-        .map(|d| d.install_id)
+        .map(|row| row.install_id)
         .collect();
     oncall_push_devices::Entity::delete_many()
         .filter(oncall_push_devices::Column::OrgId.eq(org_id))
@@ -887,6 +888,7 @@ mod tests {
         for (caller, write) in [
             ("async fn upsert_in_session_in", "put_replica_in("),
             ("async fn verify_and_replace_in", "set_verified_in("),
+            ("async fn delete_for_user_in_org_in", "delete_many("),
         ] {
             let body = &src[src.find(caller).unwrap()..];
             let locked = body.find("locked_rows(").unwrap();
