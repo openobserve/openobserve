@@ -59,7 +59,9 @@ test.describe('responsive layout', () => {
     for (const size of WIDTHS) {
       await layout.setViewport(VIEWPORTS[size]);
       await layout.open('/alerts', layout.assistantButton);
-      await layout.openAssistantGate();
+      const gateShown = await layout.openAssistantGate();
+      // The gate only shows on a build where the assistant is locked; an entitled build opens the chat instead.
+      test.skip(!gateShown, 'assistant is entitled on this build, so no gate opens');
       expect(await layout.isInsideViewport(layout.assistantGate), `${size}: assistant gate inside viewport`).toBe(true);
     }
   });

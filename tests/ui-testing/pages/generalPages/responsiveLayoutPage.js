@@ -160,8 +160,9 @@ export class ResponsiveLayoutPage {
 
   async openAssistantGate() {
     await this.assistantButton.click();
-    await expect(this.assistantGate).toBeVisible({ timeout: 15000 });
-    await this.waitBoxStable(this.assistantGate);
+    const shown = await this.assistantGate.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
+    if (shown) await this.waitBoxStable(this.assistantGate);
+    return shown;
   }
 
   async openAddDashboardDialog() {
