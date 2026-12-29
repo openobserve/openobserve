@@ -159,7 +159,17 @@ import { useMutation } from "@tanstack/vue-query";
 import { destinationsQuery } from "@/services/alert_destination.queries";
 import { destinationKeys } from "@/services/alert_destination.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
-import { ref, onBeforeMount, onActivated, watch, defineComponent, onMounted, computed } from "vue";
+import {
+  ref,
+  onBeforeMount,
+  onBeforeUnmount,
+  onActivated,
+  watch,
+  defineComponent,
+  onMounted,
+  computed,
+} from "vue";
+import { blockPaletteCreateWhile, watchPaletteOption } from "@/utils/paletteIntent";
 import type { Ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { getImageURL } from "@/utils/zincutils";
@@ -365,6 +375,26 @@ export default defineComponent({
     onMounted(() => {
       updateRoute();
     });
+
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showDestinationEditor.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
+
+    // A pick made while this list is open; arriving with one is read on mount above.
+    watchPaletteOption(
+      router,
+      () => router.currentRoute.value.query,
+      "action",
+      (action) => {
+        if (action === "add" && !showDestinationEditor.value) editDestination(null);
+      },
+      { routeName: () => router.currentRoute.value.name },
+    );
 
     const loading = ref(false);
     // Request in flight with rows still on screen — the refresh button's

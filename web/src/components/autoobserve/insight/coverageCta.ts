@@ -56,7 +56,7 @@ import {
   type InsightTarget,
 } from "./insightCopy";
 
-type Stream = { type: string; name: string };
+type Stream = { type: string; name: string; serviceFields?: readonly string[] };
 type CellKey = LiveCheck | "saturation" | "external_probe" | "workload_health" | "node";
 
 interface CellCopy {
@@ -87,12 +87,13 @@ const rowStream = (row: CoverageRow) => streamOf(row, "logs") ?? streamOf(row, "
 
 const nameOf = (row: CoverageRow) => row.identity?.serviceName ?? row.service;
 
-const scopeOf = (row: CoverageRow, stream: Stream): ServiceScope => ({
+const scopeOf = (row: CoverageRow, { serviceFields, ...stream }: Stream): ServiceScope => ({
   service: nameOf(row),
   label: row.service,
   cluster: row.identity?.cluster ?? null,
   namespace: row.identity?.namespace ?? null,
   stream,
+  ...(serviceFields ? { serviceFields } : {}),
 });
 
 const ownership = (service: string, owned: OwnedAlert[]) => ({

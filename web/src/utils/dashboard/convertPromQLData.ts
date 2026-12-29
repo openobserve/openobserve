@@ -1007,7 +1007,8 @@ export const convertPromQLData = async (
   if (panelSchema.type === "gauge") {
     // calculate total length of all metrics
     limitedSearchQueryData.forEach((metric: any) => {
-      if (metric.result && Array.isArray(metric.result)) {
+      // A query that failed or has not answered yet leaves an undefined slot.
+      if (Array.isArray(metric?.result)) {
         totalLength += metric.result.length;
       }
     });
@@ -1300,7 +1301,8 @@ export const convertPromQLData = async (
         // we doesnt required to hover timeseries for gauge chart
         isTimeSeriesFlag = false;
         const queryConfig = panelSchema?.queries[parentQueryIndex[index]]?.config;
-        const series = it?.result?.map((metric: any) => {
+        // Rows left over from a SQL query hold no `result`; a missing series would break the font pass.
+        const series = (Array.isArray(it?.result) ? it.result : []).map((metric: any) => {
           const gaugeValue = gaugeValues.has(metric)
             ? (gaugeValues.get(metric) ?? null)
             : promqlGaugeValue(metric, panelSchema.config?.aggregation);

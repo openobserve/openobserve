@@ -1340,13 +1340,23 @@ fn turn_request_expr(column: &str) -> String {
     user_message_expr(column, -1)
 }
 
-/// One scan matches any user role, in any case, in array order.
+/// [`turn_request_expr`] without the whole-prompt fallback: NULL when the prompt has no user
+/// message, so a list of traces never carries a whole prompt.
+pub(super) fn turn_request_or_null_expr(column: &str) -> String {
+    user_message_match_expr(column, -1)
+}
+
 fn user_message_expr(column: &str, index: i64) -> String {
-    let roles = USER_ROLES.map(|role| format!("'{role}'")).join(", ");
     format!(
-        "COALESCE('[' || {JSON_ARRAY_FIND_UDF_NAME}({column}, 'role', array[{roles}], {index}) \
-         || ']', {column})"
+        "COALESCE({}, {column})",
+        user_message_match_expr(column, index)
     )
+}
+
+/// One scan matches any user role, in any case, in array order; NULL when none matches.
+fn user_message_match_expr(column: &str, index: i64) -> String {
+    let roles = USER_ROLES.map(|role| format!("'{role}'")).join(", ");
+    format!("'[' || {JSON_ARRAY_FIND_UDF_NAME}({column}, 'role', array[{roles}], {index}) || ']'")
 }
 
 /// Whether a prompt cut at a user message lost the text it was cut for: the message it
@@ -1631,7 +1641,9 @@ fn message_search_predicate(
 }
 
 /// Stored column holding the prompt text for the stream's schema generation.
-fn input_messages_column(validated: &super::schema_compat::ValidatedLlmSchema) -> &'static str {
+pub(super) fn input_messages_column(
+    validated: &super::schema_compat::ValidatedLlmSchema,
+) -> &'static str {
     if validated.has_gen_ai {
         "gen_ai_input_messages"
     } else {
@@ -2154,7 +2166,8 @@ fn content_value_to_text(value: &json::Value) -> Option<String> {
         }
         json::Value::Object(value) => {
             if let Some(part_type) = value.get("type").and_then(|value| value.as_str()) {
-                if part_type == "text" {
+                // OpenAI Responses names a user's text part `input_text`.
+                if part_type == "text" || part_type == "input_text" {
                     return value
                         .get("content")
                         .or_else(|| value.get("text"))
@@ -2182,7 +2195,7 @@ fn any_value_to_text(value: &json::Value) -> Option<String> {
 }
 
 /// Extract the first user message from an OTEL `gen_ai_input_messages` AnyValue.
-fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
+pub(super) fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
     match value {
         json::Value::Null => None,
         json::Value::String(value) => match json::from_str::<json::Value>(value) {

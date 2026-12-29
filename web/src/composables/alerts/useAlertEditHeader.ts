@@ -30,6 +30,7 @@ import {
 import { alertKeys } from "@/services/alerts.querykeys";
 import { isAckEventRow } from "@/utils/alerts/ackState";
 import { headerOutcome, newestRuns, recentRunsParams, runClock } from "@/utils/alerts/recentRuns";
+import { useSiemRuns } from "@/composables/alerts/useSiemRuns";
 import alertsService from "@/services/alerts";
 import type { ActiveDowntime } from "@/services/downtimes";
 import type { EnableAlertResponseBody, TriggerAlertResponseBody } from "@/ts/interfaces/alert";
@@ -42,6 +43,8 @@ export interface AlertEditHeaderInput {
   alertId: () => string;
   name: () => string;
   folderId: () => string | undefined;
+  /** A Security detection, whose runs are read from Security's run stream. */
+  isSiem?: () => boolean;
   /** Awaited right before the on/off write, while the stored alert still is what it was. */
   onEnabledSaving?: () => Promise<void>;
   /** Called with the state the server saved, so the open form does not send the old one back. */
@@ -136,10 +139,21 @@ export function useAlertEditHeader(input: AlertEditHeaderInput): AlertEditHeader
 
   // The header chips the checks Recent checks lists; a real-time alert records no outcome on its row at all.
   const historyEnd = Date.now() * 1000;
+  const { mode: siemMode } = useSiemRuns(() => input.isSiem?.() ?? false);
   const historyQuery = useQuery(() =>
-    Object.assign(alertHistoryQuery(orgId.value, recentRunsParams(input.alertId(), historyEnd)), {
-      enabled: !!orgId.value && !!input.alertId() && listQuery.isSuccess.value,
-    }),
+    Object.assign(
+      alertHistoryQuery(orgId.value, {
+        ...recentRunsParams(input.alertId(), historyEnd),
+        ...(siemMode.value === "siem" ? { siem: true } : {}),
+      }),
+      {
+        enabled:
+          !!orgId.value &&
+          !!input.alertId() &&
+          listQuery.isSuccess.value &&
+          (siemMode.value === "plain" || siemMode.value === "siem"),
+      },
+    ),
   );
   const newestCheck = computed(() =>
     newestRuns(historyQuery.data.value).find((r) => !isAckEventRow(r)),

@@ -1243,7 +1243,8 @@ async fn release_realtime_claim(
 
 /// The usage row of one realtime firing, before its outcome is known.
 fn realtime_run(alert: &Alert, module_key: &str, now: i64) -> TriggerData {
-    TriggerData {
+    let siem = config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref());
+    let row = TriggerData {
         _timestamp: now,
         org: alert.org_id.to_string(),
         module: TriggerDataType::Alert,
@@ -1265,7 +1266,8 @@ fn realtime_run(alert: &Alert, module_key: &str, now: i64) -> TriggerData {
         scheduler_trace_id: None,
         time_in_queue_ms: None,
         ..Default::default()
-    }
+    };
+    crate::alerts::scheduler::handlers::siem_marked(row, siem)
 }
 
 /// Claims the alert's silence, re-creating a missing job row once; a DB error fails open.
@@ -2370,5 +2372,18 @@ mod tests {
                 "{status:?}: {res:?}"
             );
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_realtime_run_of_a_siem_detection_is_a_siem_run() {
+        let mut alert = Alert::default();
+        assert_eq!(realtime_run(&alert, "k", 1).siem, None);
+        alert.context_attributes = Some(
+            [("siem".to_string(), "true".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(realtime_run(&alert, "k", 1).siem, Some(true));
     }
 }

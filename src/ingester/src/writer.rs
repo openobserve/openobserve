@@ -266,6 +266,17 @@ pub async fn check_ttl() -> Result<()> {
     Ok(())
 }
 
+/// Every writer always has a memtable, so the ones without rows do not count.
+pub(crate) async fn count_non_empty_memtables() -> usize {
+    let mut count = 0;
+    for w in WRITERS.iter() {
+        for r in w.read().await.values() {
+            count += usize::from(r.memtable.read().await.size().0 > 0);
+        }
+    }
+    count
+}
+
 /// Rotates every registered writer without closing its queue or removing it.
 pub async fn rotate_all() -> Result<()> {
     for w in WRITERS.iter() {

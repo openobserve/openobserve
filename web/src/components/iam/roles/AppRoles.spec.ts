@@ -57,6 +57,7 @@ vi.mock("@/components/iam/roles/EditRole.vue", () => ({ default: { render: () =>
 import AppRoles from "@/components/iam/roles/AppRoles.vue";
 import { getRoles, deleteRole, bulkDeleteRoles, getRoleUsers, updateRole } from "@/services/iam";
 import users from "@/services/users";
+import usePermissions from "@/composables/iam/usePermissions";
 import serviceAccounts from "@/services/service_accounts";
 import { queryClient } from "@/composables/query/queryClient";
 import { readEditorDraft, writeEditorDraft } from "@/utils/drafts/editorDraftStore";
@@ -187,6 +188,32 @@ describe("AppRoles - start-from deep link", () => {
     expect((wrapper.vm as any).showAddGroup).toBe(true);
     expect((wrapper.vm as any).deepLinkStartFrom).toBe("soc_analyst");
     expect(router.currentRoute.value.query.startFrom).toBeUndefined();
+  });
+
+  it("takes a Command K pick made on the page itself, and again for the same preset after closing", async () => {
+    await router.push({ name: "roles", query: { org_identifier: "default" } });
+    const wrapper = await mountAppRoles();
+    await flushPromises();
+    expect((wrapper.vm as any).showAddGroup).toBe(false);
+    for (const preset of ["dbm", "dbm", "k8s"]) {
+      await router.push({
+        name: "roles",
+        query: { org_identifier: "default", startFrom: preset },
+      });
+      await flushPromises();
+      expect((wrapper.vm as any).showAddGroup).toBe(true);
+      expect((wrapper.vm as any).deepLinkStartFrom).toBe(preset);
+      expect(router.currentRoute.value.query.startFrom).toBeUndefined();
+      (wrapper.vm as any).showAddGroup = false;
+      await flushPromises();
+    }
+  });
+
+  it("leaves the dialog closed when the pick carries no preset", async () => {
+    await router.push({ name: "roles", query: { org_identifier: "default", startFrom: "" } });
+    const wrapper = await mountAppRoles();
+    await flushPromises();
+    expect((wrapper.vm as any).showAddGroup).toBe(false);
   });
 });
 
@@ -867,5 +894,162 @@ describe("AppRoles - member counts split", () => {
     const wrapper = await mountAppRoles();
     const admin = (wrapper.vm as any).rows.find((r: any) => r.role_name === "Admin");
     expect([admin.user_count, admin.service_account_count]).toEqual([3, null]);
+  });
+});
+
+describe("AppRoles - list load failure", () => {
+  const presets = (wrapper: VueWrapper<any>) =>
+    wrapper.findAllComponents({ name: "OEmptyState" }).map((e: any) => e.props("preset"));
+
+  beforeEach(() => {
+    usePermissions().rolesState.roles = [];
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    // mockReset restores the factory's default getRoles implementation.
+    vi.mocked(getRoles).mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the load-error state, not the empty state, when the list fails with 500", async () => {
+    vi.mocked(getRoles).mockRejectedValue({
+      response: { status: 500, data: { message: "OpenFGA store not initialized yet" } },
+    });
+    const wrapper = await mountAppRoles();
+    expect(presets(wrapper)).toContain("load-error");
+    expect(presets(wrapper)).not.toContain("no-roles");
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(true);
+  });
+
+  it("does not offer a create action while the list failed to load", async () => {
+    vi.mocked(getRoles).mockRejectedValue({ response: { status: 500 } });
+    const wrapper = await mountAppRoles();
+    expect(wrapper.find('[data-test="iam-roles-add-role-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="o2-empty-state-action-create"]').exists()).toBe(false);
+  });
+
+  const retryWithRefetchHeld = async () => {
+    vi.mocked(getRoles).mockRejectedValueOnce({ response: { status: 500 } });
+    const wrapper = await mountAppRoles();
+    let refetch!: { resolve: (v: any) => void; reject: (e: any) => void };
+    vi.mocked(getRoles).mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        refetch = { resolve, reject };
+      }) as any,
+    );
+    await wrapper.find('[data-test="o2-empty-state-action-retry"]').trigger("click");
+    await flushPromises();
+    return { wrapper, refetch };
+  };
+
+  it("shows loading while a Retry refetch is pending, then the rows once it succeeds", async () => {
+    const { wrapper, refetch } = await retryWithRefetchHeld();
+    expect(getRoles).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-test="o2-table"]').attributes("data-test-loading")).toBe("true");
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(false);
+    refetch.resolve({ data: ["Admin", "Viewer"] });
+    await flushPromises();
+    await vi.waitFor(() => expect((wrapper.vm as any).rows).toHaveLength(2), { timeout: 4000 });
+    expect(presets(wrapper)).not.toContain("load-error");
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="iam-roles-add-role-btn"]').exists()).toBe(true);
+  });
+
+  it("brings the load error back when the Retry refetch fails again", async () => {
+    const { wrapper, refetch } = await retryWithRefetchHeld();
+    refetch.reject({ response: { status: 500 } });
+    await flushPromises();
+    await vi.waitFor(
+      () => expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(true),
+      { timeout: 4000 },
+    );
+  });
+
+  it("leaves the member-count caches alone when a Retry recovers the list", async () => {
+    vi.mocked(getRoles).mockRejectedValueOnce({ response: { status: 500 } });
+    const wrapper = await mountAppRoles();
+    vi.mocked(users.getAllUserRoles).mockClear();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    await wrapper.find('[data-test="o2-empty-state-action-retry"]').trigger("click");
+    await flushPromises();
+    await vi.waitFor(() => expect((wrapper.vm as any).rows).toHaveLength(3), { timeout: 4000 });
+    expect(users.getAllUserRoles).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("does not repaint another org's cached roles when the Retry refetch fails again", async () => {
+    vi.mocked(getRoles).mockRejectedValue({ response: { status: 500 } });
+    const wrapper = await mountAppRoles();
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(true);
+    usePermissions().rolesState.roles = [
+      { role_name: "other-org-role", user_count: null, service_account_count: null },
+    ] as any;
+    await wrapper.find('[data-test="o2-empty-state-action-retry"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("other-org-role");
+    expect(wrapper.find('[data-test="iam-roles-add-role-btn"]').exists()).toBe(false);
+  });
+
+  it("ignores the n create shortcut while the load error is shown", async () => {
+    vi.mocked(getRoles).mockRejectedValue({ response: { status: 500 } });
+    const wrapper = await mountAppRoles();
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    await flushPromises();
+    expect((wrapper.vm as any).showAddGroup).toBe(false);
+  });
+
+  it("keeps the rows and hides the load error when a refetch fails with rows on screen", async () => {
+    vi.mocked(getRoles).mockResolvedValueOnce({ data: ["Admin", "Viewer"] } as any);
+    vi.mocked(getRoles).mockRejectedValue({ response: { status: 500 } });
+    const wrapper = await mountAppRoles();
+    expect((wrapper.vm as any).rows).toHaveLength(2);
+    await wrapper.find('[data-test="iam-roles-refresh-btn"]').trigger("click");
+    await flushPromises();
+    expect(getRoles).toHaveBeenCalledTimes(2);
+    expect((wrapper.vm as any).rows).toHaveLength(2);
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="iam-roles-add-role-btn"]').exists()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    await flushPromises();
+    expect((wrapper.vm as any).showAddGroup).toBe(true);
+  });
+
+  it("shows the load-error state without a create action on a network error with no response", async () => {
+    vi.mocked(getRoles).mockRejectedValue(new Error("Network Error"));
+    const wrapper = await mountAppRoles();
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-empty-state-action-retry"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="iam-roles-add-role-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="o2-empty-state-action-create"]').exists()).toBe(false);
+  });
+
+  it("shows the load-error state with Retry when the permission service is unavailable (503)", async () => {
+    vi.mocked(getRoles).mockRejectedValue({
+      response: { status: 503, headers: { "x-o2-authz": "unavailable" } },
+    });
+    const wrapper = await mountAppRoles();
+    expect(wrapper.find('[data-test="iam-roles-load-error"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-empty-state-action-retry"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-table-forbidden"]').exists()).toBe(false);
+  });
+
+  it("keeps the no-access state on 403", async () => {
+    vi.mocked(getRoles).mockRejectedValue({ response: { status: 403, data: { message: "no" } } });
+    const wrapper = await mountAppRoles();
+    expect(wrapper.find('[data-test="o2-table-forbidden"]').exists()).toBe(true);
+    expect(presets(wrapper)).not.toContain("load-error");
+    expect(presets(wrapper)).not.toContain("no-roles");
+  });
+
+  it("keeps the empty state with its create action when the list loads empty", async () => {
+    vi.mocked(getRoles).mockResolvedValue({ data: [] } as any);
+    const wrapper = await mountAppRoles();
+    expect(presets(wrapper)).toContain("no-roles");
+    expect(presets(wrapper)).not.toContain("load-error");
+    expect(wrapper.find('[data-test="iam-roles-add-role-btn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-empty-state-action-create"]').exists()).toBe(true);
   });
 });
