@@ -56,10 +56,10 @@ jobs:
         run: |
           set -euo pipefail
           # A status or workflow_run event names only a commit; an open same-repo PR on it supplies the branch.
-          BRANCH=$(gh api "repos/$OSS/commits/$SHA/pulls" |
+          read -r BRANCH OSS_PR < <(gh api "repos/$OSS/commits/$SHA/pulls" |
             jq -r --arg sha "$SHA" --arg r "$OSS" \
               '[.[] | select(.state == "open" and .head.sha == $sha and .head.repo.full_name == $r)]
-               | first | .head.ref // "-"')
+               | first | [(.head.ref // "-"), (.number // "-")] | @tsv')
           if [ "$BRANCH" = "-" ]; then
             echo "No open openobserve PR has $SHA as its head; nothing to re-run."
             exit 0
@@ -86,6 +86,18 @@ jobs:
           if [ "$CONCLUSION" != "$WANT" ]; then
             echo "o2-enterprise#$PR gate on $ENT_SHA is '$CONCLUSION'; nothing to re-run."
             exit 0
+          fi
+          # A check completion cannot unblock a failed gate while required reviews are outstanding.
+          # Review and push events still recheck immediately. Unknown state keeps the existing retry.
+          if [[ "$CONCLUSION" == failure && ( "$ACTION" == workflow_run/* || "$ACTION" == status/* ) ]]; then
+            if decision=$(gh pr view "$OSS_PR" --repo "$OSS" --json headRefOid,reviewDecision \
+              --jq '(.headRefOid + ":" + (.reviewDecision // ""))'); then
+              case "$decision" in
+                "$SHA:REVIEW_REQUIRED"|"$SHA:CHANGES_REQUESTED")
+                  echo "Waiting for the next review on #$OSS_PR before retrying the failed gate."
+                  exit 0 ;;
+              esac
+            fi
           fi
           gh run rerun "$RUN" --repo "$ENT" ${FLAG:+"$FLAG"}
           echo "Re-ran https://github.com/$ENT/actions/runs/$RUN for o2-enterprise#$PR."
