@@ -102,7 +102,7 @@ impl Fence {
                 .iter()
                 .filter_map(|lease| lease.as_ref().as_ref())
             {
-                if locker.ensure_held().is_err() {
+                if locker.check().is_err() {
                     log::warn!(
                         "[SSO] the writer lock {} was lost before a commit",
                         locker.key()

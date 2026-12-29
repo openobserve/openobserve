@@ -489,11 +489,10 @@ pub(super) async fn detect(
     interval: i64,
     current_rows: &[SignalRow],
     current_pods: &[PodRow],
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<Ring> {
     let (conn, epoch) = measured(SignalStep::DetectMeta, async {
         let conn = infra::db::get_orm_client_rw().await;
-        ownership.check().await?;
         let epoch = if current_rows.is_empty() {
             infra::db::get_db()
                 .await
@@ -587,7 +586,6 @@ pub(super) async fn detect(
         measured(
             SignalStep::DetectMeta,
             put_scope_updates(updates, |updates| async move {
-                ownership.check().await?;
                 let updates = table::put_fenced_batch(
                     conn,
                     org,
@@ -836,7 +834,7 @@ pub(super) async fn not_serving_pods(
         .window_secs as i64
         * 1_000_000;
     let end = row.window_end;
-    let (span_pods, _, history) = presence(org, end, interval, None).await?;
+    let (span_pods, _, history) = presence(org, end, interval).await?;
     let key = ServiceKey::of(&row.service_name);
     let mut table = not_serving::pods(&not_serving::PodsInput {
         service: key.as_str(),
@@ -1035,15 +1033,13 @@ async fn presence(
     org: &str,
     end: i64,
     interval: i64,
-    ownership: Option<&Ownership<'_>>,
 ) -> anyhow::Result<(Vec<PodRow>, [Vec<K1Observation>; 2], Vec<K1Observation>)> {
     let start = end - 86_400_000_000;
     let pods = pod_rows(org, start, end, interval).await?;
     let mut windows = [vec![], vec![]];
     let mut images = vec![];
     for stream in K1_STREAMS {
-        let (observations, history) =
-            presence_stream(org, stream, end, interval, ownership).await?;
+        let (observations, history) = presence_stream(org, stream, end, interval).await?;
         for (window, observations) in windows.iter_mut().zip(observations) {
             window.extend(observations);
         }
@@ -1057,7 +1053,6 @@ async fn presence_stream(
     stream: &str,
     end: i64,
     interval: i64,
-    ownership: Option<&Ownership<'_>>,
 ) -> anyhow::Result<([Vec<K1Observation>; 2], Vec<K1Observation>)> {
     let schema = infra::schema::get(org, stream, StreamType::Metrics).await?;
     let cols = schema
@@ -1071,9 +1066,6 @@ async fn presence_stream(
         .into_iter()
         .enumerate()
     {
-        if let Some(ownership) = ownership {
-            ownership.check().await?;
-        }
         let to = if index == 2 { end } else { from + interval };
         let k1 = sql::build_k1_sql(stream, from, to, &cols);
         let sql = if index == 2 {
@@ -1168,11 +1160,11 @@ async fn day_history(
     end: i64,
     interval: i64,
     current_pods: &[PodRow],
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<Day> {
     // Image buckets line up with windows only when the window does.
     if end.rem_euclid(interval) != 0 {
-        let (pods, presence, images) = presence(org, end, interval, Some(ownership)).await?;
+        let (pods, presence, images) = presence(org, end, interval).await?;
         let events = event_history(org, end - HISTORY_US, end).await?;
         return Ok((pods, presence, images, events));
     }
@@ -1184,7 +1176,7 @@ async fn day_history(
         interval,
         current_pods,
         ownership.generation,
-        |read| read_history(org, interval, read, ownership),
+        |read| read_history(org, interval, read),
     )
     .await?;
     let day = (
@@ -1247,9 +1239,7 @@ async fn read_history(
     org: &str,
     interval: i64,
     read: HistoryRead,
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
-    ownership.check().await?;
     match read {
         HistoryRead::Pods { start, end } => Ok(pod_rows(org, start, end, interval)
             .await?

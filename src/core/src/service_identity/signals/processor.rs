@@ -96,19 +96,9 @@ pub struct WindowOutput {
     pub pods: Vec<PodRow>,
 }
 
-pub(super) struct Ownership<'a> {
-    lock: Option<&'a dist_lock::Locker>,
+pub(super) struct Ownership {
     pub(super) generation: i64,
     written_at: i64,
-}
-
-impl Ownership<'_> {
-    pub(super) async fn check(&self) -> Result<(), anyhow::Error> {
-        if let Some(lock) = self.lock {
-            lock.ensure_held()?;
-        }
-        Ok(())
-    }
 }
 
 /// One org's share of a tick: the window ends it may process, oldest first.
@@ -259,13 +249,11 @@ pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
     let tick = async {
         let ownership = Ownership {
             written_at: now_micros(),
-            lock: lock.as_ref(),
             generation: match &lock {
                 Some(lock) => i64::try_from(lock.owned_revision().await?)?,
                 None => now_micros(),
             },
         };
-        ownership.check().await?;
         infra::table::service_name_aliases::put_learned_batch(
             infra::db::get_orm_client_rw().await,
             &config::get_cluster_name(),
@@ -294,7 +282,6 @@ pub async fn process_org_window(
 ) -> Result<WindowOutput, anyhow::Error> {
     let ownership = Ownership {
         written_at: now_micros(),
-        lock: None,
         generation: now_micros(),
     };
     let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
@@ -357,7 +344,7 @@ async fn process_org_window_owned(
     streams: &[(String, StreamType)],
     start: i64,
     end: i64,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<(WindowOutput, Ring)> {
     QUERY_COUNT
         .scope(Cell::new(0), async {
@@ -377,9 +364,8 @@ async fn process_org_window_body(
     streams: &[(String, StreamType)],
     start: i64,
     end: i64,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> Result<(WindowOutput, Ring), anyhow::Error> {
-    ownership.check().await?;
     let identity = db::service_identity::get_cached_overrides(org).await;
     let mut out = WindowOutput::default();
     for (stream, kind) in streams {
@@ -418,22 +404,19 @@ async fn process_org_window_body(
         } else {
             measured(
                 SignalStep::RollupRum,
-                rum_rows(org, &cols, &ctx, &identity, &mut out, ownership),
+                rum_rows(org, &cols, &ctx, &identity, &mut out),
             )
             .await?;
         }
     }
-    ownership.check().await?;
     super::writer::write_window(
         org,
         start,
         end,
         &[out.signals.as_slice(), out.detail.as_slice()],
         &out.pods,
-        ownership,
     )
     .await?;
-    ownership.check().await?;
     learn_aliases(org, &out.pods, end, ownership).await?;
     let ring = measured(
         SignalStep::DetectMap,
@@ -448,12 +431,8 @@ async fn process_org_window_body(
         ),
     )
     .await?;
-    if !filled.is_empty() {
-        ownership.check().await?;
-        if db::service_versions::queue_observations(org, filled).should_flush {
-            ownership.check().await?;
-            db::service_versions::flush_org(org).await?;
-        }
+    if db::service_versions::queue_observations(org, filled).should_flush {
+        db::service_versions::flush_org(org).await?;
     }
     Ok((out, ring))
 }
@@ -534,7 +513,6 @@ async fn rum_rows(
     ctx: &WindowCtx,
     identity: &config::meta::service_identity::OrgIdentity,
     out: &mut WindowOutput,
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
     let (start, end) = (
         ctx.window_start,
@@ -554,9 +532,7 @@ async fn rum_rows(
     out.signals.extend(mappers::map_r1(ctx, &hits, identity));
     let observations = bounded_observations(org, mappers::r1_observations(ctx, &hits, identity));
     let handed_off = !observations.is_empty();
-    ownership.check().await?;
     if db::service_versions::queue_observations(org, observations).should_flush {
-        ownership.check().await?;
         db::service_versions::flush_org(org).await?;
     }
     let read_error = |error| later_read_error(handed_off, error);
@@ -583,7 +559,7 @@ async fn rum_rows(
     Ok(())
 }
 
-async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::Error> {
+async fn tick_locked(now: i64, ownership: &Ownership) -> Result<(), anyhow::Error> {
     let (offset, owner) = db::service_signals::get_offset().await?;
     let decision = claim_decision(&owner, &LOCAL_NODE.uuid, node_alive(&owner).await);
     note_skip((decision == ClaimDecision::Skip).then_some(owner.as_str()));
@@ -599,7 +575,6 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         let restored = super::snapshot::restore_all(&owner).await;
         log::info!("[ServiceSignals] claimed from {owner:?}; {restored} org snapshots restored");
     }
-    ownership.check().await?;
     db::service_signals::compare_set_offset((offset, owner), offset, &LOCAL_NODE.uuid).await?;
     let interval = get_o2_config().service_signals.window_secs as i64 * SECOND_MICRO_SECS;
     let horizon = now - config::get_config().limit.cache_delay_secs * SECOND_MICRO_SECS;
@@ -608,7 +583,6 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         log::warn!("[ServiceSignals] skipping backlog from {offset} to {planned}");
     }
     if planned != offset {
-        ownership.check().await?;
         db::service_signals::compare_set_offset(
             (offset, LOCAL_NODE.uuid.clone()),
             planned,
@@ -674,7 +648,6 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
                 .cloned()
                 .unwrap_or_default();
             async move {
-                ownership.check().await?;
                 let (_, ring) =
                     process_org_window_owned(&org, &streams, end - interval, end, ownership)
                         .await?;
@@ -714,7 +687,6 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         );
     }
     if reached > planned {
-        ownership.check().await?;
         db::service_signals::compare_set_offset(
             (planned, LOCAL_NODE.uuid.clone()),
             reached,
@@ -734,7 +706,6 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     let mut purged = every_org;
     purged.extend(orgs.iter().cloned());
     for org in &purged {
-        ownership.check().await?;
         super::purge::daily(org, now).await?;
         if infra::table::service_name_aliases::purge_tombstones(
             infra::db::get_orm_client_rw().await,
@@ -1146,7 +1117,7 @@ async fn close_window(
     end: i64,
     ring: &Ring,
     last: bool,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<()> {
     mark_dirty(org, ring);
     close_in_order(
@@ -1154,7 +1125,6 @@ async fn close_window(
         evaluate_dirty(org, ring, ownership),
         super::verdicts::emit_pending(org, ring, ownership),
         async {
-            ownership.check().await?;
             db::service_signals::advance_org_offset(org, end).await?;
             super::snapshot::maybe_write(org, end, now_micros()).await;
             Ok(())
@@ -1177,7 +1147,7 @@ async fn close_in_order(
     persist.await
 }
 
-async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> anyhow::Result<()> {
+async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership) -> anyhow::Result<()> {
     let due = DIRTY
         .lock()
         .expect("service signals dirty scopes")
@@ -1385,7 +1355,7 @@ async fn learn_aliases(
     org: &str,
     pods: &[PodRow],
     observed_at: i64,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> Result<(), anyhow::Error> {
     let states: Vec<_> = if pods.is_empty() {
         Vec::new()
@@ -1415,7 +1385,7 @@ async fn learn_aliases(
 
 async fn publish_alias_rows<F, Fut>(
     mut rows: Vec<AliasRow>,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
     put: F,
 ) -> Result<(), anyhow::Error>
 where
@@ -1429,7 +1399,6 @@ where
     for row in &mut rows {
         row.fencing_token = ownership.generation;
     }
-    ownership.check().await?;
     put(rows).await?;
     Ok(())
 }
@@ -1628,7 +1597,6 @@ mod tests {
     fn learned_alias_window_uses_one_fenced_batch() {
         TEST_RUNTIME.block_on(async {
             let ownership = Ownership {
-                lock: None,
                 generation: 42,
                 written_at: 300,
             };

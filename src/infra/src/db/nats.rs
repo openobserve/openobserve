@@ -1564,6 +1564,15 @@ mod tests {
         (bucket, key_encode(key))
     }
 
+    /// A lock that is held for a minute, with the sender its keep-alive would have.
+    fn leased(key: &str) -> (Locker, watch::Sender<Lease>) {
+        let (revision, expires) = (7, now_micros() + second_micros(60));
+        let (sender, lease) = watch::channel(Lease { revision, expires });
+        let mut locker = Locker::new(key);
+        locker.lease = Some(lease);
+        (locker, sender)
+    }
+
     async fn count_messages(messages: &mut async_nats::Subscriber) -> usize {
         let quiet = Duration::from_millis(300);
         let mut count = 0;
@@ -2200,7 +2209,7 @@ mod tests {
     #[tokio::test]
     async fn test_run_gives_the_result_of_the_work_and_releases_the_lock() {
         for expected in [Ok(7), Err("the job failed")] {
-            let locker = Locker::new("/run/done");
+            let (locker, _) = leased("/run/done");
             let (lost, released) = (locker.lost_signal(), locker.released.subscribe());
             let lock = Some(dist_lock::Locker::from(locker));
             let work = async {
@@ -2221,7 +2230,7 @@ mod tests {
     #[tokio::test]
     async fn test_run_stops_the_work_once_the_lock_is_lost() {
         for lost_before in [true, false] {
-            let locker = Locker::new("/run/lost");
+            let (locker, _) = leased("/run/lost");
             let (lost, released) = (locker.lost.clone(), locker.released.subscribe());
             let (started, mut finished) = (AtomicU64::new(0), false);
             let lock = Some(dist_lock::Locker::from(locker));
@@ -2244,23 +2253,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_run_reports_a_lost_lock_that_the_work_finds_first() {
-        let mut locker = Locker::new("/run/expired");
-        let expires = now_micros() - 1;
-        locker.lease = Some(
-            watch::channel(Lease {
-                revision: 7,
-                expires,
-            })
-            .1,
-        );
+    async fn test_run_resumes_no_work_once_the_lease_is_over() {
+        let (locker, lease) = leased("/run/expired");
+        let (lost, mut resumed) = (locker.lost_signal(), false);
         let lock = Some(dist_lock::Locker::from(locker));
-        let work = async { anyhow::Ok(lock.as_ref().unwrap().ensure_held()?) };
-        let error = lock.run(work).await.unwrap_err();
-        assert!(
-            matches!(error.downcast_ref(), Some(Error::LockLost(_))),
-            "{error}"
-        );
+        let work = async {
+            // The release waits for this sender to go, so `run` has to drop the work first.
+            let lease = lease;
+            lease.send_modify(|lease| lease.expires = now_micros() - 1);
+            tokio::task::yield_now().await;
+            resumed = true;
+            anyhow::Ok(())
+        };
+        let run = tokio::time::timeout(Duration::from_secs(5), lock.run(work));
+        let error = run.await.expect("released").unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(Error::LockLost(_))));
+        assert!(!resumed && !*lost.borrow());
     }
 
     #[tokio::test]

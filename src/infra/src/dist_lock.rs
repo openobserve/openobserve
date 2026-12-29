@@ -32,13 +32,13 @@ enum LockerStore {
 
 impl Locker {
     /// Fails with [`Error::LockLost`] once the lock is released, taken over or expired.
-    pub fn ensure_held(&self) -> Result<()> {
+    pub fn check(&self) -> Result<()> {
         match &self.0 {
             LockerStore::Nats(locker) => locker.owned_revision().map(|_| ()),
         }
     }
 
-    /// The fencing token of Service Signals. To check the lock, use [`Self::ensure_held`].
+    /// The fencing token of Service Signals. To check the lock, use [`Self::check`].
     pub async fn owned_revision(&self) -> Result<u64> {
         match &self.0 {
             LockerStore::Nats(locker) => locker.owned_revision(),
@@ -91,7 +91,7 @@ impl LockExt for Option<Locker> {
         let result = tokio::select! {
             biased;
             _ = lost.wait_for(|lost| *lost) => Err(Error::LockLost(locker.key()).into()),
-            result = work => result,
+            result = while_held(locker, work) => result,
         };
         if let Err(e) = unlock(self).await {
             log::error!("dist_lock unlock err: {e}");
@@ -169,4 +169,17 @@ pub async fn unlock(locker: &Option<Locker>) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+/// Checks the lock at every resume: a node that stalled can get there before the lost signal.
+async fn while_held<T, E>(locker: &Locker, work: impl Future<Output = Result<T, E>>) -> Result<T, E>
+where
+    E: From<Error>,
+{
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(|cx| match locker.check() {
+        Ok(()) => work.as_mut().poll(cx),
+        Err(e) => std::task::Poll::Ready(Err(e.into())),
+    })
+    .await
 }
