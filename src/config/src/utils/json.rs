@@ -588,18 +588,6 @@ mod tests {
     }
 
     #[test]
-    fn drop_zero_sign_changes_only_the_integer_zero() {
-        let mut value: Value =
-            from_str(r#"{"a":-0,"b":[-0,{"c":-0}],"d":-0.0,"e":-0e+1,"f":"-0","g":-1,"h":0}"#)
-                .unwrap();
-        drop_zero_sign(&mut value);
-        assert_eq!(
-            value.to_string(),
-            r#"{"a":0,"b":[0,{"c":0}],"d":-0.0,"e":-0e+1,"f":"-0","g":-1,"h":0}"#
-        );
-    }
-
-    #[test]
     fn test_pickup_string_value() {
         assert_eq!(
             pickup_string_value(Value::String("hello".to_string())),

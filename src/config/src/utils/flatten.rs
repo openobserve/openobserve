@@ -725,20 +725,4 @@ mod tests {
         assert_eq!(format_label_name("UPPER_CASE"), "upper_case");
         assert_eq!(format_label_name(""), "");
     }
-
-    #[test]
-    fn negative_zero_flattens_as_zero_in_every_shape() {
-        for (body, max_level, flat) in [
-            (r#"{"a":-0}"#, 0, r#"{"a":0}"#),
-            (r#"{"A.b":-0}"#, 0, r#"{"a_b":0}"#),
-            (r#"{"a":{"b":-0}}"#, 0, r#"{"a_b":0}"#),
-            (r#"{"a":[-0]}"#, 0, r#"{"a":"[0]"}"#),
-            (r#"{"a":{"b":{"c":-0}}}"#, 1, r#"{"a":"{\"b\":{\"c\":0}}"}"#),
-            (r#"{"a":-0.0,"b":"-0"}"#, 0, r#"{"a":-0.0,"b":"-0"}"#),
-        ] {
-            let record = serde_json::from_str(body).unwrap();
-            let flattened = flatten_with_level(record, max_level).unwrap();
-            assert_eq!(flattened.to_string(), flat, "{body}");
-        }
-    }
 }

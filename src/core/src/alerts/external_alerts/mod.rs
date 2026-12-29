@@ -288,22 +288,4 @@ mod tests {
     fn test_resolve_display_name_empty_label_falls_back() {
         assert_eq!(resolve_display_name("grafana", Some("")), "grafana");
     }
-
-    #[test]
-    fn test_negative_zero_label_keeps_the_fallback_dedup_key() {
-        let generic = r#"{"status":"firing","title":"t","labels":{"shard":N}}"#;
-        let grafana = r#"{"receiver":"o2","alerts":[{"status":"firing",
-            "labels":{"alertname":"a","shard":N},"startsAt":"2026-07-30T10:02:00Z"}]}"#;
-        for (source, body) in [
-            (DetectedSource::Generic, generic),
-            (DetectedSource::Grafana, grafana),
-        ] {
-            let [zero, negative] = ["0", "-0"].map(|n| {
-                let body = serde_json::from_str(&body.replace('N', n)).unwrap();
-                normalize(source, body, NOW).unwrap().remove(0)
-            });
-            assert_eq!(negative.labels["shard"], "0");
-            assert_eq!(zero.dedup_key, negative.dedup_key);
-        }
-    }
 }

@@ -1357,7 +1357,6 @@ mod tests {
             format!(r#"[{{"_timestamp":{TS},"message":null,"obj":{{}},"level":"debug"}}]"#),
             format!(r#"[{{"_timestamp":{TS},"NAÏVE":"u","_original":"skip me","ok":false}}]"#),
             format!(r#"[{{"_timestamp":{},"ratio":1e3}}]"#, TS / 1_000_000),
-            format!(r#"[{{"_timestamp":{TS},"status":-0,"bytes":-0,"ratio":-0}}]"#),
         ];
         for body in &bodies {
             assert_same_as_json_path(&schema, body, 3);

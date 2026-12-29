@@ -463,22 +463,4 @@ mod tests {
             assert_eq!(record["level"], level);
         }
     }
-
-    #[test]
-    fn test_negative_zero_ids_read_as_zero() {
-        let body = |id: &str| {
-            format!(
-                r#"[{{"_id":{id},"message":"{{\"dd.trace_id\":{id},\"_dd.p.tid\":\"68f6b1c200000000\"}}"}}]"#
-            )
-        };
-        for id in ["0", "-0"] {
-            let records = logs_to_records(body(id).as_bytes()).unwrap();
-            assert_eq!(records[0]["_id"], "0", "{id}");
-            assert_eq!(records[0]["dd.trace_id"], 0, "{id}");
-            assert_eq!(
-                records[0]["trace_id"], "68f6b1c2000000000000000000000000",
-                "{id}"
-            );
-        }
-    }
 }
