@@ -60,3 +60,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^web/src/lib/core/Table/sub-components/OTableHeader\.vue$''']
 regexes = ['''"aria-keyshortcuts": "Shift\+ArrowLeft Shift\+ArrowRight"''']
+
+[[allowlists]]
+description = "i18n label key in the LLM Insights MCP panel that matches generic-api-key"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^web/src/plugins/traces/llmUsageTabs\.ts$''']
+regexes = ['''seriesLabelKey: "llmInsightsTabs\.mcp\.columns\.p95"''']
