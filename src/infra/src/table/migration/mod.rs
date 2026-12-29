@@ -1839,6 +1839,8 @@ mod tests {
             (
                 "m20261218_000001_add_security_case_to_alert_incidents",
                 "m20261231_000027_add_soc_metrics_to_alert_incidents",
+            ),
+            (
                 "m20261020_000001_create_eval_job_states_tables",
                 "m20261231_000028_add_scheduler_facts_to_eval_job_states",
             ),
