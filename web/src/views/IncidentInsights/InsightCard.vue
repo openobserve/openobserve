@@ -20,9 +20,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OCardSection role="header" dense>
       <h2 class="text-text-heading min-w-0 text-sm font-semibold">{{ title }}</h2>
       <span class="ms-auto flex min-w-0 items-center gap-3 text-xs">
-        <span v-if="caption" class="text-text-secondary truncate" :data-test="`${test}-caption`">{{
+        <OTruncatedText v-if="caption" class="text-text-secondary" :data-test="`${test}-caption`">{{
           caption
-        }}</span>
+        }}</OTruncatedText>
         <RouterLink
           v-if="link"
           :to="link.to"
@@ -57,6 +57,7 @@ import type { RouteLocationRaw } from "vue-router";
 import OCard from "@/lib/core/Card/OCard.vue";
 import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 

@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             as="span"
             class="flex-1 text-sm font-semibold"
             :class="muted ? 'text-text-secondary' : 'text-text-heading'"
-            :tooltip="false"
+            :focusable="false"
           >
             <slot />
           </OTruncatedText>

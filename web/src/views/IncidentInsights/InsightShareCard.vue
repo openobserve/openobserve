@@ -42,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :style="row.colour.series ? seriesSwatch(row.colour.series) : undefined"
             aria-hidden="true"
           />
-          <span class="text-text-body truncate">{{ row.label }}</span>
+          <OTruncatedText class="text-text-body" :focusable="false">{{ row.label }}</OTruncatedText>
           <span class="text-text-heading font-medium tabular-nums">{{
             formatCount(row.count)
           }}</span>
@@ -57,6 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { useOrgId } from "@/composables/query";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSegmentedBar from "@/lib/data/SegmentedBar/OSegmentedBar.vue";
 import { SEGMENT_SWATCH, seriesSwatch } from "@/lib/data/SegmentedBar/OSegmentedBar.types";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";

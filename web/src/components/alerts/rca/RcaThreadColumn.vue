@@ -196,13 +196,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="text-text-heading text-compact shrink-0 font-bold">
                 {{ t("alerts.incidents.rcaThread.analysisStarted") }}
               </span>
-              <span
+              <OTruncatedText
                 v-if="triggerLabel"
                 data-test="rca-thread-start-trigger"
-                class="text-text-secondary min-w-0 flex-1 truncate text-xs"
+                class="text-text-secondary flex-1 text-xs"
               >
                 {{ triggerLabel }}
-              </span>
+              </OTruncatedText>
               <span v-else class="flex-1" />
               <span class="text-text-secondary text-2xs shrink-0 font-mono">
                 {{ clock(thread.started.at) }}
@@ -343,9 +343,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 {{ t("alerts.incidents.rcaSteer.pill.leadNotEvidence") }}
               </OBadge>
-              <span class="text-text-heading truncate text-xs font-bold">
+              <OTruncatedText class="text-text-heading text-xs font-bold">
                 {{ userLocalPart(entry.item.author_email) }}
-              </span>
+              </OTruncatedText>
               <span class="text-text-secondary text-2xs shrink-0 font-mono">
                 {{ clock(entry.item.created_at) }}
               </span>
@@ -520,6 +520,7 @@ import { computed, nextTick, ref, useId, watch } from "vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";

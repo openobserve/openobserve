@@ -34,10 +34,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span :data-test="jump.target === 'firings' ? 'rca-fact-incident' : undefined">
         <span data-test="rca-fact-value">{{ jump.label }}</span>
       </span>
-      <span
+      <OTruncatedText
         v-if="jump.note"
-        class="text-text-secondary ms-1.5 max-w-60 truncate text-xs font-normal"
-        >{{ jump.note }}</span
+        class="text-text-secondary ms-1.5 max-w-60 text-xs font-normal"
+        :focusable="false"
+        >{{ jump.note }}</OTruncatedText
       >
     </OButton>
   </nav>
@@ -46,6 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import { getIntlLocale } from "@/locales";
 import type { RcaRunSummary } from "@/services/incidents";

@@ -65,13 +65,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </ODropdownGroup>
     </ODropdown>
 
-    <span
+    <OTruncatedText
       data-test="rca-analysis-subtitle"
-      class="text-text-secondary min-w-0 flex-1 truncate text-xs"
+      class="text-text-secondary flex-1 text-xs"
       :class="$slots['view-switch'] ? 'max-md:order-last max-md:basis-full' : ''"
     >
       {{ subtitle }}
-    </span>
+    </OTruncatedText>
 
     <slot name="view-switch" />
 
@@ -145,6 +145,7 @@ import { computed } from "vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";

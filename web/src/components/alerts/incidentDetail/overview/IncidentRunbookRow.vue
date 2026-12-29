@@ -27,7 +27,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OIcon name="menu-book" size="sm" />
     </span>
     <div class="min-w-0 flex-1">
-      <OTruncatedText as="p" class="text-text-heading m-0 text-sm font-semibold">
+      <OTruncatedText
+        as="p"
+        :lines="2"
+        class="text-text-heading m-0 text-sm font-semibold wrap-anywhere"
+      >
         {{ t("alerts.incidents.v8.overview.nextSteps.runbookFor", { alert: runbook.alertName }) }}
       </OTruncatedText>
       <OTruncatedText

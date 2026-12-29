@@ -17,12 +17,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <li data-test="rca-tool-call" class="flex min-w-0 flex-col gap-0.5 px-2.5 py-1.5">
     <div class="flex min-w-0 items-center gap-2">
-      <span
+      <OTruncatedText
         data-test="rca-tool-call-name"
-        class="text-text-heading text-2xs min-w-0 truncate font-mono font-bold"
+        class="text-text-heading text-2xs font-mono font-bold"
       >
         {{ call.tool }}
-      </span>
+      </OTruncatedText>
       <span class="flex-1" />
       <span
         v-if="call.result_summary"
@@ -95,6 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { RcaToolCall } from "@/services/incidents";

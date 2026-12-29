@@ -30,9 +30,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="text-text-heading text-compact font-semibold">
           {{ t("alerts.incidents.rcaLight.copiedTitle") }}
         </span>
-        <span class="text-text-secondary min-w-0 flex-1 truncate text-xs">
+        <OTruncatedText class="text-text-secondary flex-1 text-xs">
           {{ t("alerts.incidents.rcaLight.copiedHint") }}
-        </span>
+        </OTruncatedText>
         <OButton
           data-test="rca-copy-preview-close"
           variant="ghost"
@@ -53,6 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import { useI18nTyped } from "@/types/i18n";
 

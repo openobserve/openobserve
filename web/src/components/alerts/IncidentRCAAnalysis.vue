@@ -403,7 +403,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="!onPage && !hideThread && threadLive && canSteer"
       ref="composerDock"
       data-test="rca-steer-dock"
-      class="bg-surface-base sticky bottom-0 z-1 -mt-4 flex-none px-4"
+      class="bg-surface-base sticky bottom-0 z-20 -mt-4 flex-none px-4"
     />
 
     <RcaCancelRunDialog
