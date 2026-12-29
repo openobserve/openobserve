@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Dieser Alert ist eine Security-Erkennung. Seine Abfrage wird aus der Sigma-Regel kompiliert, daher werden Regel, Stream und Zeitplan in Security bearbeitet, damit Regel und Abfrage übereinstimmen.",
-      "open": "In Security bearbeiten"
+      "open": "In Security bearbeiten",
+      "runsInSecurity": "Läufe für Security-Erkennungen befinden sich unter Security.",
+      "openRuns": "In Security öffnen"
     },
     "form": {
       "warning": {

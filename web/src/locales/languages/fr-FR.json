@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Cette alerte est une détection Sécurité. Sa requête est compilée à partir de sa règle Sigma : la règle, le flux et la planification se modifient donc dans Sécurité, qui maintient la règle et la requête synchronisées.",
-      "open": "Modifier dans Sécurité"
+      "open": "Modifier dans Sécurité",
+      "runsInSecurity": "Les exécutions pour les détections de sécurité se trouvent dans Sécurité.",
+      "openRuns": "Ouvrir dans Sécurité"
     },
     "form": {
       "warning": {

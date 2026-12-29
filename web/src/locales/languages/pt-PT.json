@@ -15500,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Este alerta é uma deteção de Segurança. A consulta é compilada a partir da regra Sigma, por isso a regra, o stream e o agendamento são editados em Segurança, que mantém a regra e a consulta alinhadas.",
-      "open": "Editar em Segurança"
+      "open": "Editar em Segurança",
+      "runsInSecurity": "As execuções das deteções de Segurança estão em Segurança.",
+      "openRuns": "Abrir em Segurança"
     },
     "form": {
       "warning": {

@@ -150,6 +150,29 @@ pub async fn evaluations_with<C: ConnectionTrait>(
         .collect())
 }
 
+/// Whether a detection other than `detection_key` evaluated `entity` within `[since, until]`.
+pub async fn another_detection_with<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    detection_key: &str,
+    (kind, value): (&str, &str),
+    (since, until): (i64, i64),
+) -> Result<bool, errors::Error> {
+    let other: Option<String> = Entity::find()
+        .select_only()
+        .column(Column::DetectionKey)
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::EntityKind.eq(kind))
+        .filter(Column::EntityValue.eq(digest(&[kind, value])))
+        .filter(Column::DetectionKey.ne(digest(&[detection_key])))
+        .filter(Column::EvaluatedAt.between(since, until))
+        .limit(1)
+        .into_tuple()
+        .one(db)
+        .await?;
+    Ok(other.is_some())
+}
+
 /// Deletes every evaluation before `before`, in all orgs; idempotent, so every node may run it.
 pub async fn prune<C: ConnectionTrait>(db: &C, before: i64) -> Result<u64, errors::Error> {
     Ok(Entity::delete_many()
@@ -184,6 +207,39 @@ mod tests {
     use sea_orm::{Database, Schema};
 
     use super::*;
+
+    #[tokio::test]
+    async fn another_detection_on_an_entity_is_seen_only_within_the_window() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let table = Schema::new(backend).create_table_from_entity(Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+        let host = ("host", "win-fin-07");
+        for (org, detection, at) in [
+            ("o1", "mimikatz", 100),
+            ("o1", "lsass", 150),
+            ("o2", "x", 100),
+        ] {
+            record_with(&db, org, detection, &[host], at).await.unwrap();
+        }
+        // (org, detection asking, entity, window, another detection seen)
+        for (org, detection, entity, window, seen) in [
+            ("o1", "mimikatz", host, (50, 200), true),
+            ("o1", "lsass", host, (50, 200), true),
+            ("o1", "mimikatz", host, (120, 200), true),
+            ("o1", "lsass", host, (120, 200), false),
+            ("o1", "mimikatz", ("user", "win-fin-07"), (0, 200), false),
+            ("o1", "shadow", host, (0, 200), true),
+            ("o2", "x", host, (0, 200), false),
+        ] {
+            let got = another_detection_with(&db, org, detection, entity, window).await;
+            assert_eq!(
+                got.unwrap(),
+                seen,
+                "{org} {detection} {entity:?} {window:?}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn an_entitys_evaluations_count_once_each_within_the_window_until_pruned() {

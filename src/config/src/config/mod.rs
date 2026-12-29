@@ -226,7 +226,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 209: index autoresolve_runs by incident, for the runs an incident lists.
 // 210: add alert_incident_alerts.row_labels, the anchor keys of a firing's other rows.
 // 211: service_streams.id to varchar(27), so a text-bound id uses the primary-key index.
-pub const DB_SCHEMA_VERSION: u64 = 211;
+// 212: index security_entity_evaluations by entity, for the second-detection check.
+// 213: add alert_incidents closing verdict, closer and first action, for SOC metrics.
+pub const DB_SCHEMA_VERSION: u64 = 213;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
