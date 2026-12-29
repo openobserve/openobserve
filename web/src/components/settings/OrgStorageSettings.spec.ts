@@ -187,6 +187,7 @@ describe("OrgStorageSettings", () => {
           bucket_name: "role-bucket",
           region: "us-east-1",
           role_arn: "arn:aws:iam::123456789:role/test-role",
+          external_id: "ext-123",
         },
         created_at: 1777361152043890,
         updated_at: 1777361152043891,
@@ -201,6 +202,36 @@ describe("OrgStorageSettings", () => {
     expect(wrapper.text()).toContain("role-bucket");
     expect(wrapper.text()).toContain("us-east-1");
     expect(wrapper.text()).toContain("arn:aws:iam::123456789:role/test-role");
+    const externalId = wrapper.find('[data-test="storage-settings-detail-external_id"]');
+    expect(externalId.text()).toContain("External ID");
+    expect(externalId.text()).toContain("ext-123");
+  });
+
+  it("shows AzureCredentials details in summary", async () => {
+    mockGetStorage.mockResolvedValue({
+      data: {
+        provider: "AzureCredentials",
+        data: {
+          bucket_name: "azure-container",
+          server_url: "",
+          storage_account: "myaccount",
+          secret_key: "********",
+        },
+        created_at: 1777361152043890,
+        updated_at: 1777361152043891,
+      },
+    });
+
+    const wrapper = createWrapper();
+    await nextTick();
+    await nextTick();
+
+    const account = wrapper.find('[data-test="storage-settings-detail-storage_account"]');
+    expect(account.text()).toContain("Storage account name");
+    expect(account.text()).toContain("myaccount");
+    expect(wrapper.find('[data-test="storage-settings-detail-secret_key"]').text()).toContain(
+      "********",
+    );
   });
 
   it("shows GcpServiceAccount details in summary", async () => {

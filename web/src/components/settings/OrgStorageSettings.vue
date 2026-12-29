@@ -306,6 +306,11 @@ const storageData = computed(() => existingConfig.value?.data || {});
 const configuredFields = computed(() => {
   const data = storageData.value;
   const rows: Array<{ key: string; label: I18nText; value: string }> = [
+    {
+      key: "storage_account",
+      label: t("settings.orgStorageEditor.storageAccountNameLabel"),
+      value: data.storage_account,
+    },
     { key: "bucket_name", label: t("storage_settings.bucketName"), value: data.bucket_name },
     { key: "region", label: t("storage_settings.region"), value: data.region },
     {
@@ -316,6 +321,11 @@ const configuredFields = computed(() => {
     { key: "access_key", label: t("storage_settings.accessKey"), value: data.access_key },
     { key: "secret_key", label: t("storage_settings.secretKey"), value: data.secret_key },
     { key: "role_arn", label: t("storage_settings.roleArn"), value: data.role_arn },
+    {
+      key: "external_id",
+      label: t("settings.orgStorageEditor.externalIdLabel"),
+      value: data.external_id,
+    },
     { key: "project_name", label: t("storage_settings.projectId"), value: data.project_name },
     {
       key: "service_account_name",
