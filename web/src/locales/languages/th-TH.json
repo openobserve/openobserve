@@ -14593,8 +14593,8 @@
           "sourceLabel": "แนะนำโดย AutoObserve สำหรับ {service}"
         },
         "assistant": {
-          "label": "สร้างด้วย AI",
-          "toast": "ร่างโดย AI จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
+          "label": "สร้างด้วย @:{'brand.autobot'}",
+          "toast": "ร่างโดย @:{'brand.autobot'} จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
         }
       },
       "warnings": {
@@ -26817,6 +26817,9 @@
     "newAlert": "การแจ้งเตือนใหม่",
     "overRolling": "ในช่วงเลื่อน {window}",
     "searchPlaceholder": "ค้นหา SLO หรือแท็ก เช่น team:payments",
+    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
+    "searchThisFolder": "โฟลเดอร์นี้",
+    "searchAllFolders": "โฟลเดอร์ทั้งหมด",
     "loadFailed": "โหลด SLO ไม่สำเร็จ",
     "requestFailed": "คำขอล้มเหลว ({code})",
     "saveFailed": "บันทึก SLO ไม่สำเร็จ",
@@ -27138,10 +27141,7 @@
       "minutes": "{count} นาที | {count} นาที",
       "hours": "{count} ชั่วโมง | {count} ชั่วโมง",
       "days": "{count} วัน | {count} วัน"
-    },
-    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
-    "searchThisFolder": "โฟลเดอร์นี้",
-    "searchAllFolders": "โฟลเดอร์ทั้งหมด"
+    }
   },
   "solutionSwitcher": {
     "title": "โซลูชัน",
@@ -36569,19 +36569,19 @@
       "failedReason": "ไม่สามารถทดสอบได้: {reason}"
     },
     "shell": {
-      "aiDescription": "อธิบายรายละเอียด แล้วคุณจะได้ตรวจสอบก่อนบันทึก",
-      "createWithAi": "สร้างด้วย AI",
+      "aiDescription": "อธิบายด้วยคำของคุณเอง จากนั้นตรวจสอบ",
+      "createWithAi": "สร้างด้วย @:{'brand.autobot'}",
       "aiPrompt": "สร้างการแจ้งเตือนที่จะแจ้งเตือนเมื่อ",
-      "dialogTitle": "เริ่มสร้างการแจ้งเตือนใหม่",
-      "libraryDescription": "การแจ้งเตือนสำเร็จรูปที่ตรงกับข้อมูลของคุณ",
-      "formName": "แบบฟอร์ม",
-      "formDescription": "สร้างทีละขั้นตอน",
+      "dialogTitle": "การแจ้งเตือนใหม่",
+      "libraryDescription": "เลือกการแจ้งเตือนสำเร็จรูป",
+      "formName": "สร้างตั้งแต่เริ่มต้น",
+      "formDescription": "เลือกข้อมูลและเงื่อนไขด้วยตนเอง",
       "anotherWay": "เริ่มด้วยวิธีอื่น",
       "resume": "ดำเนินการต่อ",
       "draftWaiting": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึก",
       "draftWaitingSince": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึกตั้งแต่ {date}",
       "addSelected": "เพิ่มการแจ้งเตือน {count} รายการ | เพิ่มการแจ้งเตือน {count} รายการ",
-      "library": "คลัง"
+      "library": "สร้างจากคลัง"
     },
     "library": {
       "detailApply": "นำไปใช้กับแบบฟอร์ม",

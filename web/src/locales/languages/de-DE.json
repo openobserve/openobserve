@@ -14595,8 +14595,8 @@
           "sourceLabel": "Von AutoObserve für {service} vorgeschlagen"
         },
         "assistant": {
-          "label": "Mit KI erstellen",
-          "toast": "Von KI aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
+          "label": "Mit @:{'brand.autobot'} erstellen",
+          "toast": "Von @:{'brand.autobot'} aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
         }
       },
       "warnings": {
@@ -26819,6 +26819,9 @@
     "newAlert": "Neuer Alarm",
     "overRolling": "über gleitende {window}",
     "searchPlaceholder": "SLO oder Tag suchen, z. B. team:payments",
+    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
+    "searchThisFolder": "Dieser Ordner",
+    "searchAllFolders": "Alle Ordner",
     "loadFailed": "SLOs konnten nicht geladen werden",
     "requestFailed": "Anfrage fehlgeschlagen ({code})",
     "saveFailed": "Das SLO konnte nicht gespeichert werden",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} Minute | {count} Minuten",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage"
-    },
-    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
-    "searchThisFolder": "Dieser Ordner",
-    "searchAllFolders": "Alle Ordner"
+    }
   },
   "solutionSwitcher": {
     "title": "Lösung",
@@ -36571,19 +36571,19 @@
       "failedReason": "Test nicht möglich: {reason}"
     },
     "shell": {
-      "aiDescription": "Beschreiben Sie ihn; Sie prüfen ihn, bevor er gespeichert wird",
-      "createWithAi": "Mit KI erstellen",
+      "aiDescription": "Beschreiben Sie es in eigenen Worten und prüfen Sie es dann",
+      "createWithAi": "Mit @:{'brand.autobot'} erstellen",
       "aiPrompt": "Erstellen Sie einen Alarm, der auslöst, wenn",
-      "dialogTitle": "Neuen Alarm starten",
-      "libraryDescription": "Fertige Alarme, die zu Ihren Daten passen",
-      "formName": "Das Formular",
-      "formDescription": "Schritt für Schritt erstellen",
+      "dialogTitle": "Neuer Alarm",
+      "libraryDescription": "Wählen Sie einen fertigen Alarm",
+      "formName": "Von Grund auf erstellen",
+      "formDescription": "Wählen Sie Daten und Bedingungen selbst",
       "anotherWay": "Anders starten",
       "resume": "Fortsetzen",
       "draftWaiting": "Sie haben einen ungespeicherten neuen Alarm.",
       "draftWaitingSince": "Sie haben einen ungespeicherten neuen Alarm vom {date}.",
       "addSelected": "{count} Alarm hinzufügen | {count} Alarme hinzufügen",
-      "library": "Bibliothek"
+      "library": "Aus Bibliothek erstellen"
     },
     "library": {
       "detailApply": "Auf Formular anwenden",

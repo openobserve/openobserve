@@ -14595,8 +14595,8 @@
           "sourceLabel": "مقترح من AutoObserve لـ {service}"
         },
         "assistant": {
-          "label": "الإنشاء بالذكاء الاصطناعي",
-          "toast": "صيغ بالذكاء الاصطناعي من “{sourceLabel}”. لن يُحفظ أي شيء حتى تحفظ."
+          "label": "إنشاء باستخدام @:{'brand.autobot'}",
+          "toast": "صاغه @:{'brand.autobot'} من “{sourceLabel}”. لن يُحفظ أي شيء حتى تحفظ."
         }
       },
       "warnings": {
@@ -26819,6 +26819,9 @@
     "newAlert": "تنبيه جديد",
     "overRolling": "على مدى {window} المتجدد",
     "searchPlaceholder": "ابحث عن هدف الخدمة أو الوسم، مثل team:payments",
+    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
+    "searchThisFolder": "هذا المجلد",
+    "searchAllFolders": "جميع المجلدات",
     "loadFailed": "تعذر تحميل أهداف الخدمة",
     "requestFailed": "فشل الطلب ({code})",
     "saveFailed": "تعذر حفظ هدف الخدمة",
@@ -27140,10 +27143,7 @@
       "minutes": "{count} دقيقة | {count} من الدقائق",
       "hours": "{count} ساعة | {count} من الساعات",
       "days": "{count} يوم | {count} من الأيام"
-    },
-    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
-    "searchThisFolder": "هذا المجلد",
-    "searchAllFolders": "جميع المجلدات"
+    }
   },
   "solutionSwitcher": {
     "title": "الحل",
@@ -36571,19 +36571,19 @@
       "failedReason": "تعذّر الاختبار: {reason}"
     },
     "shell": {
-      "aiDescription": "صفه؛ راجع قبل حفظه.",
-      "createWithAi": "إنشاء باستخدام الذكاء الاصطناعي",
+      "aiDescription": "صِفه بكلماتك الخاصة، ثم راجعه",
+      "createWithAi": "إنشاء باستخدام @:{'brand.autobot'}",
       "aiPrompt": "أنشئ تنبيهًا يُطلق عندما",
-      "dialogTitle": "بدء تنبيه جديد",
-      "libraryDescription": "تنبيهات جاهزة تطابق بياناتك",
-      "formName": "النموذج",
-      "formDescription": "أنشئه خطوة بخطوة",
+      "dialogTitle": "تنبيه جديد",
+      "libraryDescription": "اختر تنبيهًا جاهزًا",
+      "formName": "الإنشاء من الصفر",
+      "formDescription": "اختر البيانات والشروط بنفسك",
       "anotherWay": "ابدأ بطريقة أخرى",
       "resume": "استئناف",
       "draftWaiting": "لديك تنبيه جديد غير محفوظ.",
       "draftWaitingSince": "لديك تنبيه جديد غير محفوظ من {date}.",
       "addSelected": "إضافة {count} تنبيه | إضافة {count} تنبيهات",
-      "library": "المكتبة"
+      "library": "الإنشاء من المكتبة"
     },
     "library": {
       "detailApply": "تطبيق على النموذج",

@@ -15204,8 +15204,8 @@
           "sourceLabel": "Suggested by AutoObserve for {service}"
         },
         "assistant": {
-          "label": "Create with AI",
-          "toast": "Drafted by AI from “{sourceLabel}”. Nothing is saved until you save."
+          "label": "Create with @:{'brand.autobot'}",
+          "toast": "Drafted by @:{'brand.autobot'} from “{sourceLabel}”. Nothing is saved until you save."
         }
       },
       "warnings": {
@@ -37181,19 +37181,19 @@
       "failedReason": "Couldn't test: {reason}"
     },
     "shell": {
-      "aiDescription": "Describe it; you review before it's saved",
-      "createWithAi": "Create with AI",
+      "aiDescription": "Describe it in your own words, then review it",
+      "createWithAi": "Create with @:{'brand.autobot'}",
       "aiPrompt": "Create an alert that fires when",
-      "dialogTitle": "Start a new alert",
-      "libraryDescription": "Ready-made alerts that match your data",
-      "formName": "The form",
-      "formDescription": "Build it step by step",
+      "dialogTitle": "New alert",
+      "libraryDescription": "Pick a ready-made alert",
+      "formName": "Create from scratch",
+      "formDescription": "Choose the data and conditions yourself",
       "anotherWay": "Start another way",
       "resume": "Resume",
       "draftWaiting": "You have an unsaved new alert.",
       "draftWaitingSince": "You have an unsaved new alert from {date}.",
       "addSelected": "Add {count} alert | Add {count} alerts",
-      "library": "Library"
+      "library": "Create from library"
     },
     "library": {
       "detailApply": "Apply to Form",
