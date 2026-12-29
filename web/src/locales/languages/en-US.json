@@ -21507,7 +21507,10 @@
           "dimensionNotCounted": "Not counted",
           "dimensionNotCountedHint": "This scorer has no comparison policy on its Score Config, so its values are reported but never judged improved or regressed — and it cannot affect the outcome. Give it a direction and a threshold to have it counted.",
           "dimensionNoneCompared": "Nothing compared",
-          "dimensionNoneComparedHint": "No row was measured on both sides. A row that ran in only one experiment has nothing to move from, so it counts toward no direction."
+          "dimensionNoneComparedHint": "No row was measured on both sides. A row that ran in only one experiment has nothing to move from, so it counts toward no direction.",
+          "noHealthyThreshold": "None of these scores has a healthy threshold, so no row can be judged regressed or improved.",
+          "noHealthyThresholdDescription": "A threshold applies only to scores recorded under the score config version that has it. After you set one, open each scorer that uses it, choose Use latest version and save, then run the experiments again.",
+          "noHealthyThresholdAction": "Set a healthy threshold"
         },
         "rowDrawer": {
           "fallbackTitle": "Comparison row",
@@ -22791,6 +22794,8 @@
       "authConfigured": "configured",
       "rangeLabel": "Range:",
       "healthyLabel": "Healthy:",
+      "scoreConfigVersionOutdated": "This scorer records version {current} of the score config. The latest is version {latest}.",
+      "useLatestScoreConfigVersion": "Use latest version",
       "typeLabel": "Type:",
       "promptVariablesLabel": "Variables in this prompt:",
       "identitySection": "Identity",

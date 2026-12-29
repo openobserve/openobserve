@@ -13,9 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::collections::BTreeSet;
+
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, Order, QueryFilter, QueryOrder, Schema, Set,
-    TransactionTrait, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, Order, QueryFilter, QueryOrder, Schema,
+    Set, TransactionTrait,
+    sea_query::{Expr, Query},
 };
 use serde::{Deserialize, Serialize};
 
@@ -263,6 +266,42 @@ pub async fn get_versions(
         .collect();
 
     Ok(records)
+}
+
+/// The exact `(entity_id, version)` rows named in `pins`, including versions a newer one
+/// replaced; a deleted config (no active version left) returns none.
+pub async fn get_pinned_versions_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    pins: &BTreeSet<(String, i32)>,
+) -> Result<Vec<ScoreConfig>, errors::Error> {
+    if pins.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pinned = pins
+        .iter()
+        .fold(Condition::any(), |pinned, (entity_id, version)| {
+            pinned.add(
+                Column::EntityId
+                    .eq(entity_id.as_str())
+                    .and(Column::Version.eq(*version)),
+            )
+        });
+    let live = Query::select()
+        .column(Column::EntityId)
+        .from(Entity)
+        .and_where(Column::OrgId.eq(org_id))
+        .and_where(Column::IsActive.eq(true))
+        .to_owned();
+    Ok(Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(pinned)
+        .filter(Column::EntityId.in_subquery(live))
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(ScoreConfig::from)
+        .collect())
 }
 
 /// Updating a score config deactivates its previous versions, so each entity

@@ -114,7 +114,8 @@
       "alerts-16869-look-back-keeps-schedule.spec.js",
       "alerts-17789-compare-with-past-and-import-name.spec.js",
       "alerts-17690-empty-folder-search-all.spec.js",
-      "alerts-17666-edit-conflict.spec.js"
+      "alerts-17666-edit-conflict.spec.js",
+      "alerts-18435-prefill-loading-name.spec.js"
     ],
     "disabled": [],
     "_comment": "Alert form and list fixes from the Dec 13 fix audit; own lane so the Alerts-Regression lane stays inside its time budget."
@@ -151,12 +152,14 @@
       "dashboard-17050-view-panel-point-menu.spec.js",
       "dashboard-17196-boxplot-capped-notice.spec.js",
       "dashboard-17515-flame-graph-panel.spec.js",
+      "dashboard-18472-annotation-source-check.spec.js",
       "dashboard-3803-alert-list-panel.spec.js",
       "dashboard-3294-bar-gauge-view-logs.spec.js",
       "dashboard-10458-tooltip-bucket-time.spec.js",
       "dashboard-17055-breakdown-series.spec.js",
       "dashboard-17055-exports-links-defaults.spec.js",
-      "dashboard-16144-unknown-folder-fallback.spec.js"
+      "dashboard-16144-unknown-folder-fallback.spec.js",
+      "dashboard-18475-heatmap-order-and-duplicates.spec.js"
     ],
     "disabled": []
   },
@@ -220,6 +223,7 @@
       "traces-16529-leave-mid-load.spec.js",
       "traces-16941-sidebar-filters.spec.js",
       "traces-16961-span-links-paging.spec.js",
+      "traces-18491-links-back-looped-spans.spec.js",
       "traces-16661-llm-angle-bracket-placeholders.spec.js",
       "traces-17343-llm-json-editors-on-scroll.spec.js",
       "traces-17326-sql-mode-guards.spec.js",
