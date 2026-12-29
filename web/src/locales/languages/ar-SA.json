@@ -19219,7 +19219,7 @@
         "turns": "الدورات",
         "duration": "المدة",
         "cost": "التكلفة",
-        "errors": "الأدوار الفاشلة",
+        "errors": "الجولات الفاشلة",
         "tokens": "الرموز",
         "cacheImpact": "أثر التخزين المؤقت"
       },
@@ -26824,6 +26824,9 @@
     "newAlert": "تنبيه جديد",
     "overRolling": "على مدى {window} المتجدد",
     "searchPlaceholder": "ابحث عن هدف الخدمة أو الوسم، مثل team:payments",
+    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
+    "searchThisFolder": "هذا المجلد",
+    "searchAllFolders": "جميع المجلدات",
     "loadFailed": "تعذر تحميل أهداف الخدمة",
     "requestFailed": "فشل الطلب ({code})",
     "saveFailed": "تعذر حفظ هدف الخدمة",
@@ -27145,10 +27148,7 @@
       "minutes": "{count} دقيقة | {count} من الدقائق",
       "hours": "{count} ساعة | {count} من الساعات",
       "days": "{count} يوم | {count} من الأيام"
-    },
-    "searchAllFoldersPlaceholder": "ابحث عن SLO أو وسم عبر جميع المجلدات",
-    "searchThisFolder": "هذا المجلد",
-    "searchAllFolders": "جميع المجلدات"
+    }
   },
   "solutionSwitcher": {
     "title": "الحل",

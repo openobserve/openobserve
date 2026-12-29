@@ -19255,7 +19255,7 @@
       "conversation": "Rozmowa",
       "turnLabel": "Tura",
       "statusOk": "Ok",
-      "statusError": "Nieudany",
+      "statusError": "Niepowodzenie",
       "statusFailedCalls": "Z nieudanymi wywołaniami",
       "turnFailedBy": "{name} nie powiodło się: {error}",
       "noErrorText": "Brak tekstu błędu",
@@ -26215,7 +26215,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Nieudany"
+        "error": "Niepowodzenie"
       },
       "crossLinkSource": {
         "stream": "Strumień",

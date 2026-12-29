@@ -19255,7 +19255,7 @@
       "conversation": "Разговор",
       "turnLabel": "Ход",
       "statusOk": "Ок",
-      "statusError": "Сбой",
+      "statusError": "Ошибка",
       "statusFailedCalls": "С неудачными вызовами",
       "turnFailedBy": "{name}: ошибка: {error}",
       "noErrorText": "Нет текста ошибки",
@@ -26215,7 +26215,7 @@
       },
       "sessionStatus": {
         "ok": "ОК",
-        "error": "Сбой"
+        "error": "Ошибка"
       },
       "crossLinkSource": {
         "stream": "Поток",
@@ -26824,6 +26824,9 @@
     "newAlert": "Новое оповещение",
     "overRolling": "за скользящее окно {window}",
     "searchPlaceholder": "Поиск SLO или тега, напр. team:payments",
+    "searchAllFoldersPlaceholder": "Поиск SLO или тега по всем папкам",
+    "searchThisFolder": "Эта папка",
+    "searchAllFolders": "Все папки",
     "loadFailed": "Не удалось загрузить SLO",
     "requestFailed": "Ошибка запроса ({code})",
     "saveFailed": "Не удалось сохранить SLO",
@@ -27145,10 +27148,7 @@
       "minutes": "{count} минута | {count} мин",
       "hours": "{count} час | {count} ч",
       "days": "{count} день | {count} дн."
-    },
-    "searchAllFoldersPlaceholder": "Поиск SLO или тега по всем папкам",
-    "searchThisFolder": "Эта папка",
-    "searchAllFolders": "Все папки"
+    }
   },
   "solutionSwitcher": {
     "title": "Решение",

@@ -19219,7 +19219,7 @@
         "turns": "回合",
         "duration": "持续时间",
         "cost": "成本",
-        "errors": "失败的回合",
+        "errors": "失败轮次",
         "tokens": "Token",
         "cacheImpact": "缓存影响"
       },
@@ -26824,6 +26824,9 @@
     "newAlert": "新建告警",
     "overRolling": "在滚动 {window} 内",
     "searchPlaceholder": "搜索 SLO 或标签，例如 team:payments",
+    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
+    "searchThisFolder": "此文件夹",
+    "searchAllFolders": "所有文件夹",
     "loadFailed": "无法加载 SLOs",
     "requestFailed": "请求失败（{code}）",
     "saveFailed": "无法保存 SLO",
@@ -27145,10 +27148,7 @@
       "minutes": "{count} 分钟 | {count} 分钟",
       "hours": "{count} 小时 | {count} 小时",
       "days": "{count} 天 | {count} 天"
-    },
-    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
-    "searchThisFolder": "此文件夹",
-    "searchAllFolders": "所有文件夹"
+    }
   },
   "solutionSwitcher": {
     "title": "解决方案",

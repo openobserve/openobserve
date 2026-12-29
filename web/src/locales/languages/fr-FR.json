@@ -19219,7 +19219,7 @@
         "turns": "Tours",
         "duration": "Durée",
         "cost": "Coût",
-        "errors": "Tours en échec",
+        "errors": "Tours échoués",
         "tokens": "Jetons",
         "cacheImpact": "Impact du cache"
       },
@@ -19255,7 +19255,7 @@
       "conversation": "Conversation",
       "turnLabel": "Tour",
       "statusOk": "OK",
-      "statusError": "En échec",
+      "statusError": "Échec",
       "statusFailedCalls": "Avec appels en échec",
       "turnFailedBy": "{name} a échoué : {error}",
       "noErrorText": "Aucun texte d'erreur",
@@ -26215,7 +26215,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "En échec"
+        "error": "Échec"
       },
       "crossLinkSource": {
         "stream": "Flux",
@@ -26824,6 +26824,9 @@
     "newAlert": "Nouvelle alerte",
     "overRolling": "sur {window} glissants",
     "searchPlaceholder": "Rechercher un SLO ou une étiquette, par ex. team:payments",
+    "searchAllFoldersPlaceholder": "Rechercher un SLO ou une étiquette dans tous les dossiers",
+    "searchThisFolder": "Ce dossier",
+    "searchAllFolders": "Tous les dossiers",
     "loadFailed": "Impossible de charger les SLO",
     "requestFailed": "Échec de la requête ({code})",
     "saveFailed": "Impossible d'enregistrer le SLO",
@@ -27145,10 +27148,7 @@
       "minutes": "{count} minute | {count} minutes",
       "hours": "{count} heure | {count} heures",
       "days": "{count} jour | {count} jours"
-    },
-    "searchAllFoldersPlaceholder": "Rechercher un SLO ou une étiquette dans tous les dossiers",
-    "searchThisFolder": "Ce dossier",
-    "searchAllFolders": "Tous les dossiers"
+    }
   },
   "solutionSwitcher": {
     "title": "Solution",
