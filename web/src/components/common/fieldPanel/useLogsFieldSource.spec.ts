@@ -1725,6 +1725,14 @@ describe("useLogsFieldSource", () => {
   });
 
   describe("filters", () => {
+    it("reads active values from a UNION ALL BY NAME query in SQL mode", () => {
+      seed([stream("app"), stream("app2")]);
+      searchObj.meta.sqlMode = true;
+      searchObj.data.query = `SELECT * FROM "app" WHERE level = 'error' UNION ALL BY NAME SELECT * FROM "app2" WHERE level = 'error'`;
+
+      expect(source.activeIncludeValues.value).toEqual({ level: ["error"] });
+    });
+
     it("writes the add-filter expression, quoting a reserved name in SQL mode only", () => {
       source.addFilter("user='alice'");
       expect(searchObj.data.stream.addToFilter).toBe("user='alice'");

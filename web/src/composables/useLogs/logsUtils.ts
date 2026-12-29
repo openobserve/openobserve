@@ -43,7 +43,7 @@ import { TIME_MULTIPLIERS } from "@/utils/logs/constants";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import type { TranslateFn } from "@/types/i18n";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
-import { stripCommentLines } from "@/utils/query/sqlComments";
+import { maskedSpanEnd, stripCommentLines } from "@/utils/query/sqlComments";
 import type { PersistSurface } from "@/composables/useLogs/useAutoRun";
 import {
   DEFAULT_ROWS_PER_PAGE,
@@ -189,7 +189,63 @@ export interface ParsedSQLWithClause {
 export type ExtendedParsedSQLResult = ParsedSQLResult & {
   // union chains continue recursively in the same shape
   _next?: ExtendedParsedSQLResult | null;
+  set_op?: string;
   with?: ParsedSQLWithClause[] | null;
+};
+
+const UNION_BY_NAME = /union\b(?:\s+(?:all|distinct)\b)?(\s+by\s+name\b)?/iy;
+
+// Strips top-level `BY NAME` so node-sql-parser can parse the query, recording which UNION links carried it.
+const stripUnionByName = (sql: string): { sql: string; byNameByStmt: boolean[][] } => {
+  const byNameByStmt: boolean[][] = [[]];
+  let out = "";
+  let depth = 0;
+  let last = 0;
+  for (let i = 0; i < sql.length; i++) {
+    const span = maskedSpanEnd(sql, i);
+    if (span !== null) {
+      i = span - 1;
+      continue;
+    }
+    const ch = sql[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (depth === 0 && ch === ";") {
+      byNameByStmt.push([]);
+    } else if (depth === 0 && !/\w/.test(sql[i - 1] ?? " ")) {
+      UNION_BY_NAME.lastIndex = i;
+      const m = UNION_BY_NAME.exec(sql);
+      if (!m) continue;
+      const suffix = m[1];
+      byNameByStmt[byNameByStmt.length - 1].push(Boolean(suffix));
+      if (suffix) {
+        const suffixEnd = i + m[0].length;
+        out += sql.slice(last, suffixEnd - suffix.length);
+        last = suffixEnd;
+      }
+      i += m[0].length - 1;
+    }
+  }
+  return { sql: last === 0 ? sql : out + sql.slice(last), byNameByStmt };
+};
+
+// Reattaches `by name` to each recorded UNION link so `sqlify` emits it back.
+const restoreUnionByName = (
+  parsed: ExtendedParsedSQLResult,
+  byNameByStmt: boolean[][],
+): ExtendedParsedSQLResult => {
+  if (!byNameByStmt.some((ops) => ops.some(Boolean))) return parsed;
+  const stmts = Array.isArray(parsed) ? parsed : [parsed];
+  stmts.forEach((stmt, stmtIndex) => {
+    const ops = byNameByStmt[stmtIndex];
+    if (!ops?.length) return;
+    let node: ExtendedParsedSQLResult | null | undefined = stmt;
+    for (let i = 0; node?.set_op && i < ops.length; i++) {
+      if (ops[i]) node.set_op = `${node.set_op} by name`;
+      node = node._next;
+    }
+  });
+  return parsed;
 };
 
 export const logsUtils = () => {
@@ -234,10 +290,11 @@ export const logsUtils = () => {
         return DEFAULT_PARSED_RESULT;
       }
 
+      const { sql: parseable, byNameByStmt } = stripUnionByName(filteredQuery);
       const parsedQuery: ExtendedParsedSQLResult | null = parser?.astify(
-        filteredQuery,
+        parseable,
       ) as unknown as ExtendedParsedSQLResult;
-      return parsedQuery || DEFAULT_PARSED_RESULT;
+      return parsedQuery ? restoreUnionByName(parsedQuery, byNameByStmt) : DEFAULT_PARSED_RESULT;
 
       // return convertPostgreToMySql(parser.astify(filteredQuery));
     } catch {

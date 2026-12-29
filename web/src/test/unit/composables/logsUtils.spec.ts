@@ -1002,20 +1002,49 @@ describe("logsUtils - checkTimestampAlias (Fixed Implementation)", () => {
 
       const parsedSQL = logsUtilsInstance.fnParsedSQL(query);
 
-      // UNION ALL BY NAME may not be supported by the parser
-      // It should return default empty result
-      expect(parsedSQL).toBeDefined();
+      expect(parsedSQL.from).toHaveLength(1);
+      expect(parsedSQL.set_op).toBe("union all by name");
+      expect(parsedSQL._next?.from).toHaveLength(1);
 
-      // Check if we get the default parsed result structure
-      if (parsedSQL.columns.length === 0 && parsedSQL.from.length === 0) {
-        // Parser doesn't support this syntax
-        expect(parsedSQL.columns).toEqual([]);
-        expect(parsedSQL.from).toEqual([]);
-      }
+      const unparsedSQL = logsUtilsInstance.fnUnparsedSQL(parsedSQL).replaceAll("`", '"');
+      expect(unparsedSQL).toBe(
+        'SELECT job, level FROM "default" UNION ALL BY NAME SELECT job, level FROM "default12"',
+      );
+    });
 
-      // Try to unparse - should handle gracefully
-      const unparsedSQL = logsUtilsInstance.fnUnparsedSQL(parsedSQL);
-      expect(typeof unparsedSQL).toBe("string");
+    it("preserves BY NAME only on the links that carried it", () => {
+      const query =
+        'SELECT job FROM "a" UNION ALL SELECT job FROM "b" UNION ALL BY NAME SELECT job FROM "c" UNION BY NAME SELECT job FROM "d" UNION DISTINCT BY NAME SELECT job FROM "e"';
+      const parsed = logsUtilsInstance.fnParsedSQL(query);
+
+      expect(parsed.set_op).toBe("union all");
+      expect(parsed._next?.set_op).toBe("union all by name");
+      expect(parsed._next?._next?.set_op).toBe("union by name");
+      expect(parsed._next?._next?._next?.set_op).toBe("union distinct by name");
+
+      expect(logsUtilsInstance.fnUnparsedSQL(parsed).replaceAll("`", '"')).toBe(query);
+    });
+
+    it("round-trips UNION ALL BY NAME with trailing semicolon, ORDER BY, and LIMIT", () => {
+      const query =
+        "SELECT * FROM \"a\" WHERE level = 'error' UNION ALL BY NAME SELECT * FROM \"b\" WHERE level = 'error' ORDER BY _timestamp DESC LIMIT 50;";
+      const parsed = logsUtilsInstance.fnParsedSQL(query) as unknown as any[];
+
+      expect(Array.isArray(parsed)).toBe(true);
+      expect(parsed[0].set_op).toBe("union all by name");
+      expect(logsUtilsInstance.fnUnparsedSQL(parsed[0]).replaceAll("`", '"')).toBe(
+        "SELECT * FROM \"a\" WHERE level = 'error' UNION ALL BY NAME SELECT * FROM \"b\" WHERE level = 'error' ORDER BY _timestamp DESC LIMIT 50",
+      );
+    });
+
+    it("ignores BY NAME inside literals and comments, and rejects malformed SQL", () => {
+      const literal = `SELECT * FROM "a" WHERE note = 'UNION ALL BY NAME' UNION ALL SELECT * FROM "b"`;
+      const parsedLiteral = logsUtilsInstance.fnParsedSQL(literal);
+      expect(parsedLiteral.set_op).toBe("union all");
+
+      const malformed = logsUtilsInstance.fnParsedSQL("SELECT * UNION ALL BY NAME");
+      expect(malformed.columns).toEqual([]);
+      expect(malformed.from).toEqual([]);
     });
 
     it("should return empty string when unparsing invalid/empty parsed object", () => {
