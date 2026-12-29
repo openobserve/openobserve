@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { AxiosRequestConfig } from "axios";
 import http, { attemptTokenRefresh, endSession } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
@@ -926,8 +925,6 @@ export interface IncidentStats {
   resolved_incidents: number;
   by_severity: Record<string, number>;
   by_service: Record<string, number>;
-  /** Not resolved and owned by nobody; absent from an older server. */
-  unowned_open?: number;
   mttr_minutes?: number;
   alerts_per_incident_avg: number;
 }
@@ -1161,9 +1158,8 @@ const incidents = {
   /**
    * Get incident statistics
    */
-  getStats: (org_identifier: string, config?: AxiosRequestConfig) => {
-    const url = `/api/v2/${org_identifier}/alerts/incidents/stats`;
-    return config ? http().get<IncidentStats>(url, config) : http().get<IncidentStats>(url);
+  getStats: (org_identifier: string) => {
+    return http().get<IncidentStats>(`/api/v2/${org_identifier}/alerts/incidents/stats`);
   },
 
   /** Start an RCA run in the background (202); `guidance` becomes the run's first message. */

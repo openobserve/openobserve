@@ -23,7 +23,7 @@ import incidents, {
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
 import { oneAckScopes } from "./alerts.querykeys";
-import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 
 export const incidentsQuery = (org: string, status: string, limit: number, offset: number) =>
   queryOptions({
@@ -38,16 +38,6 @@ export const incidentListQuery = (org: string, query: IncidentListQuery = {}) =>
     queryKey: incidentKeys.page(org, query),
     queryFn: async () => (await incidents.listPage(org, query)).data,
     staleTime: LIVE_STALE_TIME,
-  });
-
-/** The counts behind the menu badge: read on every page, so a refusal stays silent and ends the polling. */
-export const incidentStatsQuery = (org: string) =>
-  queryOptions({
-    queryKey: incidentKeys.stats(org),
-    queryFn: async () =>
-      (await incidents.getStats(org, { silentForbidden: true, silentAuthzUnavailable: true })).data,
-    staleTime: LIVE_STALE_TIME,
-    refetchInterval: (query) => (query.state.status === "error" ? false : MEDIUM_STALE_TIME),
   });
 
 export const incidentQuery = (org: string, id: string) =>

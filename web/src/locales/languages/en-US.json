@@ -2024,7 +2024,6 @@
     }
   },
   "menu": {
-    "unownedIncidents": "{count} open incident without an owner | {count} open incidents without an owner",
     "alertCalibration": "Alert Calibration",
     "telemetryAdvisor": "Telemetry Advisor",
     "autoresolve": "AutoResolve",

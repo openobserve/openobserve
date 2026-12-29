@@ -30,7 +30,6 @@ export const incidentKeys = {
   /** A page under any filter; the whole filter set is in the key. */
   page: (org: string, filters: object = {}) =>
     orgKey(org, "incidents", "page", stableFilters({ ...filters })),
-  stats: (org: string) => orgKey(org, "incidents", "stats"),
   labels: (org: string, status: string[] = []) =>
     orgKey(org, "incidents", "labels", [...status].sort().join(",") || "all"),
   recurring: (org: string, filters: object = {}) =>

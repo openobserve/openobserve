@@ -699,7 +699,6 @@ export function groupNavLinks(
     if (emittedGroups.has(def.key)) return;
     emittedGroups.add(def.key);
     const children = groupChildren.get(def.key)!;
-    const badged = links.find((l) => l.badge && def.absorbs.includes(l.name));
     result.push({
       type: "linkGroup",
       item: {
@@ -707,7 +706,6 @@ export function groupNavLinks(
         icon: def.icon,
         link: def.parentLink,
         name: def.key,
-        ...(badged && { badge: badged.badge, badgeLabel: badged.badgeLabel }),
       },
       children,
       // The removed children still light the tile and retarget its link.

@@ -26,8 +26,6 @@ export interface NavItem {
   display?: boolean;
   hide?: boolean;
   badge?: number;
-  /** What `badge` counts, for assistive tech; "{n} notifications" without it. */
-  badgeLabel?: I18nText;
   /**
    * Present but unreachable — an enterprise/cloud-only item in a build that
    * doesn't unlock it. Rendered dimmed with `lockedMessage` as a tooltip and

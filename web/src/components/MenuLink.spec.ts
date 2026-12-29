@@ -516,17 +516,6 @@ describe("MenuLink", async () => {
       w.unmount();
     });
 
-    it("says what the badge counts, or calls it notifications", () => {
-      const label = (props: object) => {
-        const w = mountTile({ badge: 3, ...props });
-        const text = w.get(".menu-badge").attributes("aria-label");
-        w.unmount();
-        return text;
-      };
-      expect(label({ badgeLabel: "3 open incidents" })).toBe("3 open incidents");
-      expect(label({})).toBe("3 notifications");
-    });
-
     it("lets a notification badge take the slot over the lock", () => {
       const w = mountTile({ badge: 3 });
       expect(w.find(".menu-badge").exists()).toBe(true);
