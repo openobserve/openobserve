@@ -79,7 +79,7 @@ const savedCheck = (): ProtocolCheck => ({
   tags: [],
   journey: [],
   schedule: { type: "interval", intervalValue: 5, intervalUnit: "minutes" },
-  locations: [],
+  locations: ["us-east"],
   notifications: { destinations: [] },
   rum: { collect: false, sessionReplay: false },
   capture: { screenshot: "off", trace: "off" },
@@ -94,6 +94,9 @@ const savedCheck = (): ProtocolCheck => ({
     assertions: [],
   },
 });
+
+/** The fields a new check needs before it can be saved. */
+const requiredFields = { url: "https://api.test/health", locations: ["us-east"] };
 
 let router: Router;
 let wrapper: VueWrapper | null = null;
@@ -154,7 +157,9 @@ const edit = async (patch: Partial<ProtocolCheck>) => {
 describe("CreateProtocolCheck drafts", () => {
   beforeEach(() => {
     localStorage.clear();
-    vi.mocked(syntheticsService.get).mockResolvedValue({ data: savedCheck() } as never);
+    vi.mocked(syntheticsService.get).mockResolvedValue({
+      data: { ...savedCheck(), target: savedCheck().url },
+    } as never);
     vi.mocked(syntheticsService.create).mockClear();
     vi.mocked(syntheticsService.update).mockClear();
   });
@@ -444,7 +449,7 @@ describe("CreateProtocolCheck drafts", () => {
 
   it("save from the leave dialog saves without navigating, then the leave goes on", async () => {
     await mountEditor();
-    await edit({ name: "Leaving" });
+    await edit({ ...requiredFields, name: "Leaving" });
 
     const navigation = router.push("/logs");
     await flushPromises();
@@ -482,7 +487,7 @@ describe("CreateProtocolCheck drafts", () => {
 
   it("a normal save drops the draft and returns to the list without asking", async () => {
     await mountEditor();
-    await edit({ name: "Saved" });
+    await edit({ ...requiredFields, name: "Saved" });
     window.dispatchEvent(new Event("pagehide"));
     expect(readEditorDraft(httpScope)).not.toBeNull();
 

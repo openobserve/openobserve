@@ -256,7 +256,7 @@ import {
   routeLockedFeature,
   type FeatureState,
 } from "@/utils/featureGate";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import { gatedEntryState } from "@/utils/enterpriseFeatures";
 import AppHeader from "../components/Header.vue";
 import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";
 import { usePageVisitHistory } from "@/components/commandPalette/usePageVisitHistory";
@@ -1116,17 +1116,14 @@ export default defineComponent({
       entry: Omit<NavItem, "locked" | "lockedMessage">,
     ) => {
       const existingIndex = linksList.value.findIndex((link) => link.name === name);
-      const access = checkFeatureAccess(featureKey, buildFeatureGateContext(store.state.zoConfig));
-      // The license map applies once the edition allows the feature; a locked license also turns its runtime flag off.
-      const license = access.allowed ? featureState(features.value, featureKey) : "enabled";
-      const locked = !access.allowed;
       // The real page renders locked, so a license lock keeps the entry navigable.
-      const licenseLocked = license === "locked";
-      const lockedMessage = access.message;
-      const shouldShow =
-        access.visible && license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
+      const { visible, locked, licenseLocked, lockedMessage } = gatedEntryState(
+        featureKey,
+        store.state.zoConfig,
+        enabledByRuntimeFlag,
+      );
 
-      if (!shouldShow) {
+      if (!visible) {
         if (existingIndex !== -1) linksList.value.splice(existingIndex, 1);
         return;
       }
