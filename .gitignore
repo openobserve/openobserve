@@ -70,6 +70,7 @@ tests/ui-testing/playwright-tests/utils/auth/user.json
 # ---------- other agents ----------
 /.agents/*
 !/.agents/engineering-guidelines.md
+!/.agents/rules/
 !/.agents/skills/
 
 alert_mock

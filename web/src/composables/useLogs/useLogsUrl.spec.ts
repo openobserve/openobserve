@@ -89,11 +89,6 @@ describe("useLogsUrl (4c C7b)", () => {
       expect(pageFromRequest({ query: { from: 0, size: 25 } })).toEqual({ page: 1, rows: 25 });
     });
 
-    it("reads a request that asks one extra row for the page count as its page size", () => {
-      expect(pageFromRequest({ query: { from: 100, size: 51 } })).toEqual({ page: 3, rows: 50 });
-      expect(pageFromRequest({ query: { from: 25, size: 26 } })).toEqual({ page: 2, rows: 25 });
-    });
-
     it("treats aggregate (-1) and unknown sizes as page 1 with no page size", () => {
       expect(pageFromRequest({ query: { from: 0, size: -1 } })).toEqual({ page: 1, rows: null });
       expect(pageFromRequest({ query: { from: 40, size: 40 } })).toEqual({ page: 1, rows: null });

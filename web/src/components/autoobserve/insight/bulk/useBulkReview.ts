@@ -19,7 +19,12 @@ import { raw } from "@/types/i18n";
 import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import commonService from "@/services/common";
 import autoobserveFolders from "@/services/autoobserveFolders";
-import { baselineSql, baselineWhere, errorFieldOf } from "@/utils/alerts/prefill/fromAutoObserve";
+import {
+  baselineSql,
+  baselineWhere,
+  errorFieldOf,
+  serviceFieldsIn,
+} from "@/utils/alerts/prefill/fromAutoObserve";
 import {
   hasFieldValues,
   measureBaseline,
@@ -34,7 +39,6 @@ import { queryClient } from "@/composables/query/queryClient";
 import { streamSchemaQuery } from "@/services/stream.queries";
 import { findExisting, loadExistingAlerts, type ExistingAlert } from "./existingAlerts";
 import {
-  SERVICE_FIELDS,
   draftNameOf,
   errorsAlert,
   latencyAlert,
@@ -268,7 +272,7 @@ export const scopeBlockOf = (
 ): RowBlock | null => {
   if (schema === undefined) return { code: "checking" };
   if (schema === null) return { code: "schemaFailed" };
-  if (!pickField(SERVICE_FIELDS, schema)) {
+  if (!serviceFieldsIn(scope, schema).length) {
     return { code: "noField", part: "service", value: scope.service };
   }
   const fields = scopeFieldsOf(scope.stream.type);

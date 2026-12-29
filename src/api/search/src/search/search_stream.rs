@@ -37,6 +37,7 @@ use usage_reporting::http_report_metrics;
 use crate::search::{
     context::{self, Refusal, SearchCtx},
     error_utils::map_error_to_http_response,
+    prepare_values, reshape_values_page,
     utils::{SearchStreamGuard, StreamPermissionResourceType},
 };
 
@@ -170,7 +171,7 @@ pub async fn search_stream(
     tag = "Search",
     operation_id = "ValuesStreamHttp2",
     summary = "Get field values with HTTP/2 streaming",
-    description = "Retrieves the values of one field over HTTP/2 streaming; more than one field is a 400, use `_values` for several",
+    description = "Retrieves the values of one field over HTTP/2 streaming; several fields are a 400, send a request for each",
     security(
         ("Authorization"= [])
     ),
@@ -214,23 +215,9 @@ pub async fn values_stream(
         Ok(v) => v,
         Err(e) => return ctx.refuse(Refusal::error(e.into(), &ctx.trace_id)).await,
     };
-    // One SSE stream carries one search, so several fields would silently lose all but one.
-    if values_req.fields.len() > 1 {
-        let refusal =
-            Refusal::bad_request("_values_stream takes one field; use _values for several");
-        return ctx.refuse(refusal).await;
-    }
     ctx.stream_type = values_req.stream_type;
-    let first_field = super::prepare_values(&ctx, values_req)
-        .await
-        .and_then(|(reqs, from)| {
-            let first = reqs
-                .into_iter()
-                .next()
-                .map(|(input, field)| (input, field, from));
-            first.ok_or_else(|| Refusal::bad_request("No valid fields to process"))
-        });
-    let (input, field, from) = match first_field {
+
+    let (input, field, from) = match prepare_values(&ctx, values_req).await {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };
@@ -338,14 +325,6 @@ fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
     }
 }
 
-/// Reshapes a `_values` page's GROUP BY rows past `from` into the `[{field, values}]` hit clients
-/// read; every streaming aggs page holds all rows so far, so each one skips `from` again.
-fn reshape_values_page(res: &mut SearchResponse, field: &str, from: usize) {
-    let hit = super::values_hit(field, &res.hits, from);
-    res.total = hit["values"].as_array().map_or(0, Vec::len);
-    res.hits = vec![hit];
-}
-
 /// The permission a stream search needs; Insights has its own grant.
 fn stream_resource_type(search_type: Option<SearchEventType>) -> StreamPermissionResourceType {
     match search_type {
@@ -443,7 +422,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn values_stream_refuses_more_than_one_field() {
+    async fn both_values_endpoints_refuse_more_than_one_field() {
         let body = serde_json::json!({
             "fields": ["a", "b"],
             "no_count": false,
@@ -453,7 +432,7 @@ mod tests {
             "stream_type": "logs",
             "sql": "",
         });
-        let resp = super::values_stream(
+        let streamed = super::values_stream(
             Path("default".to_string()),
             Query(HashMap::new()),
             caller(),
@@ -461,7 +440,25 @@ mod tests {
             Bytes::from(body.to_string()),
         )
         .await;
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        let url = [("fields", "a,b"), ("start_time", "1"), ("end_time", "2")];
+        let url = url.map(|(k, v)| (k.to_string(), v.to_string()));
+        let one_shot = crate::search::values(
+            Path(("default".to_string(), "logs".to_string())),
+            HeaderMap::new(),
+            caller(),
+            Query(HashMap::from(url)),
+        )
+        .await;
+
+        for resp in [streamed, one_shot] {
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains("one field at a time"), "{body}");
+        }
     }
 
     #[cfg(not(feature = "cloud"))]

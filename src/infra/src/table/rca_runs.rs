@@ -1629,6 +1629,57 @@ pub fn summary_from_incident(
     })
 }
 
+/// Fills `rca_summary.failure` of failed runs that ended before it was stored, from each run's
+/// error, so a read names the cause instead of "the agent failed".
+pub async fn fill_failures<'a>(
+    incidents: impl IntoIterator<Item = &'a mut alert_incidents::Model>,
+) -> Result<(), DbErr> {
+    fill_failures_with(get_orm_client_ro().await, incidents).await
+}
+
+pub async fn fill_failures_with<'a, C: ConnectionTrait>(
+    db: &C,
+    incidents: impl IntoIterator<Item = &'a mut alert_incidents::Model>,
+) -> Result<(), DbErr> {
+    let failed = Some(RunState::Failed.as_str());
+    let unclassified: Vec<(&mut alert_incidents::Model, RunSummaryFields)> = incidents
+        .into_iter()
+        .filter(|i| i.rca_state.as_deref() == failed)
+        .filter_map(|i| {
+            let summary = decode_summary(i.rca_summary.as_deref());
+            summary.failure.is_none().then_some((i, summary))
+        })
+        .collect();
+    let ids: Vec<String> = unclassified
+        .iter()
+        .filter_map(|(i, _)| i.rca_run_id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<(String, Option<String>)> = rca_runs::Entity::find()
+        .select_only()
+        .column(rca_runs::Column::RunId)
+        .column(rca_runs::Column::Error)
+        .filter(rca_runs::Column::RunId.is_in(ids))
+        .into_tuple()
+        .all(db)
+        .await?;
+    let errors: std::collections::HashMap<String, RunError> = rows
+        .into_iter()
+        .filter_map(|(id, error)| Some((id, decode::<RunError>(error.as_deref())?)))
+        .collect();
+    for (incident, mut summary) in unclassified {
+        let error = incident.rca_run_id.as_ref().and_then(|id| errors.get(id));
+        let Some(error) = error else {
+            continue;
+        };
+        summary.failure = Some(RunFailure::classify(&error.code, error.details.as_deref()));
+        incident.rca_summary = Some(encode(&summary, "rca_summary")?);
+    }
+    Ok(())
+}
+
 /// Runs the v1 run-pointer backfill migration over the current rows; for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn backfill_v1_pointers_for_tests() -> Result<(), DbErr> {
@@ -1704,6 +1755,9 @@ mod tests {
             security_case: Set(false),
             historical: Set(false),
             last_detection_at: Set(None),
+            verdict: Set(None),
+            resolved_by: Set(None),
+            triaged_at: Set(None),
         }
         .insert(db)
         .await
@@ -1873,6 +1927,36 @@ mod tests {
             assert_eq!(summary.detail.as_deref(), Some(error.reason.as_str()));
         }
         run
+    }
+
+    #[tokio::test]
+    async fn a_read_names_the_failure_of_a_run_stored_before_failures_were() {
+        let credit = "turn: provider_error: Insufficient Balance";
+        // (stored error details, whether a summary was stored, the failure a read names)
+        for (details, stored, want) in [
+            (Some(credit), true, RunFailure::ProviderOutOfCredit),
+            (Some(credit), false, RunFailure::ProviderOutOfCredit),
+            (Some("turn: tool_failed: bad json"), true, RunFailure::Other),
+            (None, true, RunFailure::Other),
+        ] {
+            let db = db().await;
+            incident(&db, "inc-1").await;
+            let run_id = start(&db, "inc-1", T0).await;
+            let mut upd = update(Some(RunState::Failed), T0 + SEC);
+            upd.error = Some(RunError {
+                code: "agent_error".to_string(),
+                reason: "stopped".to_string(),
+                details: details.map(str::to_string),
+                trigger_type: None,
+            });
+            assert!(update_run_with(&db, ORG, &run_id, upd).await.unwrap());
+            let mut old = inc(&db, "inc-1").await;
+            let mut summary = summary_of(&old);
+            summary.failure = None;
+            old.rca_summary = stored.then(|| encode(&summary, "rca_summary").unwrap());
+            fill_failures_with(&db, [&mut old]).await.unwrap();
+            assert_eq!(summary_of(&old).failure, Some(want), "{details:?} {stored}");
+        }
     }
 
     #[test]

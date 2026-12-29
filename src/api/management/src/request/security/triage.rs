@@ -29,6 +29,7 @@ use openobserve_core::{
     autoresolve::incident::{self, RESPONSE_FAILED, RESPONSE_NEEDS_APPROVAL},
 };
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use super::guard_siem_case;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -67,7 +68,7 @@ pub struct CaseSearchQuery {
 }
 
 /// One entity a case is about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct CaseEntity {
     /// `host`, `user` or `ip`.
     pub kind: String,
@@ -75,7 +76,7 @@ pub struct CaseEntity {
 }
 
 /// A case as the queue lists it: the incident plus the entities it is about.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct CaseSearchItem {
     #[serde(flatten)]
     pub incident: Incident,
@@ -92,7 +93,7 @@ pub struct CaseSearchItem {
     pub response: Option<&'static str>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct CaseSearchResponse {
     pub incidents: Vec<CaseSearchItem>,
     pub total: usize,
@@ -105,7 +106,7 @@ pub struct CaseSearchResponse {
 }
 
 /// One detection the case filter can pick, with how many matching cases it fired into.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct DetectionFacet {
     pub alert_id: String,
     pub alert_name: String,
@@ -252,6 +253,42 @@ enum Change {
     Status(String),
 }
 
+#[utoipa::path(
+    get,
+    path = "/{org_id}/security/cases/search",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "SearchSecurityCases",
+    summary = "Search security cases across every page",
+    description = "Filters the org's security cases by status, priority, detection, entity, assignee and free text, most recent activity first. With `select_all` it also returns every matching id, up to 1000, for a bulk action.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("status" = Option<String>, Query, description = "Comma-separated: open, acknowledged, resolved"),
+        ("priority" = Option<String>, Query, description = "Comma-separated: P1 to P4"),
+        ("alert_id" = Option<String>, Query, description = "Comma-separated detection ids; cases any of them fired into"),
+        ("entity" = Option<String>, Query, description = "Matches the case's host, user or address"),
+        ("assignee" = Option<String>, Query, description = "An assignee's email, or none for unassigned cases"),
+        ("q" = Option<String>, Query, description = "Matches title, id, assignee and entities"),
+        ("limit" = Option<usize>, Query, description = "Cases per page, 1 to 500 (default 50)"),
+        ("offset" = Option<usize>, Query, description = "Cases to skip"),
+        ("select_all" = Option<bool>, Query, description = "Also return every matching id, up to 1000"),
+        ("response" = Option<String>, Query, description = "needs_approval: only cases whose AutoResolve run waits for a decision"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = CaseSearchResponse),
+        (status = 400, description = "Bad Request", content_type = "application/json"),
+        (status = 403, description = "Needs the Security read grant", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
+            "category": "security",
+            "description": "List Security cases filtered by status, priority (P1-P4), detection, entity, assignee or text, most recent activity first; read one with GetIncident and its timeline with GetIncidentEvents"
+        }))
+    ),
+)]
 pub async fn search_cases(
     Path(org_id): Path<String>,
     Query(query): Query<CaseSearchQuery>,
@@ -438,10 +475,11 @@ pub async fn bulk_update(
             out.skip(id, case.severity, entity);
             continue;
         }
-        let was_open = case.status != "resolved";
         let outcome = apply_change(&org_id, case, &change, &user_id).await;
         let outcome = match (&outcome, &change, suppress) {
-            (Ok(()), Change::Close(_, reason), Some(minutes)) if was_open => {
+            (Ok(()), Change::Close(_, reason), Some(minutes))
+                if suppresses(case_suppressed(&org_id, &id).await) =>
+            {
                 suppress_similar(&org_id, &id, minutes, reason, &user_id).await
             }
             _ => outcome,
@@ -503,7 +541,7 @@ pub async fn merge_cases(
     // Firings, entities, closes and the severity raise commit together; the timeline and acks
     // follow.
     let mut unlisted = 0;
-    let closed = match infra::table::alert_incidents::merge_cases_absorbing(
+    let merged = match infra::table::alert_incidents::merge_cases_absorbing(
         &org_id,
         &target_id,
         &sources,
@@ -512,7 +550,7 @@ pub async fn merge_cases(
     )
     .await
     {
-        Ok(closed) => closed,
+        Ok(merged) => merged,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
     let why = if reason.is_empty() {
@@ -520,7 +558,7 @@ pub async fn merge_cases(
     } else {
         format!("Merged into {target_id}: {reason}")
     };
-    for id in &closed {
+    for id in &merged.closed {
         if let Err(e) = openobserve_core::incidents::append_event(
             &org_id,
             id,
@@ -530,7 +568,10 @@ pub async fn merge_cases(
         {
             log::error!("[SECURITY] could not record the close of merged case {org_id}/{id}: {e}");
         }
-        if let Err(e) = close_case(&org_id, id, CaseVerdict::Duplicate, &why, &user_id).await {
+        let at = Some(merged.resolved_at);
+        if let Err(e) =
+            close_resolution(&org_id, id, at, CaseVerdict::Duplicate, &why, &user_id).await
+        {
             log::error!("[SECURITY] could not finish closing merged case {org_id}/{id}: {e}");
         }
     }
@@ -599,22 +640,52 @@ pub async fn close_case(
     reason: &str,
     user_id: &str,
 ) -> Result<(), String> {
+    close_resolution(org_id, id, None, verdict, reason, user_id).await
+}
+
+/// [`close_case`] for the close that set `resolved_at` when given, else for the close it makes;
+/// a close since reopened or replaced records nothing and keeps the newer acknowledgement.
+async fn close_resolution(
+    org_id: &str,
+    id: &str,
+    resolved_at: Option<i64>,
+    verdict: CaseVerdict,
+    reason: &str,
+    user_id: &str,
+) -> Result<(), String> {
     use openobserve_core::alerts::{ack, incidents};
 
+    const STALE: &str = "The case was reopened or closed again before its verdict was recorded";
     incidents::authorize_status(org_id, id, "resolved", user_id)
         .await
         .map_err(|e| format!("{e:?}"))?;
-    incidents::update_status(org_id, id, "resolved", user_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Err(e) = openobserve_core::incidents::append_event(
-        org_id,
-        id,
-        IncidentEvent::verdict(user_id, verdict, reason.to_string()),
-    )
-    .await
-    {
-        log::error!("[SECURITY] could not record the verdict of {org_id}/{id}: {e}");
+    // Finishing an earlier close is checked under the status turn and never closes again.
+    let closed = match resolved_at {
+        Some(at) => incidents::finish_resolution(org_id, id, user_id, at)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| STALE.to_string())?,
+        None => incidents::update_status(org_id, id, "resolved", user_id)
+            .await
+            .map_err(|e| e.to_string())?,
+    };
+    let recorded = match resolved_at.or(closed.resolved_at) {
+        Some(at) => {
+            infra::table::alert_incidents::record_verdict(org_id, id, at, user_id, verdict, reason)
+                .await
+        }
+        None => Ok(false),
+    };
+    match recorded {
+        Ok(true) => {}
+        Ok(false) => return Err(STALE.to_string()),
+        // A retry re-closes it under the same resolution time, which then records the verdict.
+        Err(e) => {
+            log::error!("[SECURITY] could not record the verdict of {org_id}/{id}: {e}");
+            return Err(format!(
+                "The case closed but its verdict was not recorded: {e}"
+            ));
+        }
     }
     let problem = ack::Problem::Incident {
         org_id: org_id.to_string(),
@@ -658,7 +729,7 @@ async fn apply_change(
         return Err("Not a Security case".to_string());
     }
     match change {
-        Change::Close(..) if case.status == "resolved" => Ok(()),
+        Change::Close(..) if case.status == "resolved" && case.verdict.is_some() => Ok(()),
         Change::Close(verdict, reason) => close_case(org_id, id, *verdict, reason, user_id).await,
         Change::Assign(user) => incidents::update_assignee(org_id, id, user.as_deref(), user_id)
             .await
@@ -682,6 +753,21 @@ async fn apply_change(
     }
 }
 
+/// Whether an unexpired suppression came from closing case `id` already; unknown when unreadable.
+async fn case_suppressed(org_id: &str, id: &str) -> Option<bool> {
+    let tuning = db::organization::read_org_setting(org_id, |s| s.security_tuning.shared())
+        .await
+        .inspect_err(|e| log::warn!("[SECURITY] tuning of {org_id} unreadable: {e}"))
+        .ok()?;
+    let now = chrono::Utc::now().timestamp_micros();
+    Some(
+        tuning
+            .suppressions
+            .iter()
+            .any(|s| s.case_id.as_deref() == Some(id) && s.until > now),
+    )
+}
+
 /// Suppresses firings like the closed case's; the case is closed either way.
 async fn suppress_similar(
     org_id: &str,
@@ -703,6 +789,12 @@ async fn suppress_similar(
         .await
         .map(|_| ())
         .map_err(|_| "Closed, but similar firings could not be suppressed".to_string())
+}
+
+/// A requested suppression is stored by whichever close completes, a retry included, once per
+/// case; an unreadable tuning stores it, as a second identical suppression is harmless.
+fn suppresses(already: Option<bool>) -> bool {
+    already != Some(true)
 }
 
 /// People only, once each and by email: service accounts never own a case.
@@ -943,6 +1035,27 @@ fn dedup_ids(ids: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_retried_close_stores_its_suppression_once() {
+        assert!(
+            suppresses(Some(false)),
+            "the retry that completes the close"
+        );
+        assert!(
+            !suppresses(Some(true)),
+            "never a second one for the same case"
+        );
+        assert!(suppresses(None));
+    }
+
+    #[test]
+    fn the_case_search_tool_keeps_ids_capped_and_facets() {
+        let operation = <__path_search_cases as utoipa::Path>::operation();
+        let mcp = &operation.extensions.as_ref().unwrap()["x-o2-mcp"];
+        // summary_fields rewrites every MCP answer to {total, items}, dropping select_all's ids.
+        assert!(mcp.get("summary_fields").is_none(), "{mcp}");
+    }
+
     fn case(
         title: &str,
         dims: serde_json::Value,
@@ -978,6 +1091,9 @@ mod tests {
             security_case: true,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         }
     }
 

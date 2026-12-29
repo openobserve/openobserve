@@ -167,14 +167,21 @@ function trackPanelRuns(page) {
     if (req.method() !== 'POST') return;
     if (!/\/_search(_stream)?$/.test(new URL(req.url()).pathname)) return;
     try {
-      runs.push(decodeSql(JSON.parse(req.postData() || '{}')));
+      const body = JSON.parse(req.postData() || '{}');
+      runs.push({ sql: decodeSql(body), start: body.query?.start_time, end: body.query?.end_time });
     } catch {
       /* not a JSON search body */
     }
   });
+  const matching = (text) => runs.filter(({ sql }) => sql.includes(`"${text}"`));
   return {
-    of: (key) => runs.filter((sql) => sql.includes(`"${key}_cnt"`)),
-    from: (stream) => runs.filter((sql) => sql.includes(`"${stream}"`)),
+    of: (key) => matching(`${key}_cnt`).map(({ sql }) => sql),
+    from: (stream) => matching(stream).map(({ sql }) => sql),
+    // The window of the panel's latest search, in microseconds.
+    lastWindow: (key) => {
+      const last = matching(`${key}_cnt`).pop();
+      return last ? { start: last.start, end: last.end } : null;
+    },
   };
 }
 

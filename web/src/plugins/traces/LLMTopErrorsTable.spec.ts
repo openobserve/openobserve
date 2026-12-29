@@ -26,7 +26,15 @@ vi.mock("@/enterprise/composables/useAiCancelView", () => ({
 
 vi.mock("vuex", () => ({ useStore: () => ({ state: { timezone: "UTC" } }) }));
 
-vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock("vue-i18n", () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      params ? `${key} ${JSON.stringify(params)}` : key,
+  }),
+}));
+
+const getStream = vi.fn();
+vi.mock("@/composables/useStreams", () => ({ default: () => ({ getStream }) }));
 
 vi.mock("./LLMPanelCard.vue", () => ({
   default: { name: "LLMPanelCard", template: "<div><slot /></div>" },
@@ -39,7 +47,7 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
     emits: ["row-click"],
     template: `<div><div v-for="(row, i) in data" :key="i" :data-test="'row-' + i"
       @click="$emit('row-click', row)">
-      <span data-test="message"><slot name="cell-message" :value="row.message" /></span>
+      <span data-test="message"><slot name="cell-message" :row="row" :value="row.message" /></span>
       <span data-test="where"><slot name="cell-operation" :row="row" /></span>
       <span data-test="last"><slot name="cell-last" :value="row.last_seen" /></span></div>
       <span data-test="empty">{{ emptyMessage }}</span></div>`,
@@ -52,7 +60,7 @@ import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 import LLMTopErrorsTable from "./LLMTopErrorsTable.vue";
-import { LLM_INSIGHTS_PANELS } from "./config/llmInsightsPanels";
+import { errorMessageSql, LLM_INSIGHTS_PANELS } from "./config/llmInsightsPanels";
 
 const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors")!;
 
@@ -64,12 +72,26 @@ async function mountTable(agentFilter = "") {
   return wrapper;
 }
 
-beforeEach(() => vi.clearAllMocks());
+const schema = (fields: Array<[string, string]>) => ({
+  schema: fields.map(([name, type]) => ({ name, type })),
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  getStream.mockResolvedValue(schema([]));
+});
 
 describe("LLMTopErrorsTable", () => {
   it("shows each message with where it came from and opens its traces on click", async () => {
+    getStream.mockResolvedValue(schema([["status_message", "Utf8"]]));
     executeQuery.mockResolvedValue([
-      { message: "429 from the provider", operation: "chat gpt-4o", operations: 3, traces: 31 },
+      {
+        message: "429 from the provider",
+        described: 1,
+        operation: "chat gpt-4o",
+        operations: 3,
+        traces: 31,
+      },
     ]);
     const wrapper = await mountTable("gen_ai_agent_name = 'omp'");
 
@@ -86,18 +108,71 @@ describe("LLMTopErrorsTable", () => {
     ).toEqual(["chat", "gpt-4o +2"]);
     await wrapper.find('[data-test="row-0"]').trigger("click");
     expect(wrapper.emitted("drill")?.[0]).toEqual([
-      { panel, series: "429 from the provider", atMicros: null },
+      {
+        panel,
+        series: "429 from the provider",
+        atMicros: null,
+        seriesSql: errorMessageSql(new Set(["status_message"])).message,
+        seriesLabel: "429 from the provider",
+      },
     ]);
   });
 
-  it("names a row with no message instead of leaving it blank", async () => {
+  it("does not start the query when unmounted while the schema loads", async () => {
+    const { promise, resolve: schemaLoaded } = Promise.withResolvers<unknown>();
+    getStream.mockReturnValue(promise);
+    const wrapper = mount(LLMTopErrorsTable, {
+      props: { panel, streamName: "llm", startTime: 1, endTime: 2, agentFilter: "" },
+    });
+    wrapper.unmount();
+    schemaLoaded(schema([["status_message", "Utf8"]]));
+    await flushPromises();
+    expect(executeQuery).not.toHaveBeenCalled();
+  });
+
+  // Error text lives in different columns per framework; naming one the stream lacks fails the query.
+  it("groups by the error text columns the stream has, and only its text ones", async () => {
+    getStream.mockResolvedValue(
+      schema([
+        ["events", "Utf8"],
+        ["error_type", "Int64"],
+        ["span_id", "Utf8"],
+      ]),
+    );
+    executeQuery.mockResolvedValue([]);
+    await mountTable();
+    expect(getStream).toHaveBeenCalledWith("llm", "traces", true);
+    const sql = executeQuery.mock.calls[0][0] as string;
+    expect(sql).toContain(`${errorMessageSql(new Set(["events"])).message} as message`);
+    expect(sql).not.toMatch(/status_message|error_type/);
+  });
+
+  // Grouping by span name alone would merge distinct errors under "no error text".
+  it("says it could not load when the schema cannot be read", async () => {
+    getStream.mockRejectedValue(new Error("schema"));
+    const wrapper = await mountTable();
+    expect(executeQuery).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("aiObservability.panels.topErrors.loadFailed");
+  });
+
+  it("names the span that failed when it carries no error text", async () => {
     executeQuery.mockResolvedValue([
-      { message: "", operation: "execute_tool grep", operations: 1, traces: 2 },
+      {
+        message: "execute_tool grep",
+        described: 0,
+        operation: "execute_tool grep",
+        operations: 1,
+        traces: 2,
+      },
     ]);
     const wrapper = await mountTable();
-    expect(wrapper.find('[data-test="message"]').text()).toBe(
-      "aiObservability.panels.topErrors.noMessage",
-    );
+    const label = 'aiObservability.panels.topErrors.failedSpan {"span":"execute_tool grep"}';
+    expect(wrapper.find('[data-test="message"]').text()).toBe(label);
+    await wrapper.find('[data-test="row-0"]').trigger("click");
+    expect(wrapper.emitted("drill")?.[0]?.[0]).toMatchObject({
+      series: "execute_tool grep",
+      seriesLabel: label,
+    });
     expect(
       wrapper
         .find('[data-test="llm-top-errors-where"]')
@@ -116,7 +191,7 @@ describe("LLMTopErrorsTable", () => {
 
   it("shows Last seen in the AI event-time format at a width its widest value fits", async () => {
     executeQuery.mockResolvedValue([
-      { message: "boom", traces: 1, last_seen: 1_765_000_000_000_000 },
+      { message: "boom", described: 1, traces: 1, last_seen: 1_765_000_000_000_000 },
     ]);
     const wrapper = await mountTable();
     const cell = wrapper.findComponent(OTimeCell);
@@ -141,6 +216,7 @@ describe("LLMTopErrorsTable", () => {
     const wrapper = await mountTable();
     executeQuery.mockReturnValueOnce(new Promise(() => {}));
     await wrapper.setProps({ endTime: 3 });
+    await flushPromises();
     cancelHandlers.at(-1)?.();
     await flushPromises();
     expect(wrapper.findAll('[data-test^="row-"]')).toHaveLength(1);

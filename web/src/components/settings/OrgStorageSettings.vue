@@ -58,6 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <div class="mb-7">
               <OButton
+                data-field-for="storage_region storage_bucket_name storage_access_key storage_role_arn storage_external_id"
                 data-test="storage-settings-configure-btn"
                 variant="primary"
                 size="sm-action"
@@ -122,6 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OEmptyState
           size="hero"
           preset="no-storage-config"
+          data-field-for="storage_region storage_bucket_name storage_access_key storage_role_arn storage_external_id"
           data-test="org-storage-settings-empty-state"
           @action="(id) => id === 'configure' && navigateToCreate()"
         >
@@ -192,6 +194,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
               <OButton
+                data-field-for="storage_region storage_bucket_name storage_access_key storage_role_arn storage_external_id"
                 data-test="storage-settings-update-btn"
                 variant="primary"
                 size="sm-action"
@@ -209,6 +212,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   v-for="field in configuredFields"
                   :key="field.key"
+                  :data-field="field.dataField"
                   :data-test="`storage-settings-detail-${field.key}`"
                 >
                   <div class="text-text-label mb-0.75 text-xs font-medium">
@@ -305,24 +309,45 @@ const storageData = computed(() => existingConfig.value?.data || {});
 // so one list covers all four providers.
 const configuredFields = computed(() => {
   const data = storageData.value;
-  const rows: Array<{ key: string; label: I18nText; value: string }> = [
+  const rows: Array<{ key: string; dataField?: string; label: I18nText; value: string }> = [
     {
       key: "storage_account",
       label: t("settings.orgStorageEditor.storageAccountNameLabel"),
       value: data.storage_account,
     },
-    { key: "bucket_name", label: t("storage_settings.bucketName"), value: data.bucket_name },
-    { key: "region", label: t("storage_settings.region"), value: data.region },
+    {
+      key: "bucket_name",
+      dataField: "storage_bucket_name",
+      label: t("storage_settings.bucketName"),
+      value: data.bucket_name,
+    },
+    {
+      key: "region",
+      dataField: "storage_region",
+      label: t("storage_settings.region"),
+      value: data.region,
+    },
     {
       key: "server_url",
       label: t("storage_settings.serverUrl"),
       value: isCloud.value ? "" : data.server_url,
     },
-    { key: "access_key", label: t("storage_settings.accessKey"), value: data.access_key },
+    {
+      key: "access_key",
+      dataField: "storage_access_key",
+      label: t("storage_settings.accessKey"),
+      value: data.access_key,
+    },
     { key: "secret_key", label: t("storage_settings.secretKey"), value: data.secret_key },
-    { key: "role_arn", label: t("storage_settings.roleArn"), value: data.role_arn },
+    {
+      key: "role_arn",
+      dataField: "storage_role_arn",
+      label: t("storage_settings.roleArn"),
+      value: data.role_arn,
+    },
     {
       key: "external_id",
+      dataField: "storage_external_id",
       label: t("settings.orgStorageEditor.externalIdLabel"),
       value: data.external_id,
     },

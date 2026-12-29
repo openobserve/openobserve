@@ -21,7 +21,7 @@ import { nextTick, reactive } from "vue";
 import ExperimentBrowser from "./ExperimentBrowser.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { makeExperiment } from "@/enterprise/views/AIObservability/experimentTestFixtures";
-import type { ExperimentScoreSummary } from "@/services/llm-experiments.service";
+import type { ExperimentScoreSummary, LlmExperiment } from "@/services/llm-experiments.service";
 import type { LlmDataset } from "@/services/llm-datasets.service";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { createStore } from "vuex";
@@ -149,7 +149,7 @@ const stubs = {
       "rowSection",
       "sectionOrder",
     ],
-    emits: ["update:selectedIds", "row-click"],
+    emits: ["update:selectedIds", "update:expandedIds", "row-click"],
     methods: {
       toggle(row, checked) {
         const next = checked
@@ -875,6 +875,115 @@ describe("ExperimentBrowser", () => {
     expect(wrapper.get('[data-test="ai-experiment-trend-regressed"]').text()).toBe(
       "experimentsAtScale.regressedCount 0",
     );
+  });
+
+  describe("shared-case Compare requests", () => {
+    const answer = {
+      counts: { commonRows: 10, new: 1, missing: 0 },
+      dimensions: [
+        {
+          kind: "score",
+          name: "leak",
+          gating: true,
+          comparableRowCount: 10,
+          orientedDelta: 0,
+          delta: 0,
+        },
+      ],
+    };
+    const base = makeExperiment({
+      id: "base",
+      name: "base",
+      createdAt: 1,
+      isBaseline: true,
+      datasetVersion: 10,
+      scoreSummaries: leak(17),
+    });
+    // On a newer dataset version than the baseline, so each one needs Compare for its verdict.
+    const newer = (id: string, createdAt: number, commit?: string) =>
+      makeExperiment({
+        id,
+        name: commit ? "gh-pr172" : id,
+        createdAt,
+        datasetVersion: 11,
+        metadata: commit ? { "git.commit": commit } : null,
+        scoreSummaries: leak(23),
+      });
+    const mountBrowser = (experiments: LlmExperiment[]) =>
+      mount(ExperimentBrowser, {
+        props: { orgId: "acme", experiments, datasets: [] },
+        global: { stubs, plugins: [store] },
+      });
+
+    beforeEach(() => {
+      compareExperiments.mockReset().mockResolvedValue(answer);
+    });
+
+    // A live poll hands over fresh rows every few seconds; the pairs to compare are the same ones.
+    it("does not ask again when the rows are re-read or searched", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const wrapper = mountBrowser([base, newer("solo", 2)]);
+      await flushPromises();
+      expect(compareExperiments).toHaveBeenCalledTimes(1);
+
+      // Past the cache's fresh window, so a re-asked pair would reach the server.
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      await wrapper.setProps({ experiments: [{ ...base }, { ...newer("solo", 2) }] });
+      await wrapper.get('[data-test="ai-experiment-name-search"]').setValue("so");
+      await flushPromises();
+
+      expect(compareExperiments).toHaveBeenCalledTimes(1);
+      expect(wrapper.get('[data-test="ai-experiment-outcome-solo"]').text()).toContain(
+        "experimentsAtScale.outcome.unchanged",
+      );
+      vi.useRealTimers();
+    });
+
+    it("asks again for a failed pair when the page's Refresh key reloads", async () => {
+      compareExperiments.mockReset().mockRejectedValueOnce(new Error("timeout"));
+      compareExperiments.mockResolvedValue(answer);
+      const wrapper = mountBrowser([base, newer("solo", 2)]);
+      await flushPromises();
+      expect(compareExperiments).toHaveBeenCalledTimes(1);
+
+      await wrapper.setProps({ refreshCount: 1 });
+      await flushPromises();
+
+      expect(compareExperiments).toHaveBeenCalledTimes(2);
+      expect(wrapper.get('[data-test="ai-experiment-outcome-solo"]').text()).toContain(
+        "experimentsAtScale.outcome.unchanged",
+      );
+    });
+
+    it("asks for a fold's earlier re-runs only once the fold is opened", async () => {
+      const wrapper = mountBrowser([base, newer("r2", 3, "303cfc8"), newer("r1", 2, "303cfc8")]);
+      await flushPromises();
+      expect(compareExperiments.mock.calls).toEqual([["acme", "base", "r2"]]);
+
+      wrapper.findComponent(stubs.OTable).vm.$emit("update:expandedIds", ["r2"]);
+      await flushPromises();
+
+      expect(compareExperiments.mock.calls).toEqual([
+        ["acme", "base", "r2"],
+        ["acme", "base", "r1"],
+      ]);
+    });
+
+    it("asks for no run of a collapsed group until the group is opened", async () => {
+      const wrapper = mountBrowser([base]);
+      const toggle = wrapper.get('[data-test="ai-experiment-group-toggle-dataset-a"]');
+      await toggle.trigger("click");
+      await wrapper.setProps({ experiments: [base, newer("solo", 2)] });
+      await flushPromises();
+      expect(compareExperiments).not.toHaveBeenCalled();
+
+      await toggle.trigger("click");
+      await flushPromises();
+      expect(compareExperiments.mock.calls).toEqual([["acme", "base", "solo"]]);
+      expect(wrapper.get('[data-test="ai-experiment-outcome-solo"]').text()).toContain(
+        "experimentsAtScale.outcome.unchanged",
+      );
+    });
   });
 
   // An SDK run with `scorers: []` whose code reports its own Scores.

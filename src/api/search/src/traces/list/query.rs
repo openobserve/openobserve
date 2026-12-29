@@ -31,7 +31,7 @@ use tokio::time::Instant;
 
 use super::{
     plan::{TraceColumns, TraceListPlan},
-    response::TraceBatch,
+    response::{ListNotices, TraceBatch},
 };
 use crate::traces::{
     schema_compat,
@@ -92,6 +92,7 @@ impl TraceSearchContext {
         base_request: &Request,
         hits: Vec<json::Value>,
         range: (i64, i64),
+        notices: &mut ListNotices,
     ) -> Result<(Vec<json::Value>, bool), Error> {
         let ids = sanitize_trace_ids(
             hits.iter()
@@ -114,7 +115,8 @@ impl TraceSearchContext {
                 let request =
                     plan.summary_request(&self.stream_name, base_request, &selected, window);
                 let summary_started = std::time::Instant::now();
-                let response = self.search(&request).await?;
+                let mut response = self.search(&request).await?;
+                notices.collect(&mut response);
                 summary_took = summary_started.elapsed();
                 is_partial = response.is_partial;
                 merge_summaries(hits, response.hits)
@@ -141,13 +143,15 @@ impl TraceSearchContext {
         base_request: &Request,
         columns: &TraceColumns,
         range: (i64, i64),
+        notices: &mut ListNotices,
     ) -> Result<(), Error> {
         if batch.multi_service_ids.is_empty() {
             return Ok(());
         }
         let request = service_request(&self.stream_name, batch, base_request, columns, range);
-        let response = self.search(&request).await?;
+        let mut response = self.search(&request).await?;
         batch.is_partial |= response.is_partial;
+        notices.collect(&mut response);
         batch.fill_services(response.hits);
         Ok(())
     }
@@ -195,20 +199,21 @@ pub fn build_llm_trace_query(
     extra_selects: &str,
 ) -> String {
     let stream_ident = quote_identifier(stream_name);
-    let first_msg_clause = if validated.has_gen_ai {
-        if validated.has_input_messages {
-            format!(
-                "FIRST_VALUE(gen_ai_input_messages ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '')"
-            )
-        } else {
-            "''".to_string()
-        }
-    } else if validated.has_input_messages {
+    let column = crate::traces::session::input_messages_column(validated);
+    // Cut at the scan: a trace's first prompt carries the whole conversation so far.
+    let first_msg_clause = if validated.has_input_messages {
         format!(
-            "FIRST_VALUE(llm_input ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE llm_input IS NOT NULL AND llm_input != '')"
+            "FIRST_VALUE({} ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE {column} IS NOT NULL AND {column} != '')",
+            crate::traces::session::turn_request_or_null_expr(column)
         )
     } else {
         "''".to_string()
+    };
+    // The preview can be null for a prompt the cut finds no user text in; this flag cannot.
+    let has_input_clause = if validated.has_input_messages {
+        format!("count({column}) FILTER (WHERE {column} != '') > 0")
+    } else {
+        "false".to_string()
     };
 
     if validated.has_gen_ai {
@@ -237,6 +242,7 @@ pub fn build_llm_trace_query(
             {}, \
             array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_response_models, \
             {first_msg_clause} as gen_ai_input_messages, \
+            {has_input_clause} as has_input_messages, \
             {extra_selects} \
             FROM {stream_ident}",
             validated.unpriced_selects()
@@ -257,6 +263,7 @@ pub fn build_llm_trace_query(
             sum(llm_usage_cost_total) as gen_ai_usage_cost_details, \
             array_agg(DISTINCT llm_model_name) FILTER (WHERE llm_model_name IS NOT NULL AND llm_model_name != '') as gen_ai_response_models, \
             {first_msg_clause} as gen_ai_input_messages, \
+            {has_input_clause} as has_input_messages, \
             {extra_selects} \
             FROM {stream_ident}"
         )
@@ -426,6 +433,25 @@ mod tests {
         }
         // The plan appends its WHERE right after the stream.
         assert!(sql.ends_with("FROM \"default\""), "{sql}");
+    }
+
+    #[test]
+    fn test_build_llm_trace_query_never_falls_back_to_the_whole_prompt() {
+        for (has_gen_ai, column) in [(true, "gen_ai_input_messages"), (false, "llm_input")] {
+            let mut validated = schema_compat::ValidatedLlmSchema::fallback(has_gen_ai);
+            validated.has_input_messages = true;
+            let sql = build_llm_trace_query("default", &validated, "count(*) AS span_count");
+            let request = format!(
+                "FIRST_VALUE('[' || json_array_find({column}, 'role', array['user', 'human'], -1) \
+                 || ']' ORDER BY _timestamp ASC) FILTER (WHERE {column} IS NOT NULL AND {column} \
+                 != '') as gen_ai_input_messages"
+            );
+            assert!(sql.contains(&request), "{sql}");
+            assert!(!sql.contains(&format!(", {column})")), "{sql}");
+            let flag =
+                format!("count({column}) FILTER (WHERE {column} != '') > 0 as has_input_messages");
+            assert!(sql.contains(&flag), "{sql}");
+        }
     }
 
     #[test]
