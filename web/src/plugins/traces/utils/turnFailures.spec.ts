@@ -92,12 +92,23 @@ describe("turnFailures", () => {
     expect(calls).toEqual([]);
   });
 
-  it("drops both the failed root and the failed last LLM call from the calls", () => {
+  it("names the failed LLM call when the failed root has no text, and counts neither as a call", () => {
     const root = span("agent", { isRoot: true, parentSpanId: "", operation: "invoke_agent" });
-    const chat = span("chat", { operation: "chat", endTime: 50 });
+    const chat = span("chat", { operation: "chat", errorText: "529 Overloaded", endTime: 50 });
     const { failure, calls } = turnFailures([root, chat, span("bash")], true);
-    expect(failure?.spanId).toBe("agent");
+    expect(failure?.errorText).toBe("529 Overloaded");
     expect(ids(calls)).toEqual(["bash"]);
+  });
+
+  it("keeps the failed root as the failure when it says why", () => {
+    const root = span("agent", {
+      isRoot: true,
+      parentSpanId: "",
+      operation: "invoke_agent",
+      errorText: "agent aborted: budget exceeded",
+    });
+    const chat = span("chat", { operation: "chat", errorText: "529 Overloaded", endTime: 50 });
+    expect(turnFailures([root, chat], true).failure?.spanId).toBe("agent");
   });
 
   it("keeps a turn that ended on a failed tool answered: only the LLM call can fail it", () => {

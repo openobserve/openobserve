@@ -213,6 +213,7 @@ function makeTrace(overrides: Record<string, any> = {}) {
     estimatedCostWithoutCache: 0,
     cacheReadSavings: 0,
     netCacheImpact: 0,
+    errorSpans: 0,
     failedCalls: 0,
     lastCallFailed: false,
     status: "ok" as const,
@@ -1503,7 +1504,7 @@ describe("SessionDetails — failed calls", () => {
   it("lists an answered turn's failed calls in its row, naming a tool-less child by its tool", async () => {
     mockFetchSession.mockResolvedValue({
       detail: makeDetail({ failedCalls: 3 }),
-      traces: [makeTrace({ failedCalls: 3 }), makeTrace({ traceId: "clean" })],
+      traces: [makeTrace({ failedCalls: 3, errorSpans: 3 }), makeTrace({ traceId: "clean" })],
     });
     mockFetchSessionSpans.mockResolvedValue([
       makeSpan({
@@ -1544,7 +1545,7 @@ describe("SessionDetails — failed calls", () => {
   it("says why a failed turn failed and keeps its other failed calls in the strip", async () => {
     mockFetchSession.mockResolvedValue({
       detail: makeDetail({ failedCalls: 1, status: "error" }),
-      traces: [makeTrace({ status: "error", lastCallFailed: true, failedCalls: 1 })],
+      traces: [makeTrace({ status: "error", lastCallFailed: true, failedCalls: 1, errorSpans: 2 })],
     });
     mockFetchTurnFailedSpans.mockResolvedValue([
       failed("grep", { toolName: "grep", errorText: "No such file or directory", endTime: 10 }),

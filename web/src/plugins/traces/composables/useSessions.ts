@@ -77,6 +77,8 @@ export interface SessionTraceRow {
   estimatedCostWithoutCache: number;
   cacheReadSavings: number;
   netCacheImpact: number;
+  /** Every failed span of the turn: the failed calls, the root and the last LLM call. */
+  errorSpans: number;
   /** Failed spans other than the one that failed the turn. */
   failedCalls: number;
   /** The turn's last LLM call failed; with `status` it tells which span failed the turn. */
@@ -450,6 +452,7 @@ export function useSessions() {
     const page = accumulated.map((r: any): SessionTraceRow => {
       const spansArr = Array.isArray(r.spans) ? r.spans : [];
       const spanCount = Number(spansArr[0]) || 0;
+      const errorSpans = Number(spansArr[1]) || 0;
       const svcArr = Array.isArray(r.service_name) ? r.service_name : [];
       const modelsArr: string[] = Array.isArray(r.models)
         ? r.models.map(String).filter(Boolean)
@@ -476,6 +479,7 @@ export function useSessions() {
         estimatedCostWithoutCache: Number(r.gen_ai_usage_cost_estimated_without_cache) || 0,
         cacheReadSavings: Number(r.gen_ai_usage_cost_cache_read_savings) || 0,
         netCacheImpact: Number(r.gen_ai_usage_cost_net_cache_impact) || 0,
+        errorSpans,
         failedCalls: Number(r.failed_calls) || 0,
         lastCallFailed: r.last_call_failed === true,
         status: r.turn_failed === true ? "error" : "ok",
@@ -682,18 +686,15 @@ export function useSessions() {
   /** The failed spans of the given turns, read when the session opens; `columns` are the stream's text columns. */
   async function fetchTurnFailedSpans(
     streamName: string,
-    turns: Pick<SessionTraceRow, "traceId" | "status" | "failedCalls">[],
+    turns: Pick<SessionTraceRow, "traceId" | "errorSpans">[],
     startTime: number,
     endTime: number,
     columns: ReadonlySet<string>,
   ): Promise<FailedSpan[]> {
     if (!streamName || !turns.length || !startTime || !endTime) return [];
-    // A turn's failed spans are its failed calls plus the span that failed it, so no chunk is cut.
+    // Each turn's exact failed-span count sizes its chunk, so no chunk is cut.
     const chunks = chunkTurnsBySpans(
-      turns.map((tr) => ({
-        traceId: tr.traceId,
-        spanCount: tr.failedCalls + (tr.status === "error" ? 1 : 0),
-      })),
+      turns.map((tr) => ({ traceId: tr.traceId, spanCount: tr.errorSpans })),
       FAILED_SPANS_LIMIT,
     );
     const pages = await Promise.all(

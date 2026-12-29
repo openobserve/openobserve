@@ -352,6 +352,19 @@ pub async fn get_latest_sessions(
         Ok(res) => res.hits,
         Err(response) => return response,
     };
+    let window = (start_time, end_time);
+    if let Err(response) = add_turn_verdicts(
+        &mut searcher,
+        &req,
+        window,
+        &stream_name,
+        &validated,
+        &mut hits,
+    )
+    .await
+    {
+        return response;
+    }
     // A first user message that holds no text (an image, a tool result) hides a later one
     // that does, so those sessions' first prompts are read whole.
     let textless: Vec<String> = hits
@@ -492,8 +505,11 @@ impl Missing {
 /// Same bound the time index applies to its trace lists.
 const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
 
-/// Most sessions the Status sort reads the turns of; their ids go into the page query.
-const STATUS_SORT_CANDIDATE_LIMIT: i64 = 1_000;
+/// Most traces the Status sort judges; their sessions' ids go into the page query.
+const STATUS_SORT_CANDIDATE_LIMIT: i64 = 5_000;
+
+/// Most traces one verdict query names.
+const VERDICT_TRACE_CHUNK: usize = 1_000;
 
 /// A session of the page query and the time range its spans cover.
 struct PageSession {
@@ -511,8 +527,60 @@ fn page_session(hit: &json::Value) -> Option<PageSession> {
     })
 }
 
-/// The Status sort's rank over `window`: the sessions with a span that may have failed a turn,
-/// then which of them failed. Past the candidate limit such a span alone ranks the session.
+/// Sets each session's `failed_turns` and `failed_calls` from its turns judged on all their
+/// spans: the summary reads only spans that carry the session id, a plain HTTP root does not.
+async fn add_turn_verdicts(
+    searcher: &mut SessionSearch<'_>,
+    summary: &Request,
+    window: (i64, i64),
+    stream_name: &str,
+    validated: &super::schema_compat::ValidatedLlmSchema,
+    hits: &mut [json::Value],
+) -> Result<(), Response> {
+    let outcome = TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name);
+    let trace_ids: Vec<String> = hits
+        .iter()
+        .filter_map(|hit| hit.get("trace_ids")?.as_array())
+        .flatten()
+        .filter_map(|id| id.as_str().map(String::from))
+        .collect();
+    let mut verdicts = HashMap::with_capacity(trace_ids.len());
+    let mut req = summary.clone();
+    // A root without the session id may start before the page's first session span.
+    (req.query.start_time, req.query.end_time) = window;
+    req.query.from = 0;
+    for chunk in trace_ids.chunks(VERDICT_TRACE_CHUNK) {
+        req.query.sql = build_trace_verdicts_sql(stream_name, chunk, outcome);
+        req.query.size = chunk.len() as i64;
+        for row in searcher.run(&req, "get sessions turn verdicts").await?.hits {
+            if let Some(trace_id) = row.get("trace_id").and_then(json::Value::as_str) {
+                verdicts.insert(trace_id.to_string(), TraceVerdict::from_row(&row));
+            }
+        }
+    }
+    apply_turn_verdicts(hits, &verdicts);
+    Ok(())
+}
+
+/// Replaces each hit's `trace_ids` with the failed turns and failed calls of those traces.
+fn apply_turn_verdicts(hits: &mut [json::Value], verdicts: &HashMap<String, TraceVerdict>) {
+    for hit in hits.iter_mut().filter_map(json::Value::as_object_mut) {
+        let trace_ids = hit.remove("trace_ids");
+        let turns = trace_ids
+            .iter()
+            .filter_map(json::Value::as_array)
+            .flatten()
+            .filter_map(|id| verdicts.get(id.as_str()?));
+        let (failed_turns, failed_calls) = turns.fold((0i64, 0i64), |(t, c), verdict| {
+            (t + i64::from(verdict.turn_failed), c + verdict.failed_calls)
+        });
+        hit.insert("failed_turns".to_string(), json::json!(failed_turns));
+        hit.insert("failed_calls".to_string(), json::json!(failed_calls));
+    }
+}
+
+/// The Status sort's rank over `window`: the traces with a span that may have failed their
+/// turn, then the sessions of those that failed. Past the limit such a span ranks a session.
 async fn read_status_rank(
     searcher: &mut SessionSearch<'_>,
     window: &Request,
@@ -525,19 +593,20 @@ async fn read_status_rank(
     };
     let session_id_col = validated.columns.session_id;
     let mut req = window.clone();
-    req.query.sql = build_status_candidates_sql(stream_name, session_id_col, &may_fail);
+    req.query.sql = build_status_candidates_sql(stream_name, &may_fail);
     req.query.from = 0;
     req.query.size = STATUS_SORT_CANDIDATE_LIMIT + 1;
-    let session_ids = |hits: Vec<json::Value>| -> Vec<String> {
+    let values = |hits: Vec<json::Value>, key: &str| -> Vec<String> {
         hits.iter()
-            .filter_map(|hit| Some(hit.get("session_id")?.as_str()?.to_string()))
+            .filter_map(|hit| Some(hit.get(key)?.as_str()?.to_string()))
             .collect()
     };
-    let candidates = session_ids(
+    let candidates = values(
         searcher
             .run(&req, "get sessions status candidates")
             .await?
             .hits,
+        "trace_id",
     );
     if candidates.len() as i64 > STATUS_SORT_CANDIDATE_LIMIT {
         return Ok(StatusRank::MayFail(may_fail));
@@ -548,7 +617,7 @@ async fn read_status_rank(
     req.query.sql = build_failed_sessions_sql(stream_name, session_id_col, &candidates, outcome);
     req.query.size = candidates.len() as i64;
     let failed = searcher.run(&req, "get sessions failed").await?.hits;
-    Ok(StatusRank::Failed(session_ids(failed)))
+    Ok(StatusRank::Failed(values(failed, "session_id")))
 }
 
 /// GetSessionDetails
@@ -1250,11 +1319,11 @@ fn build_session_trace_response_item(
     let trace_end_time = json::get_int_value(item.get("trace_end_time").unwrap_or_default());
     let span_count = json::get_int_value(item.get("span_count").unwrap_or_default());
     let error_count = json::get_int_value(item.get("error_count").unwrap_or_default());
-    let flag = |key: &str| json::get_int_value(item.get(key).unwrap_or_default());
-    let last_call_failed = flag("last_call_failed");
-    let failed_calls = (flag("non_root_errors") - last_call_failed).max(0);
-    let last_call_failed = last_call_failed == 1;
-    let turn_failed = flag("root_failed") == 1 || last_call_failed;
+    let TraceVerdict {
+        turn_failed,
+        last_call_failed,
+        failed_calls,
+    } = TraceVerdict::from_row(item);
     let max_duration = json::get_int_value(item.get("max_duration").unwrap_or_default());
     let service_count = json::get_int_value(item.get("service_count").unwrap_or_default());
     let root_service_name = item
@@ -1591,6 +1660,27 @@ impl TurnOutcome {
             .chain(self.llm_call())
             .collect();
         (!spans.is_empty()).then(|| format!("span_status = 'ERROR' AND ({})", spans.join(" OR ")))
+    }
+}
+
+/// One trace's turn, read from the columns of [`TurnOutcome::trace_selects`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TraceVerdict {
+    turn_failed: bool,
+    last_call_failed: bool,
+    /// Failed spans other than the one that failed the turn.
+    failed_calls: i64,
+}
+
+impl TraceVerdict {
+    fn from_row(row: &json::Value) -> Self {
+        let flag = |key: &str| json::get_int_value(row.get(key).unwrap_or_default());
+        let last_call_failed = flag("last_call_failed");
+        Self {
+            turn_failed: flag("root_failed") == 1 || last_call_failed == 1,
+            last_call_failed: last_call_failed == 1,
+            failed_calls: (flag("non_root_errors") - last_call_failed).max(0),
+        }
     }
 }
 
@@ -1938,31 +2028,44 @@ fn latest_session_sort_expression(
     }
 }
 
-/// The sessions of the window with a span that may have failed a turn; the Status sort
-/// reads which of them failed.
-fn build_status_candidates_sql(stream_name: &str, session_id_col: &str, may_fail: &str) -> String {
+/// The window's traces with a failed span that may have failed their turn, with or without
+/// the session id; only those spans are scanned into groups.
+fn build_status_candidates_sql(stream_name: &str, may_fail: &str) -> String {
     format!(
-        "SELECT {session_id_col} as session_id FROM {} \
-         WHERE {session_id_col} IS NOT NULL AND {session_id_col} != '' AND {may_fail} \
-         GROUP BY {session_id_col}",
+        "SELECT trace_id FROM {} WHERE {may_fail} GROUP BY trace_id",
         traces::session::quote_identifier(stream_name)
     )
 }
 
-/// The named sessions with a failed turn, judged per trace as the summary judges them.
+/// The sessions of the named traces whose turn failed, judged on all spans of each trace.
 fn build_failed_sessions_sql(
     stream_name: &str,
     session_id_col: &str,
-    session_ids: &[String],
+    trace_ids: &[String],
     outcome: TurnOutcome,
 ) -> String {
     format!(
-        "SELECT session_id FROM (SELECT {session_id_col} as session_id, trace_id, {} \
-         FROM {} WHERE {session_id_col} IN ({}) GROUP BY {session_id_col}, trace_id) \
-         WHERE root_failed = 1 OR last_call_failed = 1 GROUP BY session_id",
+        "SELECT session_id FROM (SELECT trace_id, max(NULLIF({session_id_col}, '')) AS session_id, {} \
+         FROM {} WHERE {} GROUP BY trace_id) \
+         WHERE session_id IS NOT NULL AND (root_failed = 1 OR last_call_failed = 1) \
+         GROUP BY session_id",
         outcome.failure_selects(),
         traces::session::quote_identifier(stream_name),
-        quoted_list(session_ids)
+        traces::session::trace_id_predicate(trace_ids)
+    )
+}
+
+/// Each named trace's verdict, read over all of its spans.
+fn build_trace_verdicts_sql(
+    stream_name: &str,
+    trace_ids: &[String],
+    outcome: TurnOutcome,
+) -> String {
+    format!(
+        "SELECT trace_id, {} FROM {} WHERE {} GROUP BY trace_id",
+        outcome.trace_selects(),
+        traces::session::quote_identifier(stream_name),
+        traces::session::trace_id_predicate(trace_ids)
     )
 }
 
@@ -2103,8 +2206,6 @@ fn build_latest_sessions_sql(
         (String::new(), String::new())
     };
 
-    let outcome_selects =
-        TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name).trace_selects();
     // The session filter sits in the scan, so only the page's sessions are grouped.
     // Each inner row is one session and trace, so count(*) is the trace count.
     let per_trace = format!(
@@ -2114,7 +2215,6 @@ fn build_latest_sessions_sql(
          {usage_selects}, \
          {unpriced_selects}, \
          sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) as error_count, \
-         {outcome_selects}, \
          array_agg(DISTINCT {user_id_col}) \
              FILTER (WHERE {user_id_col} IS NOT NULL AND {user_id_col} != '') as user_ids, \
          {first_message_expr} \
@@ -2132,8 +2232,7 @@ fn build_latest_sessions_sql(
          {session_usage}\
          {session_unpriced_models}\
          sum(error_count) as error_count, \
-         sum(CASE WHEN root_failed = 1 OR last_call_failed = 1 THEN 1 ELSE 0 END) as failed_turns, \
-         sum(non_root_errors - last_call_failed) as failed_calls, \
+         array_agg(trace_id) as trace_ids, \
          array_distinct(flatten(array_agg(user_ids))) as user_ids, \
          {session_first_message_expr} \
          FROM ({per_trace}) \
@@ -4187,7 +4286,7 @@ mod tests {
     );
 
     /// One trace per case of the turn rule, in two sessions plus a clean one.
-    const OUTCOME_SPANS: [OutcomeSpan; 21] = [
+    const OUTCOME_SPANS: [OutcomeSpan; 23] = [
         // Answered after a failed tool and a failed tool child that has no operation name.
         (
             "s_ok",
@@ -4263,6 +4362,9 @@ mod tests {
             60,
         ),
         ("s_clean", "clean", "c2", "r", Some("chat"), "OK", 90),
+        // A plain HTTP root without the session id failed; its chat child carries the id.
+        ("", "http", "h", "", None, "ERROR", 100),
+        ("s_http", "http", "c1", "h", Some("chat"), "OK", 90),
     ];
 
     fn outcome_columns() -> Vec<(&'static str, datafusion::arrow::array::ArrayRef)> {
@@ -4281,7 +4383,10 @@ mod tests {
             )) as ArrayRef
         };
         vec![
-            ("gen_ai_conversation_id", text(|s| Some(s.0))),
+            (
+                "gen_ai_conversation_id",
+                text(|s| (!s.0.is_empty()).then_some(s.0)),
+            ),
             ("trace_id", text(|s| Some(s.1))),
             ("span_id", text(|s| Some(s.2))),
             ("reference_parent_span_id", text(|s| Some(s.3))),
@@ -4345,6 +4450,7 @@ mod tests {
                 ("clean", false, 0),
                 ("ended", false, 1),
                 ("final", true, 1),
+                ("http", true, 0),
                 ("recovered", false, 2),
                 ("retried", false, 1),
                 ("root", true, 0),
@@ -4372,38 +4478,78 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_summary_counts_failed_turns_and_the_other_failed_spans() {
-        let sessions = ["s_ok", "s_fail", "s_root", "s_clean"].map(String::from);
-        let sql = build_latest_sessions_sql("bench_traces", &sessions, &outcome_schema());
-        let rows = run_on_spans(outcome_columns(), &sql).await;
-        let mut summary: Vec<(String, String, String, String)> = rows
+    async fn session_list_judges_each_turn_on_all_spans_of_its_trace() {
+        let sessions = ["s_ok", "s_fail", "s_root", "s_clean", "s_http"].map(String::from);
+        let validated = outcome_schema();
+        let summary = build_latest_sessions_sql("bench_traces", &sessions, &validated);
+        let rows = run_on_spans(outcome_columns(), &summary).await;
+        let mut hits: Vec<json::Value> = rows
             .iter()
             .map(|row| {
+                let trace_ids: Vec<&str> = row["trace_ids"]
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(", ")
+                    .collect();
+                json!({"session_id": row["session_id"], "error_count": row["error_count"], "trace_ids": trace_ids})
+            })
+            .collect();
+        let trace_ids: Vec<String> = hits
+            .iter()
+            .flat_map(|hit| hit["trace_ids"].as_array().unwrap().clone())
+            .map(|id| id.as_str().unwrap().to_string())
+            .collect();
+        let outcome = TurnOutcome::new(true, true);
+        let verdict_sql = build_trace_verdicts_sql("bench_traces", &trace_ids, outcome);
+        let verdicts = run_on_spans(outcome_columns(), &verdict_sql)
+            .await
+            .into_iter()
+            .map(|row| {
+                let row: serde_json::Map<String, json::Value> = row
+                    .into_iter()
+                    .map(|(key, value)| {
+                        let value = value
+                            .parse::<i64>()
+                            .map_or_else(|_| json!(value), |number| json!(number));
+                        (key, value)
+                    })
+                    .collect();
+                let row = json::Value::Object(row);
                 (
-                    row["session_id"].clone(),
-                    row["failed_turns"].clone(),
-                    row["failed_calls"].clone(),
-                    row["error_count"].clone(),
+                    row["trace_id"].as_str().unwrap().to_string(),
+                    TraceVerdict::from_row(&row),
+                )
+            })
+            .collect();
+        apply_turn_verdicts(&mut hits, &verdicts);
+        let mut summary: Vec<(String, i64, i64, String)> = hits
+            .iter()
+            .map(|hit| {
+                assert!(hit.get("trace_ids").is_none(), "{hit}");
+                (
+                    hit["session_id"].as_str().unwrap().to_string(),
+                    hit["failed_turns"].as_i64().unwrap(),
+                    hit["failed_calls"].as_i64().unwrap(),
+                    hit["error_count"].as_str().unwrap().to_string(),
                 )
             })
             .collect();
         summary.sort();
+        // `error_count` still counts the session's own spans; the HTTP root carries no id.
         assert_eq!(
             summary,
             [
-                ("s_clean", "0", "0", "0"),
-                ("s_fail", "2", "1", "3"),
-                ("s_ok", "0", "4", "4"),
-                ("s_root", "1", "0", "1"),
+                ("s_clean", 0, 0, "0"),
+                ("s_fail", 2, 1, "3"),
+                ("s_http", 1, 0, "0"),
+                ("s_ok", 0, 4, "4"),
+                ("s_root", 1, 0, "1"),
             ]
-            .map(|(s, turns, calls, errors)| {
-                (
-                    s.to_string(),
-                    turns.to_string(),
-                    calls.to_string(),
-                    errors.to_string(),
-                )
-            })
+            .map(|(s, turns, calls, errors)| (
+                s.to_string(),
+                turns,
+                calls,
+                errors.to_string()
+            ))
         );
     }
 
@@ -4412,16 +4558,15 @@ mod tests {
         let validated = outcome_schema();
         let outcome = TurnOutcome::new(true, true);
         let may_fail = outcome.may_fail_turn().unwrap();
-        let candidates_sql =
-            build_status_candidates_sql("bench_traces", "gen_ai_conversation_id", &may_fail);
+        let candidates_sql = build_status_candidates_sql("bench_traces", &may_fail);
         let mut candidates: Vec<String> = run_on_spans(outcome_columns(), &candidates_sql)
             .await
             .into_iter()
-            .map(|row| row["session_id"].clone())
+            .map(|row| row["trace_id"].clone())
             .collect();
         candidates.sort();
-        // The retried LLM error makes `s_ok` a candidate; its turns did not fail.
-        assert_eq!(candidates, ["s_fail", "s_ok", "s_root"]);
+        // The retried LLM error makes its trace a candidate; the HTTP root counts without an id.
+        assert_eq!(candidates, ["final", "http", "retried", "root", "single"]);
 
         let failed_sql = build_failed_sessions_sql(
             "bench_traces",
@@ -4435,7 +4580,7 @@ mod tests {
             .map(|row| row["session_id"].clone())
             .collect();
         failed.sort();
-        assert_eq!(failed, ["s_fail", "s_root"]);
+        assert_eq!(failed, ["s_fail", "s_http", "s_root"]);
 
         let page = build_latest_session_page_sql(
             "bench_traces",
@@ -4451,6 +4596,6 @@ mod tests {
             .map(|row| row["session_id"].clone())
             .collect();
         // Failed sessions share rank 2 and break the tie on last activity, then id.
-        assert_eq!(order, ["s_root", "s_fail", "s_ok", "s_clean"]);
+        assert_eq!(order, ["s_root", "s_fail", "s_http", "s_ok", "s_clean"]);
     }
 }

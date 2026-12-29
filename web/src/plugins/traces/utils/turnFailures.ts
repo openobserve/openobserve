@@ -37,7 +37,7 @@ export interface FailedSpan {
 
 /** How a turn failed, and the calls that failed without failing it. */
 export interface TurnFailures {
-  /** The span that failed the turn: its root, else its last LLM call; null for an answered turn. */
+  /** The span that failed the turn: its root, or its last LLM call when the root has no text; null when answered. */
   failure: FailedSpan | null;
   /** Every other failed span, in the order given. */
   calls: FailedSpan[];
@@ -108,8 +108,10 @@ export function turnFailures(spans: FailedSpan[], lastCallFailed: boolean): Turn
         lastCall = s;
     }
   }
+  // A root without text says only that the agent failed; the LLM call says why.
+  const failure = root?.errorText ? root : (lastCall ?? root);
   return {
-    failure: root ?? lastCall,
+    failure,
     calls: spans.filter((s) => !s.isRoot && s !== lastCall),
   };
 }
