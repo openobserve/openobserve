@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Dashboards laden voor geselecteerde map mislukt.",
+      "folderNotFound": "Deze map is niet gevonden. De standaardmap wordt getoond.",
       "pleaseWait": "Even wachten...",
       "copySuffix": "{title} - Kopie",
       "duplicatedSuccessfully": "Dashboard succesvol gedupliceerd.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Dit alarm is een Security-detectie. De query wordt gecompileerd uit de Sigma-regel, dus regel, stream en schema bewerk je in Security, zodat regel en query gelijk blijven.",
-      "open": "Bewerken in Security"
+      "open": "Bewerken in Security",
+      "runsInSecurity": "Uitvoeringen voor Security-detecties staan in Security.",
+      "openRuns": "Openen in Security"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} minuut | {count} minuten",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Zoek SLO of tag in alle mappen",
+    "searchThisFolder": "Deze map",
+    "searchAllFolders": "Alle mappen"
   },
   "solutionSwitcher": {
     "title": "Oplossing",

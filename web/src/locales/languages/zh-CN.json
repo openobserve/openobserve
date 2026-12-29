@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "加载所选文件夹的仪表盘失败。",
+      "folderNotFound": "未找到此文件夹，正在显示默认文件夹。",
       "pleaseWait": "请稍候...",
       "copySuffix": "{title} - 副本",
       "duplicatedSuccessfully": "仪表盘复制成功。",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "此告警是一个安全检测。其查询由 Sigma 规则编译而来，因此规则、数据流和计划需在安全模块中编辑，以保持规则与查询一致。",
-      "open": "在安全模块中编辑"
+      "open": "在安全模块中编辑",
+      "runsInSecurity": "Security 检测的运行记录位于 Security 中。",
+      "openRuns": "在 Security 中打开"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} 分钟 | {count} 分钟",
       "hours": "{count} 小时 | {count} 小时",
       "days": "{count} 天 | {count} 天"
-    }
+    },
+    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
+    "searchThisFolder": "此文件夹",
+    "searchAllFolders": "所有文件夹"
   },
   "solutionSwitcher": {
     "title": "解决方案",

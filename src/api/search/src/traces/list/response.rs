@@ -20,6 +20,10 @@ use search_service::streaming::collect::merge_function_errors;
 use serde::Serialize;
 
 use super::plan::TraceSort;
+use crate::traces::session::extract_first_user_message;
+
+/// Characters of a trace's request the list returns; whole prompts stay on the detail endpoints.
+const INPUT_PREVIEW_LEN: usize = 400;
 
 #[derive(Debug, Serialize)]
 pub struct TraceResponseItem {
@@ -34,7 +38,10 @@ pub struct TraceResponseItem {
     gen_ai_usage_output_tokens: i64,
     gen_ai_usage_total_tokens: i64,
     gen_ai_usage_cost: f64,
+    /// The request's text as a one-message prompt, cut to [`INPUT_PREVIEW_LEN`] characters.
     gen_ai_input_messages: Option<serde_json::Value>,
+    /// Whether any span stored a prompt, even one whose preview is null.
+    has_input_messages: bool,
     models: Vec<String>,
     /// Tokens of this trace's spans that no price matched; their cost is missing.
     gen_ai_unpriced_tokens: i64,
@@ -285,7 +292,11 @@ fn insert_summary(
             gen_ai_usage_cost: json::get_float_value(
                 item.get("gen_ai_usage_cost_details").unwrap_or_default(),
             ),
-            gen_ai_input_messages: item.get("gen_ai_input_messages").cloned(),
+            gen_ai_input_messages: item.get("gen_ai_input_messages").and_then(input_preview),
+            has_input_messages: item
+                .get("has_input_messages")
+                .and_then(json::Value::as_bool)
+                .unwrap_or_default(),
             models: item
                 .get("gen_ai_response_models")
                 .and_then(|v| v.as_array())
@@ -299,6 +310,17 @@ fn insert_summary(
             gen_ai_unpriced_models,
         },
     );
+}
+
+fn input_preview(prompt: &json::Value) -> Option<json::Value> {
+    let text = extract_first_user_message(prompt, INPUT_PREVIEW_LEN + 1)?;
+    let mut chars = text.chars();
+    let mut preview: String = chars.by_ref().take(INPUT_PREVIEW_LEN).collect();
+    if chars.next().is_some() {
+        preview.push('…');
+    }
+    let message = json::json!([{"role": "user", "content": preview}]);
+    Some(json::Value::String(message.to_string()))
 }
 
 #[cfg(test)]
@@ -438,7 +460,8 @@ mod tests {
             "first_service_name": "api", "first_operation_name": "request",
             "gen_ai_usage_details_input": 10, "gen_ai_usage_details_output": 20,
             "gen_ai_usage_details_total": 30, "gen_ai_usage_cost_details": 0.5,
-            "gen_ai_input_messages": "hello", "gen_ai_response_models": ["model", null],
+            "gen_ai_input_messages": "hello", "has_input_messages": true,
+            "gen_ai_response_models": ["model", null],
             "gen_ai_unpriced_tokens": 12, "gen_ai_unpriced_models": ["acme-internal-llm"]
         })
     }
@@ -456,10 +479,57 @@ mod tests {
                 "first_event": {"service_name": "gateway", "operation_name": "request"},
                 "gen_ai_usage_input_tokens": 10, "gen_ai_usage_output_tokens": 20,
                 "gen_ai_usage_total_tokens": 30, "gen_ai_usage_cost": 0.5,
-                "gen_ai_input_messages": "hello", "models": ["model"],
+                "gen_ai_input_messages": json::json!([{"role": "user", "content": "hello"}]).to_string(),
+                "has_input_messages": true,
+                "models": ["model"],
                 "gen_ai_unpriced_tokens": 12, "gen_ai_unpriced_models": ["acme-internal-llm"]
             })
         );
+    }
+
+    #[test]
+    fn input_messages_are_a_bounded_preview_of_the_request() {
+        let request = format!("Fix the trace list {}", "é".repeat(200_000));
+        let prompt =
+            json::json!([{"role": "user", "parts": [{"type": "text", "content": request}]}]);
+        let mut hit = summary("a", 1);
+        hit["gen_ai_input_messages"] = prompt.to_string().into();
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let item = json::to_value(&batch.traces["a"]).unwrap();
+        let preview: json::Value =
+            json::from_str(item["gen_ai_input_messages"].as_str().unwrap()).unwrap();
+        let expected: String = request
+            .chars()
+            .take(INPUT_PREVIEW_LEN)
+            .chain(['…'])
+            .collect();
+        assert_eq!(
+            preview,
+            json::json!([{"role": "user", "content": expected}])
+        );
+        assert!(json::to_string(&item).unwrap().len() < 2_048);
+
+        for empty in [json::json!(""), json::Value::Null] {
+            let mut hit = summary("b", 1);
+            hit["gen_ai_input_messages"] = empty;
+            let batch = TraceBatch::from_hits(&[hit], (100, 150));
+            assert_eq!(batch.traces["b"].gen_ai_input_messages, None);
+        }
+        let mut hit = summary("d", 1);
+        let responses = json::json!([{"role": "user", "content": [{"type": "input_text", "text": "Find LCEL docs"}]}]);
+        hit["gen_ai_input_messages"] = responses.to_string().into();
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let preview = batch.traces["d"].gen_ai_input_messages.as_ref().unwrap();
+        assert_eq!(
+            json::from_str::<json::Value>(preview.as_str().unwrap()).unwrap(),
+            json::json!([{"role": "user", "content": "Find LCEL docs"}])
+        );
+
+        let mut hit = summary("c", 1);
+        hit.as_object_mut().unwrap().remove("gen_ai_input_messages");
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let item = json::to_value(&batch.traces["c"]).unwrap();
+        assert_eq!(item["gen_ai_input_messages"], json::Value::Null);
     }
 
     #[test]

@@ -19,10 +19,9 @@ use sea_orm_migration::prelude::*;
 
 const TABLE: &str = "alert_incidents";
 /// `(index, column)`; each index leads with the org.
-const INDEXES: [(&str, &str); 3] = [
+const INDEXES: [(&str, &str); 2] = [
     ("alert_incidents_org_created_idx", "created_at"),
     ("alert_incidents_org_last_alert_idx", "last_alert_at"),
-    ("alert_incidents_org_resolved_idx", "resolved_at"),
 ];
 
 #[derive(DeriveMigrationName)]
@@ -88,7 +87,7 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE alert_incidents (id TEXT PRIMARY KEY, org_id TEXT, created_at BIGINT, \
-             last_alert_at BIGINT, resolved_at BIGINT)",
+             last_alert_at BIGINT)",
         )
         .await
         .unwrap();

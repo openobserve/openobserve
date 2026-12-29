@@ -226,12 +226,14 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 209: index autoresolve_runs by incident, for the runs an incident lists.
 // 210: add alert_incident_alerts.row_labels, the anchor keys of a firing's other rows.
 // 211: service_streams.id to varchar(27), so a text-bound id uses the primary-key index.
-// 212: add alert_incidents.resolved_by, resolve_cause and resolve_note.
-// 213: add alert_incidents.opening_alert_id and repeat_key, keyed for the last 30 days.
-// 214: index alert_incidents by org with created_at, last_alert_at and resolved_at.
-// 215: add rca_runs.run_number, a run's number on its incident.
-// 216: add alert_incident_alerts.actual_value, the value that fired an alert.
-pub const DB_SCHEMA_VERSION: u64 = 216;
+// 212: index security_entity_evaluations by entity, for the second-detection check.
+// 213: add alert_incidents closing verdict, closer and first action, for SOC metrics.
+// 214: add alert_incidents.resolve_cause and resolve_note.
+// 215: add alert_incidents.opening_alert_id and repeat_key, keyed for the last 30 days.
+// 216: index alert_incidents by org with created_at and last_alert_at.
+// 217: add rca_runs.run_number, a run's number on its incident.
+// 218: add alert_incident_alerts.actual_value, the value that fired an alert.
+pub const DB_SCHEMA_VERSION: u64 = 218;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

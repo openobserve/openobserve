@@ -114,6 +114,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTooltip :content="t('common.search')" />
       </OButton>
     </div>
+    <div v-if="canReadSiemRuns" class="px-page-edge shrink-0 pt-2">
+      <SiemRunsNote />
+    </div>
     <div class="min-h-0 flex-1 overflow-hidden">
       <div class="bg-card-glass-bg h-full">
         <!-- eslint-disable local/no-hardcoded-px -- mixed with vh/vw — vh tracks the window while rem tracks font-size; keep the expression unit-consistent -->
@@ -553,6 +556,8 @@ import type { AlertHistoryQuery } from "@/services/alerts";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useQuery } from "@tanstack/vue-query";
 import { alertHistoryQuery, alertsListQuery } from "@/services/alerts.queries";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import { queryClient } from "@/composables/query/queryClient";
 import { ref, onMounted, onBeforeUnmount, watch, nextTick } from "vue";
 import { useRouter, useRoute } from "vue-router";
@@ -592,6 +597,8 @@ type HistoryView = { page: number; size: number; sortBy: string; sortOrder: "asc
 
 const { t } = useI18nTyped();
 const store = useStore();
+// Security detections record their runs in Security's own stream, which this page does not read.
+const { canEnter: canReadSiemRuns } = useSecurityAccess();
 const router = useRouter();
 const route = useRoute();
 

@@ -9631,6 +9631,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Failed to load dashboards for the selected folder.",
+      "folderNotFound": "This folder was not found. Showing the default folder.",
       "pleaseWait": "Please wait...",
       "copySuffix": "{title} - Copy",
       "duplicatedSuccessfully": "Dashboard Duplicated Successfully.",
@@ -16108,7 +16109,9 @@
     },
     "siemDetection": {
       "notice": "This alert is a Security detection. Its query is compiled from its Sigma rule, so the rule, stream and schedule are edited in Security, which keeps the rule and the query in step.",
-      "open": "Edit in Security"
+      "open": "Edit in Security",
+      "runsInSecurity": "Runs for Security detections are in Security.",
+      "openRuns": "Open in Security"
     },
     "form": {
       "warning": {
@@ -27425,6 +27428,9 @@
     "newAlert": "New alert",
     "overRolling": "over rolling {window}",
     "searchPlaceholder": "Search SLO or tag, e.g. team:payments",
+    "searchAllFoldersPlaceholder": "Search SLO or tag across all folders",
+    "searchThisFolder": "This folder",
+    "searchAllFolders": "All folders",
     "loadFailed": "Could not load SLOs",
     "requestFailed": "Request failed ({code})",
     "saveFailed": "Could not save the SLO",

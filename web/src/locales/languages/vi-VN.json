@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Không thể tải bảng điều khiển cho thư mục đã chọn.",
+      "folderNotFound": "Không tìm thấy thư mục này. Đang hiển thị thư mục mặc định.",
       "pleaseWait": "Vui lòng chờ...",
       "copySuffix": "{title} - Sao chép",
       "duplicatedSuccessfully": "Sao chép bảng điều khiển thành công.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Cảnh báo này là một phát hiện Security. Truy vấn của nó được biên dịch từ quy tắc Sigma, vì vậy quy tắc, stream và lịch chạy được chỉnh sửa trong Security để giữ quy tắc và truy vấn luôn khớp nhau.",
-      "open": "Chỉnh sửa trong Security"
+      "open": "Chỉnh sửa trong Security",
+      "runsInSecurity": "Các lượt chạy cho phát hiện Bảo mật nằm trong Bảo mật.",
+      "openRuns": "Mở trong Bảo mật"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} phút | {count} phút",
       "hours": "{count} giờ | {count} giờ",
       "days": "{count} ngày | {count} ngày"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Tìm kiếm SLO hoặc thẻ trên tất cả thư mục",
+    "searchThisFolder": "Thư mục này",
+    "searchAllFolders": "Tất cả thư mục"
   },
   "solutionSwitcher": {
     "title": "Giải pháp",

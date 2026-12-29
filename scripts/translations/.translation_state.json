@@ -8053,7 +8053,9 @@
     "showAllAlerts": "108f396a1157636a",
     "siemDetection": {
       "notice": "f1e6e4b8d09e5952",
-      "open": "779e248c8f095a0b"
+      "open": "779e248c8f095a0b",
+      "openRuns": "a038b7f352148676",
+      "runsInSecurity": "277cd8a82dcdd482"
     },
     "silence": "6c61fe498281f421",
     "silenceNotification": "de9b45bb0fa29938",
@@ -15610,6 +15612,7 @@
       "failedToLoadFolder": "d005b3da5669a463",
       "folderDeletedSuccessfully": "000ed5897bc59166",
       "folderDeletionFailed": "c766cce936443218",
+      "folderNotFound": "31f700138db0c9d4",
       "functionFields": "dbbc815e168fec45",
       "loadingDashboards": "06a118196f663ecc",
       "noneSelectedForDeletion": "a2da03d223760bd0",
@@ -35711,7 +35714,9 @@
         "created": "d70b9e24bca26b40",
         "deleted": "b48ff39c2e0f5451",
         "disabled": "462e3498d66ff2d1",
-        "enabled": "b1e06e10559352fd"
+        "enabled": "b1e06e10559352fd",
+        "refused": "7b345603b5f348f1",
+        "unchanged": "41f9d57c3c4a18e5"
       },
       "when": "cf9c7aa24a26aac4",
       "who": "b1a75baafbfadad2"
@@ -35970,6 +35975,15 @@
         "targetRequired": "acc1df0e7210b9c1",
         "title": "28c2199cf6a66043"
       },
+      "metrics": {
+        "detail": "7cd266007f29f575",
+        "excluded": "b6b8bb6dd612dcd5",
+        "median": "7896a617a785dd96",
+        "mtta": "dbc1689a041a915f",
+        "mttaHint": "6c34a38532e18c29",
+        "mttr": "303b8d4f0916da9d",
+        "mttrHint": "578fa48acf52ffac"
+      },
       "moreActions": "f8d46c2570e70736",
       "moreEntitiesHidden": "827ab9506d94034b",
       "noAlerts": "61366602a8ca1645",
@@ -36037,6 +36051,16 @@
         "days": "ab51004e9d71a485",
         "evaluationCount": "621735f68a59a84d",
         "evaluations": "da90f87c9cf7f205",
+        "groupWindowHint": "bea89b771f484dfe",
+        "groupWindowHours": "4e416bd291c5c87a",
+        "grouping": "c58dad1c1a3dd0a6",
+        "groupingAutomatic": "d461a493a3753877",
+        "groupingAutomaticHint": "fb2e7a75b019f5c6",
+        "groupingDetection": "8abc8709d22c2de7",
+        "groupingDetectionHint": "a08c13584274ca64",
+        "groupingEntity": "9e788ef84f18c410",
+        "groupingEntityHint": "42e63eea47280329",
+        "groupingHint": "eb74ff1ef1d6d40d",
         "hourCount": "096c4d02526b58ea",
         "hours": "404314b1f4bd8fa2",
         "loadFailed": "3e3e48bb97566e7e",
@@ -36286,6 +36310,7 @@
       "openInEvents": "28feba9633828dc1",
       "otherSourceOnly": "ab6b451adfadbd99",
       "otherSourceOnlyHint": "93ff4101d711be34",
+      "readyOnMore": "e2c95ebd1b096c24",
       "readyToInstall": "bda18b9e55aad1b4",
       "references": "69824d3b0e70ca6a",
       "refresh": "0e91610117029a62",
@@ -36296,7 +36321,7 @@
       "searchRules": "64b9e3d2624dc044",
       "searchSources": "1f9f7e271d1d7242",
       "selectRunnable": "678ea5e25fdabb78",
-      "selectRunnableHint": "ea00df2b5dd7dca2",
+      "selectRunnableHint": "5b26370dc1b5dee2",
       "showAllRules": "9286389f06eb6a0e",
       "sourceEyebrow": "76a7db76dcfe4443",
       "stat": {
@@ -36306,7 +36331,7 @@
         "detected": "523a5f75b2973602",
         "installed": "f8b32f4e92bd84ce",
         "ready": "bda18b9e55aad1b4",
-        "readyHint": "11997506932dbe29",
+        "readyHint": "3adc5d7ca62f094a",
         "supported": "f14097a8fe59a825"
       },
       "status": {
@@ -36353,10 +36378,10 @@
       "cancel": "19766ed6ccb2f4a3",
       "caseGrouping": {
         "column": "9fa6d022a3bfbf51",
-        "columnHint": "956f56811025e402",
+        "columnHint": "300d3d2b5b589a9d",
         "days": "ab51004e9d71a485",
-        "default": "d461a493a3753877",
-        "defaultHint": "30812700ec744cea",
+        "default": "1ae863d46d95e4d5",
+        "defaultHint": "22ce1354ce790f14",
         "detection": "8abc8709d22c2de7",
         "detectionHint": "a08c13584274ca64",
         "entity": "9e788ef84f18c410",
@@ -36397,6 +36422,7 @@
       "column": {
         "enabled": "92c1cdfdf4cb9cf6",
         "fired24h": "ee729b679dbe462a",
+        "fpRate": "271c4ea7baf8dbe8",
         "lastRun": "512a48218ba21791",
         "name": "e3818c7886164dae",
         "schedule": "f4830a1dae298044",
@@ -36494,6 +36520,12 @@
       "firingsErrorBanner": "7321d76834fcd6c1",
       "firingsNarrowed": "03453637939a86cd",
       "firingsPartial": "6f51744399e3220d",
+      "fpRate": {
+        "detail": "d947866c06cdd279",
+        "hint": "030613d868b285a5",
+        "tooFew": "25e1c2c72b636d85",
+        "tooFewHint": "cfaee803e7840e78"
+      },
       "historyCapped": "930c89068c9958b1",
       "historyEmpty": "7ba428ebcf762a28",
       "historyEmptyHint": "1230385395eb3933",
@@ -37330,6 +37362,7 @@
       "previewFunctionCreate": "a55931485281fe02",
       "previewFunctionReuse": "10a4d8ea4d1dd059",
       "previewLoading": "cd5ac6cebeea0e7b",
+      "previewOverwrites": "b387b11c745776aa",
       "previewPack": "80dc21673e554c7b",
       "previewPipeline": "37e1c775f452d695",
       "previewPipelineAlready": "4e7c6aa89a018d9f",
@@ -38405,7 +38438,10 @@
     "rolling": "63fbb88660d663c8",
     "saveFailed": "bfb88574f18e5ce1",
     "saved": "544f668e5afe09d9",
+    "searchAllFolders": "226fd0e51f770b0b",
+    "searchAllFoldersPlaceholder": "edd1bacc0ee54fff",
     "searchPlaceholder": "70fa5884512faca2",
+    "searchThisFolder": "ab7db04c96526507",
     "section": {
       "definition": "9813fafb098c2180",
       "definitionEmpty": "ed2265cd7a9616e5",

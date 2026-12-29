@@ -58,8 +58,12 @@ pub struct Model {
     pub historical: bool,
     /// When a different detection last joined the case while someone was working it.
     pub last_detection_at: Option<i64>,
-    /// Who resolved it, or `SYSTEM_USER_EMAIL`; NULL while open or "not recorded".
+    /// `CaseVerdict` of the latest close; cleared on reopen.
+    pub verdict: Option<String>,
+    /// Who closed it last; the system user when the system did.
     pub resolved_by: Option<String>,
+    /// When a person first acted on the case; never cleared, so a reopen keeps it.
+    pub triaged_at: Option<i64>,
     /// A `ResolutionCause`, set by a person.
     pub resolve_cause: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
@@ -120,7 +124,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
             resolved_by: None,
+            triaged_at: None,
             resolve_cause: None,
             resolve_note: None,
             opening_alert_id: None,
@@ -168,7 +174,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
             resolved_by: None,
+            triaged_at: None,
             resolve_cause: None,
             resolve_note: None,
             opening_alert_id: None,

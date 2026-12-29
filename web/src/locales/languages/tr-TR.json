@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Seçili klasör için panolar yüklenemedi.",
+      "folderNotFound": "Bu klasör bulunamadı. Varsayılan klasör gösteriliyor.",
       "pleaseWait": "Lütfen bekleyin...",
       "copySuffix": "{title} - Kopya",
       "duplicatedSuccessfully": "Pano başarıyla çoğaltıldı.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Bu uyarı bir Security algılamasıdır. Sorgusu Sigma kuralından derlenir; bu nedenle kural, akış ve zamanlama, kuralı ve sorguyu uyumlu tutan Security bölümünde düzenlenir.",
-      "open": "Security'de düzenle"
+      "open": "Security'de düzenle",
+      "runsInSecurity": "Güvenlik algılamaları için çalıştırmalar Güvenlik bölümündedir.",
+      "openRuns": "Güvenlik'te Aç"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} dakika | {count} dakika",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün"
-    }
+    },
+    "searchAllFoldersPlaceholder": "Tüm klasörlerde SLO veya etiket ara",
+    "searchThisFolder": "Bu klasör",
+    "searchAllFolders": "Tüm klasörler"
   },
   "solutionSwitcher": {
     "title": "Çözüm",

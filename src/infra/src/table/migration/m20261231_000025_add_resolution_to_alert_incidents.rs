@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Who closed an incident, and the cause and note they recorded; NULL is "not recorded".
+//! The cause and note a person recorded when closing an incident; NULL is "not recorded".
 
 use sea_orm_migration::prelude::*;
 
@@ -43,13 +43,9 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn columns() -> [(&'static str, ColumnDef); 3] {
+fn columns() -> [(&'static str, ColumnDef); 2] {
     let named = |name: &str| ColumnDef::new(Alias::new(name));
     [
-        (
-            "resolved_by",
-            named("resolved_by").string_len(256).null().to_owned(),
-        ),
         (
             "resolve_cause",
             named("resolve_cause").string_len(64).null().to_owned(),
@@ -90,8 +86,7 @@ mod tests {
             .join("\n");
         assert_eq!(
             postgres,
-            r#"ALTER TABLE "alert_incidents" ADD COLUMN "resolved_by" varchar(256) NULL
-ALTER TABLE "alert_incidents" ADD COLUMN "resolve_cause" varchar(64) NULL
+            r#"ALTER TABLE "alert_incidents" ADD COLUMN "resolve_cause" varchar(64) NULL
 ALTER TABLE "alert_incidents" ADD COLUMN "resolve_note" text NULL"#
         );
         let sqlite = columns()
@@ -136,9 +131,9 @@ ALTER TABLE "alert_incidents" ADD COLUMN "resolve_note" text NULL"#
         }
         let manager = SchemaManager::new(crate::db::get_orm_client_ddl().await);
         Migration.down(&manager).await.unwrap();
-        assert!(!manager.has_column(TABLE, "resolved_by").await.unwrap());
+        assert!(!manager.has_column(TABLE, "resolve_cause").await.unwrap());
         Migration.up(&manager).await.unwrap();
         Migration.up(&manager).await.unwrap();
-        assert!(manager.has_column(TABLE, "resolved_by").await.unwrap());
+        assert!(manager.has_column(TABLE, "resolve_cause").await.unwrap());
     }
 }

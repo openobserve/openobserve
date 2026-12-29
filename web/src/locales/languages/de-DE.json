@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "Fehler beim Laden der Dashboards für den ausgewählten Ordner.",
+      "folderNotFound": "Dieser Ordner wurde nicht gefunden. Der Standardordner wird angezeigt.",
       "pleaseWait": "Bitte warten...",
       "copySuffix": "{title} - Kopie",
       "duplicatedSuccessfully": "Dashboard erfolgreich dupliziert.",
@@ -15499,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "Dieser Alert ist eine Security-Erkennung. Seine Abfrage wird aus der Sigma-Regel kompiliert, daher werden Regel, Stream und Zeitplan in Security bearbeitet, damit Regel und Abfrage übereinstimmen.",
-      "open": "In Security bearbeiten"
+      "open": "In Security bearbeiten",
+      "runsInSecurity": "Läufe für Security-Erkennungen befinden sich unter Security.",
+      "openRuns": "In Security öffnen"
     },
     "form": {
       "warning": {
@@ -27137,7 +27140,10 @@
       "minutes": "{count} Minute | {count} Minuten",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage"
-    }
+    },
+    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
+    "searchThisFolder": "Dieser Ordner",
+    "searchAllFolders": "Alle Ordner"
   },
   "solutionSwitcher": {
     "title": "Lösung",
