@@ -691,14 +691,8 @@ impl Locker {
         let Ok(_turn) = tokio::time::timeout_at(deadline, queue.lock_owned()).await else {
             return Err(Error::Message(timed_out));
         };
-        if let Ok(Attempt::Acquired) = self.attempt().await {
-            return Ok(());
-        }
-
-        // Not a KV watch, which would leave a consumer on the server for every wait.
         let subject = format!("$KV.{}locker.{}", cfg.nats.prefix, self.bucket_key);
-        let client = get_nats_client().await;
-        let mut writes = client.subscribe(subject).await.map_err(|e| self.error(e))?;
+        let mut writes = None;
         let mut purged = 0;
         let mut purged_at = Instant::now();
         loop {
@@ -706,18 +700,24 @@ impl Locker {
                 Ok(Attempt::Acquired) => return Ok(()),
                 Ok(Attempt::Held(revision)) => (Error::Message(timed_out.clone()), revision),
                 Err(e) => {
-                    log::warn!("{e}, retrying");
+                    log::warn!("{e}");
                     (e, None)
                 }
             };
+            if let Some(writes) = &mut writes {
+                let pause = pause_after(held, purged, purged_at.elapsed());
+                let until = deadline.min(Instant::now() + pause);
+                if let Ok(revision) = tokio::time::timeout_at(until, next_purge(writes)).await {
+                    purged = revision;
+                    purged_at = Instant::now();
+                }
+            } else {
+                // Not a KV watch, which would leave a consumer on the server for every wait.
+                let subscribed = get_nats_client().await.subscribe(subject.clone()).await;
+                writes = Some(subscribed.map_err(|e| self.error(e))?);
+            }
             if Instant::now() >= deadline {
                 return Err(failure);
-            }
-            let pause = pause_after(held, purged, purged_at.elapsed());
-            let until = deadline.min(Instant::now() + pause);
-            if let Ok(revision) = tokio::time::timeout_at(until, next_purge(&mut writes)).await {
-                purged = revision;
-                purged_at = Instant::now();
             }
         }
     }
@@ -1783,6 +1783,64 @@ mod tests {
             err.contains("nats lock for key: /locker/failing, error: "),
             "{err}"
         );
+    }
+
+    #[tokio::test]
+    async fn native_a_first_attempt_that_fails_late_is_the_only_one() {
+        if !live_nats().await {
+            return;
+        }
+        let key = format!("/late/{}", ider::generate());
+        let mut holder = Locker::new(&key);
+        holder.lock(5).await.unwrap();
+        let (bucket, encoded) = stored_at(&holder).await;
+        let subject = format!("{}{encoded}", bucket.prefix);
+        let client = get_nats_client().await;
+        let reads = format!("$JS.API.DIRECT.GET.{}.{subject}", bucket.stream_name);
+        let mut reads = client.subscribe(reads).await.unwrap();
+        client.flush().await.unwrap();
+
+        let mut late = Locker::new(&key);
+        let mut late_lock = std::pin::pin!(late.lock(1));
+        tokio::select! {
+            biased;
+            _ = reads.next() => {}
+            _ = &mut late_lock => panic!("the key is held"),
+        }
+        // Not polled meanwhile, the attempt sees the answer to its read only after the deadline.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        holder.unlock().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let result = late_lock.await.map_err(|e| e.to_string());
+        let reads = count_messages(&mut reads).await;
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|e| e.contains("acquire timeout in 1s")),
+            "{result:?}"
+        );
+        assert_eq!(reads, 0, "a second attempt started");
+        holder.lock(1).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_a_wait_that_reaches_the_deadline_ends_without_another_attempt() {
+        if !live_nats().await {
+            return;
+        }
+        let mut waiter = Locker::new(&format!("/deadline/{}", ider::generate()));
+        let (bucket, encoded) = stored_at(&waiter).await;
+        // Free at the deadline, but not yet at the attempts before it.
+        let expires = now_micros() + 500_000;
+        let held = format!("another-holder:node:{expires}");
+        bucket.create(&encoded, held.into()).await.unwrap();
+        let err = waiter.lock(1).await.map_err(|e| e.to_string());
+        assert!(
+            err.as_ref()
+                .is_err_and(|e| e.contains("acquire timeout in 1s")),
+            "{err:?}"
+        );
+        assert!(waiter.try_lock().await.unwrap());
     }
 
     #[tokio::test]
