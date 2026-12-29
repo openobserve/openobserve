@@ -126,7 +126,7 @@ const moments = computed(() =>
     page: props.onCall.response,
     teamNameFor: props.onCall.teamNameFor,
     nameOf,
-    momentOf: props.live.momentOf,
+    untilOf: props.live.untilOf,
     earliest: props.earliest,
     now: props.live.now,
   }),

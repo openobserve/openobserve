@@ -42,7 +42,7 @@ export interface KeyMomentsInput {
   page: OnCallResponse | null;
   teamNameFor: (teamId: string | null) => string;
   nameOf: (email: string) => string;
-  momentOf: (us: number) => string;
+  untilOf: (us: number) => string;
   earliest: ChangeRow | null;
   /** The page's server clock, microseconds. */
   now: number;
@@ -103,12 +103,12 @@ const entryText = (t: TranslateFn, { sentence, text, message }: ActivityEntry): 
 
 /** The incident's story in a few lines, oldest first, ending now while it is open. */
 export function keyMoments(input: KeyMomentsInput): KeyMoment[] {
-  const { t, incident, events, nameOf, momentOf, earliest, now } = input;
+  const { t, incident, events, nameOf, untilOf, earliest, now } = input;
   // Without firings nothing else says when it began, so the opening stays.
   const told = events.filter(
     ({ type }) => !MINOR.has(type) || (type === "Created" && !input.triggers.length),
   );
-  const actions = incidentActivity({ t, incident, events: told, triggers: [], nameOf, momentOf });
+  const actions = incidentActivity({ t, incident, events: told, triggers: [], nameOf, untilOf });
   const moments: KeyMoment[] = [
     ...firingMoments(input),
     ...actions.map((entry) => ({

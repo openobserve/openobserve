@@ -32,7 +32,7 @@ const story = (over: Partial<KeyMomentsInput> = {}) =>
     page: null,
     teamNameFor: () => "Payments",
     nameOf: (email) => email.split("@")[0],
-    momentOf: String,
+    untilOf: (us) => `until ${us}`,
     earliest: null,
     now: NOW,
     ...over,
@@ -41,6 +41,16 @@ const lines = (moments: KeyMoment[]) =>
   moments.map(({ strong, text }) => [strong, text].filter(Boolean).join(" "));
 
 describe("keyMoments", () => {
+  it("tells a status update that names its next one", () => {
+    const next = FIRST + 2 * HOUR;
+    const update = event("status_update", 1, {
+      user_id: "ana@x.io",
+      message: "Rolling back.",
+      next_update_at: next,
+    });
+    expect(lines(story({ events: [update] }))[0]).toContain("Status update");
+  });
+
   it("tells the first firing, its page, each alert that joined, and now", () => {
     const moments = story({
       triggers: [
