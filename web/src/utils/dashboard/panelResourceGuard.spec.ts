@@ -131,6 +131,24 @@ describe("guardPanelResources", () => {
     expect(out.querySelector("#k")?.getAttribute("src")).toBe("/web/proxy.png?v=a");
   });
 
+  it("keeps literal percentages without hiding encoded proxy paths", () => {
+    const html = '<img id="ok" src="/web/a.png?v=50%25"><img id="bad" src="/%2570roxy/x?v=50%25">';
+    const out = guard(html, html);
+
+    expect(out.querySelector("#ok")?.getAttribute("src")).toBe("/web/a.png?v=50%25");
+    expect(out.querySelector("#bad")?.hasAttribute("src")).toBe(false);
+  });
+
+  it("checks SVG resource URLs containing parentheses before presentation attributes", () => {
+    const html =
+      '<svg><image href="https://other.example/(?v=x"/><use xlink:href="//other.example/(x"/><image href="/web/(a).png"/></svg>';
+    const out = guard(html, html);
+
+    expect(out.querySelector("image")?.hasAttribute("href")).toBe(false);
+    expect(out.querySelector("use")?.hasAttribute("xlink:href")).toBe(false);
+    expect(out.querySelectorAll("image")[1]?.getAttribute("href")).toBe("/web/(a).png");
+  });
+
   it("removes a URL whose value moved it off-origin", () => {
     const out = guard('<img src="o2qv">', '<img src="//evil.example/x">');
 

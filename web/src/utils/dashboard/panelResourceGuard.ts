@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { tokenize, TokenType } from "@csstools/css-tokenizer";
 import type { InjectionKey, Ref } from "vue";
 
 /** Variable types whose values come from a search run as the viewer, not from the panel author. */
@@ -27,23 +28,15 @@ const URL_ATTRS = new Set(["src", "poster", "background", "data", "href", "xlink
 
 const LINK_TAGS = new Set(["a", "area"]);
 
-const CSS_IDENT_CHAR = /^[A-Za-z0-9_-]$/;
+const CSS_RESOURCE_FUNCTIONS = new Set(["url", "src", "image-set", "-webkit-image-set", "image"]);
 
-const CSS_HEX = /^[0-9A-Fa-f]$/;
-
-const CSS_NEWLINE = /^[\n\r\f]$/;
-
-const CSS_WHITESPACE = /^[ \t\n\r\f]$/;
-
-// same-origin routes that fetch or redirect to a URL named in the request
 const STYLE_TAG = /<style/i;
 
+// Same-origin routes can fetch or redirect to a URL named in the request.
 const SERVER_FETCH_PATH = /(^|\/)(proxy\/|oauth\/authorize(?![\w-]))/i;
 
 /** Mask for `processVariableContent`: data variables print `token`, and each substitution calls `onUse`. */
 export type DataVariableMask = { types: string[]; token: string; onUse: () => void };
-
-type CssToken = { start: number; end: number; value: string; quoted: boolean };
 
 type VariablesData = { values?: { name?: string; type?: string }[] } | null | undefined;
 
@@ -96,23 +89,28 @@ export const fillMasked = (
   return { masked: masked ?? "", usesData };
 };
 
-/** For a panel that uses a data variable: drop every off-origin automatic load, and every off-origin link whose host is not in `template` (the panel with data variables masked). */
+/** Without the app’s DNS prefetch policy, a link can resolve a data-derived host before a click. */
 export const guardPanelResources = (
   filled: DocumentFragment,
   template: DocumentFragment,
   onRefusedEmbed?: (slot: HTMLElement) => void,
 ): void => {
-  const linkHosts = new Set(
-    Array.from(template.querySelectorAll("a, area")).flatMap((a) =>
-      ["href", "xlink:href"].map((name) => hostOf(a.getAttribute(name))),
-    ),
+  const prefetchOff = document.head.querySelector(
+    'meta[http-equiv="x-dns-prefetch-control"][content="off"]',
   );
+  const linkHosts = prefetchOff
+    ? null
+    : new Set(
+        Array.from(template.querySelectorAll("a, area")).flatMap((a) =>
+          ["href", "xlink:href"].map((name) => hostOf(a.getAttribute(name))),
+        ),
+      );
   filled.querySelectorAll("*").forEach((el) => guardElement(el, linkHosts, onRefusedEmbed));
 };
 
 const guardElement = (
   el: Element,
-  linkHosts: Set<string | null>,
+  linkHosts: Set<string | null> | null,
   onRefusedEmbed?: (slot: HTMLElement) => void,
 ): void => {
   const tag = el.localName.toLowerCase();
@@ -142,18 +140,18 @@ const guardAttribute = (
   el: Element,
   tag: string,
   attr: Attr,
-  linkHosts: Set<string | null>,
+  linkHosts: Set<string | null> | null,
 ): void => {
   const name = attr.name.toLowerCase();
   if (LINK_TAGS.has(tag) && (name === "href" || name === "xlink:href")) {
-    // a click is needed to follow a link, but the browser may resolve its host ahead of time
+    if (!linkHosts) return;
     const url = offOriginUrl(attr.value);
     if (url !== null && !linkHosts.has(new URL(url).host)) el.removeAttribute(attr.name);
+  } else if (URL_ATTRS.has(name)) {
+    if (offOriginUrl(attr.value) !== null) el.removeAttribute(attr.name);
   } else if (name === "style" || (el.namespaceURI === SVG_NS && attr.value.includes("("))) {
     const guarded = guardCss(attr.value);
     if (guarded !== attr.value) el.setAttribute(attr.name, guarded);
-  } else if (URL_ATTRS.has(name) && offOriginUrl(attr.value) !== null) {
-    el.removeAttribute(attr.name);
   }
 };
 
@@ -181,7 +179,10 @@ const offOriginUrl = (raw: string): string | null => {
 const reachesOtherHost = (url: URL): boolean => {
   let target = url.pathname + url.search;
   try {
-    for (let i = 0; i < 3; i++) target = decodeURIComponent(target);
+    for (let i = 0; i < 3 && target.includes("%"); i++) {
+      // A decoded literal percent must not prevent decoding other, nested escapes.
+      target = decodeURIComponent(target.replace(/%(?![a-f0-9]{2})/gi, "%25"));
+    }
   } catch {
     return true;
   }
@@ -209,108 +210,42 @@ const srcsetUrls = (srcset: string): string[] => {
   return urls;
 };
 
-/** Empty every off-origin URL in CSS text; every CSS string counts, since @import, image-set() and url() all load from one. */
 export const guardCss = (css: string): string => {
   let out = "";
   let last = 0;
-  for (const token of findCssUrls(css)) {
-    if (offOriginUrl(token.value) === null) continue;
-    out += css.slice(last, token.start) + (token.quoted ? '""' : "url()");
-    last = token.end;
+  let importing = false;
+  let declarationStart = true;
+  let customName = false;
+  let customProperty = false;
+  const functions: boolean[] = [];
+  for (const [type, , start, end, data] of tokenize({ css })) {
+    if (type === TokenType.Whitespace || type === TokenType.Comment) continue;
+    const boundary =
+      type === TokenType.Semicolon || type === TokenType.OpenCurly || type === TokenType.CloseCurly;
+    // A custom property can supply a quoted image-set candidate through var().
+    if (boundary) customProperty = false;
+    else if (customName && type === TokenType.Colon) customProperty = true;
+    customName = declarationStart && type === TokenType.Ident && data.value.startsWith("--");
+    declarationStart = boundary;
+
+    const inResource = functions.at(-1) ?? false;
+    if (type === TokenType.Function || type === TokenType.OpenParen) {
+      functions.push(
+        inResource ||
+          (type === TokenType.Function && CSS_RESOURCE_FUNCTIONS.has(data.value.toLowerCase())),
+      );
+    } else if (type === TokenType.CloseParen) {
+      functions.pop();
+    } else if (
+      type === TokenType.URL ||
+      (type === TokenType.String && (importing || inResource || customProperty))
+    ) {
+      if (offOriginUrl(data.value) !== null) {
+        out += css.slice(last, start) + (type === TokenType.String ? '""' : "url()");
+        last = end + 1;
+      }
+    }
+    importing = type === TokenType.AtKeyword && data.value.toLowerCase() === "import";
   }
   return last === 0 ? css : out + css.slice(last);
-};
-
-const findCssUrls = (css: string): CssToken[] => {
-  const tokens: CssToken[] = [];
-  let i = 0;
-  while (i < css.length) {
-    if (css.startsWith("/*", i)) {
-      const end = css.indexOf("*/", i + 2);
-      i = end < 0 ? css.length : end + 2;
-    } else if (css[i] === '"' || css[i] === "'") {
-      const str = readCssString(css, i);
-      tokens.push({ start: i, end: str.end, value: str.value, quoted: true });
-      i = str.end;
-    } else if (isIdentChar(css[i]) || css[i] === "\\") {
-      const ident = readCssIdent(css, i);
-      const url =
-        ident.name.toLowerCase() === "url" && css[ident.end] === "("
-          ? readUnquotedUrl(css, ident.end + 1)
-          : null;
-      if (url) tokens.push({ start: i, end: url.end, value: url.value, quoted: false });
-      i = Math.max(url?.end ?? ident.end, i + 1);
-    } else {
-      i++;
-    }
-  }
-  return tokens;
-};
-
-const isIdentChar = (ch: string): boolean => CSS_IDENT_CHAR.test(ch) || ch.charCodeAt(0) > 0x7f;
-
-const readCssEscape = (css: string, start: number): { char: string; end: number } => {
-  let i = start + 1;
-  if (i >= css.length) return { char: "�", end: i };
-  if (!CSS_HEX.test(css[i])) return { char: css[i], end: i + 1 };
-  let hex = "";
-  while (i < css.length && hex.length < 6 && CSS_HEX.test(css[i])) hex += css[i++];
-  if (css.startsWith("\r\n", i)) i += 2;
-  else if (CSS_WHITESPACE.test(css[i] ?? "")) i++;
-  const code = parseInt(hex, 16);
-  const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
-  return { char: valid ? String.fromCodePoint(code) : "�", end: i };
-};
-
-const readCssString = (css: string, start: number): { value: string; end: number } => {
-  const quote = css[start];
-  let value = "";
-  let i = start + 1;
-  while (i < css.length && css[i] !== quote && !CSS_NEWLINE.test(css[i])) {
-    if (css[i] !== "\\") {
-      value += css[i++];
-    } else if (CSS_NEWLINE.test(css[i + 1] ?? "")) {
-      i += css.startsWith("\r\n", i + 1) ? 3 : 2;
-    } else {
-      const esc = readCssEscape(css, i);
-      value += esc.char;
-      i = esc.end;
-    }
-  }
-  return { value, end: css[i] === quote ? i + 1 : i };
-};
-
-const readCssIdent = (css: string, start: number): { name: string; end: number } => {
-  let name = "";
-  let i = start;
-  while (i < css.length) {
-    if (isIdentChar(css[i])) {
-      name += css[i++];
-    } else if (css[i] === "\\" && !CSS_NEWLINE.test(css[i + 1] ?? "\n")) {
-      const esc = readCssEscape(css, i);
-      name += esc.char;
-      i = esc.end;
-    } else {
-      break;
-    }
-  }
-  return { name, end: i };
-};
-
-// a quoted argument makes url( an ordinary function, whose string the main scan already reads
-const readUnquotedUrl = (css: string, start: number): { value: string; end: number } | null => {
-  let i = start;
-  while (CSS_WHITESPACE.test(css[i] ?? "")) i++;
-  if (i >= css.length || css[i] === '"' || css[i] === "'") return null;
-  let value = "";
-  while (i < css.length && css[i] !== ")") {
-    if (css[i] === "\\" && !CSS_NEWLINE.test(css[i + 1] ?? "\n")) {
-      const esc = readCssEscape(css, i);
-      value += esc.char;
-      i = esc.end;
-    } else {
-      value += css[i++];
-    }
-  }
-  return { value: value.trim(), end: Math.min(i + 1, css.length) };
 };

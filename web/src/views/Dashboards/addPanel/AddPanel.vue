@@ -773,12 +773,12 @@ export default defineComponent({
       data: {},
     });
 
-    // Dashboard data for PanelEditor (includes dashboard config plus current panel/tab IDs)
     provide(
       GUARDED_DASHBOARD_KEY,
       computed(() => dashboardGuardsPanels(currentDashboardData.data)),
     );
 
+    // Dashboard data for PanelEditor (includes dashboard config plus current panel/tab IDs)
     const dashboardDataForPanelEditor = computed(() => ({
       ...currentDashboardData.data,
       dashboardId: route.query.dashboard,

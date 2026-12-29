@@ -41,6 +41,7 @@
     "verify:all": "npm run verify && npm run test:coverage:check"
   },
   "dependencies": {
+    "@csstools/css-tokenizer": "^4.0.0",
     "@esbuild-plugins/node-globals-polyfill": "^0.2.3",
     "@joakimono/echarts-extension-leaflet": "^1.1.0",
     "@openobserve/browser-logs": "0.4.3",

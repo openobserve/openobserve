@@ -224,6 +224,20 @@ describe("MarkdownRenderer", () => {
       expect(rendererElement.html()).toContain("Hello {{name}}");
     });
 
+    it("keeps expanded details when an unrelated variable changes", async () => {
+      wrapper = createWrapper({
+        markdownContent: "<details><summary>{{title}}</summary>More</details>",
+        variablesData: { title: "Logs", unrelated: "A" },
+      });
+
+      const details = wrapper.get("details").element as HTMLDetailsElement;
+      details.open = true;
+      await wrapper.setProps({ variablesData: { title: "Logs", unrelated: "B" } });
+
+      expect(wrapper.get("details").element).toBe(details);
+      expect(details.open).toBe(true);
+    });
+
     it("should update processed content when variables change", async () => {
       wrapper = createWrapper({
         markdownContent: "# {{title}}",

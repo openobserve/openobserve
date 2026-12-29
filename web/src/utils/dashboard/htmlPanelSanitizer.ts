@@ -128,7 +128,15 @@ const prefixSelectors = (rules: CSSRuleList, prefix: string): void => {
         })
         .join(", ");
       // a nested selector is not prefixed, and & or :has() can make it match outside the panel
-      for (let i = (rule.cssRules?.length ?? 0) - 1; i >= 0; i--) rule.deleteRule?.(i);
+      for (let i = (rule.cssRules?.length ?? 0) - 1; i >= 0; i--) {
+        // CSSOM also stores the parent’s declarations after a nested rule in cssRules.
+        if (
+          typeof CSSNestedDeclarations !== "undefined" &&
+          rule.cssRules?.[i] instanceof CSSNestedDeclarations
+        )
+          continue;
+        rule.deleteRule?.(i);
+      }
     } else if (rule?.cssRules) {
       // any grouping rule (@media, @supports, @layer, @container, ...) would otherwise apply page-wide
       prefixSelectors(rule.cssRules, prefix);

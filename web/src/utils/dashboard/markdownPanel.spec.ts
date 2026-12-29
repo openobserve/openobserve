@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import indexHtml from "../../../index.html?raw";
 import { marked } from "marked";
 import { renderMarkdownPanel } from "@/utils/dashboard/markdownPanel";
 import { sanitizeMarkdownPanel } from "@/utils/dashboard/markdownPanelSanitizer";
@@ -231,6 +232,25 @@ describe("renderMarkdownPanel resource guard", () => {
     );
 
     expect(out.querySelector("img")?.hasAttribute("src")).toBe(false);
+  });
+
+  it("keeps variable-host navigation when the app disables DNS prefetch", () => {
+    const page = new DOMParser().parseFromString(indexHtml, "text/html");
+    const meta = page.head.querySelector(
+      'meta[http-equiv="x-dns-prefetch-control"][content="off"]',
+    );
+    expect(meta).not.toBeNull();
+    document.head.append(meta!);
+    try {
+      const out = renderWith("[go](https://${cluster}.example.com/x)", [
+        { name: "cluster", type: "query_values", value: "west" },
+      ]);
+      const link = out.querySelector("a");
+      expect(link?.getAttribute("href")).toBe("https://west.example.com/x");
+      expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+    } finally {
+      meta!.remove();
+    }
   });
 
   it("drops a link whose host carries a value and keeps one whose query does", () => {

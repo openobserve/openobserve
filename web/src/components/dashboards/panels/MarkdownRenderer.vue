@@ -61,7 +61,8 @@ export default defineComponent({
     const contentRef = ref<HTMLElement | null>(null);
     const guardedDashboard = inject(GUARDED_DASHBOARD_KEY, null);
 
-    // the guarded fragment is the DOM that mounts; re-parsing serialized HTML could differ from it
+    // Compare against the previous output because interactions can change the mounted DOM.
+    let previousOutput: Node | undefined;
     watchEffect(
       () => {
         const fragment = renderMarkdownPanel(
@@ -73,7 +74,9 @@ export default defineComponent({
             guardAll: guardedDashboard?.value === true,
           },
         );
-        contentRef.value?.replaceChildren(fragment);
+        if (!contentRef.value || previousOutput?.isEqualNode(fragment)) return;
+        previousOutput = fragment.cloneNode(true);
+        contentRef.value.replaceChildren(fragment);
       },
       { flush: "post" },
     );
