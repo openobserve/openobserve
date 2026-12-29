@@ -420,8 +420,8 @@ interface OTableRowAction<TData = any> {
   (`<data-test>-item-<id>`) or an `ODropdownSub` in the menu (`<data-test>-menu`).
 - **A two-state action is one entry** (Enable/Disable, Block/Unblock): `label`, `icon`,
   `tone` and `shortcut` read the row. `tone: "destructive"` is for a non-delete action
-  that destroys or stops something (Cancel query, Disable); `"success"` for its
-  opposite (Enable). In the menu only destructive is coloured.
+  that destroys or stops something (Cancel query); a reversible Disable stays neutral.
+  `"success"` is for Enable. In the menu only destructive is coloured.
 - **Shortcuts.** Each inline button carries `data-row-action="<shortcut>"`; an action
   inside the menu keeps a hidden in-row proxy, so the row shortcuts reach it too.
 - **`loading(row)`** swaps the button for a spinner (data-test `<dataTest>-spinner`
