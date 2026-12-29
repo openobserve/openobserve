@@ -27,6 +27,7 @@ import DashboardQueryCancelPage from "./dashboardPages/dashboard-query-cancel";
 import DashboardPanelValidationPage from "./dashboardPages/dashboard-panel-validation";
 import DashboardListSearchPage from "./dashboardPages/dashboard-list-search";
 import DashboardTreemap from "./dashboardPages/dashboard-treemap.js";
+import DashboardHeatmap from "./dashboardPages/dashboard-heatmap.js";
 import DashboardLogsPanel from "./dashboardPages/dashboard-logs-panel.js";
 import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
 import DashboardFilter from "./dashboardPages/dashboard-filter";
@@ -44,6 +45,7 @@ import DashboardPanelLink from "./dashboardPages/dashboard-panel-link.js";
 import LogsVisualise from "./dashboardPages/visualise";
 import { DashboardPage } from "./dashboardPages/dashboardPage.js";
 import { DashboardSaveConflictPage } from "./dashboardPages/dashboard-save-conflict.js";
+import { DashboardAnnotationSourcesPage } from "./dashboardPages/dashboard-annotation-sources.js";
 import { ScheduledReportsDrawerPage } from "./dashboardPages/scheduledReportsDrawer.js";
 import { AlertsPage } from "./alertsPages/alertsPage.js";
 import CreateAlertFromSourceDialogPage from "./alertsPages/createAlertFromSourceDialogPage.js";
@@ -235,6 +237,7 @@ class PageManager {
     this.dashboardFavorites = new DashboardFavorites(page);
     this.dashboardPanelActions = new DashboardactionPage(page);
     this.dashboardTreemap = new DashboardTreemap(page);
+    this.dashboardHeatmap = new DashboardHeatmap(page);
     this.dashboardLogsPanel = new DashboardLogsPanel(page);
     this.dashboardPanelConfigs = new DashboardPanelConfigs(page);
     this.dashboardPanelEdit = new DashboardPanel(page);
@@ -276,6 +279,7 @@ class PageManager {
     this.logsVisualise = new LogsVisualise(page);
     this.dashboardPage = new DashboardPage(page);
     this.dashboardSaveConflict = new DashboardSaveConflictPage(page);
+    this.dashboardAnnotationSources = new DashboardAnnotationSourcesPage(page);
     this.scheduledReportsDrawer = new ScheduledReportsDrawerPage(page);
 
     // ===== EXISTING ALERTS PAGE OBJECT =====
