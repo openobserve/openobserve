@@ -1072,7 +1072,25 @@ async fn run_trigger(trace_id: &str, trigger: db::scheduler::Trigger) -> Result<
         db::scheduler::TriggerModule::TelemetryAdvisor => {
             super::telemetry_advisor::handle_triggers(trace_id, trigger).await
         }
+        db::scheduler::TriggerModule::EvalJob => handle_eval_job_triggers(trace_id, trigger).await,
     }
+}
+
+#[cfg(feature = "enterprise")]
+async fn handle_eval_job_triggers(
+    trace_id: &str,
+    trigger: db::scheduler::Trigger,
+) -> Result<(), anyhow::Error> {
+    crate::llm_evaluations::eval_jobs::trigger::handle_trigger(trace_id, trigger).await
+}
+
+/// No build without enterprise creates eval job rows.
+#[cfg(not(feature = "enterprise"))]
+async fn handle_eval_job_triggers(
+    _trace_id: &str,
+    trigger: db::scheduler::Trigger,
+) -> Result<(), anyhow::Error> {
+    anyhow::bail!("eval job {} needs an enterprise build", trigger.module_key)
 }
 
 /// The change row of a scheduler pausing what it runs.
