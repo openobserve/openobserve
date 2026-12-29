@@ -65,6 +65,7 @@ const live = {
   now: T0 + 60 * MINUTE,
   zone: "UTC",
   momentOf: (us: number) => `at ${us}`,
+  untilOf: (us: number) => `until ${us}`,
 } as unknown as IncidentLiveView;
 const onCallView = (over: Record<string, unknown> = {}) =>
   reactive({

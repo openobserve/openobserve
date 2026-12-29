@@ -22,7 +22,7 @@ import { firingAlertsQuery } from "@/services/alerts.queries";
 import type { IncidentAlert, IncidentWithAlerts } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
 import { FIRING_CLOCK_MS } from "@/utils/alerts/firingAlerts";
-import { incidentMoment, incidentSpan } from "@/utils/incidents/incidentOverview";
+import { incidentMoment, incidentSpan, incidentUntil } from "@/utils/incidents/incidentOverview";
 import {
   incidentLiveSummary,
   incidentLiveWords,
@@ -80,10 +80,11 @@ export function useIncidentLive(
 
   const zone = computed(() => incidentZone(store.state.timezone));
   const momentOf = (us: number) => incidentMoment(t, zone.value, us, now.value);
+  const untilOf = (us: number) => incidentUntil(t, zone.value, us, now.value);
   const spanOf = (fromUs: number, toUs: number) =>
     String(incidentSpan(t, zone.value, fromUs, toUs, now.value));
 
-  return reactive({ now, zone, rows, alertsNow, chip, momentOf, spanOf });
+  return reactive({ now, zone, rows, alertsNow, chip, momentOf, untilOf, spanOf });
 }
 
 export type IncidentLiveView = ReturnType<typeof useIncidentLive>;

@@ -94,7 +94,7 @@ export function useIncidentActivity(props: IncidentActivitySource) {
           events: events.data.value,
           triggers: props.triggers,
           nameOf,
-          momentOf: props.live.momentOf,
+          untilOf: props.live.untilOf,
           caseLocale: caseWords.value ? String(locale.value) : undefined,
         }),
   );

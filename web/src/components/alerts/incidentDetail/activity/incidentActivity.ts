@@ -39,7 +39,8 @@ export interface IncidentActivityInput {
   triggers: readonly IncidentAlert[];
   /** An email as the person's name. */
   nameOf: (email: string) => string;
-  momentOf: (us: number) => string;
+  /** A planned time, which may lie ahead. */
+  untilOf: (us: number) => string;
   /** Set once the Security messages are loaded; until then a case's own events keep their type names. */
   caseLocale?: string;
 }
@@ -130,7 +131,7 @@ type Line = Omit<ActivityEntry, "id" | "at" | "category" | "actor"> &
 
 /** What one event says; an event type this build does not know keeps its own name. */
 function lineOf(
-  { t, incident, nameOf, momentOf, caseLocale }: IncidentActivityInput,
+  { t, incident, nameOf, untilOf, caseLocale }: IncidentActivityInput,
   event: IncidentEvent,
   openedBy: Firing | null,
 ): Line {
@@ -342,7 +343,7 @@ function lineOf(
         text: by,
         message: words(data.message),
         details: next
-          ? [t("alerts.incidents.v8.activity.nextUpdate", { time: raw(momentOf(next)) })]
+          ? [t("alerts.incidents.v8.activity.nextUpdate", { time: raw(untilOf(next)) })]
           : [],
       };
     }

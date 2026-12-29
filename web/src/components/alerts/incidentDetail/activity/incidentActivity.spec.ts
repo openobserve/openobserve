@@ -18,6 +18,7 @@ import i18n, { loadSecurityMessages } from "@/locales";
 import type { IncidentAlert } from "@/services/incidents";
 import type { IncidentEvent } from "@/services/incidents.queries";
 import { raw, type TranslateFn } from "@/types/i18n";
+import { incidentUntil } from "@/utils/incidents/incidentOverview";
 import { hasCaseEvents, incidentActivity, type IncidentActivityInput } from "./incidentActivity";
 
 const t = i18n.global.t as unknown as TranslateFn;
@@ -46,7 +47,7 @@ const activity = (events: IncidentEvent[], over: Partial<IncidentActivityInput> 
     events,
     triggers: [],
     nameOf: (email) => (email === "ana@x.io" ? "Ana Lee" : email),
-    momentOf: (us) => new Date(us / 1000).toISOString(),
+    untilOf: (us) => String(incidentUntil(t, "UTC", us, T0)),
     ...over,
   });
 const only = (events: IncidentEvent[], over?: Partial<IncidentActivityInput>) => {
@@ -122,7 +123,7 @@ describe("incidentActivity", () => {
       title: "Status update",
       text: "By Ana Lee",
       message: "Rolling back.\nMore soon.",
-      details: ["Next update: 2026-12-09T17:03:00.000Z"],
+      details: ["Next update: 2026-12-09 17:03 · in 1h"],
       actor: "Ana Lee",
     });
   });

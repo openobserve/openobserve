@@ -88,6 +88,7 @@ export const liveOf = (extra: Partial<IncidentLiveView> = {}) =>
     alertsNow: null,
     chip: null,
     momentOf: (us: number) => raw(String(us)),
+    untilOf: (us: number) => raw(String(us)),
     spanOf: () => "",
     ...extra,
   }) as unknown as IncidentLiveView;
