@@ -12,7 +12,7 @@ name: Sister Enterprise Merge Gate
 on:
   # pull_request_target: the base copy of this file runs, and no PR code is checked out.
   pull_request_target:
-    types: [opened, reopened, synchronize, labeled, unlabeled, auto_merge_enabled]
+    types: [opened, reopened, synchronize, labeled, unlabeled, auto_merge_enabled, auto_merge_disabled]
   merge_group:
 
 concurrency:
@@ -21,7 +21,7 @@ concurrency:
 
 permissions:
   contents: read
-  statuses: read
+  statuses: write
   pull-requests: read
 
 jobs:
@@ -42,6 +42,7 @@ jobs:
           ENT_TOKEN: ${{ secrets.ORG_ADMIN_TOKEN }}
           OSS: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          AUTOMATIC: ${{ vars.PAIRED_LANDING_ENABLED == 'true' }}
           # refs/heads/gh-readonly-queue/main/pr-<number>-<sha>
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
         run: |
@@ -49,22 +50,28 @@ jobs:
           if [ -n "$QUEUE_REF" ]; then
             PR=${QUEUE_REF##*/pr-}; PR=${PR%%-*}
           fi
-          read -r HEAD_REPO BRANCH AUTHOR PAIRED HEAD_SHA < <(gh api "repos/$OSS/pulls/$PR" \
-            --jq '"\(.head.repo.full_name // "-") \(.head.ref) \(.user.login) \(any(.labels[]; .name == "paired-landing")) \(.head.sha)"')
+          read -r HEAD_REPO BRANCH AUTHOR HEAD_SHA BASE CREATED < <(gh api "repos/$OSS/pulls/$PR" \
+            --jq '"\(.head.repo.full_name // "-") \(.head.ref) \(.user.login) \(.head.sha) \(.base.ref) \(.created_at)"')
 
           # A fork branch is not a paired branch. Dependabot-triggered runs get no ORG_ADMIN_TOKEN.
           if [ "$HEAD_REPO" != "$OSS" ] || [ "$AUTHOR" = "dependabot[bot]" ]; then
-            if [ "$PAIRED" = true ]; then echo "::error::An external branch cannot be paired"; exit 1; fi
             echo "Not a paired branch; nothing to check."
             exit 0
           fi
 
-          if [ "$PAIRED" != true ]; then
-            PAIRED=$(gh api "repos/$OSS/commits/$HEAD_SHA/status?per_page=100" --jq 'any(.statuses[]; .context == "paired-landing")')
-          fi
           ENT=openobserve/o2-enterprise
-          # PR metadata survives branch deletion and squash merges. The newest same-repo PR wins.
-          export BRANCH PAIRED
-          GH_TOKEN="$ENT_TOKEN" gh pr list --repo "$ENT" --head "$BRANCH" --state all -L 100 \
-            --json state,headRefName,headRepository,createdAt,baseRefName |
-            node .github/scripts/paired-queue.cjs sister
+          # Use the same lookup to decide the gate and to remember the pairing on this head.
+          PRS=$(GH_TOKEN="$ENT_TOKEN" gh pr list --repo "$ENT" --head "$BRANCH" --state all -L 100 \
+            --json state,headRefName,headRepository,createdAt,closedAt,baseRefName)
+          export BRANCH CREATED
+          PAIRED=$(gh api "repos/$OSS/commits/$HEAD_SHA/status?per_page=100" --jq 'any(.statuses[]; .context == "paired-landing")')
+          if [ "$AUTOMATIC" = true ] && [ "$BASE" = main ] && [ "$PAIRED" = false ]; then
+            DETECTED=$(node .github/scripts/paired-queue.cjs detect <<<"$PRS")
+            if [ "$DETECTED" = true ]; then
+              gh api -X POST "repos/$OSS/statuses/$HEAD_SHA" --silent \
+                -f state=success -f context=paired-landing -f description="Require cross-build on this queue candidate"
+              PAIRED=true
+            fi
+          fi
+          export PAIRED
+          node .github/scripts/paired-queue.cjs sister <<<"$PRS"

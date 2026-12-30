@@ -12,6 +12,8 @@ on:
   # Workflows behind the required checks; keep in sync when a required check moves workflow.
   workflow_run:
     workflows:
+      - initiate_enterprise_build
+      - Sister Enterprise Merge Gate
       - CI gate
       - JS Licenses checker
       - Unit tests
@@ -52,6 +54,7 @@ jobs:
           OSS: ${{ github.repository }}
           ENT: openobserve/o2-enterprise
           GATE: sister-oss-merge-gate.yml
+          SISTER_EVENT: ${{ vars.PAIRED_LANDING_ENABLED == 'true' && github.event.workflow_run.name == 'Sister Enterprise Merge Gate' }}
           ACTION: ${{ github.event_name }}/${{ github.event.action }}
         run: |
           set -euo pipefail
@@ -74,11 +77,22 @@ jobs:
             exit 0
           fi
 
-          read -r RUN CONCLUSION < <(gh api "repos/$ENT/actions/workflows/$GATE/runs?head_sha=$ENT_SHA&event=pull_request_target&per_page=20" \
-            --jq '[.workflow_runs[] | select(.conclusion != "skipped")] | sort_by(.created_at) | last
-                  | if . == null then "- -" else "\(.id) \(.conclusion // .status)" end')
+          # A completion can arrive while the previous gate still holds an
+          # older intent snapshot. Wait briefly on the public runner and refresh it.
+          for _ in {1..12}; do
+            read -r RUN CONCLUSION < <(gh api "repos/$ENT/actions/workflows/$GATE/runs?head_sha=$ENT_SHA&event=pull_request_target&per_page=20" \
+              --jq '[.workflow_runs[] | select(.conclusion != "skipped")] | sort_by(.created_at) | last
+                    | if . == null then "- -" else "\(.id) \(.conclusion // .status)" end')
+            case "$CONCLUSION" in
+              queued|in_progress|waiting|pending) sleep 5 ;;
+              *) break ;;
+            esac
+          done
+
           # A passed run must re-run whole: --failed has no failed jobs to pick up.
-          if [[ "$ACTION" == pull_request_target/* ]]; then
+          if [ "$SISTER_EVENT" = true ] && [ "$CONCLUSION" = success ]; then
+            WANT=success FLAG=""
+          elif [[ "$ACTION" == pull_request_target/* ]]; then
             WANT=success FLAG=""
           else
             WANT=failure FLAG="--failed"

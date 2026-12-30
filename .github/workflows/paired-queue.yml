@@ -20,6 +20,9 @@ jobs:
       github.event.workflow_run.event == 'merge_group' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency:
+      group: paired-queue-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -48,7 +51,6 @@ jobs:
                   pullRequest {
                     number headRepository { nameWithOwner } author { login }
                     headRef { target { ... on Commit { status { context(name:"paired-landing") { state } } } } }
-                    labels(first:100) { pageInfo { hasNextPage } nodes { name } }
                   }
                 } }
               }
@@ -62,8 +64,25 @@ jobs:
         run: |
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
             -f state=success -f context=ent-build-status-check -f description="Gate passed on unpaired PR heads"
-      - name: Generate dispatch token
+      - name: Claim one dispatch per active queue candidate
+        id: claim
         if: steps.group.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status?per_page=100")
+          if jq -e 'any(.statuses[]; .context == "ent-build-status-check" and .state == "pending"
+            and (.description == "Queue build dispatched" or .description == "o2-enterprise build running")
+            and (now - (.updated_at|fromdateiso8601) < 5400))' <<<"$current" >/dev/null; then
+            echo "Already validating $SHA"
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state=pending -f context=ent-build-status-check -f description="Queue build dispatched"
+          echo "send=true" >> "$GITHUB_OUTPUT"
+      - name: Generate dispatch token
+        if: steps.claim.outputs.send == 'true'
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -73,7 +92,7 @@ jobs:
           repositories: o2-enterprise
           permission-contents: write
       - name: Test the actual queue commit with landed Enterprise
-        if: steps.group.outputs.build == 'true'
+        if: steps.claim.outputs.send == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |

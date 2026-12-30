@@ -28,7 +28,6 @@ function needsBuild(branch, entries, expected) {
       !/^dependabot(\[bot\])?$/.test(pullRequest.author.login);
     external ||= !internal;
     if (internal) paired ||= Boolean(pullRequest.headRef.target.status.context);
-    paired ||= complete(pullRequest.labels).some((label) => label.name === 'paired-landing');
     if (pullRequest.number === Number(match[1])) {
       if (!expected || headCommit?.oid !== expected) throw Error('Queue commit changed');
       if (external && paired)
@@ -39,27 +38,50 @@ function needsBuild(branch, entries, expected) {
   throw Error('Queue candidate no longer present');
 }
 
-function sister(branch, paired, prs) {
-  if (paired && prs.length >= 100) throw Error('Incomplete sister history');
-  const matches = prs
+function matchesFor(branch, prs) {
+  return prs
     .filter(
       (pr) =>
         pr.headRefName === branch &&
         pr.headRepository?.nameWithOwner === 'openobserve/o2-enterprise',
     )
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  if (matches.some((pr) => pr.state === 'OPEN')) throw Error('Merge the open Enterprise PR first');
-  if (paired && (matches[0]?.state !== 'MERGED' || matches[0]?.baseRefName !== 'main')) {
+}
+
+// PR lifetimes survive head changes, deleted branches and failed queue entries.
+// Old, unrelated use of the same branch must not create a new pair.
+function peers(branch, prs, created) {
+  if (prs.length >= 100 || !Number.isFinite(Date.parse(created)))
+    throw Error('Incomplete pair history');
+  const peers = matchesFor(branch, prs).filter(
+    (pr) =>
+      pr.baseRefName === 'main' &&
+      (pr.state === 'OPEN' || Date.parse(pr.closedAt) >= Date.parse(created)),
+  );
+  if (peers.length > 1) throw Error('Ambiguous Enterprise sisters');
+  return peers;
+}
+
+function detect(branch, prs, created) {
+  return peers(branch, prs, created).length === 1;
+}
+
+function sister(branch, paired, prs, created) {
+  if (matchesFor(branch, prs).some((pr) => pr.state === 'OPEN'))
+    throw Error('Merge the open Enterprise PR first');
+  if (paired && peers(branch, prs, created)[0]?.state !== 'MERGED') {
     throw Error('The paired Enterprise PR must have merged into main');
   }
 }
 
-module.exports = { needsBuild, sister };
+module.exports = { needsBuild, sister, detect };
 
 if (require.main === module) {
   const data = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-  if (process.argv[2] === 'sister') {
-    sister(process.env.BRANCH, process.env.PAIRED === 'true', data);
+  if (process.argv[2] === 'detect') {
+    console.log(detect(process.env.BRANCH, data, process.env.CREATED));
+  } else if (process.argv[2] === 'sister') {
+    sister(process.env.BRANCH, process.env.PAIRED === 'true', data, process.env.CREATED);
   } else if (process.argv[2] === 'queue') {
     console.log(
       'build=' +

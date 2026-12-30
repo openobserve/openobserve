@@ -1,7 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { needsBuild: select, sister } = require('./paired-queue.cjs');
+const {
+  needsBuild: select,
+  sister: checkSister,
+  detect: detectPair,
+} = require('./paired-queue.cjs');
 
+const created = '2026-12-20T00:00:00Z';
+const sister = (b, m, p) => checkSister(b, m, p, created);
+const detect = (b, p) => detectPair(b, p, created);
 const needsBuild = (ref, entries) => select(ref, entries, 'abc');
 const connection = (nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
 const entry = (number, paired = false) => ({
@@ -11,8 +18,7 @@ const entry = (number, paired = false) => ({
     number,
     headRepository: { nameWithOwner: 'openobserve/openobserve' },
     author: { login: 'alice' },
-    headRef: { target: { status: { context: null } } },
-    labels: connection(paired ? [{ name: 'paired-landing' }] : []),
+    headRef: { target: { status: { context: paired ? { state: 'SUCCESS' } : null } } },
   },
 });
 const branch = 'gh-readonly-queue/main/pr-2-abc123';
@@ -25,13 +31,13 @@ test('include pairs earlier in a speculative queue group', () => {
   assert.equal(needsBuild(branch, connection([entry(2), entry(3, true)])), false);
 });
 test('missing members, incomplete pages and unknown refs cannot synthesize success', () => {
-  const labels = entry(2);
-  labels.pullRequest.labels.pageInfo.hasNextPage = true;
+  const incomplete = entry(2);
+  incomplete.pullRequest.headRef = null;
   for (const list of [
     null,
     connection([]),
     connection([entry(1)]),
-    connection([labels]),
+    connection([incomplete]),
     { ...connection([entry(2)]), pageInfo: { hasNextPage: true } },
   ]) {
     assert.throws(() => needsBuild(branch, list));
@@ -41,6 +47,7 @@ test('missing members, incomplete pages and unknown refs cannot synthesize succe
 test('an explicit pair requires a merged same-repo main sister', () => {
   const pr = {
     state: 'MERGED',
+    closedAt: '2026-12-22T00:00:00Z',
     baseRefName: 'main',
     headRefName: 'work',
     headRepository: { nameWithOwner: 'openobserve/o2-enterprise' },
@@ -63,7 +70,7 @@ test('an explicit pair requires a merged same-repo main sister', () => {
   assert.throws(() => sister('work', false, [{ ...pr, state: 'OPEN' }]));
 });
 
-test('commit opt-in survives label removal and out-of-order entries', () => {
+test('automatic commit marker survives out-of-order entries', () => {
   const marked = entry(1);
   marked.pullRequest.headRef.target.status.context = { state: 'SUCCESS' };
   assert.equal(needsBuild(branch, connection([entry(2), marked])), true);
@@ -84,4 +91,41 @@ test('reject stale queue commits and keep external code out of cross-builds', ()
     assert.equal(needsBuild(branch, connection([external, entry(2)])), false);
     assert.throws(() => needsBuild(branch, connection([external, entry(2, true)])));
   }
+});
+
+test('pair detection needs no label ignores unrelated branches and previously closed pairs', () => {
+  const pr = {
+    state: 'OPEN',
+    headRefName: 'work',
+    baseRefName: 'main',
+    headRepository: { nameWithOwner: 'openobserve/o2-enterprise' },
+  };
+  assert.equal(detect('work', [pr]), true);
+  for (const patch of [
+    { state: 'CLOSED' },
+    { state: 'MERGED' },
+    { headRepository: null },
+    { headRefName: 'other' },
+    { baseRefName: 'release' },
+  ]) {
+    assert.equal(detect('work', [{ ...pr, ...patch }]), false);
+  }
+  assert.equal(detect('work', []), false);
+  assert.throws(() => detect('work', Array(100).fill(pr)));
+});
+
+test('a new head after a dequeue remembers the exact sister lifetime', () => {
+  const pr = {
+    state: 'MERGED',
+    closedAt: '2026-12-22T00:00:00Z',
+    headRefName: 'work',
+    baseRefName: 'main',
+    headRepository: { nameWithOwner: 'openobserve/o2-enterprise' },
+  };
+  const old = { ...pr, closedAt: '2026-12-01T00:00:00Z' };
+  assert.equal(detect('work', [pr]), true);
+  assert.equal(detect('work', [old]), false);
+  assert.doesNotThrow(() => sister('work', true, [pr, old]));
+  assert.throws(() => sister('work', true, [{ ...pr, state: 'CLOSED' }, old]));
+  assert.throws(() => detect('work', [pr, pr]));
 });

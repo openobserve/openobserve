@@ -26,15 +26,8 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           LABELED: ${{ github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'ready-for-ci') }}
           DRAFT: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.draft == true }}
-          PAIRED: ${{ vars.PAIRED_LANDING_ENABLED == 'true' && github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'paired-landing') }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # Keep the opt-in on the commit. Removing a label after Enterprise lands
-          # must never downgrade this head to the ordinary queue shortcut.
-          if [ "$PAIRED" = true ]; then
-            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
-              -f state=success -f context=paired-landing -f description="Require queue build for this head"
-          fi
           if [ "$DRAFT" = "true" ]; then
             STATE=pending; DESC="Draft PR: paid CI does not run until it is marked ready for review."
           elif [ "$LABELED" = "true" ]; then
@@ -49,8 +42,10 @@ jobs:
           # a fork PR cannot be built there. Report it as passed in both cases so a required check cannot deadlock the queue.
           # The default-branch queue workflow owns this status during the paired pilot.
           if [ "${{ github.event_name }}" = "merge_group" ] && [ "${{ vars.PAIRED_LANDING_ENABLED == 'true' }}" = "true" ]; then
-            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
-              -f state=pending -f context=ent-build-status-check -f description="Waiting for queue validation"
+            if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+                -f state=pending -f context=ent-build-status-check -f description="Waiting for queue validation"
+            fi
             exit 0
           fi
           if [ "${{ github.event_name }}" = "merge_group" ] || [ "${{ github.event.pull_request.head.repo.fork }}" = "true" ]; then
