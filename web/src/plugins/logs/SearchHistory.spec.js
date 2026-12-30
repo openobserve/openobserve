@@ -224,6 +224,17 @@ describe("SearchHistory Component", () => {
       await new Promise((resolve) => setTimeout(resolve, 150)); // Wait for async operations
       expect(wrapper.vm.isLoading).toBe(false);
     });
+
+    it("keeps a persistent loadError state on fetch failure and clears it on retry", async () => {
+      searchService.get_history.mockRejectedValueOnce(new Error("Network error"));
+      await wrapper.vm.fetchSearchHistory();
+      expect(wrapper.vm.isLoading).toBe(false);
+      expect(wrapper.vm.loadError).toBe(true);
+
+      searchService.get_history.mockResolvedValueOnce({ data: { hits: [] } });
+      await wrapper.vm.fetchSearchHistory();
+      expect(wrapper.vm.loadError).toBe(false);
+    });
   });
 
   describe("Organization", () => {
