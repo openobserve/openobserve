@@ -14,6 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 mod index;
+#[cfg(test)]
+mod index_answers_tests;
 mod plan;
 mod redaction;
 mod scan;

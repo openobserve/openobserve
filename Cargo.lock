@@ -11413,6 +11413,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlparser",
+ "tantivy_utils",
  "tokio",
  "tonic",
  "tracing",

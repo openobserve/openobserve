@@ -22,6 +22,7 @@ use std::{
 };
 
 pub use condition::Condition;
+use config::meta::inverted_index::IndexOptimizeMode;
 pub(crate) use config::meta::inverted_index::{like_contains_term, like_substring};
 use datafusion::{arrow::datatypes::SchemaRef, physical_plan::PhysicalExpr};
 use hashbrown::HashSet;
@@ -122,6 +123,18 @@ impl IndexCondition {
             })
     }
 
+    /// Fields whose own index terms the conditions read; a full text search reads `_all` instead.
+    pub fn get_term_fields(&self) -> HashSet<String> {
+        let fields = self.conditions.iter().map(Condition::get_term_fields);
+        fields.flatten().collect()
+    }
+
+    /// Removes each condition that reads the terms of one of `fields`.
+    pub fn remove_conditions_on(&mut self, fields: &HashSet<String>) {
+        self.conditions
+            .retain(|condition| condition.get_term_fields().is_disjoint(fields));
+    }
+
     pub fn get_schema_projection(&self, schema: SchemaRef) -> Vec<usize> {
         let fields = self.get_schema_fields();
         let mut projection = Vec::with_capacity(fields.len());
@@ -160,6 +173,27 @@ impl IndexCondition {
         self.conditions
             .iter()
             .all(|condition| condition.can_remove_filter() && condition.is_exact())
+    }
+
+    /// Fields in which a NULL or `""` row makes the index answer for `mode` differ from SQL.
+    /// `None` when checking fields can't settle it.
+    pub fn null_sensitive_fields(
+        &self,
+        mode: Option<&IndexOptimizeMode>,
+    ) -> Option<HashSet<String>> {
+        let mut fields = HashSet::new();
+        for condition in self.conditions.iter().filter(|c| !c.is_exact()) {
+            if !condition.add_compared_fields(&mut fields) {
+                return None;
+            }
+        }
+        let grouped = mode.map(IndexOptimizeMode::referenced_fields);
+        fields.extend(grouped.into_iter().flatten());
+        fields.retain(|field| {
+            let mut conditions = self.conditions.iter();
+            !conditions.any(|condition| condition.requires_value(field))
+        });
+        Some(fields)
     }
 
     // use for simple distinct optimization
@@ -274,6 +308,123 @@ mod tests {
 
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
         assert!(!index_condition.is_condition_all());
+    }
+
+    #[test]
+    fn test_remove_conditions_on() {
+        let equal = |field: &str| Condition::Equal(field.into(), "x".into());
+        let either = Condition::Or(vec![equal("b"), Condition::Not(Box::new(equal("a")))]);
+        let like = Condition::Like {
+            field: "a".into(),
+            value: "x".into(),
+        };
+        let mut condition = IndexCondition {
+            conditions: vec![
+                equal("a"),
+                equal("b"),
+                either,
+                like.clone(),
+                Condition::All(),
+            ],
+            fts_fields: vec!["a".into()],
+        };
+        let field = |name: &str| HashSet::from([name.to_string()]);
+        assert_eq!(condition.get_term_fields(), &field("a") | &field("b"));
+
+        condition.remove_conditions_on(&HashSet::new());
+        assert_eq!(condition.conditions.len(), 5);
+        condition.remove_conditions_on(&field("a"));
+        assert_eq!(
+            condition.conditions,
+            vec![equal("b"), like, Condition::All()]
+        );
+    }
+
+    #[test]
+    fn test_null_sensitive_fields() {
+        let equal = |field: &str, value: &str| Condition::Equal(field.into(), value.into());
+        let not_equal = Condition::NotEqual("a".into(), "x".into());
+        let not_empty = Condition::NotEqual("a".into(), "".into());
+        let not_in = |values: &[&str]| {
+            let values = values.iter().map(|value| value.to_string()).collect();
+            Condition::In("a".into(), values, true)
+        };
+        let str_match = |value: &str| Condition::StrMatch("a".into(), value.into(), true);
+        let group = |fields: &[&str]| {
+            let fields = fields.iter().map(|field| field.to_string()).collect();
+            Some(IndexOptimizeMode::SimpleTopN(fields, 10, false))
+        };
+        let count = Some(IndexOptimizeMode::SimpleCount);
+        let fuzzy = Condition::FuzzyMatchAll("err".into(), 1);
+        // conditions, mode, sensitive fields
+        let cases = [
+            (vec![equal("a", "x")], count.clone(), Some(vec![])),
+            (vec![equal("a", "")], count.clone(), Some(vec!["a"])),
+            (vec![not_equal.clone()], None, Some(vec!["a"])),
+            // SQL drops both NULL and `""` here, as the index does
+            (vec![not_empty.clone()], count.clone(), Some(vec![])),
+            (vec![not_empty.clone()], group(&["a", "b"]), Some(vec!["b"])),
+            (vec![not_in(&["x", ""])], group(&["a"]), Some(vec![])),
+            (vec![not_in(&["x", "y"])], count.clone(), Some(vec!["a"])),
+            // every branch needs a value in `a`, and only one needs one in `b`
+            (
+                vec![Condition::Or(vec![
+                    not_empty.clone(),
+                    Condition::And(vec![equal("a", "x"), equal("b", "x")]),
+                ])],
+                group(&["a", "b"]),
+                Some(vec!["b"]),
+            ),
+            // the planner splits a short NOT IN ('x', '')
+            (
+                vec![not_equal.clone(), not_empty.clone()],
+                count.clone(),
+                Some(vec![]),
+            ),
+            (
+                vec![Condition::Not(Box::new(not_empty))],
+                count.clone(),
+                Some(vec!["a"]),
+            ),
+            (
+                vec![equal("b", "x"), not_equal.clone()],
+                count.clone(),
+                Some(vec!["a"]),
+            ),
+            (
+                vec![Condition::Not(Box::new(Condition::Or(vec![
+                    equal("a", "x"),
+                    equal("b", "x"),
+                ])))],
+                count.clone(),
+                Some(vec!["a", "b"]),
+            ),
+            (vec![fuzzy.clone()], count.clone(), Some(vec![])),
+            (vec![Condition::Not(Box::new(fuzzy))], count, None),
+            (vec![Condition::All()], group(&["a"]), Some(vec!["a"])),
+            // the filter already drops NULL and `""` from the group key
+            (vec![equal("a", "x")], group(&["a", "b"]), Some(vec!["b"])),
+            (vec![str_match("x")], group(&["a"]), Some(vec![])),
+            (vec![str_match("")], group(&["a"]), Some(vec!["a"])),
+            (
+                vec![Condition::Or(vec![equal("a", "x"), equal("b", "x")])],
+                group(&["a"]),
+                Some(vec!["a"]),
+            ),
+        ];
+        for (conditions, mode, expected) in cases {
+            let condition = IndexCondition {
+                conditions,
+                ..Default::default()
+            };
+            let expected: Option<HashSet<String>> =
+                expected.map(|fields| fields.into_iter().map(String::from).collect());
+            assert_eq!(
+                condition.null_sensitive_fields(mode.as_ref()),
+                expected,
+                "{condition:?} {mode:?}"
+            );
+        }
     }
 
     #[test]
