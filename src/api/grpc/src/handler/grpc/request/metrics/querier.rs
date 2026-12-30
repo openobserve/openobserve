@@ -17,7 +17,6 @@ use std::{collections::HashMap, pin::Pin};
 
 use config::{meta::stream::StreamType, metrics};
 use futures::Stream;
-use infra::errors;
 use opentelemetry::global;
 use promql_service::search as SearchService;
 use search_service::{QueryRegistration, SEARCH_SERVER};
@@ -68,7 +67,7 @@ impl Metrics for MetricsQuerier {
             metrics::GRPC_INCOMING_REQUESTS
                 .with_label_values(&["/metrics/query", "500", org_id, stream_type, "", ""])
                 .inc();
-            error_status(err)
+            err.to_internal_status()
         })?;
 
         let time = start.elapsed().as_secs_f64();
@@ -115,7 +114,7 @@ impl Metrics for MetricsQuerier {
             if let Err(e) = result {
                 log::error!("[gRPC:metrics:data] get data error: req:{req:?}, error:{e:?}");
                 // a stream that just ends reads as complete; the send fails only if the reader left
-                let _ = tx.send(Err(error_status(e))).await;
+                let _ = tx.send(Err(e.to_internal_status())).await;
             }
         });
 
@@ -156,15 +155,6 @@ fn register_follower(
         job.trace_id = registration.tracker().query_id().to_string();
     }
     (req, registration)
-}
-
-fn error_status(err: errors::Error) -> Status {
-    let message = if let errors::Error::ErrorCode(code) = err {
-        code.to_json()
-    } else {
-        err.to_string()
-    };
-    Status::internal(message)
 }
 
 fn query_and_trace_id(req: &MetricsQueryRequest) -> Result<(&MetricsQueryStmt, String), Status> {
