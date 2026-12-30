@@ -1040,6 +1040,27 @@ fn native_login_refused(user_id: &str, user: &User) -> bool {
     }
 }
 
+/// Whether the login switches end `email`'s app sessions; SSO people keep theirs. [strong: reads]
+pub async fn app_session_refused(email: &str) -> Result<bool, infra::errors::Error> {
+    #[cfg(feature = "enterprise")]
+    {
+        let dex = get_dex_config();
+        if dex.native_login_enabled && !dex.root_only_login {
+            return Ok(false);
+        }
+        let user = infra::table::users::find_by_email(email).await?;
+        Ok(user.is_some_and(|user| {
+            !user.user_type.is_external()
+                && (!dex.native_login_enabled || !is_root_user(&user.email.to_lowercase()))
+        }))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = email;
+        Ok(false)
+    }
+}
+
 fn user_route_response(
     user: User,
     user_id: &str,
