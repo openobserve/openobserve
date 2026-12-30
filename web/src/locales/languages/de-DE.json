@@ -19116,6 +19116,14 @@
     "success": "ERFOLG",
     "applyPendingFilters": "Ausstehende Filter anwenden und Traces suchen",
     "backToTraces": "Zurück zu Traces",
+    "traceNotFoundState": {
+      "title": "Trace nicht gefunden",
+      "description": "Für Trace {traceId} wurden in diesem Stream und Zeitraum keine Spans gefunden."
+    },
+    "traceLoadErrorState": {
+      "title": "Dieser Trace konnte nicht geladen werden",
+      "description": "Beim Laden von Trace {traceId} ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
+    },
     "loadingTrace": "Wird geladen...",
     "traceId": "Trace-ID",
     "copyTraceId": "Trace-ID kopieren",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Anwenden & Suchen (ungleich)",
     "timestamp": "Zeitstempel",
     "noErrorPresent": "Kein Fehler für diesen Span vorhanden",
+    "noErrorMessageRecorded": "Für diesen Span wurde keine Fehlermeldung aufgezeichnet",
     "noEventsPresent": "Keine Ereignisse für diesen Span",
     "noLinksPresent": "Keine Links für diesen Span",
     "loadingTraceDag": "Trace-DAG wird geladen...",
     "exceptionsWithCount": "Ausnahmen ({count})",
+    "errorEventsWithCount": "Fehlerereignisse ({count})",
+    "eventLabel": "Ereignis",
     "typeLabel": "Typ:",
     "messageLabel": "Nachricht:",
     "escapedLabel": "Entkommen:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filter hinzugefügt: {field} {operator} '{value}'",
       "timeline": "Zeitleiste",
       "serviceMap": "Dienstkarte",
-      "traceNotFound": "Trace {traceId} nicht gefunden",
+      "traceNotFound": "Trace nicht gefunden: {traceId}",
       "spanNotFound": "Span {spanId} im Trace nicht gefunden",
       "unknownOperation": "Unbekannte Operation",
       "unknownService": "Unbekannter Dienst",

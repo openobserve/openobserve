@@ -19111,6 +19111,14 @@
     "success": "成功",
     "applyPendingFilters": "套用待處理的篩選條件並搜尋追蹤",
     "backToTraces": "返回追蹤",
+    "traceNotFoundState": {
+      "title": "找不到追蹤",
+      "description": "在此串流與時間範圍內，找不到追蹤 {traceId} 的 Span。"
+    },
+    "traceLoadErrorState": {
+      "title": "無法載入此追蹤",
+      "description": "載入追蹤 {traceId} 時發生錯誤。請稍後再試。"
+    },
     "loadingTrace": "載入中...",
     "traceId": "Trace ID",
     "copyTraceId": "複製 Trace ID",
@@ -19142,10 +19150,13 @@
     "applyAndSearchNotEquals": "套用並搜尋（不等於）",
     "timestamp": "時間戳記",
     "noErrorPresent": "此 span 無錯誤",
+    "noErrorMessageRecorded": "此 Span 未記錄錯誤訊息",
     "noEventsPresent": "此 Span 沒有事件",
     "noLinksPresent": "此 Span 沒有連結",
     "loadingTraceDag": "正在載入追蹤 DAG...",
     "exceptionsWithCount": "例外狀況 ({count})",
+    "errorEventsWithCount": "錯誤事件（{count}）",
+    "eventLabel": "事件",
     "typeLabel": "類型：",
     "messageLabel": "訊息：",
     "escapedLabel": "已跳脫：",
@@ -19622,7 +19633,7 @@
       "filterAdded": "已新增篩選條件：{field} {operator} '{value}'",
       "timeline": "時間軸",
       "serviceMap": "服務地圖",
-      "traceNotFound": "找不到追蹤 {traceId}",
+      "traceNotFound": "找不到追蹤：{traceId}",
       "spanNotFound": "在追蹤中找不到 Span {spanId}",
       "unknownOperation": "未知操作",
       "unknownService": "未知服務",

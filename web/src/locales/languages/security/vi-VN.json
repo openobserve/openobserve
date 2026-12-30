@@ -469,6 +469,7 @@
       "eyebrow": "Vụ việc",
       "refresh": "Làm mới",
       "loadError": "Không thể tải vụ việc",
+      "statusCountsFailed": "Không thể tải một số số đếm trạng thái.",
       "openError": "Không thể mở vụ việc",
       "hiddenAlerts": "{n} lần kích hoạt từ cảnh báo phi bảo mật trong vụ việc này đang bị ẩn | {n} lần kích hoạt từ cảnh báo phi bảo mật trong vụ việc này đang bị ẩn",
       "noSecurityAlerts": "Vụ việc này được mở bởi các cảnh báo không phải phát hiện bảo mật, nên chúng không được hiển thị ở đây",
@@ -922,7 +923,8 @@
         "mttaHint": "Thời gian từ khi mở vụ việc đến hành động đầu tiên của một người: xác nhận, phân công, bình luận hoặc đóng. Trung vị trong 7 ngày qua.",
         "mttrHint": "Thời gian từ khi mở vụ việc đến khi đóng. Trung vị trong 7 ngày qua.",
         "detail": "p90 {p90}, trung bình {mean}, trên {n} vụ việc. | p90 {p90}, trung bình {mean}, trên {n} vụ việc.",
-        "excluded": "Không tính các vụ việc tạo hồi tố, đã gộp và đóng tự động."
+        "excluded": "Không tính các vụ việc tạo hồi tố, đã gộp và đóng tự động.",
+        "loadFailed": "Không thể tải MTTA và MTTR."
       }
     },
     "mitrePage": {

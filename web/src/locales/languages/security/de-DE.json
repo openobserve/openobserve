@@ -469,6 +469,7 @@
       "eyebrow": "Fall",
       "refresh": "Aktualisieren",
       "loadError": "Fälle konnten nicht geladen werden",
+      "statusCountsFailed": "Einige Statuszählungen konnten nicht geladen werden.",
       "openError": "Der Fall konnte nicht geöffnet werden",
       "hiddenAlerts": "{n} Auslösung von Nicht-Sicherheits-Alarmen ist in diesem Fall ausgeblendet | {n} Auslösungen von Nicht-Sicherheits-Alarmen sind in diesem Fall ausgeblendet",
       "noSecurityAlerts": "Dieser Fall wurde von Alarmen geöffnet, die keine Sicherheitserkennungen sind, daher werden sie hier nicht angezeigt",
@@ -922,7 +923,8 @@
         "mttaHint": "Zeit von der Eröffnung eines Falls bis zur ersten Aktion einer Person: Bestätigung, Zuweisung, Kommentar oder Schließen. Median der letzten 7 Tage.",
         "mttrHint": "Zeit von der Eröffnung eines Falls bis zu seinem Schließen. Median der letzten 7 Tage.",
         "detail": "p90 {p90}, Mittelwert {mean}, über {n} Fall. | p90 {p90}, Mittelwert {mean}, über {n} Fälle.",
-        "excluded": "Rückwirkend erstellte, zusammengeführte und automatisch geschlossene Fälle sind nicht enthalten."
+        "excluded": "Rückwirkend erstellte, zusammengeführte und automatisch geschlossene Fälle sind nicht enthalten.",
+        "loadFailed": "MTTA und MTTR konnten nicht geladen werden."
       }
     },
     "mitrePage": {

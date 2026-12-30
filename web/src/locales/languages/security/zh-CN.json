@@ -469,6 +469,7 @@
       "eyebrow": "案例",
       "refresh": "刷新",
       "loadError": "无法加载案例",
+      "statusCountsFailed": "部分状态计数无法加载。",
       "openError": "无法打开案例",
       "hiddenAlerts": "此案例中已隐藏 {n} 条来自非安全告警的触发记录 | 此案例中已隐藏 {n} 条来自非安全告警的触发记录",
       "noSecurityAlerts": "此案例由非安全检测的告警创建，因此这些告警不在此处显示",
@@ -922,7 +923,8 @@
         "mttaHint": "从案例创建到有人首次处理（确认、分配、评论或关闭）的时间。过去 7 天的中位数。",
         "mttrHint": "从案例创建到关闭的时间。过去 7 天的中位数。",
         "detail": "p90 {p90}，平均 {mean}，共 {n} 个案例。 | p90 {p90}，平均 {mean}，共 {n} 个案例。",
-        "excluded": "不包括回溯创建、已合并和自动关闭的案例。"
+        "excluded": "不包括回溯创建、已合并和自动关闭的案例。",
+        "loadFailed": "MTTA 和 MTTR 无法加载。"
       }
     },
     "mitrePage": {

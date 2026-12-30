@@ -469,6 +469,7 @@
       "eyebrow": "Sprawa",
       "refresh": "Odśwież",
       "loadError": "Nie udało się wczytać spraw",
+      "statusCountsFailed": "Nie udało się załadować niektórych zliczeń statusów.",
       "openError": "Nie udało się otworzyć sprawy",
       "hiddenAlerts": "W tej sprawie ukryto {n} wyzwolenie z alertów niezwiązanych z bezpieczeństwem | W tej sprawie ukryto {n} wyzwoleń z alertów niezwiązanych z bezpieczeństwem",
       "noSecurityAlerts": "Ta sprawa została otwarta przez alerty, które nie są wykryciami bezpieczeństwa, więc nie są tutaj wyświetlane.",
@@ -922,7 +923,8 @@
         "mttaHint": "Czas od otwarcia przypadku do pierwszego działania osoby: potwierdzenia, przypisania, komentarza lub zamknięcia. Mediana z ostatnich 7 dni.",
         "mttrHint": "Czas od otwarcia przypadku do jego zamknięcia. Mediana z ostatnich 7 dni.",
         "detail": "p90 {p90}, średnia {mean}, z {n} przypadku. | p90 {p90}, średnia {mean}, z {n} przypadków.",
-        "excluded": "Przypadki utworzone wstecznie, scalone i zamknięte automatycznie są pominięte."
+        "excluded": "Przypadki utworzone wstecznie, scalone i zamknięte automatycznie są pominięte.",
+        "loadFailed": "Nie udało się załadować MTTA i MTTR."
       }
     },
     "mitrePage": {

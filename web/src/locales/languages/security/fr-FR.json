@@ -469,6 +469,7 @@
       "eyebrow": "Cas",
       "refresh": "Actualiser",
       "loadError": "Impossible de charger les cas",
+      "statusCountsFailed": "Certains décomptes de statut n'ont pas pu être chargés.",
       "openError": "Impossible d'ouvrir le cas",
       "hiddenAlerts": "{n} déclenchement d'alertes non liées à la sécurité dans ce cas est masqué | {n} déclenchements d'alertes non liées à la sécurité dans ce cas sont masqués",
       "noSecurityAlerts": "Ce cas a été ouvert par des alertes qui ne sont pas des détections de sécurité ; elles ne sont donc pas affichées ici",
@@ -922,7 +923,8 @@
         "mttaHint": "Délai entre l'ouverture d'un cas et la première action d'une personne : prise en charge, attribution, commentaire ou clôture. Médiane des 7 derniers jours.",
         "mttrHint": "Délai entre l'ouverture d'un cas et sa clôture. Médiane des 7 derniers jours.",
         "detail": "p90 {p90}, moyenne {mean}, sur {n} cas. | p90 {p90}, moyenne {mean}, sur {n} cas.",
-        "excluded": "Les cas rétroactifs, fusionnés et clôturés automatiquement sont exclus."
+        "excluded": "Les cas rétroactifs, fusionnés et clôturés automatiquement sont exclus.",
+        "loadFailed": "Le MTTA et le MTTR n'ont pas pu être chargés."
       }
     },
     "mitrePage": {
