@@ -716,6 +716,17 @@ pub async fn create_org(
         ));
     }
 
+    // Root already has access to every org, and a service account row would stand in for it.
+    if org
+        .service_account
+        .as_ref()
+        .is_some_and(|email| is_root_user(&email.trim().to_lowercase()))
+    {
+        return Err(anyhow::anyhow!(
+            "User is root user and cannot be the service account of an organization"
+        ));
+    }
+
     org.identifier = ider::ksuid();
     #[cfg(not(feature = "cloud"))]
     let org_type = CUSTOM.to_owned();
@@ -2024,6 +2035,38 @@ mod tests {
 
         let resp = update_passcode(Some(org_id), user_id).await.unwrap();
         assert_ne!(resp.passcode, passcode);
+    }
+
+    #[tokio::test]
+    async fn create_org_refuses_root_as_its_service_account() {
+        let root = "create-org-root@example.com";
+        infra_db::create_table().await.unwrap();
+        infra_table::create_user_tables().await.unwrap();
+        // `is_root_user` reads the org-user cache, which nothing populates under test.
+        ORG_USERS.insert(
+            format!("{DEFAULT_ORG}/{root}"),
+            table::org_users::OrgUserRecord {
+                role: UserRole::Root,
+                token: "root-token".to_string(),
+                rum_token: None,
+                org_id: DEFAULT_ORG.to_string(),
+                email: root.to_string(),
+                created_at: 0,
+                allow_static_token: true,
+            },
+        );
+        for email in [root.to_string(), format!(" {} ", root.to_uppercase())] {
+            let mut org = Organization {
+                identifier: String::new(),
+                name: "root_as_service_account".to_string(),
+                org_type: String::new(),
+                service_account: Some(email.clone()),
+            };
+            let result = create_org(&mut org, root, None, false).await;
+            assert!(result.is_err(), "{email:?} was accepted");
+        }
+        let orgs = list_all_orgs(None).await.unwrap();
+        assert!(orgs.iter().all(|o| o.name != "root_as_service_account"));
     }
 
     #[tokio::test]
