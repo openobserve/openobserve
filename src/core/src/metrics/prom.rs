@@ -1228,10 +1228,8 @@ fn metadata_sql(
 fn finish_identity_columns(json_data: &mut [PendingRecord]) {
     for (val_map, timestamp, known_hash) in json_data.iter_mut() {
         // a `__hash__` the handler did not compute is an input field and gets overwritten
-        let hash = known_hash.unwrap_or_else(|| {
-            ingest::stringify_labels(val_map);
-            super::signature_without_labels(val_map, PENDING_HASH_EXCLUDED)
-        });
+        let hash = known_hash
+            .unwrap_or_else(|| super::signature_without_labels(val_map, PENDING_HASH_EXCLUDED));
         val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
         val_map.insert(
             TIMESTAMP_COL_NAME.to_string(),
@@ -2353,23 +2351,6 @@ mod tests {
             Some(&json::json!(recomputed))
         );
         assert_eq!(json_data[1].0.get(HASH_LABEL), Some(&json::json!(7_u64)));
-    }
-
-    #[test]
-    fn test_finish_identity_columns_covers_a_label_a_pipeline_made_numeric() {
-        let mut rows: Vec<PendingRecord> = [json::json!("200"), json::json!(200), json::json!(500)]
-            .into_iter()
-            .map(|code| {
-                let labels = json::Map::from_iter([("code".to_string(), code)]);
-                (build_metric_record(labels, Some(1.5), 5), 5, None)
-            })
-            .collect();
-
-        finish_identity_columns(&mut rows);
-
-        assert_eq!(rows[1].0, rows[0].0);
-        assert_ne!(rows[2].0[HASH_LABEL], rows[0].0[HASH_LABEL]);
-        assert_eq!(rows[0].0[VALUE_LABEL], json::json!(1.5));
     }
 
     #[test]

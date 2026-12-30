@@ -257,10 +257,14 @@ pub(super) async fn run_pipelines<T: Clone>(
                         None => side_of(&record),
                     };
                     match side {
-                        Ok(side) => outputs
-                            .entry(destination.clone())
-                            .or_default()
-                            .push((trim_to_defined_schema(record, defined_fields), side)),
+                        Ok(side) => {
+                            let mut record = trim_to_defined_schema(record, defined_fields);
+                            stringify_labels(&mut record);
+                            outputs
+                                .entry(destination.clone())
+                                .or_default()
+                                .push((record, side));
+                        }
                         Err(e) => refusals.push(e),
                     }
                 }
@@ -713,9 +717,9 @@ pub(super) fn trim_to_defined_schema(
     }
 }
 
-/// Turns the labels a pipeline made numbers or booleans back into strings, as PromQL reads and
-/// the series hash covers only strings; a null stays null, which is an absent label.
-pub(super) fn stringify_labels(record: &mut json::Map<String, json::Value>) {
+/// A pipeline can make a label a number or boolean, but PromQL and the series hash read only
+/// strings; a null stays null, which is an absent label.
+fn stringify_labels(record: &mut json::Map<String, json::Value>) {
     for (name, value) in record.iter_mut() {
         if !value.is_string()
             && !value.is_null()
@@ -1223,6 +1227,29 @@ mod tests {
             (1..=5_i64).map(|v| (v, 7)).collect::<Vec<_>>()
         );
         assert_eq!(failures, vec![("ra_dst".to_string(), 2)]);
+    }
+
+    #[tokio::test]
+    async fn test_pipeline_outputs_carry_only_string_labels() {
+        let row = json::json!({"code": 200, "cached": true, "gone": null, "value": 1.5, "_timestamp": 7, "__hash__": 9});
+        let (mut outputs, _) = run_pipelines(
+            "ra_side_org",
+            &result_array_pipelines("ra_label_fn").await,
+            HashMap::from([("ra_src".to_string(), vec![(row, ())])]),
+            |_| Ok(()),
+            &HashMap::new(),
+            &mut HashMap::from([
+                ("ra_dst".to_string(), Vec::new()),
+                ("ra_copy".to_string(), Vec::new()),
+            ]),
+        )
+        .await;
+
+        let (record, ()) = outputs.remove("ra_copy").unwrap().remove(0);
+        assert_eq!(
+            json::Value::Object(record),
+            json::json!({"code": "200", "cached": "true", "gone": null, "value": 1.5, "_timestamp": 7, "__hash__": 9})
+        );
     }
 
     #[tokio::test]
