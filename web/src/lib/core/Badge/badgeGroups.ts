@@ -579,6 +579,8 @@ export const BADGE_GROUPS = {
       degraded: { variant: "orange-soft" },
       waitingforcredentials: { variant: "error-soft" },
       norecentruns: { variant: "default-soft" },
+      catchingup: { variant: "blue-soft" },
+      schedulererror: { variant: "error-soft" },
     },
   },
 

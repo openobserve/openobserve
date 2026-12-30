@@ -351,7 +351,9 @@ mod m20261231_000026_add_security_entity_evaluations_entity_index;
 mod m20261231_000027_add_alert_incidents_list_indexes;
 mod m20261231_000027_add_soc_metrics_to_alert_incidents;
 mod m20261231_000028_add_run_number_to_rca_runs;
+mod m20261231_000028_add_scheduler_facts_to_eval_job_states;
 mod m20261231_000029_add_actual_value_to_alert_incident_alerts;
+mod m20261231_000029_delete_eval_watermark_kv;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1169,6 +1171,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000025_service_streams_id_to_varchar::Migration),
             Box::new(m20261231_000026_add_security_entity_evaluations_entity_index::Migration),
             Box::new(m20261231_000027_add_soc_metrics_to_alert_incidents::Migration),
+            Box::new(m20261231_000028_add_scheduler_facts_to_eval_job_states::Migration),
+            Box::new(m20261231_000029_delete_eval_watermark_kv::Migration),
             Box::new(m20261231_000025_add_resolution_to_alert_incidents::Migration),
             Box::new(m20261231_000026_add_repeat_key_to_alert_incidents::Migration),
             Box::new(m20261231_000027_add_alert_incidents_list_indexes::Migration),
@@ -1391,12 +1395,13 @@ mod tests {
             "m20261231_000026_add_security_entity_evaluations_entity_index",
         ),
         (213, "m20261231_000027_add_soc_metrics_to_alert_incidents"),
-        (214, "m20261231_000025_add_resolution_to_alert_incidents"),
-        (215, "m20261231_000026_add_repeat_key_to_alert_incidents"),
-        (216, "m20261231_000027_add_alert_incidents_list_indexes"),
-        (217, "m20261231_000028_add_run_number_to_rca_runs"),
+        (214, "m20261231_000029_delete_eval_watermark_kv"),
+        (215, "m20261231_000025_add_resolution_to_alert_incidents"),
+        (216, "m20261231_000026_add_repeat_key_to_alert_incidents"),
+        (217, "m20261231_000027_add_alert_incidents_list_indexes"),
+        (218, "m20261231_000028_add_run_number_to_rca_runs"),
         (
-            218,
+            219,
             "m20261231_000029_add_actual_value_to_alert_incident_alerts",
         ),
     ];
@@ -1852,6 +1857,14 @@ mod tests {
             (
                 "m20261218_000001_add_security_case_to_alert_incidents",
                 "m20261231_000027_add_soc_metrics_to_alert_incidents",
+            ),
+            (
+                "m20261020_000001_create_eval_job_states_tables",
+                "m20261231_000028_add_scheduler_facts_to_eval_job_states",
+            ),
+            (
+                "m20251128_000001_create_kv_store_table",
+                "m20261231_000029_delete_eval_watermark_kv",
             ),
         ] {
             assert!(

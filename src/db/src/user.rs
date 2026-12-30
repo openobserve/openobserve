@@ -1047,8 +1047,7 @@ mod tests {
 
     #[tokio::test]
     async fn password_change_and_removal_end_native_sessions() {
-        infra_db::create_table().await.unwrap();
-        infra_table::create_user_tables().await.unwrap();
+        user_tables().await;
         let email = "session-revoke@example.com";
         let user = DBUser {
             email: email.to_string(),

@@ -19,10 +19,13 @@ use std::collections::HashMap;
 
 use config::{
     ider,
-    meta::oncall::{
-        Channel, HandoffSeen, Moved, ResolutionCause, ResponderRole, Response, ResponseEvent,
-        ResponseEventKind, ResponseState, SubjectRef, SubjectType, handoff_guard,
-        response::FIRST_LADDER_RUN,
+    meta::{
+        alerts::priority::AlertPriority,
+        oncall::{
+            Channel, HandoffSeen, Moved, ResolutionCause, ResponderRole, Response, ResponseEvent,
+            ResponseEventKind, ResponseState, SubjectRef, SubjectType, handoff_guard,
+            response::FIRST_LADDER_RUN,
+        },
     },
     utils::time::now_micros,
 };
@@ -793,6 +796,53 @@ pub async fn set_priority(
         vec![(oncall_responses::Column::Priority, Expr::value(priority))],
     )
     .await
+}
+
+/// Raises an open record to `to` in one write with its new run and clock (`Response::raised`);
+/// `None` when it already pages that loudly, so two nodes racing raise it once. [strong]
+pub async fn raise_severity(
+    org_id: &str,
+    id: &str,
+    to: AlertPriority,
+    now: i64,
+) -> Result<Option<Response>, errors::Error> {
+    raise_severity_in(get_orm_client_rw().await, org_id, id, to, now).await
+}
+
+async fn raise_severity_in(
+    client: &impl ConnectionTrait,
+    org_id: &str,
+    id: &str,
+    to: AlertPriority,
+    now: i64,
+) -> Result<Option<Response>, errors::Error> {
+    use oncall_responses::Column;
+
+    loop {
+        let Some(existing) = find_in(client, org_id, id).await? else {
+            return Ok(None);
+        };
+        let seen = existing.updated_at;
+        let Some(next) = to_response(existing).and_then(|r| r.raised(to, now)) else {
+            return Ok(None);
+        };
+        let written = oncall_responses::Entity::update_many()
+            .col_expr(Column::Priority, Expr::value(next.priority))
+            .col_expr(Column::State, Expr::value(next.state.to_i32()))
+            .col_expr(Column::LadderAnchor, Expr::value(next.ladder_anchor))
+            .col_expr(Column::LadderRun, Expr::value(next.ladder_run))
+            .col_expr(Column::ExhaustedAt, Expr::value(next.exhausted_at))
+            .col_expr(Column::UpdatedAt, next_revision(now))
+            .filter(Column::Id.eq(id))
+            .filter(Column::OrgId.eq(org_id))
+            .filter(Column::UpdatedAt.eq(seen))
+            .filter(Column::ClosedAt.is_null())
+            .exec(client)
+            .await?;
+        if written.rows_affected == 1 {
+            return Ok(find_in(client, org_id, id).await?.and_then(to_response));
+        }
+    }
 }
 
 /// Moves a record to another team and starts its ladder again.
@@ -1740,6 +1790,29 @@ pub async fn list_events_and_deliveries(
     response_id: &str,
 ) -> Result<Vec<ResponseEvent>, errors::Error> {
     all_events(response_id).await
+}
+
+/// [`list_events_and_deliveries`] for many records in one read, by record id.
+pub async fn list_timelines(
+    response_ids: &[String],
+) -> Result<HashMap<String, Vec<ResponseEvent>>, errors::Error> {
+    let mut timelines: HashMap<String, Vec<ResponseEvent>> = HashMap::new();
+    if response_ids.is_empty() {
+        return Ok(timelines);
+    }
+    let rows = oncall_response_events::Entity::find()
+        .filter(oncall_response_events::Column::ResponseId.is_in(response_ids))
+        .order_by_asc(oncall_response_events::Column::At)
+        .order_by_asc(oncall_response_events::Column::Id)
+        .all(get_orm_client_rw().await)
+        .await?;
+    for row in rows {
+        let id = row.response_id.clone();
+        if let Some(event) = to_event(row) {
+            timelines.entry(id).or_default().push(event);
+        }
+    }
+    Ok(timelines)
 }
 
 /// Every page this record actually attempted, per person and per channel.
@@ -3278,6 +3351,72 @@ mod tests {
                     .await
                     .unwrap()
             );
+            assert_eq!(row_in(&db).await, to_response(row).unwrap());
+        }
+    }
+
+    /// Two nodes raising one page start one new run; what a person did to the page stays.
+    #[tokio::test]
+    async fn test_a_raise_starts_one_new_run_and_keeps_the_ack_and_the_snooze() {
+        let now = 10_000_000_000;
+        let open = oncall_responses::Model {
+            priority: 3,
+            exhausted_at: Some(2_000),
+            ..model()
+        };
+        let acked = oncall_responses::Model {
+            state: ResponseState::Acknowledged.to_i32(),
+            acked_by: Some("ana@o2.ai".into()),
+            exhausted_at: None,
+            ..open.clone()
+        };
+        let snoozed = oncall_responses::Model {
+            snoozed_until: Some(now + 60),
+            ..open.clone()
+        };
+        let (first, second) = (Some(FIRST_LADDER_RUN), Some(FIRST_LADDER_RUN + 1));
+        for (row, run, anchor) in [
+            (open.clone(), second, Some(now)),
+            (acked, first, None),
+            (snoozed, second, Some(now + 60)),
+        ] {
+            let db = table_with(row.clone()).await;
+            let (one, two) = tokio::join!(
+                raise_severity_in(&db, "default", "resp_1", AlertPriority::P2, now),
+                raise_severity_in(&db, "default", "resp_1", AlertPriority::P2, now + 1),
+            );
+            let won: Vec<Response> = [one, two].into_iter().filter_map(|r| r.unwrap()).collect();
+            assert_eq!(won.len(), 1, "one raise, not two");
+            let after = row_in(&db).await;
+            assert_eq!(after, won[0]);
+            assert_eq!((after.priority, after.ladder_run), (2, run));
+            assert!(after.ladder_anchor == anchor || after.ladder_anchor == anchor.map(|a| a + 1));
+            assert_eq!(after.exhausted_at, None);
+            assert_eq!(
+                (after.acked_by, after.snoozed_until),
+                (row.acked_by, row.snoozed_until)
+            );
+        }
+
+        let closed = oncall_responses::Model {
+            state: ResponseState::Resolved.to_i32(),
+            closed_at: Some(5_000),
+            ..open.clone()
+        };
+        let louder = oncall_responses::Model {
+            priority: 1,
+            ..open.clone()
+        };
+        let teamless = oncall_responses::Model {
+            team_id: None,
+            ..open
+        };
+        for row in [closed, louder, teamless] {
+            let db = table_with(row.clone()).await;
+            let raised = raise_severity_in(&db, "default", "resp_1", AlertPriority::P2, now)
+                .await
+                .unwrap();
+            assert_eq!(raised, None);
             assert_eq!(row_in(&db).await, to_response(row).unwrap());
         }
     }

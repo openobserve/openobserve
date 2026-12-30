@@ -154,7 +154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <HomeReturnBar v-if="!store.state.kioskMode" />
             <div
               v-if="isLoading && fullConfigSettled && !holdForOnboarding"
-              :key="store.state.selectedOrganization?.identifier"
+              :key="`${store.state.selectedOrganization?.identifier}:${organizationRepairs}`"
               :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
               <FirstDataNotice
@@ -329,7 +329,11 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import { switchOrganizationConfirmed, toOrganizationOption } from "@/utils/organizationSwitch";
+import {
+  organizationRepairs,
+  switchOrganizationConfirmed,
+  toOrganizationOption,
+} from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
 import SlackIcon from "@/components/icons/SlackIcon.vue";
 import ManagementIcon from "@/components/icons/ManagementIcon.vue";
@@ -1953,6 +1957,7 @@ export default defineComponent({
       user,
       zoBackendUrl,
       isLoading,
+      organizationRepairs,
       fullConfigSettled,
       KEPT_ALIVE_VIEWS,
       routeEnterClass,

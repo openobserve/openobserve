@@ -650,16 +650,22 @@ const SOURCES: Record<string, string[]> = {
 const standInTokens = (source: string) =>
   [...source.matchAll(/data-field-for="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/));
 
+// Rows rendered from a list name their slug in the script, and count only if the template binds it.
+const listMarkers = (source: string) =>
+  source.includes(':data-field="field.dataField"')
+    ? [...source.matchAll(/\bdataField: "([^"]+)"/g)].map((m) => m[1])
+    : [];
+
 // A binding such as `retention_${row.type}` marks one slug per stream type the page can add.
-const dynamicMarkers = (source: string) =>
-  [...source.matchAll(/:data-field="`([^`$]*)\$\{row\.type\}`"/g)].flatMap((m) =>
+const dynamicMarkers = (source: string) => [
+  ...[...source.matchAll(/:data-field="`([^`$]*)\$\{row\.type\}`"/g)].flatMap((m) =>
     RETENTION_STREAM_TYPES.map((type) => `${m[1]}${type}`),
-  );
+  ),
+  ...listMarkers(source),
+];
 
 // Slugs with no exact marker, each opened through a stand-in; keep this list to what cannot render.
-const STAND_IN_ONLY: Record<string, string> = {
-  storage_external_id: "only the storage editor renders it, which is component state with no URL",
-};
+const STAND_IN_ONLY: Record<string, string> = {};
 
 describe("field markers in the pages", () => {
   it("names a source component for every host that has field rows", () => {

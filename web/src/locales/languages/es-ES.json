@@ -260,7 +260,7 @@
       "title": "No hay ningún depósito configurado",
       "description": "Usa tu propio bucket para mantener los datos de esta organización en un almacenamiento propio, separado de otras organizaciones y de los valores predeterminados globales.",
       "action": "Configurar bucket",
-      "actionDesc": "Conecta un bucket de S3 o Azure"
+      "actionDesc": "Conecta un bucket de S3, Azure o Google Cloud Storage"
     },
     "noPhoneProvider": {
       "title": "No hay ningún proveedor de telefonía conectado",
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "De guardia",
       "onCallState": "Estado",
-      "onCallTeam": "Equipo avisado",
+      "onCallTeam": "Equipo de guardia",
       "onCallPriority": "Prioridad",
-      "onCallOpened": "Avisado",
+      "onCallOpened": "Abierto",
       "onCallUnanswered": "No reconocido",
       "onCallSnoozedUntil": "Pospuesto hasta",
       "onCallResolved": "Cerrado",
       "onCallLadderRun": "Escalera ejecutada",
-      "onCallAlsoPaged": "También avisado",
+      "onCallAlsoPaged": "Otros equipos de guardia",
       "onCallAckedBy": "Reconocido por",
       "openPage": "Abrir aviso",
       "activityTab": "Actividad",
@@ -17092,15 +17092,17 @@
     "appliesImmediately": "Se aplica inmediatamente a los datos nuevos",
     "usesOrgCredentials": "Usa credenciales con ámbito de organización",
     "updateStorage": "Actualizar bucket",
-    "active": "activo",
-    "bucketName": "nombre del depósito",
-    "region": "región",
+    "active": "Activo",
+    "bucketName": "Nombre del bucket",
+    "region": "Región",
     "serverUrl": "URL del servidor",
-    "accessKey": "clave de acceso",
-    "secretKey": "clave secreta",
-    "roleArn": "hilo de rol",
-    "createdAt": "creado en",
-    "updatedAt": "actualizado en",
+    "accessKey": "Clave de acceso",
+    "secretKey": "Clave secreta",
+    "roleArn": "ARN del rol",
+    "projectId": "ID del proyecto",
+    "serviceAccountEmail": "Correo electrónico de la cuenta de servicio",
+    "createdAt": "Creado el",
+    "updatedAt": "Actualizado el",
     "featureOwnDataTitle": "Sea dueño de sus datos de principio a fin",
     "featureOwnDataDesc": "Almacena los datos ingeridos directamente en tu propio depósito y mantén el control total de quién puede acceder a ellos.",
     "featureSecureTitle": "Seguro y compatible",
@@ -17114,12 +17116,17 @@
     "regionRequired": "La región es obligatoria",
     "roleARNRequired": "El ARN del rol es obligatorio",
     "externalIdRequired": "Se requiere un identificador externo",
+    "projectIdRequired": "El ID del proyecto es obligatorio",
+    "serviceAccountEmailRequired": "El correo electrónico de la cuenta de servicio es obligatorio",
+    "serviceAccountEmailInvalid": "Introduce un correo electrónico válido para la cuenta de servicio",
     "back": "Atrás",
     "continue": "Continuar",
     "save": "Guardar",
     "update": "Actualizar",
     "awsStsCloudInfo": "Esto usa AWS STS para asumir el rol. Añade la cuenta de AWS de {product} como entidad de confianza para este rol en la consola de AWS. Contacta con el equipo de {product} para obtener los detalles de la cuenta o para recibir ayuda con la configuración.",
-    "awsStsSelfHostedInfo": "Esto usa AWS STS para asumir el rol. Asegúrate de que el entorno de instalación tenga credenciales de AWS que puedan asumir este rol."
+    "awsStsSelfHostedInfo": "Esto usa AWS STS para asumir el rol. Asegúrate de que el entorno de instalación tenga credenciales de AWS que puedan asumir este rol.",
+    "gcpSaCloudInfo": "Esto suplanta tu cuenta de servicio. Concede a la cuenta de servicio de {product} el rol Creador de tokens de cuenta de servicio en esta cuenta de servicio en la consola de GCP. Ponte en contacto con el equipo de {product} para obtener los datos de la cuenta o para recibir ayuda con esta configuración.",
+    "gcpSaSelfHostedInfo": "Esto suplanta tu cuenta de servicio. Asegúrate de que la instalación se ejecute en GKE con acceso al servidor de metadatos y de que su cuenta de servicio tenga el rol Creador de tokens de cuenta de servicio en esta cuenta de servicio."
   },
   "metrics": {
     "add": "Añadir",
@@ -17877,7 +17884,8 @@
       "subtitle": "Almacena los datos de esta organización en un bucket propio",
       "awsCredentials": "Credenciales de AWS",
       "azureCredentials": "Credenciales de Azure",
-      "awsRoleArn": "ARN del rol de AWS"
+      "awsRoleArn": "ARN del rol de AWS",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Valores predeterminados de retención de datos",
@@ -18121,10 +18129,12 @@
       "storageAccountNameLabel": "Nombre de la cuenta de almacenamiento",
       "roleArnLabel": "Rol ARN",
       "externalIdLabel": "ID externo",
+      "projectIdLabel": "ID del proyecto",
+      "serviceAccountEmailLabel": "Correo electrónico de la cuenta de servicio",
       "pleaseWaitMessage": "Espere por favor...",
       "credentialsUpdatedSuccess": "Credenciales actualizadas exitosamente",
       "storageConfigCreatedSuccess": "Configuración de almacenamiento creada exitosamente",
-      "saveStorageConfigError": "Error al guardar la configuración de almacenamiento",
+      "saveStorageConfigError": "No se pudo guardar la configuración de almacenamiento",
       "loadStorageConfigError": "Error al cargar la configuración de almacenamiento existente"
     },
     "serviceIdentitySetup": {
@@ -19106,6 +19116,14 @@
     "success": "ÉXITO",
     "applyPendingFilters": "Aplicar los filtros pendientes y buscar trazas",
     "backToTraces": "Volver a Trazas",
+    "traceNotFoundState": {
+      "title": "Traza no encontrada",
+      "description": "No se encontraron spans para la traza {traceId} en este stream y rango de tiempo."
+    },
+    "traceLoadErrorState": {
+      "title": "No se pudo cargar esta traza",
+      "description": "Algo salió mal al cargar la traza {traceId}. Inténtalo de nuevo en un momento."
+    },
     "loadingTrace": "Cargando...",
     "traceId": "ID de traza",
     "copyTraceId": "Copiar ID de traza",
@@ -19137,10 +19155,13 @@
     "applyAndSearchNotEquals": "Aplicar y buscar (distinto de)",
     "timestamp": "Marca de tiempo",
     "noErrorPresent": "No hay errores en este span.",
+    "noErrorMessageRecorded": "No se registró ningún mensaje de error para este span",
     "noEventsPresent": "No hay eventos en este span.",
     "noLinksPresent": "No hay enlaces en este span.",
     "loadingTraceDag": "Cargando DAG de la traza...",
     "exceptionsWithCount": "Excepciones ({count})",
+    "errorEventsWithCount": "Eventos de error ({count})",
+    "eventLabel": "Evento",
     "typeLabel": "Tipo:",
     "messageLabel": "Mensaje:",
     "escapedLabel": "Se escapó:",
@@ -19158,7 +19179,7 @@
       "tokenTooltip": "Entrada: {input} · Salida: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Usuario desconocido",
-      "errorCount": "{n} span con error | {n} spans con error",
+      "failedCalls": "{n} llamada fallida | {n} llamadas fallidas",
       "copySessionId": "Copiar ID de sesión",
       "sessionIdCopied": "ID de sesión copiado",
       "columns": {
@@ -19221,7 +19242,7 @@
         "turns": "Turnos",
         "duration": "Duración",
         "cost": "Coste",
-        "errors": "Errores",
+        "errors": "Turnos fallidos",
         "tokens": "Fichas",
         "cacheImpact": "Impacto de la caché"
       },
@@ -19233,6 +19254,7 @@
         "errorsLeadMany": "{errors} de {total} turnos",
         "errorsLeadManyLoaded": "{errors} de {total} turnos cargados",
         "filterErrors": "Filtrar errores",
+        "failedCallsIn": "{n} llamada fallida en | {n} llamadas fallidas en",
         "resetFilters": "Restablecer filtros",
         "errorsNone": "Sin errores · {total} turno | Sin errores · {total} turnos",
         "errorsNoneLoaded": "Sin errores · {total} turno cargado | Sin errores · {total} turnos cargados",
@@ -19256,7 +19278,11 @@
       "conversation": "Conversación",
       "turnLabel": "Turno",
       "statusOk": "Ok",
-      "statusError": "Error",
+      "statusError": "Fallido",
+      "statusFailedCalls": "Con llamadas fallidas",
+      "turnFailedBy": "{name} falló: {error}",
+      "noErrorText": "Sin texto de error",
+      "moreFailedCalls": "+{n} llamada fallida más | +{n} llamadas fallidas más",
       "noUserMessage": "No se capturó ningún mensaje de usuario para este turno.",
       "spansFailed": "No se pudieron cargar los spans de este turno.",
       "turnLoadFailed": "No se pudo cargar este turno",
@@ -19612,7 +19638,7 @@
       "filterAdded": "Filtro agregado: {field} {operator} '{value}'",
       "timeline": "Línea de tiempo",
       "serviceMap": "Mapa de servicios",
-      "traceNotFound": "Traza {traceId} no encontrada",
+      "traceNotFound": "Traza no encontrada: {traceId}",
       "spanNotFound": "Span {spanId} no encontrado en la traza",
       "unknownOperation": "Operación desconocida",
       "unknownService": "Servicio desconocido",
@@ -21509,7 +21535,10 @@
           "dimensionNotCounted": "No contado",
           "dimensionNotCountedHint": "Este evaluador no tiene política de comparación en su Configuración de Puntuación, por lo que sus valores se informan pero nunca se juzgan como mejorados o empeorados — y no puede afectar el resultado. Dale una dirección y un umbral para que se tenga en cuenta.",
           "dimensionNoneCompared": "Nada comparado",
-          "dimensionNoneComparedHint": "Ninguna fila fue medida en ambos lados. Una fila que se ejecutó solo en un experimento no tiene de dónde partir, por lo que no cuenta para ninguna dirección."
+          "dimensionNoneComparedHint": "Ninguna fila fue medida en ambos lados. Una fila que se ejecutó solo en un experimento no tiene de dónde partir, por lo que no cuenta para ninguna dirección.",
+          "noHealthyThreshold": "Ninguna de estas puntuaciones tiene un umbral saludable, así que ninguna fila puede juzgarse como empeorada o mejorada.",
+          "noHealthyThresholdDescription": "Un umbral solo se aplica a las puntuaciones registradas con la versión de la configuración de puntuación que lo incluye. Después de definirlo, abre cada evaluador que la use, elige «Usar la última versión» y guarda; luego vuelve a ejecutar los experimentos.",
+          "noHealthyThresholdAction": "Definir un umbral saludable"
         },
         "rowDrawer": {
           "fallbackTitle": "Fila de comparación",
@@ -22793,6 +22822,8 @@
       "authConfigured": "configurada",
       "rangeLabel": "Rango:",
       "healthyLabel": "Saludable:",
+      "scoreConfigVersionOutdated": "Este evaluador registra la versión {current} de la configuración de puntuación. La más reciente es la versión {latest}.",
+      "useLatestScoreConfigVersion": "Usar la última versión",
       "typeLabel": "Tipo:",
       "promptVariablesLabel": "Variables en este prompt:",
       "identitySection": "Identidad",
@@ -22989,6 +23020,11 @@
         "degraded": "Degradado",
         "waitingForCredentials": "Esperando credenciales",
         "noRecentRuns": "Sin ejecuciones recientes",
+        "catchingUp": "Poniéndose al día",
+        "catchingUpDetail": "Poniéndose al día, evaluado hasta {time}",
+        "scoredUpTo": "Evaluado hasta {time}",
+        "schedulerError": "Error del programador",
+        "skipped": "Se omitieron los datos ingeridos desde {from} hasta {to}",
         "lastScored": "Última evaluación: {time}",
         "summary": "{errors} de {runs} ejecuciones fallaron en los últimos 15 minutos",
         "since": "Entró en este estado {time}",
@@ -24800,6 +24836,8 @@
       "lastRun": "Última ejecución",
       "location": "Ubicación",
       "monitors": "Monitores",
+      "noResultsYet": "Aún no hay resultados",
+      "noResultsYetDesc": "Esta comprobación no tiene resultados almacenados. Los resultados aparecerán aquí cuando finalice una ejecución.",
       "noRunsInWindow": "No hay ejecuciones en este rango de tiempo",
       "noRunsInWindowDesc": "No se registraron ejecuciones en el rango de tiempo seleccionado. La verificación se ha ejecutado antes: vaya a la última ejecución.",
       "noRunsYet": "Aún no hay ejecuciones",
@@ -25387,6 +25425,11 @@
       "deleting": "Eliminando actualización...",
       "deleted": "Actualización eliminada",
       "deleteFailed": "Error al eliminar la actualización",
+      "resolve": "Resolver",
+      "resolveTitle": "¿Resolver esta actualización?",
+      "resolveBody": "La actualización de {name} dejará de estar activa y se mostrará como resuelta.",
+      "resolved": "Actualización resuelta",
+      "resolveFailed": "No se pudo resolver la actualización",
       "affects": "Afecta",
       "allComponents": "Todos los componentes",
       "componentsUnavailable": "Componentes que ya no están en esta página",
@@ -26220,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Error"
+        "error": "Fallido"
       },
       "crossLinkSource": {
         "stream": "Stream",
@@ -31232,7 +31275,7 @@
       "leads": {
         "coverage": "Qué hace AutoObserve cuando un servicio no tiene ninguna alerta para una señal que debería vigilar.",
         "alerts": "Qué hace AutoObserve cuando la configuración de una alerta la vuelve ruidosa o silenciosa.",
-        "investigation": "A quién se avisa cuando un stream vigilado se detiene o la tasa de error de un servicio aumenta bruscamente, y cómo se analizan los incidentes.",
+        "investigation": "A quién se notifica cuando un stream supervisado se detiene o la tasa de errores de un servicio sube bruscamente, y cómo se analizan los incidentes.",
         "channels": "Dónde te informa AutoObserve de lo que ha encontrado."
       },
       "modes": {
@@ -31340,6 +31383,7 @@
         "opened": "Abrí un incidente: {title}.",
         "paged": "Avisé a {team} sobre {title}.",
         "pagedOnCall": "Avisé al equipo de guardia sobre {title}.",
+        "raised": "He abierto un incidente con severidad {severity}: {title}. {what}",
         "dismissed": "{actor} descartó mi sugerencia: {title}.",
         "accepted": "{actor} marcó mi informe sobre {title} como comportamiento previsto.",
         "applied": "{actor} aplicó mi cambio a {title}.",
@@ -31347,7 +31391,9 @@
         "you": "Tú",
         "reason": "Motivo: {reason}",
         "seeChange": "Ver el cambio",
-        "openIssue": "Abrir incidencia"
+        "openIssue": "Abrir incidencia",
+        "emailed": "Envié un correo a {team} sobre {title}.",
+        "notified": "Notifiqué a {team} sobre {title}."
       },
       "showMore": "Mostrar {count} cambio más | Mostrar {count} cambios más",
       "whoUndone": "Deshecho por {actor}",
@@ -31771,7 +31817,20 @@
         "unrouted": "No se avisó a nadie",
         "failed": "Error al avisar",
         "pending": "Aviso aún sin confirmar",
-        "budgeted": "Sin aviso"
+        "budgeted": "Sin aviso",
+        "paged": "Guardia avisada",
+        "emailed": "Correo a guardia",
+        "notified": "Guardia notificada",
+        "covered": "Ya notificado",
+        "noSteps": "Guardia no notificada",
+        "raiseAcknowledged": "Ya reconocido",
+        "raiseAcknowledgedLater": "Reconocido",
+        "raiseSending": "Contactando ahora",
+        "raiseSnoozed": "Silenciado",
+        "raiseWaiting": "Nadie contactado",
+        "mayRise": "Pasa a P2 y notifica a {team} si se detienen 3 o más streams en 30 minutos.",
+        "raised": "Abierto como {from} a las {opened}. Elevado a las {raised}.",
+        "raisedByStreams": "Abierto como {from} a las {opened}. Elevado a las {raised}, cuando AutoObserve encontró más streams detenidos."
       },
       "logs": {
         "title": "Ver las filas de {stream} en Logs",
@@ -31838,7 +31897,19 @@
         "by": "por {user}",
         "now": "Ahora",
         "analyzedRuns": "Análisis finalizado · {count} ejecución | Análisis finalizado · {count} ejecuciones",
-        "runsFirstLast": "primera: {first}, última: {last}"
+        "runsFirstLast": "primera: {first}, última: {last}",
+        "raised": "Elevado de {from} a {to}",
+        "wasPaged": "Se avisó a {team}.",
+        "wasEmailed": "Se envió un correo a {team}.",
+        "wasNotified": "Se notificó a {team}.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "No llegan datos de ningún stream.",
+          "org_stopped": "Todos los streams de esta organización se detuvieron.",
+          "streams_stopped": "{count} stream se detuvo en 30 minutos. | {count} streams se detuvieron en 30 minutos.",
+          "alert_uses": "Una alerta habilitada usa este stream. | Una alerta habilitada usa uno de estos streams.",
+          "alert_unknown": "No se pudo comprobar si una alerta usa este stream. | No se pudo comprobar si una alerta usa estos streams."
+        }
       },
       "unfold": {
         "back": "Vuelve a enviar datos",
@@ -32101,7 +32172,7 @@
       "what": {
         "coverage": "cobertura",
         "suggestions": "sugerencias",
-        "incidents": "hallazgos notificados",
+        "incidents": "incidentes",
         "issues": "problemas",
         "history": "historial"
       },
@@ -32143,12 +32214,12 @@
         "failedDesc": "Algo salió mal al cargarlo. Inténtalo de nuevo en un momento."
       },
       "incidents": {
-        "deniedTitle": "No tienes permiso para ver los hallazgos con aviso",
-        "deniedDesc": "Los hallazgos con aviso abren incidentes, por lo que para verlos se necesita permiso para enumerar incidentes en esta organización. Pídeselo a un administrador de la organización.",
-        "offDesc": "Los hallazgos con aviso aparecen aquí después de que un administrador lo active para esta implementación.",
-        "unavailableTitle": "Los hallazgos con aviso no están disponibles temporalmente",
+        "deniedTitle": "No tienes permiso para ver incidentes",
+        "deniedDesc": "Para verlos necesitas permiso para listar incidentes en esta organización. Pídeselo a un administrador de la organización.",
+        "offDesc": "Los incidentes de AutoObserve aparecen aquí después de que un administrador lo active para esta implementación.",
+        "unavailableTitle": "Los incidentes no están disponibles temporalmente",
         "unavailableDesc": "AutoObserve no responde en este momento. Normalmente se resuelve en uno o dos minutos.",
-        "failedTitle": "No se pudieron cargar los hallazgos con aviso",
+        "failedTitle": "No se pudieron cargar los incidentes",
         "failedDesc": "Algo salió mal al cargarlos. Inténtalo de nuevo en un momento."
       },
       "issues": {
@@ -32181,7 +32252,7 @@
       "loaded": "Historial cargado"
     },
     "incidents": {
-      "title": "Hallazgos con aviso",
+      "title": "Incidentes",
       "pagingNote": "El sistema de avisos está desactivado para esta organización, por lo que AutoObserve no abre incidentes.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32213,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "No se ha avisado a nadie",
+        "title": "No se han abierto incidentes",
         "desc": "Cuando un stream se detiene o la tasa de error de un servicio aumenta bruscamente, aquí aparecen el incidente y el análisis correspondientes."
       },
       "emptyOff": {
         "title": "Los avisos están desactivados",
         "desc": "AutoObserve registra los hallazgos de los streams de esta organización, pero no abre incidentes. Un administrador activa los avisos."
       },
-      "loading": "Cargando hallazgos con aviso…",
-      "loaded": "Hallazgos con aviso cargados",
-      "subtitleWho": "Hallazgos que abrieron un incidente, a quién se avisó y su análisis.",
+      "loading": "Cargando incidentes…",
+      "loaded": "Incidentes cargados",
+      "subtitleWho": "Hallazgos que abrieron un incidente, a quién se notificó y su análisis.",
       "routing": "Configurar el enrutamiento de guardia",
       "started": "Iniciado {when}",
-      "openedLater": "El incidente se abrió {gap} después"
+      "openedLater": "El incidente se abrió {gap} después",
+      "openCovering": "Abrir el otro incidente"
     },
     "issues": {
       "searchPlaceholder": "Buscar qué ocurrió o un stream",
@@ -32236,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Inicio",
         "analysis": "Análisis",
-        "page": "A quién se avisó"
+        "page": "A quién se notificó"
       },
       "count": "Sin incidencias | {count} incidencia | {count} incidencias",
       "capNote": "Se muestran las {count} incidencias más recientes. Acota el intervalo para ver las más antiguas.",
@@ -32250,7 +32322,15 @@
         "unrouted": "No se avisó a nadie",
         "failed": "Error al avisar",
         "pending": "Aún sin confirmar",
-        "budgeted": "Sin aviso: se alcanzó el límite diario de avisos"
+        "budgeted": "Sin aviso: se alcanzó el límite diario de avisos",
+        "covered": "Ya notificado",
+        "noSteps": "No se notificó: {team} no tiene pasos para {severity}",
+        "noStepsUnknown": "No se notificó: no hay pasos de guardia",
+        "raiseAcknowledged": "Elevado a {severity}: ya confirmado",
+        "raiseAcknowledgedLater": "Elevado a {severity}: confirmado",
+        "raiseSending": "Elevado a {severity}: contactando ahora",
+        "raiseSnoozed": "Elevado a {severity}: en pausa",
+        "raiseWaiting": "Elevado a {severity}: no se contactó a nadie"
       },
       "today": "Hoy",
       "yesterday": "Ayer",
@@ -32294,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Avisar al equipo de guardia cuando un stream se detiene o la tasa de error de un servicio aumenta bruscamente",
-      "description": "Los avisos se envían al equipo de guardia propietario del servicio; en caso contrario, al equipo predeterminado de la organización. Las caídas y subidas en el volumen de un stream se muestran en la página de inicio de AutoObserve como hallazgos y nunca generan avisos.",
+      "label": "Avisar a guardia cuando un stream se detiene o la tasa de errores de un servicio sube bruscamente",
+      "description": "Llama al teléfono (P1 o P2) cuando todos los datos se detienen, una organización se queda en silencio, se detienen 3 o más streams en 30 minutos, una alerta usa un stream detenido o los errores de un servicio aumentan bruscamente.",
+      "descriptionQuiet": "Uno o dos streams detenidos adicionales envían un correo electrónico (P3). Los avisos P2 por streams detenidos tienen un límite diario, y varias organizaciones que se quedan en silencio a la vez no avisan a nadie.",
+      "descriptionWho": "La política de guardia de cada equipo puede cambiar cómo se contacta con él. Los avisos van al equipo de guardia que posee el servicio o, en su defecto, al equipo predeterminado de la organización. Las caídas y subidas del volumen de un stream se muestran en el inicio de AutoObserve como hallazgos y nunca avisan.",
       "routing": "Enrutamiento de guardia",
       "unavailable": "Los avisos a guardia están desactivados en esta implementación.",
       "denied": "{denied} {askAdmin}",
@@ -32452,8 +32534,8 @@
       "s1": "Reviso los datos que ya envías y encuentro los servicios que hay en ellos. Un servicio nuevo aparece después de mi siguiente comprobación; no necesitas añadirlo.",
       "s2Title": "Aprendo cómo es lo normal",
       "s2": "Aprendo qué volumen de datos envía normalmente cada stream a partir de 14 días de su historial. Hasta que un stream tenga ese historial, indico que todavía está aprendiendo y no lo juzgo.",
-      "s3Title": "Solo aviso cuando un stream se detiene o la tasa de error de un servicio aumenta bruscamente",
-      "s3": "Cuando un stream deja de enviar datos o la tasa de error de un servicio aumenta bruscamente, abro un incidente y, si los avisos están activados, envío un aviso al equipo de guardia propietario del servicio. Las caídas y subidas pronunciadas en el volumen de un stream se muestran como hallazgos y nunca generan avisos. Las incidencias menores esperan al resumen diario.",
+      "s3Title": "Solo aviso a guardia cuando un stream se detiene o la tasa de errores de un servicio sube bruscamente",
+      "s3": "Cuando un stream deja de enviar datos o la tasa de errores de un servicio sube bruscamente, abro un incidente y, si los avisos están activados, notifico al equipo de guardia propietario del servicio. De forma predeterminada, un aumento brusco de errores o que se detengan varios streams llama al teléfono, y uno o dos streams detenidos que ninguna alerta usa envían correo electrónico. Las caídas y subidas bruscas del volumen de un stream se muestran como hallazgos y nunca avisan. Lo de menor importancia espera al resumen diario.",
       "s4Title": "Explico qué pasó",
       "s4": "Cada incidente indica qué se detuvo o en qué servicio aumentaron los errores y desde cuándo. Con el análisis de IA activado, también incluye la mejor interpretación de por qué.",
       "s5Title": "Tú decides qué cambia",
@@ -35589,9 +35671,36 @@
           "unrouted": "No se avisó a nadie: ningún equipo de guardia tenía asignado este servicio y la organización no tenía un equipo predeterminado.",
           "failed": "El aviso ha fallado: el servicio de guardia no aceptó el aviso. Abre el incidente para avisar a alguien manualmente.",
           "pending": "Avisando a guardia: el servicio de guardia aún no ha confirmado el aviso.",
-          "budgeted": "No se envió aviso: se alcanzó el límite diario de avisos. AutoObserve abrió y analizó este problema sin avisar a nadie."
+          "budgeted": "No se envió aviso: se alcanzó el límite diario de avisos. AutoObserve abrió y analizó este problema sin avisar a nadie.",
+          "emailed": "Se envió un correo a {team}",
+          "notified": "Se notificó a {team}",
+          "someTeam": "el equipo de guardia",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "Ya se notificó a {team} sobre estas paradas.",
+          "noSteps": "No se notificó: la política de guardia de {team} no tiene pasos para {severity}.",
+          "noStepsUnknown": "No se notificó: la política de guardia no tiene pasos para esta gravedad.",
+          "raise": {
+            "sentence": "Elevado a {severity}. {what}",
+            "acknowledged": "{team} ya había confirmado, así que no se volvió a contactar a nadie.",
+            "acknowledgedLater": "{team} confirmó después de la elevación, antes de que se enviara su aviso.",
+            "sending": "Contactando a {team} ahora.",
+            "snoozedPaged": "Se avisará a {team} cuando termine la pausa.",
+            "snoozedEmailed": "Se enviará un correo a {team} cuando termine la pausa.",
+            "snoozedNotified": "Se notificará a {team} cuando termine la pausa.",
+            "waiting": "No se ha contactado a nadie en {severity}."
+          },
+          "reason": {
+            "whole_deployment": "no llegan datos de ningún stream.",
+            "service_errors": "la tasa de errores subió bruscamente.",
+            "streams_stopped": "{count} stream se detuvo en 30 minutos. | {count} streams se detuvieron en 30 minutos.",
+            "org_stopped": "todos los streams de esta organización se detuvieron.",
+            "alert_uses": "una alerta habilitada usa este stream. | una alerta habilitada usa uno de estos streams.",
+            "alert_unknown": "no se pudo comprobar si una alerta usa este stream. | no se pudo comprobar si una alerta usa estos streams.",
+            "no_alert_uses": "un stream se detuvo y ninguna alerta lo usa. | {count} streams se detuvieron y ninguna alerta los usa."
+          },
+          "someTeamStart": "El equipo de guardia"
         },
-        "nextRouting": "Configura el enrutamiento de guardia para que el próximo incidente avise a alguien.",
+        "nextRouting": "Configura el enrutamiento de guardia para que el próximo incidente notifique a alguien.",
         "recoveredAt": "Recuperado a las {time}.",
         "stream_silence": {
           "headline": "{count} streams dejaron de enviar datos",

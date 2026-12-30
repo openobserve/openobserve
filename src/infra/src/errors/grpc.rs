@@ -48,6 +48,14 @@ impl Error {
         };
         Some(tonic::Status::unavailable(code.to_json()))
     }
+
+    /// The peer restores an error code from the message with [`ErrorCodes::from_json`].
+    pub fn to_internal_status(&self) -> tonic::Status {
+        tonic::Status::internal(match self {
+            Error::ErrorCode(code) => code.to_json(),
+            err => err.to_string(),
+        })
+    }
 }
 
 impl ErrorCodes {

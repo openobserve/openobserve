@@ -164,6 +164,9 @@
             <OTag type="evalJobHealth" :value="healthOf(row)?.state" :label="healthLabel(row)" />
             <OTooltip>
               <template #content>
+                <div v-if="healthDetail(row)">{{ healthDetail(row) }}</div>
+                <div v-if="healthCursor(row)">{{ healthCursor(row) }}</div>
+                <div v-if="healthSkipped(row)">{{ healthSkipped(row) }}</div>
                 <div v-if="healthOf(row)?.recentRuns">{{ healthSummary(row) }}</div>
                 <div>{{ healthSince(row) }}</div>
                 <div>{{ healthChecked(row) }}</div>
@@ -532,7 +535,8 @@ const columns = computed(() =>
     {
       id: "health",
       header: t("onlineEvals.job.columns.health"),
-      // Sorts worst-first when descending: waiting > degraded > healthy > idle.
+      // Sorts worst-first when descending: scheduler error > waiting > degraded > catching up
+      // > healthy > idle.
       accessorFn: (row: EvalJob) => HEALTH_SEVERITY[healthOf(row)?.state ?? "none"],
       sortable: true,
       size: 140,
@@ -676,12 +680,16 @@ const summaryStats = computed<StatItem[]>(() => {
   ];
 });
 
+const ATTENTION_STATES: ReadonlySet<EvalJobHealthState> = new Set<EvalJobHealthState>([
+  "degraded",
+  "waiting_for_credentials",
+  "scheduler_error",
+]);
+
 // Health drives the rail only for active jobs; it never changes the persisted status.
 function needsAttention(row: EvalJob): boolean {
   const health = healthOf(row)?.state;
-  return (
-    statusOf(row) === "active" && (health === "degraded" || health === "waiting_for_credentials")
-  );
+  return statusOf(row) === "active" && !!health && ATTENTION_STATES.has(health);
 }
 
 function evalJobRowStyle(row: EvalJob): Record<string, string> {
@@ -745,8 +753,10 @@ const HEALTH_SEVERITY: Record<EvalJobHealthState | "none", number> = {
   none: 0,
   no_recent_runs: 1,
   healthy: 2,
-  degraded: 3,
-  waiting_for_credentials: 4,
+  catching_up: 3,
+  degraded: 4,
+  waiting_for_credentials: 5,
+  scheduler_error: 6,
 };
 
 const HEALTH_LABELS: Record<EvalJobHealthState, I18nKey> = {
@@ -754,6 +764,8 @@ const HEALTH_LABELS: Record<EvalJobHealthState, I18nKey> = {
   degraded: "onlineEvals.job.health.degraded",
   waiting_for_credentials: "onlineEvals.job.health.waitingForCredentials",
   no_recent_runs: "onlineEvals.job.health.noRecentRuns",
+  catching_up: "onlineEvals.job.health.catchingUp",
+  scheduler_error: "onlineEvals.job.health.schedulerError",
 };
 
 function healthOf(row: EvalJob): EvalJobHealth | undefined {
@@ -774,6 +786,32 @@ function healthLabel(row: EvalJob): I18nText {
     return t("onlineEvals.job.health.lastScored", { time: microsAgo(health.lastSuccessAt) });
   }
   return t(HEALTH_LABELS[health.state]);
+}
+
+function healthDetail(row: EvalJob): I18nText | null {
+  const health = healthOf(row);
+  if (health?.state === "catching_up") {
+    return t("onlineEvals.job.health.catchingUpDetail", { time: microsAgo(health.cursorAt) });
+  }
+  if (health?.state === "scheduler_error" && health.schedulerError) {
+    return raw(health.schedulerError);
+  }
+  return null;
+}
+
+function healthCursor(row: EvalJob): I18nText | null {
+  const health = healthOf(row);
+  if (!health?.cursorAt || health.state === "catching_up") return null;
+  return t("onlineEvals.job.health.scoredUpTo", { time: microsAgo(health.cursorAt) });
+}
+
+function healthSkipped(row: EvalJob): I18nText | null {
+  const health = healthOf(row);
+  if (!health?.skippedFrom || !health.skippedTo) return null;
+  return t("onlineEvals.job.health.skipped", {
+    from: microsAgo(health.skippedFrom),
+    to: microsAgo(health.skippedTo),
+  });
 }
 
 function healthSummary(row: EvalJob): I18nText {

@@ -21,9 +21,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span :id="labelId" class="text-text-heading text-sm font-medium">
           {{ t("autoobserveLive.paging.label") }}
         </span>
-        <span class="text-text-secondary text-xs leading-relaxed">
-          {{ t("autoobserveLive.paging.description") }}
-        </span>
+        <div class="text-text-secondary flex flex-col gap-1 text-xs leading-relaxed">
+          <p>{{ t("autoobserveLive.paging.description") }}</p>
+          <p>{{ t("autoobserveLive.paging.descriptionQuiet") }}</p>
+          <p>{{ t("autoobserveLive.paging.descriptionWho") }}</p>
+        </div>
       </div>
       <OSwitch
         :model-value="paging.checked.value"

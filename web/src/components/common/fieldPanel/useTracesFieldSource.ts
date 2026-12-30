@@ -705,7 +705,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     !searchObj.meta.sqlMode &&
     !field.isGroup &&
     field.isSchemaField &&
-    isGroupableField(field.name, store.state.zoConfig);
+    isGroupableField(field.name, store.state.zoConfig, searchObj.data.stream.fieldsInAll);
 
   // Re-picking the grouped field would re-run the same query for the same groups.
   const groupBy = (name: string) => {

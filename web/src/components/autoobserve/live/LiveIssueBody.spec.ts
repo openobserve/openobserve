@@ -406,6 +406,20 @@ describe("LiveIssueBody", () => {
       expect(w.find(sel("autoobserve-live-issue-routing")).exists()).toBe(true);
     });
 
+    it("a covered incident links to the one that paged", async () => {
+      const covered_by = { incident_id: "inc-2", title: "3 streams stopped sending data" };
+      const w = await mountBody(
+        item({ page: { outcome: "covered", team_id: "t1", team_name: "Payments", covered_by } }),
+      );
+      expect(w.get(sel("autoobserve-live-issue-page")).text()).toBe(
+        "Payments was already notified about these stops.",
+      );
+      await w.get(sel("autoobserve-live-issue-covering")).trigger("click");
+      expect(push).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "incidentDetail", params: { id: "inc-2" } }),
+      );
+    });
+
     it("a failed events read keeps the engine's timeline and says the rest is missing", async () => {
       getEvents.mockRejectedValue(httpError(500));
       const w = await mountBody();

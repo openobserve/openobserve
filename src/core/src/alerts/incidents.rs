@@ -17,12 +17,17 @@
 //!
 //! Correlates fired alerts into unified incidents to reduce alert fatigue.
 
+#[cfg(feature = "enterprise")]
+mod pages;
+
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::LazyLock,
 };
 
+#[cfg(feature = "enterprise")]
+use config::meta::alerts::priority::AlertPriority;
 use config::{
     meta::{
         alerts::{
@@ -40,7 +45,7 @@ use config::{
 use infra::table::alert_incidents::CaseLink;
 use o2_enterprise::enterprise::alerts::incidents::{crosses_service, place_dimensions};
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::autoobserve::ports::ResolveOutcome;
+use o2_enterprise::enterprise::autoobserve::{ports::ResolveOutcome, severity::AlertUse};
 
 use crate::authz::unavailable::AuthzUnavailable;
 
@@ -579,7 +584,7 @@ pub struct CaseOutcome {
 }
 
 /// A finding to open or join an incident for, as the AutoObserve investigation port hands it over.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FindingIncident {
     pub org_id: String,
     /// The trigger's `alert_id`: one per finding, so its open incident is joined, not copied.
@@ -595,6 +600,9 @@ pub struct FindingIncident {
     pub cohort: bool,
     /// The catalogue dimensions every service writing to its stream agrees on.
     pub dims: HashMap<String, String>,
+    /// What else decides its severity; its peers are named by their subject ids.
+    #[cfg(feature = "enterprise")]
+    pub facts: o2_enterprise::enterprise::autoobserve::severity::StopFacts,
 }
 
 impl FindingIncident {
@@ -625,25 +633,45 @@ pub(crate) struct BudgetedPage {
 #[cfg(feature = "enterprise")]
 #[async_trait::async_trait]
 pub(crate) trait FindingPager: Send + Sync {
-    /// The incident's on-call record, open or closed, if one was ever opened.
-    async fn record(
+    /// Each incident's on-call record, open or closed, where one was ever opened.
+    async fn records(
         &self,
         org_id: &str,
-        incident_id: &str,
-    ) -> anyhow::Result<Option<config::meta::oncall::Response>>;
+        incident_ids: &[String],
+    ) -> anyhow::Result<HashMap<String, config::meta::oncall::Response>>;
+    /// The team `route` would page.
+    async fn team_for(
+        &self,
+        org_id: &str,
+        call: &pages::PageCall,
+    ) -> anyhow::Result<Option<String>>;
     async fn route(
         &self,
         org_id: &str,
         incident_id: &str,
-        title: &str,
-        streams: &[(String, String)],
-        service: Option<&str>,
+        call: &pages::PageCall,
+        priority: AlertPriority,
     ) -> RoutedIncident;
+    /// Raises an open page and rings at the new level; safe to repeat. The record as it stands.
+    async fn raise(
+        &self,
+        org_id: &str,
+        record_id: &str,
+        to: AlertPriority,
+    ) -> anyhow::Result<Option<config::meta::oncall::Response>>;
+    /// How the team's policy contacts it at `priority`; None when the policy can't be read.
+    async fn contact(
+        &self,
+        org_id: &str,
+        team_id: &str,
+        priority: AlertPriority,
+    ) -> Option<config::meta::oncall::PageContact>;
+    async fn alert_use(&self, org_id: &str, streams: &[(String, String)]) -> AlertUse;
     async fn attach(&self, org_id: &str, record_id: &str, incident_id: &str) -> anyhow::Result<()>;
     /// The org's page budget; a failed read is an error, so the incident retries unheld.
     async fn pages_per_day(&self, org_id: &str) -> anyhow::Result<u32>;
-    /// The newest `limit` of the org's AutoObserve incident pages opened after `since` that name a
-    /// team, one per incident, newest first.
+    /// The newest `limit` of the org's pages opened after `since` that use up its page budget and
+    /// name a team, one per incident, newest first.
     async fn pages_since(
         &self,
         org_id: &str,
@@ -652,37 +680,52 @@ pub(crate) trait FindingPager: Send + Sync {
     ) -> anyhow::Result<Vec<infra::table::oncall_responses::TeamPage>>;
 }
 
-/// The production [FindingPager]: on-call routing on the streams' catalogued services, at P2.
+/// The production [FindingPager]: on-call routing on the streams' catalogued services.
 #[cfg(feature = "enterprise")]
 pub(crate) struct OncallPager;
 
 #[cfg(feature = "enterprise")]
 #[async_trait::async_trait]
 impl FindingPager for OncallPager {
-    async fn record(
+    async fn records(
         &self,
         org_id: &str,
-        incident_id: &str,
-    ) -> anyhow::Result<Option<config::meta::oncall::Response>> {
-        let latest = infra::table::oncall_responses::history_for_source(
-            org_id,
-            config::meta::oncall::SubjectType::Incident,
-            incident_id,
-            1,
-        )
-        .await?;
-        Ok(latest.into_iter().next())
+        incident_ids: &[String],
+    ) -> anyhow::Result<HashMap<String, config::meta::oncall::Response>> {
+        let subject = config::meta::oncall::SubjectType::Incident;
+        let latest =
+            infra::table::oncall_responses::latest_for_sources(org_id, subject, incident_ids);
+        Ok(latest.await?)
+    }
+
+    async fn team_for(
+        &self,
+        org_id: &str,
+        call: &pages::PageCall,
+    ) -> anyhow::Result<Option<String>> {
+        use o2_enterprise::enterprise::oncall::{self, routing::RoutingSnapshot};
+
+        if !oncall::is_enabled() {
+            return Ok(None);
+        }
+        let chosen = call.chosen_team(org_id).await?;
+        if chosen.is_some() {
+            return Ok(chosen);
+        }
+        let dimensions = call.dimensions(org_id).await;
+        let routing = RoutingSnapshot::load(org_id).await?;
+        let routed = routing.decide(None, &dimensions);
+        Ok(routed.team_id().map(str::to_string))
     }
 
     async fn route(
         &self,
         org_id: &str,
         incident_id: &str,
-        title: &str,
-        streams: &[(String, String)],
-        service: Option<&str>,
+        call: &pages::PageCall,
+        priority: AlertPriority,
     ) -> RoutedIncident {
-        let team = match autoobserve_page_team(org_id).await {
+        let team = match call.chosen_team(org_id).await {
             Ok(team) => team,
             Err(e) => {
                 return RoutedIncident {
@@ -693,19 +736,52 @@ impl FindingPager for OncallPager {
                 };
             }
         };
-        let dimensions =
-            crate::autoobserve::incidents::page_dimensions(org_id, streams, service).await;
+        let dimensions = call.dimensions(org_id).await;
         // Firing 1 only: a holder that lost its lease mid-route meets the subject's unique index.
         let started = o2_enterprise::enterprise::oncall::escalation::start_once_for_incident(
             org_id,
             incident_id,
-            title,
-            config::meta::oncall::DEFAULT_PAGING_PRIORITY,
+            &call.title,
+            priority,
             team.as_deref(),
             &dimensions,
         )
         .await;
         routed_from(org_id, incident_id, &dimensions, started).await
+    }
+
+    async fn raise(
+        &self,
+        org_id: &str,
+        record_id: &str,
+        to: AlertPriority,
+    ) -> anyhow::Result<Option<config::meta::oncall::Response>> {
+        o2_enterprise::enterprise::oncall::escalation::raise_priority(
+            org_id,
+            record_id,
+            to,
+            config::utils::time::now_micros(),
+        )
+        .await
+    }
+
+    async fn contact(
+        &self,
+        org_id: &str,
+        team_id: &str,
+        priority: AlertPriority,
+    ) -> Option<config::meta::oncall::PageContact> {
+        match infra::table::oncall_policies::get_or_create_cached(org_id, team_id).await {
+            Ok(policy) => Some(policy.contact_at(priority)),
+            Err(e) => {
+                log::warn!("[incidents] {org_id}: how {team_id} is contacted is unread: {e}");
+                None
+            }
+        }
+    }
+
+    async fn alert_use(&self, org_id: &str, streams: &[(String, String)]) -> AlertUse {
+        crate::autoobserve::alert_use::alert_use(org_id, streams).await
     }
 
     async fn attach(&self, org_id: &str, record_id: &str, incident_id: &str) -> anyhow::Result<()> {
@@ -729,10 +805,12 @@ impl FindingPager for OncallPager {
             since - page_cohort_max_age_us(),
         )
         .await?;
+        // Before the row limit, so pages that don't count can't hide ones that do.
+        let counted = pages::limited_pages(org_id, incidents).await?;
         // `route` opens firing 1 only, so each incident has one exact subject id to look up.
-        let subjects: Vec<String> = incidents
+        let subjects: Vec<String> = counted
             .into_iter()
-            .map(|i| SubjectRef::new(SubjectType::Incident, i.id, 1).subject_id())
+            .map(|id| SubjectRef::new(SubjectType::Incident, id, 1).subject_id())
             .collect();
         // Page order, not incident order: an older incident can be routed after a newer one.
         let pages = infra::table::oncall_responses::team_pages_of(
@@ -3152,6 +3230,19 @@ pub async fn open_finding_incident(
     open_finding_incident_with(f, &OncallPager, &ClusterTurns).await
 }
 
+/// Finishes the AutoObserve incidents and pages of `org` that failed or were cut short.
+#[cfg(feature = "enterprise")]
+pub async fn finish_owed_pages(org: &str) -> Result<(), anyhow::Error> {
+    use o2_enterprise::enterprise::autoobserve::{
+        marks::TableKvReader, paging_settings::try_paging_settings,
+    };
+
+    // An unreadable setting is an error, so it never drops what is owed.
+    let paging = try_paging_settings(&TableKvReader, org).await?.page_on_stop;
+    let on = paging && incidents_enabled();
+    pages::finish_owed_pages_with(org, on, &OncallPager, &ClusterTurns).await
+}
+
 /// Write-once: one writer runs under the org's cohort turn, and a rewrite stores the same page.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn note_budgeted(
@@ -5267,13 +5358,16 @@ async fn join_alert_id_incident(
 }
 
 /// A repeat at a more urgent level raises the severity; the alert's own priority beats the level.
+/// A finding's is raised with its page instead, which knows what a person has lowered.
 async fn escalate_severity(
     org_id: &str,
     incident: &infra::table::entity::alert_incidents::Model,
     subject: &CorrelationSubject<'_>,
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
 ) -> Result<bool, anyhow::Error> {
-    if escalated_severity(&incident.severity, subject.severity, eval_level).is_none() {
+    if subject.kind == AlertKind::AutoObserve
+        || escalated_severity(&incident.severity, subject.severity, eval_level).is_none()
+    {
         return Ok(false);
     }
     let (severity, alert_id, alert_name) = (subject.severity, &subject.id, &subject.name);
@@ -5846,6 +5940,10 @@ async fn recover_finding_firing(
         infra::table::alert_incidents::find_incident_with_firing(org_id, subject_id, triggered_at)
             .await?;
     let Some(incident) = held else {
+        // The data is back, so an act that failed before it opened one no longer has to.
+        let owed =
+            o2_enterprise::enterprise::autoobserve::severity::owed_key(subject_id, triggered_at);
+        infra::table::kv_store::delete(org_id, &owed).await?;
         return Ok(None);
     };
     let (id, at) = (&incident.id, recovered_at);
@@ -5930,17 +6028,20 @@ async fn open_finding_incident_with(
     pager: &dyn FindingPager,
     turns: &dyn FindingTurns,
 ) -> Result<IncidentCorrelationOutcome, anyhow::Error> {
+    let owed = pages::save_owed(f).await?;
     // A detached attempt outlives its act and claim, so a retry on another node can overlap it.
     let turn = turns.take(&f.org_id, &finding_turn_key(f)).await?;
-    let outcome = settle_finding(f, pager, &turn).await;
+    let outcome = settle_finding(f, &owed, pager, &turn).await;
     turn.end().await;
     outcome
 }
 
-/// Opens or joins the firing's incident, then pages it and decides its analysis.
+/// Opens or joins the firing's incident, then pages it and decides its analysis. Safe to repeat:
+/// `owed` stays saved until all of it is done.
 #[cfg(feature = "enterprise")]
 async fn settle_finding(
     f: &FindingIncident,
+    owed: &[u8],
     pager: &dyn FindingPager,
     turn: &FindingTurn,
 ) -> Result<IncidentCorrelationOutcome, anyhow::Error> {
@@ -5951,6 +6052,7 @@ async fn settle_finding(
         f.triggered_at,
     )
     .await?;
+    let decision = pages::decision_for(f, pager).await?;
     let outcome = match held {
         Some(incident) => IncidentCorrelationOutcome::ExistingAlertRepeated {
             incident_id: incident.id,
@@ -5958,13 +6060,15 @@ async fn settle_finding(
         },
         None => {
             turn.held("correlating")?;
-            correlate_finding(f, turn).await?
+            correlate_finding(f, decision.page.severity, turn).await?
         }
     };
     if f.cohort {
         retitle_cohort(&f.org_id, outcome.incident_id()).await;
     }
-    finish_finding_incident(f, outcome.incident_id(), pager, turn).await?;
+    if finish_finding_incident(f, outcome.incident_id(), decision, pager, turn).await? {
+        pages::drop_owed(f, owed).await?;
+    }
     Ok(outcome)
 }
 
@@ -5972,9 +6076,10 @@ async fn settle_finding(
 #[cfg(feature = "enterprise")]
 async fn correlate_finding(
     f: &FindingIncident,
+    severity: AlertPriority,
     turn: &FindingTurn,
 ) -> Result<IncidentCorrelationOutcome, anyhow::Error> {
-    use config::meta::alerts::incidents::{CorrelationReason, IncidentSeverity, KeyType};
+    use config::meta::alerts::incidents::{CorrelationReason, KeyType};
 
     let reason = CorrelationReason::AlertId.to_string();
     let mut subject = CorrelationSubject {
@@ -5984,7 +6089,7 @@ async fn correlate_finding(
         org_id: f.org_id.clone(),
         kind: AlertKind::AutoObserve,
         base_destinations: Vec::new(),
-        severity: Some(IncidentSeverity::P2),
+        severity: Some(pages::incident_severity(severity)),
         evaluated_severity: None,
         title_inputs: None,
         labels: None,
@@ -6046,52 +6151,40 @@ async fn correlate_finding(
     .await
 }
 
-/// Pages an incident never paged and decides an analysis never decided; a resolved one rests.
+/// Pages an incident never paged and decides an analysis never decided; a resolved one rests, but
+/// not the open incidents its stop raises. False when one of theirs is still to raise.
 #[cfg(feature = "enterprise")]
 async fn finish_finding_incident(
     f: &FindingIncident,
     incident_id: &str,
+    decision: pages::Decision,
     pager: &dyn FindingPager,
     turn: &FindingTurn,
-) -> Result<(), anyhow::Error> {
+) -> Result<bool, anyhow::Error> {
     let incident = infra::table::alert_incidents::get_rw(&f.org_id, incident_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("incident {}/{incident_id} is gone", f.org_id))?;
-    if incident.status == "resolved" {
-        return Ok(());
+    let (record, whole) = pages::settle_pages(f, &incident, decision, pager, turn).await?;
+    if incident.status != "resolved" {
+        decide_analysis(&incident, record.as_ref(), turn).await?;
     }
-    let record = match pager.record(&f.org_id, incident_id).await? {
-        Some(record) => {
-            if record.incident_id.is_none() {
-                turn.held("linking the on-call record")?;
-                pager.attach(&f.org_id, &record.id, incident_id).await?;
-            }
-            Some(record)
-        }
-        None if page_budget_holds(f, incident_id, pager, turn).await? => None,
-        None => {
-            turn.held("paging")?;
-            let routed = pager
-                .route(
-                    &f.org_id,
-                    incident_id,
-                    &f.page_title,
-                    &f.streams,
-                    f.service(),
-                )
-                .await;
-            if let Some(e) = routed.error {
-                return Err(e);
-            }
-            routed.record
-        }
-    };
+    Ok(whole)
+}
+
+/// Decides an incident's first analysis once its page is settled.
+#[cfg(feature = "enterprise")]
+async fn decide_analysis(
+    incident: &infra::table::entity::alert_incidents::Model,
+    record: Option<&config::meta::oncall::Response>,
+    turn: &FindingTurn,
+) -> Result<(), anyhow::Error> {
+    let (org_id, incident_id) = (&incident.org_id, &incident.id);
     if incident.rca_run_id.is_some() || incident.rca_off_reason.is_some() {
         return Ok(());
     }
     turn.held("deciding the analysis")?;
-    if let Some(reason) = start_new_incident_rca(&f.org_id, incident_id, record.as_ref()).await? {
-        infra::table::alert_incidents::set_rca_off_reason(&f.org_id, incident_id, Some(reason))
+    if let Some(reason) = start_new_incident_rca(org_id, incident_id, record).await? {
+        infra::table::alert_incidents::set_rca_off_reason(org_id, incident_id, Some(reason))
             .await?;
     }
     Ok(())
@@ -6100,26 +6193,26 @@ async fn finish_finding_incident(
 /// Whether the org's page budget holds this incident's page back; a held incident never routes.
 #[cfg(feature = "enterprise")]
 async fn page_budget_holds(
-    f: &FindingIncident,
+    org_id: &str,
     incident_id: &str,
     pager: &dyn FindingPager,
     turn: &FindingTurn,
 ) -> Result<bool, anyhow::Error> {
     use o2_enterprise::enterprise::autoobserve::paging_settings::page_budget_window_us;
 
-    if budgeted_page(&f.org_id, incident_id).await?.is_some() {
+    if budgeted_page(org_id, incident_id).await?.is_some() {
         return Ok(true);
     }
     turn.held("checking the page budget")?;
-    let limit = pager.pages_per_day(&f.org_id).await?;
+    let limit = pager.pages_per_day(org_id).await?;
     let now = config::utils::time::now_micros();
     let pages = pager
-        .pages_since(&f.org_id, now - page_budget_window_us(), limit)
+        .pages_since(org_id, now - page_budget_window_us(), limit)
         .await?;
     let Some(spent) = page_budget_spent(limit, &pages, now) else {
         return Ok(false);
     };
-    note_budgeted(&f.org_id, incident_id, &spent.id, limit).await?;
+    note_budgeted(org_id, incident_id, &spent.id, limit).await?;
     Ok(true)
 }
 
@@ -10482,8 +10575,13 @@ mod tests {
             },
         };
 
+        use config::meta::oncall::PageContact;
         use infra::table::entity::alert_incidents as incident_rows;
-        use o2_enterprise::enterprise::autoobserve::ports::{SearchPage, SearchPort};
+        use o2_enterprise::enterprise::autoobserve::{
+            names::kv::{PAGE_OWED_PREFIX, PAGE_SEVERITY_PREFIX},
+            ports::{SearchPage, SearchPort},
+            severity::StopFacts,
+        };
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
         use super::super::*;
@@ -10508,6 +10606,11 @@ mod tests {
         /// Stands in for on-call: counts pages and links, and refuses either on demand.
         #[derive(Default)]
         struct Pager {
+            /// Loses its node's turn while it reads the pages the daily limit counts.
+            lapses: Option<Arc<Lease>>,
+            /// The first team lookup waits, as a node does that stalls before it saves its
+            /// decision.
+            decides: Option<Arc<Gate>>,
             state: Mutex<Paged>,
             /// Record lookups wait briefly for a second one, so racing attempts both pass it.
             meet: bool,
@@ -10570,6 +10673,16 @@ mod tests {
                 let mut s = self.state.lock().unwrap();
                 s.refuse_route = false;
                 s.refuse_attach = false;
+                s.refuse_raise = false;
+            }
+
+            fn set_use(&self, found: AlertUse) {
+                self.state.lock().unwrap().alert_use = Some(found);
+            }
+
+            /// Every raise that rang, as (incident, priority).
+            fn rings(&self) -> Vec<(String, i32)> {
+                self.state.lock().unwrap().rings.clone()
             }
 
             fn counts(&self) -> (usize, usize) {
@@ -10593,13 +10706,14 @@ mod tests {
 
         #[async_trait::async_trait]
         impl FindingPager for Pager {
-            async fn record(
+            async fn records(
                 &self,
                 _org_id: &str,
-                incident_id: &str,
-            ) -> anyhow::Result<Option<config::meta::oncall::Response>> {
-                let record = self.state.lock().unwrap().records.get(incident_id).cloned();
-                if self.meet {
+                incident_ids: &[String],
+            ) -> anyhow::Result<HashMap<String, config::meta::oncall::Response>> {
+                let mut found = self.state.lock().unwrap().records.clone();
+                found.retain(|id, _| incident_ids.contains(id));
+                if self.meet && !incident_ids.is_empty() {
                     self.lookups.fetch_add(1, Ordering::SeqCst);
                     for _ in 0..50 {
                         if self.lookups.load(Ordering::SeqCst) >= 2 {
@@ -10608,22 +10722,38 @@ mod tests {
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                     }
                 }
-                Ok(record)
+                Ok(found)
+            }
+
+            async fn team_for(
+                &self,
+                _org_id: &str,
+                call: &pages::PageCall,
+            ) -> anyhow::Result<Option<String>> {
+                if let Some(gate) = &self.decides
+                    && gate.passes.fetch_add(1, Ordering::SeqCst) == 0
+                {
+                    gate.reached.notify_one();
+                    gate.resume.notified().await;
+                }
+                let s = self.state.lock().unwrap();
+                let owner = call.streams.iter().find_map(|(_, name)| s.owners.get(name));
+                Ok(owner.or(s.team_id.as_ref()).cloned())
             }
 
             async fn route(
                 &self,
                 org_id: &str,
                 incident_id: &str,
-                title: &str,
-                streams: &[(String, String)],
-                _service: Option<&str>,
+                call: &pages::PageCall,
+                priority: AlertPriority,
             ) -> RoutedIncident {
                 self.state
                     .lock()
                     .unwrap()
                     .routed
-                    .push((title.to_string(), streams.to_vec()));
+                    .push((call.title.clone(), call.streams.clone()));
+                let team_id = self.team_for(org_id, call).await.unwrap();
                 if self.stall && self.stalls.fetch_add(1, Ordering::SeqCst) == 0 {
                     self.routing.notify_one();
                     self.resume.notified().await;
@@ -10643,8 +10773,9 @@ mod tests {
                         error: Some(anyhow::anyhow!("paging refused")),
                     };
                 }
-                let mut record = page_record(org_id, incident_id, title);
-                record.team_id = s.team_id.clone();
+                let mut record = page_record(org_id, incident_id, &call.title);
+                record.team_id = team_id;
+                record.priority = priority.to_i32();
                 s.pages += 1;
                 if s.refuse_attach {
                     s.records.insert(incident_id.to_string(), record.clone());
@@ -10659,6 +10790,51 @@ mod tests {
                     record: Some(record),
                     error: None,
                 }
+            }
+
+            async fn raise(
+                &self,
+                _org_id: &str,
+                record_id: &str,
+                to: AlertPriority,
+            ) -> anyhow::Result<Option<config::meta::oncall::Response>> {
+                let mut s = self.state.lock().unwrap();
+                if s.refuse_raise {
+                    anyhow::bail!("raising refused");
+                }
+                let Some(record) = s.records.values_mut().find(|r| r.id == record_id) else {
+                    return Ok(None);
+                };
+                let raised = record.raised(to, config::utils::time::now_micros());
+                if let Some(raised) = raised.clone() {
+                    *record = raised;
+                }
+                let record = record.clone();
+                if raised.is_some() {
+                    let ring = (record.subject.source_id.clone(), record.priority);
+                    s.rings.push(ring);
+                }
+                Ok(Some(record))
+            }
+
+            async fn contact(
+                &self,
+                _org_id: &str,
+                _team_id: &str,
+                priority: AlertPriority,
+            ) -> Option<PageContact> {
+                let quiet = priority == AlertPriority::P3;
+                let usual = if quiet {
+                    PageContact::Emailed
+                } else {
+                    PageContact::Paged
+                };
+                Some(self.state.lock().unwrap().contact.unwrap_or(usual))
+            }
+
+            async fn alert_use(&self, _org_id: &str, _streams: &[(String, String)]) -> AlertUse {
+                let found = self.state.lock().unwrap().alert_use;
+                found.unwrap_or(AlertUse::Used)
             }
 
             async fn attach(
@@ -10695,11 +10871,16 @@ mod tests {
                 since: i64,
                 limit: u32,
             ) -> anyhow::Result<Vec<infra::table::oncall_responses::TeamPage>> {
+                if let Some(cluster) = &self.lapses {
+                    cluster.lapse();
+                }
+                let counted = pages::limited_pages(org_id, incidents_of(org_id).await).await?;
                 let s = self.state.lock().unwrap();
                 let mut pages: Vec<_> = s
                     .records
                     .values()
                     .filter(|r| r.org_id == org_id && r.team_id.is_some() && r.opened_at > since)
+                    .filter(|r| counted.contains(&r.subject.source_id))
                     .map(team_page)
                     .collect();
                 pages.sort_by_key(|r| std::cmp::Reverse(r.opened_at));
@@ -10717,6 +10898,14 @@ mod tests {
             attaches: usize,
             refuse_route: bool,
             refuse_attach: bool,
+            refuse_raise: bool,
+            rings: Vec<(String, i32)>,
+            /// None reads every stream as used by an alert.
+            alert_use: Option<AlertUse>,
+            /// None follows the default policy: P3 is emailed, anything louder paged.
+            contact: Option<PageContact>,
+            /// Teams that own a stream by name; `team_id` takes the rest.
+            owners: HashMap<String, String>,
             team_id: Option<String>,
             routed: Vec<(String, Vec<(String, String)>)>,
             budgets: HashMap<String, Option<u32>>,
@@ -10765,6 +10954,7 @@ mod tests {
                 page_title: TITLE.to_string(),
                 cohort: true,
                 dims: HashMap::new(),
+                facts: StopFacts::default(),
             }
         }
 
@@ -10783,11 +10973,55 @@ mod tests {
                 page_title: title,
                 cohort: true,
                 dims: HashMap::new(),
+                facts: StopFacts::default(),
             }
         }
 
         fn stop(org_id: &str, i: usize) -> FindingIncident {
             member(org_id, "stream_silence", i, ONSET)
+        }
+
+        /// A stop whose dims match no other's, so it opens its own incident.
+        fn lone_stop(org_id: &str, i: usize, at: i64) -> FindingIncident {
+            FindingIncident {
+                cohort: false,
+                ..member(org_id, "stream_silence", i, at)
+            }
+        }
+
+        /// Routes the finding through the real on-call pager.
+        async fn page_for_real(f: &FindingIncident, incident_id: &str) -> RoutedIncident {
+            let call = pages::PageCall {
+                title: f.page_title.clone(),
+                streams: f.streams.clone(),
+                service: f.service().map(str::to_string),
+            };
+            OncallPager
+                .route(&f.org_id, incident_id, &call, AlertPriority::P2)
+                .await
+        }
+
+        async fn real_record(
+            org_id: &str,
+            incident_id: &str,
+        ) -> Option<config::meta::oncall::Response> {
+            let ids = [incident_id.to_string()];
+            let mut found = OncallPager.records(org_id, &ids).await.unwrap();
+            found.remove(incident_id)
+        }
+
+        async fn owed(org_id: &str) -> Vec<String> {
+            infra::table::kv_store::list_primary(org_id, PAGE_OWED_PREFIX)
+                .await
+                .unwrap()
+        }
+
+        async fn severity_of(org_id: &str, id: &str) -> String {
+            infra::table::alert_incidents::get_rw(org_id, id)
+                .await
+                .unwrap()
+                .unwrap()
+                .severity
         }
 
         async fn age(id: &str, links_by: i64, incident_by: i64) {
@@ -10960,10 +11194,20 @@ mod tests {
 
         #[tokio::test]
         async fn each_incident_says_who_it_paged_or_why_nobody_was() {
-            use config::meta::oncall::{ResponderRole, SubjectRef, SubjectType};
+            use config::meta::oncall::{
+                Channel, ResponderRole, ResponseEvent,
+                ResponseEventKind::{Delivery, Sys},
+                SubjectRef, SubjectType,
+            };
+            use infra::table::oncall_responses as responses;
+            use o2_enterprise::enterprise::{
+                autoobserve::severity::{PageReason, PageRecord, page_records, save_page_record},
+                oncall::escalation::raised_note,
+            };
 
             use crate::autoobserve::incidents::{PAGE_PENDING_US, PageOutcome, PageView};
 
+            const MIN: i64 = 60_000_000;
             let _db = store().await;
             let (org, pager) = (new_org(), Pager::default());
             let team = infra::table::oncall_teams::create(&org, "shop", "UTC", None)
@@ -10975,16 +11219,14 @@ mod tests {
             age_teams(&org, 2 * PAGE_PENDING_US).await;
             let mut ids = Vec::new();
             for i in 0..5 {
-                let mut own = stop(&org, i);
-                own.cohort = false;
-                ids.push(open(&own, &pager).await.unwrap());
+                ids.push(open(&lone_stop(&org, i, ONSET), &pager).await.unwrap());
             }
             let paged = SubjectRef::new(SubjectType::Incident, ids[0].clone(), 1);
             let record = infra::table::oncall_responses::open(
                 &org,
                 &paged,
                 Some(&team.id),
-                2,
+                3,
                 Some(TITLE),
                 ResponderRole::Owner,
                 infra::table::oncall_responses::Provenance::default(),
@@ -11007,16 +11249,28 @@ mod tests {
             let pages = pages_of(&org, true).await;
             assert_eq!(
                 serde_json::to_value(&pages[&ids[0]]).unwrap(),
-                serde_json::json!({"outcome": "paged", "team_id": team.id, "team_name": "shop"})
+                serde_json::json!({
+                    "outcome": "paged", "team_id": team.id, "team_name": "shop",
+                    "severity": "P2", "reason": "alert_uses", "streams": 1
+                })
             );
             let nobody = |outcome| PageView {
                 outcome,
                 team_id: None,
                 team_name: None,
+                severity: Some("P2".to_string()),
+                reason: Some(PageReason::StreamsStopped),
+                streams: Some(match outcome {
+                    PageOutcome::Pending => 3,
+                    _ => 4,
+                }),
+                contact: None,
+                raise: None,
+                covered_by: None,
             };
             assert_eq!(
-                pages[&ids[1]],
-                nobody(PageOutcome::Unrouted),
+                pages[&ids[1]].outcome,
+                PageOutcome::Unrouted,
                 "its queue sample"
             );
             assert_eq!(pages[&ids[2]], nobody(PageOutcome::Pending), "just opened");
@@ -11026,12 +11280,11 @@ mod tests {
                 "the default team would take it"
             );
             assert_eq!(
-                serde_json::to_value(&pages[&ids[3]]).unwrap(),
-                serde_json::json!({"outcome": "failed", "team_id": null, "team_name": null})
-            );
-            assert_eq!(
                 serde_json::to_value(&pages[&ids[4]]).unwrap(),
-                serde_json::json!({"outcome": "budgeted", "team_id": null, "team_name": null})
+                serde_json::json!({
+                    "outcome": "budgeted", "team_id": null, "team_name": null,
+                    "severity": "P2", "reason": "streams_stopped", "streams": 5
+                })
             );
             let threads = issue_incidents_of(&org).await;
             let (thread, firings) = &threads[&ids[0]];
@@ -11051,6 +11304,11 @@ mod tests {
             assert!(thread.page_url.as_deref().unwrap().ends_with(&url));
             let (failed, _) = &threads[&ids[3]];
             assert_eq!((failed.paged, failed.page_failed), (false, true));
+            let pending = ids.iter().map(|id| threads[id].0.page_pending);
+            assert_eq!(
+                pending.collect::<Vec<_>>(),
+                [false, false, true, false, false]
+            );
             assert_eq!((&failed.response_id, &failed.page_url), (&None, &None));
             let (held, _) = &threads[&ids[4]];
             assert_eq!(
@@ -11068,6 +11326,616 @@ mod tests {
                 (record.opened_at, 1, 1)
             );
             assert_eq!(spent.stream_name, "s0");
+            for (contact, says) in [
+                (PageContact::Emailed, ("paged", Some("emailed"))),
+                (PageContact::NoSteps, ("no_steps", None)),
+            ] {
+                let told = PageRecord {
+                    contact: Some(contact),
+                    team_id: Some(team.id.clone()),
+                    ..page_records(&org, &ids).await.unwrap()[&ids[0]].clone()
+                };
+                save_page_record(&org, &ids[0], &told).await.unwrap();
+                let page = pages_of(&org, true).await.remove(&ids[0]).unwrap();
+                let page = serde_json::to_value(&page).unwrap();
+                let field = |k: &str| page.get(k).and_then(|v| v.as_str());
+                assert_eq!((field("outcome").unwrap(), field("contact")), says);
+                assert_eq!(field("team_name"), Some("shop"), "{contact:?}");
+            }
+
+            // Emailed at P3, then raised as soon as it opened.
+            let raised_at = record.opened_at + 1;
+            let id = &record.id;
+            let deliver = |at: i64, run, channel| {
+                let sent = ResponseEvent::new(Delivery, at, "engine", "sent")
+                    .in_run(run)
+                    .delivered_to("ana", channel, true);
+                async move { responses::add_event(id, &sent).await.unwrap() }
+            };
+            deliver(record.opened_at, 1, Channel::Email).await;
+            let raised = responses::raise_severity(&org, id, AlertPriority::P2, raised_at).await;
+            let run = raised.unwrap().expect("a raise").current_run();
+            let note = ResponseEvent::new(Sys, raised_at, "engine", raised_note(AlertPriority::P2));
+            responses::add_event(id, &note.in_run(run)).await.unwrap();
+            // Lands late, so it says nothing of the raise.
+            deliver(raised_at + 1, 1, Channel::Voice).await;
+            for (step, contact, outcome, state, at, says) in [
+                ("raised", PageContact::NoSteps, "no_steps", None, None, None),
+                (
+                    "raised",
+                    PageContact::Paged,
+                    "paged",
+                    Some("sending"),
+                    None,
+                    Some("paged"),
+                ),
+                (
+                    "snoozed",
+                    PageContact::Paged,
+                    "paged",
+                    Some("snoozed"),
+                    None,
+                    Some("paged"),
+                ),
+                (
+                    "acked",
+                    PageContact::Emailed,
+                    "paged",
+                    Some("acknowledged_later"),
+                    None,
+                    Some("emailed"),
+                ),
+                (
+                    "sent",
+                    PageContact::Emailed,
+                    "paged",
+                    Some("sent"),
+                    Some(4),
+                    Some("paged"),
+                ),
+            ] {
+                match step {
+                    "snoozed" => {
+                        let until = config::utils::time::now_micros() + HOUR;
+                        responses::snooze(&org, id, raised_at, until).await.unwrap();
+                    }
+                    "acked" => {
+                        responses::acknowledge(&org, id, PERSON).await.unwrap();
+                    }
+                    "sent" => deliver(record.opened_at + 4 * MIN, run, Channel::Voice).await,
+                    _ => {}
+                }
+                let told = PageRecord {
+                    contact: Some(contact),
+                    raised: true,
+                    raised_at: Some(raised_at),
+                    ..page_records(&org, &ids).await.unwrap()[&ids[0]].clone()
+                };
+                save_page_record(&org, &ids[0], &told).await.unwrap();
+                let page = pages_of(&org, true).await.remove(&ids[0]).unwrap();
+                let page = serde_json::to_value(&page).unwrap();
+                let case = format!("{step}, {contact:?}");
+                assert_eq!(page["outcome"], outcome, "{case}");
+                assert_eq!(page["raise"]["state"].as_str(), state, "{case}");
+                assert_eq!(page["contact"].as_str(), says, "{case}");
+                let (thread, _) = &issue_incidents_of(&org).await[&ids[0]];
+                let at = at.map(|m| record.opened_at + m * MIN);
+                assert_eq!(
+                    thread.paged_at, at,
+                    "{case}: only a page that went out has a time"
+                );
+                let heard = thread.decided.as_ref().and_then(|d| d.contact);
+                assert_eq!(
+                    heard,
+                    Some(if step == "sent" {
+                        PageContact::Paged
+                    } else {
+                        contact
+                    })
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn a_third_stop_raises_the_first_two_and_pages_each_team_once() {
+            let _db = store().await;
+            let (org, pager) = (new_org(), Pager::default());
+            pager.set_use(AlertUse::Unused);
+            for i in 0..10 {
+                let team = ["shop", "core"][i % 2].to_string();
+                let mut s = pager.state.lock().unwrap();
+                s.owners.insert(format!("s{i}"), team);
+            }
+            let mut ids = Vec::new();
+            for i in 0..2 {
+                ids.push(open(&lone_stop(&org, i, ONSET), &pager).await.unwrap());
+                assert_eq!(severity_of(&org, &ids[i]).await, "P3");
+            }
+            assert_eq!(pager.pages(), 2, "a P3 covers nothing and is not covered");
+            assert!(pager.rings().is_empty());
+            for i in 2..10 {
+                ids.push(open(&lone_stop(&org, i, ONSET), &pager).await.unwrap());
+            }
+            assert_eq!(pager.pages(), 2, "the other eight are covered");
+            let rang = vec![(ids[0].clone(), 2), (ids[1].clone(), 2)];
+            assert_eq!(pager.rings(), rang, "one ring per team");
+            assert!(owed(&org).await.is_empty(), "nothing is left to send");
+            for (i, id) in ids.iter().enumerate() {
+                assert_eq!(severity_of(&org, id).await, "P2");
+                let events = infra::table::incident_events::get_rw(&org, id).await;
+                let raises: Vec<_> = events
+                    .unwrap()
+                    .iter()
+                    .map(|e| serde_json::to_value(e).unwrap())
+                    .filter(|e| e["type"] == "SeverityUpgrade")
+                    .map(|e| e["data"].clone())
+                    .collect();
+                // The issue page reads an event without `alert_id` as the page's own raise.
+                let raise = serde_json::json!({
+                    "from": "P3", "to": "P2", "reason": "3 streams stopped within 30 minutes."
+                });
+                assert_eq!(raises, vec![raise; usize::from(i < 2)], "stop {i}");
+            }
+            let covered = serde_json::to_value(&pages_of(&org, true).await[&ids[5]]).unwrap();
+            assert_eq!(
+                covered,
+                serde_json::json!({
+                    "outcome": "covered", "team_id": "core", "team_name": null,
+                    "severity": "P2", "reason": "streams_stopped", "streams": 6,
+                    "covered_by": {"incident_id": ids[1], "title": title_of(&org, &ids[1]).await}
+                })
+            );
+            let (thread, _) = &issue_incidents_of(&org).await[&ids[5]];
+            let by = thread.covered_by.as_ref().expect("the covering incident");
+            assert!(by.incident_url.contains(&ids[1]), "{}", by.incident_url);
+
+            let (org, pager) = (new_org(), Pager::for_team("shop"));
+            pager.state.lock().unwrap().contact = Some(PageContact::NoSteps);
+            pager.set_budget(&org, Some(9));
+            for i in 0..2 {
+                open(&lone_stop(&org, i, ONSET), &pager).await.unwrap();
+            }
+            assert_eq!(pager.pages(), 2, "a page that told nobody covers nothing");
+
+            let (org, pager) = (new_org(), Pager::for_team("shop"));
+            let mut ids = Vec::new();
+            for (i, minute) in [-30, 10, 20, 0].into_iter().enumerate() {
+                let used = [AlertUse::Used, AlertUse::Unused][usize::from(i > 0)];
+                pager.set_use(used);
+                let f = lone_stop(&org, i, ONSET + minute * 60_000_000);
+                ids.push(open(&f, &pager).await.unwrap());
+            }
+            assert_eq!(
+                pager.rings(),
+                [(ids[1].clone(), 2)],
+                "the page 30 minutes before the outage isn't part of it"
+            );
+
+            // The first stop's node stalls before its decision is saved, past the third stop.
+            let gate = Gate::at(FenceStep::Lookup, true);
+            let pager = Pager {
+                decides: Some(gate.clone()),
+                ..Pager::for_team("shop")
+            };
+            let org = new_org();
+            pager.set_use(AlertUse::Unused);
+            let core = ("s0".to_string(), "core".to_string());
+            pager.state.lock().unwrap().owners.extend([core]);
+            let first = lone_stop(&org, 0, ONSET);
+            let node = Node::of(&Arc::default());
+            let others = async {
+                gate.arrived().await;
+                for i in 1..3 {
+                    open(&lone_stop(&org, i, ONSET), &pager).await.unwrap();
+                }
+                gate.resume.notify_one();
+            };
+            let (late, ()) =
+                tokio::join!(open_finding_incident_with(&first, &pager, &node), others);
+            let id = late.unwrap().incident_id().to_string();
+            let page = pager.state.lock().unwrap().records[&id].clone();
+            assert_eq!(
+                page.priority, 2,
+                "the late node's P3 doesn't undo the raise"
+            );
+            assert_eq!(severity_of(&org, &id).await, "P2");
+            assert_eq!(pager.pages(), 2, "one per team");
+            assert!(owed(&org).await.is_empty());
+        }
+
+        #[tokio::test]
+        async fn only_loud_stops_meet_the_page_budget_and_a_raise_passes_it() {
+            use AlertUse::{Unused, Used};
+
+            let _db = store().await;
+            let (org, pager) = (new_org(), Pager::for_team("shop"));
+            let at = |hours: usize| ONSET + hours as i64 * HOUR;
+            for (i, kind, found, pages, says) in [
+                (0, "stream_silence", Unused, 1, "a P3 stop pages"),
+                (1, "service_errors", Used, 2, "so do service errors"),
+                (2, "stream_silence", Used, 3, "and neither used the budget"),
+                (3, "stream_silence", Used, 3, "which one P2 stop does"),
+                (4, "stream_silence", Unused, 4, "a P3 stop still pages"),
+                (5, "service_errors", Used, 5, "and service errors"),
+            ] {
+                pager.set_use(found);
+                let mut f = member(&org, kind, i, at(i));
+                f.cohort = false;
+                open(&f, &pager).await.unwrap();
+                assert_eq!(pager.pages(), pages, "{says}");
+            }
+            pager.set_use(Used);
+            let mut together = Vec::new();
+            for i in 6..9 {
+                let id = open(&lone_stop(&org, i, at(6)), &pager).await.unwrap();
+                assert!(budgeted_page(&org, &id).await.unwrap().is_some());
+                together.push(id);
+            }
+            assert_eq!(pager.pages(), 5, "three together are held as well");
+            let mut whole = lone_stop(&org, 9, at(6));
+            whole.facts.whole_deployment = true;
+            open(&whole, &pager).await.unwrap();
+            assert_eq!(
+                pager.pages(),
+                6,
+                "a P1 passes the budget, once for them all"
+            );
+            let routed = pager.state.lock().unwrap().routed.last().cloned().unwrap();
+            assert!(routed.1.is_empty(), "no one stream's owner answers for it");
+            let paged = pages_of(&org, true).await;
+            let by = |id: &String| paged[id].covered_by.as_ref().map(|c| c.incident_id.clone());
+            assert_eq!(by(&together[1]), Some(together[0].clone()));
+            assert_eq!(severity_of(&org, &together[0]).await, "P1");
+
+            // The first stop's node stalls before its decision is saved, and the group settles it.
+            let stalled = |gate: &Arc<Gate>| Pager {
+                decides: Some(gate.clone()),
+                ..Pager::for_team("shop")
+            };
+            let node = || Node::of(&Arc::default());
+            for whole in [false, true] {
+                let gate = Gate::at(FenceStep::Lookup, true);
+                let (org, pager) = (new_org(), stalled(&gate));
+                gate.passes.store(1, Ordering::SeqCst);
+                open(&lone_stop(&org, 3, at(0)), &pager).await.unwrap();
+                gate.passes.store(0, Ordering::SeqCst);
+                let mut first = lone_stop(&org, 0, at(6));
+                first.facts.whole_deployment = whole;
+                let others = async {
+                    gate.arrived().await;
+                    for i in 1..3 {
+                        open(&lone_stop(&org, i, at(6)), &pager).await.unwrap();
+                    }
+                    assert_eq!(pager.pages(), 1, "whole {whole}: the limit is spent");
+                    gate.resume.notify_one();
+                };
+                let late = node();
+                let (late, ()) =
+                    tokio::join!(open_finding_incident_with(&first, &pager, &late), others);
+                assert_eq!(late.is_ok(), whole, "a held one was decided meanwhile");
+                let id = open(&first, &pager).await.unwrap();
+                assert_eq!(pager.pages(), 1 + usize::from(whole), "whole {whole}");
+                let page = serde_json::to_value(&pages_of(&org, true).await[&id]).unwrap();
+                assert_eq!(page["outcome"] == "budgeted", !whole, "{page}");
+                assert_eq!(page["severity"], if whole { "P1" } else { "P2" });
+            }
+
+            // A raise cut short before its decision is saved is still a raise when it starts over.
+            for retried in [2, 0] {
+                let gate = Gate::at(FenceStep::Lookup, true);
+                let (org, pager) = (new_org(), stalled(&gate));
+                gate.passes.store(1, Ordering::SeqCst);
+                open(&lone_stop(&org, 3, at(0)), &pager).await.unwrap();
+                pager.set_use(Unused);
+                for i in 0..3 {
+                    let (f, node) = (lone_stop(&org, i, at(6)), node());
+                    gate.passes.store(i % 2, Ordering::SeqCst);
+                    tokio::select! {
+                        done = open_finding_incident_with(&f, &pager, &node) => {
+                            assert_eq!(i, 1, "only the second stop's act ends: {}", done.is_ok());
+                        }
+                        _ = gate.arrived() => {}
+                    }
+                }
+                let f = lone_stop(&org, 0, at(6));
+                let (subject, onset) = (&f.subject_id, f.triggered_at);
+                let id =
+                    infra::table::alert_incidents::find_incident_with_firing(&org, subject, onset);
+                let id = id.await.unwrap().unwrap().id;
+                assert_eq!(severity_of(&org, &id).await, "P2", "raised, not decided");
+                assert_eq!(pager.pages(), 2);
+                open(&lone_stop(&org, retried, at(6)), &pager)
+                    .await
+                    .unwrap();
+                let page = pager.state.lock().unwrap().records.get(&id).cloned();
+                assert_eq!(page.map(|p| p.priority), Some(2), "retried by {retried}");
+            }
+        }
+
+        async fn raised_at(org: &str, id: &str) -> Option<i64> {
+            use o2_enterprise::enterprise::autoobserve::severity::page_records;
+
+            let ids = [id.to_string()];
+            page_records(org, &ids).await.unwrap()[id].raised_at
+        }
+
+        #[tokio::test]
+        async fn a_persons_downgrade_holds_until_something_worse_is_decided() {
+            let _db = store().await;
+            let (org, pager) = (new_org(), Pager::for_team("shop"));
+            pager.set_use(AlertUse::Unused);
+            let mut f = lone_stop(&org, 0, ONSET);
+            let id = open(&f, &pager).await.unwrap();
+            pager.set_use(AlertUse::Used);
+            open(&f, &pager).await.unwrap();
+            assert_eq!(severity_of(&org, &id).await, "P2");
+            assert_eq!(pager.rings(), [(id.clone(), 2)]);
+            assert!(raised_at(&org, &id).await.is_some());
+            update_severity(&org, &id, "P3", PERSON).await.unwrap();
+            open(&f, &pager).await.unwrap();
+            assert_eq!(severity_of(&org, &id).await, "P3", "decided P2 already");
+            assert_eq!(pager.rings().len(), 1);
+            f.facts.whole_deployment = true;
+            open(&f, &pager).await.unwrap();
+            assert_eq!(severity_of(&org, &id).await, "P1");
+            assert_eq!(pager.rings(), [(id.clone(), 2), (id, 1)]);
+
+            // The analysis already made the page this loud, so the raise asks for none of its own.
+            let (org, pager) = (new_org(), Pager::for_team("shop"));
+            pager.set_use(AlertUse::Unused);
+            let f = lone_stop(&org, 0, ONSET);
+            let id = open(&f, &pager).await.unwrap();
+            if let Some(page) = pager.state.lock().unwrap().records.get_mut(&id) {
+                page.priority = 2;
+            }
+            pager.set_use(AlertUse::Used);
+            open(&f, &pager).await.unwrap();
+            assert_eq!(severity_of(&org, &id).await, "P2");
+            assert_eq!(raised_at(&org, &id).await, None);
+
+            // Lowered while its act was cut short before the decision was saved.
+            let gate = Gate::at(FenceStep::Lookup, true);
+            let (org, pager) = (new_org(), Pager::for_team("shop"));
+            let pager = Pager {
+                decides: Some(gate.clone()),
+                ..pager
+            };
+            let (f, node) = (lone_stop(&org, 0, ONSET), Node::of(&Arc::default()));
+            tokio::select! {
+                _ = open_finding_incident_with(&f, &pager, &node) => panic!("it is cut short"),
+                _ = gate.arrived() => {}
+            }
+            let id = incidents_of(&org).await[0].id.clone();
+            update_severity(&org, &id, "P3", PERSON).await.unwrap();
+            open(&f, &pager).await.unwrap();
+            assert_eq!(severity_of(&org, &id).await, "P3", "it opened at P2");
+            assert_eq!(pager.pages(), 1);
+
+            // One opened before decisions were saved counts as decided at P2.
+            let (org, pager) = (new_org(), Pager::for_team("shop"));
+            let mut f = lone_stop(&org, 0, ONSET);
+            let id = open(&f, &pager).await.unwrap();
+            let saved = infra::table::kv_store::list_primary(&org, PAGE_SEVERITY_PREFIX).await;
+            for key in saved.unwrap() {
+                infra::table::kv_store::delete(&org, &key).await.unwrap();
+            }
+            update_severity(&org, &id, "P3", PERSON).await.unwrap();
+            open(&f, &pager).await.unwrap();
+            assert_eq!(severity_of(&org, &id).await, "P3");
+            assert!(pager.rings().is_empty());
+            f.facts.whole_deployment = true;
+            open(&f, &pager).await.unwrap();
+            assert_eq!(severity_of(&org, &id).await, "P1");
+            assert_eq!(pager.rings(), [(id, 1)]);
+            let used = pager.pages_since(&org, 0, 9).await.unwrap();
+            assert_eq!(
+                used.len(),
+                1,
+                "its page still counts toward the daily limit"
+            );
+        }
+
+        #[tokio::test]
+        async fn two_nodes_finish_once_what_an_act_left_wherever_it_stopped() {
+            use o2_enterprise::enterprise::autoobserve::severity::page_records;
+
+            let _db = store().await;
+            // (where the act stopped, paging is on, its incident resolved since) -> what goes out
+            for (cut, on, resolved, sent) in [
+                ("crash before opening", true, false, 1),
+                ("crash before opening", false, false, 0),
+                ("crash after opening", true, false, 1),
+                ("crash after opening", true, true, 0),
+                ("route refused", true, false, 1),
+                ("turn lost at the limit", true, false, 0),
+                ("raise refused", true, false, 1),
+                ("raise refused", false, false, 0),
+                ("sibling's raise refused", true, false, 1),
+                ("sibling's raise refused", true, true, 1),
+            ] {
+                let case = format!("{cut}, on {on}, resolved {resolved}");
+                let org = new_org();
+                let cluster = Arc::new(Lease::default());
+                let limit = cut == "turn lost at the limit";
+                let pager = Pager {
+                    meet: cut == "crash after opening",
+                    lapses: limit.then(|| cluster.clone()),
+                    ..Pager::for_team("shop")
+                };
+                let mut f = lone_stop(&org, 0, ONSET);
+                match cut {
+                    "crash before opening" => {
+                        let gate = Gate::at(FenceStep::Lookup, true);
+                        let node = Node::gated(&Arc::default(), &gate);
+                        f.cohort = true;
+                        tokio::select! {
+                            _ = open_finding_incident_with(&f, &pager, &node) => panic!("{case}"),
+                            _ = gate.arrived() => {}
+                        }
+                        assert!(incidents_of(&org).await.is_empty(), "{case}");
+                    }
+                    "crash after opening" => {
+                        let reading = async {
+                            while pager.lookups.load(Ordering::SeqCst) == 0 {
+                                tokio::task::yield_now().await;
+                            }
+                        };
+                        tokio::select! {
+                            _ = open(&f, &pager) => panic!("{case}"),
+                            _ = reading => {}
+                        }
+                        assert_eq!(incidents_of(&org).await.len(), 1, "{case}");
+                    }
+                    "route refused" => {
+                        pager.state.lock().unwrap().refuse_route = true;
+                        assert!(open(&f, &pager).await.is_err(), "{case}: the act fails");
+                    }
+                    "turn lost at the limit" => {
+                        let earlier = lone_stop(&org, 1, ONSET - 2 * HOUR);
+                        open(&earlier, &pager).await.unwrap();
+                        let node = Node::of(&cluster);
+                        let act = open_finding_incident_with(&f, &pager, &node).await;
+                        assert!(act.is_err(), "{case}: the act fails");
+                        // What the retry decides must not matter: the hold was at P2.
+                        pager.set_use(AlertUse::Unused);
+                    }
+                    "raise refused" => {
+                        open(&f, &pager).await.unwrap();
+                        f.facts.whole_deployment = true;
+                        pager.state.lock().unwrap().refuse_raise = true;
+                        assert!(open(&f, &pager).await.is_err(), "{case}: the act fails");
+                    }
+                    _ => {
+                        pager.set_use(AlertUse::Unused);
+                        for i in 1..3 {
+                            open(&lone_stop(&org, i, ONSET), &pager).await.unwrap();
+                        }
+                        {
+                            let mut s = pager.state.lock().unwrap();
+                            s.owners.insert("s0".to_string(), "core".to_string());
+                            s.refuse_raise = true;
+                        }
+                        open(&f, &pager).await.unwrap();
+                    }
+                }
+                assert_eq!(owed(&org).await.len(), 1, "{case}: and leaves it owed");
+                let own = infra::table::alert_incidents::find_incident_with_firing(
+                    &org,
+                    &f.subject_id,
+                    ONSET,
+                )
+                .await
+                .unwrap()
+                .map(|i| i.id);
+                if let Some(id) = own.as_ref().filter(|_| resolved) {
+                    infra::table::alert_incidents::update_status(&org, id, "resolved")
+                        .await
+                        .unwrap();
+                }
+                let lowered = cut == "raise refused";
+                if let Some(id) = own.as_ref().filter(|_| lowered) {
+                    update_severity(&org, id, "P3", PERSON).await.unwrap();
+                }
+                let before = pager.pages();
+                pager.heal();
+                let (a, b) = (Node::of(&cluster), Node::of(&cluster));
+                let (a, b) = tokio::join!(
+                    pages::finish_owed_pages_with(&org, on, &pager, &a),
+                    pages::finish_owed_pages_with(&org, on, &pager, &b),
+                );
+                a.and(b).unwrap();
+                let out = pager.rings().len() + pager.pages() - before;
+                assert_eq!(out, sent, "{case}");
+                if let Some(id) = own.filter(|_| limit) {
+                    let held = serde_json::to_value(&pages_of(&org, true).await[&id]).unwrap();
+                    let says = ["outcome", "severity", "reason"].map(|k| held[k].as_str());
+                    let want = ["budgeted", "P2", "alert_uses"].map(Some);
+                    assert_eq!(says, want, "{case}: held, and why");
+                }
+                assert!(owed(&org).await.is_empty(), "{case}: settled");
+                for i in incidents_of(&org).await {
+                    let severity = severity_of(&org, &i.id).await;
+                    assert_eq!(severity == "P3", lowered, "{case}: a person's level stays");
+                }
+            }
+
+            // Two clusters, so the late node never learns that the other one finished its act.
+            let gate = Gate::at(FenceStep::Lookup, true);
+            let pager = Pager {
+                decides: Some(gate.clone()),
+                ..Pager::for_team("shop")
+            };
+            let org = new_org();
+            let f = lone_stop(&org, 0, ONSET);
+            let (late, other) = (Node::of(&Arc::default()), Node::of(&Arc::default()));
+            let finish = async {
+                gate.arrived().await;
+                let done = open_finding_incident_with(&f, &pager, &other).await;
+                let id = done.unwrap().incident_id().to_string();
+                let saved = page_records(&org, &[id]).await.unwrap();
+                // Stops the late node right after its save, before it could write a full one.
+                pager.set_budget(&org, None);
+                gate.resume.notify_one();
+                saved
+            };
+            let (act, saved) = tokio::join!(open_finding_incident_with(&f, &pager, &late), finish);
+            assert!(act.is_err(), "the late node's decision is refused");
+            let ids: Vec<String> = saved.keys().cloned().collect();
+            let page = &saved[&ids[0]];
+            let kept = (page.counts_toward_limit, page.contact);
+            assert_eq!(kept, (true, Some(PageContact::Paged)));
+            assert_eq!(page_records(&org, &ids).await.unwrap(), saved);
+            assert_eq!(pager.pages(), 1);
+        }
+
+        #[tokio::test]
+        async fn an_owed_act_is_dropped_once_its_data_is_back_or_it_is_unreadable_or_old() {
+            use infra::table::{entity::kv_store as rows, kv_store};
+            use o2_enterprise::enterprise::autoobserve::{
+                plugins::stream::page_cohort_max_age_us, severity::owed_key,
+            };
+
+            let _db = store().await;
+            for why in ["back", "unreadable", "old"] {
+                let (org, pager) = (new_org(), Pager::for_team("shop"));
+                let f = lone_stop(&org, 0, ONSET);
+                let key = owed_key(&f.subject_id, ONSET);
+                pages::save_owed(&f).await.unwrap();
+                let cluster = Arc::new(Lease::default());
+                let node = Node::of(&cluster);
+                let held = Node::of(&cluster).take(&org, "act").await.unwrap();
+                match why {
+                    "back" => {}
+                    "unreadable" => kv_store::set(&org, &key, b"{}").await.unwrap(),
+                    _ => {
+                        rows::Entity::update_many()
+                            .col_expr(
+                                rows::Column::UpdatedAt,
+                                Expr::col(rows::Column::UpdatedAt)
+                                    .sub(page_cohort_max_age_us() + HOUR),
+                            )
+                            .filter(rows::Column::Key.eq(key.as_str()))
+                            .filter(rows::Column::OrgId.eq(org.as_str()))
+                            .exec(infra::db::get_orm_client_rw().await)
+                            .await
+                            .unwrap();
+                    }
+                }
+                // The data comes back while the sweep waits its turn, holding what it read.
+                let recovery = async {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    if why == "back" {
+                        let found = resolve_finding_firing(&org, &f.subject_id, ONSET, BACK).await;
+                        assert_eq!(found.unwrap(), ResolveOutcome::NotFound);
+                    }
+                    drop(held);
+                };
+                let sweep = pages::finish_owed_pages_with(&org, true, &pager, &node);
+                tokio::join!(sweep, recovery).0.unwrap();
+                assert!(owed(&org).await.is_empty(), "{why}");
+                assert!(incidents_of(&org).await.is_empty(), "{why}: opens nothing");
+                assert_eq!(pager.pages(), 0, "{why}");
+            }
         }
 
         #[test]
@@ -11240,9 +12108,7 @@ mod tests {
                 }
                 let f = stop(&org, 0);
                 let id = open(&f, &Pager::default()).await.unwrap();
-                let routed = OncallPager
-                    .route(&org, &id, &f.page_title, &f.streams, f.service())
-                    .await;
+                let routed = page_for_real(&f, &id).await;
                 assert!(routed.error.is_none(), "case {n}: {:?}", routed.error);
                 let want = if to_paging_team { &ao.id } else { &sre.id };
                 assert_eq!(
@@ -11286,9 +12152,7 @@ mod tests {
                 .unwrap();
             let f = stop(&org, 0);
             let id = open(&f, &pager).await.unwrap();
-            let routed = OncallPager
-                .route(&org, &id, &f.page_title, &f.streams, f.service())
-                .await;
+            let routed = page_for_real(&f, &id).await;
             assert!(routed.error.is_none(), "{:?}", routed.error);
             let record = routed.record.expect("on-call keeps a teamless record");
             assert_eq!(record.team_id, None, "no rule and no default team");
@@ -11351,9 +12215,7 @@ mod tests {
                 PageOutcome::Failed,
                 "its service's team would take it, so it is not unrouted"
             );
-            let routed = OncallPager
-                .route(&org, &id, &f.page_title, &f.streams, f.service())
-                .await;
+            let routed = page_for_real(&f, &id).await;
             assert!(routed.error.is_none(), "{:?}", routed.error);
             let paged = routed.record.and_then(|r| r.team_id);
             assert_eq!(
@@ -11361,6 +12223,23 @@ mod tests {
                 Some(team.id),
                 "its service names the team the shared stream cannot"
             );
+            let sre = infra::table::oncall_teams::create(&org, "sre", "UTC", None)
+                .await
+                .unwrap();
+            infra::table::oncall_routing_config::set_default_team(&org, Some(&sre.id))
+                .await
+                .unwrap();
+            let mut whole = f.clone();
+            whole.subject_id.push_str("-whole");
+            whole.cohort = false;
+            whole.facts.whole_deployment = true;
+            let id = open_finding_incident_with(&whole, &OncallPager, &ClusterTurns)
+                .await
+                .unwrap()
+                .incident_id()
+                .to_string();
+            let paged = real_record(&org, &id).await.and_then(|r| r.team_id);
+            assert_eq!(paged, Some(sre.id), "no service's team answers for it all");
         }
 
         #[tokio::test]
@@ -11374,7 +12253,7 @@ mod tests {
                 .unwrap()
                 .incident_id()
                 .to_string();
-            let record = OncallPager.record(&org, &id).await.unwrap();
+            let record = real_record(&org, &id).await;
             assert!(record.is_none(), "an org with no team pages nobody");
             assert_eq!(
                 pages_of(&org, true).await[&id].outcome,
@@ -11473,7 +12352,7 @@ mod tests {
                 pages.into_iter().map(|r| r.id).collect()
             };
             unreadable_state(&record.id).await;
-            let unread = OncallPager.record(&org, &id).await.unwrap();
+            let unread = real_record(&org, &id).await;
             assert_eq!(unread, None, "this build cannot decode the newest page");
             let mut held = stop(&org, 2);
             held.cohort = false;

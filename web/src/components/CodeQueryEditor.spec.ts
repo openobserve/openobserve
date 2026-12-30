@@ -940,6 +940,17 @@ describe("CodeQueryEditor", () => {
       expect(mockEditorObj.trigger).not.toHaveBeenCalled();
     });
 
+    it("disposes every editor action on unmount, since Monaco's registry outlives the editor", async () => {
+      mockEditorObj.addAction.mockClear();
+      const wrapper = await mountAndSetup({ assistantChord: vi.fn(() => true) });
+      await vi.waitFor(() => expect(assistantAction()).toBeDefined());
+      const actions = mockEditorObj.addAction.mock.results.map(({ value }) => value);
+      expect(actions).toHaveLength(3);
+      wrapper.unmount();
+      shortcutWrapper = null;
+      actions.forEach((action) => expect(action.dispose).toHaveBeenCalledTimes(1));
+    });
+
     it("names the product in the assistant chord's command palette label", async () => {
       await mountAndSetup({ assistantChord: vi.fn(() => true) });
       expect(assistantAction()).toBeDefined();
