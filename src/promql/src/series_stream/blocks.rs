@@ -40,7 +40,7 @@ use config::{
     utils::hash::gxhash,
 };
 use datafusion::error::DataFusionError;
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
 use itertools::Either;
 use metrics_index::{
     block::{BlockDecoder, DecodedBlockRef, Index},
@@ -467,16 +467,9 @@ struct SelectedFile {
     ids: Vec<usize>,
 }
 
-struct SeriesValidation {
-    first_file: usize,
-    first_block: usize,
-    labels_conflict: bool,
-}
-
 struct ValidatedPartition {
     files: Vec<FileCursor>,
     series: usize,
-    label_conflicts: usize,
     selected_blocks: usize,
     selected_bytes: u64,
 }
@@ -591,7 +584,7 @@ pub(super) async fn prepare(
     let validation_started = Instant::now();
     let jobs = shards
         .into_iter()
-        .map(|files| validate_partition(files, Arc::clone(&load_labels), window, offset))
+        .map(|files| validate_partition(files, window, offset))
         .collect::<Vec<_>>();
     let validated = collect_preflight_tasks(jobs, concurrency).await?;
     let validation_ms = validation_started.elapsed().as_secs_f64() * 1000.0;
@@ -600,17 +593,6 @@ pub(super) async fn prepare(
         .iter()
         .map(|partition| partition.series)
         .sum::<usize>();
-    let label_conflicts = validated
-        .iter()
-        .map(|partition| partition.label_conflicts)
-        .sum::<usize>();
-    // stored files can hold such series, and the hash-sorted scan reads each as one series too
-    if label_conflicts > 0 {
-        log::warn!(
-            "[trace_id: {}] [PromQL] metrics blocks: {label_conflicts}/{series} series have conflicting labels, using the first file's",
-            eval.trace_id,
-        );
-    }
     let stats = Arc::new(ReadStats {
         trace_id: eval.trace_id.clone(),
         partitions: partitions.len(),
@@ -866,12 +848,11 @@ async fn bucket_selected_file(
 
 async fn validate_partition(
     files: Vec<SelectedFile>,
-    labels: Arc<Vec<String>>,
     window: (i64, i64),
     offset: i64,
 ) -> Result<ValidatedPartition> {
-    let mut identities: HashMap<u64, SeriesValidation> = HashMap::new();
-    for (file_id, file) in files.iter().enumerate() {
+    let mut hashes = HashSet::new();
+    for file in &files {
         for chunk in file.ids.chunks(PREFLIGHT_YIELD_INTERVAL) {
             for &id in chunk {
                 let block = &file.file.index.blocks.block(id);
@@ -880,40 +861,16 @@ async fn validate_partition(
                         && block.max_timestamp.checked_add(offset).is_some(),
                     "timestamp offset overflow"
                 );
-                match identities.entry(block.hash) {
-                    hashbrown::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(SeriesValidation {
-                            first_file: file_id,
-                            first_block: id,
-                            labels_conflict: false,
-                        });
-                    }
-                    hashbrown::hash_map::Entry::Occupied(mut entry) => {
-                        let previous = entry.get_mut();
-                        if previous.first_file != file_id && !previous.labels_conflict {
-                            let first = &files[previous.first_file].file.index;
-                            for name in labels.iter() {
-                                previous.labels_conflict |=
-                                    label_value(first, previous.first_block, name)?
-                                        != label_value(&file.file.index, id, name)?;
-                            }
-                        }
-                    }
-                }
+                hashes.insert(block.hash);
             }
             tokio::task::yield_now().await;
         }
     }
-    let series = identities.len();
-    let label_conflicts = identities
-        .values()
-        .filter(|series| series.labels_conflict)
-        .count();
-    drop(identities);
+    let series = hashes.len();
+    drop(hashes);
     let mut result = ValidatedPartition {
         files: Vec::new(),
         series,
-        label_conflicts,
         selected_blocks: 0,
         selected_bytes: 0,
     };
@@ -963,6 +920,7 @@ mod tests {
         prelude::{SessionConfig, SessionContext, col},
     };
     use futures::stream::BoxStream;
+    use hashbrown::HashMap;
     use metrics_index::{
         block::{BlockWriter, ParentMetadata},
         block_cache::{CacheWeight, SidecarBinding},
