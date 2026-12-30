@@ -267,6 +267,9 @@ pub async fn create_stream(
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
+    if let Err(e) = check_extended_retention(&stream.settings.extended_retention_days) {
+        return Ok(MetaHttpResponse::bad_request(e));
+    }
 
     // check if the stream already exists
     let schema = match infra::schema::get(org_id, stream_name, stream_type).await {
@@ -498,6 +501,9 @@ pub async fn update_stream_settings(
         ("flatten_level", new_settings.flatten_level),
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
+    }
+    if let Err(e) = check_extended_retention(&new_settings.extended_retention_days.add) {
+        return Ok(MetaHttpResponse::bad_request(e));
     }
     let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await else {
         return Ok(MetaHttpResponse::not_found("stream not found"));
@@ -1182,6 +1188,15 @@ fn negative_setting_message(values: [(&str, Option<i64>); 3]) -> Option<String> 
             .filter(|v| *v < 0)
             .map(|v| format!("{name} must not be negative, got {v}"))
     })
+}
+
+/// For the ranges a request sends only: on a save, one stored earlier would block every change.
+fn check_extended_retention(ranges: &[TimeRange]) -> Result<(), anyhow::Error> {
+    for range in ranges {
+        micros_to_datetime(range.start)?;
+        micros_to_datetime(range.end)?;
+    }
+    Ok(())
 }
 
 /// Applies the dynamic partition switch, then a level set by hand; refused while the switch is on.
@@ -2319,6 +2334,36 @@ mod tests {
         let settings = settings_test_stream(name).await;
         assert!(settings.enable_distinct_fields);
         assert_eq!(settings.data_retention, 17);
+    }
+
+    #[tokio::test]
+    async fn test_out_of_range_extended_retention_is_refused_and_creates_no_stream() {
+        infra::db::create_table().await.unwrap();
+        let name = &format!("bad_range_{}", now_micros());
+        let create = |start, end| {
+            let settings = StreamSettings {
+                extended_retention_days: vec![TimeRange::new(start, end)],
+                ..Default::default()
+            };
+            let stream = StreamCreate {
+                fields: vec![],
+                settings,
+            };
+            create_stream(SETTINGS_TEST_ORG, name, StreamType::Logs, stream)
+        };
+        for (start, end) in [(1, i64::MAX), (i64::MIN, 1)] {
+            let resp = create(start, end).await.unwrap();
+            assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        }
+        let resp = create(1, 2).await.unwrap();
+        assert_eq!(resp.status(), http::StatusCode::OK, "nothing was created");
+
+        let mut update = UpdateStreamSettings::default();
+        update.extended_retention_days.add = vec![TimeRange::new(1, i64::MAX)];
+        let resp = update_stream_settings(SETTINGS_TEST_ORG, name, StreamType::Logs, update)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

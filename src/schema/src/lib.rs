@@ -408,7 +408,15 @@ async fn persist_stream_settings(
     }
     settings.partition_keys = old_partition_keys;
 
-    validate_extended_retention_days(&settings.extended_retention_days)?;
+    if settings
+        .extended_retention_days
+        .iter()
+        .any(|range| range.start > range.end)
+    {
+        return Err(StreamSettingsError::BadRequest(
+            "start day should be less than end day".to_string(),
+        ));
+    }
 
     let mut metadata = schema.metadata.clone();
     metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
@@ -556,10 +564,9 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
         .distinct_value_fields
         .retain(|field| seen.insert(field.name.clone()));
     seen.clear();
-    let mut seen_ranges = HashSet::new();
     settings
         .extended_retention_days
-        .retain(|range| seen_ranges.insert((range.start, range.end)));
+        .retain(|range| seen.insert(range.to_string()));
     seen.clear();
     settings
         .cross_links
@@ -588,24 +595,6 @@ fn normalize_stream_settings(settings: &mut StreamSettings) {
             .index_fields_updated_at
             .retain(|field, _| indexed.contains(field));
     }
-}
-
-fn validate_extended_retention_days(
-    ranges: &[config::meta::stream::TimeRange],
-) -> std::result::Result<(), StreamSettingsError> {
-    for range in ranges {
-        if range.start.checked_mul(1000).is_none() || range.end.checked_mul(1000).is_none() {
-            return Err(StreamSettingsError::BadRequest(
-                "extended retention time range is out of range".to_string(),
-            ));
-        }
-        if range.start > range.end {
-            return Err(StreamSettingsError::BadRequest(
-                "start day should be less than end day".to_string(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn refuse_reserved_fields(
@@ -1362,30 +1351,6 @@ mod tests {
         );
         assert!(!settings.index_fields_updated_at.contains_key("removed"));
         assert_eq!(settings.index_fields_updated_at.get("a"), Some(&100));
-    }
-
-    #[test]
-    fn test_extended_retention_days_out_of_range_does_not_overflow() {
-        let mut settings = StreamSettings {
-            extended_retention_days: vec![
-                config::meta::stream::TimeRange {
-                    start: 9_223_372_036_854_775_806,
-                    end: 0,
-                },
-                config::meta::stream::TimeRange {
-                    start: 9_223_372_036_854_775_806,
-                    end: 0,
-                },
-            ],
-            ..Default::default()
-        };
-
-        normalize_stream_settings(&mut settings);
-        assert_eq!(settings.extended_retention_days.len(), 1);
-        assert!(matches!(
-            validate_extended_retention_days(&settings.extended_retention_days),
-            Err(StreamSettingsError::BadRequest(_))
-        ));
     }
 
     #[test]
