@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :scope="scope"
         :queues="queues"
         :loading="loading"
+        :disabled="disabled"
         @select="(queue: LlmQueue) => emit('select', queue)"
       />
     </div>
@@ -45,10 +46,12 @@ withDefaults(
     scope: EnqueueTarget["scope"];
     queues: LlmQueue[];
     loading?: boolean;
+    /** An add runs, so the next one must wait. */
+    disabled?: boolean;
     label: I18nText;
     dataTest?: string;
   }>(),
-  { loading: false, dataTest: undefined },
+  { loading: false, disabled: false, dataTest: undefined },
 );
 
 const emit = defineEmits<{
