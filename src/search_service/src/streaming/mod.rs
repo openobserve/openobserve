@@ -42,11 +42,11 @@ use self::{
 };
 pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
-    cluster::{self, leader_role},
+    cluster::{self, search_role},
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode},
     inspect,
-    inspector::{InspectContext, SearchInspectorFields},
+    inspector::{SearchInspectorFields, inspector_fields},
     partition::{self, PartitionPlan, PartitionSource},
     sql::Sql,
     usage::SearchUsage,
@@ -59,7 +59,6 @@ pub const EVENT_CHANNEL_SIZE: usize = 100;
 /// What one streaming search carries from partition to partition.
 struct PartitionedSearch<'a> {
     input: &'a SearchInput,
-    inspect_ctx: InspectContext,
     sql: Arc<Sql>,
     emit: Emitter,
     finish: ChunkFinish,
@@ -87,7 +86,6 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Self {
         Self {
             input,
-            inspect_ctx: InspectContext::new(&input.trace_id, &input.org_id, leader_role()),
             emit,
             sql: resolved.sql,
             finish: resolved.chunk_finish,
@@ -169,7 +167,8 @@ impl<'a> PartitionedSearch<'a> {
 
             if self.pagination.is_full() {
                 inspect!(
-                    self.inspect_ctx.step("stream_reached_size", Instant::now()),
+                    inspector_fields(trace_id, "stream_reached_size", Instant::now())
+                        .with_role(search_role()),
                     "[SEARCH_STREAM trace_id {trace_id}] Reached requested result size: {}, stopping search",
                     self.pagination.req_size,
                 );
@@ -351,6 +350,7 @@ pub async fn stream_search(
         return Err(run.emit.fail(e).await);
     }
 
+    let trace_id = &input.trace_id;
     let query = &input.req.query;
     inspect!(
         SearchInspectorFields {
@@ -360,7 +360,7 @@ pub async fn stream_search(
             scan_size: Some(run.scan_size),
             scan_records: Some(run.scan_records),
             data_records: Some(run.records),
-            ..run.inspect_ctx.step("stream_summary", start)
+            ..inspector_fields(trace_id, "stream_summary", start).with_role(search_role())
         },
         "[SEARCH_STREAM trace_id {trace_id}] search stream is done, took: {} ms",
         start.elapsed().as_millis(),

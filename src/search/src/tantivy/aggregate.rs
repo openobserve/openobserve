@@ -65,7 +65,7 @@ pub async fn prepare_aggregate(
                 .collect();
             log::info!(
                 "[trace_id {}] search->tantivy: aggregate index answered {} files, {} files fall back to parquet, took: {took} ms",
-                query.ctx.trace_id,
+                query.trace_id,
                 files.len(),
                 fallback_files.len(),
             );
@@ -83,7 +83,7 @@ pub async fn prepare_aggregate(
         Err(error) => {
             log::warn!(
                 "[trace_id {}] search->tantivy: aggregate index search failed, scanning original files: {error}",
-                query.ctx.trace_id
+                query.trace_id
             );
             PreparedAggregate {
                 answered: None,
@@ -110,10 +110,7 @@ mod tests {
     use tantivy_utils::puffin_directory::writer::PuffinDirWriter;
 
     use super::*;
-    use crate::{
-        index::Condition,
-        inspector::{InspectContext, SearchRole},
-    };
+    use crate::index::Condition;
 
     async fn fixture() -> (Arc<QueryParams>, Vec<FileKey>) {
         let org = format!("aggregate_fallback_{}", rand::random::<u64>());
@@ -167,7 +164,8 @@ mod tests {
         }
         infra::storage::add_account(&org, Box::new(store)).await;
         let query = Arc::new(QueryParams {
-            ctx: InspectContext::new(org.clone(), org, SearchRole::Follower),
+            trace_id: org.clone(),
+            org_id: org,
             stream: TableReference::from("app_logs"),
             stream_type: StreamType::Logs,
             stream_name: "app_logs".into(),

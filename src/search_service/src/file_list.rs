@@ -17,7 +17,7 @@ use infra::{
 };
 use rayon::slice::ParallelSliceMut;
 
-use crate::{inspect, inspector::InspectContext};
+use crate::{inspect, inspector::inspector_fields};
 
 #[tracing::instrument(
     name = "search_service::file_list::query",
@@ -87,13 +87,13 @@ pub async fn query_for_merge(
 
 #[tracing::instrument(name = "search_service::file_list::query_by_ids", skip_all)]
 pub async fn query_by_ids(
-    ctx: &InspectContext,
+    trace_id: &str,
+    org_id: &str,
     stream_type: StreamType,
     stream_name: &str,
     time_range: Option<(i64, i64)>,
     ids: &[FileId],
 ) -> Result<Vec<FileKey>> {
-    let trace_id = &ctx.trace_id;
     let cfg = get_config();
     FILE_LIST_ID_SELECT_COUNT
         .with_label_values::<&str>(&[])
@@ -114,12 +114,11 @@ pub async fn query_by_ids(
         };
         let cached_ids: HashSet<_> = cached_files.iter().map(|file| file.id).collect();
         inspect!(
-            ctx.step("file_list get cached_ids", start)
-                .with_desc(format!(
-                    "get cached_ids: {}, left ids: {}",
-                    cached_ids.len(),
-                    ids.len() - cached_ids.len(),
-                )),
+            inspector_fields(trace_id, "file_list get cached_ids", start).with_desc(format!(
+                "get cached_ids: {}, left ids: {}",
+                cached_ids.len(),
+                ids.len() - cached_ids.len(),
+            )),
             "[trace_id {trace_id}] file_list get cached_ids: {}, took: {} ms",
             cached_ids.len(),
             start.elapsed().as_millis(),
@@ -138,7 +137,7 @@ pub async fn query_by_ids(
     let start = std::time::Instant::now();
     let mut db_files = infra_file_list::query_by_ids(&ids, time_range).await?;
     inspect!(
-        ctx.step("file_list query from db", start)
+        inspector_fields(trace_id, "file_list query from db", start)
             .with_desc(format!("query from db: {}", db_files.len())),
         "[trace_id {trace_id}] file_list query from db: {}, took: {} ms",
         db_files.len(),
@@ -154,7 +153,7 @@ pub async fn query_by_ids(
         let ids: Vec<_> = ids_set.iter().copied().collect();
         let dumped_files = crate::file_list_dump::query(
             trace_id,
-            &ctx.org_id,
+            org_id,
             stream_type,
             stream_name,
             time_range.unwrap_or_default(),
@@ -171,9 +170,8 @@ pub async fn query_by_ids(
 
     if !cfg.common.local_mode {
         let cached_files = db_files.clone();
-        let ctx = ctx.clone();
+        let trace_id = trace_id.to_string();
         tokio::task::spawn(async move {
-            let trace_id = &ctx.trace_id;
             let start = std::time::Instant::now();
             if let Err(err) = infra_file_list::LOCAL_CACHE
                 .batch_add_with_id(&cached_files)
@@ -182,7 +180,7 @@ pub async fn query_by_ids(
                 log::error!("[trace_id {trace_id}] file_list set cache failed for db files: {err}");
             }
             inspect!(
-                ctx.step("file_list set cached_ids", start)
+                inspector_fields(&trace_id, "file_list set cached_ids", start)
                     .with_desc(format!("set cached_ids: {}", cached_files.len())),
                 "[trace_id {trace_id}] file_list set cached_ids: {}, took: {} ms",
                 cached_files.len(),

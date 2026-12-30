@@ -42,20 +42,17 @@ use opentelemetry::context::FutureExt as _;
 use rand::prelude::SliceRandom;
 
 use super::node::RemoteScanNode;
-use crate::{
-    datafusion::{
-        distributed::{
-            analyze::profile::NodeProfileRecorder,
-            codec::get_physical_extension_codec,
-            remote_scan::{
-                decoder_stream::FlightDecoderStream,
-                flight_client::make_flight_client,
-                query_context::{EmptyStream, QueryContext, get_empty_stream, process_partial_err},
-            },
+use crate::datafusion::{
+    distributed::{
+        analyze::profile::NodeProfileRecorder,
+        codec::get_physical_extension_codec,
+        remote_scan::{
+            decoder_stream::FlightDecoderStream,
+            flight_client::make_flight_client,
+            query_context::{EmptyStream, QueryContext, get_empty_stream, process_partial_err},
         },
-        physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
     },
-    inspector::InspectContext,
+    physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
 };
 
 /// Execution plan for empty relation with produce_one_row=false
@@ -346,7 +343,6 @@ async fn get_remote_batch(
     request.set_partition(partition);
     request.search_info.timeout = timeout as i64;
     request.query_identifier.enrich_mode = enrich_mode;
-    let inspect_ctx = InspectContext::from_request(&request);
 
     log::info!(
         "[trace_id {trace_id}] flight->search: request node: {grpc_addr}, name: {node_name}, query_type: {}, is_super: {is_super}, is_querier: {is_querier}, timeout: {timeout}, files: {}",
@@ -394,7 +390,8 @@ async fn get_remote_batch(
         "[trace_id {trace_id}] flight->search: prepare to response node: {grpc_addr}, name: {node_name}, is_super: {is_super}, is_querier: {is_querier}",
     );
 
-    let query_context = QueryContext::new(inspect_ctx, node)
+    let query_context = QueryContext::new(node)
+        .with_trace_id(&trace_id)
         .with_is_super(is_super)
         .with_is_querier(is_querier)
         .with_scan_stats(scan_stats)

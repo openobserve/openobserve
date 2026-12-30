@@ -55,7 +55,7 @@ use crate::{
     },
     grpc::QueryParams,
     inspect,
-    inspector::InspectContext,
+    inspector::inspector_fields,
 };
 
 /// The stream the leader plan reads, taken from its empty exec before any rewrite.
@@ -148,7 +148,8 @@ pub(super) async fn replace_table_scan(
     mut tables: Vec<Arc<dyn TableProvider>>,
     redaction: &ScanRedaction,
 ) -> Result<Arc<dyn ExecutionPlan>, Error> {
-    let trace_id = &query.ctx.trace_id;
+    let trace_id = query.trace_id.as_str();
+
     // due to we rewrite empty exec in rewrite match_all
     let visitor = find_empty_exec(&physical_plan)?;
     let empty_exec = visitor.plan();
@@ -158,7 +159,7 @@ pub(super) async fn replace_table_scan(
     if query.stream_type == StreamType::EnrichmentTables && req.query_identifier.enrich_mode {
         // get the enrichment table from db
         let enrichment_table = EnrichTable::new(
-            &query.ctx.org_id,
+            &query.org_id,
             &query.stream,
             empty_exec.full_schema().clone(),
             query.time_range,
@@ -171,9 +172,11 @@ pub(super) async fn replace_table_scan(
     let start = std::time::Instant::now();
     let union_table = NewUnionTable::new(empty_exec.full_schema(), tables);
     inspect!(
-        query
-            .ctx
-            .step("flight:do_get::search union table creation", start),
+        inspector_fields(
+            trace_id,
+            "flight:do_get::search union table creation",
+            start
+        ),
         "[trace_id {trace_id}] flight->search: created union table"
     );
 
@@ -195,9 +198,11 @@ pub(super) async fn replace_table_scan(
         union_exec
     };
     inspect!(
-        query
-            .ctx
-            .step("flight:do_get::search union table scan", scan_start),
+        inspector_fields(
+            trace_id,
+            "flight:do_get::search union table scan",
+            scan_start
+        ),
         "[trace_id {trace_id}] flight->search: union table scan"
     );
 
@@ -205,9 +210,11 @@ pub(super) async fn replace_table_scan(
     let mut rewriter = ReplaceTableScanExec::new(union_exec);
     let physical_plan = physical_plan.rewrite(&mut rewriter)?.data;
     inspect!(
-        query
-            .ctx
-            .step("flight:do_get::search physical plan rewrite", rewrite_start),
+        inspector_fields(
+            trace_id,
+            "flight:do_get::search physical plan rewrite",
+            rewrite_start
+        ),
         "[trace_id {trace_id}] flight->search: physical plan rewrite"
     );
 
@@ -215,7 +222,7 @@ pub(super) async fn replace_table_scan(
 }
 
 pub(super) fn apply_pushdown_rules(
-    inspect_ctx: &InspectContext,
+    trace_id: &str,
     ctx: &SessionContext,
     mut physical_plan: Arc<dyn ExecutionPlan>,
     redaction: &ScanRedaction,
@@ -227,7 +234,6 @@ pub(super) fn apply_pushdown_rules(
         index_aggregate,
     } = aggregates;
     let cfg = get_config();
-    let trace_id = &inspect_ctx.trace_id;
 
     // Before the other pushdown rules: ProjectionPushdown folds the projection into the scan.
     if redaction.is_protected() {
@@ -273,7 +279,8 @@ pub(super) fn apply_pushdown_rules(
         physical_plan =
             aggregate_optimize_rewrite(metadata_count_file_list, index_aggregate, physical_plan)?;
         inspect!(
-            inspect_ctx.step(
+            inspector_fields(
+                trace_id,
                 "flight:do_get::search index optimize rewrite",
                 index_optimize_start
             ),

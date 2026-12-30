@@ -24,14 +24,11 @@ use datafusion::{
 };
 use parking_lot::Mutex;
 
-use crate::{
-    datafusion::distributed::analyze::profile::NodeProfileRecorder, inspector::InspectContext,
-};
+use crate::datafusion::distributed::analyze::profile::NodeProfileRecorder;
 
 #[derive(Debug)]
 pub struct QueryContext {
-    /// Its role is the one `node` plays, not this node's.
-    pub inspect_ctx: InspectContext,
+    pub trace_id: String,
     pub node: Arc<dyn NodeInfo>,
     pub is_super: bool,
     pub is_querier: bool,
@@ -47,15 +44,15 @@ pub struct QueryContext {
 }
 
 impl QueryContext {
-    pub fn new(inspect_ctx: InspectContext, node: Arc<dyn NodeInfo>) -> Self {
+    pub fn new(node: Arc<dyn NodeInfo>) -> Self {
         Self {
-            inspect_ctx,
             node,
             is_super: false,
             is_querier: false,
             scan_stats: Arc::new(Mutex::new(ScanStats::new())),
             partial_err: Arc::new(Mutex::new(String::new())),
             peak_memory: Arc::new(AtomicUsize::new(0)),
+            trace_id: String::new(),
             start: std::time::Instant::now(),
             num_rows: 0,
             req_id: 0,
@@ -63,6 +60,11 @@ impl QueryContext {
             print_key_event: config::get_config().common.print_key_event,
             node_profile: NodeProfileRecorder::default(),
         }
+    }
+
+    pub fn with_trace_id(mut self, trace_id: &str) -> Self {
+        self.trace_id = trace_id.to_string();
+        self
     }
 
     pub fn with_is_super(mut self, is_super: bool) -> Self {
@@ -178,7 +180,6 @@ mod tests {
     use parking_lot::Mutex;
 
     use super::*;
-    use crate::inspector::SearchRole;
 
     #[test]
     fn test_process_partial_err_sets_when_empty() {
@@ -228,18 +229,15 @@ mod tests {
         }
     }
 
-    fn inspect_ctx() -> InspectContext {
-        InspectContext::new("trace-123", "org1", SearchRole::Follower)
-    }
-
     #[test]
     fn test_query_context_builder_methods() {
         let node: Arc<dyn config::meta::cluster::NodeInfo> = Arc::new(TestNode);
-        let ctx = QueryContext::new(inspect_ctx(), node)
+        let ctx = QueryContext::new(node)
+            .with_trace_id("trace-123")
             .with_is_super(true)
             .with_is_querier(true);
 
-        assert_eq!(ctx.inspect_ctx.trace_id, "trace-123");
+        assert_eq!(ctx.trace_id, "trace-123");
         assert!(ctx.is_super);
         assert!(ctx.is_querier);
     }
@@ -247,7 +245,8 @@ mod tests {
     #[test]
     fn test_query_context_default_values() {
         let node: Arc<dyn config::meta::cluster::NodeInfo> = Arc::new(TestNode);
-        let ctx = QueryContext::new(inspect_ctx(), node);
+        let ctx = QueryContext::new(node);
+        assert!(ctx.trace_id.is_empty());
         assert!(!ctx.is_super);
         assert!(!ctx.is_querier);
         assert_eq!(ctx.num_rows, 0);
@@ -280,7 +279,7 @@ mod tests {
     fn test_query_context_with_scan_stats() {
         let node: Arc<dyn config::meta::cluster::NodeInfo> = Arc::new(TestNode);
         let stats = Arc::new(Mutex::new(config::meta::search::ScanStats::new()));
-        let ctx = QueryContext::new(inspect_ctx(), node).with_scan_stats(stats.clone());
+        let ctx = QueryContext::new(node).with_scan_stats(stats.clone());
         assert!(Arc::ptr_eq(&ctx.scan_stats, &stats));
     }
 
@@ -288,7 +287,7 @@ mod tests {
     fn test_query_context_with_partial_err() {
         let node: Arc<dyn config::meta::cluster::NodeInfo> = Arc::new(TestNode);
         let err = Arc::new(Mutex::new("pre-err".to_string()));
-        let ctx = QueryContext::new(inspect_ctx(), node).with_partial_err(err.clone());
+        let ctx = QueryContext::new(node).with_partial_err(err.clone());
         assert_eq!(*ctx.partial_err.lock(), "pre-err");
     }
 
@@ -298,7 +297,7 @@ mod tests {
 
         let node: Arc<dyn config::meta::cluster::NodeInfo> = Arc::new(TestNode);
         let mem = Arc::new(std::sync::atomic::AtomicUsize::new(42));
-        let ctx = QueryContext::new(inspect_ctx(), node).with_peak_memory(mem.clone());
+        let ctx = QueryContext::new(node).with_peak_memory(mem.clone());
         assert_eq!(ctx.peak_memory.load(Ordering::Relaxed), 42);
     }
 
@@ -306,7 +305,7 @@ mod tests {
     fn test_query_context_with_start_time() {
         let node: Arc<dyn config::meta::cluster::NodeInfo> = Arc::new(TestNode);
         let t = std::time::Instant::now();
-        let ctx = QueryContext::new(inspect_ctx(), node).with_start_time(t);
+        let ctx = QueryContext::new(node).with_start_time(t);
         assert!(ctx.start.elapsed().as_secs() < 10);
     }
 }
