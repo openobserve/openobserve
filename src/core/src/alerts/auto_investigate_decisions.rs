@@ -51,9 +51,12 @@ impl DecisionFilter {
     /// Validates the route's query; a missing range is the trailing gate window ending `now`.
     pub fn from_query(query: &DecisionsQuery, now: i64) -> Result<Self, String> {
         let end_time = query.end_time.unwrap_or(now);
-        let start_time = query
-            .start_time
-            .unwrap_or(end_time - GATE_WINDOW_SECS * MICROS_PER_SEC);
+        let start_time = match query.start_time {
+            Some(start) => start,
+            None => end_time
+                .checked_sub(GATE_WINDOW_SECS * MICROS_PER_SEC)
+                .ok_or_else(|| "end_time is out of range".to_string())?,
+        };
         if start_time >= end_time {
             return Err("start_time must be before end_time".to_string());
         }
@@ -333,6 +336,23 @@ mod tests {
             ..query()
         };
         assert!(DecisionFilter::from_query(&backwards, NOW).is_err());
+    }
+
+    #[test]
+    fn out_of_range_times_return_error_instead_of_overflowing() {
+        let both_min = DecisionsQuery {
+            start_time: Some(i64::MIN),
+            end_time: Some(i64::MIN),
+            ..query()
+        };
+        assert!(DecisionFilter::from_query(&both_min, NOW).is_err());
+
+        let only_end_min = DecisionsQuery {
+            start_time: None,
+            end_time: Some(i64::MIN),
+            ..query()
+        };
+        assert!(DecisionFilter::from_query(&only_end_min, NOW).is_err());
     }
 
     #[test]
