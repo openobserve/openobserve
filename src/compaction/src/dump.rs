@@ -327,14 +327,14 @@ pub async fn dump(job: &DumpJob) -> Result<(), anyhow::Error> {
 
     // generate the dump file
     let dumped_ids = dump_delete_pairs(&files);
-    let dump_file = match generate_dump(&job.org_id, job.stream_type, &job.stream_name, files).await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            log::error!("[COMPACTOR::DUMP] file_list dump file generation error: {e}");
-            return Err(e.into());
-        }
-    };
+    let dump_file =
+        match generate_dump(&job.org_id, job.stream_type, &job.stream_name, files, None).await {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!("[COMPACTOR::DUMP] file_list dump file generation error: {e}");
+                return Err(e.into());
+            }
+        };
 
     if let Some(dump_file) = dump_file {
         // update the entries in db
@@ -431,8 +431,17 @@ pub async fn delete_by_time_range(
         .into_iter()
         .map(|(date, files)| (date, files.collect::<Vec<_>>()))
         .collect::<Vec<_>>();
+    let required_account = crate::merge::required_merge_account(org_id, &dump_files);
     for (date, files) in groupd_files_to_keep {
-        match generate_dump(org_id, stream_type, stream_name, files).await {
+        match generate_dump(
+            org_id,
+            stream_type,
+            stream_name,
+            files,
+            required_account.clone(),
+        )
+        .await
+        {
             Ok(Some(v)) => new_dump_files.push(v),
             Ok(None) => continue,
             Err(e) => {
@@ -561,6 +570,7 @@ async fn generate_dump(
     stream_type: StreamType,
     stream_name: &str,
     files: Vec<FileRecord>,
+    required_account: Option<String>,
 ) -> Result<Option<FileKey>, errors::Error> {
     // if there are no files to dump, no point in making a dump file
     if files.is_empty() {
@@ -620,7 +630,9 @@ async fn generate_dump(
     };
 
     // store the file in storage
-    let account = infra::storage::get_account(org_id, &file_key).unwrap_or_default();
+    let account = required_account
+        .or_else(|| infra::storage::get_account(org_id, &file_key))
+        .unwrap_or_default();
     infra::storage::put(&account, &file_key, buf.into()).await?;
 
     let dump_file = FileKey {
@@ -1868,6 +1880,30 @@ mod tests {
     const DAY: i64 = 1_790_640_000_000_000; // 2026-09-29T00:00:00Z
 
     #[tokio::test]
+    async fn dump_rewrite_keeps_the_source_org_account_during_fallback() {
+        let org = format!("dump_rewrite_{}", config::ider::generate());
+        let account = infra::storage::org_account(&org);
+        infra::storage::add_account(&org, Box::new(object_store::memory::InMemory::new())).await;
+        infra::table::org_storage_providers::use_node_storage(&org);
+        let source = FileKey::new(
+            1,
+            account.clone(),
+            "old.parquet".into(),
+            FileMeta::default(),
+            false,
+        );
+        let rows = vec![delete_pairs_record(1, "2026/09/29/00")];
+        let required_account = crate::merge::required_merge_account(&org, &[source]);
+        let dump = generate_dump(&org, StreamType::Logs, "logs", rows, required_account)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(dump.account, account);
+        assert!(infra::storage::get(&account, &dump.key).await.is_ok());
+        infra::storage::accounts::remove_account(&org).await;
+    }
+
+    #[tokio::test]
     async fn test_generate_dump_meta_covers_the_rows_it_holds() {
         use config::utils::time::hour_micros;
         let row = |hour, min_ts, max_ts| FileRecord {
@@ -1880,7 +1916,7 @@ mod tests {
             row(2, DAY + hour_micros(23) + 5, DAY + hour_micros(24) - 5),
         ];
         let name = format!("dump_meta_{}", config::ider::generate());
-        let dump = generate_dump("dump_meta", StreamType::Logs, &name, rows)
+        let dump = generate_dump("dump_meta", StreamType::Logs, &name, rows, None)
             .await
             .unwrap()
             .unwrap();

@@ -1126,6 +1126,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(files::run());
         tokio::task::spawn(compactor::run());
         tokio::task::spawn(flatten_compactor::run());
+        if LOCAL_NODE.is_compactor() {
+            tokio::task::spawn(file_list_dump::run());
+        }
     });
     tokio::task::spawn(stats::run());
     #[cfg(feature = "enterprise")]
@@ -1686,7 +1689,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
     fleet_inventory::run();
 
     if LOCAL_NODE.is_compactor() {
-        tokio::task::spawn(file_list_dump::run());
         // Org deletion is data-lifecycle work (object-store + file_list + DB teardown,
         // via the same compact::retention path the compactor already uses), so both
         // the cleanup worker and the grace-period promotion scheduler run on the

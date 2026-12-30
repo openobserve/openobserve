@@ -20,6 +20,7 @@ mod policy;
 mod stream;
 
 pub use file::merge_files;
+pub(crate) use file::required_merge_account;
 pub use job::{
     generate_downsampling_job_by_stream_and_rule, generate_job_by_stream,
     generate_old_data_job_by_stream,

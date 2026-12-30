@@ -276,9 +276,7 @@ async fn install_read(
             return true;
         }
         Ok((store, Err(e))) => {
-            if !infra::storage::has_account(&infra::storage::org_account(&row.org_id)) {
-                infra::storage::add_account(&row.org_id, store).await;
-            }
+            keep_for_reads(&row.org_id, store).await;
             e
         }
         Err(e) => e,
@@ -414,23 +412,34 @@ where
                 continue;
             }
         };
-        let store = match probe(store).await {
-            Ok((store, Ok(()))) => store,
-            Ok((_, Err(e))) | Err(e) => {
-                log::warn!("[org_storage] org {org}: provider probe failed: {e}");
-                continue;
-            }
-        };
+        let checked = probe(store).await;
         let mut installs = INSTALLS.lock().await;
-        if installs.unchanged(&org, seen) && installs.unavailable.get(&org) == Some(&failed_at) {
-            install(row, store).await;
-            installs.unavailable.remove(&org);
-            installs.held.insert(org.clone(), failed_at);
-            log::info!("[org_storage] org {org}: storage provider recovered");
-            recovered.push(org);
+        if !installs.unchanged(&org, seen) || installs.unavailable.get(&org) != Some(&failed_at) {
+            continue;
+        }
+        match checked {
+            Ok((store, Ok(()))) => {
+                install(row, store).await;
+                installs.unavailable.remove(&org);
+                installs.held.insert(org.clone(), failed_at);
+                log::info!("[org_storage] org {org}: storage provider recovered");
+                recovered.push(org);
+            }
+            Ok((store, Err(e))) => {
+                keep_for_reads(&org, store).await;
+                log::warn!("[org_storage] org {org}: provider probe failed: {e}");
+            }
+            Err(e) => log::warn!("[org_storage] org {org}: provider probe failed: {e}"),
         }
     }
     recovered
+}
+
+// A failed write probe must neither replace a working client nor block reads after a cold start.
+async fn keep_for_reads(org: &str, store: Box<dyn ObjectStore>) {
+    if !infra::storage::has_account(&infra::storage::org_account(org)) {
+        infra::storage::add_account(org, store).await;
+    }
 }
 
 async fn read_primary(org_id: String) -> Result<Option<OrgStorageProvider>, infra::errors::Error> {
@@ -660,6 +669,44 @@ mod tests {
         .await;
         assert!(result.unwrap_err().is::<tokio::time::error::Elapsed>());
         assert!(rx.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn recovery_restores_reads_while_writes_still_fail() {
+        let org = format!("osp_read_only_{}", config::ider::ksuid());
+        let account = infra::storage::org_account(&org);
+        let key = "existing.parquet";
+        let node = infra::storage::get_account(&org, key);
+        install_read(row(&org, 3), None, Err(anyhow::anyhow!("build failed"))).await;
+        assert!(!infra::storage::has_account(&account));
+
+        let dir = std::env::temp_dir().join(&org);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(key), b"existing").unwrap();
+        // A regular file blocks creation of the probe's o2_test/check.txt path.
+        std::fs::write(dir.join("o2_test"), b"").unwrap();
+        let recovered = recover_with(
+            |o| recovery_row(&org, o, 3),
+            |_| {
+                ready(Ok(Box::new(
+                    object_store::local::LocalFileSystem::new_with_prefix(&dir).unwrap(),
+                ) as Box<dyn ObjectStore>))
+            },
+            |_, _| async { panic!("failed probe enabled writes") },
+        )
+        .await;
+        let data = infra::storage::get(&account, key)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(data.as_ref(), b"existing");
+        assert!(!recovered.contains(&org));
+        assert_eq!(infra::storage::get_account(&org, key), node);
+        assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&3));
+        forget(&org).await;
     }
 
     #[tokio::test]

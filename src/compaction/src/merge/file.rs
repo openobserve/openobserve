@@ -46,7 +46,7 @@ use tantivy_utils::index_builder::{TantivyIndexOptions, create_tantivy_index};
 use tokio::sync::Semaphore;
 
 // A rewrite must never move customer data to node storage, even for a mixed batch.
-fn required_merge_account(org_id: &str, inputs: &[FileKey]) -> Option<String> {
+pub(crate) fn required_merge_account(org_id: &str, inputs: &[FileKey]) -> Option<String> {
     let account = storage::org_account(org_id);
     inputs
         .iter()
