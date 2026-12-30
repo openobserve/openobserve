@@ -38,6 +38,7 @@ const fakes = vi.hoisted(() => ({
   deleteRunningQueries: null as any,
   traceCounter: 0,
   streamLookup: null as any,
+  annotations: [] as any[] | Promise<any[]>,
 }));
 
 vi.mock("./usePanelCache", () => ({
@@ -70,7 +71,7 @@ vi.mock("../../services/search", async (importOriginal) => {
 });
 
 vi.mock("./useAnnotations", () => ({
-  useAnnotations: () => ({ refreshAnnotations: async () => [] }),
+  useAnnotations: () => ({ refreshAnnotations: async () => fakes.annotations }),
 }));
 
 vi.mock("@/utils/query/sqlUtils", () => ({
@@ -155,6 +156,7 @@ const mountPanel = ({
   withoutCache = false,
   variables = [],
   injected = undefined,
+  withAnnotations = false,
 }: {
   visit?: DashboardFreshOnOpen | null;
   panel?: any;
@@ -162,6 +164,7 @@ const mountPanel = ({
   withoutCache?: boolean;
   variables?: any[];
   injected?: any;
+  withAnnotations?: boolean;
 } = {}) => {
   let loader: any;
   const selectedTimeObj = ref(time);
@@ -187,7 +190,7 @@ const mountPanel = ({
         ref("Folder"),
         ref(withoutCache),
         ref(null), // regionClusterParams
-        ref(false), // allowAnnotationsAPI
+        ref(withAnnotations), // allowAnnotationsAPI
         injected ? ref(injected) : undefined,
       );
       return () => h("div", { ref: chartPanelRef });
@@ -252,6 +255,7 @@ describe("usePanelDataLoader: fresh on open", () => {
     fakes.cancelStream = vi.fn();
     fakes.deleteRunningQueries = vi.fn().mockResolvedValue({});
     fakes.streamLookup = async () => "logs";
+    fakes.annotations = [];
     global.IntersectionObserver = vi.fn(function (this: any, callback: any) {
       this.observe = () => callback([{ isIntersecting: true }]);
       this.disconnect = vi.fn();
@@ -621,6 +625,179 @@ describe("usePanelDataLoader: fresh on open", () => {
 
       expect(fakes.saves).toHaveLength(0);
       expect(fakes.cache.get("panel-1")).toBe(entryBefore);
+    });
+
+    const endPartialRun = async (panel: ReturnType<typeof mountPanel>, value: number) => {
+      sendHits(0, value);
+      const { payload, handlers } = fakes.streams[0];
+      handlers.complete(payload, { type: "end", partial: true });
+      await settle();
+      expect(panel.loader.data.value).toEqual([hits(value)]);
+      expect(panel.loader.isPartialData.value).toBe(true);
+    };
+
+    it("when the next load is cancelled while it waits and the shown rows are partial", async () => {
+      const panel = mountPanel({ visit: createVisit(AUTO_RUN_OFF) });
+      await settle();
+      await endPartialRun(panel, 42);
+
+      panel.selectedTimeObj.value = windowEndingAt(NOW + 60_000);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(fakes.streams).toHaveLength(1);
+      window.dispatchEvent(new Event("cancelQuery"));
+      await settle();
+
+      expect(panel.loader.data.value).toEqual([hits(42)]);
+      expect(fakes.saves).toHaveLength(0);
+    });
+
+    it("when the next load is cancelled while it waits, so old rows keep their own window", async () => {
+      const visit = createVisit(AUTO_RUN_OFF);
+      const { selectedTimeObj } = mountPanel({ visit });
+      await settle();
+      sendHits(0, 42);
+      endStream(0);
+      await settle();
+      const entry = fakes.cache.get("panel-1");
+      expect(entry.cacheTimeRange.end_time).toBe(NOW);
+
+      selectedTimeObj.value = windowEndingAt(NOW + 60_000);
+      await vi.advanceTimersByTimeAsync(10);
+      window.dispatchEvent(new Event("cancelQuery"));
+      await settle();
+
+      expect(fakes.cache.get("panel-1")).toBe(entry);
+    });
+
+    it("when Cancel reaches a panel whose last run failed", async () => {
+      const { loader } = mountPanel({ visit: createVisit(AUTO_RUN_OFF) });
+      await settle();
+      const { payload, handlers } = fakes.streams[0];
+      handlers.error(payload, { content: { message: "querier timed out", code: 504 } });
+      expect(loader.errorDetail.value.message).toBe("querier timed out");
+
+      window.dispatchEvent(new Event("cancelQuery"));
+      await settle();
+
+      expect(fakes.saves).toHaveLength(0);
+    });
+
+    it("when annotations are saved over partial rows while the next load waits", async () => {
+      const panel = mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      await endPartialRun(panel, 42);
+
+      panel.selectedTimeObj.value = windowEndingAt(NOW + 60_000);
+      await vi.advanceTimersByTimeAsync(10);
+      fakes.annotations = [{ annotation_id: "a1" }];
+      await panel.loader.reloadAnnotations();
+
+      expect(panel.loader.annotations.value).toEqual([{ annotation_id: "a1" }]);
+      expect(fakes.saves).toHaveLength(0);
+    });
+
+    it("when the annotations of a cancelled refresh arrive over the restored rows", async () => {
+      await seedCache(10);
+      const entryBefore = fakes.cache.get("panel-1");
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      const { loader } = mountPanel({ visit: createVisit(), withAnnotations: true });
+      await settle();
+      expect(fakes.streams).toHaveLength(1);
+
+      window.dispatchEvent(new Event("cancelQuery"));
+      land([{ annotation_id: "a1" }]);
+      await settle();
+
+      expect(loader.data.value).toEqual([hits(10)]);
+      expect(loader.annotations.value).toEqual([]);
+      expect(fakes.saves).toHaveLength(0);
+      expect(fakes.cache.get("panel-1")).toBe(entryBefore);
+    });
+
+    it("but annotations saved over the restored rows of a cancelled refresh, with the window of those rows", async () => {
+      await seedCache(10);
+      const { cacheTimeRange } = fakes.cache.get("panel-1");
+      const first = mountPanel({ visit: createVisit(), withAnnotations: true });
+      await settle();
+      sendHits(0, 42);
+      window.dispatchEvent(new Event("cancelQuery"));
+      await settle();
+      fakes.annotations = [{ annotation_id: "a1" }];
+      await first.loader.reloadAnnotations();
+
+      const entry = fakes.cache.get("panel-1");
+      expect([entry.value.data, entry.value.annotations]).toEqual([
+        [hits(10)],
+        [{ annotation_id: "a1" }],
+      ]);
+      expect(entry.cacheTimeRange).toEqual(cacheTimeRange);
+
+      first.wrapper.unmount();
+      const { loader } = mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      expect(loader.data.value).toEqual([hits(10)]);
+      expect(loader.annotations.value).toEqual([{ annotation_id: "a1" }]);
+    });
+
+    it("when saved annotations are read again and a newer run lands meanwhile", async () => {
+      const panel = mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      sendHits(0, 42);
+      endStream(0);
+      await settle();
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      const reading = panel.loader.reloadAnnotations();
+      fakes.annotations = [];
+
+      panel.selectedTimeObj.value = windowEndingAt(NOW + 60_000);
+      await settle();
+      sendHits(1, 43);
+      endStream(1);
+      await settle();
+      const entry = fakes.cache.get("panel-1");
+      expect(entry.cacheTimeRange.end_time).toBe(NOW + 60_000);
+      land([{ annotation_id: "old" }]);
+      await reading;
+
+      expect(panel.loader.annotations.value).toEqual([]);
+      expect(fakes.cache.get("panel-1")).toBe(entry);
+    });
+
+    it("when the annotations of a run that was cut short arrive while the next load waits", async () => {
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      const panel = mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      await endPartialRun(panel, 42);
+
+      panel.selectedTimeObj.value = windowEndingAt(NOW + 60_000);
+      await vi.advanceTimersByTimeAsync(10);
+      land([{ annotation_id: "a1" }]);
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(fakes.streams).toHaveLength(1);
+      expect(panel.loader.annotations.value).toEqual([]);
+      expect(fakes.saves).toHaveLength(0);
+    });
+
+    it("but not the late annotations of a run that had landed before Cancel", async () => {
+      let land: (annotations: any[]) => void = () => {};
+      fakes.annotations = new Promise<any[]>((resolve) => (land = resolve));
+      mountPanel({ visit: createVisit(AUTO_RUN_OFF), withAnnotations: true });
+      await settle();
+      sendHits(0, 42);
+      endStream(0);
+      await settle();
+
+      window.dispatchEvent(new Event("cancelQuery"));
+      land([{ annotation_id: "a1" }]);
+      await settle();
+
+      const { value, cacheTimeRange } = fakes.cache.get("panel-1");
+      expect([value.data, value.annotations]).toEqual([[hits(42)], [{ annotation_id: "a1" }]]);
+      expect(cacheTimeRange.end_time).toBe(NOW);
     });
 
     it("when the executor drops an aborted run before it streams", async () => {
