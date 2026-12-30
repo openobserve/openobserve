@@ -1246,10 +1246,7 @@ fn use_kv_watcher(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        dist_lock::LockExt,
-        table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned},
-    };
+    use crate::dist_lock::LockExt;
 
     /// The shared client dies with the runtime that opened it, so no test may open it on its own.
     static CLIENT_RUNTIME: Lazy<tokio::runtime::Runtime> =
@@ -1382,130 +1379,6 @@ mod tests {
         let listed = tokio::time::timeout(Duration::from_secs(30), listing).await;
         jetstream.delete_key_value(&bucket).await.unwrap();
         assert!(listed.expect("the listing hangs").unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn takeover_with_suspended_renewal_rejects_stale_writer() {
-        if !live_nats().await {
-            return;
-        }
-        let key = format!("/service_signals/takeover_{}", ider::generate());
-        let mut a = Locker::new(&key);
-        // Nothing renews this lock, so it ends for its holder and for the next one alike.
-        let expires = now_micros() + second_micros(1);
-        let (bucket, encoded) = stored_at(&a).await;
-        let value = Bytes::from(format!(
-            "{}:{}:{expires}",
-            a.lock_id,
-            cluster::LOCAL_NODE.uuid
-        ));
-        let revision = bucket.update(&encoded, value, 0).await.unwrap();
-        a.lease = Some(watch::channel(Lease { revision, expires }).1);
-        let old_generation = a.owned_revision().unwrap();
-        let stale = config::meta::service_identity::AliasRow {
-            alias_key: "same-window".into(),
-            org_id: "fence".into(),
-            canonical: "z-old".into(),
-            origin: "learned".into(),
-            status: "active".into(),
-            updated_at: 300,
-            writer_cluster: "same-region".into(),
-            fencing_token: old_generation as i64,
-            ..Default::default()
-        };
-        let rename = config::meta::service_identity::AliasRow {
-            alias_key: "absent-rename".into(),
-            kind: "rename".into(),
-            alias: "old".into(),
-            canonical: "z".into(),
-            ..stale.clone()
-        };
-        assert_eq!(a.owned_revision().unwrap(), old_generation);
-        tokio::time::sleep(remaining(expires)).await;
-        assert!(a.owned_revision().is_err());
-        let mut b = Locker::new(&key);
-        b.lock(5).await.unwrap();
-        let generation = b.owned_revision().unwrap();
-        assert!(generation > old_generation);
-        for conn in
-            crate::table::service_versions::sqlite_and_postgres_for_tests("alias_fence_takeover")
-                .await
-        {
-            crate::table::service_versions::create_tables_for_tests(&conn)
-                .await
-                .unwrap();
-            let fresh = config::meta::service_identity::AliasRow {
-                canonical: "a-new".into(),
-                status: "proposed".into(),
-                evidence: Some("later telemetry".into()),
-                fencing_token: generation as i64,
-                ..stale.clone()
-            };
-            put_learned_batch(
-                &conn,
-                "same-region",
-                generation as i64,
-                std::slice::from_ref(&fresh),
-            )
-            .await
-            .unwrap();
-            assert!(
-                put_learned_batch(
-                    &conn,
-                    "same-region",
-                    old_generation as i64,
-                    &[rename.clone(), stale.clone()]
-                )
-                .await
-                .is_err()
-            );
-            assert_eq!(list(&conn, "fence").await.unwrap(), vec![fresh.clone()]);
-            assert!(upsert_learned(&conn, &rename).await.unwrap());
-            crate::table::service_name_aliases::delete_by_org(&conn, "fence")
-                .await
-                .unwrap();
-            assert!(upsert_learned(&conn, &fresh).await.unwrap());
-            assert!(!upsert_learned(&conn, &stale).await.unwrap());
-            assert_eq!(list(&conn, "fence").await.unwrap(), vec![fresh.clone()]);
-            // The old unfenced conflict ranking lets the paused owner's canonical win the tie.
-            assert!(upsert(&conn, &stale).await.unwrap());
-            assert_eq!(list(&conn, "fence").await.unwrap()[0].canonical, "z-old");
-            crate::table::service_name_aliases::delete_by_org(&conn, "fence")
-                .await
-                .unwrap();
-            assert!(upsert_learned(&conn, &fresh).await.unwrap());
-            let older_same_token = config::meta::service_identity::AliasRow {
-                updated_at: 299,
-                ..fresh.clone()
-            };
-            assert!(!upsert_learned(&conn, &older_same_token).await.unwrap());
-            let newer_token_older_window = config::meta::service_identity::AliasRow {
-                fencing_token: generation as i64 + 1,
-                updated_at: 298,
-                ..fresh
-            };
-            assert!(
-                upsert_learned(&conn, &newer_token_older_window)
-                    .await
-                    .unwrap()
-            );
-        }
-
-        assert!(!*a.lost_signal().borrow());
-        let mut stale_writes = 0;
-        for _ in ["signals", "detail", "pods", "aliases", "offset"] {
-            if a.owned_revision().is_ok() {
-                stale_writes += 1;
-            }
-        }
-        assert_eq!(stale_writes, 0);
-        let old_watch_only_writes = usize::from(!*a.lost_signal().borrow());
-        assert_eq!(old_watch_only_writes, 1);
-        b.unlock().await.unwrap();
-        a.unlock().await.unwrap();
-        println!(
-            "suspended renewal takeover executed; watch-only negative control admitted stale writes"
-        );
     }
 
     #[tokio::test]

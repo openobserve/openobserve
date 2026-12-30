@@ -29,7 +29,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
     log::info!("[SERVICE_SIGNALS::JOB] Service signals processor is enabled");
 
     spawn_pausable_job!("service_identity_resync", 60, {
-        if let Err(error) = db::service_identity_resync::daily().await {
+        if let Err(error) = processor::resync_identity().await {
             log::error!("service identity resync failed: {error}");
         }
     });

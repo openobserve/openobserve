@@ -334,7 +334,6 @@ pub async fn undo_with<C: ConnectionTrait + TransactionTrait>(
 pub fn alias_json(row: &AliasRow) -> Value {
     let mut value = serde_json::to_value(row).expect("alias serialization");
     if let Some(map) = value.as_object_mut() {
-        map.remove("fencing_token");
         map.remove("allow_collisions");
         if row.conflicted {
             map.insert("status".into(), json!("proposed"));
@@ -559,7 +558,6 @@ async fn create_locked<C: ConnectionTrait + TransactionTrait>(
         created_at: at,
         updated_at: newer(at, stored.as_ref()),
         writer_cluster: config::get_cluster_name(),
-        fencing_token: stored.as_ref().map_or(0, |row| row.fencing_token),
         first_seen: stored.as_ref().and_then(|row| row.first_seen),
         last_seen: stored.as_ref().and_then(|row| row.last_seen),
         evidence: stored.as_ref().and_then(|row| row.evidence.clone()),
@@ -1092,7 +1090,6 @@ mod tests {
             seed_db(&conn, org).await;
             let mut with_evidence = rows.clone();
             with_evidence[0].evidence = Some(r#"{"services":["a","b"]}"#.into());
-            with_evidence[0].fencing_token = 7;
             infra::table::service_name_aliases::put_manual_batch(&conn, org, &with_evidence)
                 .await
                 .unwrap();
@@ -1114,7 +1111,6 @@ mod tests {
                 .await
                 .unwrap();
             for alias in all["aliases"].as_array().unwrap() {
-                assert!(alias.get("fencing_token").is_none());
                 assert!(alias.get("allow_collisions").is_none());
                 assert!(alias["evidence"].is_null() || alias["evidence"].is_object());
             }
@@ -1177,7 +1173,6 @@ mod tests {
                 origin: "learned".into(),
                 last_seen: Some(900),
                 updated_at: 900,
-                fencing_token: 99,
                 ..target.clone()
             };
             infra::table::service_name_aliases::upsert_learned(&conn, &learned)
@@ -1381,7 +1376,7 @@ mod tests {
                 .unwrap();
             let mut seen = by_alias(&current, "payments").clone();
             seen.last_seen = Some(at + 40);
-            seen.fencing_token += 1;
+            seen.updated_at = at + 40;
             db::service_identity::put_aliases_with(&conn, org, vec![seen], true)
                 .await
                 .unwrap();
@@ -1921,9 +1916,8 @@ mod tests {
             };
             let holder = conn.begin().await.unwrap();
             service_name_aliases::lock_org(&holder, org).await.unwrap();
-            let mut learner = std::pin::pin!(service_name_aliases::put_learned_batch(
-                &conn, "zo1", 1, &learned
-            ));
+            let mut learner =
+                std::pin::pin!(service_name_aliases::put_learned_batch(&conn, &learned));
             let mut replica = std::pin::pin!(db::service_identity_sync::apply_remote_with(
                 &conn, org, message
             ));
