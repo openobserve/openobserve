@@ -1104,8 +1104,8 @@ pub struct TimeRange {
 impl Display for TimeRange {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let show = |micros: i64| match micros_to_datetime(micros) {
-            Some(time) => time.to_string(),
-            None => micros.to_string(),
+            Ok(time) => time.to_string(),
+            Err(_) => micros.to_string(),
         };
         write!(f, "{} to {}", show(self.start), show(self.end))
     }

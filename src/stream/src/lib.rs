@@ -1115,10 +1115,8 @@ pub async fn delete_stream_data_by_time_range(
     // we need check the date is hour or day, user can't delete data with minute and second
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let needs_whole_days = delete_needs_whole_days(stream_type, settings.as_deref(), &time_range);
-    let out_of_range =
-        || infra::errors::Error::Message("Start or end time is out of range".to_string());
-    let start_time = micros_to_datetime(time_range.start).ok_or_else(out_of_range)?;
-    let end_time = micros_to_datetime(time_range.end).ok_or_else(out_of_range)?;
+    let start_time = micros_to_datetime(time_range.start)?;
+    let end_time = micros_to_datetime(time_range.end)?;
     let (start_time, end_time) = if needs_whole_days {
         if start_time.hour() != 0 || start_time.minute() != 0 || start_time.second() != 0 {
             return Err(infra::errors::Error::Message(

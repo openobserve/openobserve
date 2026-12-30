@@ -73,11 +73,12 @@ pub fn second_micros(n: i64) -> i64 {
         .unwrap()
 }
 
-/// `None` outside the years 1677 to 2262: other code holds the same time as i64 nanoseconds.
-pub fn micros_to_datetime(micros: i64) -> Option<DateTime<Utc>> {
+/// Fails outside the years 1677 to 2262: other code holds the same time as i64 nanoseconds.
+pub fn micros_to_datetime(micros: i64) -> Result<DateTime<Utc>, anyhow::Error> {
     micros
         .checked_mul(1000)
         .map(|nanos| Utc.timestamp_nanos(nanos))
+        .ok_or_else(|| anyhow::anyhow!("timestamp {micros} is out of range"))
 }
 
 /// The `YYYYMM` of a microsecond timestamp, UTC. One encoding, or a period compares against
