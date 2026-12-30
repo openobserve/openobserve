@@ -33,7 +33,9 @@ use config::{
     },
     utils::time::{DAY_MICRO_SECS, SECOND_MICRO_SECS, now_micros},
 };
-use db::service_signals::{OFFSET_KEY, RESYNC_KEY, get_offset, get_offset_primary, set_offset};
+use db::service_signals::{
+    OFFSET_KEY, RESYNC_KEY, compare_set_offset, get_offset, get_offset_primary,
+};
 use futures::StreamExt;
 use infra::dist_lock;
 use o2_enterprise::enterprise::{
@@ -263,7 +265,8 @@ pub async fn resync_identity() -> Result<(), anyhow::Error> {
         return Ok(());
     }
     db::service_identity_resync::run(now).await?;
-    set_offset(RESYNC_KEY, now, &LOCAL_NODE.uuid).await
+    let me = LOCAL_NODE.uuid.as_str();
+    compare_set_offset(RESYNC_KEY, (last, me.into()), now, me).await
 }
 
 pub(super) async fn query(
@@ -335,7 +338,7 @@ async fn claim_locked(key: &str) -> Result<Option<(i64, String)>, anyhow::Error>
     if decision == ClaimDecision::Skip {
         return Ok(None);
     }
-    set_offset(key, offset, &LOCAL_NODE.uuid).await?;
+    compare_set_offset(key, (offset, owner.clone()), offset, &LOCAL_NODE.uuid).await?;
     Ok(Some((offset, owner)))
 }
 
@@ -566,6 +569,7 @@ async fn rum_rows(
 }
 
 async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
+    let me = LOCAL_NODE.uuid.as_str();
     let interval = get_o2_config().service_signals.window_secs as i64 * SECOND_MICRO_SECS;
     let horizon = now - config::get_config().limit.cache_delay_secs * SECOND_MICRO_SECS;
     let (planned, jumped) = initial_offset(offset, horizon, interval, MAX_BACKLOG_MICROS);
@@ -573,7 +577,7 @@ async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
         log::warn!("[ServiceSignals] skipping backlog from {offset} to {planned}");
     }
     if planned != offset {
-        set_offset(OFFSET_KEY, planned, &LOCAL_NODE.uuid).await?;
+        compare_set_offset(OFFSET_KEY, (offset, me.into()), planned, me).await?;
     }
     let latest = align_down(horizon, interval);
     let (sources, every_org) = service_sources(planned.min(latest - interval), latest).await;
@@ -667,7 +671,7 @@ async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
         );
     }
     if reached > planned {
-        set_offset(OFFSET_KEY, reached, &LOCAL_NODE.uuid).await?;
+        compare_set_offset(OFFSET_KEY, (planned, me.into()), reached, me).await?;
     }
     let cutoff = now
         - o2_enterprise::enterprise::common::config::SERVICE_VERSIONS_TOMBSTONE_DAYS as i64
@@ -1083,7 +1087,7 @@ async fn close_window(org: &str, end: i64, ring: &Ring, last: bool) -> anyhow::R
         evaluate_dirty(org, ring),
         super::verdicts::emit_pending(org, ring),
         async {
-            db::service_signals::set_org_offset(org, end).await?;
+            db::service_signals::advance_org_offset(org, end).await?;
             super::snapshot::maybe_write(org, end, now_micros()).await;
             Ok(())
         },
@@ -1529,7 +1533,8 @@ mod tests {
                     ("gone-peer", me),
                     ("live-peer", "live-peer"),
                 ] {
-                    set_offset(key, 100, owner).await.unwrap();
+                    let stored = get_offset(key).await.unwrap();
+                    compare_set_offset(key, stored, 100, owner).await.unwrap();
                     let claimed = claim_offset(key).await.unwrap();
                     assert_eq!(claimed, (holder == me).then(|| (100, owner.to_string())));
                     let stored = get_offset(key).await.unwrap();
