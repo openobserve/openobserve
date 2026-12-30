@@ -84,8 +84,13 @@ export interface CacheUse {
   writeTokens: number;
 }
 
+/** A span id is unique only inside its trace. */
+export function spanKey(span: { trace_id?: unknown; span_id?: unknown }): string {
+  return `${span.trace_id}/${span.span_id}`;
+}
+
 /**
- * Prompt-cache outcome per LLM call, keyed by span id. A miss is a call that read
+ * Prompt-cache outcome per LLM call, by `spanKey`. A miss is a call that read
  * nothing after the same model had already used the cache (`warmBefore`: before these spans).
  */
 export function classifyCacheUse(
@@ -104,7 +109,7 @@ export function classifyCacheUse(
     if (!readTokens && !writeTokens && (!warm || !getTokens(span))) continue;
     const state = readTokens ? "hit" : warm ? "miss" : "cold";
     warmModels.add(model);
-    out.set(String(span.span_id), { state, readTokens, writeTokens });
+    out.set(spanKey(span), { state, readTokens, writeTokens });
   }
   return out;
 }

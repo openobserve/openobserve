@@ -128,6 +128,7 @@ describe("getCost / getTokens", () => {
 
 describe("classifyCacheUse", () => {
   const call = (id: string, start: number, read: number, write: number, extra = {}) => ({
+    trace_id: "t1",
     span_id: id,
     start_time: start,
     gen_ai_response_model: "m1",
@@ -137,7 +138,9 @@ describe("classifyCacheUse", () => {
     ...extra,
   });
   const states = (spans: any[]) =>
-    Object.fromEntries([...classifyCacheUse(spans)].map(([id, use]) => [id, use.state]));
+    Object.fromEntries(
+      [...classifyCacheUse(spans)].map(([key, use]) => [key.split("/")[1], use.state]),
+    );
 
   it("calls the first write cold and a later read-less call a miss", () => {
     const spans = [call("c", 3, 0, 400), call("a", 1, 0, 400), call("b", 2, 400, 0)];
@@ -160,8 +163,13 @@ describe("classifyCacheUse", () => {
 
   it("calls a first write a miss when the model was warm before these spans", () => {
     expect(Object.fromEntries(classifyCacheUse([call("a", 1, 0, 400)], ["m1"]))).toMatchObject({
-      a: { state: "miss" },
+      "t1/a": { state: "miss" },
     });
+  });
+
+  it("keeps the calls of two traces apart when they share a span id", () => {
+    const spans = [call("a", 1, 10, 0), call("a", 2, 20, 0, { trace_id: "t2" })];
+    expect([...classifyCacheUse(spans).values()].map((use) => use.readTokens)).toEqual([10, 20]);
   });
 });
 
