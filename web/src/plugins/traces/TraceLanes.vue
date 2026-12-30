@@ -118,7 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -126,6 +126,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import searchService from "@/services/search";
+import { isCancelledRequest } from "@/utils/isCancelledRequest";
 import type { StreamInfo } from "@/services/service_streams";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
@@ -228,7 +229,7 @@ const filterPairs = (stream: StreamInfo) =>
     ([field, value]) => value && value !== SELECT_ALL_VALUE && !field.startsWith("_"),
   );
 
-const correlate = (span: any, onFail: () => void) =>
+const correlate = (span: Record<string, unknown>, onFail: (error: unknown) => void) =>
   findRelatedTelemetry(
     { timestamp: Number(span.start_time), fields: { ...span }, streamName: props.streamName },
     "traces",
@@ -241,14 +242,20 @@ const correlate = (span: any, onFail: () => void) =>
     { orByName: true },
   )
     .then((result) => result?.correlationData ?? null)
-    .catch(() => {
-      onFail();
+    .catch((error) => {
+      onFail(error);
       return null;
     });
 
 type Correlated = { service: CriticalService; data: Awaited<ReturnType<typeof correlate>> };
 
-async function loadLogs(correlated: Correlated[], from: number, to: number, onFail: () => void) {
+async function loadLogs(
+  correlated: Correlated[],
+  from: number,
+  to: number,
+  signal: AbortSignal,
+  onFail: (error: unknown) => void,
+) {
   const ts = store.state.zoConfig.timestamp_column || "_timestamp";
   const seen = new Set<string>();
   const queries = correlated.flatMap(({ service, data }) =>
@@ -274,6 +281,7 @@ async function loadLogs(correlated: Correlated[], from: number, to: number, onFa
         return searchService
           .search({
             org_identifier: org(),
+            signal,
             query: {
               query: { sql, start_time: from, end_time: to, from: 0, size: LOG_LINES / 2 },
             },
@@ -291,8 +299,8 @@ async function loadLogs(correlated: Correlated[], from: number, to: number, onFa
               };
             }),
           )
-          .catch(() => {
-            onFail();
+          .catch((error) => {
+            onFail(error);
             return [] as LogTick[];
           });
       });
@@ -316,7 +324,8 @@ async function loadMetric(
   { service, data }: Correlated,
   from: number,
   to: number,
-  onFail: () => void,
+  signal: AbortSignal,
+  onFail: (error: unknown) => void,
 ) {
   const metrics = data?.related_streams.metrics ?? [];
   const type = service.span.db_system || service.span.db_system_name ? "db" : "service";
@@ -330,6 +339,7 @@ async function loadMetric(
   try {
     const res = await searchService.metrics_query_range({
       org_identifier: org(),
+      signal,
       query: `max(${stream.stream_name}{${labels}})`,
       start_time: from,
       end_time: to,
@@ -346,14 +356,20 @@ async function loadMetric(
       points,
       max: Math.max(...points.map(([, value]) => value)),
     } satisfies Lane;
-  } catch {
-    onFail();
+  } catch (error) {
+    onFail(error);
     return null;
   }
 }
 
 /** Healthy, restarted or OOMKilled from kube-state-metrics, the data the Kubernetes pages read. */
-async function loadPod(pod: string, from: number, to: number, onFail: () => void) {
+async function loadPod(
+  pod: string,
+  from: number,
+  to: number,
+  signal: AbortSignal,
+  onFail: (error: unknown) => void,
+) {
   const matchers = {
     ksm: `pod="${escapeLabel(pod)}"`,
     kubelet: `k8s_pod_name="${escapeLabel(pod)}"`,
@@ -362,6 +378,7 @@ async function loadPod(pod: string, from: number, to: number, onFail: () => void
     const [restarts, reasons] = await Promise.all([
       searchService.metrics_query_range({
         org_identifier: org(),
+        signal,
         query: queryText("P7", matchers),
         start_time: from - POD_PAD_US,
         end_time: to + POD_PAD_US,
@@ -369,6 +386,7 @@ async function loadPod(pod: string, from: number, to: number, onFail: () => void
       }),
       searchService.metrics_query({
         org_identifier: org(),
+        signal,
         query: encodeURIComponent(queryText("P3", matchers)),
         end_time: to + POD_PAD_US,
       }),
@@ -386,24 +404,32 @@ async function loadPod(pod: string, from: number, to: number, onFail: () => void
       state,
       atUs,
     } satisfies Lane;
-  } catch {
-    onFail();
+  } catch (error) {
+    onFail(error);
     return null;
   }
 }
 
 let generation = 0;
+let controller: AbortController | undefined;
+onUnmounted(() => {
+  generation++;
+  controller?.abort();
+});
 
 async function load() {
   const current = ++generation;
+  controller?.abort();
   lanes.value = [];
   status.value = "idle";
   const bounds = spanTimeBounds(props.spans);
   if (!access.value.allowed || !bounds || !props.streamName) return;
   status.value = "loading";
   let failed = false;
-  const onFail = () => {
-    failed = true;
+  controller = new AbortController();
+  const { signal } = controller;
+  const onFail = (error: unknown) => {
+    if (!signal.aborted && !isCancelledRequest(error)) failed = true;
   };
   const from = Math.floor(bounds.startNs / 1000);
   const to = Math.ceil(bounds.endNs / 1000);
@@ -419,11 +445,12 @@ async function load() {
         correlate(service.span, onFail).then((data) => ({ service, data })),
       ),
     ),
-    Promise.all(pods.map((pod) => loadPod(pod, from, to, onFail))),
+    Promise.all(pods.map((pod) => loadPod(pod, from, to, signal, onFail))),
   ]);
+  if (current !== generation) return;
   const [logLane, metricLanes] = await Promise.all([
-    loadLogs(correlated, from, to + 1, onFail),
-    Promise.all(correlated.map((c) => loadMetric(c, from, to, onFail))),
+    loadLogs(correlated, from, to + 1, signal, onFail),
+    Promise.all(correlated.map((c) => loadMetric(c, from, to, signal, onFail))),
   ]);
   if (current !== generation) return;
   lanes.value = [logLane, ...podLanes, ...metricLanes].filter((lane): lane is Lane => !!lane);

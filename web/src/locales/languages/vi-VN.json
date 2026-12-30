@@ -19216,12 +19216,18 @@
       "turns": "lượt",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Xem trace",
+      "prevSession": "Phiên trước",
+      "nextSession": "Phiên tiếp theo",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "Không thể tải thêm phiên trong danh sách. Hãy thử lại.",
       "filters": {
         "status": "Trạng thái",
         "model": "Mô hình",
         "all": "Tất cả"
       },
       "expandToView": "Mở rộng để xem phản hồi",
+      "searchingMessages": "Đang tìm trong tin nhắn…",
+      "searchFailed": "Không thể tìm trong tin nhắn của tất cả các lượt",
       "noTurnsMatch": "Không có lượt nào khớp với bộ lọc của bạn",
       "olderTurnsNotice": "Đang hiển thị {loaded} lượt mới nhất trong số {total} lượt. Tổng số, lỗi và điểm nóng chỉ tính trên các lượt đã tải.",
       "loadOlderTurns": "Tải các lượt cũ hơn",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "Chưa được chấm điểm"
     },
     "traceDetails": {
+      "loadingBrowserData": "Đang tải dữ liệu trình duyệt",
+      "showBrowserData": "Hiển thị dữ liệu trình duyệt",
+      "showBrowserDataHint": "Thêm lượt xem trang, thao tác người dùng và yêu cầu trình duyệt của trace này vào các span",
       "sessionId": "ID phiên",
       "viewSession": "Xem phiên",
       "evaluate": "Đánh giá",
@@ -21201,6 +21210,8 @@
         "skip": "Bỏ qua",
         "submit": "Hoàn tất & tiếp theo",
         "submitted": "Đã gửi đánh giá",
+        "submitting": "Đang lưu đánh giá…",
+        "rescore": "Chưa lưu đánh giá. Cài đặt điểm của hàng đợi đã thay đổi nên một số điểm đã bị xóa. Hãy chấm lại.",
         "submitError": "Không thể gửi đánh giá",
         "distill": {
           "title": "Chưng cất vào bộ dữ liệu",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} nữa",
       "allScores": "Tất cả điểm số ({count})",
       "loadFailed": "Không tải được điểm",
+      "rangeLimited": "Không tải được điểm: trace này cũ hơn phạm vi truy vấn tối đa",
       "forThisAnswer": "Điểm của giám khảo cho câu trả lời này"
     },
     "importNameRequired": "Tên *",

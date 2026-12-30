@@ -320,7 +320,7 @@ watch(
     if (configs.value.length || loadingConfigs.value || !orgId()) return;
     loadingConfigs.value = true;
     try {
-      configs.value = await llmQueuesService.listScoreConfigOptions(orgId());
+      configs.value = await llmQueuesService.listScoreConfigOptions(orgId(), { latestOnly: true });
     } catch {
       toast({ variant: "error", message: t("aiObservability.annotate.loadError") });
     } finally {

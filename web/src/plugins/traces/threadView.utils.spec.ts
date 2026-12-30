@@ -7,7 +7,7 @@
 // multipart / agentic injection text) so a future SDK rev doesn't
 // silently break the chat view.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   getOp,
   getModel,
@@ -31,6 +31,7 @@ import {
   maxOf,
   toolCallParts,
 } from "./threadView.utils";
+import { purgeAllQueries } from "@/composables/query/queryClient";
 
 // ===========================================================================
 // Field resolvers
@@ -127,6 +128,7 @@ describe("getCost / getTokens", () => {
 
 describe("classifyCacheUse", () => {
   const call = (id: string, start: number, read: number, write: number, extra = {}) => ({
+    trace_id: "t1",
     span_id: id,
     start_time: start,
     gen_ai_response_model: "m1",
@@ -136,7 +138,9 @@ describe("classifyCacheUse", () => {
     ...extra,
   });
   const states = (spans: any[]) =>
-    Object.fromEntries([...classifyCacheUse(spans)].map(([id, use]) => [id, use.state]));
+    Object.fromEntries(
+      [...classifyCacheUse(spans)].map(([key, use]) => [key.split("/")[1], use.state]),
+    );
 
   it("calls the first write cold and a later read-less call a miss", () => {
     const spans = [call("c", 3, 0, 400), call("a", 1, 0, 400), call("b", 2, 400, 0)];
@@ -159,8 +163,13 @@ describe("classifyCacheUse", () => {
 
   it("calls a first write a miss when the model was warm before these spans", () => {
     expect(Object.fromEntries(classifyCacheUse([call("a", 1, 0, 400)], ["m1"]))).toMatchObject({
-      a: { state: "miss" },
+      "t1/a": { state: "miss" },
     });
+  });
+
+  it("keeps the calls of two traces apart when they share a span id", () => {
+    const spans = [call("a", 1, 10, 0), call("a", 2, 20, 0, { trace_id: "t2" })];
+    expect([...classifyCacheUse(spans).values()].map((use) => use.readTokens)).toEqual([10, 20]);
   });
 });
 
@@ -169,6 +178,37 @@ describe("classifyCacheUse", () => {
 // ===========================================================================
 
 describe("hasLLMPayload", () => {
+  it("checks presence without parsing the conversation", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      for (const raw of ["", "[]", "{}", " null ", "[ ]", "{  }"])
+        expect(hasLLMPayload({ llm_input: raw })).toBe(false);
+      expect(hasLLMPayload({ llm_input: '[{"content":"large"}]' })).toBe(true);
+      expect(hasLLMPayload({ llm_input: '"nonempty"' })).toBe(true);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("shares decoded values across projections, including null", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      for (const raw of ['[{"role":"user","content":"decode-once"}]', "  null  "]) {
+        messagesFromInput(raw);
+        messagesFromOutput(raw);
+        expect(parse.mock.calls.filter(([input]) => input === raw.trim())).toHaveLength(1);
+      }
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("distinguishes a JSON encoded blank string from plain text", () => {
+    expect(hasLLMPayload({ llm_input: '"  "' })).toBe(false);
+    expect(hasLLMPayload({ llm_input: '"\\n"' })).toBe(false);
+  });
+
   // String payloads need to be more than just "{}" or "[]" to count —
   // the trim length > 2 check catches empty stringified objects/arrays.
   it("returns true for a non-empty JSON-string input", () => {
@@ -897,6 +937,46 @@ describe("buildTraceGroup", () => {
     expect(g.turns.length).toBe(1);
     expect(g.turns[0].assistant[0].content).toBe("4");
     expect(g.totalCost).toBeCloseTo(0.001);
+  });
+
+  // Longer than the shared payload cache takes, so only the per-span cache can answer.
+  it.each(["input", "output"])(
+    "decodes a span's long %s once, and forgets it on a query purge",
+    (kind) => {
+      const text = JSON.stringify([{ role: "assistant", content: `answer ${"x".repeat(34_000)}` }]);
+      const spans = [
+        makeSpan({
+          span_id: "t",
+          gen_ai_operation_name: "chat",
+          gen_ai_input_messages: '[{"role":"user","content":"hi"}]',
+          [`gen_ai_${kind}_messages`]: text,
+        }),
+      ];
+      const parse = vi.spyOn(JSON, "parse");
+      const decodes = () => parse.mock.calls.filter(([payload]) => payload === text).length;
+      const first = buildTraceGroup(spans);
+      buildTurnDetail("trace", spans);
+      expect(buildTraceGroup(spans)).toEqual(first);
+      expect(decodes()).toBe(1);
+
+      purgeAllQueries();
+      buildTraceGroup(spans);
+      expect(decodes()).toBe(2);
+      parse.mockRestore();
+    },
+  );
+
+  it("shares one decode of a long quoted prompt between classification and the messages", () => {
+    const text = JSON.stringify("hi\n" + "x".repeat(34_000));
+    const spans = [
+      makeSpan({ span_id: "t", gen_ai_operation_name: "chat", gen_ai_input_messages: text }),
+    ];
+    const parse = vi.spyOn(JSON, "parse");
+    expect(buildTraceGroup(spans)?.turns).toHaveLength(1);
+    expect(buildTurnDetail("trace", spans).userMessage?.content).toMatch(/^hi\nx/);
+    buildTraceGroup(spans);
+    expect(parse.mock.calls.filter(([payload]) => payload === text)).toHaveLength(1);
+    parse.mockRestore();
   });
 
   // LLM turns are sorted by start_time, regardless of array order.

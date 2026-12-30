@@ -11,8 +11,10 @@ const mockSessionsDetails = vi.fn();
 const mockExecuteQuery = vi.fn();
 const mockCancelAll = vi.fn();
 const mockRunCancellable = vi.fn(
-  (request: (ctx: { signal: AbortSignal; traceparent: string }) => Promise<unknown>) =>
-    request({ signal: new AbortController().signal, traceparent: "00-tp" }),
+  (
+    request: (ctx: { signal: AbortSignal; traceparent: string }) => Promise<unknown>,
+    { signal }: { signal: AbortSignal },
+  ) => request({ signal, traceparent: "00-tp" }),
 );
 const mockStoreState = {
   selectedOrganization: { identifier: "test-org" },
@@ -46,10 +48,12 @@ vi.mock("@/utils/zincutils", () => ({
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { purgeOrgQueries } from "@/composables/query/queryClient";
 import {
   useSessions,
   chunkTurnsBySpans,
   PartialSpansError,
+  SESSION_SPANS_PER_QUERY,
   SESSION_TURNS_PAGE_SIZE,
 } from "./useSessions";
 
@@ -67,6 +71,10 @@ beforeEach(() => {
   s.hasLoadedOnce.value = false;
   s.lastRunAt.value = null;
   s.loadedOrg.value = null;
+  s.loadedStartTime.value = null;
+  s.loadedEndTime.value = null;
+  s.loadedStream.value = null;
+  s.loadedAgentFilter.value = null;
   s.currentPage.value = 1;
   s.rowsPerPage.value = 20;
   s.searchFilter.value = "";
@@ -335,7 +343,10 @@ describe("useSessions — fetchPage: filters", () => {
   it("sends the list request with its own trace id, so Cancel can stop it on the server", async () => {
     mockSessionsList.mockResolvedValue({ data: { hits: [], total: 0 } });
     await useSessions().fetchPage("stream", 1000, 2000, 0, 25);
-    expect(mockRunCancellable).toHaveBeenCalledWith(expect.any(Function), { onServer: true });
+    expect(mockRunCancellable).toHaveBeenCalledWith(expect.any(Function), {
+      onServer: true,
+      signal: expect.any(AbortSignal),
+    });
     expect(mockSessionsList).toHaveBeenCalledWith(
       expect.objectContaining({ signal: expect.any(AbortSignal), traceparent: "00-tp" }),
     );
@@ -368,6 +379,46 @@ describe("useSessions — fetchPage: filters", () => {
     await s.fetchPage("stream", 1000, 2000, 0, 25);
     expect(s.error.value).toBeNull();
     expect(s.loading.value).toBe(false);
+  });
+});
+
+describe("useSessions — organization switch", () => {
+  const switchOrg = () => purgeOrgQueries("test-org", "other");
+
+  it("keeps nothing of the organization that is left", async () => {
+    mockSessionsList.mockResolvedValue({
+      data: { hits: [{ session_id: "s" }], total: 40, has_more: true },
+    });
+    const s = useSessions();
+    s.currentPage.value = 2;
+    await s.fetchPage("stream", 1000, 2000, 1, 20, "a = 1");
+    s.error.value = "old error";
+    switchOrg();
+    expect([s.sessions.value, s.total.value, s.hasMore.value]).toEqual([[], 0, false]);
+    expect([s.hasLoadedOnce.value, s.currentPage.value]).toEqual([false, 1]);
+    for (const state of [
+      s.error,
+      s.lastRunAt,
+      s.loadedStartTime,
+      s.loadedEndTime,
+      s.loadedRangeKey,
+      s.loadedStream,
+      s.loadedAgentFilter,
+    ])
+      expect(state.value).toBeNull();
+    // The list compares it to drop the filter of that organization.
+    expect(s.loadedOrg.value).toBe("test-org");
+  });
+
+  it("drops an answer that lands after the switch", async () => {
+    const answer = Promise.withResolvers<object>();
+    mockSessionsList.mockReturnValue(answer.promise);
+    const s = useSessions();
+    const load = s.fetchPage("stream", 1000, 2000, 0, 20);
+    switchOrg();
+    answer.resolve({ data: { hits: [{ session_id: "s" }], total: 1, has_more: false } });
+    await load;
+    expect([s.sessions.value, s.lastRunAt.value, s.loading.value]).toEqual([[], null, false]);
   });
 });
 
@@ -811,7 +862,11 @@ describe("useSessions — fetchSessionSpans", () => {
     expect(sql).toContain("gen_ai_tool_name");
     expect(sql).not.toMatch(/\btool_name\b/);
     expect(sql).not.toContain("tool_args");
-    expect(mockExecuteQuery).toHaveBeenCalledWith(sql, 1000, 2000);
+    // A partial answer must be known as one, or missing spans would read as no spans.
+    expect(mockExecuteQuery).toHaveBeenCalledWith(sql, 1000, 2000, "traces", {
+      rejectIncomplete: true,
+      signal: undefined,
+    });
     expect(result).toEqual([{ span_id: "span-1" }]);
   });
 
@@ -836,6 +891,39 @@ describe("useSessions — fetchSessionSpans", () => {
 
     expect(mockExecuteQuery.mock.calls.length).toBeGreaterThan(1);
     expect(rows.map((r) => r.trace_id)).toEqual(turns.map((t) => t.traceId));
+  });
+});
+
+describe("useSessions — fetchSessionSpans of a turn that outgrew its row", () => {
+  /** A turn that holds `stored` spans, answered up to the query's own LIMIT. */
+  const storedSpans = (stored: number) =>
+    mockExecuteQuery.mockImplementation(async (sql: string) => {
+      const limit = Number(/LIMIT (\d+)/.exec(sql)![1]);
+      return Array.from({ length: Math.min(limit, stored) }, (_, i) => ({
+        trace_id: "t-a",
+        span_id: `s${i}`,
+      }));
+    });
+  const turns = [{ traceId: "t-a", spanCount: 5 }];
+
+  it.each([
+    [SESSION_SPANS_PER_QUERY, 1],
+    [SESSION_SPANS_PER_QUERY + 1, 2],
+    [SESSION_SPANS_PER_QUERY * 8, 4],
+  ])("reads all %i spans in %i queries", async (stored, queries) => {
+    storedSpans(stored);
+    const { fetchSessionSpans } = useSessions();
+    expect(await fetchSessionSpans("default", turns, 1000, 2000)).toHaveLength(stored);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(queries);
+  });
+
+  it("names the turn as incomplete when it holds more than it will read", async () => {
+    storedSpans(SESSION_SPANS_PER_QUERY * 8 + 1);
+    const { fetchSessionSpans } = useSessions();
+    const error = await fetchSessionSpans("default", turns, 1000, 2000).catch((e) => e);
+    expect(error).toBeInstanceOf(PartialSpansError);
+    expect(error.failedTraceIds).toEqual(["t-a"]);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -994,6 +1082,44 @@ describe("useSessions — fetchSession: paging long sessions", () => {
 // ---------------------------------------------------------------------------
 
 describe("useSessions — cancelAll", () => {
+  it("aborts superseded reads independently and stops both on Cancel", async () => {
+    mockSessionsList.mockResolvedValue({ data: { hits: [] } });
+    mockSessionsDetails.mockResolvedValue({ data: { hits: [] } });
+    const s = useSessions();
+    const first = s.fetchPage("stream", 1, 2, 0, 20);
+    const detail = s.fetchSession("stream", "session", 1, 2);
+    const second = s.fetchPage("stream", 3, 4, 0, 20);
+    expect(mockSessionsList.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(mockSessionsDetails.mock.calls[0][0].signal.aborted).toBe(false);
+    const newerDetail = s.fetchSession("stream", "session", 3, 4);
+    expect(mockSessionsDetails.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(mockSessionsList.mock.calls[1][0].signal.aborted).toBe(false);
+    s.cancelAll();
+    expect(mockSessionsList.mock.calls[1][0].signal.aborted).toBe(true);
+    expect(mockSessionsDetails.mock.calls[1][0].signal.aborted).toBe(true);
+    await Promise.all([
+      first,
+      second,
+      expect(detail).rejects.toMatchObject({ name: "AbortError" }),
+      expect(newerDetail).rejects.toMatchObject({ name: "AbortError" }),
+    ]);
+    expect(s.error.value).toBeNull();
+  });
+
+  it("only stamps the successful list scope", async () => {
+    mockSessionsList.mockResolvedValueOnce({ data: { hits: [] } });
+    const s = useSessions();
+    await s.fetchPage("stream", 1, 2, 0, 20, "agent = 'a'");
+    mockSessionsList.mockRejectedValueOnce({ name: "CanceledError" });
+    await s.fetchPage("other", 3, 4, 0, 20);
+    expect([
+      s.loadedStream.value,
+      s.loadedStartTime.value,
+      s.loadedEndTime.value,
+      s.loadedAgentFilter.value,
+    ]).toEqual(["stream", 1, 2, "agent = 'a'"]);
+  });
+
   it("calls the underlying useLLMStreamQuery cancelAll", () => {
     const { cancelAll } = useSessions();
     cancelAll();

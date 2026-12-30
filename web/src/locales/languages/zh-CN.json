@@ -19216,12 +19216,18 @@
       "turns": "转弯",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "查看追踪",
+      "prevSession": "上一个会话",
+      "nextSession": "下一个会话",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "无法加载列表中的更多会话。请重试。",
       "filters": {
         "status": "状态",
         "model": "模型",
         "all": "全部"
       },
       "expandToView": "展开以查看响应",
+      "searchingMessages": "正在搜索消息…",
+      "searchFailed": "无法搜索所有轮次的消息",
       "noTurnsMatch": "没有符合过滤条件的轮次",
       "olderTurnsNotice": "正在显示 {total} 轮中最新的 {loaded} 轮。总计、错误和热点仅涵盖已加载的轮次。",
       "loadOlderTurns": "加载更早的轮次",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "尚未评分"
     },
     "traceDetails": {
+      "loadingBrowserData": "正在加载浏览器数据",
+      "showBrowserData": "显示浏览器数据",
+      "showBrowserDataHint": "将此链路的页面浏览、用户操作和浏览器请求添加到 span 中",
       "sessionId": "会话ID",
       "viewSession": "查看会话",
       "evaluate": "评估",
@@ -21201,6 +21210,8 @@
         "skip": "跳过",
         "submit": "完成并继续下一个",
         "submitted": "审核已提交",
+        "submitting": "正在保存审核…",
+        "rescore": "审核未保存。队列的评分设置已更改，部分评分已清除。请重新评分。",
         "submitError": "提交审核失败",
         "distill": {
           "title": "提炼到数据集",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} 更多",
       "allScores": "所有评分 ({count})",
       "loadFailed": "无法加载评分",
+      "rangeLimited": "无法加载评分：此追踪早于最大查询范围",
       "forThisAnswer": "此回答的评审评分"
     },
     "importNameRequired": "名称 *",

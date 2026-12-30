@@ -19216,12 +19216,18 @@
       "turns": "턴",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "트레이스 보기",
+      "prevSession": "이전 세션",
+      "nextSession": "다음 세션",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "목록의 세션을 더 불러오지 못했습니다. 다시 시도하세요.",
       "filters": {
         "status": "상태",
         "model": "모델",
         "all": "모두"
       },
       "expandToView": "펼쳐서 응답 보기",
+      "searchingMessages": "메시지 검색 중…",
+      "searchFailed": "일부 턴의 메시지를 검색하지 못했습니다",
       "noTurnsMatch": "필터와 일치하는 턴이 없습니다",
       "olderTurnsNotice": "최신 턴 {loaded}개(전체 {total}개)를 표시합니다. 합계, 오류 및 핫스팟은 로드된 턴을 기준으로 합니다.",
       "loadOlderTurns": "이전 턴 불러오기",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "아직 채점되지 않음"
     },
     "traceDetails": {
+      "loadingBrowserData": "브라우저 데이터 불러오는 중",
+      "showBrowserData": "브라우저 데이터 표시",
+      "showBrowserDataHint": "이 트레이스의 페이지 보기, 사용자 작업, 브라우저 요청을 스팬에 추가합니다",
       "sessionId": "세션 ID",
       "viewSession": "세션 보기",
       "evaluate": "평가",
@@ -21201,6 +21210,8 @@
         "skip": "건너뛰기",
         "submit": "완료 후 다음",
         "submitted": "검토 제출됨",
+        "submitting": "검토 저장 중…",
+        "rescore": "검토가 저장되지 않았습니다. 큐의 점수 설정이 변경되어 일부 점수가 지워졌습니다. 다시 점수를 매기세요.",
         "submitError": "검토 제출 실패",
         "distill": {
           "title": "데이터셋으로 증류",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count}개 더",
       "allScores": "모든 점수 ({count})",
       "loadFailed": "점수를 불러오지 못했습니다",
+      "rangeLimited": "점수를 불러오지 못했습니다: 이 트레이스는 최대 쿼리 범위보다 오래되었습니다",
       "forThisAnswer": "이 답변의 심사 점수"
     },
     "importNameRequired": "이름 *",

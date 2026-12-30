@@ -19216,12 +19216,18 @@
       "turns": "tours",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Voir la trace",
+      "prevSession": "Session précédente",
+      "nextSession": "Session suivante",
+      "positionOfTotal": "{current} sur {total}",
+      "stepFailed": "Impossible de charger la suite de la liste des sessions. Réessayez.",
       "filters": {
         "status": "Statut",
         "model": "Modèle",
         "all": "Tous"
       },
       "expandToView": "Développer pour voir la réponse",
+      "searchingMessages": "Recherche dans les messages…",
+      "searchFailed": "Impossible de rechercher dans les messages de tous les tours",
       "noTurnsMatch": "Aucun tour ne correspond à vos filtres",
       "olderTurnsNotice": "Affichage des {loaded} tours les plus récents sur {total}. Les totaux, erreurs et points chauds couvrent les tours chargés.",
       "loadOlderTurns": "Charger les tours plus anciens",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "Pas encore évalué"
     },
     "traceDetails": {
+      "loadingBrowserData": "Chargement des données du navigateur",
+      "showBrowserData": "Afficher les données du navigateur",
+      "showBrowserDataHint": "Ajoute aux spans la page vue, les actions de l'utilisateur et les requêtes du navigateur de cette trace",
       "sessionId": "ID de session",
       "viewSession": "Voir la session",
       "evaluate": "Évaluer",
@@ -21201,6 +21210,8 @@
         "skip": "Passer",
         "submit": "Terminer et suivant",
         "submitted": "Évaluation soumise",
+        "submitting": "Enregistrement de l'évaluation…",
+        "rescore": "Évaluation non enregistrée. Les paramètres de notation de la file ont changé et certaines notes ont été effacées. Attribuez-les à nouveau.",
         "submitError": "Échec de l'envoi de l'examen",
         "distill": {
           "title": "Distiller vers un jeu de données",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} autres",
       "allScores": "Tous les scores ({count})",
       "loadFailed": "Impossible de charger les scores",
+      "rangeLimited": "Impossible de charger les scores : cette trace est antérieure à la plage de requête maximale",
       "forThisAnswer": "Scores du juge pour cette réponse"
     },
     "importNameRequired": "Nom *",

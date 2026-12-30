@@ -44,6 +44,7 @@ import { mount, VueWrapper, config } from "@vue/test-utils";
 import { computed } from "vue";
 import i18n from "@/locales";
 
+import ThreadToolCalls from "./ThreadToolCalls.vue";
 import ThreadView from "./ThreadView.vue";
 import { attributeSteps, REQUEST_TIMELINE_KEY } from "./timeAttribution";
 
@@ -471,6 +472,36 @@ describe("ThreadView", () => {
       expect(wrapper.find('[data-test^="thread-tool-duration-"]').text()).toContain("10.10ms");
     });
 
+    it("bounds collapsed previews and parses an expanded result only once", async () => {
+      const args = JSON.stringify({ query: "x".repeat(100_000) });
+      const result = Array.from({ length: 9 }, (_, i) => "payload " + i).join("\n");
+      const parse = vi.spyOn(JSON, "parse");
+      const calls = mount(ThreadToolCalls, {
+        props: {
+          toolCalls: [
+            { span_id: "first", gen_ai_output_messages: result },
+            { span_id: "second", gen_ai_input_messages: args, gen_ai_output_messages: args },
+            { span_id: "third", gen_ai_output_messages: "[broken]" },
+          ],
+        },
+      });
+      try {
+        const row = calls.get('[data-test="thread-tool-second"]');
+        expect(row.get(".truncate").text()).toBe(args.slice(0, 160));
+        expect(parse).not.toHaveBeenCalledWith(args);
+        await calls.get('[data-test="thread-tool-show-json-first"]').trigger("click");
+        expect(calls.text()).toContain("payload 8");
+        expect(parse.mock.calls.filter(([input]) => input === result)).toHaveLength(1);
+        expect(parse).not.toHaveBeenCalledWith("[broken]");
+        await calls.get('[data-test="thread-tool-third"] .thread-tool-row').trigger("click");
+        expect(calls.get('[data-test="thread-tool-third"]').text()).toContain("[broken]");
+        expect(parse.mock.calls.filter(([input]) => input === "[broken]")).toHaveLength(1);
+      } finally {
+        parse.mockRestore();
+        calls.unmount();
+      }
+    });
+
     it("opens the first call and every failed call; the rest show one summary line", () => {
       const llm = makeLLMSpan({ span_id: "llm-p" });
       const first = makeLinkedToolSpan("llm-p", {
@@ -562,7 +593,7 @@ describe("ThreadView", () => {
       await viewBtn.trigger("click");
       const emitted = wrapper.emitted("span-selected");
       expect(emitted).toBeTruthy();
-      expect(emitted![0]).toEqual(["tool-xyz"]);
+      expect(emitted![0]).toEqual(["tool-xyz", "trace-001"]);
     });
 
     it("marks a failed call with a red name and an Error tag, then error type, arguments, result", () => {
@@ -745,6 +776,18 @@ describe("ThreadView", () => {
     });
   });
 
+  it("keeps two traces' turns apart when their spans share an id", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spans = ["same", "other", "same"].map((span_id, i) =>
+      makeLLMSpan({ trace_id: `t${i}`, span_id, start_time: BASE_TIME_NS + i * 1_000_000_000 }),
+    );
+    wrapper = mountThreadView({ spans: [spans[1]] });
+    await wrapper.setProps({ spans });
+    expect(wrapper.findAll(".thread-turn")).toHaveLength(3);
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("Duplicate keys");
+    warn.mockRestore();
+  });
+
   // =========================================================================
   // "View span" emit in turn footer
   // =========================================================================
@@ -757,7 +800,7 @@ describe("ThreadView", () => {
       await viewBtn.trigger("click");
       const emitted = wrapper.emitted("span-selected");
       expect(emitted).toBeTruthy();
-      expect(emitted![0]).toEqual(["llm-abc"]);
+      expect(emitted![0]).toEqual(["llm-abc", "trace-001"]);
     });
 
     it("should render the turn footer for each LLM turn", () => {

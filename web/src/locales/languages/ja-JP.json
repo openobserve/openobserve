@@ -19216,12 +19216,18 @@
       "turns": "ターン",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "トレースを表示",
+      "prevSession": "前のセッション",
+      "nextSession": "次のセッション",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "一覧の続きのセッションを読み込めませんでした。もう一度お試しください。",
       "filters": {
         "status": "ステータス",
         "model": "モデル",
         "all": "すべて"
       },
       "expandToView": "展開して応答を表示",
+      "searchingMessages": "メッセージを検索中…",
+      "searchFailed": "一部のターンのメッセージを検索できませんでした",
       "noTurnsMatch": "フィルターに一致するターンはありません",
       "olderTurnsNotice": "最新の {loaded}/{total} ターンを表示しています。合計、エラー、ホットスポットは読み込まれたターンが対象です。",
       "loadOlderTurns": "古いターンを読み込む",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "未スコア"
     },
     "traceDetails": {
+      "loadingBrowserData": "ブラウザーデータを読み込み中",
+      "showBrowserData": "ブラウザーデータを表示",
+      "showBrowserDataHint": "このトレースのページビュー、ユーザー操作、ブラウザーリクエストをスパンに追加します",
       "sessionId": "セッションID",
       "viewSession": "セッションを表示",
       "evaluate": "評価",
@@ -21201,6 +21210,8 @@
         "skip": "スキップ",
         "submit": "完了して次へ",
         "submitted": "レビューが送信されました",
+        "submitting": "レビューを保存中…",
+        "rescore": "レビューは保存されていません。キューのスコア設定が変更されたため、一部のスコアが消去されました。もう一度採点してください。",
         "submitError": "レビューの送信に失敗しました",
         "distill": {
           "title": "データセットへ蒸留",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} 件",
       "allScores": "すべてのスコア ({count})",
       "loadFailed": "スコアを読み込めませんでした",
+      "rangeLimited": "スコアを読み込めませんでした: このトレースは最大クエリ範囲より古いものです",
       "forThisAnswer": "この回答のジャッジスコア"
     },
     "importNameRequired": "名前 *",

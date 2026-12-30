@@ -231,7 +231,6 @@ describe("TraceDetails - RUM bridge gate and windows", () => {
     wrapper = mountWithDetails(makeDetailsResponse(""));
     await flushPromises();
 
-    // spanList is assigned only after the RUM leg has settled, so it is the sync point.
     await vi.waitFor(() => expect(wrapper.vm.spanList.length).toBe(3), { timeout: 5000 });
     await flushPromises();
 
@@ -246,7 +245,7 @@ describe("TraceDetails - RUM bridge gate and windows", () => {
     await vi.waitFor(() => expect(wrapper.vm.spanList.length).toBe(3), { timeout: 5000 });
     await flushPromises();
 
-    expect(rumRequests).toHaveLength(1);
+    await vi.waitFor(() => expect(rumRequests).toHaveLength(1), { timeout: 5000 });
     expect(rumRequests[0].start_time).toBe(TRACE_START_US - ONE_MINUTE_US);
     expect(rumRequests[0].end_time).toBe(TRACE_END_US + FIVE_MINUTES_US);
   });

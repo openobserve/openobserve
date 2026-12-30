@@ -19216,12 +19216,18 @@
       "turns": "sıralar",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "İzi görüntüle",
+      "prevSession": "Önceki oturum",
+      "nextSession": "Sonraki oturum",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "Listedeki diğer oturumlar yüklenemedi. Tekrar deneyin.",
       "filters": {
         "status": "Durum",
         "model": "Modeli",
         "all": "Hepsi"
       },
       "expandToView": "Yanıtı görüntülemek için genişlet",
+      "searchingMessages": "Mesajlar aranıyor…",
+      "searchFailed": "Tüm turların mesajlarında arama yapılamadı",
       "noTurnsMatch": "Filtrelerinizle eşleşen tur yok",
       "olderTurnsNotice": "En yeni {loaded}/{total} tur gösteriliyor. Toplamlar, hatalar ve sıcak noktalar yüklenen turları kapsar.",
       "loadOlderTurns": "Daha eski turları yükle",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "Henüz puanlanmadı"
     },
     "traceDetails": {
+      "loadingBrowserData": "Tarayıcı verileri yükleniyor",
+      "showBrowserData": "Tarayıcı verilerini göster",
+      "showBrowserDataHint": "Bu izin sayfa görüntülemesini, kullanıcı eylemlerini ve tarayıcı isteklerini span'lere ekler",
       "sessionId": "Oturum ID",
       "viewSession": "Oturumu görüntüle",
       "evaluate": "Değerlendir",
@@ -21201,6 +21210,8 @@
         "skip": "Atla",
         "submit": "Tamamla ve sonraki",
         "submitted": "Değerlendirme gönderildi",
+        "submitting": "Değerlendirme kaydediliyor…",
+        "rescore": "Değerlendirme kaydedilmedi. Kuyruğun puan ayarları değiştiği için bazı puanlar silindi. Bunları yeniden puanlayın.",
         "submitError": "Değerlendirme gönderilemedi",
         "distill": {
           "title": "Veri kümesine damıt",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} daha",
       "allScores": "Tüm puanlar ({count})",
       "loadFailed": "Puanlar yüklenemedi",
+      "rangeLimited": "Puanlar yüklenemedi: bu iz maksimum sorgu aralığından daha eski",
       "forThisAnswer": "Bu yanıt için hakem puanları"
     },
     "importNameRequired": "Ad *",

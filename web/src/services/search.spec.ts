@@ -726,6 +726,17 @@ describe("Search Service", () => {
   });
 
   describe("get_trace_details", () => {
+    it("passes cancellation to the trace request", async () => {
+      const { signal } = new AbortController();
+      await search.get_trace_details({
+        org_identifier: "org",
+        stream_name: "s",
+        trace_id: "id",
+        signal,
+      });
+      expect(mockHttp.get).toHaveBeenCalledWith("/api/org/s/traces/id/details", { signal });
+    });
+
     it("should build the trace details URL with a caller range and hint", async () => {
       await search.get_trace_details({
         org_identifier: "test-org",

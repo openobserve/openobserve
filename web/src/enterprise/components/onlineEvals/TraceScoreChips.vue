@@ -39,10 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OTag
       type="metricChip"
       class="text-2xs bg-surface-base border-border-default hover:bg-surface-panel me-[0.325rem] shrink-0 border border-s-[0.1875rem] border-solid px-1.5 transition-all duration-200 hover:-translate-y-px"
-      :class="[
-        chip.failing ? 'border-s-badge-amber-ol-border' : 'border-s-badge-success-ol-border',
-        dense ? 'h-4.75' : 'h-5.5',
-      ]"
+      :class="[VERDICT_BORDER[String(chip.failing)], dense ? 'h-4.75' : 'h-5.5']"
       :data-test="`trace-score-chip-${chip.key}`"
       :data-failing="chip.failing ? '' : undefined"
     >
@@ -79,7 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         class="border-border-default sticky top-0 z-1 flex items-center gap-1.5 border-b px-3 py-2"
       >
-        <OIcon name="task-alt" size="xs" class="text-status-success-text" />
+        <OIcon name="task-alt" size="xs" class="text-text-secondary" />
         <span
           class="text-text-heading text-xs font-bold"
           data-test="trace-score-chips-overflow-title"
@@ -100,8 +97,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </ODropdown>
 
   <ScoreLoadFailed
-    v-if="!loading && failed"
+    v-if="!loading && (failed || (configsFailed && chips.length > 0))"
     data-test-prefix="trace-score-chips"
+    :range-limited="rangeLimited"
+    :configs="!failed"
     @retry="refresh"
   />
   <slot v-else-if="!loading && chips.length === 0" name="empty" />
@@ -123,6 +122,12 @@ import type { TraceScoreScope } from "./utils/traceScoreSql";
 /** Chips shown before folding the rest behind "+N more", so the row shared with other badges stays readable. */
 const MAX_VISIBLE_CHIPS = 2;
 
+const VERDICT_BORDER: Record<string, string> = {
+  true: "border-s-badge-amber-ol-border",
+  false: "border-s-badge-success-ol-border",
+  null: "border-s-badge-default-ol-border",
+};
+
 const { t } = useI18nTyped();
 
 /** Failing judges sort first, so three keep the verdict in view without overflowing a drawer header. */
@@ -143,7 +148,7 @@ const props = defineProps<{
   maxVisible?: number;
 }>();
 
-const { chips: loaded, loading, failed, load } = useTraceScoreChips();
+const { chips: loaded, loading, failed, rangeLimited, configsFailed, load } = useTraceScoreChips();
 
 const chips = computed(() =>
   props.run
@@ -168,7 +173,7 @@ watch(
 
 /** Lets a caller that just recorded a score refresh the chips without waiting for props to change. */
 function refresh() {
-  void load(props.scope, props.targetId, props.startTimeUs);
+  void load(props.scope, props.targetId, props.startTimeUs, true);
 }
 
 defineExpose({ refresh });

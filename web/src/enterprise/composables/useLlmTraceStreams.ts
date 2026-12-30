@@ -15,11 +15,10 @@
 
 // Shared LLM trace-stream loader, extracted verbatim from
 // SessionsList.vue's loadTraceStreams/ensureStreamsLoaded so Behavior,
-// Sessions, and LLM Insights pages share one implementation. Behavior is
-// byte-identical to the original — do not "improve" the filter or error
-// handling here.
+// Sessions, and LLM Insights pages share one implementation. The filter and
+// error handling are the original's — do not "improve" them here.
 
-import { ref, type Ref } from "vue";
+import { getCurrentScope, onScopeDispose, ref, type Ref } from "vue";
 import type { TranslateFn } from "@/types/i18n";
 import useStreams from "@/composables/useStreams";
 import { useStore } from "vuex";
@@ -41,6 +40,8 @@ export function useLlmTraceStreams(activeStream: Ref<string>, t: TranslateFn) {
 
   const availableStreams = ref<string[]>([]);
   const streamsLoaded = ref(false);
+  let disposed = false;
+  if (getCurrentScope()) onScopeDispose(() => (disposed = true));
 
   // Load the trace-stream list at most once per mount. Both the initial
   // mount and the (parent-driven) session load await the SAME promise, so a
@@ -56,6 +57,7 @@ export function useLlmTraceStreams(activeStream: Ref<string>, t: TranslateFn) {
     streamsLoaded.value = false;
     try {
       const res: any = await getStreams("traces", false, false);
+      if (disposed) return;
       const list = res?.list || [];
       const llmStreams = list.filter((stream: any) => stream?.settings?.is_llm_stream !== false);
       availableStreams.value = llmStreams.map((stream: any) => stream.name);
@@ -65,6 +67,7 @@ export function useLlmTraceStreams(activeStream: Ref<string>, t: TranslateFn) {
           availableStreams.value,
           lastTrafficByStream(llmStreams),
         );
+        if (disposed) return;
         // A stream picked while the agents were read wins over the default.
         if (!availableStreams.value.includes(activeStream.value)) activeStream.value = busiest;
       }

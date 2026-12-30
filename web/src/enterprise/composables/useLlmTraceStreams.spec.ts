@@ -10,7 +10,7 @@
 //   • ensureStreamsLoaded memoizes the in-flight/completed load promise
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ref } from "vue";
+import { effectScope, ref } from "vue";
 
 const getStreams = vi.fn();
 
@@ -99,6 +99,22 @@ describe("useLlmTraceStreams", () => {
     await load;
 
     expect(activeStream.value).toBe("c");
+  });
+
+  it("requests no agents when its page is gone before the streams land", async () => {
+    org.id = "acme";
+    const streams = Promise.withResolvers<{ list: object[] }>();
+    getStreams.mockReturnValue(streams.promise);
+    fetchQuery.mockResolvedValue({ agents: [] });
+    const scope = effectScope();
+    const activeStream = ref("");
+    const { loadTraceStreams } = scope.run(() => useLlmTraceStreams(activeStream, (k) => k))!;
+    const load = loadTraceStreams();
+    scope.stop();
+    streams.resolve({ list: [{ name: "a" }, { name: "c" }] });
+    await load;
+    expect(fetchQuery).not.toHaveBeenCalled();
+    expect(activeStream.value).toBe("");
   });
 
   it("ensureStreamsLoaded memoizes the loader across multiple calls", async () => {

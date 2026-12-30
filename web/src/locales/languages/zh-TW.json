@@ -19211,12 +19211,18 @@
       "turns": "輪",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "檢視追蹤",
+      "prevSession": "上一個工作階段",
+      "nextSession": "下一個工作階段",
+      "positionOfTotal": "{current} / {total}",
+      "stepFailed": "無法載入清單中的更多工作階段。請再試一次。",
       "filters": {
         "status": "狀態",
         "model": "模型",
         "all": "全部"
       },
       "expandToView": "展開以檢視回應",
+      "searchingMessages": "正在搜尋訊息…",
+      "searchFailed": "無法搜尋所有輪次的訊息",
       "noTurnsMatch": "沒有符合篩選條件的輪次",
       "olderTurnsNotice": "顯示最新 {loaded} 個回合（共 {total} 個）。總計、錯誤與熱點僅涵蓋已載入的回合。",
       "loadOlderTurns": "載入較舊的輪次",
@@ -19633,6 +19639,9 @@
       "notScoredYet": "尚未評分"
     },
     "traceDetails": {
+      "loadingBrowserData": "正在載入瀏覽器資料",
+      "showBrowserData": "顯示瀏覽器資料",
+      "showBrowserDataHint": "將此追蹤的頁面瀏覽、使用者操作和瀏覽器請求加入 span 中",
       "sessionId": "工作階段 ID",
       "viewSession": "檢視工作階段",
       "evaluate": "評估",
@@ -21196,6 +21205,8 @@
         "skip": "跳過",
         "submit": "完成並前往下一筆",
         "submitted": "審核已提交",
+        "submitting": "正在儲存審核…",
+        "rescore": "審核未儲存。佇列的評分設定已變更，部分評分已清除。請重新評分。",
         "submitError": "提交審核失敗",
         "distill": {
           "title": "精煉至資料集",
@@ -22336,6 +22347,7 @@
       "moreCount": "+{count} 更多",
       "allScores": "全部分數 ({count})",
       "loadFailed": "無法載入評分",
+      "rangeLimited": "無法載入評分：此追蹤早於最大查詢範圍",
       "forThisAnswer": "此回答的評審分數"
     },
     "importNameRequired": "名稱 *",

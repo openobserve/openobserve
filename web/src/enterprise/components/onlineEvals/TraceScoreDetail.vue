@@ -19,7 +19,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="flex flex-col gap-1.75 text-xs">
     <div class="flex items-center justify-between gap-3">
       <div class="flex min-w-0 items-center gap-1.5">
-        <OIcon name="task-alt" size="xs" class="text-status-success-text shrink-0" />
+        <OIcon
+          name="task-alt"
+          size="xs"
+          class="shrink-0"
+          :class="chip.failing === false ? 'text-status-success-text' : 'text-text-secondary'"
+        />
         <span class="text-text-heading font-bold wrap-anywhere">{{ chip.label }}</span>
       </div>
       <span

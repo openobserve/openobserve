@@ -960,7 +960,7 @@ const pendingScope = ref<{ env: string; name: string; version: string; stream?: 
 // builder). Injected refs are the SAME instances the page owns.
 const {
   loadAgents: loadAgentList,
-  dropAgentsLoad,
+  cancelAgents,
   agentsError,
   agentsLoadFailed,
   agentEmpty,
@@ -2420,7 +2420,7 @@ pageLoad.onEnd(() => {
   // The next load asks for itself: a request of this one may stop before it answers.
   inFlightReleaseVersions.clear();
   // The agents request is shared, so it runs on and only its result is dropped.
-  dropAgentsLoad();
+  cancelAgents();
   abortSearchResolve();
   loadInFlight.value = false;
   switching.value = false;

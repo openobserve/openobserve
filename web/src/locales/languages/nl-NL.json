@@ -19216,12 +19216,18 @@
       "turns": "omdraaien",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Trace bekijken",
+      "prevSession": "Vorige sessie",
+      "nextSession": "Volgende sessie",
+      "positionOfTotal": "{current} van {total}",
+      "stepFailed": "Kan niet meer sessies uit de lijst laden. Probeer het opnieuw.",
       "filters": {
         "status": "Status",
         "model": "Model",
         "all": "Alles"
       },
       "expandToView": "Uitvouwen om reactie te bekijken",
+      "searchingMessages": "Berichten doorzoeken…",
+      "searchFailed": "Kan niet in de berichten van alle beurten zoeken",
       "noTurnsMatch": "Geen beurten die overeenkomen met je filters",
       "olderTurnsNotice": "Nieuwste {loaded} van {total} turns getoond. Totalen, fouten en hotspots hebben betrekking op de geladen turns.",
       "loadOlderTurns": "Oudere beurten laden",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "Nog niet gescoord"
     },
     "traceDetails": {
+      "loadingBrowserData": "Browsergegevens laden",
+      "showBrowserData": "Browsergegevens tonen",
+      "showBrowserDataHint": "Voegt de paginaweergave, gebruikersacties en browserverzoeken van deze trace toe aan de spans",
       "sessionId": "Sessie-ID",
       "viewSession": "Sessie bekijken",
       "evaluate": "Evalueren",
@@ -21201,6 +21210,8 @@
         "skip": "Overslaan",
         "submit": "Voltooien en volgende",
         "submitted": "Beoordeling verzonden",
+        "submitting": "Beoordeling opslaan…",
+        "rescore": "Beoordeling niet opgeslagen. De score-instellingen van de wachtrij zijn gewijzigd, dus sommige scores zijn gewist. Geef ze opnieuw.",
         "submitError": "Beoordeling verzenden mislukt",
         "distill": {
           "title": "Destilleren naar dataset",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} meer",
       "allScores": "Alle scores ({count})",
       "loadFailed": "Scores konden niet worden geladen",
+      "rangeLimited": "Scores konden niet worden geladen: deze trace is ouder dan het maximale querybereik",
       "forThisAnswer": "Beoordelingsscores voor dit antwoord"
     },
     "importNameRequired": "Naam *",

@@ -326,54 +326,86 @@ const llmQueuesService = {
     return unwrapList(res.data).map(normalizeQueue);
   },
 
-  /**
-   * The list endpoint returns only the latest active Score Config rows. Fetch
-   * each logical config's versions endpoint so the queue form can pin any
-   * immutable version and submit its physical row ID.
-   */
-  async listScoreConfigOptions(orgId: string): Promise<LlmScoreConfigOption[]> {
+  // Queue bindings can pin historical rows. Ad hoc annotations only use the active catalog row.
+  async listScoreConfigOptions(
+    orgId: string,
+    {
+      latestOnly = false,
+      entityIds,
+      versionsByEntity,
+    }: {
+      latestOnly?: boolean;
+      entityIds?: Iterable<string>;
+      versionsByEntity?: Record<string, number[]>;
+    } = {},
+  ): Promise<LlmScoreConfigOption[]> {
+    const allowedIds = entityIds ? new Set(entityIds) : null;
+    if (allowedIds && allowedIds.size === 0) return [];
+
     const latestResponse = await http().get(`/api/${orgId}/score_configs`);
     const latestRows = unwrapList(latestResponse.data);
     const latestByEntity = new Map<string, any>();
     for (const row of latestRows) {
       const entityId = String(row.entity_id ?? row.entityId ?? row.id ?? "");
-      if (entityId) latestByEntity.set(entityId, row);
+      if (entityId && (!allowedIds || allowedIds.has(entityId))) {
+        latestByEntity.set(entityId, row);
+      }
     }
 
-    rowIdIndex.clear();
-    const options = await Promise.all(
-      [...latestByEntity.entries()].map(async ([entityId, latestRow]) => {
-        const versionsResponse = await http().get(
-          `/api/${orgId}/score_configs/${encodeURIComponent(entityId)}/versions`,
-        );
-        const rows = unwrapList(versionsResponse.data, "versions");
-        const allRows = rows.length ? rows : [latestRow];
-        const uniqueRows = [...new Map(allRows.map((row: any) => [row.id, row])).values()];
-        uniqueRows.sort((a: any, b: any) => Number(a.version) - Number(b.version));
+    const updateIndex = !latestOnly && !allowedIds;
+    if (updateIndex) rowIdIndex.clear();
+    const entries = [...latestByEntity.entries()];
+    const options: LlmScoreConfigOption[] = new Array(entries.length);
+    let cursor = 0;
+    const workerCount = Math.min(6, entries.length);
 
-        const details: Record<number, LlmScoreConfigVersionDetails> = {};
-        for (const row of uniqueRows) {
-          const version = Number(row.version ?? 1);
-          details[version] = versionDetails(row);
-          rowIdIndex.set(`${entityId}@${version}`, row.id);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < entries.length) {
+          const index = cursor++;
+          const [entityId, latestRow] = entries[index];
+          const hasLatestRow = Boolean(latestRow.id) && Number.isInteger(latestRow.version);
+          const neededVersions = versionsByEntity?.[entityId];
+          const satisfiedByLatest =
+            hasLatestRow &&
+            (latestOnly ||
+              (neededVersions !== undefined &&
+                neededVersions.every((version) => version === Number(latestRow.version))));
+          let rows = [latestRow];
+          if (!satisfiedByLatest) {
+            const versionsResponse = await http().get(
+              `/api/${orgId}/score_configs/${encodeURIComponent(entityId)}/versions`,
+            );
+            rows = unwrapList(versionsResponse.data, "versions");
+          }
+          const allRows = rows.length ? rows : [latestRow];
+          const uniqueRows = [...new Map(allRows.map((row: any) => [row.id, row])).values()];
+          uniqueRows.sort((a: any, b: any) => Number(a.version) - Number(b.version));
+
+          const details: Record<number, LlmScoreConfigVersionDetails> = {};
+          for (const row of uniqueRows) {
+            const version = Number(row.version ?? 1);
+            details[version] = versionDetails(row);
+            if (updateIndex) rowIdIndex.set(`${entityId}@${version}`, row.id);
+          }
+
+          const latestVersion = Math.max(...uniqueRows.map((row: any) => Number(row.version ?? 1)));
+          const displayRow =
+            uniqueRows.find((row: any) => Number(row.version ?? 1) === latestVersion) ?? latestRow;
+          options[index] = {
+            id: entityId,
+            name: displayRow.name ?? latestRow.name ?? "",
+            dataType: (displayRow.data_type ??
+              displayRow.dataType ??
+              latestRow.data_type ??
+              latestRow.dataType ??
+              "numeric") as ScoreConfigDataType,
+            categories: details[latestVersion]?.categories,
+            versions: uniqueRows.map((row: any) => Number(row.version ?? 1)),
+            latestVersion,
+            versionDetails: details,
+          };
         }
-
-        const latestVersion = Math.max(...uniqueRows.map((row: any) => Number(row.version ?? 1)));
-        const displayRow =
-          uniqueRows.find((row: any) => Number(row.version ?? 1) === latestVersion) ?? latestRow;
-        return {
-          id: entityId,
-          name: displayRow.name ?? latestRow.name ?? "",
-          dataType: (displayRow.data_type ??
-            displayRow.dataType ??
-            latestRow.data_type ??
-            latestRow.dataType ??
-            "numeric") as ScoreConfigDataType,
-          categories: details[latestVersion]?.categories,
-          versions: uniqueRows.map((row: any) => Number(row.version ?? 1)),
-          latestVersion,
-          versionDetails: details,
-        };
       }),
     );
     return options.sort((a, b) => a.name.localeCompare(b.name));

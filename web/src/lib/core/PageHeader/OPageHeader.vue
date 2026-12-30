@@ -276,6 +276,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   Comment,
+  Fragment,
   Text,
   computed,
   inject,
@@ -285,6 +286,7 @@ import {
   onMounted,
   ref,
   useSlots,
+  type VNode,
 } from "vue";
 import { useRouter } from "vue-router";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -449,14 +451,19 @@ const foldOverflow = computed(() => isMobile.value || (props.foldNarrow && rowWr
 // yields a comment placeholder node — so checking `$slots.x` is truthy even
 // when there's nothing to show. Detect *real* content instead, so we never
 // render an empty subtitle band / tabs strip / actions group.
+const vnodeHasContent = (node: VNode): boolean => {
+  if (node.type === Comment) return false;
+  if (node.type === Text) return typeof node.children === "string" && node.children.trim() !== "";
+  if (node.type === Fragment) {
+    return Array.isArray(node.children) ? (node.children as VNode[]).some(vnodeHasContent) : false;
+  }
+  return true;
+};
+
 const slotHasContent = (name: string): boolean => {
   const fn = slots[name];
   if (!fn) return false;
-  return fn().some((node) => {
-    if (node.type === Comment) return false;
-    if (node.type === Text) return typeof node.children === "string" && node.children.trim() !== "";
-    return true;
-  });
+  return fn().some(vnodeHasContent);
 };
 
 // Plain functions, not computed: a slot's content can start absent and

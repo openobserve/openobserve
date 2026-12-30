@@ -19216,12 +19216,18 @@
       "turns": "giros",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Ver traza",
+      "prevSession": "Sesión anterior",
+      "nextSession": "Siguiente sesión",
+      "positionOfTotal": "{current} de {total}",
+      "stepFailed": "No se pudieron cargar más sesiones de la lista. Inténtelo de nuevo.",
       "filters": {
         "status": "Estado",
         "model": "modelo",
         "all": "Todas"
       },
       "expandToView": "Expandir para ver la respuesta",
+      "searchingMessages": "Buscando en los mensajes…",
+      "searchFailed": "No se pudieron buscar los mensajes de todos los turnos",
       "noTurnsMatch": "Ningún turno coincide con tus filtros",
       "olderTurnsNotice": "Mostrando los {loaded} turnos más recientes de {total}. Los totales, los errores y los puntos calientes abarcan los turnos cargados.",
       "loadOlderTurns": "Cargar turnos anteriores",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "Aún sin puntuar"
     },
     "traceDetails": {
+      "loadingBrowserData": "Cargando datos del navegador",
+      "showBrowserData": "Mostrar datos del navegador",
+      "showBrowserDataHint": "Añade a los spans la vista de página, las acciones del usuario y las solicitudes del navegador de esta traza",
       "sessionId": "ID de sesión",
       "viewSession": "Ver sesión",
       "evaluate": "Evaluar",
@@ -21201,6 +21210,8 @@
         "skip": "Saltar",
         "submit": "Completar y siguiente",
         "submitted": "Revisión enviada",
+        "submitting": "Guardando revisión…",
+        "rescore": "Revisión no guardada. La configuración de puntuación de la cola cambió, por lo que se borraron algunas puntuaciones. Vuelva a puntuarlas.",
         "submitError": "No se pudo enviar la revisión",
         "distill": {
           "title": "Destilar en conjunto de datos",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} más",
       "allScores": "Todas las puntuaciones ({count})",
       "loadFailed": "No se pudieron cargar las puntuaciones",
+      "rangeLimited": "No se pudieron cargar las puntuaciones: esta traza es anterior al rango máximo de consulta",
       "forThisAnswer": "Puntuaciones del juez para esta respuesta"
     },
     "importNameRequired": "Nombre *",

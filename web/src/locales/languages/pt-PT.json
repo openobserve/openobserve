@@ -19216,12 +19216,18 @@
       "turns": "turnos",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Ver trace",
+      "prevSession": "Sessão anterior",
+      "nextSession": "Sessão seguinte",
+      "positionOfTotal": "{current} de {total}",
+      "stepFailed": "Não foi possível carregar mais sessões da lista. Tente novamente.",
       "filters": {
         "status": "Estado",
         "model": "Modelo",
         "all": "Todos"
       },
       "expandToView": "Expandir para ver a resposta",
+      "searchingMessages": "A pesquisar nas mensagens…",
+      "searchFailed": "Não foi possível pesquisar as mensagens de todos os turnos",
       "noTurnsMatch": "Nenhum turno corresponde aos seus filtros",
       "olderTurnsNotice": "A mostrar os {loaded} turnos mais recentes de {total}. Os totais, erros e hotspots referem-se aos turnos carregados.",
       "loadOlderTurns": "Carregar turnos mais antigos",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "Ainda sem pontuação"
     },
     "traceDetails": {
+      "loadingBrowserData": "A carregar dados do navegador",
+      "showBrowserData": "Mostrar dados do navegador",
+      "showBrowserDataHint": "Adiciona aos spans a visualização de página, as ações do utilizador e os pedidos do navegador deste rastreio",
       "sessionId": "ID da Sessão",
       "viewSession": "Ver sessão",
       "evaluate": "Avaliar",
@@ -21201,6 +21210,8 @@
         "skip": "Saltar",
         "submit": "Concluir e seguinte",
         "submitted": "Revisão enviada",
+        "submitting": "A guardar revisão…",
+        "rescore": "Revisão não guardada. As definições de pontuação da fila mudaram, pelo que algumas pontuações foram limpas. Pontue-as novamente.",
         "submitError": "Falha ao enviar revisão",
         "distill": {
           "title": "Destilar para conjunto de dados",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} mais",
       "allScores": "Todas as pontuações ({count})",
       "loadFailed": "Não foi possível carregar as pontuações",
+      "rangeLimited": "Não foi possível carregar as pontuações: este trace é anterior ao intervalo máximo de consulta",
       "forThisAnswer": "Pontuações do juiz para esta resposta"
     },
     "importNameRequired": "Nome *",

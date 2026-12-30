@@ -55,16 +55,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
 
           <template #subtitle>
-            <!-- An LLM trace adds score chips and labelled actions, so its ids are shortened at every size. -->
+            <!-- Score chips and labelled actions (LLM traces) or the browser data state take room, so then the ids are shortened. -->
             <!-- The header drops its subtitle on a phone, and with it the only way to the error spans. -->
             <Teleport :to="metaRow || 'body'" :disabled="!metaRow">
               <div
                 class="text-2xs text-text-secondary flex items-center space-x-2 whitespace-nowrap"
-                :class="metaRow ? 'flex-wrap gap-y-1' : 'min-w-0 *:shrink-0'"
+                :class="[
+                  metaRow ? 'flex-wrap gap-y-1' : 'min-w-0 *:shrink-0',
+                  { 'overflow-hidden': browserDataInActions && !metaRow && !lgUp },
+                ]"
               >
                 <span>{{ formatTimestamp(traceStartTime, store.state.timezone) }}</span>
                 <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
-                <span v-if="!hasLLMSpans" class="min-w-0 shrink! truncate">
+                <span v-if="!shortHeaderIds" class="min-w-0 shrink! truncate">
                   {{ t("traces.traceId") }}:
                   <span data-test="trace-details-trace-id" class="text-text-body font-mono">
                     {{ metaRow ? effectiveTraceId.slice(0, 8) : effectiveTraceId }}
@@ -98,7 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- Session ID (LLM traces) -->
                 <template v-if="sessionId">
                   <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
-                  <span v-if="!hasLLMSpans" class="min-w-0 shrink! truncate">
+                  <span v-if="!shortHeaderIds" class="min-w-0 shrink! truncate">
                     {{ t("traces.traceDetails.sessionId") }}:
                     <span data-test="trace-details-session-id" class="text-text-body font-mono">
                       {{ sessionId }}
@@ -183,11 +186,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :start-time-us="traceEvaluationRange.startTime"
                   />
                 </span>
+                <template v-if="browserDataShown && !browserDataInActions">
+                  <div class="bg-text-label h-4 w-px py-0" />
+                  <TraceBrowserData
+                    dense
+                    :waiting="waitingRumSpans.length > 0"
+                    @show="onShowBrowserData"
+                  />
+                </template>
               </div>
             </Teleport>
           </template>
 
           <template #actions>
+            <!-- The row with the ids and counts is too full for it below 2xl. -->
+            <TraceBrowserData
+              v-if="browserDataInActions"
+              :waiting="waitingRumSpans.length > 0"
+              @show="onShowBrowserData"
+            />
             <!-- Apply filters button -->
             <OButton
               v-if="areFiltersAdded"
@@ -454,6 +471,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :start-time-us="traceEvaluationRange.startTime"
                   />
                 </span>
+                <TraceBrowserData
+                  v-if="browserDataShown"
+                  :waiting="waitingRumSpans.length > 0"
+                  @show="onShowBrowserData"
+                />
               </div>
             </div>
           </div>
@@ -597,9 +619,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
                 <!-- Below these widths the labelled tabs and the waterfall controls no longer share one row. -->
                 <span
-                  :class="
-                    searchNavShown ? '@max-[62rem]/tabs:hidden' : '@max-[55.5rem]/tabs:hidden'
-                  "
+                  :class="[
+                    browserDataBesideTabs
+                      ? searchNavShown
+                        ? '@max-[73.5rem]/tabs:hidden'
+                        : '@max-[67rem]/tabs:hidden'
+                      : searchNavShown
+                        ? '@max-[62rem]/tabs:hidden'
+                        : '@max-[55.5rem]/tabs:hidden',
+                  ]"
                   >{{ "label" in tab ? raw(tab.label) : t(tab.labelKey) }}</span
                 >
                 <OTooltip
@@ -608,6 +636,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </OToggleGroupItem>
             </OToggleGroup>
+            <TraceBrowserData
+              v-if="!showHeader && browserDataSlot"
+              :class="{ 'invisible @min-[55.5rem]/tabs:hidden': !browserDataShown }"
+              :waiting="waitingRumSpans.length > 0"
+              @show="onShowBrowserData"
+            />
           </div>
 
           <div
@@ -1107,11 +1141,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :spans="effectiveSpanList"
                   :selected-span-id="selectedSpanId"
                   :warm-cache-models="warmCacheModels"
-                  @span-selected="updateSelectedSpan"
+                  @span-selected="(spanId) => updateSelectedSpan(spanId)"
                 />
               </div>
               <div
-                v-if="isSidebarOpen && (selectedSpanId || showTraceDetails)"
+                v-if="isSidebarOpen && selectedSpanId && spanMap[selectedSpanId as string]"
                 class="border-s-solid border-s-card-glass-border h-full min-w-75 overflow-hidden border-s"
                 :class="spanPanelCovers ? 'bg-surface-base absolute inset-0 z-1' : 'w-2/5'"
               >
@@ -1206,6 +1240,47 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </div>
       </div>
+    </div>
+    <div
+      v-else-if="
+        mode === 'embedded' &&
+        shouldFetchData &&
+        (searchObj.data.traceDetails.isLoadingTraceDetails ||
+          searchObj.data.traceDetails.isLoadingTraceMeta)
+      "
+      class="flex h-full flex-col gap-3 p-4"
+      data-test="trace-details-embedded-skeleton"
+    >
+      <OSkeleton type="rect" animation="wave" class="rounded-default h-8 w-56" />
+      <div class="flex flex-col gap-2">
+        <OSkeleton
+          v-for="n in 8"
+          :key="n"
+          type="rect"
+          animation="wave"
+          class="rounded-default h-7 w-full"
+        />
+      </div>
+    </div>
+    <div
+      v-else-if="mode === 'embedded' && loadFailure"
+      class="flex h-full items-center justify-center p-6"
+      data-test="trace-details-embedded-error"
+    >
+      <OEmptyState
+        size="block"
+        illustration="broken-panel"
+        variant="error"
+        :title="
+          loadFailure === 'not-found'
+            ? t('traces.traceDetails.traceNotFound', { traceId: effectiveTraceId })
+            : t('traces.traceLoadErrorState.title')
+        "
+        :action-label="t('traces.sessionDetail.retry')"
+        action-icon="refresh"
+        action-id="retry"
+        @action="retryEmbeddedLoad"
+      />
     </div>
     <div
       v-else-if="
@@ -1321,6 +1396,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { announceInto } from "@/utils/announceInto";
 import {
   defineComponent,
+  markRaw,
+  shallowRef,
   ref,
   type PropType,
   onMounted,
@@ -1349,6 +1426,7 @@ import TraceDetailsSidebar from "./TraceDetailsSidebar.vue";
 import TraceTree from "./TraceTree.vue";
 import TraceDAG from "./TraceDAG.vue";
 import TraceHeader from "./TraceHeader.vue";
+import TraceBrowserData from "./components/TraceBrowserData.vue";
 import TraceErrorSpansMenu from "./components/TraceErrorSpansMenu.vue";
 import { errorSpansDeepestFirst } from "./utils/traceErrorSummary";
 import { buildTraceAiPayload, type AiChatHandoff } from "./utils/traceAiPayload";
@@ -1380,7 +1458,8 @@ import {
 import { buildPathPatterns, buildPatternConsolidatedTree } from "@/utils/traces/patternDetection";
 import { useTracePatternTree } from "@/composables/useTracePatternTree";
 import type { TreeNode as PatternTreeNode } from "@/composables/useTreeVisualization";
-import type { EnrichedSpan } from "@/ts/interfaces/traces/span.types";
+import type { Span } from "@/ts/interfaces/traces/span.types";
+import { isCancelledRequest } from "@/utils/isCancelledRequest";
 import type { AcceptableValue } from "reka-ui";
 import {
   createTreeVisualizationEngine,
@@ -1397,7 +1476,11 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useStreams from "@/composables/useStreams";
-import useRumSpanBuilder, { hasDanglingParent } from "@/composables/rum/useRumSpanBuilder";
+import useRumSpanBuilder, {
+  BROWSER_DATA_LIMIT_MS,
+  BROWSER_DATA_WAIT_MS,
+  hasDanglingParent,
+} from "@/composables/rum/useRumSpanBuilder";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { useRouter, type LocationQueryRaw } from "vue-router";
 import { isLeavingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
@@ -1411,7 +1494,13 @@ import { escapeSingleQuotes } from "@/utils/queryUtils";
 import useNotifications from "@/composables/useNotifications";
 import { parseUsageDetails, parseCostDetails, hasTracePreview, isLLMTrace } from "@/utils/llmUtils";
 import { formatTimestamp, useTraceProcessing } from "@/composables/traces/useTraceProcessing";
-import { classify, classifyCacheUse, hasLLMPayload, spanTimeBounds } from "./threadView.utils";
+import {
+  classify,
+  classifyCacheUse,
+  hasLLMPayload,
+  spanKey,
+  spanTimeBounds,
+} from "./threadView.utils";
 import { useWarmCacheModels } from "./composables/useWarmCacheModels";
 import {
   attributeSteps,
@@ -1431,6 +1520,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -1720,6 +1810,7 @@ export default defineComponent({
     TraceTree,
     TraceDAG,
     TraceHeader,
+    TraceBrowserData,
     TraceErrorSpansMenu,
     FlameGraphView,
     ChartZoomControls,
@@ -1729,6 +1820,7 @@ export default defineComponent({
     OBanner,
     ODrawer,
     OIcon,
+    OSkeleton,
     ThreadView,
     TraceLanes,
     TraceScoreChips: defineAsyncComponent(
@@ -1785,10 +1877,11 @@ export default defineComponent({
     const { loadKeyFields } = useServiceCorrelation();
 
     const baseTracePosition: any = ref({});
-    const collapseMapping: any = ref({});
+    const collapseMapping = shallowRef<Record<string, boolean>>({});
     const spanPositionList: any = ref([]);
     const splitterModel = ref(25);
     const timeRange: any = ref({ start: 0, end: 0 });
+    let zoomWindow: { startUs: number; endUs: number } | undefined;
     const store = useStore();
     const { t } = useI18nTyped();
     const { getStreams } = useStreams(t);
@@ -2151,19 +2244,40 @@ export default defineComponent({
     });
 
     const warmCacheModels = useWarmCacheModels(currentTraceStreamName, spanList);
-    const cacheUses = computed(() =>
-      Object.fromEntries(
-        classifyCacheUse(
-          (spanList.value || []).filter((s: any) => classify(s) === "llm_turn"),
-          warmCacheModels.value,
-        ),
-      ),
-    );
+    // The tree shows one trace, so a span id names its row.
+    const cacheUses = computed(() => {
+      const calls = (spanList.value || []).filter((s: any) => classify(s) === "llm_turn");
+      const uses = classifyCacheUse(calls, warmCacheModels.value);
+      return Object.fromEntries(
+        calls.flatMap((s: any) => {
+          const use = uses.get(spanKey(s));
+          return use ? [[String(s.span_id), use]] : [];
+        }),
+      );
+    });
 
     // Check if service streams feature is enabled
     const serviceStreamsEnabled = computed(() => {
       return store.state.zoConfig.service_streams_enabled !== false;
     });
+
+    const rumPending = ref(false);
+    const drawWaitsForRum = ref(false);
+    const waitingRumSpans = shallowRef<Span[]>([]);
+    const { lgUp, xl2Up, isMobile } = useBreakpoint();
+    const browserDataShown = computed(
+      () => waitingRumSpans.value.length > 0 || (rumPending.value && !drawWaitsForRum.value),
+    );
+    // Without a header the hint sits in the tab row, which can wrap for it; its space stays, so rows never jump.
+    const browserDataSlot = ref(false);
+    watch(browserDataShown, (shown) => {
+      if (shown) browserDataSlot.value = true;
+    });
+    const browserDataBesideTabs = computed(() => !props.showHeader && browserDataShown.value);
+    const browserDataInActions = computed(() => browserDataShown.value && !xl2Up.value);
+    const shortHeaderIds = computed(
+      () => hasLLMSpans.value || (browserDataInActions.value && lgUp.value),
+    );
 
     // Gate and target share one span so the button never links to a session with nothing to play.
     const replaySpan = computed(() => resolveReplaySpan(spanList.value));
@@ -2234,7 +2348,7 @@ export default defineComponent({
     // Use trace processing composable for FlameGraph
     // Pass traceTree (nested) instead of flat span list
     const treeForFlameGraph = computed(() => traceTree.value || []);
-    const flatSpans = ref<EnrichedSpan[]>([]);
+    const { flatSpans } = useTraceProcessing(treeForFlameGraph, spanMap, serviceDetectionConfig);
 
     // Calculate trace metadata for FlameGraph
     const traceMetadata = computed(() => {
@@ -2314,7 +2428,6 @@ export default defineComponent({
     });
 
     // The run's judge scores belong to LLM traces, and only enterprise records them.
-    const { xl2Up, isMobile } = useBreakpoint();
     const metaRow = ref<HTMLElement | null>(null);
     // Labelled actions are an LLM-trace layout; other traces keep main's icon-only row.
     const standaloneCompact = computed(() => !hasLLMSpans.value || !xl2Up.value);
@@ -2567,7 +2680,7 @@ export default defineComponent({
       (llm) => {
         activeTab.value = initialTraceTab(llm);
       },
-      { immediate: true },
+      { immediate: true, flush: "sync" },
     );
 
     watch(
@@ -2592,6 +2705,7 @@ export default defineComponent({
     // Keep equal to the `@max-[..]/tabs:hidden` label breakpoints in the template.
     const VIEW_TAB_LABELS_MIN_PX = 888;
     const VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX = 992;
+    const VIEW_TAB_BROWSER_DATA_PX = 184;
     const viewTabsBar = ref<HTMLElement | null>(null);
     const viewTabsWidth = ref<number | null>(null);
     watch(viewTabsBar, (el, _prev, onCleanup) => {
@@ -2604,9 +2718,9 @@ export default defineComponent({
     });
     const viewTabsIconOnly = computed(() => {
       if (viewTabsWidth.value === null) return false;
-      const min = searchNavShown.value
-        ? VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX
-        : VIEW_TAB_LABELS_MIN_PX;
+      const min =
+        (searchNavShown.value ? VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX : VIEW_TAB_LABELS_MIN_PX) +
+        (browserDataBesideTabs.value ? VIEW_TAB_BROWSER_DATA_PX : 0);
       return viewTabsWidth.value < min;
     });
 
@@ -2651,8 +2765,7 @@ export default defineComponent({
       setupTraceDetails();
       if (props.mode === "embedded") return;
       // Before the spans arrive, so the address keeps its span until they are checked for it.
-      const spanId = router.currentRoute.value.query.span_id;
-      if (spanId) updateSelectedSpan(spanId as string);
+      followRouteSpan(router.currentRoute.value.query.span_id as string | undefined);
     };
 
     onBeforeMount(loadRouteTrace);
@@ -2696,17 +2809,11 @@ export default defineComponent({
       { deep: true },
     );
 
-    // Watch for trace ID changes in embedded mode
-    watch(
-      () => props.traceIdProp,
-      (newTraceId) => {
-        if (props.mode === "embedded" && newTraceId && shouldFetchData.value) {
-          resetTraceDetails();
-          setupTraceDetails();
-          if (props.spanIdProp) updateSelectedSpan(props.spanIdProp);
-        }
-      },
-    );
+    watch([() => props.traceIdProp, () => props.streamNameProp], ([newTraceId]) => {
+      if (props.mode === "embedded" && newTraceId && shouldFetchData.value) {
+        retryEmbeddedLoad();
+      }
+    });
 
     // Moving within the same trace changes only spanIdProp, which the trace watcher misses.
     watch(
@@ -2823,6 +2930,33 @@ export default defineComponent({
     const resetTraceDetails = () => {
       resetPaging();
       loadFailure.value = null;
+      zoomWindow = undefined;
+      treeBuildPending = false;
+      traceTree.value = [];
+      spanMap.value = {};
+      spanPositionList.value = [];
+      collapseMapping.value = {};
+      traceServiceMap.value = {};
+      consolidatedPatterns.value = new Map();
+      tracePathPatterns.value = new Map();
+      traceChart.value.data = [];
+      ChartData.value = {};
+      hoveredSpanId.value = "";
+      searchQuery.value = "";
+      searchResults.value = 0;
+      currentIndex.value = 0;
+      traceGraphSearch.value = "";
+      areFiltersAdded.value = false;
+      showFilterPopover.value = false;
+      localEditorValue.value = "";
+      showTraceDetails.value = false;
+      updateDatasetOpen(false);
+      updateManualEvaluationOpen(false);
+      pendingSidebarTab.value = null;
+      markerEventsSpanId.value = null;
+      focusedEventIndex.value = null;
+      logsAtUs.value = null;
+      sidebarActiveTab.value = "attributes";
       searchObj.data.traceDetails.showSpanDetails = false;
       searchObj.data.traceDetails.selectedSpanId = "";
       // Selection is being cleared — cancel any live scroll targeting it.
@@ -2852,8 +2986,10 @@ export default defineComponent({
     };
 
     const loadLogStreams = async () => {
+      const generation = loadGeneration;
       return getStreams("logs", false)
         .then((res: any) => {
+          if (generation !== loadGeneration) return;
           logStreams.value = res.list.map((option: any) => option.name);
           filteredStreamOptions.value = JSON.parse(JSON.stringify(logStreams.value));
 
@@ -2914,9 +3050,9 @@ export default defineComponent({
 
       // The route-locked page shows its locked view; the details call would only 403.
       if (licenseLockedView.value) return;
-      // Flag first so the page never paints blank; the log stream list only feeds View Logs, so it runs alongside.
+      // RUM needs the log stream list, but native spans can render without it.
       searchObj.data.traceDetails.isLoadingTraceDetails = true;
-      loadLogStreams().catch(() => {});
+      logStreamsReady = loadLogStreams().catch(() => {});
       const timeRange = effectiveTimeRange.value;
       await getTraceDetails({
         stream: effectiveStreamName.value,
@@ -2929,14 +3065,22 @@ export default defineComponent({
     onMounted(async () => {
       setupContextProvider();
 
-      const keyFields: KeyFieldsConfig = await loadKeyFields();
-      serviceDetectionConfig.value = keyFields["traces"]?.service_detection ?? null;
+      if (
+        props.mode === "embedded" &&
+        props.spanIdProp &&
+        !searchObj.data.traceDetails.selectedSpanId
+      ) {
+        updateSelectedSpan(props.spanIdProp);
+        if (spanList.value.length > 0 && !spanMap.value[props.spanIdProp]) restoreSelection();
+      }
 
-      if (props.mode === "embedded" && props.spanIdProp) updateSelectedSpan(props.spanIdProp);
+      const keyFields: KeyFieldsConfig = await loadKeyFields();
+      // The config is org-wide, so a trace switch while it loads must not drop it.
+      if (unmounting) return;
+      serviceDetectionConfig.value = keyFields["traces"]?.service_detection ?? null;
       nextTick(() => {
         updateHeight();
       });
-      // window.addEventListener("resize", updateHeight);
     });
 
     onUnmounted(() => {
@@ -2953,14 +3097,18 @@ export default defineComponent({
       }
     });
 
-    const isSidebarOpen = computed(() => {
-      return searchObj.data.traceDetails.showSpanDetails;
-    });
-
     const selectedSpanId = computed<string | undefined>(() => {
       // Child props declare String (string | undefined); the store keeps null —
       // normalize null → undefined (truthy/equality checks are unchanged).
       return searchObj.data.traceDetails.selectedSpanId ?? undefined;
+    });
+
+    const hoveredSpanId = ref("");
+    const effectiveSpanId = computed(() => hoveredSpanId.value || selectedSpanId.value);
+    const isSidebarOpen = computed(() => {
+      if (!searchObj.data.traceDetails.showSpanDetails) return false;
+      const activeId = effectiveSpanId.value;
+      return Boolean(activeId && spanMap.value[activeId]);
     });
 
     // The open span lies over the trace, so Tab must not reach the rows under it.
@@ -2985,8 +3133,6 @@ export default defineComponent({
       },
     );
 
-    const hoveredSpanId = ref("");
-    const effectiveSpanId = computed(() => hoveredSpanId.value || selectedSpanId.value);
     const parentOperationOf = (spanId: string | null | undefined): string | undefined => {
       const parentId = spanId ? spanMap.value[spanId]?.reference_parent_span_id : undefined;
       const parent = parentId ? spanMap.value[parentId] : undefined;
@@ -3024,6 +3170,7 @@ export default defineComponent({
     // and re-evaluate when the current tab no longer exists for the new span
     // (e.g. moving from LLM span with "preview" to a non-LLM span).
     watch(selectedSpanId, (newSpanId, oldSpanId) => {
+      hoveredSpanId.value = "";
       // Drain first, always: a request that was never consumed must not
       // survive to hijack the next selection.
       const pending = pendingSidebarTab.value;
@@ -3078,26 +3225,35 @@ export default defineComponent({
       });
     };
 
+    // The span the address names while its data can still arrive. The newest link sets it; a selection,
+    // a close or another trace clears it. Only this span opens by itself, see settleAwaitedSpan.
+    const awaitedSpanId = ref<string | null>(null);
+
+    const openSpanId = () => {
+      const selected = isSidebarOpen.value ? selectedSpanId.value : undefined;
+      return selected && spanMap.value[selected] ? selected : undefined;
+    };
+
     const syncSpanToUrl = () => {
       const onPage = router.currentRoute.value.name === "traceDetails";
       // An empty span list is a load in progress, when the linked span is not known yet.
       if (!onPage || isLeavingRoute("traceDetails") || !spanList.value?.length) return;
-      const linked = urlQuery().span_id as string | undefined;
-      const selected = isSidebarOpen.value ? selectedSpanId.value : undefined;
-      const open = selected && spanMap.value[selected] ? selected : undefined;
-      if (open === linked) return;
-      // A later page can still bring the linked span.
-      const mayStillArrive = hasMoreSpans.value || isLoadingMoreSpans.value;
-      if (!open && linked && mayStillArrive && !spanMap.value[linked]) return;
+      const open = openSpanId();
+      if (awaitedSpanId.value || open === urlQuery().span_id) return;
       updateUrlQueryParams({ span_id: open });
     };
 
+    // A later page counts before the reader asks for it, and still after it failed to load.
+    const canSpansArrive = () =>
+      !spanList.value?.length || rumPending.value || isLoadingMoreSpans.value || hasMoreSpans.value;
+
     // Runs after our own writes too, where the address already names the open span.
     const followRouteSpan = (spanId: string | undefined) => {
-      const open = isSidebarOpen.value ? selectedSpanId.value : undefined;
-      const selectable = !spanList.value?.length || spanMap.value[spanId ?? ""];
-      if (spanId && spanId !== open && selectable) updateSelectedSpan(spanId);
-      else syncSpanToUrl();
+      const isKnown = Boolean(spanId && (spanMap.value[spanId] || isWaitingRumSpan(spanId)));
+      awaitedSpanId.value =
+        spanId && spanId !== openSpanId() && (isKnown || canSpansArrive()) ? spanId : null;
+      settleAwaitedSpan();
+      syncSpanToUrl();
     };
 
     const { fetchRumEventsForTrace, formatRumEventsAsSpans } = useRumSpanBuilder(
@@ -3115,12 +3271,17 @@ export default defineComponent({
     let nextAfter: { start_time: string; span_id: string } | null = null;
     // Bumped by every load and reset, so a late page for an earlier trace is dropped.
     let loadGeneration = 0;
+    let unmounting = false;
+    let loadController: AbortController | undefined;
+    let logStreamsReady: Promise<void>;
     // The span list is shared state, so a page still in flight must not land after this view goes.
     onBeforeUnmount(() => {
+      unmounting = true;
       loadGeneration++;
+      loadController?.abort();
     });
     if (props.mode === "standalone") {
-      watch([isSidebarOpen, selectedSpanId, spanList, isLoadingMoreSpans], syncSpanToUrl);
+      watch([isSidebarOpen, selectedSpanId, spanList, awaitedSpanId], syncSpanToUrl);
     }
     let pagedTrace: any = null;
     let nativeSpans: any[] = [];
@@ -3130,11 +3291,18 @@ export default defineComponent({
 
     const resetPaging = () => {
       loadGeneration++;
+      loadController?.abort();
+      loadController = undefined;
+      rumPending.value = false;
+      waitingRumSpans.value = [];
+      browserDataSlot.value = false;
+      drawWaitsForRum.value = false;
       pagedTrace = null;
       nativeSpans = [];
       rumSpans = [];
       firstPageSpanIds = new Set();
       rumEnrichmentRan = false;
+      awaitedSpanId.value = null;
       nextAfter = null;
       hasMoreSpans.value = false;
       isPartialTrace.value = false;
@@ -3157,23 +3325,82 @@ export default defineComponent({
       if (!spanPageSize.value) spanPageSize.value = page.hits?.length ?? 0;
     };
 
-    // Retried after each page while a dangling parent has found no RUM spans; false when superseded.
-    const enrichWithRum = async (traceId: string, generation: number) => {
-      if (rumEnrichmentRan || !hasDanglingParent(nativeSpans)) return true;
-      const { tracedResources, viewEvents, actionEvents, allViewEvents } =
-        await fetchRumEventsForTrace(traceId, nativeSpans);
-      if (generation !== loadGeneration) return false;
-      const found = formatRumEventsAsSpans(
-        tracedResources,
-        viewEvents,
-        actionEvents,
-        allViewEvents,
+    const lookUpRum = async (traceId: string, generation: number, signal: AbortSignal) => {
+      await logStreamsReady;
+      if (generation !== loadGeneration || signal.aborted) return;
+      let spanCount: number;
+      do {
+        spanCount = nativeSpans.length;
+        const { tracedResources, viewEvents, actionEvents, allViewEvents } =
+          await fetchRumEventsForTrace(traceId, nativeSpans, signal);
+        if (generation !== loadGeneration || signal.aborted) return;
+        const found = formatRumEventsAsSpans(
+          tracedResources,
+          viewEvents,
+          actionEvents,
+          allViewEvents,
+        );
+        if (found.length) {
+          rumEnrichmentRan = true;
+          if (drawWaitsForRum.value) rumSpans = found;
+          else {
+            // Browser rows go above the others and stretch the axis, so they wait until the reader asks.
+            waitingRumSpans.value = found;
+            if (isWaitingRumSpan(selectedSpanId.value)) showBrowserData();
+          }
+          return;
+        }
+        // A page can extend the search window while the previous lookup is in flight.
+      } while (nativeSpans.length > spanCount && hasDanglingParent(nativeSpans));
+    };
+
+    const enrichWithRum = async (traceId: string, generation: number, signal: AbortSignal) => {
+      rumPending.value = true;
+      const lookup = new AbortController();
+      const stopped = new Promise<void>((resolve) =>
+        lookup.signal.addEventListener("abort", () => resolve()),
       );
-      if (found.length) {
-        rumSpans = found;
-        rumEnrichmentRan = true;
+      const stop = () => lookup.abort();
+      signal.addEventListener("abort", stop);
+      // Requests have no timeout of their own, so a lookup that never answers would load for good.
+      const limit = setTimeout(stop, BROWSER_DATA_LIMIT_MS);
+      try {
+        await Promise.race([lookUpRum(traceId, generation, lookup.signal), stopped]);
+      } catch (error) {
+        if (!signal.aborted && !isCancelledRequest(error))
+          console.error("Error enriching trace:", error);
+      } finally {
+        clearTimeout(limit);
+        signal.removeEventListener("abort", stop);
+        if (generation === loadGeneration && !signal.aborted) {
+          rumPending.value = false;
+          if (!drawWaitsForRum.value) {
+            settleAwaitedSpan();
+            if (selectedSpanId.value && !spanMap.value[selectedSpanId.value]) restoreSelection();
+          }
+        }
       }
-      return true;
+    };
+
+    const isWaitingRumSpan = (spanId?: string) =>
+      waitingRumSpans.value.some((span) => span.span_id === spanId);
+
+    const showBrowserData = () => {
+      rumSpans = waitingRumSpans.value;
+      waitingRumSpans.value = [];
+      browserDataSlot.value = false;
+      publishSpans(pagedTrace.trace_id);
+      // The new rows go above, and can push the open span out of view.
+      if (selectedSpanId.value) scrollSpanIntoView(selectedSpanId.value);
+    };
+
+    // The pressed button goes away, so the keyboard continues from the open view tab.
+    const onShowBrowserData = async () => {
+      showBrowserData();
+      await nextTick();
+      viewTabsBar.value
+        ?.querySelector<HTMLElement>('.trace-details-view-tabs [data-state="on"]')
+        ?.focus({ preventScroll: true });
     };
 
     // RUM wins over a first-page span with its id; a later page's native span replaces the synthetic one.
@@ -3184,15 +3411,41 @@ export default defineComponent({
       );
       const keptRumIds = new Set(keptRum.map((span: any) => span.span_id));
       // spanList is never[] in useTraces state; widen container to accept spans.
-      (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = [
+      (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = markRaw([
         ...keptRum,
         ...nativeSpans.filter((span) => !keptRumIds.has(span.span_id)),
-      ];
+      ]);
+    };
+
+    const publishSpans = (traceId: string) => {
+      mergeSpanList();
+      updateSelectedTrace(traceId, spanList.value);
+      updateSelectedServices();
+      buildTracesTree();
+    };
+
+    /** Waits a moment for browser data the page may need; false once the load was superseded. */
+    const waitForBrowserData = async (traceId: string, signal: AbortSignal) => {
+      if (!rumEnrichmentRan && !rumPending.value && hasDanglingParent(nativeSpans)) {
+        const generation = loadGeneration;
+        drawWaitsForRum.value = true;
+        let wait: ReturnType<typeof setTimeout> | undefined;
+        // Quick browser data is drawn with the page, so nothing moves and nobody has to ask for it.
+        await Promise.race([
+          enrichWithRum(traceId, generation, signal),
+          new Promise((resolve) => (wait = setTimeout(resolve, BROWSER_DATA_WAIT_MS))),
+        ]);
+        clearTimeout(wait);
+        if (generation !== loadGeneration || signal.aborted) return false;
+        drawWaitsForRum.value = false;
+      }
+      return true;
     };
 
     const fetchSpanPage = (trace: any, after: { start_time: string; span_id: string } | null) =>
       searchService.get_trace_details({
         org_identifier: effectiveOrgIdentifier.value,
+        signal: loadController?.signal,
         stream_name: trace.stream,
         trace_id: trace.trace_id,
         start_time: trace.from,
@@ -3202,14 +3455,15 @@ export default defineComponent({
       });
 
     const getTraceDetails = async (data: any) => {
-      resetPaging();
+      loadController = new AbortController();
+      const { signal } = loadController;
       const generation = loadGeneration;
       pagedTrace = data;
       try {
         searchObj.data.traceDetails.isLoadingTraceDetails = true;
         searchObj.data.traceDetails.spanList = [];
         const traceRes = await fetchSpanPage(data, null);
-        if (generation !== loadGeneration) return;
+        if (generation !== loadGeneration || signal.aborted) return;
         if (!traceRes.data?.hits?.length) {
           // A partial answer may have missed the spans, so it cannot say the trace is not there.
           showTraceDetailsError(traceRes.data?.is_partial ? "error" : "not-found");
@@ -3223,14 +3477,12 @@ export default defineComponent({
         }
         firstPageSpanIds = new Set(traceRes.data.hits.map((span: any) => span.span_id));
         appendSpanPage(traceRes.data);
-        if (!(await enrichWithRum(data.trace_id, generation))) return;
-        mergeSpanList();
-        updateSelectedTrace(data.trace_id, spanList.value);
-        updateSelectedServices();
-        buildTracesTree();
+        if (!(await waitForBrowserData(data.trace_id, signal))) return;
+        publishSpans(data.trace_id);
+        settleAwaitedSpan();
         analytics.track("trace_details_loaded", { mode: props.mode });
       } catch (error) {
-        if (generation !== loadGeneration) return;
+        if (generation !== loadGeneration || signal.aborted || isCancelledRequest(error)) return;
         // The top bar explains a license denial.
         if (licenseDeniedFeatures(error) !== null) return;
         // A 401 is the expired session the global handler is already logging the user out of.
@@ -3248,36 +3500,43 @@ export default defineComponent({
     const showSpanNotFound = (spanId: string) =>
       showErrorNotification(t("traces.traceDetails.spanNotFound", { spanId }));
 
-    // A linked span can sit on a later page than the first.
-    const openLinkedSpan = () => {
-      const linked = props.mode === "standalone" ? (urlQuery().span_id as string) : undefined;
-      if (!linked || selectedSpanId.value) return;
-      if (spanMap.value[linked]) updateSelectedSpan(linked);
-      else if (!hasMoreSpans.value) showSpanNotFound(linked);
+    /** Opens the awaited span once it is here, and reports it once nothing can bring it any more. */
+    const settleAwaitedSpan = () => {
+      const spanId = awaitedSpanId.value;
+      if (!spanId) return;
+      if (spanMap.value[spanId] || isWaitingRumSpan(spanId)) return updateSelectedSpan(spanId);
+      if (canSpansArrive()) return;
+      awaitedSpanId.value = null;
+      showSpanNotFound(spanId);
     };
 
     const loadMoreSpans = async () => {
       const trace = pagedTrace;
       const after = nextAfter;
-      if (!trace || !after || isLoadingMoreSpans.value) return;
+      if (!trace || !after || !loadController || isLoadingMoreSpans.value) return;
+      const { signal } = loadController;
       const generation = loadGeneration;
       isLoadingMoreSpans.value = true;
       try {
         const traceRes = await fetchSpanPage(trace, after);
-        if (generation !== loadGeneration || pagedTrace?.trace_id !== trace.trace_id) return;
+        if (
+          generation !== loadGeneration ||
+          signal.aborted ||
+          pagedTrace?.trace_id !== trace.trace_id
+        )
+          return;
         appendSpanPage(traceRes.data ?? {});
-        if (!(await enrichWithRum(trace.trace_id, generation))) return;
-        mergeSpanList();
-        updateSelectedTrace(trace.trace_id, spanList.value);
-        updateSelectedServices();
-        buildTracesTree();
-        openLinkedSpan();
+        if (!(await waitForBrowserData(trace.trace_id, signal))) return;
+        publishSpans(trace.trace_id);
       } catch (error) {
-        if (generation !== loadGeneration) return;
+        if (generation !== loadGeneration || signal.aborted || isCancelledRequest(error)) return;
         console.error("Error loading more trace spans:", error);
         showErrorNotification(t("traces.traceDetails.loadMoreFailed"));
       } finally {
-        if (generation === loadGeneration) isLoadingMoreSpans.value = false;
+        if (generation === loadGeneration) {
+          isLoadingMoreSpans.value = false;
+          settleAwaitedSpan();
+        }
       }
     };
 
@@ -3312,12 +3571,18 @@ export default defineComponent({
       },
     });
 
+    function retryEmbeddedLoad() {
+      resetTraceDetails();
+      setupTraceDetails();
+      if (props.spanIdProp) updateSelectedSpan(props.spanIdProp);
+    }
+
     const showTraceDetailsError = (failure: TraceLoadFailure) => {
+      loadFailure.value = failure;
       if (props.mode === "standalone") {
-        loadFailure.value = failure;
         return;
       }
-      // The host page stays put; the notice is enough.
+      // The host page stays put; the drawer error state and notice surface the failure.
       showErrorNotification(
         failure === "not-found"
           ? t("traces.traceDetails.traceNotFound", { traceId: effectiveTraceId.value })
@@ -3327,15 +3592,17 @@ export default defineComponent({
 
     const calculateTracePosition = () => {
       const tics: { value: number; label: I18nText; left: string }[] = [];
-      baseTracePosition.value["durationMs"] = timeRange.value.end;
-      baseTracePosition.value["durationUs"] = timeRange.value.end * 1000;
+      const durationMs = timeRange.value.end - timeRange.value.start;
+      baseTracePosition.value["durationMs"] = durationMs;
+      baseTracePosition.value["durationUs"] = durationMs * 1000;
       // Axis start, not the root's: a RUM view root can begin minutes earlier.
       baseTracePosition.value["startTimeUs"] =
         traceTree.value[0].axisStartUs + timeRange.value.start * 1000;
       // Span start offsets in the sidebar stay relative to the trace's root.
       baseTracePosition.value["traceStartUs"] =
         traceTree.value[0].startTimeUs + timeRange.value.start * 1000;
-      const quarterMs = (timeRange.value.end - timeRange.value.start) / 4;
+      baseTracePosition.value["scoresStartUs"] = traceEvaluationRange.value.startTime;
+      const quarterMs = durationMs / 4;
       let time = timeRange.value.start;
       for (let i = 0; i <= 4; i++) {
         tics.push({
@@ -3349,26 +3616,69 @@ export default defineComponent({
       baseTracePosition.value["tics"] = tics;
     };
 
-    // Find out spans who has reference_parent_span_id as span_id of first span in sampleTrace
-    async function buildTracesTree() {
-      if (!spanList.value?.length) return;
+    let treeBuildPending = false;
+    watch(activeTab, (tab) => {
+      if (tab !== "thread" && treeBuildPending) buildWaterfall();
+    });
 
-      spanMap.value = {};
-      traceTree.value = [];
-      spanPositionList.value = [];
-      collapseMapping.value = {};
+    function buildTracesTree() {
+      if (!spanList.value?.length) return;
+      const byId: Record<string, Span> = {};
+      for (const span of spanList.value) byId[span.span_id] = span;
+      const selected = selectedSpanId.value;
+      const hadSelection = selected && Boolean(spanMap.value[selected]);
+      spanMap.value = markRaw(byId);
+
+      // The Thread header and sidebar need the first root and axis, even without waterfall rows.
+      treeBuildPending = activeTab.value === "thread";
+      if (treeBuildPending) {
+        const root = spanList.value.find(
+          (span: Span) => !span.reference_parent_span_id || !byId[span.reference_parent_span_id],
+        );
+        if (root) {
+          traceTree.value = markRaw([getFormattedSpan(root)]);
+          spanPositionList.value = [];
+          setRootWindow();
+        } else {
+          buildWaterfall();
+        }
+      } else {
+        buildWaterfall();
+      }
+      if (selected && (!hadSelection || !byId[selected])) restoreSelection();
+    }
+
+    function setRootWindow() {
+      const root = traceTree.value[0];
       let lowestStartTime: number = spanList.value[0].start_time;
       let highestEndTime: number = spanList.value[0].end_time;
+      for (const span of spanList.value) {
+        if (span.start_time < lowestStartTime) lowestStartTime = span.start_time;
+        if (span.end_time > highestEndTime) highestEndTime = span.end_time;
+      }
+      root.lowestStartTime = convertTimeFromNsToUs(lowestStartTime);
+      root.highestEndTime = convertTimeFromNsToUs(highestEndTime);
+      const axisWindow = spanWindowUs(waterfallAxisSpans(spanList.value));
+      root.axisStartUs = axisWindow?.start ?? root.lowestStartTime;
+      root.axisEndUs = axisWindow?.end ?? root.highestEndTime;
+      // A late browser parent can shift the axis beneath an existing zoom.
+      updateChart(
+        zoomWindow
+          ? {
+              start: (zoomWindow.startUs - root.axisStartUs) / 1000,
+              end: (zoomWindow.endUs - root.axisStartUs) / 1000,
+            }
+          : {},
+      );
+    }
 
-      if (!spanList.value?.length) return;
-
-      spanList.value.forEach((spanData: any) => {
-        spanMap.value[spanData.span_id] = spanData;
-      });
-
+    function buildWaterfall() {
+      treeBuildPending = false;
+      const roots: unknown[] = [];
+      const expanded: Record<string, boolean> = {};
       const formattedSpanMap: any = {};
 
-      spanList.value.forEach((spanData: any, idx: number) => {
+      const formattedSpans = spanList.value.map((spanData: Span) => {
         // Validate span data before processing
         const validation = validateSpan(spanData);
         if (!validation.valid) {
@@ -3379,19 +3689,12 @@ export default defineComponent({
         }
 
         const formattedSpan = getFormattedSpan(spanData);
-        const spanId = spanData.span_id || formattedSpan.spanId || `span_${idx}_${Date.now()}`;
-        formattedSpanMap[spanId] = formattedSpan;
+        formattedSpanMap[formattedSpan.spanId] = formattedSpan;
+        return formattedSpan;
       });
 
       for (let i = 0; i < spanList.value.length; i++) {
-        if (spanList.value[i].start_time < lowestStartTime) {
-          lowestStartTime = spanList.value[i].start_time;
-        }
-        if (spanList.value[i].end_time > highestEndTime) {
-          highestEndTime = spanList.value[i].end_time;
-        }
-
-        const span = formattedSpanMap[spanList.value[i].span_id];
+        const span = formattedSpans[i];
 
         // Getters, so a theme change recolors the spans already on screen.
         span.style = {
@@ -3405,12 +3708,12 @@ export default defineComponent({
 
         span.index = i;
 
-        collapseMapping.value[span.spanId] = true;
+        expanded[span.spanId] = collapseMapping.value[span.spanId] ?? true;
 
         if (!span.parentId) {
-          traceTree.value.push(span);
+          roots.push(span);
         } else if (!formattedSpanMap[span.parentId]) {
-          traceTree.value.push(span);
+          roots.push(span);
         } else if (span.parentId && formattedSpanMap[span.parentId]) {
           const parentSpan = formattedSpanMap[span.parentId];
           if (!parentSpan.spans) parentSpan.spans = [];
@@ -3418,9 +3721,9 @@ export default defineComponent({
         }
       }
 
-      promoteLoopRoots(formattedSpanMap);
-
-      if (!traceTree.value.length) {
+      promoteLoopRoots(roots, formattedSpanMap);
+      traceTree.value = markRaw(roots);
+      if (!roots.length) {
         console.warn(
           "buildTracesTree: no root spans found — trace may have missing or malformed span IDs",
         );
@@ -3428,44 +3731,20 @@ export default defineComponent({
         return;
       }
 
-      // Purposely converting to microseconds to avoid floating point precision issues
-      // In updateChart method, we are using start and end time to set the time range of trace
-      traceTree.value[0].lowestStartTime = convertTimeFromNsToUs(lowestStartTime);
-      traceTree.value[0].highestEndTime = convertTimeFromNsToUs(highestEndTime);
-      // The waterfall axis fits trace participants only, never RUM context spans.
-      const axisWindow = spanWindowUs(waterfallAxisSpans(spanList.value));
-      traceTree.value[0].axisStartUs = axisWindow?.start ?? traceTree.value[0].lowestStartTime;
-      traceTree.value[0].axisEndUs = axisWindow?.end ?? traceTree.value[0].highestEndTime;
-
-      assignCriticalSections(Object.values(formattedSpanMap));
-
-      traceTree.value.forEach((span: any) => {
-        addSpansPositions(span, 0);
-      });
-
-      // Reset time range atomically to prevent race conditions
-      timeRange.value = {
-        start: 0,
-        end: 0,
-      };
-
-      calculateTracePosition();
+      collapseMapping.value = expanded;
+      setRootWindow();
+      assignCriticalSections(formattedSpans);
+      rebuildPositions();
       buildTraceChart();
       buildServiceTree();
-      flatSpans.value = useTraceProcessing(
-        treeForFlameGraph as any,
-        spanMap as any,
-        serviceDetectionConfig,
-      ).flatSpans.value;
+    }
 
-      // After the tree is built, scroll the pre-selected span into view (e.g.
-      // when arriving from spans search mode with a span_id in the URL).
+    function restoreSelection() {
       if (selectedSpanId.value) {
         if (!spanMap.value[selectedSpanId.value]) {
-          // On the full page a later page can still bring it; openLinkedSpan reports it if none does.
-          if (props.mode === "embedded" || !hasMoreSpans.value) {
-            showSpanNotFound(selectedSpanId.value);
-          }
+          // Browser data can still bring it, and so can a later page.
+          if (rumPending.value || hasMoreSpans.value) return;
+          showSpanNotFound(selectedSpanId.value);
           searchObj.data.traceDetails.selectedSpanId = "";
           searchObj.data.traceDetails.showSpanDetails = false;
         } else {
@@ -3483,7 +3762,7 @@ export default defineComponent({
 
     // Spans whose parents form a loop hang off no root, so each loop's earliest span becomes one.
     // It keeps its parentId, like a root whose parent is missing from the trace.
-    const promoteLoopRoots = (spansById: Record<string, any>) => {
+    const promoteLoopRoots = (roots: any[], spansById: Record<string, any>) => {
       const reached = new Set<string>();
       const reach = (root: any) => {
         const stack = [root];
@@ -3494,7 +3773,7 @@ export default defineComponent({
           for (const child of span.spans) stack.push(child);
         }
       };
-      traceTree.value.forEach(reach);
+      roots.forEach(reach);
 
       const spans = Object.values(spansById);
       if (reached.size === spans.length) return;
@@ -3515,19 +3794,26 @@ export default defineComponent({
         }
         const parent = spansById[root.parentId];
         parent.spans = parent.spans.filter((child: any) => child !== root);
-        traceTree.value.push(root);
+        roots.push(root);
         reach(root);
       }
     };
 
     let index = 0;
+    const rebuildPositions = () => {
+      index = 0;
+      const rows: unknown[] = [];
+      for (const root of traceTree.value) addSpansPositions(root, 0, rows);
+      spanPositionList.value = markRaw(rows);
+    };
+
     // Pre-order rows, post-order totals; an explicit stack, so trace depth never bounds the call stack.
-    const addSpansPositions = (root: any, rootDepth: number) => {
+    const addSpansPositions = (root: unknown, rootDepth: number, rows: unknown[]) => {
       const stack: { span: any; depth: number; next: number }[] = [];
       const enter = (span: any, depth: number) => {
         if (!span.index) index = 0;
         span.depth = depth;
-        spanPositionList.value.push(
+        rows.push(
           Object.assign(span, {
             style: Object.assign(span.style, {
               top: index * spanDimensions.height + "px",
@@ -3735,6 +4021,7 @@ export default defineComponent({
 
     const closeSidebar = () => {
       hoveredSpanId.value = "";
+      awaitedSpanId.value = null;
       searchObj.data.traceDetails.showSpanDetails = false;
       searchObj.data.traceDetails.selectedSpanId = null;
       // Stop any pending/in-flight programmatic scroll so the closed span no
@@ -3742,12 +4029,11 @@ export default defineComponent({
       traceTreeRef.value?.cancelScroll?.();
     };
     const toggleSpanCollapse = (spanId: number | string) => {
-      collapseMapping.value[spanId] = !collapseMapping.value[spanId];
-      index = 0;
-      spanPositionList.value = [];
-      traceTree.value.forEach((span: any) => {
-        addSpansPositions(span, 0);
-      });
+      collapseMapping.value = {
+        ...collapseMapping.value,
+        [spanId]: !collapseMapping.value[spanId],
+      };
+      rebuildPositions();
     };
     const buildTraceChart = () => {
       const data: any = [];
@@ -3766,10 +4052,6 @@ export default defineComponent({
       }
       traceChart.value.data = data;
       ChartData.value = convertTimelineData(traceChart);
-
-      nextTick(() => {
-        updateChart({});
-      });
     };
 
     const updateChart = (data: any) => {
@@ -3778,6 +4060,7 @@ export default defineComponent({
       let newEnd: number;
 
       if (typeof data.start !== "number" || typeof data.end !== "number") {
+        zoomWindow = undefined;
         newStart = 0;
         // Safety check to ensure trace chart data exists
         if (
@@ -3792,6 +4075,8 @@ export default defineComponent({
       } else {
         newStart = data.start || 0;
         newEnd = data.end || 0;
+        const origin = traceTree.value[0].axisStartUs;
+        zoomWindow = { startUs: origin + newStart * 1000, endUs: origin + newEnd * 1000 };
       }
 
       // Update time range atomically to prevent race conditions
@@ -4026,9 +4311,12 @@ export default defineComponent({
 
     const updateSelectedSpan = (spanId: string, swichToWaterfall: boolean = false) => {
       hoveredSpanId.value = ""; // clear any hover state on click
+      awaitedSpanId.value = null;
       showTraceDetails.value = false;
       searchObj.data.traceDetails.showSpanDetails = true;
       searchObj.data.traceDetails.selectedSpanId = spanId;
+      // Selected first, so the redraw does not look for the span selected before.
+      if (isWaitingRumSpan(spanId)) showBrowserData();
       if (swichToWaterfall && activeTab.value !== "waterfall") {
         // Goes through updateActiveTab so the persisted last-viewed tab stays
         // in sync with what's actually on screen.
@@ -4038,7 +4326,7 @@ export default defineComponent({
       scrollSpanIntoView(spanId);
 
       // Emit event for embedded mode
-      if (props.mode === "embedded") {
+      if (props.mode === "embedded" && spanMap.value[spanId]) {
         emit("spanSelected", spanMap.value[spanId]);
       }
     };
@@ -4145,6 +4433,7 @@ export default defineComponent({
       );
     const stepSpan = (direction: 1 | -1) => {
       if (isInputFocused()) return;
+      if (treeBuildPending) buildWaterfall();
       const visible: string[] = spanPositionList.value.map((s: any) => s.spanId);
       const current = selectedSpanId.value || null;
       const next = nextVisibleSpan(visible, current, spanAncestors, direction);
@@ -4257,6 +4546,14 @@ export default defineComponent({
       handleTreeViewCorrelatedLogs,
       redirectToSessionReplay,
       hasReplaySession,
+      browserDataShown,
+      browserDataInActions,
+      browserDataSlot,
+      browserDataBesideTabs,
+      shortHeaderIds,
+      lgUp,
+      waitingRumSpans,
+      onShowBrowserData,
       rumLocked,
       rumLockedReason,
       logsLocked,
@@ -4371,6 +4668,7 @@ export default defineComponent({
       traceMetadata,
       formatLargeNumber,
       updateActiveTab,
+      retryEmbeddedLoad,
     };
   },
 });

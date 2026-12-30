@@ -1056,6 +1056,7 @@ import type { Span } from "@/ts/interfaces/traces/span.types";
 import llmPromptsService from "@/services/llm-prompts.service";
 import { aiPromptsRoute } from "@/views/AIObservability/promptRoutes";
 import searchService from "@/services/search";
+import { isCancelledRequest } from "@/utils/isCancelledRequest";
 import {
   correlationWindow,
   quoteSqlIdentifier,
@@ -1948,7 +1949,6 @@ export default defineComponent({
     const spanSourceStream = computed(() => String(props.span?._stream ?? props.streamName ?? ""));
 
     const operationStatsCache = ref<Record<string, OperationStats | null>>({});
-    const pendingOperationStats = new Set<string>();
 
     const operationStatsRequest = computed((): OperationStatsRequest | null => {
       const stream = spanSourceStream.value;
@@ -1983,9 +1983,8 @@ export default defineComponent({
       return { key, org, stream, service, operation, startTime, endTime };
     });
 
-    const fetchOperationStats = async (req: OperationStatsRequest) => {
-      if (req.key in operationStatsCache.value || pendingOperationStats.has(req.key)) return;
-      pendingOperationStats.add(req.key);
+    const fetchOperationStats = async (req: OperationStatsRequest, signal: AbortSignal) => {
+      if (req.key in operationStatsCache.value) return;
       const sql =
         "SELECT COUNT(*) AS n, " +
         "approx_percentile_cont(duration, 0.5) AS p50, " +
@@ -1998,11 +1997,13 @@ export default defineComponent({
       try {
         const res = await searchService.search({
           org_identifier: req.org,
+          signal,
           query: {
             query: { sql, start_time: req.startTime, end_time: req.endTime, from: 0, size: 1 },
           },
           page_type: "traces",
         });
+        if (signal.aborted) return;
         const hit = res?.data?.hits?.[0];
         operationStatsCache.value[req.key] = hit
           ? {
@@ -2013,20 +2014,11 @@ export default defineComponent({
               p99: Number(hit.p99),
             }
           : null;
-      } catch {
-        operationStatsCache.value[req.key] = null;
-      } finally {
-        pendingOperationStats.delete(req.key);
+      } catch (error) {
+        if (!signal.aborted && !isCancelledRequest(error))
+          operationStatsCache.value[req.key] = null;
       }
     };
-
-    watch(
-      operationStatsRequest,
-      (req) => {
-        if (req) fetchOperationStats(req);
-      },
-      { immediate: true },
-    );
 
     const reliableOperationStats = computed((): OperationStats | null => {
       const req = operationStatsRequest.value;
@@ -2169,7 +2161,6 @@ export default defineComponent({
     };
 
     const spanProfileCache = ref<Record<string, SpanProfileMatch | null>>({});
-    const pendingSpanProfiles = new Set<string>();
 
     const spanProfileRequest = computed((): SpanProfileRequest | null => {
       const traceId = String(props.span?.trace_id ?? "");
@@ -2192,9 +2183,11 @@ export default defineComponent({
     const probeProfileStream = async (
       req: SpanProfileRequest,
       stream: string,
+      signal: AbortSignal,
     ): Promise<SpanProfileMatch | null> => {
       try {
         const schema = await queryClient.fetchQuery(streamSchemaQuery(req.org, stream, "profiles"));
+        if (signal.aborted) return null;
         const fields = new Set(
           (schema?.schema || schema?.fields || []).map((f: { name: string }) => f.name),
         );
@@ -2209,6 +2202,7 @@ export default defineComponent({
           `AND span_id = ${quoteSqlLiteral(req.spanId)} GROUP BY ${columns}`;
         const res = await searchService.search({
           org_identifier: req.org,
+          signal,
           query: {
             query: { sql, start_time: req.startTime, end_time: req.endTime, from: 0, size: 100 },
           },
@@ -2223,44 +2217,59 @@ export default defineComponent({
           profileUnit: String(hit.profile_unit ?? ""),
           serviceName: hasService && hit.service_name ? String(hit.service_name) : undefined,
         };
-      } catch {
+      } catch (error) {
+        if (isCancelledRequest(error)) throw error;
         return null;
       }
     };
 
-    const findSpanProfile = async (req: SpanProfileRequest) => {
+    const findSpanProfile = async (req: SpanProfileRequest, signal: AbortSignal) => {
       const list = await queryClient.fetchQuery(streamNameListQuery(req.org, "profiles"));
       const streams = list
         .map((item: Record<string, unknown>) => String(item.name ?? item.stream_name ?? ""))
         .filter(Boolean);
       for (let i = 0; i < streams.length; i += PROFILE_LINK_CONCURRENCY) {
-        if (spanProfileRequest.value?.key !== req.key) return undefined;
+        if (signal.aborted || spanProfileRequest.value?.key !== req.key) return undefined;
         const batch = streams.slice(i, i + PROFILE_LINK_CONCURRENCY);
-        const matches = await Promise.all(batch.map((s: string) => probeProfileStream(req, s)));
+        const matches = await Promise.all(
+          batch.map((s: string) => probeProfileStream(req, s, signal)),
+        );
         const match = matches.find(Boolean);
         if (match) return match;
       }
       return null;
     };
 
-    const detectSpanProfile = async (req: SpanProfileRequest) => {
-      if (req.key in spanProfileCache.value || pendingSpanProfiles.has(req.key)) return;
-      pendingSpanProfiles.add(req.key);
+    const detectSpanProfile = async (req: SpanProfileRequest, signal: AbortSignal) => {
+      if (req.key in spanProfileCache.value) return;
       try {
-        const match = await findSpanProfile(req);
-        // An abandoned probe proved nothing, so it must not cache a miss.
-        if (match !== undefined) spanProfileCache.value[req.key] = match;
-      } catch {
-        spanProfileCache.value[req.key] = null;
-      } finally {
-        pendingSpanProfiles.delete(req.key);
+        const match = await findSpanProfile(req, signal);
+        if (!signal.aborted && match !== undefined) spanProfileCache.value[req.key] = match;
+      } catch (error) {
+        if (!signal.aborted && !isCancelledRequest(error)) spanProfileCache.value[req.key] = null;
       }
     };
 
     watch(
-      spanProfileRequest,
-      (req) => {
-        if (req && !profilingLocked.value) detectSpanProfile(req);
+      () => operationStatsRequest.value?.key,
+      (key, _previous, onCleanup) => {
+        const req = operationStatsRequest.value;
+        if (!key || !req) return;
+        const controller = new AbortController();
+        onCleanup(() => controller.abort());
+        void fetchOperationStats(req, controller.signal);
+      },
+      { immediate: true },
+    );
+
+    watch(
+      [() => spanProfileRequest.value?.key, profilingLocked],
+      ([key, locked], _previous, onCleanup) => {
+        const req = spanProfileRequest.value;
+        if (!key || locked || !req) return;
+        const controller = new AbortController();
+        onCleanup(() => controller.abort());
+        void detectSpanProfile(req, controller.signal);
       },
       { immediate: true },
     );
@@ -2302,9 +2311,10 @@ export default defineComponent({
       if (Number.isFinite(startNs)) return Math.max(1, Math.floor(startNs / 1_000) - 1);
       return Number(props.baseTracePosition?.startTimeUs) || 1;
     });
-    // The trace's start, so selecting another step reuses the run's score lookup.
+    // The trace header's start, so header and step share one score lookup.
     const traceScoresStartUs = computed(
       () =>
+        props.baseTracePosition?.scoresStartUs ??
         props.baseTracePosition?.traceStartUs ??
         props.baseTracePosition?.startTimeUs ??
         spanStartTimeUs.value,

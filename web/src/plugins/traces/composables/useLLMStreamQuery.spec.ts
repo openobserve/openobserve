@@ -53,7 +53,7 @@ vi.mock("@/utils/zincutils", () => ({
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { IncompleteSearchError } from "@/utils/searchComplete";
-import { useLLMStreamQuery } from "./useLLMStreamQuery";
+import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { budgetSpend, type BudgetDef } from "@/utils/alerts/aiBudgets";
 
 beforeEach(() => {
@@ -63,6 +63,21 @@ beforeEach(() => {
   mockConfig.isEnterprise = "false";
   // Reset config to default for every test
   mockStoreState.zoConfig.sql_base64_enabled = false;
+});
+
+describe("isCancelledRequest", () => {
+  it.each([
+    { name: "AbortError" },
+    { name: "CanceledError" },
+    { code: "ERR_CANCELED" },
+    { __CANCEL__: true },
+  ])("recognizes %o", (error) => {
+    expect(isCancelledRequest(error)).toBe(true);
+  });
+
+  it("keeps timeout failures visible", () => {
+    expect(isCancelledRequest({ code: "ECONNABORTED" })).toBe(false);
+  });
 });
 
 describe("useLLMStreamQuery — return shape", () => {
@@ -417,6 +432,37 @@ describe("useLLMStreamQuery — executeQuery: onIncomplete", () => {
   it("reports a body cut before its end marker, and stays silent on a complete answer", async () => {
     expect(run([hits], { partial: true }).onIncomplete).toHaveBeenCalledWith([]);
     expect(run([hits], { partial: false }).onIncomplete).not.toHaveBeenCalled();
+  });
+});
+
+describe("useLLMStreamQuery — executeQuery: a caller's signal and org", () => {
+  it("lets only the signal end a query that has one, in the org the caller named", async () => {
+    const { executeQuery, cancelAll } = useLLMStreamQuery();
+    const caller = new AbortController();
+    const options = { signal: caller.signal, orgId: "first-org" };
+    const running = executeQuery("SELECT 1", 1, 2, "logs", options);
+    expect(mockFetchQueryDataWithHttpStream.mock.calls[0][0].org_id).toBe("first-org");
+    cancelAll();
+    expect(mockCancelStreamQuery).not.toHaveBeenCalled();
+    caller.abort();
+    await expect(running).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockCancelStreamQuery.mock.calls).toEqual([
+      [{ trace_id: "trace-fixed-id", org_id: "first-org" }],
+    ]);
+    await expect(executeQuery("SELECT 1", 1, 2, "logs", options)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands over the rows an incomplete answer did bring", async () => {
+    const { executeQuery } = useLLMStreamQuery();
+    const running = executeQuery("SELECT 1", 1, 2, "logs", { rejectIncomplete: true });
+    const [, handlers] = mockFetchQueryDataWithHttpStream.mock.calls[0];
+    const results = { hits: [{ a: 1 }], is_partial: true };
+    handlers.data({}, { type: "search_response_hits", content: { results } });
+    handlers.complete({});
+    await expect(running).rejects.toMatchObject({ rows: [{ a: 1 }] });
   });
 });
 

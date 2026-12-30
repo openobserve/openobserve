@@ -19216,12 +19216,18 @@
       "turns": "tury",
       "turnCount": "{count} {unit}",
       "openInTraceExplorer": "Zobacz trace",
+      "prevSession": "Poprzednia sesja",
+      "nextSession": "Następna sesja",
+      "positionOfTotal": "{current} z {total}",
+      "stepFailed": "Nie udało się wczytać kolejnych sesji z listy. Spróbuj ponownie.",
       "filters": {
         "status": "Status",
         "model": "Model",
         "all": "Wszystkie"
       },
       "expandToView": "Rozwiń, aby zobaczyć odpowiedź",
+      "searchingMessages": "Przeszukiwanie wiadomości…",
+      "searchFailed": "Nie udało się przeszukać wiadomości ze wszystkich tur",
       "noTurnsMatch": "Brak tur pasujących do filtrów",
       "olderTurnsNotice": "Wyświetlanie {loaded} najnowszych z {total} tur. Sumy, błędy i hotspoty dotyczą wczytanych tur.",
       "loadOlderTurns": "Wczytaj starsze tury",
@@ -19638,6 +19644,9 @@
       "notScoredYet": "Nie oceniono jeszcze"
     },
     "traceDetails": {
+      "loadingBrowserData": "Ładowanie danych przeglądarki",
+      "showBrowserData": "Pokaż dane przeglądarki",
+      "showBrowserDataHint": "Dodaje do spanów wyświetlenie strony, działania użytkownika i żądania przeglądarki z tego śladu",
       "sessionId": "ID sesji",
       "viewSession": "Wyświetl sesję",
       "evaluate": "Oceń",
@@ -21201,6 +21210,8 @@
         "skip": "Pomiń",
         "submit": "Zakończ i przejdź dalej",
         "submitted": "Recenzja wysłana",
+        "submitting": "Zapisywanie recenzji…",
+        "rescore": "Recenzja nie została zapisana. Ustawienia ocen w kolejce uległy zmianie, więc niektóre oceny wyczyszczono. Wystaw je ponownie.",
         "submitError": "Nie udało się wysłać recenzji",
         "distill": {
           "title": "Wyodrębnij do zbioru danych",
@@ -22341,6 +22352,7 @@
       "moreCount": "+{count} więcej",
       "allScores": "Wszystkie oceny ({count})",
       "loadFailed": "Nie udało się wczytać ocen",
+      "rangeLimited": "Nie udało się wczytać ocen: ten trace jest starszy niż maksymalny zakres zapytania",
       "forThisAnswer": "Oceny sędziego dla tej odpowiedzi"
     },
     "importNameRequired": "Nazwa *",

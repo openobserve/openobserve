@@ -59,16 +59,12 @@ export function cancelQueriesOnServer(orgId: string, traceIds: string[]) {
   searchService.delete_running_queries(orgId, traceIds).catch(() => {});
 }
 
-/** True for the rejection of a request this module's `cancelAll` (or a caller's signal) aborted. */
-export function isCancelledRequest(error: unknown): boolean {
-  const name = (error as { name?: unknown } | null)?.name;
-  return name === "CanceledError" || name === "AbortError";
-}
+export { isCancelledRequest } from "@/utils/isCancelledRequest";
 
 /** Rows asked for when the SQL has no LIMIT. The server sends no notice when it cuts rows off at this size. */
 export const DEFAULT_QUERY_ROWS = 1000;
 
-/** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started, in the query manager too with `cancelOnServer`. */
+/** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started without a signal of its own, in the query manager too with `cancelOnServer`. */
 export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
   const store = useStore();
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -168,22 +164,25 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
     /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError` instead of resolving.
      * `onAnswer`: receives each answer's results, for a caller that shows partial rows and their reason.
      * `onIncomplete`: called with the server's reasons just before such an answer resolves with the rows it has.
-     * `signal`: cancels only this query. */
+     * `signal`: cancels only this query, which then rejects; `cancelAll` leaves it running.
+     * `orgId`: the org a caller's work started in, when the selected one can change before this query. */
     queryOpts: {
       rejectIncomplete?: boolean;
       onAnswer?: (results: TracesAnswer) => void;
       onIncomplete?: (reasons: string[]) => void;
       signal?: AbortSignal;
+      orgId?: string;
     } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
       if (queryOpts.signal?.aborted) {
-        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+        reject(new DOMException("Aborted", "AbortError"));
         return;
       }
+      const orgId = queryOpts.orgId ?? store.state.selectedOrganization.identifier;
       const traceId = generateTraceContext().traceId;
-      const orgId = store.state.selectedOrganization.identifier;
-      activeTraceIds.add(traceId);
+      // Another view can share a query that has a signal, so only that signal ends it, not `cancelAll`.
+      if (!queryOpts.signal) activeTraceIds.add(traceId);
       let settled = false;
       let incomplete = false;
       const reasons = new Set<string>();
@@ -194,10 +193,9 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
       const onAbort = () => {
         if (settled) return;
         settled = true;
-        activeTraceIds.delete(traceId);
         cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
         if (opts.cancelOnServer) cancelQueriesOnServer(orgId, [traceId]);
-        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+        reject(new DOMException("Aborted", "AbortError"));
       };
       queryOpts.signal?.addEventListener("abort", onAbort, { once: true });
       const cleanup = () => {
@@ -261,14 +259,15 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
           complete: (_payload: any, end?: StreamEnd) => {
             if (settled) return;
             cleanup();
+            const rows = accumulated.length > 0 ? accumulated : metadataHits;
             if (incomplete || end?.partial === true) {
               if (queryOpts.rejectIncomplete) {
-                reject(new IncompleteSearchError("Incomplete stream search"));
+                reject(new IncompleteSearchError("Incomplete stream search", rows));
                 return;
               }
               queryOpts.onIncomplete?.([...reasons]);
             }
-            resolve(accumulated.length > 0 ? accumulated : metadataHits);
+            resolve(rows);
           },
           reset: () => {},
         },

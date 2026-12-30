@@ -555,6 +555,11 @@ describe("TraceDetails", () => {
 
     it("should render trace details sidebar when span is selected", async () => {
       wrapper.vm.searchObj.data.traceDetails.showSpanDetails = true;
+      wrapper.vm.searchObj.data.traceDetails.selectedSpanId = "missing-span-id";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="trace-details-sidebar"]').exists()).toBe(false);
+
+      wrapper.vm.spanMap = { "test-span-id": { span_id: "test-span-id" } };
       wrapper.vm.searchObj.data.traceDetails.selectedSpanId = "test-span-id";
       await wrapper.vm.$nextTick();
 
@@ -1109,6 +1114,13 @@ describe("TraceDetails", () => {
         chat({ gen_ai_input_messages: JSON.stringify([{ role: "user", content: "hi" }]) }),
       ]);
       expect(wrapper.vm.activeTab).toBe("thread");
+      expect(wrapper.vm.spanMap.chat.span_id).toBe("chat");
+      expect(wrapper.vm.traceTree[0].spanId).toBe("chat");
+      expect(wrapper.vm.spanPositionList).toHaveLength(0);
+      wrapper.vm.activeTab = "waterfall";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.spanPositionList).toHaveLength(1);
+      expect(wrapper.vm.spanPositionList[0].spanId).toBe("chat");
     });
 
     // Message capture off: tokens and model only, nothing for the Thread to show.
@@ -1713,6 +1725,34 @@ describe("TraceDetails", () => {
       local.unmount();
     });
 
+    it("gives the step panel the header's score start when a child starts before its root", async () => {
+      const [first] = tracesMockData.tracesDetails.traceSpans.hits as any[];
+      const root = { ...first, reference_parent_span_id: "", reference_parent_trace_id: "" };
+      const child = {
+        ...first,
+        span_id: "early-child",
+        reference_parent_span_id: root.span_id,
+        start_time: root.start_time - 5_000_000,
+      };
+      const local = mount(TraceDetails, {
+        attachTo: "#app",
+        props: {
+          mode: "embedded",
+          traceIdProp: root.trace_id,
+          streamNameProp: "default",
+          spanListProp: [root, child],
+          startTimeProp: 1752490492843,
+          endTimeProp: 1752490493164,
+        },
+        global: { plugins: [i18n, router], provide: { store }, stubs: { ODrawer: ODrawerStub } },
+      });
+      await flushPromises();
+      const { baseTracePosition: base, traceEvaluationRange } = local.vm as any;
+      expect(base.scoresStartUs).toBe(traceEvaluationRange.startTime);
+      expect(base.scoresStartUs).toBeLessThan(base.traceStartUs - 1);
+      local.unmount();
+    });
+
     describe("mode prop - embedded", () => {
       let embeddedWrapper: any;
 
@@ -1982,6 +2022,14 @@ describe("TraceDetails", () => {
       await flushPromises();
 
       expect(embeddedWrapper.vm.effectiveTraceId).toBe("new-trace-id");
+    });
+
+    it("restores the requested span when retrying an embedded trace", async () => {
+      const spanId = tracesMockData.tracesDetails.traceSpans.hits[1].span_id;
+      await embeddedWrapper.setProps({ spanIdProp: spanId });
+      embeddedWrapper.vm.retryEmbeddedLoad();
+      await flushPromises();
+      expect(embeddedWrapper.vm.selectedSpanId).toBe(spanId);
     });
 
     it("selects a new spanIdProp within the same trace", async () => {
