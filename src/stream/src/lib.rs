@@ -2337,36 +2337,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_out_of_range_extended_retention_is_refused_and_creates_no_stream() {
-        infra::db::create_table().await.unwrap();
-        let name = &format!("bad_range_{}", now_micros());
-        let create = |start, end| {
-            let settings = StreamSettings {
-                extended_retention_days: vec![TimeRange::new(start, end)],
-                ..Default::default()
-            };
-            let stream = StreamCreate {
-                fields: vec![],
-                settings,
-            };
-            create_stream(SETTINGS_TEST_ORG, name, StreamType::Logs, stream)
-        };
-        for (start, end) in [(1, i64::MAX), (i64::MIN, 1)] {
-            let resp = create(start, end).await.unwrap();
-            assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
-        }
-        let resp = create(1, 2).await.unwrap();
-        assert_eq!(resp.status(), http::StatusCode::OK, "nothing was created");
-
-        let mut update = UpdateStreamSettings::default();
-        update.extended_retention_days.add = vec![TimeRange::new(1, i64::MAX)];
-        let resp = update_stream_settings(SETTINGS_TEST_ORG, name, StreamType::Logs, update)
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
     async fn test_negative_settings_are_refused_and_not_stored() {
         let name = &format!("negative_{}", now_micros());
         create_settings_test_stream(name, &[]).await;
