@@ -87,6 +87,9 @@ export const getCachedTranslation = (cacheKey: string): StackTraceFrame[] | null
 
 // Store translation in cache
 export const setCachedTranslation = (cacheKey: string, data: StackTraceFrame[]): void => {
+  // A source map can arrive at any time, so a miss is asked again.
+  if (!data.some(({ stack }) => stack.some((frame) => frame.source_info))) return;
+
   translationCache.set(cacheKey, {
     data: data,
     timestamp: Date.now(),
@@ -102,3 +105,5 @@ export const setCachedTranslation = (cacheKey: string, data: StackTraceFrame[]):
     }
   }
 };
+
+export const clearCache = (): void => translationCache.clear();

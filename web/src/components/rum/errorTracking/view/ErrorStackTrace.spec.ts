@@ -18,6 +18,7 @@ import { mount, flushPromises } from "@vue/test-utils";
 import ErrorStackTrace from "@/components/rum/errorTracking/view/ErrorStackTrace.vue";
 import i18n from "@/locales";
 import analytics from "@/services/product_analytics";
+import { getCachedTranslation, setCachedTranslation } from "@/utils/stackTraceCache";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
@@ -80,6 +81,22 @@ describe("ErrorStackTrace Component", () => {
     expect(analytics.track).toHaveBeenCalledWith("rum_error_stack_view_changed", {
       view: "pretty",
     });
+  });
+
+  it("drops translations from an earlier visit", () => {
+    const source_info = {
+      source: "a.ts",
+      source_line_start: 1,
+      source_line_end: 1,
+      stack_line: 1,
+      stack_col: 1,
+    };
+    setCachedTranslation("key", [{ error: "boom", stack: [{ line: "a", source_info }] }]);
+    expect(getCachedTranslation("key")).not.toBeNull();
+
+    mountComponent().unmount();
+
+    expect(getCachedTranslation("key")).toBeNull();
   });
 
   it("shows the Error Stack title", () => {

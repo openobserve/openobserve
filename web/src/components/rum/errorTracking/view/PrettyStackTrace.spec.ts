@@ -213,3 +213,29 @@ describe("PrettyStackTrace frame headers", () => {
     }
   });
 });
+
+describe("PrettyStackTrace translation cache", () => {
+  const source_info = { source: "a.ts", stack_line: 1, stack_col: 1, source_line_start: 1 };
+
+  it("asks the server again while no source map was found", async () => {
+    translateStackTrace.mockReset().mockResolvedValue(nullFrames);
+    mountPretty("cache miss").unmount();
+    await flushPromises();
+    mountPretty("cache miss");
+    await flushPromises();
+
+    expect(translateStackTrace).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks only once for a translated stack", async () => {
+    translateStackTrace.mockReset().mockResolvedValue({
+      data: { stacktrace: [{ error: "boom", stack: [{ line: "a", source_info }] }] },
+    });
+    mountPretty("cache hit").unmount();
+    await flushPromises();
+    mountPretty("cache hit");
+    await flushPromises();
+
+    expect(translateStackTrace).toHaveBeenCalledTimes(1);
+  });
+});

@@ -87,6 +87,7 @@ import { useI18nTyped } from "@/types/i18n";
 import { ref, watch } from "vue";
 import PrettyStackTrace from "./PrettyStackTrace.vue";
 import analytics from "@/services/product_analytics";
+import { clearCache } from "@/utils/stackTraceCache";
 
 const { t } = useI18nTyped();
 
@@ -100,6 +101,9 @@ defineProps({
     required: true,
   },
 });
+
+// Source maps can be replaced or deleted between visits, so the cache only serves tab switches.
+clearCache();
 
 const activeTab = ref("raw");
 
