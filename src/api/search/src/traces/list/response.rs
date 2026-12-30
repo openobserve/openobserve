@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{meta::search::Response as SearchResponse, utils::json};
+use config::{
+    meta::search::{MISSING_FILES_MSG, Response as SearchResponse},
+    utils::json,
+};
 use hashbrown::HashMap;
 use search::utils::is_permissable_function_error;
 use search_service::streaming::collect::merge_function_errors;
@@ -64,6 +67,8 @@ pub struct TraceBatch {
     pub multi_service_total: i64,
     pub range: (i64, i64),
     pub is_partial: bool,
+    /// Why the list is partial, and the notice of a cut range.
+    pub message: String,
 }
 
 impl TraceBatch {
@@ -74,6 +79,7 @@ impl TraceBatch {
             multi_service_total: 0,
             range,
             is_partial: false,
+            message: String::new(),
         };
         for item in hits {
             let trace_id = item
@@ -158,7 +164,11 @@ impl ListNotices {
 
     /// Keeps what the plain span search would show for `response`.
     pub(super) fn collect(&mut self, response: &mut SearchResponse) {
-        if is_permissable_function_error(&response.function_error) {
+        // One error can hold both the row cap and the missing files.
+        let misses_files = |error: &String| error.contains(MISSING_FILES_MSG);
+        if is_permissable_function_error(&response.function_error)
+            && !response.function_error.iter().any(misses_files)
+        {
             return;
         }
         merge_function_errors(
@@ -178,6 +188,12 @@ impl ListNotices {
                 .extend_from_slice(&self.failures[self.sent..]);
             self.sent = self.failures.len();
         }
+    }
+
+    /// Everything the list has to say, for an answer that is a single page.
+    pub(super) fn into_message(self) -> String {
+        let messages: Vec<String> = self.range_error.into_iter().chain(self.failures).collect();
+        messages.join("; ")
     }
 }
 
@@ -325,7 +341,9 @@ fn input_preview(prompt: &json::Value) -> Option<json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::{CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE};
+    use config::meta::search::{
+        CAPPED_RESULTS_MSG, MISSING_FILES_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE,
+    };
 
     use super::*;
 
@@ -374,6 +392,38 @@ mod tests {
         notices.attach(&mut page);
         assert_eq!(page.function_error, ["shard timed out"]);
         assert_eq!(page.hits, page_with_hit().hits);
+    }
+
+    #[test]
+    fn a_cut_answer_that_misses_files_still_says_so() {
+        let both = format!("{MISSING_FILES_MSG}\n{CAPPED_RESULTS_MSG}");
+        for error in [MISSING_FILES_MSG, &both] {
+            let mut notices = ListNotices::new("");
+            notices.collect(&mut answer(true, &[error]));
+            let mut page = page_with_hit();
+            notices.attach(&mut page);
+            assert_eq!(page.function_error, [error]);
+        }
+    }
+
+    #[test]
+    fn a_complete_list_reports_the_range_notice_and_each_failure_once() {
+        let message = |range_error: &str, answers: &mut [SearchResponse]| {
+            let mut notices = ListNotices::new(range_error);
+            for response in answers {
+                notices.collect(response);
+            }
+            notices.into_message()
+        };
+        let missed = || answer(true, &[MISSING_FILES_MSG]);
+
+        assert_eq!(
+            message("range cut", &mut [missed(), missed()]),
+            format!("range cut; {MISSING_FILES_MSG}")
+        );
+        assert_eq!(message("", &mut [missed()]), MISSING_FILES_MSG);
+        assert_eq!(message("range cut", &mut [answer(false, &[])]), "range cut");
+        assert_eq!(message("", &mut [answer(false, &[])]), "");
     }
 
     #[test]

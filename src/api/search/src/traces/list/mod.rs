@@ -90,14 +90,14 @@ pub async fn prepare(
 pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<TraceListResult, Error> {
     let options = &plan.options;
     let request = plan.request(&ctx.stream_name);
-    let response = ctx.search(&request).await.inspect_err(|error| {
+    let mut response = ctx.search(&request).await.inspect_err(|error| {
         log::error!("get traces latest data error: {error:?}");
     })?;
     if response.hits.is_empty() {
         return Ok(TraceListResult::Empty(Box::new(response)));
     }
-    // The complete list answers with its range notice only, so these are not read.
-    let mut notices = ListNotices::default();
+    let mut notices = ListNotices::new(&options.range_error);
+    notices.collect(&mut response);
     let (hits, summary_partial) = ctx
         .summarize_traces(plan, &request, response.hits, options.range, &mut notices)
         .await
@@ -119,5 +119,6 @@ pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<Trace
     .inspect_err(|error| {
         log::error!("get traces latest service-breakdown error: {error:?}");
     })?;
+    batch.message = notices.into_message();
     Ok(TraceListResult::Complete(batch))
 }

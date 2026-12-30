@@ -25,7 +25,7 @@ use config::{
             QueryType, TriggerCondition, TriggerEvalResults, condition_ops::scalar_text,
             grouping::GroupObservation,
         },
-        search::{Request, SearchEventContext, SearchEventType, SqlQuery},
+        search::{MISSING_FILES_MSG, Request, SearchEventContext, SearchEventType, SqlQuery},
         sql::{TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
     },
@@ -165,6 +165,16 @@ impl QueryConditionExt for QueryCondition {
             tracing::info_span!("service:alerts:evaluate_scheduled"),
         )
         .await;
+
+        let source = search_event_context
+            .as_ref()
+            .and_then(|context| {
+                context
+                    .alert_key
+                    .clone()
+                    .or(context.derived_stream_key.clone())
+            })
+            .unwrap_or_default();
 
         let mut eval_results = TriggerEvalResults {
             end_time,
@@ -618,7 +628,7 @@ impl QueryConditionExt for QueryCondition {
                     &SearchEventType::Alerts.to_string(),
                     "",
                 );
-                complete_response(v)?
+                complete_response(accept_missing_files(v, &source))?
             }
             Err(e) => {
                 let message = match &e {
@@ -883,6 +893,10 @@ async fn run_alert_count_query(
     search_event_context: Option<SearchEventContext>,
 ) -> Result<(f64, i64), anyhow::Error> {
     let sql = config::meta::alerts::level::count_query_sql(sql);
+    let source = search_event_context
+        .as_ref()
+        .and_then(|context| context.alert_key.clone())
+        .unwrap_or_default();
     // COUNT(*) over a subquery yields exactly one row; hybrid alerts exclude VRL upstream.
     let req = Request::new(sql, start_time, end_time)
         .with_size(1)
@@ -891,7 +905,7 @@ async fn run_alert_count_query(
     let resp = grpc_search(SearchInput::internal(trace_id, org_id, stream_type, req))
         .await
         .and_then(|output| output.into_response())?;
-    alert_count(resp)
+    alert_count(accept_missing_files(resp, &source))
 }
 
 /// The exact count and its query time from a COUNT(*) response. [pure]
@@ -904,6 +918,28 @@ fn alert_count(resp: config::meta::search::Response) -> Result<(f64, i64), anyho
         .and_then(|v| v.as_f64().or_else(|| v.as_i64().map(|i| i as f64)))
         .ok_or_else(|| anyhow::anyhow!("alert count query returned no zo_alert_count column"))?;
     Ok((count, resp.took as i64))
+}
+
+/// Files that were unavailable during the search do not stop an evaluation: a run that fails
+/// every time would never alert. Every other reason for a partial response stays.
+fn accept_missing_files(
+    mut resp: config::meta::search::Response,
+    source: &str,
+) -> config::meta::search::Response {
+    let mut missing = false;
+    for error in &mut resp.function_error {
+        if error.contains(MISSING_FILES_MSG) {
+            *error = error.replace(MISSING_FILES_MSG, "");
+            missing = true;
+        }
+    }
+    if missing {
+        log::warn!(
+            "[trace_id {}] {source}: some files were unavailable during the search, the result may be incomplete",
+            resp.trace_id
+        );
+    }
+    resp
 }
 
 /// The response with its permissible function errors cleared, or Err if it is still partial. [pure]
@@ -2126,6 +2162,7 @@ mod tests {
             }
         };
         let counted = || vec![serde_json::json!({ "zo_alert_count": 3 })];
+        let partial_notice = config::meta::search::PARTIAL_ERROR_RESPONSE_MESSAGE;
         let cases = [
             ("complete", resp(false, &[], counted()), Some((3.0, 7))),
             (
@@ -2139,9 +2176,38 @@ mod tests {
                 None,
             ),
             ("missing column", resp(false, &[], vec![]), None),
+            (
+                "missing files",
+                resp(true, &[MISSING_FILES_MSG, partial_notice], counted()),
+                Some((3.0, 7)),
+            ),
+            (
+                "missing files, then a failed node",
+                resp(
+                    true,
+                    &[&format!("{MISSING_FILES_MSG} \n timeout"), partial_notice],
+                    counted(),
+                ),
+                None,
+            ),
+            (
+                "a failed node, then missing files",
+                resp(
+                    true,
+                    &[&format!("timeout \n {MISSING_FILES_MSG}"), partial_notice],
+                    counted(),
+                ),
+                None,
+            ),
+            (
+                "missing files and a failed node in two errors",
+                resp(true, &[MISSING_FILES_MSG, "timeout"], counted()),
+                None,
+            ),
         ];
         for (name, resp, expected) in cases {
-            assert_eq!(alert_count(resp).ok(), expected, "{name}");
+            let count = alert_count(accept_missing_files(resp, "alert"));
+            assert_eq!(count.ok(), expected, "{name}");
         }
     }
 

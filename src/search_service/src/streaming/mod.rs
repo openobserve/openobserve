@@ -36,7 +36,7 @@ use tokio::sync::mpsc;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
-    collect::merge_chunk,
+    collect::{merge_chunk, merge_function_errors},
     emit::Emitter,
     page::Pagination,
     progress::TimeProgress,
@@ -72,6 +72,9 @@ struct PartitionedSearch<'a> {
     /// What waits for the next chunk: the cost of a streaming aggs slice that sends nothing, or
     /// the page so far of an array VRL.
     pending: Option<Response>,
+    /// Why earlier slices of a streaming aggs search were partial, once one was: every later chunk
+    /// holds their rows.
+    partial_slices: Option<Vec<String>>,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -97,6 +100,7 @@ impl<'a> PartitionedSearch<'a> {
             row_cap: resolved.row_cap,
             plan: PartitionPlan::Whole([input.req.query.start_time, input.req.query.end_time]),
             pending: None,
+            partial_slices: None,
             scan_size: 0,
             scan_records: 0,
             records: 0,
@@ -246,11 +250,15 @@ impl<'a> PartitionedSearch<'a> {
         window: (i64, i64),
         last: bool,
     ) -> Option<(Response, (i64, i64))> {
+        let streaming_aggs = self.plan.streaming_aggs().is_some();
+        if streaming_aggs {
+            self.carry_partial_slices(&mut res);
+        }
         let returns_rows = self.plan.returns_rows(idx);
         if returns_rows {
             self.cut_to_page(&mut res, last);
         }
-        merge_chunk(&mut self.pending, res, self.plan.streaming_aggs().is_some());
+        merge_chunk(&mut self.pending, res, streaming_aggs);
 
         let (due, window) = if self.vrl.as_ref().is_some_and(SearchVrl::is_result_array) {
             // The page holds rows of every partition searched so far, so its window spans them all.
@@ -263,6 +271,18 @@ impl<'a> PartitionedSearch<'a> {
         };
         let chunk = self.pending.take_if(|_| due)?;
         Some((chunk, window))
+    }
+
+    /// Marks a streaming aggs slice partial when it or an earlier one was, with their warnings.
+    fn carry_partial_slices(&mut self, res: &mut Response) {
+        if res.is_partial {
+            let errors = self.partial_slices.get_or_insert_default();
+            merge_function_errors(errors, res.function_error.clone());
+        }
+        if let Some(errors) = &self.partial_slices {
+            res.is_partial = true;
+            merge_function_errors(&mut res.function_error, errors.clone());
+        }
     }
 
     /// Cuts a partition result down to its share of the requested page, which counts the rows the
@@ -440,7 +460,7 @@ mod tests {
     use arrow_schema::{DataType, Field, Schema};
     use config::meta::{
         cluster::{Node, NodeStatus, Role},
-        search::{Request, Response, StreamResponses},
+        search::{MISSING_FILES_MSG, Request, Response, StreamResponses},
         sql::OrderBy,
         stream::StreamType,
     };
@@ -456,7 +476,9 @@ mod tests {
     };
     use crate::{
         cache::rows::RowsCacheKey,
-        datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState,
+        datafusion::physical_plan::streaming_aggs_exec::state::{
+            SliceSource, StreamingAggsState, WindowFile,
+        },
         input::CacheMode,
         partition::{
             aggregate::StreamingAggsRun,
@@ -653,6 +675,51 @@ mod tests {
             run.cut_to_page(&mut res, last);
             assert_eq!((res.hits.len(), res.is_partial), (2, last));
         }
+    }
+
+    #[test]
+    fn a_window_that_missed_files_marks_every_later_chunk_that_holds_its_rows() {
+        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+        let sent = |plan: PartitionPlan| {
+            let (tx, _rx) = mpsc::channel(1);
+            let emit = Emitter::new("t".to_string(), tx);
+            let mut run =
+                PartitionedSearch::new(&input, emit, resolved(None, None), Instant::now());
+            run.plan = plan;
+            // Four windows, of which only the second missed files.
+            (0..4)
+                .filter_map(|idx| {
+                    let missed = idx == 1;
+                    let res = Response {
+                        is_partial: missed,
+                        function_error: missed
+                            .then(|| MISSING_FILES_MSG.to_string())
+                            .into_iter()
+                            .collect(),
+                        ..Default::default()
+                    };
+                    run.build_chunk(res, idx, (0, 1), idx == 3)
+                })
+                .map(|(chunk, _)| (chunk.is_partial, chunk.function_error))
+                .collect::<Vec<_>>()
+        };
+        let whole = || (false, Vec::new());
+        let missed = || (true, vec![MISSING_FILES_MSG.to_string()]);
+
+        let state = StreamingAggsState::new("s".into(), String::new(), None, false);
+        let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 4];
+        let cumulative = PartitionPlan::Aggregate(StreamingAggsRun::new(state, slices, false));
+        assert_eq!(sent(cumulative), [whole(), missed(), missed(), missed()]);
+
+        let part = || RowsPartition {
+            range: [0, 1],
+            source: RowsSource::Uncached,
+        };
+        let by_time = PartitionPlan::ByTime {
+            parts: (0..4).map(|_| part()).collect(),
+            rows_cache: None,
+        };
+        assert_eq!(sent(by_time), [whole(), missed(), whole(), whole()]);
     }
 
     #[tokio::test]

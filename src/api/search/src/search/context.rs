@@ -17,7 +17,7 @@
 use ::search::AuditContext;
 use axum::{http::HeaderMap, response::Response};
 use config::meta::{
-    search::{Request, Response as SearchResponse, SearchEventType},
+    search::{MISSING_FILES_MSG, Request, Response as SearchResponse, SearchEventType},
     sql::resolve_stream_names,
     stream::StreamType,
 };
@@ -288,8 +288,13 @@ pub(crate) struct PageShape {
 
 impl PageShape {
     pub(crate) fn apply(&self, res: &mut SearchResponse) {
-        // The default query-limit notice is not an error to a UI search.
-        if self.is_ui && is_permissable_function_error(&res.function_error) {
+        // The default query-limit notice is not an error to a UI search. A cut result can miss
+        // files too, and then one error holds both texts.
+        let misses_files = |error: &String| error.contains(MISSING_FILES_MSG);
+        if self.is_ui
+            && is_permissable_function_error(&res.function_error)
+            && !res.function_error.iter().any(misses_files)
+        {
             res.function_error.clear();
             res.is_partial = false;
         }
@@ -428,11 +433,13 @@ mod tests {
     use std::sync::Mutex;
 
     use axum::http::HeaderMap;
-    use config::meta::search::{Request, SearchEventType};
+    use config::meta::search::{
+        CAPPED_RESULTS_MSG, MISSING_FILES_MSG, Request, Response, SearchEventType,
+    };
     use hashbrown::HashMap;
     use openobserve_core::auth::UserEmail;
 
-    use super::SearchCtx;
+    use super::{PageShape, SearchCtx};
     use crate::search::utils::StreamPermissionResourceType;
 
     static SEEN: Mutex<Option<Option<SearchEventType>>> = Mutex::new(None);
@@ -459,6 +466,29 @@ mod tests {
 
         assert!(ctx.check(req, record).await.is_ok());
         assert_eq!(*SEEN.lock().unwrap(), Some(Some(SearchEventType::Insights)));
+    }
+
+    #[test]
+    fn a_cut_result_that_misses_files_stays_partial_in_the_ui() {
+        let shape = PageShape {
+            is_ui: true,
+            histogram: None,
+        };
+        let cases = [
+            (CAPPED_RESULTS_MSG.to_string(), false),
+            (MISSING_FILES_MSG.to_string(), true),
+            (format!("{MISSING_FILES_MSG}\n{CAPPED_RESULTS_MSG}"), true),
+        ];
+        for (error, partial) in cases {
+            let mut res = Response::default();
+            res.set_partial(true, error.clone());
+            shape.apply(&mut res);
+            assert_eq!(
+                (res.is_partial, res.function_error.is_empty()),
+                (partial, !partial),
+                "{error}"
+            );
+        }
     }
 
     #[test]

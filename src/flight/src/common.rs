@@ -25,7 +25,10 @@ use arrow::array::RecordBatch;
 use arrow_schema::SchemaRef;
 use config::{
     cluster::LOCAL_NODE,
-    meta::{cluster::NodeInfo, search::ScanStats},
+    meta::{
+        cluster::NodeInfo,
+        search::{MISSING_FILES_MSG, ScanStats},
+    },
     utils::record_batch_ext::RecordBatchExt,
 };
 use datafusion::{
@@ -135,6 +138,8 @@ pub struct NodeMessages {
     pub peak_memory: Arc<AtomicUsize>,
     /// The plan to send back as a profile; set only for EXPLAIN ANALYZE.
     pub profile: Option<MetricsInfo>,
+    /// Files this node was told to read but could not find.
+    pub missing_files: usize,
     pub role: NodeRole,
 }
 
@@ -142,6 +147,9 @@ impl NodeMessages {
     /// Sent before the first batch, so the caller sees scan stats and fast failures early.
     pub fn first(&self) -> Vec<CustomMessage> {
         let mut messages = vec![CustomMessage::ScanStats(self.reported_scan_stats())];
+        if self.missing_files > 0 {
+            messages.push(CustomMessage::PartialErr(MISSING_FILES_MSG.to_string()));
+        }
         messages.extend(self.partial_err());
         messages
     }
@@ -175,7 +183,8 @@ impl NodeMessages {
         }
     }
 
-    /// Only a cluster leader has one: a follower's own failure ends its stream instead.
+    /// What the nodes called by a cluster leader reported; a node's own failure ends its stream
+    /// instead.
     fn partial_err(&self) -> Option<CustomMessage> {
         let NodeRole::ClusterLeader(remote) = &self.role else {
             return None;
@@ -290,9 +299,24 @@ mod tests {
             scan_stats: create_test_scan_stats(),
             peak_memory: Arc::new(AtomicUsize::new(5)),
             profile: None,
+            missing_files: 0,
             role: NodeRole::Follower,
         };
         assert_eq!(describe(messages.first()), ["ScanStats(10)"]);
+        assert_eq!(describe(messages.last()), ["PeakMemory(5)"]);
+
+        // Before the first batch, so that a caller that stops early gets it too.
+        let messages = NodeMessages {
+            missing_files: 2,
+            ..messages
+        };
+        assert_eq!(
+            describe(messages.first()),
+            [
+                "ScanStats(10)".to_string(),
+                format!("PartialErr({MISSING_FILES_MSG})")
+            ]
+        );
         assert_eq!(describe(messages.last()), ["PeakMemory(5)"]);
     }
 
@@ -314,6 +338,7 @@ mod tests {
                 plan: create_test_execution_plan(),
                 build_profile: test_profile,
             }),
+            missing_files: 0,
             role: NodeRole::ClusterLeader(remote),
         };
         assert_eq!(describe(messages.first()), ["ScanStats(13)"]);
