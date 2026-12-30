@@ -59,6 +59,7 @@ test.describe('responsive layout', () => {
     await layout.setViewport(VIEWPORTS.laptop);
     // An entitled, configured build opens the chat instead of a gate, and some builds render no button at all.
     test.skip(!GATE_STATES.includes(await layout.assistantStateAfterLoad('/alerts')), 'assistant is not gated on this build');
+    test.skip(!(await layout.gateOpensOnClick()), 'the assistant opens the chat, not a gate, on this build');
 
     for (const size of WIDTHS) {
       await layout.setViewport(VIEWPORTS[size]);

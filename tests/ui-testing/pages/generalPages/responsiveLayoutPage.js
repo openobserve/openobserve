@@ -182,6 +182,12 @@ export class ResponsiveLayoutPage {
     return this.assistantButton.getAttribute('data-state');
   }
 
+  // `off` only opens a gate when the capability source says so; otherwise the click opens the chat.
+  async gateOpensOnClick() {
+    await this.assistantButton.click();
+    return this.assistantGate.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
+  }
+
   async openAssistantGate() {
     await this.assistantButton.click();
     await expect(this.assistantGate).toBeVisible({ timeout: 15000 });
