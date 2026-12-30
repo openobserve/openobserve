@@ -54,7 +54,7 @@ use crate::{
         request::{FlightSearchRequest, PartitionRequest},
     },
     inspect,
-    inspector::{SearchContext, SearchRole},
+    inspector::{InspectContext, SearchRole},
 };
 
 /// in cluster search function only single stream take part in
@@ -74,7 +74,7 @@ pub async fn search(
     let cfg = config::get_config();
     let mut req: PartitionRequest = (*flight_request).clone().into();
     let trace_id = query_tracker.trace_id().to_string();
-    let search_ctx = SearchContext::new(trace_id.as_str(), &req.org_id, SearchRole::Leader);
+    let inspect_ctx = InspectContext::new(trace_id.as_str(), &req.org_id, SearchRole::Leader);
 
     // create datafusion context, just used for decode plan, the params can use default
     let mut ctx = DataFusionContextBuilder::new()
@@ -124,7 +124,7 @@ pub async fn search(
 
     let file_id_list_took = start.elapsed().as_millis() as usize;
     inspect!(
-        search_ctx.step("super:leader get file id", start),
+        inspect_ctx.step("super:leader get file id", start),
         "get files {file_id_list_num} ids"
     );
 
@@ -161,7 +161,7 @@ pub async fn search(
     }
 
     inspect!(
-        search_ctx.step("super:leader get nodes", get_node_start),
+        inspect_ctx.step("super:leader get nodes", get_node_start),
         "get nodes num: {}, querier num: {querier_num}",
         nodes.len(),
     );

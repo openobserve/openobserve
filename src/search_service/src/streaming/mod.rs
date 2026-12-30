@@ -46,7 +46,7 @@ use crate::{
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode},
     inspect,
-    inspector::{SearchContext, SearchInspectorFields},
+    inspector::{InspectContext, SearchInspectorFields},
     partition::{self, PartitionPlan, PartitionSource},
     sql::Sql,
     usage::SearchUsage,
@@ -59,7 +59,7 @@ pub const EVENT_CHANNEL_SIZE: usize = 100;
 /// What one streaming search carries from partition to partition.
 struct PartitionedSearch<'a> {
     input: &'a SearchInput,
-    search_ctx: SearchContext,
+    inspect_ctx: InspectContext,
     sql: Arc<Sql>,
     emit: Emitter,
     finish: ChunkFinish,
@@ -87,7 +87,7 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Self {
         Self {
             input,
-            search_ctx: SearchContext::new(&input.trace_id, &input.org_id, leader_role()),
+            inspect_ctx: InspectContext::new(&input.trace_id, &input.org_id, leader_role()),
             emit,
             sql: resolved.sql,
             finish: resolved.chunk_finish,
@@ -169,7 +169,7 @@ impl<'a> PartitionedSearch<'a> {
 
             if self.pagination.is_full() {
                 inspect!(
-                    self.search_ctx.step("stream_reached_size", Instant::now()),
+                    self.inspect_ctx.step("stream_reached_size", Instant::now()),
                     "Reached requested result size: {}, stopping search",
                     self.pagination.req_size,
                 );
@@ -358,7 +358,7 @@ pub async fn stream_search(
         scan_size: Some(run.scan_size),
         scan_records: Some(run.scan_records),
         data_records: Some(run.records),
-        ..run.search_ctx.step("stream_summary", start)
+        ..run.inspect_ctx.step("stream_summary", start)
     });
     run.emit.done().await;
     Ok(())

@@ -55,7 +55,7 @@ use crate::{
     },
     grpc::QueryParams,
     inspect,
-    inspector::SearchContext,
+    inspector::InspectContext,
 };
 
 /// The stream the leader plan reads, taken from its empty exec before any rewrite.
@@ -211,7 +211,7 @@ pub(super) async fn replace_table_scan(
 }
 
 pub(super) fn apply_pushdown_rules(
-    search_ctx: &SearchContext,
+    inspect_ctx: &InspectContext,
     ctx: &SessionContext,
     mut physical_plan: Arc<dyn ExecutionPlan>,
     redaction: &ScanRedaction,
@@ -223,7 +223,7 @@ pub(super) fn apply_pushdown_rules(
         index_aggregate,
     } = aggregates;
     let cfg = get_config();
-    let trace_id = &search_ctx.trace_id;
+    let trace_id = &inspect_ctx.trace_id;
 
     // Before the other pushdown rules: ProjectionPushdown folds the projection into the scan.
     if redaction.is_protected() {
@@ -268,7 +268,7 @@ pub(super) fn apply_pushdown_rules(
         }
         physical_plan =
             aggregate_optimize_rewrite(metadata_count_file_list, index_aggregate, physical_plan)?;
-        inspect!(search_ctx.step(
+        inspect!(inspect_ctx.step(
             "flight:do_get::search index optimize rewrite",
             index_optimize_start,
         ));

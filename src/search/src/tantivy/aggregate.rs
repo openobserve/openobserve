@@ -112,7 +112,7 @@ mod tests {
     use super::*;
     use crate::{
         index::Condition,
-        inspector::{SearchContext, SearchRole},
+        inspector::{InspectContext, SearchRole},
     };
 
     async fn fixture() -> (Arc<QueryParams>, Vec<FileKey>) {
@@ -167,7 +167,7 @@ mod tests {
         }
         infra::storage::add_account(&org, Box::new(store)).await;
         let query = Arc::new(QueryParams {
-            ctx: SearchContext::new(org.clone(), org, SearchRole::Follower),
+            ctx: InspectContext::new(org.clone(), org, SearchRole::Follower),
             stream: TableReference::from("app_logs"),
             stream_type: StreamType::Logs,
             stream_name: "app_logs".into(),

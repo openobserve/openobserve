@@ -46,7 +46,7 @@ use crate::{
         request::PartitionRequest,
     },
     inspect,
-    inspector::{SearchContext, SearchRole},
+    inspector::{InspectContext, SearchRole},
     sql::Sql,
     utils::ScanStatsVisitor,
 };
@@ -65,13 +65,13 @@ pub async fn search(
     req_clusters: Vec<String>,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
-    let search_ctx = SearchContext::new(trace_id, &sql.org_id, SearchRole::Super);
+    let inspect_ctx = InspectContext::new(trace_id, &sql.org_id, SearchRole::Super);
     log::info!("[trace_id {trace_id}] super cluster leader: start {sql}");
 
     let get_cluster_start = Instant::now();
     let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, req.role_group()).await?;
     inspect!(
-        search_ctx.step("super get clusters", get_cluster_start),
+        inspect_ctx.step("super get clusters", get_cluster_start),
         "clusters: {}",
         clusters.len(),
     );
@@ -107,7 +107,7 @@ pub async fn search(
         stream_name = json::to_string(&streams).unwrap_or_default(),
     );
     let query_task = DATAFUSION_RUNTIME.spawn(
-        async move { run_datafusion(&search_ctx, req, sql, clusters).await }.instrument(span),
+        async move { run_datafusion(&inspect_ctx, req, sql, clusters).await }.instrument(span),
     );
     tokio::pin!(query_task);
     let res = tokio::select! {
@@ -134,13 +134,13 @@ pub async fn search(
 }
 
 async fn run_datafusion(
-    search_ctx: &SearchContext,
+    inspect_ctx: &InspectContext,
     req: PartitionRequest,
     sql: Arc<Sql>,
     clusters: Vec<Arc<dyn NodeInfo>>,
 ) -> Result<SearchResult> {
     let cfg = get_config();
-    let trace_id = &search_ctx.trace_id;
+    let trace_id = &inspect_ctx.trace_id;
     let ctx = SearchContextBuilder::new()
         .target_partitions(cfg.limit.cpu_num)
         .add_context(PhysicalOptimizerContext::RemoteScan(RemoteScanContext {
@@ -172,7 +172,7 @@ async fn run_datafusion(
         log::error!("[trace_id {trace_id}] super cluster leader: datafusion collect error: {e}");
     })?;
 
-    inspect!(search_ctx.step("super:leader:run_datafusion collect done", start));
+    inspect!(inspect_ctx.step("super:leader:run_datafusion collect done", start));
     visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
     Ok(SearchResult {
         batches,

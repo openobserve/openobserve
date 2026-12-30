@@ -30,15 +30,15 @@ use self::{
     scan::{StreamSearchSettings, collect_table_providers, split_scan_files},
 };
 use crate::{
-    datafusion::request::FlightSearchRequest, grpc::QueryParams, inspect, inspector::SearchContext,
+    datafusion::request::FlightSearchRequest, grpc::QueryParams, inspect, inspector::InspectContext,
 };
 
-#[tracing::instrument(name = "service:search:grpc:flight:do_get::search", skip_all, fields(org_id = search_ctx.org_id))]
+#[tracing::instrument(name = "service:search:grpc:flight:do_get::search", skip_all, fields(org_id = inspect_ctx.org_id))]
 pub async fn search(
-    search_ctx: &SearchContext,
+    inspect_ctx: &InspectContext,
     req: &FlightSearchRequest,
 ) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, ScanStats), Error> {
-    let trace_id = &search_ctx.trace_id;
+    let trace_id = &inspect_ctx.trace_id;
     log::info!("[trace_id {trace_id}] flight->search: start");
     let (ctx, physical_plan, source) = decode_plan(trace_id, req).await?;
     let settings = StreamSearchSettings::load(req, &source).await?;
@@ -55,7 +55,7 @@ pub async fn search(
     )?;
 
     let query = Arc::new(QueryParams {
-        ctx: search_ctx.clone(),
+        ctx: inspect_ctx.clone(),
         stream: source.stream.clone(),
         stream_type: source.stream_type,
         stream_name: source.stream.stream_name().to_string(),
@@ -89,13 +89,13 @@ pub async fn search(
     let physical_plan =
         replace_table_scan(&query, req, &ctx, physical_plan, tables, redaction).await?;
     let physical_plan = apply_pushdown_rules(
-        search_ctx,
+        inspect_ctx,
         &ctx,
         physical_plan,
         redaction,
         aggregates,
         &mut scan_stats,
     )?;
-    inspect!(search_ctx.step("flight:do_get::search generated physical plan", start));
+    inspect!(inspect_ctx.step("flight:do_get::search generated physical plan", start));
     Ok((ctx, physical_plan, scan_stats))
 }

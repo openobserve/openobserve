@@ -17,7 +17,7 @@ use infra::{
 };
 use rayon::slice::ParallelSliceMut;
 
-use crate::{inspect, inspector::SearchContext};
+use crate::{inspect, inspector::InspectContext};
 
 #[tracing::instrument(
     name = "search_service::file_list::query",
@@ -87,7 +87,7 @@ pub async fn query_for_merge(
 
 #[tracing::instrument(name = "search_service::file_list::query_by_ids", skip_all)]
 pub async fn query_by_ids(
-    ctx: &SearchContext,
+    ctx: &InspectContext,
     stream_type: StreamType,
     stream_name: &str,
     time_range: Option<(i64, i64)>,

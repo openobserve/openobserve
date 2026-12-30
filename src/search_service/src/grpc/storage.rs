@@ -38,7 +38,7 @@ use tracing::Instrument;
 
 use crate::{
     bloom_pruner, datafusion::sort_order::FileSortOrder, index::IndexCondition, inspect,
-    inspector::SearchContext, tantivy::tantivy_search,
+    inspector::InspectContext, tantivy::tantivy_search,
 };
 
 /// search in remote object storage
@@ -61,7 +61,7 @@ pub async fn search(
         work_group,
         ..
     } = query.as_ref();
-    let SearchContext {
+    let InspectContext {
         trace_id, org_id, ..
     } = ctx;
     let enter_span = tracing::span::Span::current();

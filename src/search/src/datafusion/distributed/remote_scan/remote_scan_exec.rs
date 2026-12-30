@@ -42,17 +42,20 @@ use opentelemetry::context::FutureExt as _;
 use rand::prelude::SliceRandom;
 
 use super::node::RemoteScanNode;
-use crate::datafusion::{
-    distributed::{
-        analyze::profile::NodeProfileRecorder,
-        codec::get_physical_extension_codec,
-        remote_scan::{
-            decoder_stream::FlightDecoderStream,
-            flight_client::make_flight_client,
-            query_context::{EmptyStream, QueryContext, get_empty_stream, process_partial_err},
+use crate::{
+    datafusion::{
+        distributed::{
+            analyze::profile::NodeProfileRecorder,
+            codec::get_physical_extension_codec,
+            remote_scan::{
+                decoder_stream::FlightDecoderStream,
+                flight_client::make_flight_client,
+                query_context::{EmptyStream, QueryContext, get_empty_stream, process_partial_err},
+            },
         },
+        physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
     },
-    physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
+    inspector::{InspectContext, SearchRole},
 };
 
 /// Execution plan for empty relation with produce_one_row=false
@@ -390,9 +393,13 @@ async fn get_remote_batch(
         "[trace_id {trace_id}] flight->search: prepare to response node: {grpc_addr}, name: {node_name}, is_super: {is_super}, is_querier: {is_querier}",
     );
 
-    let query_context = QueryContext::new(node)
-        .with_trace_id(&trace_id)
-        .with_org_id(&org_id)
+    let remote_role = if is_super {
+        SearchRole::Leader
+    } else {
+        SearchRole::Follower
+    };
+    let inspect_ctx = InspectContext::new(trace_id.as_str(), org_id.as_str(), remote_role);
+    let query_context = QueryContext::new(inspect_ctx, node)
         .with_is_super(is_super)
         .with_is_querier(is_querier)
         .with_scan_stats(scan_stats)

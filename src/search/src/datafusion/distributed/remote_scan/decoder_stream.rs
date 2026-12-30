@@ -32,7 +32,7 @@ use tonic::Streaming;
 use crate::{
     datafusion::distributed::remote_scan::query_context::{QueryContext, process_partial_err},
     inspect,
-    inspector::{SearchContext, SearchInspectorFields, SearchRole},
+    inspector::SearchInspectorFields,
 };
 
 #[derive(Debug)]
@@ -115,7 +115,7 @@ impl Stream for FlightDecoderStream {
                     if self.query_context.print_key_event {
                         log::info!(
                             "[trace_id {}] flight->search: stream receive Poll::Ready(None) from node: {}, name: {}, is_super: {}, took: {} ms",
-                            self.query_context.trace_id,
+                            self.query_context.inspect_ctx.trace_id,
                             self.query_context.node.get_grpc_addr(),
                             self.query_context.node.get_name(),
                             self.query_context.is_super,
@@ -128,7 +128,7 @@ impl Stream for FlightDecoderStream {
                 Some(Err(e)) => {
                     log::error!(
                         "[trace_id {}] flight->search: response node: {}, name: {}, is_super: {}, is_querier: {}, err: {e:?}, took: {} ms",
-                        self.query_context.trace_id,
+                        self.query_context.inspect_ctx.trace_id,
                         self.query_context.node.get_grpc_addr(),
                         self.query_context.node.get_name(),
                         self.query_context.is_super,
@@ -153,7 +153,7 @@ impl Stream for FlightDecoderStream {
                             let num_bytes = batch.size();
                             log::info!(
                                 "[trace_id {}] flight->search: stream receive RecordBatch #{} from node: {}, name: {}, is_super: {}, bytes: {num_bytes}, took: {took} ms",
-                                self.query_context.trace_id,
+                                self.query_context.inspect_ctx.trace_id,
                                 self.query_context.req_id,
                                 self.query_context.node.get_grpc_addr(),
                                 self.query_context.node.get_name(),
@@ -173,7 +173,7 @@ impl Stream for FlightDecoderStream {
                         {
                             log::info!(
                                 "[trace_id {}] flight->search: stream receive CustomMessage #{} from node: {}, name: {}, is_super: {}, took: {took} ms",
-                                self.query_context.trace_id,
+                                self.query_context.inspect_ctx.trace_id,
                                 self.query_context.req_id,
                                 self.query_context.node.get_grpc_addr(),
                                 self.query_context.node.get_name(),
@@ -199,21 +199,13 @@ impl Drop for FlightDecoderStream {
             .node_profile
             .finish(&self.metrics, scan_stats);
         let QueryContext {
-            trace_id,
-            org_id,
+            inspect_ctx,
             node,
-            is_super,
             start,
             num_rows,
             ..
         } = &self.query_context;
 
-        let role = if *is_super {
-            SearchRole::Leader
-        } else {
-            SearchRole::Follower
-        };
-        let remote = SearchContext::new(trace_id, org_id, role);
         let batches = self.metrics.batches_received.value();
         let bytes = self.metrics.bytes_received.value();
         let avg_ms = self.metrics.avg_batch_time_ms();
@@ -223,7 +215,7 @@ impl Drop for FlightDecoderStream {
                 node_name: Some(node.get_name()),
                 region: Some(node.get_region()),
                 cluster: Some(node.get_cluster()),
-                ..remote.step("remote scan streaming", *start)
+                ..inspect_ctx.step("remote scan streaming", *start)
             },
             "remote scan node: {}, files: {}, scan_size: {}, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms",
             node.get_name(),

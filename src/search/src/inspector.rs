@@ -18,7 +18,7 @@ use std::time::Instant;
 use config::{cluster::LOCAL_NODE, get_config, meta::cluster::NodeInfo};
 use serde::{Deserialize, Serialize};
 
-/// Logs a [`SearchContext::step`], described by an optional format string, for the inspector.
+/// Logs a [`InspectContext::step`], described by an optional format string, for the inspector.
 /// A macro so that the log line keeps the caller's module as its target.
 #[macro_export]
 macro_rules! inspect {
@@ -33,13 +33,13 @@ macro_rules! inspect {
 /// Which search a step belongs to and the part this node plays in it.
 /// Each node builds its own: the trace id gains a job id and the role changes on every hop.
 #[derive(Clone, Debug)]
-pub struct SearchContext {
+pub struct InspectContext {
     pub trace_id: String,
     pub org_id: String,
     pub role: SearchRole,
 }
 
-impl SearchContext {
+impl InspectContext {
     pub fn new(trace_id: impl Into<String>, org_id: impl Into<String>, role: SearchRole) -> Self {
         Self {
             trace_id: trace_id.into(),
@@ -207,7 +207,7 @@ mod tests {
     use super::*;
 
     fn step() -> SearchInspectorFields {
-        let ctx = SearchContext::new("abc123-7", "org1", SearchRole::Follower);
+        let ctx = InspectContext::new("abc123-7", "org1", SearchRole::Follower);
         SearchInspectorFields {
             duration: Some(12),
             ..ctx.step("storage load files", Instant::now())

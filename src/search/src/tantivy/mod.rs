@@ -594,7 +594,7 @@ mod tests {
     use super::*;
     use crate::{
         index::{Condition, IndexCondition},
-        inspector::{SearchContext, SearchRole},
+        inspector::{InspectContext, SearchRole},
     };
 
     fn create_file_key(min_ts: i64, max_ts: i64) -> FileKey {
@@ -613,7 +613,7 @@ mod tests {
     #[tokio::test]
     async fn test_tantivy_search_keeps_unindexed_files_not_exact() {
         let query = Arc::new(QueryParams {
-            ctx: SearchContext::new("test-index-exact", "org", SearchRole::Follower),
+            ctx: InspectContext::new("test-index-exact", "org", SearchRole::Follower),
             stream: "logs".into(),
             stream_type: StreamType::Logs,
             stream_name: "logs".to_string(),

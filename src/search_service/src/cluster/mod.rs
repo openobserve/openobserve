@@ -37,7 +37,7 @@ use crate::{
     },
     input::{CacheMode, SearchInput},
     inspect,
-    inspector::{SearchContext, SearchRole},
+    inspector::{InspectContext, SearchRole},
     partition::aggregate::check_streaming_redaction,
     sql::Sql,
 };
@@ -165,8 +165,8 @@ pub(crate) async fn search(
         .await;
     drop(registration);
 
-    let search_ctx = SearchContext::new(trace_id, &input.org_id, leader_role());
-    inspect!(search_ctx.step("service:search leader finish", start));
+    let inspect_ctx = InspectContext::new(trace_id, &input.org_id, leader_role());
+    inspect!(inspect_ctx.step("service:search leader finish", start));
 
     response::build(trace_id, result?, &sql, page, start)
 }
