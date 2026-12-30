@@ -354,6 +354,7 @@ pub async fn stream_search(
     let query = &input.req.query;
     inspect!(
         SearchInspectorFields {
+            org_id: Some(input.org_id.clone()),
             sql: Some(query.sql.clone()),
             time_range: Some((query.start_time.to_string(), query.end_time.to_string())),
             scan_size: Some(run.scan_size),

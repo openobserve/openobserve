@@ -60,10 +60,10 @@ impl InspectContext {
     }
 
     /// A step this node began at `start` and just finished; pass it to [`inspect!`].
+    /// It names no org: the page shows a whole trace to every org that an event of it names.
     pub fn step(&self, component: &str, start: Instant) -> SearchInspectorFields {
         SearchInspectorFields {
             trace_id: Some(self.trace_id.clone()),
-            org_id: Some(self.org_id.clone()),
             node_name: Some(LOCAL_NODE.name.clone()),
             region: Some(LOCAL_NODE.get_region()),
             cluster: Some(LOCAL_NODE.get_cluster()),
@@ -243,7 +243,7 @@ mod tests {
     fn a_step_names_its_search_and_this_node() {
         let step = step();
         assert_eq!(step.trace_id.as_deref(), Some("abc123-7"));
-        assert_eq!(step.org_id.as_deref(), Some("org1"));
+        assert_eq!(step.org_id, None);
         assert_eq!(step.search_role.as_deref(), Some("follower"));
         assert_eq!(step.node_name, Some(LOCAL_NODE.name.clone()));
         assert_eq!(step.region, Some(LOCAL_NODE.get_region()));
@@ -256,7 +256,7 @@ mod tests {
         let suffix = step().with_desc("load files 3".to_string()).json_suffix();
         let line = format!("[trace_id abc123-7] load files 3, took: 12 ms{suffix}");
         let fields = extract_search_inspector_fields(&line).unwrap();
-        assert_eq!(fields.org_id.as_deref(), Some("org1"));
+        assert_eq!(fields.trace_id.as_deref(), Some("abc123-7"));
         assert_eq!(fields.component.as_deref(), Some("storage load files"));
         assert_eq!(fields.desc.as_deref(), Some("load files 3"));
         assert_eq!(fields.duration, Some(12));

@@ -212,26 +212,29 @@ impl Drop for FlightDecoderStream {
         let bytes = self.metrics.bytes_received.value();
         let avg_ms = self.metrics.avg_batch_time_ms();
 
-        inspect!(SearchInspectorFields {
-    node_name: Some(node.get_name()),
-    region: Some(node.get_region()),
-    cluster: Some(node.get_cluster()),
-    ..inspect_ctx.step("remote scan streaming", *start)
-}
-.with_desc(format!(
-    "remote scan search files: {}, scan_size: {}, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms",
-    scan_stats.files,
-    bytes_to_human_readable(scan_stats.original_size as f64),
-    bytes_to_human_readable(bytes as f64),
-)),
-"[trace_id {}] flight->search: response node: {}, name: {}, is_super: {is_super}, is_querier: {is_querier}, files: {}, scan_size: {} mb, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms, took: {} ms",
-inspect_ctx.trace_id,
-node.get_grpc_addr(),
-node.get_name(),
-scan_stats.files,
-scan_stats.original_size / 1024 / 1024,
-bytes_to_human_readable(bytes as f64),
-start.elapsed().as_millis(),);
+        let desc = format!(
+            "remote scan search files: {}, scan_size: {}, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms",
+            scan_stats.files,
+            bytes_to_human_readable(scan_stats.original_size as f64),
+            bytes_to_human_readable(bytes as f64),
+        );
+        inspect!(
+            SearchInspectorFields {
+                node_name: Some(node.get_name()),
+                region: Some(node.get_region()),
+                cluster: Some(node.get_cluster()),
+                desc: Some(desc),
+                ..inspect_ctx.step("remote scan streaming", *start)
+            },
+            "[trace_id {}] flight->search: response node: {}, name: {}, is_super: {is_super}, is_querier: {is_querier}, files: {}, scan_size: {} mb, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms, took: {} ms",
+            inspect_ctx.trace_id,
+            node.get_grpc_addr(),
+            node.get_name(),
+            scan_stats.files,
+            scan_stats.original_size / 1024 / 1024,
+            bytes_to_human_readable(bytes as f64),
+            start.elapsed().as_millis(),
+        );
     }
 }
 

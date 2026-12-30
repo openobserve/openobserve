@@ -89,12 +89,16 @@ pub async fn search(
         .await?;
         if bloom_checked {
             let bloom_took = start.elapsed().as_millis();
-            inspect!(ctx.step("storage bloom filter reduced file_list num", start).with_desc(format!(
-    "bloom filter reduced file_list from {original_files_len} to {} in {bloom_took} ms",
-    files.len(),
-)),
-"[trace_id {trace_id}] search->bloom: stream {org_id}/{stream_type}/{stream_name}, bloom filter reduced file_list num to {} in {bloom_took} ms",
-files.len(),);
+            let desc = format!(
+                "bloom filter reduced file_list from {original_files_len} to {} in {bloom_took} ms",
+                files.len(),
+            );
+            inspect!(
+                ctx.step("storage bloom filter reduced file_list num", start)
+                    .with_desc(desc),
+                "[trace_id {trace_id}] search->bloom: stream {org_id}/{stream_type}/{stream_name}, bloom filter reduced file_list num to {} in {bloom_took} ms",
+                files.len(),
+            );
         }
 
         // check tantivy index
@@ -107,12 +111,16 @@ files.len(),);
         )
         .await?;
 
-        inspect!(ctx.step("storage inverted index reduced file_list num", start).with_desc(format!(
-    "inverted index reduced file_list from {original_files_len} to {} in {idx_took} ms",
-    files.len(),
-)),
-"[trace_id {trace_id}] search->tantivy: stream {org_id}/{stream_type}/{stream_name}, inverted index reduced file_list num to {} in {idx_took} ms",
-files.len(),);
+        let desc = format!(
+            "inverted index reduced file_list from {original_files_len} to {} in {idx_took} ms",
+            files.len(),
+        );
+        inspect!(
+            ctx.step("storage inverted index reduced file_list num", start)
+                .with_desc(desc),
+            "[trace_id {trace_id}] search->tantivy: stream {org_id}/{stream_type}/{stream_name}, inverted index reduced file_list num to {} in {idx_took} ms",
+            files.len(),
+        );
     }
 
     let cfg = get_config();
