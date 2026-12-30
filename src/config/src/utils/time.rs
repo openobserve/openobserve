@@ -73,6 +73,13 @@ pub fn second_micros(n: i64) -> i64 {
         .unwrap()
 }
 
+/// `None` outside the years 1677 to 2262: other code holds the same time as i64 nanoseconds.
+pub fn micros_to_datetime(micros: i64) -> Option<DateTime<Utc>> {
+    micros
+        .checked_mul(1000)
+        .map(|nanos| Utc.timestamp_nanos(nanos))
+}
+
 /// The `YYYYMM` of a microsecond timestamp, UTC. One encoding, or a period compares against
 /// something that was written with another.
 #[inline(always)]
