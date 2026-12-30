@@ -260,7 +260,7 @@
       "title": "Nessun bucket configurato",
       "description": "Usa un tuo bucket per conservare i dati di questa organizzazione in uno spazio di archiviazione di tua proprietà, separato dalle altre organizzazioni e dai valori predefiniti globali.",
       "action": "Configura bucket",
-      "actionDesc": "Collega un bucket S3 o Azure"
+      "actionDesc": "Connetti un bucket S3, Azure o Google Cloud Storage"
     },
     "noPhoneProvider": {
       "title": "Nessun provider telefonico connesso",
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "In reperibilità",
       "onCallState": "Stato",
-      "onCallTeam": "Team contattato",
+      "onCallTeam": "Team di reperibilità",
       "onCallPriority": "Priorità",
-      "onCallOpened": "Contattato",
+      "onCallOpened": "Aperto",
       "onCallUnanswered": "Non preso in carico",
       "onCallSnoozedUntil": "In pausa fino a",
       "onCallResolved": "Chiuso",
       "onCallLadderRun": "Escalation attivata",
-      "onCallAlsoPaged": "Anche contattati",
+      "onCallAlsoPaged": "Altri team di reperibilità",
       "onCallAckedBy": "Preso in carico da",
       "openPage": "Apri la notifica",
       "activityTab": "Attività",
@@ -17092,15 +17092,17 @@
     "appliesImmediately": "Si applica immediatamente ai nuovi dati",
     "usesOrgCredentials": "Usa credenziali con ambito organizzazione",
     "updateStorage": "Aggiorna bucket",
-    "active": "attivo",
-    "bucketName": "nome del bucket",
-    "region": "regione",
-    "serverUrl": "url del server",
-    "accessKey": "chiave di accesso",
-    "secretKey": "chiave segreta",
-    "roleArn": "filato di ruolo",
-    "createdAt": "creato in",
-    "updatedAt": "aggiornato su",
+    "active": "Attivo",
+    "bucketName": "Nome del bucket",
+    "region": "Regione",
+    "serverUrl": "URL del server",
+    "accessKey": "Chiave di accesso",
+    "secretKey": "Chiave segreta",
+    "roleArn": "ARN del ruolo",
+    "projectId": "ID progetto",
+    "serviceAccountEmail": "Email dell'account di servizio",
+    "createdAt": "Creato il",
+    "updatedAt": "Aggiornato il",
     "featureOwnDataTitle": "Gestisci i tuoi dati dall'inizio alla fine",
     "featureOwnDataDesc": "Archivia i dati acquisiti direttamente nel tuo bucket e mantieni il controllo completo di chi può accedervi.",
     "featureSecureTitle": "Sicuro e conforme",
@@ -17114,12 +17116,17 @@
     "regionRequired": "La regione è obbligatoria",
     "roleARNRequired": "Il ruolo ARN è obbligatorio",
     "externalIdRequired": "È richiesto un ID esterno",
+    "projectIdRequired": "L'ID progetto è obbligatorio",
+    "serviceAccountEmailRequired": "L'email dell'account di servizio è obbligatoria",
+    "serviceAccountEmailInvalid": "Inserisci un'email valida per l'account di servizio",
     "back": "Indietro",
     "continue": "Continua",
     "save": "Salva",
     "update": "Aggiorna",
     "awsStsCloudInfo": "Questo usa AWS STS per assumere il ruolo. Aggiungi l'account AWS di {product} come entità attendibile per questo ruolo nella console AWS. Contatta il team di {product} per i dettagli dell'account o per assistenza nella configurazione.",
-    "awsStsSelfHostedInfo": "Questo usa AWS STS per assumere il ruolo. Assicurati che l'ambiente di installazione disponga di credenziali AWS in grado di assumere questo ruolo."
+    "awsStsSelfHostedInfo": "Questo usa AWS STS per assumere il ruolo. Assicurati che l'ambiente di installazione disponga di credenziali AWS in grado di assumere questo ruolo.",
+    "gcpSaCloudInfo": "Questo impersonifica il tuo account di servizio. Concedi all'account di servizio {product} il ruolo Service Account Token Creator su questo account di servizio nella console GCP. Contatta il team {product} per i dettagli dell'account o per assistenza nella configurazione.",
+    "gcpSaSelfHostedInfo": "Questo impersonifica il tuo account di servizio. Assicurati che l'installazione venga eseguita su GKE con accesso al server dei metadati e che il suo account di servizio abbia il ruolo Service Account Token Creator su questo account di servizio."
   },
   "metrics": {
     "add": "Inserisci",
@@ -17877,7 +17884,8 @@
       "subtitle": "Archivia i dati di questa organizzazione in un bucket di tua proprietà",
       "awsCredentials": "Credenziali AWS",
       "azureCredentials": "Credenziali Azure",
-      "awsRoleArn": "ARN del ruolo AWS"
+      "awsRoleArn": "ARN del ruolo AWS",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Valori predefiniti di conservazione dei dati",
@@ -18121,10 +18129,12 @@
       "storageAccountNameLabel": "Nome dell'account di archiviazione",
       "roleArnLabel": "ARN del ruolo",
       "externalIdLabel": "ID esterno",
+      "projectIdLabel": "ID progetto",
+      "serviceAccountEmailLabel": "Email dell'account di servizio",
       "pleaseWaitMessage": "Attendi...",
       "credentialsUpdatedSuccess": "Credenziali aggiornate con successo",
       "storageConfigCreatedSuccess": "Configurazione archiviazione creata con successo",
-      "saveStorageConfigError": "Impossibile salvare la configurazione di archiviazione",
+      "saveStorageConfigError": "Impossibile salvare la configurazione dell'archiviazione",
       "loadStorageConfigError": "Impossibile caricare la configurazione di archiviazione esistente"
     },
     "serviceIdentitySetup": {
@@ -19106,6 +19116,14 @@
     "success": "SUCCESSO",
     "applyPendingFilters": "Applica i filtri in sospeso e cerca tracce",
     "backToTraces": "Torna alle tracce",
+    "traceNotFoundState": {
+      "title": "Traccia non trovata",
+      "description": "Nessuno span trovato per la traccia {traceId} in questo stream e intervallo di tempo."
+    },
+    "traceLoadErrorState": {
+      "title": "Impossibile caricare questa traccia",
+      "description": "Si è verificato un errore durante il caricamento della traccia {traceId}. Riprova tra un momento."
+    },
     "loadingTrace": "Caricamento...",
     "traceId": "ID traccia",
     "copyTraceId": "Copia ID traccia",
@@ -19137,10 +19155,13 @@
     "applyAndSearchNotEquals": "Applica e cerca (diverso)",
     "timestamp": "Timestamp",
     "noErrorPresent": "Nessun errore presente per questo span",
+    "noErrorMessageRecorded": "Non è stato registrato alcun messaggio di errore per questo span",
     "noEventsPresent": "Nessun evento per questo span",
     "noLinksPresent": "Nessun link per questo span",
     "loadingTraceDag": "Caricamento del DAG della traccia...",
     "exceptionsWithCount": "Eccezioni ({count})",
+    "errorEventsWithCount": "Eventi di errore ({count})",
+    "eventLabel": "Evento",
     "typeLabel": "Tipo:",
     "messageLabel": "Messaggio:",
     "escapedLabel": "Fuggito:",
@@ -19158,7 +19179,7 @@
       "tokenTooltip": "Ingresso: {input} · Uscita: {output} · Totale: {total}",
       "durationNs": "ns",
       "unknownUser": "Utente sconosciuto",
-      "errorCount": "{n} span con errore | {n} span con errore",
+      "failedCalls": "{n} chiamata non riuscita | {n} chiamate non riuscite",
       "copySessionId": "Copia ID sessione",
       "sessionIdCopied": "ID sessione copiato",
       "columns": {
@@ -19221,7 +19242,7 @@
         "turns": "Turni",
         "duration": "Durata",
         "cost": "Costo",
-        "errors": "Errori",
+        "errors": "Turni non riusciti",
         "tokens": "Token",
         "cacheImpact": "Impatto della cache"
       },
@@ -19233,6 +19254,7 @@
         "errorsLeadMany": "{errors} di {total} turni",
         "errorsLeadManyLoaded": "{errors} di {total} turni caricati",
         "filterErrors": "Filtra errori",
+        "failedCallsIn": "{n} chiamata non riuscita in | {n} chiamate non riuscite in",
         "resetFilters": "Reimposta filtri",
         "errorsNone": "Nessun errore · {total} turno | Nessun errore · {total} turni",
         "errorsNoneLoaded": "Nessun errore · {total} turno caricato | Nessun errore · {total} turni caricati",
@@ -19256,7 +19278,11 @@
       "conversation": "Conversazione",
       "turnLabel": "Turno",
       "statusOk": "Ok",
-      "statusError": "Errore",
+      "statusError": "Non riuscito",
+      "statusFailedCalls": "Con chiamate non riuscite",
+      "turnFailedBy": "{name} non riuscito: {error}",
+      "noErrorText": "Nessun testo di errore",
+      "moreFailedCalls": "+{n} altra chiamata non riuscita | +{n} altre chiamate non riuscite",
       "noUserMessage": "Nessun messaggio utente ricevuto per questo turno.",
       "spansFailed": "Impossibile caricare gli span di questo turno.",
       "turnLoadFailed": "Impossibile caricare questo turno",
@@ -19612,7 +19638,7 @@
       "filterAdded": "Filtro aggiunto: {field} {operator} '{value}'",
       "timeline": "Timeline",
       "serviceMap": "Mappa dei servizi",
-      "traceNotFound": "Traccia {traceId} non trovata",
+      "traceNotFound": "Traccia non trovata: {traceId}",
       "spanNotFound": "Span {spanId} non trovato nella traccia",
       "unknownOperation": "Operazione sconosciuta",
       "unknownService": "Servizio sconosciuto",
@@ -22994,6 +23020,11 @@
         "degraded": "Degradato",
         "waitingForCredentials": "In attesa di credenziali",
         "noRecentRuns": "Nessuna esecuzione recente",
+        "catchingUp": "Recupero in corso",
+        "catchingUpDetail": "Recupero in corso, valutato fino a {time}",
+        "scoredUpTo": "Valutato fino a {time}",
+        "schedulerError": "Errore dello scheduler",
+        "skipped": "Dati ignorati acquisiti da {from} a {to}",
         "lastScored": "Ultima valutazione {time}",
         "summary": "{errors} di {runs} esecuzioni non riuscite negli ultimi 15 minuti",
         "since": "Entrato in questo stato {time}",
@@ -24805,6 +24836,8 @@
       "lastRun": "Ultima esecuzione",
       "location": "Posizione",
       "monitors": "Monitor",
+      "noResultsYet": "Ancora nessun risultato",
+      "noResultsYetDesc": "Questo check non ha risultati memorizzati. I risultati appaiono qui al termine di un'esecuzione.",
       "noRunsInWindow": "Nessuna esecuzione in questo intervallo di tempo",
       "noRunsInWindowDesc": "Nessuna esecuzione registrata nell'intervallo di tempo selezionato. Il controllo è già stato eseguito: vai all'ultima esecuzione.",
       "noRunsYet": "Ancora nessuna esecuzione",
@@ -25392,6 +25425,11 @@
       "deleting": "Rimozione dell'aggiornamento...",
       "deleted": "Aggiornamento rimosso",
       "deleteFailed": "Rimozione dell'aggiornamento non riuscita",
+      "resolve": "Risolvi",
+      "resolveTitle": "Risolvere questo aggiornamento?",
+      "resolveBody": "L'aggiornamento {name} smetterà di essere attivo e verrà mostrato come risolto.",
+      "resolved": "Aggiornamento risolto",
+      "resolveFailed": "Impossibile risolvere l'aggiornamento",
       "affects": "Interessa",
       "allComponents": "Tutti i componenti",
       "componentsUnavailable": "Componenti non più presenti in questa pagina",
@@ -26225,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Errore"
+        "error": "Non riuscito"
       },
       "crossLinkSource": {
         "stream": "Stream",
@@ -31345,6 +31383,7 @@
         "opened": "Ho aperto un incidente: {title}.",
         "paged": "Ho inviato una notifica a {team} per {title}.",
         "pagedOnCall": "Ho inviato una notifica al reperibile per {title}.",
+        "raised": "Ho aperto un incidente con livello {severity}: {title}. {what}",
         "dismissed": "{actor} ha scartato il mio suggerimento: {title}.",
         "accepted": "{actor} ha contrassegnato il mio report su {title} come previsto.",
         "applied": "{actor} ha applicato la mia modifica a {title}.",
@@ -31352,7 +31391,9 @@
         "you": "Tu",
         "reason": "Motivo: {reason}",
         "seeChange": "Vedi la modifica",
-        "openIssue": "Apri problema"
+        "openIssue": "Apri problema",
+        "emailed": "Ho inviato un'email a {team} in merito a {title}.",
+        "notified": "Ho notificato {team} in merito a {title}."
       },
       "showMore": "Mostra {count} altra modifica | Mostra {count} altre modifiche",
       "whoUndone": "Annullato da {actor}",
@@ -31776,7 +31817,20 @@
         "unrouted": "Nessuno è stato notificato",
         "failed": "Notifica non riuscita",
         "pending": "Notifica non ancora confermata",
-        "budgeted": "Non notificato"
+        "budgeted": "Non notificato",
+        "paged": "Notifica inviata alla reperibilità",
+        "emailed": "Email inviata alla reperibilità",
+        "notified": "Reperibilità notificata",
+        "covered": "Già notificato",
+        "noSteps": "Reperibilità non notificata",
+        "raiseAcknowledged": "Già preso in carico",
+        "raiseAcknowledgedLater": "Preso in carico",
+        "raiseSending": "Contatto in corso",
+        "raiseSnoozed": "Posticipato",
+        "raiseWaiting": "Nessuno contattato",
+        "mayRise": "Diventa P2 e notifica {team} se 3 o più stream si interrompono entro 30 minuti.",
+        "raised": "Aperto come {from} alle {opened}. Elevato alle {raised}.",
+        "raisedByStreams": "Aperto come {from} alle {opened}. Elevato alle {raised}, quando AutoObserve ha rilevato più stream interrotti."
       },
       "logs": {
         "title": "Vedi le righe di {stream} nei Log",
@@ -31843,7 +31897,19 @@
         "by": "da {user}",
         "now": "Adesso",
         "analyzedRuns": "Analisi completata · {count} esecuzione | Analisi completata · {count} esecuzioni",
-        "runsFirstLast": "primo alle {first}, ultimo alle {last}"
+        "runsFirstLast": "primo alle {first}, ultimo alle {last}",
+        "raised": "Elevato da {from} a {to}",
+        "wasPaged": "{team} è stato notificato.",
+        "wasEmailed": "È stata inviata un'email a {team}.",
+        "wasNotified": "{team} è stato informato.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Nessun dato sta arrivando da alcuno stream.",
+          "org_stopped": "Tutti gli stream di questa organizzazione si sono interrotti.",
+          "streams_stopped": "{count} stream si è interrotto entro 30 minuti. | {count} stream si sono interrotti entro 30 minuti.",
+          "alert_uses": "Un avviso attivo utilizza questo stream. | Un avviso attivo utilizza uno di questi stream.",
+          "alert_unknown": "Impossibile verificare se un avviso utilizza questo stream. | Impossibile verificare se un avviso utilizza questi stream."
+        }
       },
       "unfold": {
         "back": "Invio dati ripreso",
@@ -32106,7 +32172,7 @@
       "what": {
         "coverage": "copertura",
         "suggestions": "suggerimenti",
-        "incidents": "segnalazioni notificate",
+        "incidents": "incidenti",
         "issues": "problemi",
         "history": "cronologia"
       },
@@ -32148,12 +32214,12 @@
         "failedDesc": "Si è verificato un errore durante il caricamento. Riprova tra un momento."
       },
       "incidents": {
-        "deniedTitle": "Non hai l'autorizzazione per vedere le segnalazioni con notifica",
-        "deniedDesc": "Le segnalazioni con notifica aprono incidenti, quindi per vederle serve l'autorizzazione a elencare gli incidenti in questa organizzazione. Richiedila a un amministratore dell'organizzazione.",
-        "offDesc": "Le segnalazioni con notifica appaiono qui dopo che un amministratore l'ha attivata per questa distribuzione.",
-        "unavailableTitle": "Le segnalazioni con notifica sono temporaneamente non disponibili",
+        "deniedTitle": "Non hai l'autorizzazione per visualizzare gli incidenti",
+        "deniedDesc": "Per visualizzarli serve l'autorizzazione a elencare gli incidenti in questa organizzazione. Richiedila a un amministratore dell'organizzazione.",
+        "offDesc": "Gli incidenti di AutoObserve compaiono qui dopo che un amministratore ha attivato questa funzione per questa distribuzione.",
+        "unavailableTitle": "Gli incidenti sono temporaneamente non disponibili",
         "unavailableDesc": "AutoObserve non risponde in questo momento. Di solito si risolve entro un minuto o due.",
-        "failedTitle": "Impossibile caricare le segnalazioni con notifica",
+        "failedTitle": "Impossibile caricare gli incidenti",
         "failedDesc": "Si è verificato un errore durante il caricamento. Riprova tra un momento."
       },
       "issues": {
@@ -32186,7 +32252,7 @@
       "loaded": "Cronologia caricata"
     },
     "incidents": {
-      "title": "Segnalazioni con notifica",
+      "title": "Incidenti",
       "pagingNote": "Le notifiche sono disattivate per questa organizzazione, quindi AutoObserve non apre incidenti.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32218,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Nessuno ha ricevuto notifiche",
+        "title": "Nessun incidente aperto",
         "desc": "Quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente, l'incidente e l'analisi corrispondenti vengono mostrati qui."
       },
       "emptyOff": {
         "title": "Le notifiche sono disattivate",
         "desc": "AutoObserve registra i risultati degli stream per questa organizzazione ma non apre incidenti. È un amministratore ad attivare le notifiche."
       },
-      "loading": "Caricamento dei risultati notificati…",
-      "loaded": "Risultati notificati caricati",
-      "subtitleWho": "Rilevazioni che hanno aperto un incidente, chi è stato notificato e la relativa analisi.",
+      "loading": "Caricamento incidenti…",
+      "loaded": "Incidenti caricati",
+      "subtitleWho": "Rilevamenti che hanno aperto un incidente, chi è stato notificato e la relativa analisi.",
       "routing": "Configura l'instradamento della reperibilità",
       "started": "Avviato {when}",
-      "openedLater": "Incidente aperto {gap} più tardi"
+      "openedLater": "Incidente aperto {gap} più tardi",
+      "openCovering": "Apri l'altro incidente"
     },
     "issues": {
       "searchPlaceholder": "Cerca cosa è successo o uno stream",
@@ -32241,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Avviato",
         "analysis": "Analisi",
-        "page": "Chi ha ricevuto la notifica"
+        "page": "Chi è stato notificato"
       },
       "count": "Nessun problema | {count} problema | {count} problemi",
       "capNote": "Visualizzazione dei {count} problemi più recenti. Restringi l'intervallo per vedere quelli meno recenti.",
@@ -32255,7 +32322,15 @@
         "unrouted": "Nessuno notificato",
         "failed": "Notifica non riuscita",
         "pending": "Non ancora confermato",
-        "budgeted": "Non notificato: limite giornaliero di notifiche raggiunto"
+        "budgeted": "Non notificato: limite giornaliero di notifiche raggiunto",
+        "covered": "Già notificato",
+        "noSteps": "Non notificato: {team} non ha passaggi per {severity}",
+        "noStepsUnknown": "Non notificato: nessun passaggio di reperibilità",
+        "raiseAcknowledged": "Elevato a {severity}: già preso in carico",
+        "raiseAcknowledgedLater": "Elevato a {severity}: preso in carico",
+        "raiseSending": "Elevato a {severity}: contatto in corso",
+        "raiseSnoozed": "Elevato a {severity}: in pausa",
+        "raiseWaiting": "Elevato a {severity}: nessuno contattato"
       },
       "today": "Oggi",
       "yesterday": "Ieri",
@@ -32299,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Invia notifica alla reperibilità quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente",
-      "description": "Le notifiche vanno al team di reperibilità proprietario del servizio, altrimenti al team predefinito dell'organizzazione. Cali e aumenti nel volume di uno stream vengono mostrati nella home di AutoObserve come rilevamenti e non generano mai notifiche.",
+      "label": "Notifica la reperibilità quando uno stream si ferma o il tasso di errori di un servizio aumenta bruscamente",
+      "description": "Effettua una chiamata telefonica (P1 o P2) quando tutti i dati si interrompono, un'organizzazione smette di inviare dati, 3 o più stream si fermano entro 30 minuti, un avviso utilizza uno stream fermo o gli errori di un servizio aumentano bruscamente.",
+      "descriptionQuiet": "Uno o due altri stream fermati inviano un'email (P3). Le notifiche P2 per gli stream fermati hanno un limite giornaliero e, se più organizzazioni smettono di inviare dati contemporaneamente, non viene inviata alcuna notifica.",
+      "descriptionWho": "La politica di reperibilità di ciascun team può modificare le modalità di contatto. Le notifiche vanno al team di reperibilità proprietario del servizio o, in alternativa, al team predefinito dell'organizzazione. Cali e aumenti del volume di uno stream vengono mostrati nella Home di AutoObserve come rilevazioni e non generano mai notifiche.",
       "routing": "Instradamento della reperibilità",
       "unavailable": "Le notifiche di reperibilità sono disattivate per questo deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32457,8 +32534,8 @@
       "s1": "Esamino i dati che già invii e individuo i servizi al loro interno. Un nuovo servizio compare dopo il mio prossimo controllo; non devi aggiungerlo.",
       "s2Title": "Imparo com'è la normalità",
       "s2": "Imparo quanti dati invia normalmente ogni stream dai suoi 14 giorni di storico. Finché uno stream non ha questo storico, indico che è ancora in fase di apprendimento e non lo valuto.",
-      "s3Title": "Invio notifiche solo quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente",
-      "s3": "Quando uno stream smette di inviare dati o il tasso di errore di un servizio aumenta bruscamente, apro un incidente e, se le notifiche sono attive, notifico il team di reperibilità proprietario del servizio. Cali e aumenti bruschi nel volume di uno stream vengono mostrati come rilevamenti e non generano mai notifiche. Gli eventi minori attendono il riepilogo giornaliero.",
+      "s3Title": "Notifico la reperibilità solo quando uno stream si ferma o il tasso di errori di un servizio aumenta bruscamente",
+      "s3": "Quando uno stream smette di inviare dati o il tasso di errori di un servizio aumenta bruscamente, apro un incidente e, se le notifiche sono attive, notifico il team di reperibilità proprietario del servizio. Per impostazione predefinita, un aumento brusco degli errori o l'arresto di più stream effettua una chiamata telefonica, mentre uno o due stream fermati che nessun avviso utilizza inviano un'email. Cali e aumenti bruschi nel volume di uno stream vengono mostrati come rilevazioni e non generano mai notifiche. Le questioni minori attendono il riepilogo giornaliero.",
       "s4Title": "Dico cos'è successo",
       "s4": "Ogni incidente indica cosa si è interrotto o gli errori di quale servizio sono aumentati e da quando. Con l'analisi AI attiva, include anche la migliore interpretazione del motivo.",
       "s5Title": "Decidi tu cosa cambia",
@@ -35594,9 +35671,36 @@
           "unrouted": "Nessuno è stato notificato: nessun team di reperibilità era proprietario di questo servizio e l'organizzazione non aveva un team predefinito.",
           "failed": "Notifica non riuscita: il servizio di reperibilità non ha accettato la notifica. Apri l'incidente per notificare qualcuno manualmente.",
           "pending": "Notifiche di reperibilità: il servizio di reperibilità non ha ancora confermato la notifica.",
-          "budgeted": "Nessuna notifica inviata: è stato raggiunto il limite giornaliero di notifiche. AutoObserve ha aperto e analizzato questo problema senza inviare notifiche a nessuno."
+          "budgeted": "Nessuna notifica inviata: è stato raggiunto il limite giornaliero di notifiche. AutoObserve ha aperto e analizzato questo problema senza inviare notifiche a nessuno.",
+          "emailed": "Inviata un'email a {team}",
+          "notified": "Notificato {team}",
+          "someTeam": "il team di reperibilità",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} aveva già ricevuto una notifica per queste interruzioni.",
+          "noSteps": "Non notificato: la politica di reperibilità di {team} non ha passaggi per {severity}.",
+          "noStepsUnknown": "Non notificato: la politica di reperibilità non ha passaggi per questa severità.",
+          "raise": {
+            "sentence": "Elevato a {severity}. {what}",
+            "acknowledged": "{team} aveva già preso in carico, quindi nessuno è stato contattato di nuovo.",
+            "acknowledgedLater": "{team} ha preso in carico dopo l'elevazione, prima che la notifica venisse inviata.",
+            "sending": "Contatto {team} in corso.",
+            "snoozedPaged": "A {team} verrà inviata una notifica al termine della pausa.",
+            "snoozedEmailed": "A {team} verrà inviata un'email al termine della pausa.",
+            "snoozedNotified": "{team} riceverà una notifica al termine della pausa.",
+            "waiting": "Nessuno è stato contattato al livello {severity}."
+          },
+          "reason": {
+            "whole_deployment": "non arrivano dati da nessuno stream.",
+            "service_errors": "il tasso di errori è aumentato bruscamente.",
+            "streams_stopped": "{count} stream si è fermato entro 30 minuti. | {count} stream si sono fermati entro 30 minuti.",
+            "org_stopped": "tutti gli stream di questa organizzazione si sono fermati.",
+            "alert_uses": "un avviso abilitato utilizza questo stream. | un avviso abilitato utilizza uno di questi stream.",
+            "alert_unknown": "impossibile verificare se un avviso utilizza questo stream. | impossibile verificare se un avviso utilizza questi stream.",
+            "no_alert_uses": "uno stream si è fermato e nessun avviso lo utilizza. | {count} stream si sono fermati e nessun avviso li utilizza."
+          },
+          "someTeamStart": "Il team di reperibilità"
         },
-        "nextRouting": "Configura l'instradamento della reperibilità in modo che il prossimo incidente notifichi qualcuno.",
+        "nextRouting": "Configura il routing di reperibilità affinché il prossimo incidente notifichi qualcuno.",
         "recoveredAt": "Ripristinato alle {time}.",
         "stream_silence": {
           "headline": "{count} stream hanno smesso di inviare dati",

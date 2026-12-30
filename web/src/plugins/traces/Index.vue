@@ -2232,8 +2232,12 @@ async function extractFields() {
           store.state.zoConfig?.default_fts_keys ?? [],
           store.state.zoConfig?.quick_mode_num_fields,
         ).mode === "fts";
+      // The server also keeps required columns that the saved list omits; uds_schema names them.
       searchObj.data.stream.fieldsInAll = Object.fromEntries(
-        fieldsStoredInAll(stream.schema ?? [], stream.settings?.defined_schema_fields ?? []),
+        fieldsStoredInAll(stream.schema ?? [], [
+          ...(stream.settings?.defined_schema_fields ?? []),
+          ...(stream.uds_schema ?? []).map((field: { name: string }) => field.name),
+        ]),
       );
       // The field list always lists reference_parent_span_id, so the schema says whether it exists.
       searchObj.data.stream.hasParentColumn = (stream.schema ?? []).some(
