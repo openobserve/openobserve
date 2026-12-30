@@ -19,7 +19,7 @@ use config::{
         search::{RawStreams, Request, SearchEventType},
         stream::StreamType,
     },
-    utils::time::is_time_in_limits,
+    utils::time::micros_to_datetime,
 };
 use infra::errors::{Error, ErrorCodes};
 
@@ -189,14 +189,13 @@ pub enum RangeLimit {
     Skip,
 }
 
-/// Refuses a window whose arithmetic could overflow anywhere in the search. [pure]
+/// Refuses a window whose arithmetic could overflow anywhere in the search.
 pub(crate) fn check_window((start_time, end_time): (i64, i64)) -> Result<(), Error> {
-    if is_time_in_limits(start_time) && is_time_in_limits(end_time) {
-        return Ok(());
+    for time in [start_time, end_time] {
+        micros_to_datetime(time)
+            .map_err(|e| Error::ErrorCode(ErrorCodes::InvalidParams(e.to_string())))?;
     }
-    Err(Error::ErrorCode(ErrorCodes::InvalidParams(
-        "start_time or end_time is out of range".to_string(),
-    )))
+    Ok(())
 }
 
 #[cfg(test)]

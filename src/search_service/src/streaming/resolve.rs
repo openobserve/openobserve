@@ -165,6 +165,8 @@ mod tests {
             (i64::MIN, 1),
             (1, i64::MAX),
             (i64::MAX - 900_000_000, i64::MAX),
+            // 2026-12-01 to 2026-12-02 sent in nanoseconds
+            (1_796_083_200_000_000_000, 1_796_169_600_000_000_000),
         ] {
             let req = Request::new("SELECT * FROM logs", start, end);
             let mut input = SearchInput::new("t", "org", StreamType::Logs, req);

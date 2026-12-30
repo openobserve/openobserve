@@ -14,9 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use axum::{Json, extract::Path, response::Response};
-use config::meta::{
-    search::{Request as SearchRequest, Response as SearchResponse},
-    stream::StreamType,
+use config::{
+    meta::{
+        search::{Request as SearchRequest, Response as SearchResponse},
+        stream::StreamType,
+    },
+    utils::time::validate_time_range,
 };
 use futures::{StreamExt, stream};
 use o2_enterprise::enterprise::security::{
@@ -42,10 +45,7 @@ use openobserve_core::{
 use search_service::input::SearchInput;
 
 use super::try_security_allowed;
-use crate::{
-    common::meta::http::HttpResponse as MetaHttpResponse,
-    request::alerts::history::validate_history_range,
-};
+use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const READ_REFUSED: &str = "Threat intel needs the Security permission";
 
@@ -276,7 +276,7 @@ pub async fn guard_intel_list(
 }
 
 fn validate_sweep_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
-    validate_history_range(start_time, end_time)?;
+    validate_time_range(start_time, end_time)?;
     if end_time - start_time > MAX_SWEEP_RANGE_MICROS {
         return Err("time range must be 30 days or less");
     }

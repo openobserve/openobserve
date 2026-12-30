@@ -28,8 +28,6 @@ pub static BASE_TIME: Lazy<DateTime<Utc>> =
 pub static DAY_MICRO_SECS: i64 = 24 * 3600 * 1_000_000;
 pub static HOUR_MICRO_SECS: i64 = 3600 * 1_000_000;
 pub static SECOND_MICRO_SECS: i64 = 1_000_000;
-/// The furthest time a request may ask for, either way from the epoch.
-pub const TIME_LIMIT_MICROS: i64 = i64::MAX / 4;
 
 pub enum HourFormat {
     Zero,
@@ -417,18 +415,16 @@ pub fn parse_interval_to_minutes(s: &str) -> i64 {
     }
 }
 
-/// Whether `time` leaves room to add the length of any window between two such times. [pure]
-pub fn is_time_in_limits(time: i64) -> bool {
-    (-TIME_LIMIT_MICROS..=TIME_LIMIT_MICROS).contains(&time)
-}
-
-/// Rejects a range `file_list` would refuse, so a handler can answer 400 before searching.
+/// Rejects a range a search would refuse, so a handler can answer 400 before searching.
 pub fn validate_time_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
     if start_time <= 0 || end_time <= 0 {
         return Err("start_time and end_time must be positive microsecond timestamps");
     }
     if start_time >= end_time {
         return Err("start_time must be before end_time");
+    }
+    if micros_to_datetime(end_time).is_err() {
+        return Err("end_time is out of range");
     }
     Ok(())
 }
@@ -1041,25 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn test_times_in_limits_never_overflow_a_window() {
-        const LIMIT: i64 = TIME_LIMIT_MICROS;
-        let widest = 2 * LIMIT;
-        assert!(LIMIT.checked_add(widest).is_some() && (-LIMIT).checked_sub(widest).is_some());
-        for (time, fits) in [
-            (0, true),
-            (LIMIT, true),
-            (-LIMIT, true),
-            (LIMIT + 1, false),
-            (-LIMIT - 1, false),
-            (i64::MAX, false),
-            (i64::MIN, false),
-        ] {
-            assert_eq!(is_time_in_limits(time), fits, "{time}");
-        }
-    }
-
-    #[test]
-    fn test_validate_time_range_rejects_what_file_list_refuses() {
+    fn test_validate_time_range_rejects_what_a_search_refuses() {
         let positive = Err("start_time and end_time must be positive microsecond timestamps");
         let ordered = Err("start_time must be before end_time");
         assert_eq!(validate_time_range(0, 10), positive);
@@ -1069,6 +1047,10 @@ mod tests {
         assert_eq!(validate_time_range(10, 10), ordered);
         assert_eq!(validate_time_range(11, 10), ordered);
         assert_eq!(validate_time_range(1, 2), Ok(()));
+        let last = i64::MAX / 1000;
+        assert_eq!(validate_time_range(1, last), Ok(()));
+        let range = Err("end_time is out of range");
+        assert_eq!(validate_time_range(1, last + 1), range);
     }
 
     #[test]

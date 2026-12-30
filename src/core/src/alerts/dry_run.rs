@@ -19,24 +19,27 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_trait::async_trait;
-use config::meta::{
-    alerts::{
-        FrequencyType, Operator, QueryType, TriggerEvalResults,
-        alert::Alert,
-        dispatch::{
-            alert_level_delivery_applies, delivery_success_update, evaluates_through_silence,
-            plan_dispatch, rows_by_group_key, rows_by_series_key,
+use config::{
+    meta::{
+        alerts::{
+            FrequencyType, Operator, QueryType, TriggerEvalResults,
+            alert::Alert,
+            dispatch::{
+                alert_level_delivery_applies, delivery_success_update, evaluates_through_silence,
+                plan_dispatch, rows_by_group_key, rows_by_series_key,
+            },
+            grouping::{ClassifiedGroup, group_key, plan_group_updates},
+            level::{
+                AlertLevel, DeliveryDecision, delivery_decision, is_multi_level,
+                level_for_successful_evaluation, threshold_context,
+            },
+            recovery::{EpisodeInput, apply_episode, hold_firing_cycle, single_row_clear},
+            state::{AlertState, ROLLUP_GROUP_KEY, apply_outcome},
         },
-        grouping::{ClassifiedGroup, group_key, plan_group_updates},
-        level::{
-            AlertLevel, DeliveryDecision, delivery_decision, is_multi_level,
-            level_for_successful_evaluation, threshold_context,
-        },
-        recovery::{EpisodeInput, apply_episode, hold_firing_cycle, single_row_clear},
-        state::{AlertState, ROLLUP_GROUP_KEY, apply_outcome},
+        search::{SearchEventContext, SearchEventType},
+        self_reporting::usage::RunOutcome,
     },
-    search::{SearchEventContext, SearchEventType},
-    self_reporting::usage::RunOutcome,
+    utils::time::micros_to_datetime,
 };
 use futures::StreamExt;
 use serde::Serialize;
@@ -661,20 +664,23 @@ pub fn check_times(
     schedule: &Schedule,
     now: i64,
 ) -> Result<(Vec<i64>, bool), DryRunError> {
-    let fits = config::utils::time::is_time_in_limits;
-    let out_of_range = |what: &str| DryRunError::InvalidSchedule(format!("{what} is out of range"));
+    let check_time = |time: i64| {
+        micros_to_datetime(time)
+            .map(drop)
+            .map_err(|e| DryRunError::InvalidSchedule(e.to_string()))
+    };
     let period = alert.trigger_condition.period.checked_mul(MINUTE_MICROS);
-    if !period.is_some_and(fits) {
-        return Err(out_of_range("period"));
+    if !period.is_some_and(|period| micros_to_datetime(period).is_ok()) {
+        return Err(DryRunError::InvalidSchedule(
+            "period is out of range".to_string(),
+        ));
     }
     let window = window_minutes(alert) * MINUTE_MICROS;
     let given = match schedule {
         Schedule::Times(times) => times.clone(),
         Schedule::Range { start, end, .. } => start.iter().chain(end).copied().collect(),
     };
-    if !given.into_iter().all(fits) {
-        return Err(out_of_range("a check time"));
-    }
+    given.into_iter().try_for_each(check_time)?;
     let mut times = match schedule {
         Schedule::Times(times) => times.clone(),
         Schedule::Range { start, end, step } => {
@@ -694,9 +700,8 @@ pub fn check_times(
     if truncated {
         times.drain(..times.len() - MAX_CHECKS);
     }
-    let first_window = times.first().map(|time| time.checked_sub(window));
-    if !first_window.is_none_or(|start| start.is_some_and(fits)) {
-        return Err(out_of_range("the first check's window"));
+    if let Some(first) = times.first() {
+        check_time(first - window)?;
     }
     Ok((times, truncated))
 }
@@ -1967,7 +1972,7 @@ mod tests {
         refused(&as_scheduled(&long), &Schedule::Times(vec![T0]));
 
         // The furthest times accepted can be evaluated.
-        let limit = config::utils::time::TIME_LIMIT_MICROS;
+        let limit = i64::MAX / 1000;
         let schedule = Schedule::Times(vec![MIN - limit, limit]);
         let (times, _) = check_times(&Alert::default(), &schedule, T0).unwrap();
         let results = times.into_iter().map(|t| (t, count(0, 1.0))).collect();

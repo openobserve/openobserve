@@ -31,7 +31,7 @@ use config::{
     },
     utils::{
         sql::{quote_like_pattern, quote_sql_string},
-        time::now_micros,
+        time::{now_micros, validate_time_range},
     },
 };
 use openobserve_api_common::extractors::Headers;
@@ -55,9 +55,6 @@ use crate::common::{
 const MAX_ALERT_IDS: usize = 500;
 /// Longer id lists become one regex, since each leading-wildcard LIKE is a separate scan.
 const LIKE_PREDICATE_MAX_IDS: usize = 20;
-
-/// Latest accepted end time (9999-12-31); search adds offsets to it and overflows near `i64::MAX`.
-const MAX_END_TIME_MICROS: i64 = 253_402_300_799_999_999;
 
 /// Read after [HISTORY_COLUMNS], each only once the stream has it.
 const ALERT_HISTORY_COLUMNS: [&str; 19] = [
@@ -294,7 +291,7 @@ pub async fn get_alert_history(
     }
 
     // Validate time range
-    if let Err(msg) = validate_history_range(start_time, end_time) {
+    if let Err(msg) = validate_time_range(start_time, end_time) {
         return MetaHttpResponse::bad_request(msg);
     }
 
@@ -1057,7 +1054,7 @@ pub async fn get_all_anomaly_history(
         .start_time
         .unwrap_or_else(|| (Utc::now() - Duration::try_days(7).unwrap()).timestamp_micros());
 
-    if let Err(msg) = validate_history_range(start_time, end_time) {
+    if let Err(msg) = validate_time_range(start_time, end_time) {
         return MetaHttpResponse::bad_request(msg);
     }
 
@@ -1187,15 +1184,6 @@ pub struct AnomalyBulkHistoryQuery {
     pub limit: Option<i64>,
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
-}
-
-/// Like `validate_time_range`, but also rejects end times too large for search to offset.
-pub(crate) fn validate_history_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
-    openobserve_api_common::request::validate_time_range(start_time, end_time)?;
-    if end_time > MAX_END_TIME_MICROS {
-        return Err("end_time is out of range");
-    }
-    Ok(())
 }
 
 /// 503 for a permission-service outage, which is retryable; 500 for any other search failure.
@@ -1425,16 +1413,6 @@ mod tests {
     use svix_ksuid::KsuidLike as _;
 
     use super::*;
-
-    #[test]
-    fn test_validate_history_range_rejects_out_of_range_times() {
-        assert!(validate_history_range(1, MAX_END_TIME_MICROS).is_ok());
-        assert!(validate_history_range(1, i64::MAX).is_err());
-        assert!(validate_history_range(1, MAX_END_TIME_MICROS + 1).is_err());
-        assert!(validate_history_range(i64::MIN, 2).is_err());
-        assert!(validate_history_range(0, 2).is_err());
-        assert!(validate_history_range(5, 5).is_err());
-    }
 
     #[test]
     fn test_parse_alert_ids_accepts_ksuids_and_rejects_others() {
