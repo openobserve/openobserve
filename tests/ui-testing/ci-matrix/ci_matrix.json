@@ -366,6 +366,7 @@
     "browser": "chrome",
     "run_files": [
       "navRailShortScreen.spec.js",
+      "responsiveLayout.spec.js",
       "navRailKeyboard.spec.js",
       "navRailGeometry.spec.js",
       "sanity.spec.js",
@@ -432,6 +433,7 @@
       "logsRefreshCacheDropdown.spec.js",
       "logsSavedFunctionOverwrite.spec.js",
       "logsSearchCancelled.spec.js",
+      "logsRowsNotShown.spec.js",
       "logsVisualizePersistence.spec.js",
       "logspage.spec.js",
       "logsquickmode.spec.js",
@@ -813,7 +815,8 @@
       "slo-crud.spec.js",
       "slo-form-validation.spec.js",
       "slo-required-fields.spec.js",
-      "slo-alert-sli.spec.js"
+      "slo-alert-sli.spec.js",
+      "slo-search-scope.spec.js"
     ],
     "disabled": []
   },

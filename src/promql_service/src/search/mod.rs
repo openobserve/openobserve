@@ -207,9 +207,9 @@ pub async fn search_with(
 
     let trace_id_move = trace_id.to_string();
     let user_email_move = user_email.to_string();
-    let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, kind).await
-    });
+    let search_task =
+        async move { search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, kind).await };
+    let query_task = DATAFUSION_RUNTIME.spawn(search_task.instrument(tracing::Span::current()));
     tokio::pin!(query_task);
 
     // run search in cluster

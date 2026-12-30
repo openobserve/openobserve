@@ -66,7 +66,7 @@ pub async fn clear_prev(id: &str, access_hash: &str) -> Result<bool, errors::Err
 
 /// Revokes every live session of `user_email`; returns how many. [strong]
 pub async fn revoke_all_for_user(user_email: &str, now: i64) -> Result<u64, errors::Error> {
-    revoke_all_for_user_in(get_orm_client_rw().await, user_email, now).await
+    Ok(revoke_all_for_user_in(get_orm_client_rw().await, user_email, now).await?)
 }
 
 /// Inserts the session or replaces the (person, install) one under its old id. [strong: one txn]
@@ -247,11 +247,11 @@ async fn clear_prev_in<C: ConnectionTrait>(
     Ok(cleared > 0)
 }
 
-async fn revoke_all_for_user_in<C: ConnectionTrait>(
+pub(crate) async fn revoke_all_for_user_in<C: ConnectionTrait>(
     conn: &C,
     user_email: &str,
     now: i64,
-) -> Result<u64, errors::Error> {
+) -> Result<u64, sea_orm::DbErr> {
     Ok(Entity::update_many()
         .col_expr(Column::RevokedAt, Expr::value(Some(now)))
         .filter(Column::UserEmail.eq(user_email.to_lowercase()))

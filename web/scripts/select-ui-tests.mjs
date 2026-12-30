@@ -350,14 +350,22 @@ export function select({ repo, base, head }) {
   const outside = new Set(changed.filter((p) => !p.startsWith("web/")));
   const outsideUsers = [];
   const nodesOutside = (c) => showFile(repo, head, c) != null;
+  let repoFiles;
+  const outsideHas = (prefix) => {
+    repoFiles ??= gitText(repo, ["ls-tree", "-r", "-z", "--name-only", head]).split("\0");
+    return [...repoFiles, ...outside].some((x) => x.startsWith(prefix));
+  };
   if (outside.size)
     for (const [f, t] of texts)
       for (const m of t.matchAll(/(["'`])(\.\.?\/[^"'`\s]+)\1/g)) {
         const spec = m[2].replace(/\?(?:raw|inline|url|worker)$/, "");
         const p = posix.join("web", posix.dirname(f), spec);
         if (p === "web" || p.startsWith("web/") || p.startsWith("..")) continue;
-        if (/[*?{[]/.test(spec))
+        if (/[*?{[]/.test(spec)) {
+          // A URL in a test string can look like a glob; one that no repo file can match hides nothing.
+          if (!outsideHas(p.replace(/[^\w./-].*$/, ""))) continue;
           return { ...full(`${f} globs files outside web/: ${m[2]}`), changed };
+        }
         const cands = [p, ...EXTS.map((e) => p + e), ...EXTS.map((e) => `${p}/index${e}`)];
         const hit = cands.find((c) => outside.has(c));
         const code = cands.find((c) => PARSED.test(c) && nodesOutside(c));

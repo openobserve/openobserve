@@ -35,7 +35,14 @@ import type { InsightZone } from "../insight/insightCopy";
 import { SERVICE_ERRORS_KIND, pagedFindingCopy } from "../insight/kindCopy";
 import type { AoSparkMarker, AoSparkPoint } from "./aoSparkline";
 import { usualBetween, type IssueBaseline } from "./issueBaseline";
-import { findingSentence, pageOutcomeCopy } from "./incidentsCopy";
+import {
+  findingSentence,
+  pageContactLine,
+  pageOutcomeCopy,
+  pageRaiseLine,
+  pageTeam,
+  pageUnsentLine,
+} from "./incidentsCopy";
 import { issueWindow, type IssueSeries, type IssueStream, type IssueWindow } from "./issueSeries";
 import { PAGED_LEAD_US } from "../insight/targets/logsTargets";
 import { actorName, durationText, formatWhenZoned } from "./liveCopy";
@@ -51,6 +58,13 @@ export type LiveIssueTab = "overview" | "analysis" | "graph" | "firings" | "acti
 export interface IssueTimelineView {
   entries: TimelineEntry[];
   more: number;
+}
+
+interface SeverityRaise {
+  us: number;
+  from: string;
+  to: string;
+  byAlert: boolean;
 }
 
 interface TimedEntry {
@@ -93,6 +107,8 @@ const VERDICT_OF: Partial<Record<RcaHypothesisStatus, HypothesisVerdict>> = {
 // More stream rows than this read as one line, so a big group never floods the timeline.
 const TIMELINE_GROUP = 3;
 export const TIMELINE_CAP = 8;
+// The on-call service pages within a minute of a raise that nothing holds back.
+const RAISE_PAGE_WAIT_US = 60_000_000;
 export const COMPARISON_CAP = 4;
 // Lanes past this push the team lane out of view, so the rest stay in the blast radius list.
 export const UNFOLD_STREAM_CAP = 6;
@@ -366,6 +382,71 @@ const analysisRunsEntry = (
   };
 };
 
+// The upgrade event also records a put-back after an unrelated alert, which is not a raise.
+const raisesOf = (events: readonly IncidentEvent[]): SeverityRaise[] =>
+  events
+    .filter((e) => e.type === "SeverityUpgrade" && e.timestamp)
+    .map((e) => ({
+      us: e.timestamp,
+      from: String(e.data?.from ?? ""),
+      to: String(e.data?.to ?? ""),
+      byAlert: !!e.data?.alert_id,
+    }))
+    .filter((r) => r.to < r.from)
+    .sort((a, b) => a.us - b.us);
+
+// A joining alert's raise names the alert, so the page's own reason explains only the others.
+const pageRaiseOf = (
+  item: AutoObserveIncidentItem,
+  events: readonly IncidentEvent[],
+): SeverityRaise | undefined =>
+  raisesOf(events).findLast((r) => !r.byAlert && r.to === item.page?.severity);
+
+/** When a raise's page went out well after it, as once a snooze ends; else null. */
+const pageSentLaterUs = (
+  item: AutoObserveIncidentItem,
+  raise: SeverityRaise | undefined,
+): number | null => {
+  const sent = item.page?.raise;
+  return raise && sent?.state === "sent" && sent.at - raise.us > RAISE_PAGE_WAIT_US
+    ? sent.at
+    : null;
+};
+
+const raiseTitle = (t: TranslateFn, raise: SeverityRaise): I18nText =>
+  t("autoobserve.issueLive.timeline.raised", { from: raw(raise.from), to: raw(raise.to) });
+
+/** Under the page line: how the severity rose, or what would still raise it. */
+export const issuePageNote = (
+  t: TranslateFn,
+  zone: InsightZone,
+  item: AutoObserveIncidentItem,
+  events: readonly IncidentEvent[],
+): I18nText | null => {
+  const page = item.page;
+  if (!page) return null;
+  const raise = pageRaiseOf(item, events);
+  if (raise) {
+    const at = (us: number) => clock(usToMs(us), zone, usToMs(item.finding.first_seen_at));
+    return t(
+      page.reason === "streams_stopped"
+        ? "autoobserve.issueLive.page.raisedByStreams"
+        : "autoobserve.issueLive.page.raised",
+      {
+        from: raw(raisesOf(events)[0].from),
+        opened: at(item.incident.created_at),
+        raised: at(raise.us),
+      },
+    );
+  }
+  const mayRise =
+    page.outcome === "paged" &&
+    item.incident.severity === "P3" &&
+    page.reason === "no_alert_uses" &&
+    item.incident.status !== "resolved";
+  return mayRise ? t("autoobserve.issueLive.page.mayRise", { team: pageTeam(t, page) }) : null;
+};
+
 /** Engine and incident events in time order, capped so many events end in "and N more". */
 export const issueTimeline = (
   t: TranslateFn,
@@ -417,6 +498,35 @@ export const issueTimeline = (
     .map((e) => e.timestamp)
     .sort((a, b) => a - b);
   if (runs.length > 1) rows.push(analysisRunsEntry(t, zone, runs, dayMs));
+  const raises = raisesOf(events);
+  const pageRaise = pageRaiseOf(item, events);
+  const sentLater = pageSentLaterUs(item, pageRaise);
+  for (const raise of raises)
+    rows.push({
+      us: raise.us,
+      entry: {
+        at: at(raise.us),
+        title: raiseTitle(t, raise),
+        detail:
+          raise.us === pageRaise?.us && item.page
+            ? pageRaiseLine(t, item.page, item.members?.length ?? 1, sentLater !== null)
+            : raw(""),
+        variant: "warning",
+      },
+    });
+  if (sentLater !== null && item.page)
+    rows.push({
+      us: sentLater,
+      entry: {
+        at: at(sentLater),
+        title: pageOutcomeCopy(t, item.page)?.title ?? t("autoobserve.drawer.notification"),
+        detail: pageContactLine(t, item.page) ?? raw(""),
+        variant: "warning",
+      },
+    });
+  // After a raise the server keeps only the latest contact, so the opening line names none.
+  const openedLine =
+    !raises.length && item.page && !item.page.raise ? pageContactLine(t, item.page) : null;
   for (const event of events) {
     const known = EVENT_ENTRY[event.type];
     if (!known || !event.timestamp) continue;
@@ -429,7 +539,7 @@ export const issueTimeline = (
         title: t(known.key),
         detail: user
           ? t("autoobserve.issueLive.timeline.by", { user: actorName(t, user) })
-          : raw(""),
+          : (event.type === "Created" && openedLine) || raw(""),
         variant: known.variant,
       },
     });
@@ -543,22 +653,51 @@ const teamCards = (
   dayMs: number,
 ): UnfoldCard[] => {
   const openedMs = usToMs(item.incident.created_at);
-  const page = pageOutcomeCopy(t, item.page)?.unfold;
-  // The page goes out as the incident opens, so one card carries both, in the overview's words.
+  const copy = pageOutcomeCopy(t, item.page);
+  const page = copy?.unfold;
+  const pageText = pagedFindingCopy(t, zone, item, openedMs).page?.text;
+  const raise = pageRaiseOf(item, events);
+  const sentLater = pageSentLaterUs(item, raise);
+  // The page goes out as the incident opens, or as it is raised, so one card carries both.
   const cards: UnfoldCard[] = [
     {
       id: "page",
       kind: "outcome",
-      outcome: page?.outcome ?? "open",
+      outcome: (!raise && page?.outcome) || "open",
       lane: null,
       at: String(clock(openedMs, zone, dayMs)),
       minute: minuteOf(item.incident.created_at),
       title: t("autoobserve.issueLive.timeline.opened"),
-      detail: pagedFindingCopy(t, zone, item, openedMs).page?.text,
-      tone: page?.tone ?? "info",
+      detail: raise ? undefined : pageText,
+      tone: (!raise && page?.tone) || "info",
       after: leadId,
     },
   ];
+  if (raise)
+    cards.push({
+      id: "raise",
+      kind: "outcome",
+      outcome: (sentLater === null && page?.outcome) || "open",
+      lane: null,
+      at: String(clock(usToMs(raise.us), zone, dayMs)),
+      minute: minuteOf(raise.us),
+      title: raiseTitle(t, raise),
+      detail:
+        sentLater === null ? ((item.page && pageUnsentLine(t, item.page)) ?? pageText) : undefined,
+      tone: (sentLater === null && page?.tone) || "info",
+    });
+  if (sentLater !== null && copy)
+    cards.push({
+      id: "raise-page",
+      kind: "outcome",
+      outcome: copy.unfold.outcome,
+      lane: null,
+      at: String(clock(usToMs(sentLater), zone, dayMs)),
+      minute: minuteOf(sentLater),
+      title: copy.title,
+      detail: pageText,
+      tone: copy.unfold.tone,
+    });
   for (const event of events) {
     if (!event.timestamp) continue;
     const outcome: UnfoldOutcome | null =
