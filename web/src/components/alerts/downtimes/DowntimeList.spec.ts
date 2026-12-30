@@ -23,6 +23,7 @@ import type { DowntimeListItem, DowntimeListResponse } from "@/services/downtime
 import common from "@/services/common";
 import { queryClient } from "@/composables/query/queryClient";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
+import OTable from "@/lib/core/Table/OTable.vue";
 import analytics from "@/services/product_analytics";
 import stage8 from "@/test/unit/fixtures/serviceVersions/stage8.json";
 
@@ -548,6 +549,67 @@ describe("DowntimeList", () => {
       expect(cell(wrapper, "q3", "schedule")).toBe("Once, 1 h");
       expect(cell(wrapper, "dt-9", "schedule")).toContain("Once ·");
       expect(wrapper.find('[data-test="downtime-list-dt-9-quick-mute"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
+  describe("Schedule, Status and Name columns", () => {
+    const lines = async (overrides: Partial<DowntimeListItem>) => {
+      vi.mocked(downtimes.list).mockResolvedValue(page([row(overrides)]) as never);
+      const wrapper = await mountList();
+      await vi.waitFor(() =>
+        expect(wrapper.find('[data-test="downtime-list-dt-1-schedule"]').exists()).toBe(true),
+      );
+      const spans = wrapper
+        .get('[data-test="downtime-list-dt-1-schedule"]')
+        .findAll("span.truncate")
+        .map((s) => s.text());
+      return { wrapper, spans };
+    };
+    const recurring = {
+      repeat: "daily" as const,
+      starts_at: NOW_MICROS,
+      ends_at: null,
+      timezone: "UTC",
+      start_time_local: "02:00",
+      duration_secs: 3600,
+      weekdays: [],
+    };
+
+    it("puts a one-time window's dates above repeat and timezone", async () => {
+      const { wrapper, spans } = await lines({});
+      expect(spans).toHaveLength(2);
+      expect(spans[0]).toContain(" to ");
+      expect(spans[0]).not.toContain("Once");
+      expect(spans[1]).toBe("Once · UTC");
+      wrapper.unmount();
+    });
+
+    it.each([
+      [recurring, "Daily · UTC"],
+      [{ ...recurring, repeat: "weekly" as const, weekdays: [1] }, "Weekly on Mon · UTC"],
+    ])("puts a recurring time and duration above its repeat", async (schedule, second) => {
+      const { wrapper, spans } = await lines({ schedule });
+      expect(spans).toEqual(["02:00 for 1 h", second]);
+      wrapper.unmount();
+    });
+
+    it("anchors the schedule tooltip to both lines", async () => {
+      const { wrapper } = await lines({});
+      const block = wrapper.get('[data-test="downtime-list-dt-1-schedule"]');
+      expect(block.attributes("data-o-tooltip-trigger")).toBeDefined();
+      expect(block.find("span.truncate[data-o-tooltip-trigger]").exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("sizes Status for its longest chip and keeps Name at 260 on desktop", async () => {
+      const { wrapper } = await lines({});
+      const columns = wrapper.findComponent(OTable).props("columns") as {
+        id: string;
+        size?: number;
+      }[];
+      const size = (id: string) => columns.find((c) => c.id === id)?.size;
+      expect([size("name"), size("status"), size("schedule")]).toEqual([260, 195, 240]);
       wrapper.unmount();
     });
   });

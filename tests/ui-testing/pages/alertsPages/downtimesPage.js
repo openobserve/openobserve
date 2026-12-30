@@ -70,6 +70,7 @@ export class DowntimesPage {
     this.detailNotificationsEmpty = '[data-test="downtime-detail-notifications-empty"]';
     this.detailNotFound = '[data-test="downtime-detail-not-found"]';
     this.detailMuteHour = '[data-test="downtime-detail-mute-hour"]';
+    this.editNotFound = '[data-test="add-downtime-not-found"]';
     this.detailSendTest = '[data-test="downtime-detail-send-test"]';
     this.detailSendTestConfirm = '[data-test="downtime-detail-send-test-confirm"]';
     this.detailEndNow = '[data-test="downtime-detail-end-now"]';
@@ -694,6 +695,24 @@ export class DowntimesPage {
 
   async muteForHourFromDetail() {
     await this.page.locator(this.detailMuteHour).click();
+  }
+
+  async expectMuteForHourLabel(text) {
+    await expect(this.page.locator(this.detailMuteHour)).toHaveText(text);
+  }
+
+  async expectConfirmContains(text) {
+    await expect(this.page.locator(this.confirmDialog).filter({ visible: true })).toContainText(text);
+  }
+
+  async gotoEditMissing(id, folderId) {
+    await this.page.goto(`/web/downtimes/${id}/edit?org_identifier=${ORG()}&folder=${folderId}`);
+    await expect(this.page.locator(this.editNotFound)).toBeVisible({ timeout: 30000 });
+  }
+
+  async expectNoEditForm() {
+    await expect(this.page.locator(this.addRoot)).toHaveCount(0);
+    await expect(this.page.locator(this.saveBtn)).toHaveCount(0);
   }
 
   async expectNoMuteForHour() {

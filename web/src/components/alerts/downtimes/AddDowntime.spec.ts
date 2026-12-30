@@ -426,7 +426,13 @@ describe("AddDowntime", () => {
         show_banner: true,
         version: 1,
         status: "scheduled",
-        affected: { alerts: [], anomalies: [], synthetics: [], slos: [] },
+        affected: {
+          alerts: [],
+          resolved_at_fire_time: [],
+          anomalies: [],
+          synthetics: [],
+          slos: [],
+        },
       },
     } as any);
     vi.mocked(downtimes.update).mockReset();
@@ -597,7 +603,7 @@ describe("AddDowntime", () => {
       matched_anomalies: 0,
       matched_synthetics: 0,
       matched_slos: 0,
-      affected: { alerts: [], anomalies: [], synthetics: [], slos: [] },
+      affected: { alerts: [], resolved_at_fire_time: [], anomalies: [], synthetics: [], slos: [] },
     });
     vi.mocked(downtimes.get).mockResolvedValue({ data: stored(3, "Mine") } as any);
     vi.mocked(downtimes.update).mockReset();
@@ -671,7 +677,7 @@ describe("AddDowntime", () => {
       matched_anomalies: 0,
       matched_synthetics: 0,
       matched_slos: 0,
-      affected: { alerts: [], anomalies: [], synthetics: [], slos: [] },
+      affected: { alerts: [], resolved_at_fire_time: [], anomalies: [], synthetics: [], slos: [] },
     });
 
     const mountEdit = async (row = scopedRow()) => {
@@ -815,7 +821,7 @@ describe("AddDowntime", () => {
       matched_anomalies: 0,
       matched_synthetics: 0,
       matched_slos: 0,
-      affected: { alerts: [], anomalies: [], synthetics: [], slos: [] },
+      affected: { alerts: [], resolved_at_fire_time: [], anomalies: [], synthetics: [], slos: [] },
     });
     const open = async (row: ReturnType<typeof started>) => {
       queryClient.clear();

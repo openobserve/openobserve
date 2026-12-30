@@ -1,6 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import store from "@/test/unit/helpers/store";
@@ -441,6 +441,26 @@ describe("DowntimeList row actions", () => {
       el.getAttribute("data-test")!.replace("downtime-list-", "").replace("-actions", ""),
     );
     expect(order).toEqual(["active", "scheduled", "ended", "early", "cancelled"]);
+    wrapper.unmount();
+  });
+});
+
+describe("DowntimeList below md", () => {
+  afterEach(() => {
+    viewport.mobile = false;
+  });
+
+  it("narrows Name to 150 and keeps Status at 195", async () => {
+    viewport.mobile = true;
+    queryClient.clear();
+    vi.mocked(downtimes.list).mockResolvedValue({ data: { items: ROWS, total: 5 } } as never);
+    const wrapper = await mountList();
+    const columns = wrapper.findComponent(OTable).props("columns") as {
+      id: string;
+      size?: number;
+    }[];
+    expect(columns.find((c) => c.id === "name")?.size).toBe(150);
+    expect(columns.find((c) => c.id === "status")?.size).toBe(195);
     wrapper.unmount();
   });
 });

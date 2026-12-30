@@ -262,11 +262,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </span>
                 </span>
                 <span
-                  v-else
+                  v-else-if="isQuickMute(row)"
                   class="text-text-body truncate text-xs"
                   :data-test="`downtime-list-${row.id}-schedule`"
                   >{{ scheduleText(row) }}</span
                 >
+                <span
+                  v-else
+                  class="flex min-w-0 flex-col text-xs"
+                  :data-test="`downtime-list-${row.id}-schedule`"
+                >
+                  <!-- First child, so it anchors to the whole block rather than the line before it. -->
+                  <OTooltip :content="scheduleText(row)" />
+                  <template v-for="lines in [scheduleLines(row.schedule, t)]" :key="lines.when">
+                    <span class="text-text-body truncate">{{ lines.when }}</span>
+                    <span class="text-text-secondary truncate">{{ lines.repeat }}</span>
+                  </template>
+                </span>
               </template>
 
               <template #cell-when="{ row }">
@@ -635,7 +647,7 @@ import { getFoldersListByType } from "@/utils/commons";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
 import { useToast } from "@/lib/feedback/Toast/useToast";
-import { formatDuration, scheduleSentence } from "@/utils/downtimes/schedule";
+import { formatDuration, scheduleLines, scheduleSentence } from "@/utils/downtimes/schedule";
 import { endTimeText, endedOnClear, isQuickMute } from "@/utils/downtimes/quickMute";
 import type { FolderNameFn } from "@/utils/downtimes/targetSummary";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -1013,7 +1025,7 @@ const columns = computed<OTableColumnDef<DowntimeListItem>[]>(() => [
     accessorKey: "name",
     header: t("alerts.downtimes.columns.name"),
     sortable: true,
-    size: 260,
+    size: isMobile.value ? 150 : 260,
     minSize: 150,
     meta: { isName: true, flex: true },
   },
@@ -1023,7 +1035,7 @@ const columns = computed<OTableColumnDef<DowntimeListItem>[]>(() => [
     header: t("alerts.downtimes.columns.status"),
     cell: " ",
     sortable: true,
-    size: 110,
+    size: 195,
   },
   {
     id: "targets",
@@ -1038,7 +1050,7 @@ const columns = computed<OTableColumnDef<DowntimeListItem>[]>(() => [
     header: t("alerts.downtimes.columns.schedule"),
     cell: " ",
     hideable: true,
-    size: 150,
+    size: 240,
   },
   {
     id: "when",

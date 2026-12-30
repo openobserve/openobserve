@@ -88,6 +88,7 @@ export function targetPhrase(
   conditionText: string | null,
   t: TranslateFn,
   folderName?: FolderNameFn,
+  itemNames?: I18nText,
 ): I18nText {
   const parts: string[] = [t(NOUN_KEYS[target.module])];
   const folders = folderPhrase(target, t, folderName);
@@ -98,7 +99,9 @@ export function targetPhrase(
   if (target.tags?.length) {
     parts.push(t("alerts.downtimes.sentence.tagged", { tags: target.tags.join(", ") }));
   }
-  if (target.ids?.length) {
+  if (itemNames) {
+    parts.push(t("alerts.downtimes.sentence.namedItems", { names: itemNames }));
+  } else if (target.ids?.length) {
     parts.push(
       t("alerts.downtimes.sentence.named", { count: target.ids.length }, target.ids.length),
     );
@@ -114,19 +117,48 @@ export function incidentsLine(targets: DowntimeTarget[], t: TranslateFn): I18nTe
     : t("alerts.downtimes.summaryPane.mutedIncidents");
 }
 
-const sloClause = (
+/** What the downtime does to SLO scores, including that it does nothing to them. */
+export function sloClause(
   targets: DowntimeTarget[],
   conditionText: string | null,
   t: TranslateFn,
   folderName?: FolderNameFn,
-): I18nText => {
+  itemNames?: I18nText,
+): I18nText {
   const slo = targets.find((tg) => tg.module === "slos");
   if (!slo) return t("alerts.downtimes.sentence.sloUnchanged");
-  const slos = targetPhrase(slo, conditionText, t, folderName);
+  const slos = targetPhrase(slo, conditionText, t, folderName, itemNames);
   return slo.slo_mode === "count_as_good"
     ? t("alerts.downtimes.sentence.sloAsGood", { slos })
     : t("alerts.downtimes.sentence.sloExcluded", { slos });
+}
+
+const conditionTree = (
+  c: DimensionCondition,
+  t: TranslateFn,
+  valueLabel?: ValueLabelFn,
+): string => {
+  if (c.type === "pair") return `${c.key}${c.operator}${valueLabel?.(c.key, c.value) ?? c.value}`;
+  const joiner =
+    c.op === "and"
+      ? t("alerts.downtimes.sentence.conditionAnd")
+      : t("alerts.downtimes.sentence.conditionOr");
+  return c.items
+    .map((item) => {
+      const text = conditionTree(item, t, valueLabel);
+      return item.type === "group" && item.items.length > 1 ? `(${text})` : text;
+    })
+    .join(` ${joiner} `);
 };
+
+/** Every key, operator and value: a count like "2 hosts" hides which ones a confirmation covers. */
+export function fullConditionText(
+  condition: DimensionCondition | undefined | null,
+  t: TranslateFn,
+  valueLabel?: ValueLabelFn,
+): string | null {
+  return condition ? conditionTree(condition, t, valueLabel) : null;
+}
 
 /** A row still being typed says nothing yet, so it is left out of the sentence. */
 export function completePairs(

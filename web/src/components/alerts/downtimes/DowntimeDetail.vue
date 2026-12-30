@@ -56,9 +56,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="outline"
         size="sm"
         icon-left="notifications-paused"
-        :loading="muteMutation.isPending.value"
+        :loading="muting"
         data-test="downtime-detail-mute-hour"
-        @click="muteForHour"
+        @click="askMute"
       >
         {{ t("alerts.downtimes.actions.muteForHour") }}
       </OButton>
@@ -108,27 +108,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <OContent class="flex min-h-0 flex-1 flex-col gap-4 overflow-auto py-3">
       <div v-if="!downtime" class="relative min-h-40" data-test="downtime-detail-loading">
-        <OAccessLock
-          v-if="forbidden"
-          :denials="detailDenials"
-          data-test="downtime-detail-forbidden"
-        />
-        <OEmptyState
-          v-else-if="notFound"
-          size="block"
-          illustration="no-results"
-          :title="t('alerts.downtimes.detail.notFoundTitle')"
-          :description="t('alerts.downtimes.detail.notFoundDescription')"
-          :action-label="t('alerts.downtimes.detail.backToList')"
-          data-test="downtime-detail-not-found"
-          @action="goBack"
-        />
-        <OEmptyState
-          v-else-if="detailQuery.isError.value"
-          preset="load-error"
-          size="block"
-          data-test="downtime-detail-error"
-          @action="detailQuery.refetch()"
+        <DowntimeLoadError
+          v-if="detailQuery.isError.value"
+          :error="detailQuery.error.value"
+          test-prefix="downtime-detail"
+          @retry="detailQuery.refetch()"
+          @back="goBack"
         />
         <OInnerLoading v-else :showing="detailQuery.isPending.value" size="sm" />
       </div>
@@ -402,6 +387,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @update:cancel="testConfirmOpen = false"
     />
 
+    <ConfirmDialog
+      v-model="muteOpen"
+      :title="t('alerts.downtimes.detail.newHourTitle')"
+      :message="muteMessage"
+      :ok-label="t('alerts.downtimes.detail.newHourConfirm')"
+      :cancel-label="t('common.cancel')"
+      @update:ok="muteForHour"
+      @update:cancel="muteOpen = false"
+    />
+
     <ExtendDowntimeDialog
       v-model:open="extendOpen"
       :downtime="downtime"
@@ -411,7 +406,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
@@ -427,16 +422,22 @@ import {
   quickMuteMutation,
 } from "@/services/downtimes.queries";
 import type {
+  AlertGroupRef,
+  DowntimeDetail,
   DowntimeNotificationLogEntry,
+  DowntimeTarget,
   NotificationEvent,
   PreviewMatch,
   TargetModule,
 } from "@/services/downtimes";
 import { destinationsQuery } from "@/services/alert_destination.queries";
-import { failedRequests, viewDenial } from "@/composables/useAccessStore";
-import OAccessLock from "@/components/access/OAccessLock.vue";
 import { sendDowntimeTestMutation } from "@/services/downtimes.queries";
-import { notifySentence } from "@/utils/downtimes/summary";
+import {
+  fullConditionText,
+  notifySentence,
+  sloClause,
+  targetPhrase,
+} from "@/utils/downtimes/summary";
 import { sentTemplatesText } from "@/utils/alerts/notificationKinds";
 import type { TestDestination } from "@/utils/downtimes/notifyTest";
 import { useToast } from "@/lib/feedback/Toast/useToast";
@@ -451,6 +452,7 @@ import {
 import {
   MODULE_LABEL_KEYS,
   MODULE_ORDER,
+  alertGroupChips,
   conditionSummary,
   sortedTargets,
   targetSummary,
@@ -473,6 +475,7 @@ import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import DowntimeScheduleBand from "./DowntimeScheduleBand.vue";
+import DowntimeLoadError from "./DowntimeLoadError.vue";
 import ExtendDowntimeDialog from "./ExtendDowntimeDialog.vue";
 import ExtendDowntimeMenu from "./ExtendDowntimeMenu.vue";
 import { useExtendDowntime } from "@/composables/downtimes/useExtendDowntime";
@@ -518,16 +521,6 @@ useListBoundaryRefetch(
   () => detailQuery.dataUpdatedAt.value,
   () => detailQuery.refetch(),
 );
-const errorStatus = computed(() => {
-  const e = detailQuery.error.value as { status?: number; response?: { status?: number } } | null;
-  return e?.response?.status ?? e?.status;
-});
-const forbidden = computed(() => errorStatus.value === 403);
-const detailDenials = computed(() => [
-  viewDenial("downtimes", "get", failedRequests(detailQuery.error.value)),
-]);
-const notFound = computed(() => errorStatus.value === 404);
-
 const downtimeFolders = useQuery(() =>
   Object.assign(foldersQuery(orgId.value, "downtimes"), { enabled: !!orgId.value }),
 );
@@ -872,10 +865,92 @@ const confirmCancel = async () => {
   }
 };
 
+const MAX_NAMED_ITEMS = 3;
+
+const namesById = (d: DowntimeDetail, module: TargetModule) => {
+  const rows = d.affected?.[AFFECTED_KEYS[module]] ?? [];
+  const atFireTime = module === "alerts" ? (d.affected?.resolved_at_fire_time ?? []) : [];
+  return new Map([...rows, ...atFireTime].map((r) => [r.id, r.name]));
+};
+
+const listedNames = (d: DowntimeDetail, tg: DowntimeTarget): I18nText | undefined => {
+  const ids = tg.ids ?? [];
+  const byId = namesById(d, tg.module);
+  const names = ids.flatMap((itemId) => byId.get(itemId) ?? []);
+  if (!names.length) return undefined;
+  const shown = names.slice(0, MAX_NAMED_ITEMS);
+  const rest = ids.length - shown.length;
+  return rest > 0
+    ? t("alerts.downtimes.detail.newHourMore", { names: shown.join(", "), count: rest })
+    : raw(shown.join(", "));
+};
+
+const groupsByAlert = (d: DowntimeDetail) => {
+  const byAlert = new Map<string, AlertGroupRef[]>();
+  for (const g of d.alert_groups ?? []) {
+    byAlert.set(g.alert_id, [...(byAlert.get(g.alert_id) ?? []), g]);
+  }
+  const alertNames = namesById(d, "alerts");
+  return [...byAlert]
+    .map(([alertId, refs]) =>
+      t("alerts.downtimes.sentence.alertGroups", {
+        alert: alertNames.get(alertId) ?? alertId,
+        groups: alertGroupChips(refs, t)
+          .map((g) => g.label)
+          .join("; "),
+      }),
+    )
+    .join(", ");
+};
+
+// What the new window does: who stops notifying (SLOs never do), then what happens to SLO scores.
+const muteEffect = (d: DowntimeDetail) => {
+  const condition = fullConditionText(d.condition, t, valueLabel.value);
+  const groups = groupsByAlert(d);
+  const targets = sortedTargets(d.targets);
+  const notifying = targets.filter((tg) => tg.module !== "slos");
+  const listed = new Map(notifying.map((tg) => [tg, listedNames(d, tg)]));
+  const who = notifying.map((tg) => {
+    const phrase = targetPhrase(tg, condition, t, targetFolderName, listed.get(tg));
+    return tg.module === "alerts" && groups
+      ? `${phrase} ${t("alerts.downtimes.sentence.onlyGroups", { groups })}`
+      : phrase;
+  });
+  const slo = targets.find((tg) => tg.module === "slos");
+  const scores = sloClause(targets, condition, t, targetFolderName, slo && listedNames(d, slo));
+  if (!who.length) return scores;
+  // A list of names holds commas, so the modules need a stronger separator.
+  const separator = groups || notifying.some((tg) => listed.get(tg)) ? "; " : ", ";
+  const stops = t("alerts.downtimes.detail.newHourStops", { targets: who.join(separator) });
+  return raw(`${stops} ${scores}`);
+};
+
+const muteOpen = ref(false);
+const muteMessage = ref<I18nText>(raw(""));
+const muting = ref(false);
+// The row the question described; a refetch or a route change must not swap what gets created.
+const muteSource = shallowRef<DowntimeDetail | null>(null);
+const askMute = () => {
+  const d = downtime.value;
+  if (!d || muting.value) return;
+  muteSource.value = d;
+  muteMessage.value = t("alerts.downtimes.detail.newHourMessage", {
+    name: t("alerts.downtimes.detail.muteHourName", { name: d.name }),
+    effect: muteEffect(d),
+  });
+  muteOpen.value = true;
+};
+watch([id, orgId], () => {
+  muteOpen.value = false;
+  muteSource.value = null;
+});
+
 // A one-time window with the same scope, for the hour from now; an active or scheduled row has Extend and Edit.
 const muteForHour = async () => {
-  const d = downtime.value;
-  if (!d) return;
+  const d = muteSource.value;
+  // A local flag: the mutation's pending state lands a tick late, so a second press would slip through.
+  if (!d || muting.value) return;
+  muting.value = true;
   const startsAt = Math.round(serverNowMs()) * 1000;
   try {
     await muteMutation.mutateAsync({
@@ -903,6 +978,8 @@ const muteForHour = async () => {
       variant: "error",
       message: raw(err?.response?.data?.message) || t("toastMessages.downtimes.muteFailed"),
     });
+  } finally {
+    muting.value = false;
   }
 };
 </script>

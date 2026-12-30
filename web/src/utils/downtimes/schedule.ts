@@ -275,6 +275,43 @@ export function scheduleSentence(s: DowntimeSchedule, t: TranslateFn, locale?: s
     : t("alerts.downtimes.schedule.weeklySentence", params);
 }
 
+/** `scheduleSentence` as two list lines: when it mutes, then how often and in which zone. */
+export function scheduleLines(
+  s: DowntimeSchedule,
+  t: TranslateFn,
+  locale?: string,
+): { when: I18nText; repeat: I18nText } {
+  const zone = canonicalTimezone(s.timezone);
+  if (s.repeat === "none") {
+    const from = utcMicrosToLocal(s.starts_at, s.timezone);
+    const to = s.ends_at ? utcMicrosToLocal(s.ends_at, s.timezone) : null;
+    let end = "";
+    if (s.ends_at && to) {
+      end = to.date === from.date ? to.time : formatWindowTime(s.ends_at, s.timezone, locale);
+    }
+    return {
+      when: t("alerts.downtimes.schedule.onceRange", {
+        start: formatWindowTime(s.starts_at, s.timezone, locale),
+        end,
+      }),
+      repeat: t("alerts.downtimes.schedule.onceZone", { zone }),
+    };
+  }
+  return {
+    when: t("alerts.downtimes.schedule.timeFor", {
+      time: s.start_time_local ?? "",
+      duration: formatDuration(s.duration_secs, t),
+    }),
+    repeat:
+      s.repeat === "daily"
+        ? t("alerts.downtimes.schedule.dailyZone", { zone })
+        : t("alerts.downtimes.schedule.weeklyZone", {
+            days: weekdayNames(s.weekdays, locale),
+            zone,
+          }),
+  };
+}
+
 /** A `yyyy-MM-dd` day with weekday and year, e.g. `Thu, Sep 17, 2026` in en-US. */
 export function formatDay(ymd: string, locale?: string): string {
   const [y, m, d] = ymd.split("-").map(Number);

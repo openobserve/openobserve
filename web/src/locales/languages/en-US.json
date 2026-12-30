@@ -14739,7 +14739,12 @@
         "weeklySentence": "Weekly on {days} · {time} for {duration} · {zone}",
         "fromNoEnd": "{schedule}, from {start} with no end date",
         "fromUntil": "{schedule}, from {start} until {until}",
-        "onceFor": "Once, {duration}"
+        "onceFor": "Once, {duration}",
+        "onceRange": "{start} to {end}",
+        "onceZone": "Once · {zone}",
+        "timeFor": "{time} for {duration}",
+        "dailyZone": "Daily · {zone}",
+        "weeklyZone": "Weekly on {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Removing this alert also removes the group limit. Use Mute all groups to confirm.",
@@ -14849,7 +14854,7 @@
         "cancel": "Cancel downtime",
         "delete": "Delete",
         "more": "More actions",
-        "muteForHour": "Mute now for 1 h",
+        "muteForHour": "New 1 h downtime",
         "extend": "Extend"
       },
       "confirmCancel": {
@@ -14928,6 +14933,11 @@
           "synthetics": "synthetics checks",
           "slos": "SLOs"
         },
+        "namedItems": "limited to {names}",
+        "onlyGroups": "with these alert groups only: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "AND",
+        "conditionOr": "OR",
         "whenOnce": "Once, from {start} to {end} {zone}",
         "whenDaily": "Every day at {time} {zone}, for {duration}",
         "whenWeekly": "Every {days} at {time} {zone}, for {duration}",
@@ -15085,6 +15095,11 @@
         "wouldHaveNotified": "Would have notified",
         "noSuppressed": "Nothing has been suppressed yet",
         "muteHourName": "{name} · mute 1 h",
+        "newHourTitle": "Create a 1 h downtime?",
+        "newHourMessage": "A new downtime \"{name}\" will be created. {effect} It sends no notifications of its own and shows no banner.",
+        "newHourStops": "For 1 hour from when you confirm, {targets} stop notifying.",
+        "newHourMore": "{names} +{count} more",
+        "newHourConfirm": "Create downtime",
         "notFoundTitle": "Downtime not found",
         "notFoundDescription": "It may have been deleted, or the link points to another organization.",
         "backToList": "Back to downtimes"

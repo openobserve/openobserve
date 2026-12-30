@@ -19,6 +19,7 @@ import { h, nextTick } from "vue";
 import { RouterView, createMemoryHistory, createRouter, type Router } from "vue-router";
 import store from "@/test/unit/helpers/store";
 import downtimes from "@/services/downtimes";
+import { downtimeDetailQuery } from "@/services/downtimes.queries";
 import common from "@/services/common";
 import { queryClient } from "@/composables/query/queryClient";
 import OForm from "@/lib/forms/Form/OForm.vue";
@@ -109,7 +110,7 @@ const stored = (version: number) => ({
   matched_anomalies: 0,
   matched_synthetics: 0,
   matched_slos: 0,
-  affected: { alerts: [], anomalies: [], synthetics: [], slos: [] },
+  affected: { alerts: [], resolved_at_fire_time: [], anomalies: [], synthetics: [], slos: [] },
 });
 
 const newScope: EditorDraftScope = {
@@ -458,12 +459,115 @@ describe("AddDowntime drafts", () => {
       expect(reasonValue()).toBe("Saved reason");
     });
 
-    it.each([403, 404])("unlocks when the downtime fails to load with %i", async (status) => {
+    const expectNoForm = () => {
+      expect(byTest("add-downtime-save")).toBeNull();
+      expect(byTest("add-downtime-form-body")).toBeNull();
+      expect(byTest("add-downtime-mute-all-dialog")).toBeNull();
+      expect(byTest("editor-draft-restore-dialog")).toBeNull();
+    };
+
+    it.each([
+      [403, "add-downtime-forbidden"],
+      [404, "add-downtime-not-found"],
+      [500, "add-downtime-error"],
+    ])("shows no form and no Save when an edit fails to load with %i", async (status, state) => {
       const row = holdRow();
       await mountEdit();
       expectLocked();
       row.reject({ response: { status } });
+      await vi.waitFor(() => expect(byTest(state)).not.toBeNull());
+      expectNoForm();
+    });
+
+    it.each([
+      [403, "add-downtime-forbidden"],
+      [404, "add-downtime-not-found"],
+      [500, "add-downtime-error"],
+    ])("shows no form when a duplicate source fails with %i", async (status, state) => {
+      vi.mocked(downtimes.get).mockRejectedValue({ response: { status } });
+      await mountDuplicate();
+      await vi.waitFor(() => expect(byTest(state)).not.toBeNull());
+      expectNoForm();
+      window.dispatchEvent(new Event("pagehide"));
+      expect(readEditorDraft({ ...newScope, variant: "clone:d1" })).toBeNull();
+      expect(readEditorDraft(newScope)).toBeNull();
+    });
+
+    it("keeps a stored edit draft and writes nothing when the load fails with 500", async () => {
+      writeEditorDraft(editScope, { data: { ...defaultDowntimeValues(Date.now(), "UTC") } });
+      const before = readEditorDraft(editScope);
+      vi.mocked(downtimes.get).mockRejectedValue({ response: { status: 500 } });
+      await mountEdit();
+      await vi.waitFor(() => expect(byTest("add-downtime-error")).not.toBeNull());
+      window.dispatchEvent(new Event("pagehide"));
+      expectNoForm();
+      expect(readEditorDraft(editScope)).toEqual(before);
+    });
+
+    it("Retry loads the row into the form", async () => {
+      vi.mocked(downtimes.get).mockRejectedValueOnce({ response: { status: 500 } });
+      await mountEdit();
+      await vi.waitFor(() => expect(byTest("add-downtime-error")).not.toBeNull());
+      byTest("add-downtime-error")!.querySelector<HTMLElement>("button")!.click();
+      await vi.waitFor(() => expect(byTest("add-downtime-form-body")).not.toBeNull());
       await vi.waitFor(expectUnlocked);
+      expect(form().state.values).toMatchObject({ name: "Nightly deploy" });
+    });
+
+    it("keeps a loaded form when a later fetch fails", async () => {
+      await mountEdit();
+      vi.mocked(downtimes.get).mockRejectedValue({ response: { status: 500 } });
+      await queryClient.invalidateQueries();
+      await flushPromises();
+      const { queryKey } = downtimeDetailQuery("default", "d1");
+      expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+      expect(byTest("add-downtime-error")).toBeNull();
+      expectUnlocked();
+    });
+
+    it("drops the form of a cached row that now answers 404", async () => {
+      await mountEdit();
+      vi.mocked(downtimes.get).mockRejectedValue({ response: { status: 404 } });
+      void queryClient.invalidateQueries();
+      await vi.waitFor(() => expect(byTest("add-downtime-not-found")).not.toBeNull());
+      expectNoForm();
+    });
+
+    it("keeps a loaded duplicate when its source now answers 404", async () => {
+      await mountDuplicate();
+      await vi.waitFor(expectUnlocked);
+      vi.mocked(downtimes.get).mockRejectedValue({ response: { status: 404 } });
+      await queryClient.invalidateQueries();
+      await flushPromises();
+      const { queryKey } = downtimeDetailQuery("default", "d1");
+      expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+      expect(byTest("add-downtime-not-found")).toBeNull();
+      expectUnlocked();
+    });
+
+    it("still asks before leaving a dirty edit whose row now answers 404", async () => {
+      await mountEdit();
+      await typeReason("Half typed");
+      vi.mocked(downtimes.get).mockRejectedValue({ response: { status: 404 } });
+      await queryClient.invalidateQueries();
+      await vi.waitFor(() => expect(byTest("add-downtime-not-found")).not.toBeNull());
+      click("add-downtime-back");
+      await flushPromises();
+      clickLeave("o-dialog-neutral-btn");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("downtimes"));
+    });
+
+    it("Back from a failed load returns to the folder in the URL", async () => {
+      vi.mocked(downtimes.get).mockRejectedValue({ response: { status: 404 } });
+      await mountAt({
+        name: "editDowntime",
+        params: { id: "d1" },
+        query: { org_identifier: "default", folder: "ops" },
+      });
+      await vi.waitFor(() => expect(byTest("add-downtime-not-found")).not.toBeNull());
+      click("add-downtime-back");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("downtimes"));
+      expect(router.currentRoute.value.query.folder).toBe("ops");
     });
 
     it("does not lock a loaded form while it is fetched again", async () => {

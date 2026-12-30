@@ -11,6 +11,7 @@ import {
   parseDuration,
   producesWindow,
   recentWindows,
+  scheduleLines,
   scheduleSentence,
   scheduleWithBounds,
   utcMicrosToLocal,
@@ -278,6 +279,51 @@ describe("a series that starts later", () => {
     };
     expect(producesWindow(sundayOnly)).toBe(false);
     expect(producesWindow({ ...sundayOnly, ends_at: micros("2026-09-27T21:59:00Z") })).toBe(true);
+  });
+});
+
+describe("scheduleLines", () => {
+  it("splits a weekly rule into its time and its repeat", () => {
+    expect(scheduleLines(weekly, gt, "en-US")).toEqual({
+      when: "02:00 for 1 h 30 min",
+      repeat: "Weekly on Sun · Europe/Berlin",
+    });
+  });
+
+  it("splits a daily rule", () => {
+    expect(scheduleLines({ ...weekly, repeat: "daily", weekdays: [] }, gt, "en-US")).toEqual({
+      when: "02:00 for 1 h 30 min",
+      repeat: "Daily · Europe/Berlin",
+    });
+  });
+
+  it("shows the date once when a window starts and ends on the same day", () => {
+    const once: DowntimeSchedule = {
+      repeat: "none",
+      starts_at: micros("2026-09-17T14:10:00Z"),
+      ends_at: micros("2026-09-17T16:10:00Z"),
+      timezone: "UTC",
+      duration_secs: 7200,
+      weekdays: [],
+    };
+    expect(scheduleLines(once, gt, "en-US")).toEqual({
+      when: "Thu 17 Sep, 14:10 to 16:10",
+      repeat: "Once · UTC",
+    });
+  });
+});
+
+describe("scheduleLines across days", () => {
+  it("keeps both dates when the days differ in the schedule's zone only", () => {
+    const once: DowntimeSchedule = {
+      repeat: "none",
+      starts_at: micros("2026-09-17T18:00:00Z"),
+      ends_at: micros("2026-09-17T19:00:00Z"),
+      timezone: "Asia/Kolkata",
+      duration_secs: 3600,
+      weekdays: [],
+    };
+    expect(scheduleLines(once, gt, "en-US").when).toBe("Thu 17 Sep, 23:30 to Fri 18 Sep, 00:30");
   });
 });
 

@@ -158,6 +158,7 @@ export interface PreviewMatch {
 
 export interface DowntimeAffected {
   alerts: PreviewMatch[];
+  resolved_at_fire_time: PreviewMatch[];
   anomalies: PreviewMatch[];
   synthetics: PreviewMatch[];
   slos: PreviewMatch[];
