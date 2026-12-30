@@ -522,8 +522,7 @@ pub(super) async fn prepare(
         .len()
         .min(config::get_config().limit.cpu_num.max(1))
         .clamp(1, 32);
-    let load_labels = Arc::new(labels);
-    let loaded = load_metadata(&scan.files, Arc::clone(&load_labels), partitions.len()).await?;
+    let loaded = load_metadata(&scan.files, Arc::new(labels), partitions.len()).await?;
     let metadata_ms = metadata_started.elapsed().as_secs_f64() * 1000.0;
     let selection_started = Instant::now();
     let matchers = Arc::new(matchers.clone());

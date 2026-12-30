@@ -1263,16 +1263,16 @@ mod tests {
         use prost::Message;
         use proto::prometheus_rpc::{Label, Sample, TimeSeries, WriteRequest};
 
+        use crate::cache::STREAM_EXECUTABLE_PIPELINES;
+
         let org = "ra_side_org";
         let source = "map_values(array!(.)) -> |row| { row.code = to_int!(row.code); row }";
         let mut pipelines = result_array_pipelines("ra_hash_fn", source).await;
-        crate::cache::STREAM_EXECUTABLE_PIPELINES
+        let stream = StreamParams::new(org, "ra_src", StreamType::Metrics);
+        STREAM_EXECUTABLE_PIPELINES
             .write()
             .await
-            .insert(
-                StreamParams::new(org, "ra_src", StreamType::Metrics),
-                pipelines.remove("ra_src").unwrap(),
-            );
+            .insert(stream.clone(), pipelines.remove("ra_src").unwrap());
         let label = |name: &str, value: &str| Label {
             name: name.to_string(),
             value: value.to_string(),
@@ -1293,9 +1293,9 @@ mod tests {
             .compress_vec(&request.encode_to_vec())
             .unwrap();
         let user = IngestUser::from_user_email("a@a.com");
-        crate::metrics::prom::remote_write(org, body.into(), user)
-            .await
-            .unwrap();
+        let written = crate::metrics::prom::remote_write(org, body.into(), user).await;
+        STREAM_EXECUTABLE_PIPELINES.write().await.remove(&stream);
+        written.unwrap();
 
         let (_, batches) = ingester::read_from_memtable(org, "metrics", "ra_dst", None, &[])
             .await
