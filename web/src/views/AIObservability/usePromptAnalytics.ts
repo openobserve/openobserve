@@ -90,6 +90,7 @@ export async function loadPromptVersionScoreComparison(
   orgId: string,
   promptId: string,
   versions: [number, number],
+  signal?: AbortSignal,
 ): Promise<{ left: PromptVersionScoreSummary; right: PromptVersionScoreSummary }> {
   const [left, right] = await Promise.all(
     versions.map((selected) =>
@@ -97,6 +98,7 @@ export async function loadPromptVersionScoreComparison(
         includeSummary: true,
         promptId,
         promptVersion: selected,
+        signal,
       }),
     ),
   );
@@ -118,6 +120,7 @@ export function usePromptAnalytics(
   const lastRunAt = ref<number | null>(null);
   // Only the latest traffic read lands, so a slower earlier window never overwrites a newer one.
   let trafficSeq = 0;
+  let evidenceRead: AbortController | null = null;
   const error = ref<string | null>(null);
   const kpis = ref<PromptTrafficKpis>({
     calls: 0,
@@ -284,17 +287,30 @@ export function usePromptAnalytics(
   }
 
   async function loadExperimentEvidence(orgId: string) {
-    const [managed, contentMatches] = await Promise.all([
-      llmExperimentsService.list(orgId, {
-        includeSummary: true,
-        promptId: prompt.value.entityId,
-        promptVersion: version.value.version,
-      }),
-      llmExperimentsService.list(orgId, {
-        includeSummary: true,
-        contentHash: version.value.contentHash,
-      }),
-    ]);
+    evidenceRead?.abort();
+    const read = new AbortController();
+    evidenceRead = read;
+    let lists: LlmExperiment[][];
+    try {
+      lists = await Promise.all([
+        llmExperimentsService.list(orgId, {
+          includeSummary: true,
+          promptId: prompt.value.entityId,
+          promptVersion: version.value.version,
+          signal: read.signal,
+        }),
+        llmExperimentsService.list(orgId, {
+          includeSummary: true,
+          contentHash: version.value.contentHash,
+          signal: read.signal,
+        }),
+      ]);
+    } catch (caught: unknown) {
+      if (read.signal.aborted) return;
+      throw caught;
+    }
+    if (read.signal.aborted) return;
+    const [managed, contentMatches] = lists;
     const managedIds = new Set(managed.map((experiment) => experiment.id));
     const secondary = contentMatches.filter(
       (experiment) => experiment.task.type === "inline_prompt" && !managedIds.has(experiment.id),
@@ -310,7 +326,10 @@ export function usePromptAnalytics(
     loadTraffic,
     { immediate: true },
   );
-  onUnmounted(cancel);
+  onUnmounted(() => {
+    cancel();
+    evidenceRead?.abort();
+  });
 
   return {
     kpis,

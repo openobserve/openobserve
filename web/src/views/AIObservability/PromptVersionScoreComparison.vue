@@ -25,7 +25,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import PromptCompareList from "./PromptCompareList.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -68,7 +68,12 @@ function metric(value: number | null): string {
   return value == null ? "—" : value.toFixed(3);
 }
 
+let read: AbortController | null = null;
+
 async function load() {
+  read?.abort();
+  const mine = new AbortController();
+  read = mine;
   loading.value = true;
   error.value = undefined;
   try {
@@ -76,10 +81,13 @@ async function load() {
       props.orgId,
       props.promptId,
       props.versions,
+      mine.signal,
     );
+    if (mine.signal.aborted) return;
     left.value = comparison.left;
     right.value = comparison.right;
   } catch (caught: unknown) {
+    if (mine.signal.aborted) return;
     left.value = null;
     right.value = null;
     error.value =
@@ -87,9 +95,10 @@ async function load() {
         ? raw(caught.message)
         : t("aiObservability.promptManagement.form.scoreLoadError");
   } finally {
-    loading.value = false;
+    if (!mine.signal.aborted) loading.value = false;
   }
 }
 
 watch(() => [props.orgId, props.promptId, ...props.versions], load, { immediate: true });
+onUnmounted(() => read?.abort());
 </script>
