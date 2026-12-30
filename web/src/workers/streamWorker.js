@@ -1,5 +1,7 @@
 // Worker to handle stream processing
 // This offloads decoding and parsing from the main thread
+
+// Per-traceId pieces of the unfinished message, joined only once its "\n\n" arrives.
 let activeBuffers = {};
 
 // Per-traceId flag: true only for traces streams where nanosecond start_time/end_time
@@ -58,7 +60,7 @@ self.onmessage = async (event) => {
   switch (action) {
     case "startStream":
       // For Safari compatibility, we receive chunks instead of streams
-      activeBuffers[traceId] = "";
+      activeBuffers[traceId] = [];
       patchNsMap[traceId] = !!event.data.patchNsFields;
       doneMap[traceId] = false;
       break;
@@ -97,21 +99,26 @@ self.onmessage = async (event) => {
   }
 };
 
+// The pieces never hold a "\n\n", so only the new chunk and the seam before it need a scan.
+// Rescanning the whole buffer per chunk made one large message cost quadratic time.
+function takeCompleteMessages(traceId, chunk) {
+  const pieces = activeBuffers[traceId];
+  const splitDelimiter = chunk.startsWith("\n") && pieces[pieces.length - 1]?.endsWith("\n");
+  if (chunk) pieces.push(chunk);
+  if (!splitDelimiter && !chunk.includes("\n\n")) return [];
+
+  activeBuffers[traceId] = [];
+  const messages = pieces.join("").split("\n\n");
+  const restLength = messages.pop().length;
+  // The rest always lies inside the last chunk; slicing it there lets the joined string be freed.
+  if (restLength) activeBuffers[traceId].push(chunk.slice(-restLength));
+  return messages;
+}
+
 // Process a chunk for a given traceId
 function processChunk(traceId, chunk) {
-  let buffer = activeBuffers[traceId] || "";
-
   try {
-    // Add chunk to buffer
-    buffer += chunk;
-
-    // Process complete messages
-    const messages = buffer.split("\n\n");
-    // Keep the last potentially incomplete message in buffer
-    buffer = messages.pop() || "";
-    activeBuffers[traceId] = buffer;
-
-    const lines = messages.filter((line) => line.trim());
+    const lines = takeCompleteMessages(traceId, chunk).filter((line) => line.trim());
 
     // Collect all parsed events from this chunk into a batch
     const batch = [];
