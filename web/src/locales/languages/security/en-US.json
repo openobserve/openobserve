@@ -469,6 +469,7 @@
       "eyebrow": "Case",
       "refresh": "Refresh",
       "loadError": "Could not load cases",
+      "statusCountsFailed": "Some status counts could not be loaded.",
       "openError": "Could not open the case",
       "hiddenAlerts": "{n} firing from non-security alerts in this case is hidden | {n} firings from non-security alerts in this case are hidden",
       "noSecurityAlerts": "This case was opened by alerts that are not security detections, so they are not shown here",
@@ -922,7 +923,8 @@
         "mttaHint": "Time from a case opening to the first person acting on it: an acknowledgement, an assignment, a comment or a close. Median over the last 7 days.",
         "mttrHint": "Time from a case opening to its close. Median over the last 7 days.",
         "detail": "p90 {p90}, mean {mean}, over {n} case. | p90 {p90}, mean {mean}, over {n} cases.",
-        "excluded": "Backfilled, merged and automatically closed cases are left out."
+        "excluded": "Backfilled, merged and automatically closed cases are left out.",
+        "loadFailed": "MTTA and MTTR could not be loaded."
       }
     },
     "mitrePage": {

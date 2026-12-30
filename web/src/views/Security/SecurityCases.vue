@@ -3,7 +3,16 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
 import { securityTime } from "@/utils/security/time";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+  type Ref,
+} from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
@@ -435,11 +444,18 @@ const totalQueries = CASE_STATUSES.map((status) =>
     enabled: !!orgId.value,
   })),
 );
+// A 403 is a missing grant, not a failure a retry can clear; the table locks instead.
+const readFailed = (query: { isError: Ref<boolean>; error: Ref<unknown> }) =>
+  query.isError.value && !isForbiddenError(query.error.value);
+const totalsFailed = computed(() => totalQueries.some(readFailed));
+function retryTotals() {
+  totalQueries.forEach((query) => readFailed(query) && void query.refetch());
+}
 const totals = computed(
   () =>
     Object.fromEntries(
       CASE_STATUSES.map((status, i) => {
-        const data = totalQueries[i].data.value;
+        const data = readFailed(totalQueries[i]) ? undefined : totalQueries[i].data.value;
         return [status, data ? Number(data.total ?? 0) : null];
       }),
     ) as Record<CaseStatus, number | null>,
@@ -467,7 +483,31 @@ const notices = computed<SecurityNotice[]>(() => [
         },
       ]
     : []),
-  ...(responseTotal.isError.value
+  ...(totalsFailed.value
+    ? [
+        {
+          key: "status-totals",
+          tone: "error" as const,
+          text: t("siem.cases.statusCountsFailed"),
+          actionLabel: t("common.retry"),
+          onAction: retryTotals,
+          dataTest: "security-cases-status-totals-error",
+        },
+      ]
+    : []),
+  ...(statsFailed.value
+    ? [
+        {
+          key: "metrics",
+          tone: "error" as const,
+          text: t("siem.cases.metrics.loadFailed"),
+          actionLabel: t("common.retry"),
+          onAction: () => void caseStats.refetch(),
+          dataTest: "security-cases-metrics-error",
+        },
+      ]
+    : []),
+  ...(readFailed(responseTotal)
     ? [
         {
           key: "response-total",
@@ -537,12 +577,13 @@ const STATUS_TILE: Record<CaseStatus, Pick<StatItem, "icon" | "tone">> = {
   resolved: { icon: "task-alt", tone: "success" },
 };
 const stats = computed<StatItem[]>(() =>
-  CASE_STATUSES.map((status) => ({
+  CASE_STATUSES.map((status, i) => ({
     key: status,
     label: t(`siem.caseStatus.${status}`),
     value: totals.value[status] ?? "—",
-    icon: STATUS_TILE[status].icon,
-    tone: STATUS_TILE[status].tone,
+    failed: readFailed(totalQueries[i]),
+    icon: readFailed(totalQueries[i]) ? "error-outline" : STATUS_TILE[status].icon,
+    tone: readFailed(totalQueries[i]) ? "error" : STATUS_TILE[status].tone,
     dataTest: `security-cases-stat-${status}`,
   })),
 );
@@ -551,10 +592,12 @@ const caseStats = useQuery(() => ({
   ...caseStatsQuery(orgId.value, METRICS_WINDOW),
   enabled: !!orgId.value,
 }));
+const statsFailed = computed(() => readFailed(caseStats));
 function seconds(value: number | null | undefined): string {
   return value == null ? "—" : formatElapsed(value * 1000);
 }
 function metricTile(key: "mtta" | "mttr", summary: DurationSummary | undefined): StatItem {
+  const failed = statsFailed.value;
   const detail = summary?.count
     ? t(
         "siem.cases.metrics.detail",
@@ -578,15 +621,16 @@ function metricTile(key: "mtta" | "mttr", summary: DurationSummary | undefined):
         .filter(Boolean)
         .join(" "),
     ),
-    icon: key === "mtta" ? "hourglass-empty" : "task-alt",
-    tone: "neutral",
+    failed,
+    icon: failed ? "error-outline" : key === "mtta" ? "hourglass-empty" : "task-alt",
+    tone: failed ? "error" : "neutral",
     selectable: false,
     dataTest: `security-cases-stat-${key}`,
   };
 }
 const metricStats = computed<StatItem[]>(() => [
-  metricTile("mtta", caseStats.data.value?.mtta),
-  metricTile("mttr", caseStats.data.value?.mttr),
+  metricTile("mtta", statsFailed.value ? undefined : caseStats.data.value?.mtta),
+  metricTile("mttr", statsFailed.value ? undefined : caseStats.data.value?.mttr),
 ]);
 // One more read for the tile's count, only where AutoResolve runs.
 const responseTotal = useQuery(() => ({
@@ -597,9 +641,13 @@ const responseStats = computed<StatItem[]>(() => [
   {
     key: NEEDS_APPROVAL,
     label: t("siem.cases.response.needsApproval"),
-    value: responseTotal.data.value ? Number(responseTotal.data.value.total ?? 0) : "—",
-    icon: responseTotal.isError.value ? "error-outline" : "hourglass-empty",
-    tone: responseTotal.isError.value ? "error" : "warning",
+    value:
+      !readFailed(responseTotal) && responseTotal.data.value
+        ? Number(responseTotal.data.value.total ?? 0)
+        : "—",
+    failed: readFailed(responseTotal),
+    icon: readFailed(responseTotal) ? "error-outline" : "hourglass-empty",
+    tone: readFailed(responseTotal) ? "error" : "warning",
     clearable: true,
     dataTest: "security-cases-stat-needs-approval",
   },

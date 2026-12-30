@@ -71,6 +71,8 @@ const props = withDefaults(
     variant?: StatCardVariant;
     /** Placeholder for the value until it first arrives; a 0 shown meanwhile reads as a real count. */
     loading?: boolean;
+    /** The value could not be read: the dash keeps the tone's colour instead of dimming like an empty one. */
+    failed?: boolean;
     /** A chip with no count badge, for a filter whose counts are not known yet. */
     hideValue?: boolean;
     /** A shorter, tighter chip, for a strip inside a dialog or popover. */
@@ -89,6 +91,7 @@ const props = withDefaults(
     loading: false,
     compactValue: false,
     hideValue: false,
+    failed: false,
     dense: false,
   },
 );
@@ -180,16 +183,17 @@ const pct = computed(() => {
   if (props.max == null || props.max <= 0 || !Number.isFinite(v)) return 100;
   return Math.max(0, Math.min(100, (v / props.max) * 100));
 });
+const glyphMuted = computed(() => isMuted.value && !props.failed);
 // Zero dims the glyph; neutral takes the label ink; any other tone colours it.
 const chipGlyphClass = computed(() => {
-  if (isMuted.value) return "text-text-muted";
+  if (glyphMuted.value) return "text-text-muted";
   return props.tone === "neutral" ? "text-text-label" : tc.value.value;
 });
 // Only a non-zero problem count earns a coloured badge; the selected chip's badge follows the accent.
 const chipBadgeClass = computed(() => {
   if (props.selected && !props.quiet)
     return "bg-badge-primary-soft-bg text-badge-primary-soft-text font-semibold";
-  if (isMuted.value) return "bg-surface-subtle text-table-row-text-secondary-tinted font-medium";
+  if (glyphMuted.value) return "bg-surface-subtle text-table-row-text-secondary-tinted font-medium";
   if (props.tone === "error" || props.tone === "orange")
     return "bg-badge-error-soft-bg text-badge-error-soft-text font-semibold";
   if (props.tone === "warning")
@@ -377,7 +381,7 @@ const trendClass = computed(() =>
       }}</OTruncatedText>
       <span
         class="text-2xl leading-none font-semibold whitespace-nowrap tabular-nums max-lg:text-lg"
-        :class="isMuted ? 'text-text-muted' : tc.value"
+        :class="glyphMuted ? 'text-text-muted' : tc.value"
       >
         <OSkeleton
           v-if="loading"
@@ -401,7 +405,7 @@ const trendClass = computed(() =>
                bare number under an icon does not say which metric it is. -->
           <span
             class="shrink-0 text-2xl leading-none font-semibold whitespace-nowrap tabular-nums max-lg:text-lg"
-            :class="isMuted ? 'text-text-muted' : tc.value"
+            :class="glyphMuted ? 'text-text-muted' : tc.value"
           >
             <OSkeleton
               v-if="loading"

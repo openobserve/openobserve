@@ -180,6 +180,9 @@ beforeEach(() => {
     okResponse({ quiet_after_hours: 24 }) as never,
   );
   vi.mocked(incidentsService.updateStatus).mockResolvedValue(okResponse({}) as never);
+  vi.mocked(securityCases.stats).mockResolvedValue(
+    okResponse({ window: "7d", mtta: null, mttr: null }) as never,
+  );
 });
 
 afterEach(() => {
@@ -1741,6 +1744,135 @@ describe("SecurityCases", () => {
       expect(w.find('[data-test="security-suppression-s1"]').text()).toContain("198.51.100.10");
       expect(w.find('[data-test="security-suppression-end-s1"]').exists()).toBe(false);
     });
+  });
+});
+
+describe("SecurityCases failed tile counts", () => {
+  const countRequest = (params: any) => params.limit === 1 && params.status?.length === 1;
+
+  it("tells a failed status count from a loading one and retries only the failed counts", async () => {
+    const ok = listWithTotals();
+    vi.mocked(securityCases.searchCases).mockImplementation((async (org: string, params: any) => {
+      if (countRequest(params) && params.status[0] === "open") throw new Error("boom");
+      return ok(org, params);
+    }) as never);
+    const w = await mountView();
+    expect(w.find('[data-test="security-cases-status-totals-error"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-cases-stat-open"]').text()).toContain("—");
+    expect(w.find('[data-test="security-cases-stat-resolved"]').text()).toContain("4");
+    const countCalls = () =>
+      vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => countRequest(p)).length;
+    const before = countCalls();
+    await w.find('[data-test="security-cases-status-totals-error-action"]').trigger("click");
+    await settle();
+    expect(countCalls()).toBe(before + 1);
+  });
+
+  it("marks the failed tile, shows its dash instead of the old count, and clears once a retry lands", async () => {
+    const ok = listWithTotals();
+    let failing = false;
+    vi.mocked(securityCases.searchCases).mockImplementation((async (org: string, params: any) => {
+      if (failing && countRequest(params) && params.status[0] === "resolved")
+        throw new Error("boom");
+      return ok(org, params);
+    }) as never);
+    const w = await mountView();
+    const tile = (status: string) =>
+      w
+        .findAllComponents({ name: "OStatCard" })
+        .find((c) => c.attributes("data-test") === `security-cases-stat-${status}`)!;
+    expect(tile("resolved").props("value")).toBe(4);
+    failing = true;
+    await w.find('[data-test="security-cases-refresh"]').trigger("click");
+    await settle();
+    expect(tile("resolved").props()).toMatchObject({
+      failed: true,
+      tone: "error",
+      icon: "error-outline",
+      value: "—",
+    });
+    expect(tile("open").props("failed")).toBe(false);
+    failing = false;
+    await w.find('[data-test="security-cases-status-totals-error-action"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="security-cases-status-totals-error"]').exists()).toBe(false);
+    expect(tile("resolved").props()).toMatchObject({ failed: false, tone: "success", value: 4 });
+  });
+
+  it("marks a failed Needs approval count, drops the old number and retries it", async () => {
+    store.state.zoConfig = { ...store.state.zoConfig, autoresolve_enabled: true };
+    onTestFinished(() => {
+      store.state.zoConfig = { ...store.state.zoConfig, autoresolve_enabled: false };
+    });
+    const ok = listWithTotals();
+    let failing = false;
+    vi.mocked(securityCases.searchCases).mockImplementation((async (org: string, params: any) => {
+      if (params.response) {
+        if (failing) throw new Error("boom");
+        return okResponse({ incidents: [], total: 3, capped: false });
+      }
+      return ok(org, params);
+    }) as never);
+    const w = await mountView();
+    const tile = () =>
+      w
+        .findAllComponents({ name: "OStatCard" })
+        .find((c) => c.attributes("data-test") === "security-cases-stat-needs-approval")!;
+    expect(tile().props("value")).toBe(3);
+    failing = true;
+    await w.find('[data-test="security-cases-refresh"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="security-cases-response-total-error"]').exists()).toBe(true);
+    expect(tile().props()).toMatchObject({ failed: true, tone: "error", value: "—" });
+    failing = false;
+    await w.find('[data-test="security-cases-response-total-error-action"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="security-cases-response-total-error"]').exists()).toBe(false);
+    expect(tile().props()).toMatchObject({ failed: false, value: 3 });
+  });
+
+  it("raises no count, metrics or approval notice when the role may not read cases", async () => {
+    store.state.zoConfig = { ...store.state.zoConfig, autoresolve_enabled: true };
+    onTestFinished(() => {
+      store.state.zoConfig = { ...store.state.zoConfig, autoresolve_enabled: false };
+    });
+    const denied = {
+      response: { status: 403, data: "Unauthorized Access" },
+      message: "Request failed with status code 403",
+    };
+    vi.mocked(securityCases.searchCases).mockRejectedValue(denied);
+    vi.mocked(securityCases.stats).mockRejectedValue(denied);
+    const w = await mountView();
+    expect(w.find('[data-test="security-cases-access-lock"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-cases-status-totals-error"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-cases-metrics-error"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-cases-response-total-error"]').exists()).toBe(false);
+  });
+
+  it("raises no notice when every read succeeds", async () => {
+    const w = await mountView();
+    expect(w.find('[data-test="security-cases-status-totals-error"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-cases-metrics-error"]').exists()).toBe(false);
+  });
+
+  it("tells a failed MTTA and MTTR read from an empty one and retries it", async () => {
+    vi.mocked(securityCases.stats).mockRejectedValue(new Error("boom"));
+    const w = await mountView();
+    expect(w.find('[data-test="security-cases-metrics-error"]').exists()).toBe(true);
+    expect(
+      w
+        .findAllComponents({ name: "OStatCard" })
+        .find((c) => c.attributes("data-test") === "security-cases-stat-mtta")!
+        .props(),
+    ).toMatchObject({ failed: true, tone: "error", icon: "error-outline" });
+    const calls = vi.mocked(securityCases.stats).mock.calls.length;
+    vi.mocked(securityCases.stats).mockResolvedValue(
+      okResponse({ window: "7d", mtta: null, mttr: null }) as never,
+    );
+    await w.find('[data-test="security-cases-metrics-error-action"]').trigger("click");
+    await settle();
+    expect(vi.mocked(securityCases.stats).mock.calls.length).toBeGreaterThan(calls);
+    expect(w.find('[data-test="security-cases-metrics-error"]').exists()).toBe(false);
   });
 });
 
