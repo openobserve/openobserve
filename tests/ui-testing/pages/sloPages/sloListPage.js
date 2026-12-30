@@ -269,6 +269,19 @@ export class SloListPage {
     return this.page.locator(scope === 'all' ? this.locators.searchAllFolders : this.locators.searchThisFolder);
   }
 
+  // The open folder is test-owned, so an exact row count proves nothing else leaked in, whatever the page size.
+  async expectRowCount(count) {
+    await expect(this.page.locator('[data-test^="slos-slolist-edit-"]')).toHaveCount(count, { timeout: 30000 });
+  }
+
+  async expectOnSloDetail() {
+    await expect(this.page).toHaveURL(/\/slos\/[^/?]+/, { timeout: 15000 });
+  }
+
+  async goBack() {
+    await this.page.goBack();
+  }
+
   async selectSearchScope(scope) {
     const item = this.scopeToggle(scope);
     await item.click();

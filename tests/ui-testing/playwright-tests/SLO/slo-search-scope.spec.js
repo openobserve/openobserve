@@ -1,6 +1,6 @@
 // Names are derived before seeding so afterAll can always sweep them.
 
-const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
+const { test, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const {
@@ -104,7 +104,7 @@ test.describe('SLO list search scope', { tag: ['@slo', '@sloSearchScope', '@all'
     await list.expectRowVisible(names.inOther);
     await list.search('');
     await list.expectRowVisible(names.inOpen);
-    await list.expectRowAbsent(names.inOther);
+    await list.expectRowCount(1);
     await list.expectNoFolderColumn();
   });
 
@@ -126,7 +126,7 @@ test.describe('SLO list search scope', { tag: ['@slo', '@sloSearchScope', '@all'
 
   test('All folders and its term survive a trip to an SLO and back', {
     tag: ['@P1'],
-  }, async ({ page }) => {
+  }, async () => {
     const list = pm.sloListPage;
     await list.gotoFolder(ORG, openFolderId);
     await list.search(names.term);
@@ -134,8 +134,8 @@ test.describe('SLO list search scope', { tag: ['@slo', '@sloSearchScope', '@all'
     await list.expectRowVisible(names.inOther);
 
     await list.openRow(names.inOther);
-    await expect(page).toHaveURL(/\/slos\/[^/?]+/, { timeout: 15000 });
-    await page.goBack();
+    await list.expectOnSloDetail();
+    await list.goBack();
 
     await list.expectSearchScope('all');
     await list.expectRowVisible(names.inOther);
