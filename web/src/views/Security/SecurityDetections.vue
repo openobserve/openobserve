@@ -55,6 +55,7 @@ import {
 import { STATUS_VARIANT, firingStatus, type FiringStatus } from "@/utils/security/firings";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
+import { usePruneSelection } from "@/composables/security/usePruneSelection";
 import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import { useSiemDetections, type DetectionRow } from "@/composables/security/useSiemDetections";
 import { whereOfDetectionSql } from "@/utils/security/detection";
@@ -491,7 +492,13 @@ async function deleteRule(row: Row) {
 // ── Bulk: enable, disable and delete what the table has selected ─────────────
 const selectedIds = ref<string[]>([]);
 const bulkBusy = ref(false);
-const selectedRows = computed(() => scoped.value.filter((r) => selectedIds.value.includes(r.id)));
+const selectedRows = computed(() => filtered.value.filter((r) => selectedIds.value.includes(r.id)));
+// Rows the table stops showing leave the selection, so a bulk action never reaches them.
+usePruneSelection(
+  selectedIds,
+  () => (error.value ? [] : filtered.value.map((r) => r.id)),
+  () => !loading.value && !firingsLoading.value,
+);
 
 /** The bulk alert routes take one folder each, so the selection is sent per folder. */
 function byFolder(rows: Row[]) {
@@ -558,17 +565,22 @@ async function bulkToggle(enable: boolean) {
 async function bulkDelete() {
   const rows = selectedRows.value.filter((r) => r.entry.alert.id);
   if (!canAdmin.value || !rows.length) return;
+  // The lookup and confirm can outlast a filter edit; a changed selection deletes nothing.
+  const stillSelected = () => rows.every((r) => selectedRows.value.some((s) => s.id === r.id));
   const ok = await confirmAutoResolveDelete(
     rows.map((r) => ({ alertId: String(r.entry.alert.id), title: r.title })),
-    (warning) =>
-      confirm({
+    async (warning) => {
+      if (!stillSelected()) return false;
+      return confirm({
         title: t("siem.detections.bulk.deleteTitle", { n: rows.length }, rows.length),
         message: t("siem.detections.bulk.deleteMessage", { n: rows.length }, rows.length),
         confirmLabel: t("siem.detections.delete"),
         warning,
-      }),
+      });
+    },
   );
   if (!ok) return;
+  if (!stillSelected()) return;
   bulkBusy.value = true;
   try {
     const { done, failed } = await runBulk(rows, (ids, _names, folder) =>

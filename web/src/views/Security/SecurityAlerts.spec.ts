@@ -284,4 +284,84 @@ describe("SecurityAlerts", () => {
     expect(rowOf(w, RULE_STOP_LOGGING.title)).toBeUndefined();
     expect(router.currentRoute.value.query.q).toBe("Access Key");
   });
+
+  it("drops checked firings a search hides from the selection", async () => {
+    const w = await mountView();
+    const table = w.findComponent({ name: "OTable" });
+    const all = (table.props("data") as { id: string }[]).map((r) => r.id);
+    expect(all.length).toBe(2);
+    table.vm.$emit("update:selectedIds", all);
+    await flushPromises();
+    await w.find('[data-test="security-alerts-search"] input').setValue("Access Key");
+    await settle();
+    const visible = (table.props("data") as { id: string }[]).map((r) => r.id);
+    expect(visible.length).toBe(1);
+    expect(table.props("selectedIds")).toEqual(visible);
+  });
+
+  it("drops a checked firing the narrower time range no longer loads", async () => {
+    const w = await mountView();
+    const table = w.findComponent({ name: "OTable" });
+    const all = (table.props("data") as { id: string }[]).map((r) => r.id);
+    table.vm.$emit("update:selectedIds", all);
+    await flushPromises();
+    vi.mocked(alertsService.getHistory).mockResolvedValue(historyResponse([firings[0]]) as never);
+    await w.find('[data-test="security-alerts-range-1h"]').trigger("click");
+    await settle();
+    const visible = (table.props("data") as { id: string }[]).map((r) => r.id);
+    expect(visible.length).toBe(1);
+    expect(table.props("selectedIds")).toEqual(visible);
+  });
+
+  it("clears the checked firings when a failed refresh empties the table, and keeps them cleared", async () => {
+    const w = await mountView();
+    const table = w.findComponent({ name: "OTable" });
+    const all = (table.props("data") as { id: string }[]).map((r) => r.id);
+    table.vm.$emit("update:selectedIds", all);
+    await flushPromises();
+    vi.mocked(alertsService.getHistory).mockRejectedValue(new Error("poll failed"));
+    await w.find('[data-test="security-alerts-refresh"]').trigger("click");
+    await settle();
+    expect(table.props("data")).toEqual([]);
+    expect(table.props("selectedIds")).toEqual([]);
+    vi.mocked(alertsService.getHistory).mockResolvedValue(historyResponse(firings) as never);
+    await w.find('[data-test="security-alerts-refresh"]').trigger("click");
+    await settle();
+    expect((table.props("data") as { id: string }[]).map((r) => r.id)).toEqual(all);
+    expect(table.props("selectedIds")).toEqual([]);
+  });
+
+  it("keeps the checked firings while a refresh is in flight, and when the same rows return", async () => {
+    const w = await mountView();
+    const table = w.findComponent({ name: "OTable" });
+    const all = (table.props("data") as { id: string }[]).map((r) => r.id);
+    table.vm.$emit("update:selectedIds", all);
+    await flushPromises();
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(alertsService.getHistory).mockReturnValue(
+      new Promise((resolve) => (finish = resolve)) as never,
+    );
+    await w.find('[data-test="security-alerts-refresh"]').trigger("click");
+    await flushPromises();
+    expect(table.props("selectedIds")).toEqual(all);
+    finish(historyResponse(firings));
+    await settle();
+    expect(table.props("selectedIds")).toEqual(all);
+  });
+
+  it("drops the firing a narrower range excludes even while the rules lookup failed", async () => {
+    const w = await mountView();
+    const table = w.findComponent({ name: "OTable" });
+    const all = (table.props("data") as { id: string }[]).map((r) => r.id);
+    expect(all.length).toBe(2);
+    table.vm.$emit("update:selectedIds", all);
+    await flushPromises();
+    vi.mocked(alertsService.listByFolderId).mockRejectedValue(new Error("rules failed"));
+    vi.mocked(alertsService.getHistory).mockResolvedValue(historyResponse([firings[0]]) as never);
+    await w.find('[data-test="security-alerts-range-1h"]').trigger("click");
+    await settle();
+    const visible = (table.props("data") as { id: string }[]).map((r) => r.id);
+    expect(visible.length).toBe(1);
+    expect(table.props("selectedIds")).toEqual(visible);
+  });
 });

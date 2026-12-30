@@ -20,7 +20,7 @@ import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
 import streamService from "@/services/stream";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
-import { ROOT_RULE_ID, stopLoggingRule } from "./__fixtures__/sigmaFixtures";
+import { ROOT_RULE_ID, rootRule, stopLoggingRule } from "./__fixtures__/sigmaFixtures";
 import {
   RULE_ACCESS_KEY,
   RULE_STOP_LOGGING,
@@ -29,6 +29,7 @@ import {
   grantAll,
   makeSecurityRouter,
   schemaStreamsResponse,
+  siemAlert,
   triageOnly,
 } from "./__fixtures__/securityFixtures";
 
@@ -263,6 +264,161 @@ describe("SecurityContent rules not runnable yet", () => {
     const targets = document.querySelectorAll('[data-test="security-content-bulk-targets"] li');
     expect(targets.length).toBe(Number(ready));
     expect(document.body.textContent).toContain(`Install ${ready} detection`);
+  });
+
+  it("drops selected rules a search hides, so the bulk install offers only the ones shown", async () => {
+    const w = await mountView();
+    await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+    await flushPromises();
+    const table = w.findComponent('[data-test="security-content-rules-table"]');
+    const picked = table.props("selectedIds") as string[];
+    expect(picked.length).toBeGreaterThan(1);
+    const titleOf = new Map(
+      (table.props("data") as { id: string; title: string }[]).map((r) => [r.id, r.title]),
+    );
+    await search(w, titleOf.get(picked[0])!);
+    const visible = (table.props("data") as { id: string }[]).map((r) => r.id);
+    expect(visible.length).toBeLessThan(picked.length);
+    const kept = picked.filter((id) => visible.includes(id));
+    const hidden = picked.filter((id) => !visible.includes(id));
+    expect(table.props("selectedIds")).toEqual(kept);
+    await w.find('[data-test="security-content-install-selected"]').trigger("click");
+    await flushPromises();
+    const targets = [
+      ...document.querySelectorAll('[data-test="security-content-bulk-targets"] li'),
+    ].map((li) => li.textContent ?? "");
+    for (const id of kept) expect(targets.some((t) => t.includes(titleOf.get(id)!))).toBe(true);
+    for (const id of hidden) expect(targets.some((t) => t.includes(titleOf.get(id)!))).toBe(false);
+    expect(document.body.textContent).toContain(`Install ${kept.length} detection`);
+  });
+
+  it("keeps the selected ready rules while a refresh reloads the installed state", async () => {
+    const w = await mountView();
+    await w.get('[data-test="security-content-stat-ready"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+    await flushPromises();
+    const table = w.findComponent('[data-test="security-content-rules-table"]');
+    const picked = table.props("selectedIds") as string[];
+    expect(picked.length).toBeGreaterThan(0);
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(alertsService.listByFolderId).mockReturnValue(
+      new Promise((resolve) => (finish = resolve)) as never,
+    );
+    await w.find('[data-test="security-content-refresh"]').trigger("click");
+    await flushPromises();
+    expect(table.props("data")).toEqual([]);
+    expect(table.props("selectedIds")).toEqual(picked);
+    finish(alertListResponse());
+    await flushPromises();
+    expect((table.props("data") as { id: string }[]).map((r) => r.id)).toEqual(picked);
+    expect(table.props("selectedIds")).toEqual(picked);
+  });
+
+  it("drops a selected ready rule a refresh finds installed, so the bulk install skips it", async () => {
+    const w = await mountView();
+    await w.get('[data-test="security-content-stat-ready"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+    await flushPromises();
+    const table = w.findComponent('[data-test="security-content-rules-table"]');
+    const picked = table.props("selectedIds") as string[];
+    expect(picked).toContain(ROOT_RULE_ID);
+    const installed = alertListResponse();
+    installed.data.list.push(
+      siemAlert(
+        {
+          id: ROOT_RULE_ID,
+          title: rootRule.title,
+          level: "high",
+          techniques: "T1078.004",
+          tactics: "privilege_escalation",
+          stream: "aws_cloudtrail",
+          sourceType: "aws_cloudtrail",
+          logsource: "product=aws service=cloudtrail",
+        },
+        "alert-root",
+      ),
+    );
+    vi.mocked(alertsService.listByFolderId).mockResolvedValue(installed as never);
+    await w.find('[data-test="security-content-refresh"]').trigger("click");
+    await flushPromises();
+    const kept = picked.filter((id) => id !== ROOT_RULE_ID);
+    expect(table.props("selectedIds")).toEqual(kept);
+    await w.find('[data-test="security-content-install-selected"]').trigger("click");
+    await flushPromises();
+    const targets = [
+      ...document.querySelectorAll('[data-test="security-content-bulk-targets"] li'),
+    ].map((li) => li.getAttribute("data-test"));
+    expect(targets.some((t) => t?.includes(ROOT_RULE_ID))).toBe(false);
+    expect(targets.length).toBe(kept.length);
+  });
+
+  it("drops a rule a refresh finds installed from the bulk install while the streams are still pending", async () => {
+    const w = await mountView();
+    await w.get('[data-test="security-content-stat-ready"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+    await flushPromises();
+    const table = w.findComponent('[data-test="security-content-rules-table"]');
+    const picked = table.props("selectedIds") as string[];
+    expect(picked).toContain(ROOT_RULE_ID);
+    const installed = alertListResponse();
+    installed.data.list.push(
+      siemAlert(
+        {
+          id: ROOT_RULE_ID,
+          title: rootRule.title,
+          level: "high",
+          techniques: "T1078.004",
+          tactics: "privilege_escalation",
+          stream: "aws_cloudtrail",
+          sourceType: "aws_cloudtrail",
+          logsource: "product=aws service=cloudtrail",
+        },
+        "alert-root",
+      ),
+    );
+    let finishStreams: (value: unknown) => void = () => {};
+    vi.mocked(streamService.nameList).mockReturnValue(
+      new Promise((resolve) => (finishStreams = resolve)) as never,
+    );
+    vi.mocked(alertsService.listByFolderId).mockResolvedValue(installed as never);
+    await w.find('[data-test="security-content-refresh"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-content-install-selected"]').trigger("click");
+    await flushPromises();
+    const targets = [
+      ...document.querySelectorAll('[data-test="security-content-bulk-targets"] li'),
+    ].map((li) => li.getAttribute("data-test"));
+    expect(targets.some((t) => t?.includes(ROOT_RULE_ID))).toBe(false);
+    expect(targets.length).toBe(picked.length - 1);
+    finishStreams(schemaStreamsResponse());
+    await flushPromises();
+    expect(table.props("selectedIds")).toEqual(picked.filter((id) => id !== ROOT_RULE_ID));
+  });
+
+  it("keeps the selection when a search edit during a pending refresh is undone before it settles", async () => {
+    const w = await mountView();
+    await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+    await flushPromises();
+    const table = w.findComponent('[data-test="security-content-rules-table"]');
+    const picked = table.props("selectedIds") as string[];
+    expect(picked.length).toBeGreaterThan(1);
+    const title = (table.props("data") as { id: string; title: string }[]).find(
+      (r) => r.id === picked[0],
+    )!.title;
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(alertsService.listByFolderId).mockReturnValue(
+      new Promise((resolve) => (finish = resolve)) as never,
+    );
+    await w.find('[data-test="security-content-refresh"]').trigger("click");
+    await flushPromises();
+    await search(w, title);
+    await search(w, "");
+    finish(alertListResponse());
+    await flushPromises();
+    expect(table.props("selectedIds")).toEqual(picked);
   });
 
   it("offers a rule installed on one stream for its second stream, and only that one", async () => {

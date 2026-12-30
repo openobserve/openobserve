@@ -42,6 +42,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { useAlertHistoryWindow } from "@/composables/security/useAlertHistoryWindow";
 import { useAlertTriage } from "@/composables/security/useAlertTriage";
 import { isForbiddenError, useSecurityAccess } from "@/composables/security/useSecurityAccess";
+import { usePruneSelection } from "@/composables/security/usePruneSelection";
 import { useAlertHistorySummary } from "@/composables/security/useAlertHistorySummary";
 import { isErrorOutcome, isFiringOutcome } from "@/utils/alerts/runOutcome";
 import { runSql } from "@/composables/security/useSecurityStreamPlans";
@@ -979,6 +980,12 @@ const attachOptions = computed(() =>
 const triaging = ref(false);
 const note = ref("");
 const selectedIds = ref<string[]>([]);
+// Rows the table stops showing leave the selection, so the count shown is what a bulk action sends.
+usePruneSelection(
+  selectedIds,
+  () => filtered.value.map((f) => f.id),
+  () => inFlight.value === 0 && !loading.value,
+);
 const isRowSelectable = (f: Firing) => canTriage.value && !!f.detection && isSignal(f);
 
 function firingOf(f: Firing) {
