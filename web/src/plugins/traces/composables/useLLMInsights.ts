@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { gt } from "@/types/i18n";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
@@ -26,11 +26,13 @@ import {
   usageSpanFilter,
 } from "../config/llmInsightsPanels";
 import { traceUsageSum } from "../llmAttribution";
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import { cancelQueriesOnServer, streamQueryError } from "./useLLMStreamQuery";
 import { createStreamingHits } from "@/utils/traces/streamingHits";
+import { failureReasons, searchFailed } from "@/utils/searchComplete";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { useStore } from "vuex";
+import type { InsightsView } from "./useInsightsLoad";
 
 export interface LLMKPI {
   requestCount: number;
@@ -76,6 +78,34 @@ function scopeWhere(
   return clause ? `WHERE ${clause}` : "";
 }
 
+interface LLMSummary {
+  totals: Omit<LLMKPI, "p95DurationMicros">;
+  series: LLMSparklineSeries;
+  partialReasons: string[] | null;
+}
+
+/** The reasons of every answer that was cut short, or null when all were whole. */
+function mergeReasons(...answers: (string[] | null)[]): string[] | null {
+  const cut = answers.filter((reasons) => reasons != null);
+  return cut.length > 0 ? [...new Set(cut.flat())] : null;
+}
+
+/** One load's outcome: the numbers and all that is said about them are replaced together. */
+export interface ShownInsights {
+  /** What it was asked for. */
+  view: InsightsView | null;
+  /** When it landed. */
+  at: number;
+  /** Why it failed; null when it answered. */
+  error: string | null;
+  kpi: LLMKPI;
+  sparklines: LLMSparklineSeries;
+  /** The server's reasons (maybe none) when an answer was cut short; null when all were whole. */
+  partialReasons: string[] | null;
+  /** The P95 is missing: the card shows "—" instead of a fake 0. */
+  p95Unavailable: boolean;
+}
+
 const EMPTY_KPI: LLMKPI = {
   requestCount: 0,
   traceCount: 0,
@@ -84,27 +114,38 @@ const EMPTY_KPI: LLMKPI = {
   totalCost: 0,
   p95DurationMicros: 0,
 };
+const NO_NUMBERS = {
+  kpi: EMPTY_KPI,
+  sparklines: { cost: [], tokens: [], traces: [], p95Micros: [], errorRate: [] },
+  partialReasons: null,
+  p95Unavailable: false,
+};
 
 export function useLLMInsights() {
   const store = useStore();
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
 
-  const kpi = ref<LLMKPI>({ ...EMPTY_KPI });
-  const sparklines = ref<LLMSparklineSeries>({
-    cost: [],
-    tokens: [],
-    traces: [],
-    p95Micros: [],
-    errorRate: [],
-  });
+  const last = shallowRef<ShownInsights | null>(null);
+  const kpi = computed(() => (last.value ?? NO_NUMBERS).kpi);
+  const sparklines = computed(() => (last.value ?? NO_NUMBERS).sparklines);
+  const partialReasons = computed(() => last.value?.partialReasons ?? null);
+  const p95Unavailable = computed(() => !!last.value?.p95Unavailable);
+  const view = computed(() => last.value?.view ?? null);
+  const lastRunAt = computed(() => last.value?.at ?? null);
   const loading = ref(false);
+  // Hidden while a load runs, so a Cancel leaves the page as it was before it.
+  const error = computed({
+    get: () => (loading.value ? null : (last.value?.error ?? null)),
+    // Version compare reports failures of its own on its arms.
+    set: (message: string | null) => {
+      if (!message && !last.value) return;
+      const shown = last.value ?? { ...NO_NUMBERS, view: null, at: Date.now() };
+      last.value = { ...shown, error: message };
+    },
+  });
   // Separate flag for the P95 card — it rides its own whole-window query, so
   // the rest of the strip (histogram-backed) never blocks on it.
   const p95Loading = ref(false);
-  // The P95 query failed: the card shows "—" instead of a fake 0.
-  const p95Unavailable = ref(false);
-  const error = ref<string | null>(null);
-  const hasLoadedOnce = ref(false);
   const availableStreams = ref<string[]>([]);
   const streamsLoaded = ref(false);
 
@@ -135,6 +176,12 @@ export function useLLMInsights() {
     p95Loading.value = false;
   }
 
+  /** Cancels as `cancelAll` does and forgets the last result: nothing was asked for what is named now. */
+  function clear() {
+    cancelAll();
+    last.value = null;
+  }
+
   /**
    * Internal — fire one SQL query against the streaming search endpoint.
    *
@@ -142,8 +189,9 @@ export function useLLMInsights() {
    * an `onData` callback as hits arrive (so we can update KPI / sparkline
    * series in-place) instead of accumulating + returning at completion.
    *
-   * Resolves on `complete`. Rejects with an `Error` enriched with
-   * `.status`, `.code`, `.raw` on the streaming endpoint's error event.
+   * Resolves on `complete`: null for a whole answer, else the server's reasons it was cut short.
+   * Rejects with an `Error` enriched with `.status`, `.code`, `.raw` on the
+   * streaming endpoint's error event.
    */
   function executeQuery(
     sql: string,
@@ -152,12 +200,14 @@ export function useLLMInsights() {
     endTime: number,
     onData: (hits: any[], replace: boolean) => void,
     size: number = 100,
-  ): Promise<void> {
+  ): Promise<string[] | null> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
       const hitsStep = createStreamingHits();
+      let incomplete = false;
+      const reasons = new Set<string>();
       activeTraceIds.push(traceId);
-      settleCancelled.set(traceId, resolve);
+      settleCancelled.set(traceId, () => resolve(null));
 
       const useBase64 = store.state.zoConfig?.sql_base64_enabled;
       fetchQueryDataWithHttpStream(
@@ -180,7 +230,13 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
+            if (searchFailed(response?.content?.results)) {
+              incomplete = true;
+              failureReasons(response.content.results).forEach((reason) => reasons.add(reason));
+            }
             const step = hitsStep(response);
+            // Ignore non-hits frames (e.g. metadata repeating cached hits) to avoid double counting.
+            if (response?.type && response.type !== "search_response_hits") return;
             const hits: any[] = response.content?.results?.hits || [];
             if (hits.length > 0) onData(hits, step === "replace");
           },
@@ -189,10 +245,10 @@ export function useLLMInsights() {
             activeTraceIds = activeTraceIds.filter((t) => t !== traceId);
             reject(streamQueryError(response));
           },
-          complete: () => {
+          complete: (_payload?: any, end?: StreamEnd) => {
             settleCancelled.delete(traceId);
             activeTraceIds = activeTraceIds.filter((t) => t !== traceId);
-            resolve();
+            resolve(incomplete || end?.partial === true ? [...reasons] : null);
           },
           reset: () => {},
         },
@@ -208,7 +264,7 @@ export function useLLMInsights() {
     endTime: number,
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
-  ): Promise<number> {
+  ): Promise<{ p95: number; partialReasons: string[] | null }> {
     const sql = compactSql(`
       SELECT
         COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration
@@ -217,10 +273,10 @@ export function useLLMInsights() {
     `);
 
     let p95 = 0;
-    await executeQuery(sql, streamName, startTime, endTime, (hits) => {
+    const reasons = await executeQuery(sql, streamName, startTime, endTime, (hits) => {
       p95 = Number(hits[0].p95_duration) || 0;
     });
-    return p95;
+    return { p95, partialReasons: reasons };
   }
 
   /**
@@ -234,7 +290,7 @@ export function useLLMInsights() {
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
     costStatusTracked = false,
-  ): Promise<{ totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries }> {
+  ): Promise<LLMSummary> {
     // One size must cover every bucket — there's no pagination here. 10_000
     // is a wide margin (even a 1-year window at a coarse interval stays under).
     const size = 10_000;
@@ -350,7 +406,7 @@ export function useLLMInsights() {
       },
       size,
     );
-    await Promise.all([histogram, counts, usage, agentParts]);
+    const answers = await Promise.all([histogram, counts, usage, agentParts]);
 
     const series: LLMSparklineSeries = {
       cost: [],
@@ -373,7 +429,7 @@ export function useLLMInsights() {
       totals.requestCount += Number(row.request_count) || 0;
     }
 
-    return { totals, series };
+    return { totals, series, partialReasons: mergeReasons(...answers) };
   }
 
   async function fetchAll(
@@ -383,7 +439,8 @@ export function useLLMInsights() {
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
     costStatusTracked = false,
-  ): Promise<{ kpi: LLMKPI; sparklines: LLMSparklineSeries } | null> {
+    options?: { view?: InsightsView },
+  ): Promise<ShownInsights | null> {
     if (!streamName || !startTime || !endTime) return null;
     const seq = ++fetchSeq;
     const isLatest = () => seq === fetchSeq;
@@ -391,15 +448,29 @@ export function useLLMInsights() {
     abortActive();
     loading.value = true;
     p95Loading.value = true;
-    p95Unavailable.value = false;
-    error.value = null;
 
-    // The returned snapshot (KPI cache) is built from these, never from the shared refs.
+    // Built from these, never from what is shown, so the caller's snapshot is of this load alone.
     const own: {
-      summary?: { totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries };
+      summary?: LLMSummary;
       p95: number;
-      p95Failed?: boolean;
-    } = { p95: 0 };
+      p95Missing: boolean;
+      p95Partial: string[] | null;
+    } = { p95: 0, p95Missing: true, p95Partial: null };
+    const view = options?.view ?? null;
+    let at = 0;
+    const outcome = ({ totals, series, partialReasons }: LLMSummary): ShownInsights => ({
+      view,
+      // A P95 that lands later belongs to the same answer.
+      at: (at ||= Date.now()),
+      error: null,
+      kpi: { ...EMPTY_KPI, ...totals, p95DurationMicros: own.p95 },
+      sparklines: series,
+      partialReasons: mergeReasons(partialReasons, own.p95Partial),
+      p95Unavailable: own.p95Missing,
+    });
+    const show = () => {
+      if (isLatest() && own.summary) last.value = outcome(own.summary);
+    };
 
     // Resolves independently of P95 so the strip never waits on the slower query.
     const summaryPromise = fetchSummary(
@@ -412,65 +483,44 @@ export function useLLMInsights() {
     )
       .then((summary) => {
         own.summary = summary;
-        if (!isLatest()) return;
-        const { totals, series } = summary;
-        sparklines.value = series;
-        // Preserve whatever the (independent) P95 query has set so far — it's
-        // patched into `p95DurationMicros` separately when it resolves.
-        kpi.value = {
-          ...EMPTY_KPI,
-          ...totals,
-          p95DurationMicros: kpi.value.p95DurationMicros,
-        };
-        hasLoadedOnce.value = true;
+        show();
       })
       .catch((e: any) => {
         if (!isLatest()) return;
-        error.value = e?.message || gt("traces.failedToFetchLlmInsights");
+        const message = e?.message || gt("traces.failedToFetchLlmInsights");
+        last.value = { ...NO_NUMBERS, view, at: Date.now(), error: message };
         console.error("LLM Insights summary fetch error:", e);
+        // A P95 has no tile to go in now, so the load ends here.
+        abortActive();
       })
       .finally(() => {
         if (isLatest()) loading.value = false;
       });
 
     // Separate whole-window P95 with its own loader — never blocks the strip.
-    // On failure the card shows "—" instead of failing the whole page.
     const p95Promise = fetchLatency(streamName, startTime, endTime, agent, extraFilter)
-      .then((p95DurationMicros) => {
-        own.p95 = p95DurationMicros;
+      .then((latency) => {
+        own.p95 = latency.p95;
+        own.p95Missing = false;
+        own.p95Partial = latency.partialReasons;
       })
       .catch((e: any) => {
         console.error("LLM Insights P95 fetch error:", e);
-        own.p95 = 0;
-        own.p95Failed = true;
       })
       .finally(() => {
-        if (!isLatest()) return;
-        kpi.value = { ...kpi.value, p95DurationMicros: own.p95 };
-        p95Unavailable.value = !!own.p95Failed;
-        p95Loading.value = false;
+        show();
+        if (isLatest()) p95Loading.value = false;
       });
 
     await Promise.all([summaryPromise, p95Promise]);
     // Superseded or failed: nothing for the caller to cache.
-    if (!isLatest() || !own.summary) return null;
-    return {
-      kpi: { ...EMPTY_KPI, ...own.summary.totals, p95DurationMicros: own.p95 },
-      sparklines: own.summary.series,
-    };
+    return isLatest() && own.summary ? outcome(own.summary) : null;
   }
 
   /** Shows a cached selection's numbers, superseding and cancelling any in-flight `fetchAll`. */
-  function restore(snapshot: { kpi: LLMKPI; sparklines: LLMSparklineSeries }) {
-    fetchSeq++;
-    abortActive();
-    kpi.value = snapshot.kpi;
-    sparklines.value = snapshot.sparklines;
-    error.value = null;
-    loading.value = false;
-    p95Loading.value = false;
-    p95Unavailable.value = false;
-    hasLoadedOnce.value = true;
+  function restore(snapshot: ShownInsights) {
+    cancelAll();
+    last.value = snapshot;
   }
 
   return {
@@ -479,12 +529,15 @@ export function useLLMInsights() {
     loading,
     p95Loading,
     p95Unavailable,
+    partialReasons,
     error,
-    hasLoadedOnce,
+    view,
+    lastRunAt,
     availableStreams,
     streamsLoaded,
     fetchAll,
     restore,
     cancelAll,
+    clear,
   };
 }

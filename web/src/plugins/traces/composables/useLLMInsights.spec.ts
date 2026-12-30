@@ -45,6 +45,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { isRef } from "vue";
 import { useLLMInsights } from "./useLLMInsights";
+import type { InsightsView } from "./useInsightsLoad";
 import { traceUsageSum } from "../llmAttribution";
 import { agentFallbackUsage, llmCallUsageSum } from "../config/llmInsightsPanels";
 
@@ -83,7 +84,7 @@ describe("useLLMInsights — return shape", () => {
     expect(isRef(api.loading)).toBe(true);
     expect(isRef(api.p95Loading)).toBe(true);
     expect(isRef(api.error)).toBe(true);
-    expect(isRef(api.hasLoadedOnce)).toBe(true);
+    expect(isRef(api.lastRunAt)).toBe(true);
     expect(isRef(api.availableStreams)).toBe(true);
     expect(isRef(api.streamsLoaded)).toBe(true);
     // Methods
@@ -92,7 +93,7 @@ describe("useLLMInsights — return shape", () => {
   });
 
   it("starts with empty KPI / sparkline / streams state", () => {
-    const { kpi, sparklines, availableStreams, streamsLoaded, hasLoadedOnce, loading, error } =
+    const { kpi, sparklines, availableStreams, streamsLoaded, lastRunAt, loading, error } =
       useLLMInsights();
     expect(kpi.value).toEqual({
       requestCount: 0,
@@ -111,7 +112,7 @@ describe("useLLMInsights — return shape", () => {
     });
     expect(availableStreams.value).toEqual([]);
     expect(streamsLoaded.value).toBe(false);
-    expect(hasLoadedOnce.value).toBe(false);
+    expect(lastRunAt.value).toBeNull();
     expect(loading.value).toBe(false);
     expect(error.value).toBeNull();
   });
@@ -121,7 +122,11 @@ describe("useLLMInsights — return shape", () => {
   it("returns independent state for separate composable instances", () => {
     const a = useLLMInsights();
     const b = useLLMInsights();
-    a.kpi.value.totalCost = 42;
+    a.restore({
+      kpi: { ...a.kpi.value, totalCost: 42 },
+      sparklines: a.sparklines.value,
+      ...{ view: null, at: 1, error: null, partialReasons: null, p95Unavailable: false },
+    });
     expect(b.kpi.value.totalCost).toBe(0);
   });
 });
@@ -129,6 +134,125 @@ describe("useLLMInsights — return shape", () => {
 // ---------------------------------------------------------------------------
 // fetchAll — early returns
 // ---------------------------------------------------------------------------
+
+describe("useLLMInsights — partial answers", () => {
+  // The histogram, the counts, the usage totals, the agent-only usage and P95.
+  it.each([0, 1, 2, 3, 4])("reports query %i cut short, keeping its numbers", async (cut) => {
+    const { fetchAll, kpi, error, partialReasons } = useLLMInsights();
+    const load = fetchAll("default", 100, 200);
+    await flushPromises();
+    const cbs = mockFetchQueryDataWithHttpStream.mock.calls.map(([, c]: any) => c);
+    expect(cbs).toHaveLength(5);
+    driveKpiHits(cbs[2], { total_cost: 1.5 });
+    cbs[cut].data(null, {
+      content: { results: { hits: [], is_partial: true, function_error: ["range was cut"] } },
+    });
+    cbs.forEach((c) => c.complete());
+
+    expect((await load)?.partialReasons).toEqual(["range was cut"]);
+    expect(partialReasons.value).toEqual(["range was cut"]);
+    expect(error.value).toBeNull();
+    expect(kpi.value.totalCost).toBe(1.5);
+  });
+
+  it("counts a stream that ends early as partial, and clears the mark on a whole answer", async () => {
+    const { fetchAll, partialReasons } = useLLMInsights();
+    const answer = async (from: number, end?: { partial: boolean }) => {
+      const load = fetchAll("default", 100, 200);
+      await flushPromises();
+      mockFetchQueryDataWithHttpStream.mock.calls
+        .slice(from)
+        .forEach(([, c]: any, i) => c.complete(null, i === 1 ? end : undefined));
+      return load;
+    };
+    expect((await answer(0, { partial: true }))?.partialReasons).toEqual([]);
+    expect(partialReasons.value).toEqual([]);
+    expect((await answer(5))?.partialReasons).toBeNull();
+    expect(partialReasons.value).toBeNull();
+  });
+});
+
+describe("useLLMInsights — a cancelled load leaves what was shown", () => {
+  // Query order: the histogram, the counts, the usage totals, the agent-only usage, P95.
+  const start = async (api: ReturnType<typeof useLLMInsights>) => {
+    const from = mockFetchQueryDataWithHttpStream.mock.calls.length;
+    const load = api.fetchAll("default", 100, 200);
+    await flushPromises();
+    const queries = mockFetchQueryDataWithHttpStream.mock.calls
+      .slice(from)
+      .map(([, callbacks]: any) => callbacks);
+    return { load, queries };
+  };
+  const answer = (queries: any[], cost: number, p95: number) => {
+    driveKpiHits(queries[2], { total_cost: cost });
+    driveKpiHits(queries[4], { p95_duration: p95 });
+  };
+  const shown = (api: ReturnType<typeof useLLMInsights>) => ({
+    cost: api.kpi.value.totalCost,
+    p95: api.kpi.value.p95DurationMicros,
+    p95Unavailable: api.p95Unavailable.value,
+    partialReasons: api.partialReasons.value,
+    error: api.error.value,
+  });
+
+  it.each([
+    {
+      name: "a partial answer's warning",
+      end: (queries: any[]) =>
+        queries.forEach((q, i) => q.complete(null, i === 0 ? { partial: true } : undefined)),
+      expected: { cost: 1, p95: 5, p95Unavailable: false, partialReasons: [], error: null },
+    },
+    {
+      name: "a failed P95",
+      end: (queries: any[]) => {
+        failQuery(queries[4], { message: "p95 failed" });
+        queries.slice(0, 4).forEach((q) => q.complete());
+      },
+      expected: { cost: 1, p95: 0, p95Unavailable: true, partialReasons: null, error: null },
+    },
+    {
+      name: "a failed load's error",
+      end: (queries: any[]) => {
+        failQuery(queries[0], { message: "boom" });
+        queries.slice(1).forEach((q) => q.complete());
+      },
+      expected: { cost: 0, p95: 0, p95Unavailable: false, partialReasons: null, error: "boom" },
+    },
+  ])("keeps $name", async ({ end, expected }) => {
+    const api = useLLMInsights();
+    const first = await start(api);
+    answer(first.queries, 1, 5);
+    end(first.queries);
+    await first.load;
+    expect(shown(api)).toEqual(expected);
+
+    // A second refresh over a running one must not take the running one's cleared state for the shown one.
+    await start(api);
+    const { queries } = await start(api);
+    // P95 alone is not a load's result, so it does not land next to the older numbers.
+    driveKpiHits(queries[4], { p95_duration: 9 });
+    queries[4].complete();
+    await flushPromises();
+    api.cancelAll();
+    expect(shown(api)).toEqual(expected);
+  });
+
+  it("shows no P95, rather than the older load's, when only P95 was still running", async () => {
+    const api = useLLMInsights();
+    const first = await start(api);
+    answer(first.queries, 1, 5);
+    first.queries.forEach((q) => q.complete());
+    await first.load;
+
+    const { queries } = await start(api);
+    driveKpiHits(queries[2], { total_cost: 2 });
+    queries.slice(0, 4).forEach((q) => q.complete());
+    await flushPromises();
+    expect(api.loading.value).toBe(false);
+    api.cancelAll();
+    expect(shown(api)).toMatchObject({ cost: 2, p95: 0, p95Unavailable: true });
+  });
+});
 
 describe("useLLMInsights — fetchAll early returns", () => {
   // The dashboard's onMounted fires before stream selection / time
@@ -373,7 +497,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
 
   // A superseded load's queries would otherwise keep scanning on the server.
   it("a newer fetchAll cancels this instance's in-flight queries; the older load resolves null and writes nothing", async () => {
-    const { fetchAll, kpi, hasLoadedOnce, loading, p95Loading, error } = useLLMInsights();
+    const { fetchAll, kpi, lastRunAt, loading, p95Loading, error } = useLLMInsights();
     const first = fetchAll("stream_a", 100, 200);
     // Another instance (a version-compare arm) keeps its own queries.
     useLLMInsights().fetchAll("stream_c", 100, 200);
@@ -391,7 +515,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     // Settled by the cancel alone: no response was driven.
     expect(await first).toBeNull();
     expect(kpi.value.traceCount).toBe(0);
-    expect(hasLoadedOnce.value).toBe(false);
+    expect(lastRunAt.value).toBeNull();
     expect(error.value).toBeNull();
     // The loaders belong to the newer load, whose own queries are not cancelled.
     expect(loading.value).toBe(true);
@@ -403,7 +527,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
 
   // The transport drops its callbacks on cancel, so cancelAll settles the queries itself.
   it("cancelAll settles an in-flight load: it resolves null, ends its loaders and writes nothing", async () => {
-    const { fetchAll, cancelAll, hasLoadedOnce, loading, p95Loading } = useLLMInsights();
+    const { fetchAll, cancelAll, lastRunAt, loading, p95Loading } = useLLMInsights();
     const inFlight = fetchAll("stream_a", 100, 200);
     await flushPromises();
     expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(5);
@@ -414,7 +538,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     expect(loading.value).toBe(false);
     expect(p95Loading.value).toBe(false);
     // The settled summary was not written.
-    expect(hasLoadedOnce.value).toBe(false);
+    expect(lastRunAt.value).toBeNull();
   });
 
   // A cache restore must not be overwritten by the previous stream's in-flight load, nor leave it scanning.
@@ -454,7 +578,7 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
 describe("useLLMInsights — fetchAll resolves and populates KPI on success", () => {
   // call 0 = histogram (requests summed), 1 = counts, 2 = usage totals, 3 = per-trace parts, 4 = P95.
   it("sums histogram buckets for requests and takes the other totals and P95 from their own queries", async () => {
-    const { fetchAll, kpi, hasLoadedOnce, error } = useLLMInsights();
+    const { fetchAll, kpi, lastRunAt, error } = useLLMInsights();
     const promise = fetchAll("default", 100, 200);
     await flushPromises();
 
@@ -513,7 +637,7 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
       costStatusTracked: false,
       p95DurationMicros: 9_000,
     });
-    expect(hasLoadedOnce.value).toBe(true);
+    expect(lastRunAt.value).not.toBeNull();
     expect(error.value).toBeNull();
   });
 
@@ -559,7 +683,7 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
   // The strip must NOT wait on the (slower) P95 query. `loading` clears the
   // moment the histogram lands, while `p95Loading` stays true until P95 does.
   it("clears `loading` when the histogram lands but keeps `p95Loading` until P95 resolves", async () => {
-    const { fetchAll, loading, p95Loading, kpi, hasLoadedOnce } = useLLMInsights();
+    const { fetchAll, loading, p95Loading, kpi, lastRunAt } = useLLMInsights();
     const promise = fetchAll("default", 100, 200);
 
     expect(loading.value).toBe(true);
@@ -593,7 +717,9 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     await new Promise((r) => setTimeout(r));
 
     expect(loading.value).toBe(false);
-    expect(hasLoadedOnce.value).toBe(true);
+    const landedAt = lastRunAt.value;
+    expect(landedAt).not.toBeNull();
+    vi.spyOn(Date, "now").mockReturnValue(landedAt! + 5_000);
     expect(kpi.value.requestCount).toBe(5);
     // P95 hasn't resolved yet → its loader is still up.
     expect(p95Loading.value).toBe(true);
@@ -605,11 +731,14 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
 
     expect(p95Loading.value).toBe(false);
     expect(kpi.value.p95DurationMicros).toBe(7_000);
+    // Still the answer that landed with the summary.
+    expect(lastRunAt.value).toBe(landedAt);
+    vi.mocked(Date.now).mockRestore();
   });
 
   // A P95 failure degrades that card to 0 without failing the whole strip.
   it("marks P95 unavailable and leaves the strip intact when the P95 query fails", async () => {
-    const { fetchAll, kpi, error, p95Loading, p95Unavailable, hasLoadedOnce } = useLLMInsights();
+    const { fetchAll, kpi, error, p95Loading, p95Unavailable, lastRunAt } = useLLMInsights();
     const promise = fetchAll("default", 100, 200);
     await flushPromises();
 
@@ -644,7 +773,7 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     expect(kpi.value.p95DurationMicros).toBe(0);
     expect(p95Unavailable.value).toBe(true);
     expect(p95Loading.value).toBe(false);
-    expect(hasLoadedOnce.value).toBe(true);
+    expect(lastRunAt.value).not.toBeNull();
     // Strip survives — the P95 failure is not surfaced as a page error.
     expect(error.value).toBeNull();
   });
@@ -719,23 +848,28 @@ describe("useLLMInsights — fetchAll error path", () => {
     expect(error.value).toBe("Failed to fetch query data");
   });
 
-  // hasLoadedOnce must NOT flip true on a failed fetch — the dashboard
-  // uses it to gate the empty-state ("we tried and got nothing"). A
-  // failed first fetch should still show the error block instead.
-  it("does not set hasLoadedOnce on failure", async () => {
-    const { fetchAll, hasLoadedOnce } = useLLMInsights();
-    const promise = fetchAll("default", 100, 200);
+  it("replaces everything it showed when a load fails, and forgets it all on clear", async () => {
+    const { fetchAll, restore, clear, kpi, sparklines, view, error, lastRunAt } = useLLMInsights();
+    const empty = { kpi: kpi.value, sparklines: sparklines.value };
+    const asked = { key: "b" } as InsightsView;
+    restore({
+      kpi: { ...kpi.value, traceCount: 5 },
+      sparklines: { ...sparklines.value, traces: [5] },
+      view: { key: "a" } as InsightsView,
+      at: 1,
+      error: null,
+      partialReasons: ["clamped"],
+      p95Unavailable: true,
+    });
+    const promise = fetchAll("default", 100, 200, null, "", false, { view: asked });
     await flushPromises();
-
-    const allCallbacks = mockFetchQueryDataWithHttpStream.mock.calls.map(([, cbs]: any) => cbs);
-    failQuery(allCallbacks[0], { message: "x" });
-    allCallbacks[1].complete();
-    allCallbacks[2].complete();
-    allCallbacks[3].complete();
-    allCallbacks[4].complete();
-
+    failQuery(mockFetchQueryDataWithHttpStream.mock.calls[0][1], { message: "x" });
     await promise;
-    expect(hasLoadedOnce.value).toBe(false);
+    expect({ kpi: kpi.value, sparklines: sparklines.value }).toEqual(empty);
+    expect([view.value, error.value]).toEqual([asked, "x"]);
+
+    clear();
+    expect([view.value, error.value, lastRunAt.value]).toEqual([null, null, null]);
   });
 });
 

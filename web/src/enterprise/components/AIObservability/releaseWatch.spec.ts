@@ -66,6 +66,13 @@ describe("release watch", () => {
     expect(sql).toContain(`FROM "s" WHERE`);
   });
 
+  it("filters versionFailuresSql to ERROR spans before grouping", () => {
+    const v = { name: "qa", version: "2.0" } as GenAiAgentListItem;
+    const sql = versionFailuresSql("s", v, true);
+    expect(sql).toContain("AND span_status = 'ERROR' GROUP BY trace_id");
+    expect(versionFailuresSql("s", v, false)).toBe("");
+  });
+
   it("mutes a release only in its own org, stream and env", () => {
     const v = { name: "bot", version: "1.4.1", env: "production" } as GenAiAgentListItem;
     const key = releaseWatchMuteKey("default", "s", v);

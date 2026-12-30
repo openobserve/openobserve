@@ -152,6 +152,12 @@ export interface AttributionHit {
   n_values?: unknown;
 }
 
+/** The rows of one dimension; a stream without its column has none to ask for. */
+export interface AttributionAnswer {
+  hits: AttributionHit[];
+  columnPresent: boolean;
+}
+
 export function toAttributionRows(
   hits: AttributionHit[],
   limit = 5,

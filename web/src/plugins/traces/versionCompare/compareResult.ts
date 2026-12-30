@@ -6,7 +6,8 @@ import type { CompareWindows } from "./windows";
 import {
   proportionDiffCI,
   bootstrapDiffCI,
-  percentile,
+  bootstrapPercentilesDiffCI,
+  sortedPercentile,
   mean,
   classifyVerdict,
   type DiffCI,
@@ -53,8 +54,15 @@ export function buildCompareResult(
   // clears MIN_SAMPLE. Bootstrap CIs over an empty array degenerate to delta
   // 0 / CI [0,0] — a confident "nochange" that isn't earned. Gate the
   // bootstrap-backed metrics on sample presence, independent of enoughSample.
-  const hasDurationSamples = samplesA.durations.length > 0 && samplesB.durations.length > 0;
-  const hasCostSamples = samplesA.costs.length > 0 && samplesB.costs.length > 0;
+  const finiteDurA = samplesA.durations.every(Number.isFinite);
+  const finiteDurB = samplesB.durations.every(Number.isFinite);
+  const hasDurationSamples =
+    samplesA.durations.length > 0 && samplesB.durations.length > 0 && finiteDurA && finiteDurB;
+  const hasCostSamples =
+    samplesA.costs.length > 0 &&
+    samplesB.costs.length > 0 &&
+    samplesA.costs.every(Number.isFinite) &&
+    samplesB.costs.every(Number.isFinite);
   const hoursA = Math.max(1e-9, (windows.a.end - windows.a.start) / 3_600_000_000);
   const hoursB = Math.max(1e-9, (windows.b.end - windows.b.start) / 3_600_000_000);
 
@@ -65,31 +73,26 @@ export function buildCompareResult(
   const volA = kpiA.traceCount / hoursA,
     volB = kpiB.traceCount / hoursB;
 
+  const sortedDurA = finiteDurA
+    ? Float64Array.from(samplesA.durations).sort()
+    : new Float64Array(0);
+  const sortedDurB = finiteDurB
+    ? Float64Array.from(samplesB.durations).sort()
+    : new Float64Array(0);
   const errCI = proportionDiffCI(kpiA.errorCount, nA, kpiB.errorCount, nB);
-  const p50CI = bootstrapDiffCI(
-    samplesA.durations,
-    samplesB.durations,
-    (xs) => percentile(xs, 0.5),
-    BOOTSTRAP_ITERS,
-    CI_LEVEL,
-    seed,
-  );
-  const p95CI = bootstrapDiffCI(
-    samplesA.durations,
-    samplesB.durations,
-    (xs) => percentile(xs, 0.95),
-    BOOTSTRAP_ITERS,
-    CI_LEVEL,
-    seed + 1,
-  );
-  const costCI = bootstrapDiffCI(
-    samplesA.costs,
-    samplesB.costs,
-    mean,
-    BOOTSTRAP_ITERS,
-    CI_LEVEL,
-    seed + 2,
-  );
+  const [p50CI, p95CI] = hasDurationSamples
+    ? bootstrapPercentilesDiffCI(
+        samplesA.durations,
+        samplesB.durations,
+        [0.5, 0.95],
+        BOOTSTRAP_ITERS,
+        CI_LEVEL,
+        seed,
+      )
+    : [null, null];
+  const costCI = hasCostSamples
+    ? bootstrapDiffCI(samplesA.costs, samplesB.costs, mean, BOOTSTRAP_ITERS, CI_LEVEL, seed + 2)
+    : null;
 
   const metrics: MetricResult[] = [
     {
@@ -114,25 +117,21 @@ export function buildCompareResult(
     },
     {
       key: "p50",
-      a: percentile(samplesA.durations, 0.5),
-      b: percentile(samplesB.durations, 0.5),
+      a: sortedPercentile(sortedDurA, 0.5),
+      b: sortedPercentile(sortedDurB, 0.5),
       deltaPct: null,
-      ci: hasDurationSamples ? p50CI : null,
-      verdict: hasDurationSamples
-        ? classifyVerdict(p50CI, "up-worse", enoughSample)
-        : "insufficient",
+      ci: p50CI,
+      verdict: p50CI ? classifyVerdict(p50CI, "up-worse", enoughSample) : "insufficient",
       flagged: true,
       associative,
     },
     {
       key: "p95",
-      a: percentile(samplesA.durations, 0.95),
-      b: percentile(samplesB.durations, 0.95),
+      a: sortedPercentile(sortedDurA, 0.95),
+      b: sortedPercentile(sortedDurB, 0.95),
       deltaPct: null,
-      ci: hasDurationSamples ? p95CI : null,
-      verdict: hasDurationSamples
-        ? classifyVerdict(p95CI, "up-worse", enoughSample)
-        : "insufficient",
+      ci: p95CI,
+      verdict: p95CI ? classifyVerdict(p95CI, "up-worse", enoughSample) : "insufficient",
       flagged: true,
       associative,
     },
@@ -141,15 +140,15 @@ export function buildCompareResult(
       a: costPerA,
       b: costPerB,
       deltaPct: pct(costPerA, costPerB),
-      ci: hasCostSamples ? costCI : null,
-      verdict: hasCostSamples ? classifyVerdict(costCI, "up-worse", enoughSample) : "insufficient",
+      ci: costCI,
+      verdict: costCI ? classifyVerdict(costCI, "up-worse", enoughSample) : "insufficient",
       flagged: true,
       associative,
     },
     {
       key: "p99",
-      a: percentile(samplesA.durations, 0.99),
-      b: percentile(samplesB.durations, 0.99),
+      a: sortedPercentile(sortedDurA, 0.99),
+      b: sortedPercentile(sortedDurB, 0.99),
       deltaPct: null,
       ci: null,
       verdict: "nochange",

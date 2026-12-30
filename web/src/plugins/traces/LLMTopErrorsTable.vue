@@ -15,10 +15,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <LLMPanelCard :title="t(panel.titleKey)" data-test="llm-top-errors">
-    <!-- An empty panel draws as an empty dashboard panel does. -->
+  <LLMPanelCard
+    :title="t(panel.titleKey)"
+    :partial-reasons="partialReasons"
+    data-test="llm-top-errors"
+  >
+    <!-- An empty panel draws as an empty dashboard panel does. Only a whole answer can say that there is nothing. -->
     <OEmptyState
-      v-if="isEmpty"
+      v-if="isEmpty && !partialReasons"
       size="inline"
       icon="bar-chart"
       :title="t('aiObservability.panels.topErrors.empty')"
@@ -26,11 +30,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="llm-top-errors-empty"
     />
     <OTable
-      v-else
+      v-else-if="!isEmpty"
       :data="rows"
       :columns="columns"
       row-key="message"
       :loading="loading"
+      :loading-reset-key="viewKey()"
       :show-global-filter="false"
       :fill-height="false"
       :default-columns="false"
@@ -38,7 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :empty-message="
         failed
           ? t('aiObservability.panels.topErrors.loadFailed')
-          : cancelled
+          : !shown
             ? t('emptyState.searchCancelled.title')
             : t('aiObservability.panels.topErrors.empty')
       "
@@ -75,7 +80,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -87,19 +92,17 @@ import LLMPanelCard from "./LLMPanelCard.vue";
 import { errorMessageSql, renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
 import useStreams from "@/composables/useStreams";
 import { textColumns } from "./utils/traceErrorSummary";
-import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
-import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
+import type { InsightsView } from "./composables/useInsightsLoad";
+import { useShownAnswer } from "./composables/useShownAnswer";
+import { topErrorsCache, type TopErrorsAnswer } from "./llmInsightsCache";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 
 const props = defineProps<{
   panel: LLMPanelDef;
-  streamName: string;
-  startTime: number;
-  endTime: number;
-  /** Bare scope predicate (agent + search); "" for all. */
-  agentFilter?: string;
+  /** What the page asks this table for. */
+  view: InsightsView;
 }>();
 const emit = defineEmits<{
   (e: "drill", drill: LLMPanelDrill): void;
@@ -109,23 +112,17 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => store.state.timezone || "UTC");
-const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 const { getStream } = useStreams(t);
-
-const rows = ref<any[]>([]);
-// The message expression the shown rows were grouped by, so a click selects the same spans.
-let rowsMessageSql = "";
-const loading = ref(false);
-const failed = ref(false);
-// A Cancel before the first answer leaves nothing known, which is not "no errors".
-const cancelled = ref(false);
-let landed = false;
-// Nothing to list: the card shrinks to its header so a healthy window costs no space.
-const isEmpty = computed(
-  () => !loading.value && !failed.value && !cancelled.value && rows.value.length === 0,
+const { shown, loading, load, viewKey } = useShownAnswer<InsightsView, TopErrorsAnswer>(
+  topErrorsCache,
 );
+
+const rows = computed(() => shown.value?.answer?.rows ?? []);
+const partialReasons = computed(() => shown.value?.partialReasons ?? null);
+const failed = computed(() => shown.value?.answer === null);
+// Nothing to list: the card shrinks to its header so a healthy window costs no space.
+const isEmpty = computed(() => !loading.value && shown.value?.answer?.rows.length === 0);
 watch(isEmpty, (empty) => emit("empty", empty), { immediate: true });
-let seq = 0;
 
 const columns: OTableColumnDef[] = [
   {
@@ -187,12 +184,14 @@ function messageLabel(row: any): string {
 }
 
 function onRowClick(row: any) {
+  if (!shown.value?.answer) return;
   emit("drill", {
     panel: props.panel,
     series: String(row.message ?? ""),
     atMicros: null,
-    seriesSql: rowsMessageSql,
+    seriesSql: shown.value.answer.messageSql,
     seriesLabel: messageLabel(row),
+    view: shown.value.view,
   });
 }
 
@@ -202,51 +201,23 @@ async function streamTextColumns(stream: string): Promise<Set<string>> {
   return textColumns(schema?.schema ?? []);
 }
 
-async function load() {
-  const mine = ++seq;
-  if (!props.streamName || !props.startTime || !props.endTime) return;
-  loading.value = true;
-  failed.value = false;
-  cancelled.value = false;
-  try {
-    const errorMessage = errorMessageSql(await streamTextColumns(props.streamName));
-    if (mine !== seq) return;
-    const sql = renderPanelSql(props.panel.query.sql, {
-      stream: props.streamName,
-      startTime: props.startTime,
-      endTime: props.endTime,
-      interval: "",
-      agentFilter: props.agentFilter,
-      errorMessage,
+watch(
+  () => props.view,
+  (view) => {
+    if (!view.stream || !view.startTime || !view.endTime) return;
+    void load(view, `${props.panel.id}::${view.cacheKey}`, async (run) => {
+      const errorMessage = errorMessageSql(await streamTextColumns(view.stream));
+      const sql = renderPanelSql(props.panel.query.sql, {
+        stream: view.stream,
+        startTime: view.startTime,
+        endTime: view.endTime,
+        interval: "",
+        agentFilter: view.scope,
+        errorMessage,
+      });
+      return { rows: await run(sql), messageSql: errorMessage.message };
     });
-    const hits = (await executeQuery(sql, props.startTime, props.endTime)) as any[];
-    if (mine !== seq) return;
-    rows.value = hits;
-    rowsMessageSql = errorMessage.message;
-    landed = true;
-  } catch (e) {
-    if (mine !== seq) return;
-    rows.value = [];
-    failed.value = true;
-    console.error(`[LLM panel ${props.panel.id}] fetch error`, e);
-  } finally {
-    if (mine === seq) loading.value = false;
-  }
-}
-
-watch(() => [props.streamName, props.startTime, props.endTime, props.agentFilter], load, {
-  immediate: true,
-});
-// A load still fetching the schema must not start its query after unmount.
-onUnmounted(() => {
-  seq++;
-  cancelAll();
-});
-// The page's Cancel keeps the rows already shown.
-useAiOnCancel(() => {
-  seq++;
-  cancelAll();
-  if (loading.value && !landed) cancelled.value = true;
-  loading.value = false;
-});
+  },
+  { immediate: true },
+);
 </script>

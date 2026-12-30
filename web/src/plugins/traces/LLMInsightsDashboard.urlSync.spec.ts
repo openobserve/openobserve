@@ -31,13 +31,16 @@ vi.mock("./composables/useLLMInsights", () => ({
     sparklines: ref({}),
     loading: ref(false),
     p95Loading: ref(false),
+    view: ref(null),
     p95Unavailable: ref(false),
+    partialReasons: ref(null),
     error: ref(null),
-    hasLoadedOnce: ref(false),
+    lastRunAt: ref(null),
     availableStreams: ref([]),
     streamsLoaded: ref(false),
     fetchAll: vi.fn(async () => {}),
     cancelAll: vi.fn(),
+    clear: vi.fn(),
   }),
 }));
 

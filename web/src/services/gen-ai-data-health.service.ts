@@ -67,7 +67,7 @@ export interface DataHealthParams {
 }
 
 /** GET /api/{org}/gen_ai/data_health — AI data health checks for one stream and window. */
-export const getDataHealth = (orgId: string, params: DataHealthParams) => {
+export const getDataHealth = (orgId: string, params: DataHealthParams, signal?: AbortSignal) => {
   const query: Record<string, string | number | boolean> = {
     stream_name: params.stream_name,
     start_time: params.start_time,
@@ -81,5 +81,6 @@ export const getDataHealth = (orgId: string, params: DataHealthParams) => {
   if (params.include_samples) query.include_samples = true;
   return http().get<DataHealthResponse>(`/api/${encodeURIComponent(orgId)}/gen_ai/data_health`, {
     params: query,
+    ...(signal ? { signal } : {}),
   });
 };

@@ -20,7 +20,7 @@ import {
 import { CancelledError } from "@tanstack/vue-query";
 import { streamNameListQuery } from "@/services/stream.queries";
 import { streamKeys } from "@/services/stream.querykeys";
-import { queryClient } from "@/composables/query/queryClient";
+import { onQueryPurge, queryClient } from "@/composables/query/queryClient";
 import { useStore } from "vuex";
 import StreamService from "@/services/stream";
 import { computed, ComputedRef } from "vue";
@@ -61,7 +61,13 @@ const toStreamError = (e: any): Error =>
 
 // A prefetch is used once and expires, so it never stands in for a later, fresher read.
 const SCHEMA_PREFETCH_TTL_MS = 30_000;
+const SCHEMA_INFLIGHT_TTL_MS = 60_000;
 const prefetchedSchemas = new Map<string, { at: number; request: Promise<any> }>();
+const inFlightSchemas = new Map<string, { at: number; request: Promise<any> }>();
+onQueryPurge(() => {
+  prefetchedSchemas.clear();
+  inFlightSchemas.clear();
+});
 const schemaPrefetchKey = (org: string, streamType: string, streamName: string) =>
   JSON.stringify([org, streamType, streamName]);
 
@@ -304,15 +310,39 @@ const useStreams = (t: TranslateFn) => {
             if ((schema && !hasSchema) || force) {
               try {
                 const org = store.state.selectedOrganization.identifier;
+                const key = schemaPrefetchKey(org, streamType, streamName);
+                if (force) prefetchedSchemas.delete(key);
                 const prefetched = force
                   ? undefined
                   : takePrefetchedSchema(org, streamType, streamName);
-                const _stream: any = await (prefetched ??
-                  StreamService.schema(org, streamName, streamType));
-                const fetched = removeSchemaFields(_stream.data);
-                if (!storeFetchedSchema(org, streamType, streamName, fetched)) {
-                  return resolve(fetched);
+                const now = Date.now();
+                const existing = force || prefetched ? undefined : inFlightSchemas.get(key);
+                let request =
+                  existing && now - existing.at < SCHEMA_INFLIGHT_TTL_MS
+                    ? existing.request
+                    : undefined;
+                if (!request) {
+                  const base = prefetched ?? StreamService.schema(org, streamName, streamType);
+                  // Normalize once and write only if this request is still the active entry.
+                  const tracked: Promise<any> = base
+                    .then((res: any) => {
+                      const fetched = removeSchemaFields(res.data);
+                      if (inFlightSchemas.get(key)?.request === tracked) {
+                        storeFetchedSchema(org, streamType, streamName, fetched);
+                      }
+                      return fetched;
+                    })
+                    .finally(() => {
+                      if (inFlightSchemas.get(key)?.request === tracked) {
+                        inFlightSchemas.delete(key);
+                      }
+                    });
+                  inFlightSchemas.set(key, { at: now, request: tracked });
+                  request = tracked;
                 }
+                const fetched = await request;
+                if (fetched?.name) recordLoadedStream(recentScope, streamType, streamName);
+                return resolve(fetched);
               } catch (err: any) {
                 return reject(
                   withResponse(
@@ -373,7 +403,8 @@ const useStreams = (t: TranslateFn) => {
       if (now - entry.at >= SCHEMA_PREFETCH_TTL_MS) prefetchedSchemas.delete(key);
     }
     const key = schemaPrefetchKey(org, streamType, streamName);
-    if (prefetchedSchemas.has(key)) return;
+    const active = inFlightSchemas.get(key);
+    if (prefetchedSchemas.has(key) || (active && now - active.at < SCHEMA_INFLIGHT_TTL_MS)) return;
     const mapping = store.state.streams?.streamsIndexMapping?.[streamType];
     if (mapping && Object.prototype.hasOwnProperty.call(mapping, streamName)) {
       if (streamsCache[streamType]?.value?.list?.[mapping[streamName]]?.schema?.length) return;

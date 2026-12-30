@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OTruncatedText>
       </div>
       <div class="flex-1" />
+      <LLMPartialChip v-if="partialReasons" :reasons="partialReasons" />
       <div v-if="$slots.actions" class="flex shrink-0 items-center gap-1">
         <slot name="actions" />
       </div>
@@ -43,6 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import type { I18nText } from "@/types/i18n";
+import LLMPartialChip from "./LLMPartialChip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 
 defineProps<{
@@ -50,5 +52,7 @@ defineProps<{
   title: I18nText;
   /** Optional resolved subtitle, shown muted inline after the title. */
   subtitle?: I18nText;
+  /** Set when the server cut the answer short, with its reasons (may be empty). */
+  partialReasons?: string[] | null;
 }>();
 </script>
