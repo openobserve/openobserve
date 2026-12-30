@@ -120,22 +120,47 @@ describe("toHistoryRows", () => {
     expect(rows[0].undone).toBeNull();
   });
 
-  it("an incident nobody was paged for does not claim a page", () => {
-    const rows = toHistoryRows(gt, ZONE, [incident("i", "x stopped", at(8))], [], undefined, NOW);
-    expect(String(rows[0].text)).not.toMatch(/paged/);
+  it.each([
+    [undefined, "I opened an incident: x stopped."],
+    [{ outcome: "covered", team_name: "SRE" }, "I opened an incident: x stopped."],
+    [{ outcome: "paged", team_name: "SRE", contact: "paged" }, "I paged SRE about x stopped."],
+    [{ outcome: "paged", team_name: "SRE", contact: "emailed" }, "I emailed SRE about x stopped."],
+    [
+      { outcome: "paged", team_name: null, contact: "notified" },
+      "I notified the on-call team about x stopped.",
+    ],
+    [
+      {
+        outcome: "paged",
+        team_name: "SRE",
+        severity: "P2",
+        contact: "emailed",
+        raise: { state: "acknowledged", at: at(9) * 1000 },
+      },
+      "I raised an incident to P2: x stopped. SRE had already acknowledged, so nobody was contacted again.",
+    ],
+  ])("an incident claims only the contact it made: %j", (page, text) => {
+    const item = { ...incident("i", "x stopped", at(8)), page } as AutoObserveIncidentItem;
+    expect(toHistoryRows(gt, ZONE, [item], [], undefined, NOW)[0].text).toBe(text);
   });
 
-  it("groups entries by the reader's day, named as Activity names it", () => {
+  it("groups entries by the reader's day, a raised page by the day it went out", () => {
+    const page = { outcome: "paged", raise: { state: "sent", at: at(9) * 1000 } };
+    const raised = { ...incident("raised", "c", at(8) - 86_400_000), page };
     const rows = toHistoryRows(
       gt,
       ZONE,
-      [incident("today", "a", at(8)), incident("before", "b", at(8) - 86_400_000)],
+      [
+        incident("today", "a", at(8)),
+        incident("before", "b", at(8) - 86_400_000),
+        raised as AutoObserveIncidentItem,
+      ],
       [],
       undefined,
       NOW,
     );
     expect(historyDays(gt, ZONE, rows, NOW).map((d) => d.rows.map((r) => r.id))).toEqual([
-      ["incident:today"],
+      ["incident:raised", "incident:today"],
       ["incident:before"],
     ]);
   });

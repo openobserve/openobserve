@@ -72,7 +72,7 @@ use openobserve_core::{
             unavailable_response,
         },
     },
-    autoobserve::ports::with_closed_ranges_cached,
+    autoobserve::ports::with_result_cache,
     background_access::rbac_enforced,
 };
 use serde::{Deserialize, Serialize};
@@ -611,8 +611,8 @@ pub async fn stream_volume(
         let org_id = &org_id;
         serve(move |deps| async move {
             let readable = |ids| reader.streams(ids);
-            // Closed usage days repeat on every open of a chart, so their reads may be cached.
-            with_closed_ranges_cached(api::stream_volume_series(
+            // Every open of a chart reads the same days again, so its searches may be cached.
+            with_result_cache(api::stream_volume_series(
                 &deps,
                 org_id,
                 (&query.ids, query.from, query.to),

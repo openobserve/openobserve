@@ -909,7 +909,9 @@ export default defineComponent({
         (searchObj.data.stream.selectedStreamFields ?? [])
           .filter((field: any) => !field.label && field.name)
           .map((field: any) => String(field.name))
-          .filter((name: string) => isGroupableField(name, store.state.zoConfig)),
+          .filter((name: string) =>
+            isGroupableField(name, store.state.zoConfig, searchObj.data.stream.fieldsInAll),
+          ),
       ),
     ]);
 

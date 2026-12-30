@@ -603,6 +603,7 @@ const openSkillsRepo = () => {
               lang="http"
               :reveal-tooltip="t('ingestion.setupCard.revealToken')"
               :hide-tooltip="t('ingestion.setupCard.hideToken')"
+              inset
               data-test="ai-integrations-mcp-credential-header"
             />
 

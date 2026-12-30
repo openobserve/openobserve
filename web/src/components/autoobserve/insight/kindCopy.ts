@@ -81,6 +81,8 @@ export interface PageLine {
   tone: PageTone;
   text: I18nText;
   routing: boolean;
+  /** The incident whose page covers this one. */
+  coveredBy?: string;
 }
 
 /** A paged finding's own lines: a grouped headline, who was paged, why and next. */
@@ -1208,8 +1210,10 @@ const pagedKindOf = (kind: string | null): PagedKind | null =>
   PAGED_KINDS.find((k) => k === kind) ?? null;
 
 const pageLine = (t: TranslateFn, item: AutoObserveIncidentItem): PageLine | null => {
-  const copy = pageOutcomeCopy(t, item.page);
-  return copy && { tone: copy.tone, text: copy.sentence, routing: copy.routing };
+  const copy = pageOutcomeCopy(t, item.page, item.members?.length);
+  const coveredBy =
+    item.page?.outcome === "covered" ? item.page.covered_by?.incident_id : undefined;
+  return copy && { tone: copy.tone, text: copy.sentence, routing: copy.routing, coveredBy };
 };
 
 /** A service finding's members carry no stream name, so its copy names only the lead service. */

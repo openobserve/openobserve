@@ -692,6 +692,19 @@ export class AlertsPage {
         return this.page.locator(this.locators.helpDrawerOverlay);
     }
 
+    /** Waits until the help drawer and its overlay have finished opening. */
+    async waitForHelpDrawerOpened() {
+        // Only running, finite animations count, so a cancelled, paused or endless one cannot hang the wait.
+        const runningAnimations = (locator) => locator.evaluate((el) =>
+            el.getAnimations().filter((a) =>
+                a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)
+            ).length
+        );
+        for (const locator of [this.getHelpDrawerOverlay(), this.getAlertSettingsHelpDrawer()]) {
+            await expect.poll(() => runningAnimations(locator), { timeout: 5000 }).toBe(0);
+        }
+    }
+
     /** First built-in variable chip in the Additional Variables help panel. */
     getFirstHelpBuiltinVar() {
         return this.page.locator(this.locators.helpBuiltinVar).first();
@@ -1566,6 +1579,17 @@ export class AlertsPage {
         await expect(tab).toBeVisible({ timeout: 10000 });
         await expect(tab).toHaveText(text, { timeout: 10000 });
         testLogger.info('Section tab label verified', { key, text });
+    }
+
+    /** Reads the accessible name, so a tab whose visible text is hidden by CSS still has to be named. */
+    async expectSectionTabAccessibleName(key, name) {
+        const tabs = {
+            alertList: this.locators.alertSectionTabAlertList,
+            alertDestinations: this.locators.alertSectionTabAlertDestinations,
+            alertTemplates: this.locators.alertSectionTabAlertTemplates,
+            alertLibrary: this.locators.alertSectionTabAlertLibrary,
+        };
+        await expect(this.page.locator(tabs[key])).toHaveAccessibleName(name, { timeout: 10000 });
     }
 
     /**
