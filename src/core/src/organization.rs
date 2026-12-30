@@ -532,7 +532,7 @@ pub async fn list_all_orgs_with_created_at(
 }
 
 pub async fn list_orgs_by_user(user_email: &str) -> Result<Vec<Organization>, anyhow::Error> {
-    Ok(list_orgs_by_user_with_created_at(user_email)
+    Ok(list_orgs_by_user_with_created_at(user_email, false)
         .await?
         .into_iter()
         .map(|(org, _)| org)
@@ -540,12 +540,15 @@ pub async fn list_orgs_by_user(user_email: &str) -> Result<Vec<Organization>, an
 }
 
 /// Same as [`list_orgs_by_user`], paired with each org's (not the membership's) creation time.
+/// `skip_service_accounts` leaves out the orgs the user is only a service account of.
 pub async fn list_orgs_by_user_with_created_at(
     user_email: &str,
+    skip_service_accounts: bool,
 ) -> Result<Vec<(Organization, i64)>, anyhow::Error> {
     let records = db::org_users::list_orgs_by_user(user_email).await?;
     Ok(records
         .into_iter()
+        .filter(|record| !(skip_service_accounts && record.role.is_service_account()))
         .map(|record| {
             let org = Organization {
                 identifier: record.org_id,
@@ -701,6 +704,17 @@ pub async fn create_org(
     if !has_valid_chars {
         return Err(anyhow::anyhow!(
             "Only alphanumeric characters (A-Z, a-z, 0-9), spaces, and underscores are allowed"
+        ));
+    }
+
+    // Root already has access to every org, and a service account row would stand in for it.
+    if org
+        .service_account
+        .as_ref()
+        .is_some_and(|email| is_root_user(&email.trim().to_lowercase()))
+    {
+        return Err(anyhow::anyhow!(
+            "User is root user and cannot be the service account of an organization"
         ));
     }
 
@@ -2015,6 +2029,38 @@ mod tests {
 
         let resp = update_passcode(Some(org_id), user_id).await.unwrap();
         assert_ne!(resp.passcode, passcode);
+    }
+
+    #[tokio::test]
+    async fn create_org_refuses_root_as_its_service_account() {
+        let root = "create-org-root@example.com";
+        infra_db::create_table().await.unwrap();
+        infra_table::create_user_tables().await.unwrap();
+        // `is_root_user` reads the org-user cache, which nothing populates under test.
+        ORG_USERS.insert(
+            format!("{DEFAULT_ORG}/{root}"),
+            table::org_users::OrgUserRecord {
+                role: UserRole::Root,
+                token: "root-token".to_string(),
+                rum_token: None,
+                org_id: DEFAULT_ORG.to_string(),
+                email: root.to_string(),
+                created_at: 0,
+                allow_static_token: true,
+            },
+        );
+        for email in [root.to_string(), format!(" {} ", root.to_uppercase())] {
+            let mut org = Organization {
+                identifier: String::new(),
+                name: "root_as_service_account".to_string(),
+                org_type: String::new(),
+                service_account: Some(email.clone()),
+            };
+            let result = create_org(&mut org, root, None).await;
+            assert!(result.is_err(), "{email:?} was accepted");
+        }
+        let orgs = list_all_orgs(None).await.unwrap();
+        assert!(orgs.iter().all(|o| o.name != "root_as_service_account"));
     }
 
     #[tokio::test]

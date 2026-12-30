@@ -541,6 +541,11 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
         );
     }
 
+    if openobserve_core::auth::native_session(&auth_info.auth).is_some() {
+        parts
+            .extensions
+            .insert(openobserve_core::auth::NativeSessionCaller);
+    }
     if let Some(caller) = result.delegation {
         parts.extensions.insert(caller);
     }
@@ -6122,6 +6127,95 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(wrong_method.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn the_org_a_login_lands_on_keeps_the_session_signed_in() {
+        use config::meta::user::{DBUser, UserOrg, UserRole};
+        use openobserve_core::{
+            organization::check_and_create_org_without_ofga,
+            session::{SessionKind, create_login_session},
+        };
+
+        let (person_org, service_org) = ("login-beta", "login-alpha");
+        let email = "login-landing@example.com";
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        for org in [person_org, service_org] {
+            check_and_create_org_without_ofga(org).await.unwrap();
+        }
+        db::user::add(&DBUser {
+            email: email.to_string(),
+            password: openobserve_core::auth::get_hash("Complexpass#123", "login-salt"),
+            salt: "login-salt".to_string(),
+            first_name: String::new(),
+            last_name: String::new(),
+            is_external: false,
+            organizations: vec![UserOrg {
+                role: UserRole::Admin,
+                name: person_org.to_string(),
+                org_name: person_org.to_string(),
+                token: "person-token".to_string(),
+                rum_token: None,
+            }],
+            password_ext: None,
+        })
+        .await
+        .unwrap();
+        let service_account = UserRole::ServiceAccount;
+        db::org_users::add(service_org, email, service_account, "service-token", None)
+            .await
+            .unwrap();
+        db::user::cache().await.unwrap();
+        db::org_users::cache().await.unwrap();
+
+        let now = config::utils::time::now_micros();
+        let hour = 3_600_000_000;
+        let session = create_login_session(SessionKind::Native, email, None, now, now + hour)
+            .await
+            .unwrap();
+        let tokens = format!(r#"{{"access_token":"session {session}","refresh_token":""}}"#);
+        let cookie = format!("auth_tokens={}", config::utils::base64::encode(&tokens));
+        let token = config::utils::base64::encode(&format!("{email}:service-token"));
+        let token = format!("Basic {token}");
+
+        let app = Router::new().nest(
+            "/api",
+            Router::new()
+                .route("/organizations", get(organization::org::organizations))
+                .route("/{org_id}/config", get(status::zo_config))
+                .layer(middleware::from_fn(auth_middleware)),
+        );
+        let call = async |path: &str, name: header::HeaderName, credential: &str| {
+            let request = Request::get(format!("/api/{path}"))
+                .header(name, credential)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, body)
+        };
+        let orgs = async |name: header::HeaderName, credential: &str| {
+            let (status, body) = call("organizations", name, credential).await;
+            assert_eq!(status, StatusCode::OK);
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            body["data"].as_array().unwrap().clone()
+        };
+
+        // With no org selected yet, the UI opens the one whose id is 1.
+        let listed = orgs(header::COOKIE, &cookie).await;
+        let landing = listed.iter().find(|org| org["id"] == 1).unwrap();
+        let config = format!("{}/config", landing["identifier"].as_str().unwrap());
+        let (status, _) = call(&config, header::COOKIE, &cookie).await;
+        assert_eq!(status, StatusCode::OK, "{config}");
+        assert_eq!(listed.len(), 1, "{listed:?}");
+
+        // The service account's own token still lists every org.
+        let listed = orgs(header::AUTHORIZATION, &token).await;
+        assert_eq!(listed.len(), 2, "{listed:?}");
     }
 
     #[tokio::test]
