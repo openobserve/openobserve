@@ -806,8 +806,29 @@ pub async fn get_metadata(
                     let metadata = super::get_prom_metadata_from_schema(&v.schema)?;
                     Some((v.stream_name, metadata))
                 });
-            let metrics = metadata_by_metric(described).into_iter();
+            // HACK: the implementation returns at most one metadata object per metric.
+            // This differs from Prometheus, which [supports] multiple metadata objects per
+            // metric.
+            //
+            // [supports]: https://prometheus.io/docs/prometheus/latest/querying/api/#querying-metric-metadata
+            let mut metrics = BTreeMap::new();
+            for (stream, metadata) in described {
+                let metric = if metadata.is_family_of(&stream) {
+                    metadata.metric_family_name.clone()
+                } else {
+                    stream
+                };
+                metrics.entry(metric).or_insert(metadata);
+            }
+            // a member described before its family was is listed under the family only
+            let members: HashSet<String> = metrics
+                .iter()
+                .filter(|(_, metadata)| metadata.metric_type.is_family())
+                .flat_map(|(metric, _)| family_streams(metric).into_iter().skip(1))
+                .collect();
             Ok(metrics
+                .into_iter()
+                .filter(|(metric, _)| !members.contains(metric))
                 .take(req.limit.unwrap_or(usize::MAX))
                 .map(|(metric, metadata)| (metric, vec![metadata.into()]))
                 .collect())
@@ -830,33 +851,6 @@ pub async fn metadata_streams(org_id: &str, metric: &str) -> Vec<String> {
         streams.push(metric.to_string());
     }
     streams
-}
-
-// HACK: the implementation returns at most one metadata object per metric.
-// This differs from Prometheus, which [supports] multiple metadata objects per
-// metric.
-//
-// [supports]: https://prometheus.io/docs/prometheus/latest/querying/api/#querying-metric-metadata
-fn metadata_by_metric(
-    streams: impl IntoIterator<Item = (String, Metadata)>,
-) -> BTreeMap<String, Metadata> {
-    let mut metrics = BTreeMap::new();
-    for (stream, metadata) in streams {
-        let metric = if metadata.is_family_of(&stream) {
-            metadata.metric_family_name.clone()
-        } else {
-            stream
-        };
-        metrics.entry(metric).or_insert(metadata);
-    }
-    // a member described before its family was is listed under the family only
-    let members: HashSet<String> = metrics
-        .iter()
-        .filter(|(_, metadata)| metadata.metric_type.is_family())
-        .flat_map(|(metric, _)| family_streams(metric).into_iter().skip(1))
-        .collect();
-    metrics.retain(|metric, _| !members.contains(metric));
-    metrics
 }
 
 /// The streams a histogram or summary may have: its plain name, then the suffixed ones.
@@ -1925,8 +1919,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_metadata_by_metric_lists_a_family_once_under_its_name() {
+    #[tokio::test]
+    async fn test_get_metadata_lists_a_family_once_under_its_name() {
+        let org = "metadata_once_per_family_org";
         let histogram = |family: &str| stored_metadata(MetricType::Histogram, family);
         let counter = |family: &str| stored_metadata(MetricType::Counter, family);
         let streams = [
@@ -1944,39 +1939,38 @@ mod tests {
             ("native_sum", counter("native_sum")),
             ("requests_count", counter("requests_count")),
             ("mixedcase", counter("mixedCase")),
+            // a gauge and a summary of one name: the stream of that name describes it
+            ("queue", stored_metadata(MetricType::Gauge, "queue")),
+            ("queue_count", stored_metadata(MetricType::Summary, "queue")),
         ];
-        let metrics = metadata_by_metric(streams.map(|(name, m)| (name.to_string(), m)));
-        let listed: Vec<_> = metrics
+        cache_streams(
+            org,
+            streams.map(|(name, m)| (name, stored_schema(Some(m), true))),
+        )
+        .await;
+        let request = RequestMetadata {
+            metric: None,
+            limit: None,
+        };
+        let listed = get_metadata(org, request, |_| true).await.unwrap();
+        let listed = json::to_value(listed).unwrap();
+        let types: BTreeMap<_, _> = listed
+            .as_object()
+            .unwrap()
             .iter()
-            .map(|(name, m)| (name.as_str(), m.metric_type))
+            .map(|(name, m)| (name.as_str(), (m.as_array().unwrap().len(), &m[0]["type"])))
             .collect();
-        assert_eq!(
-            listed,
-            [
-                ("latency", MetricType::Histogram),
-                ("legacy", MetricType::Histogram),
-                ("mixedcase", MetricType::Counter),
-                ("native", MetricType::ExponentialHistogram),
-                ("requests_count", MetricType::Counter),
-            ]
-        );
-    }
-
-    #[test]
-    fn test_metadata_by_metric_prefers_the_metrics_own_metadata() {
-        let streams = [
-            (
-                "queue".to_string(),
-                stored_metadata(MetricType::Gauge, "queue"),
-            ),
-            (
-                "queue_count".to_string(),
-                stored_metadata(MetricType::Summary, "queue"),
-            ),
-        ];
-        let metrics = metadata_by_metric(streams);
-        assert_eq!(metrics["queue"].metric_type, MetricType::Gauge);
-        assert_eq!(metrics.len(), 1);
+        let expected = [
+            ("latency", "histogram"),
+            ("legacy", "histogram"),
+            ("mixedcase", "counter"),
+            ("native", "exponentialhistogram"),
+            ("queue", "gauge"),
+            ("requests_count", "counter"),
+        ]
+        .map(|(name, typ)| (name, json::json!(typ)));
+        let expected = expected.iter().map(|(name, typ)| (*name, (1, typ)));
+        assert_eq!(types, expected.collect());
     }
 
     #[tokio::test]

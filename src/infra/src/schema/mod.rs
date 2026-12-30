@@ -941,11 +941,27 @@ pub async fn update_setting_with_change(
                     }
                 }
             };
+            let mut schema_metadata = latest_schema.metadata().clone();
+            for (k, v) in metadata.iter() {
+                schema_metadata.insert(k.clone(), v.clone());
+            }
+            let start_dt = schema_metadata
+                .get("created_at")
+                .and_then(|created_at| created_at.parse::<i64>().ok())
+                .filter(|created_at| *created_at > 0)
+                .unwrap_or_else(|| Utc::now().timestamp_micros());
+            if !schema_metadata.contains_key("created_at") {
+                schema_metadata.insert("created_at".to_string(), start_dt.to_string());
+            }
+            if !schema_metadata.contains_key("start_dt") {
+                schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
+            }
             tx.send(not_exists).ok();
-            let Some((schema, start_dt)) = merge_metadata(latest_schema, &metadata) else {
+            // concurrent requests describe the same stream, and every write reloads it on all nodes
+            if schema_metadata == *latest_schema.metadata() {
                 return Ok(None);
-            };
-            let new_schema = vec![schema];
+            }
+            let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
             if not_exists {
                 Ok(Some((
                     None,
@@ -965,27 +981,6 @@ pub async fn update_setting_with_change(
     )
     .await?;
     rx.await.map_err(|e| Error::Message(e.to_string()))
-}
-
-/// `latest` with `metadata` applied, and its start time; `None` when it already holds all of it.
-fn merge_metadata(latest: Schema, metadata: &Metadata) -> Option<(Schema, i64)> {
-    let mut merged = latest.metadata().clone();
-    for (k, v) in metadata.iter() {
-        merged.insert(k.clone(), v.clone());
-    }
-    let start_dt = merged
-        .get("created_at")
-        .and_then(|created_at| created_at.parse::<i64>().ok())
-        .filter(|created_at| *created_at > 0)
-        .unwrap_or_else(|| Utc::now().timestamp_micros());
-    if !merged.contains_key("created_at") {
-        merged.insert("created_at".to_string(), start_dt.to_string());
-    }
-    if !merged.contains_key("start_dt") {
-        merged.insert("start_dt".to_string(), start_dt.to_string());
-    }
-    // concurrent requests describe the same stream, and every write reloads it on all nodes
-    (merged != *latest.metadata()).then(|| (latest.with_metadata(merged), start_dt))
 }
 
 pub async fn delete_fields(
@@ -1340,21 +1335,37 @@ fn remove_counted(
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_merge_metadata_is_none_when_nothing_changes() {
+    #[tokio::test]
+    async fn test_update_setting_writes_nothing_when_nothing_changes() {
+        infra_db::create_table().await.unwrap();
+        let (org, name, stream_type) = ("unchanged_setting_org", "s", StreamType::Metrics);
         let set = |k: &str, v: &str| Metadata::from([(k.to_string(), v.to_string())]);
         let fields = vec![Field::new("value", DataType::Float64, true)];
         let created = Schema::new(fields).with_metadata(set("created_at", "7"));
 
-        let (stored, start_dt) = merge_metadata(created, &set("k", "v")).unwrap();
-        assert_eq!(start_dt, 7);
-        assert_eq!(stored.fields().len(), 1);
-        assert_eq!(stored.metadata()["k"], "v");
-        assert_eq!(stored.metadata()["start_dt"], "7");
-
-        assert!(merge_metadata(stored.clone(), &set("k", "v")).is_none());
-        assert!(merge_metadata(stored, &set("k", "v2")).is_some());
-        assert!(merge_metadata(Schema::empty(), &Metadata::new()).is_some());
+        let key = mk_key(org, stream_type, name);
+        let db = infra_db::get_db().await;
+        let mut schemas = vec![created];
+        for (metadata, unchanged) in [
+            (set("k", "v"), false),
+            (set("k", "v"), true),
+            (set("k", "v2"), false),
+        ] {
+            // a write stores the bare JSON, so a trailing space survives only when there is none
+            let before = bytes::Bytes::from(json::to_string(&schemas).unwrap() + " ");
+            db.put(&key, before.clone(), infra_db::NO_NEED_WATCH, None)
+                .await
+                .unwrap();
+            update_setting(org, name, stream_type, metadata.clone())
+                .await
+                .unwrap();
+            let after = db.get(&key).await.unwrap();
+            assert_eq!(after == before, unchanged, "{metadata:?}");
+            schemas = json::from_slice(&after).unwrap();
+        }
+        assert_eq!(schemas[0].fields().len(), 1);
+        assert_eq!(schemas[0].metadata()["start_dt"], "7");
+        assert_eq!(schemas[0].metadata()["k"], "v2");
     }
 
     #[test]

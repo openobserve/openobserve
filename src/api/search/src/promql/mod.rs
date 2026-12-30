@@ -790,11 +790,24 @@ pub async fn metadata(
     #[cfg(feature = "enterprise")]
     let grants = match &req.metric {
         Some(metric) => {
-            let streams = metrics::prom::metadata_streams(&org_id, metric).await;
-            first_readable(streams, async |stream| {
-                check_metric_permissions(&org_id, &_user_email.user_id, [stream]).await
-            })
-            .await
+            // each suffixed stream has the histogram's metadata, so a grant on any one is enough
+            let mut grants = Err(MetaHttpResponse::forbidden("Unauthorized Access"));
+            for stream in metrics::prom::metadata_streams(&org_id, metric).await {
+                let id = config::utils::str::into_ofga_supported_format(&stream);
+                let Some(res) =
+                    check_metric_permissions(&org_id, &_user_email.user_id, [stream]).await
+                else {
+                    grants = Ok(MetricGrants::Only(HashSet::from([id])));
+                    break;
+                };
+                // an authorization outage is not a refusal, so another stream must not mask it
+                let refused = res.status() == StatusCode::FORBIDDEN;
+                grants = Err(res);
+                if !refused {
+                    break;
+                }
+            }
+            grants
         }
         None => metric_grants(&org_id, &_user_email.user_id).await,
     };
@@ -1658,28 +1671,6 @@ async fn metric_grants(org_id: &str, user_id: &str) -> Result<MetricGrants, Resp
     }
 }
 
-/// Grants for the first of `streams` that `check` allows: a histogram's metadata is on each of its
-/// suffixed streams, so a grant on any of them is enough.
-#[cfg(feature = "enterprise")]
-async fn first_readable(
-    streams: Vec<String>,
-    check: impl AsyncFn(String) -> Option<Response>,
-) -> Result<MetricGrants, Response> {
-    let mut denied = MetaHttpResponse::forbidden("Unauthorized Access");
-    for stream in streams {
-        match check(stream.clone()).await {
-            None => {
-                let id = config::utils::str::into_ofga_supported_format(&stream);
-                return Ok(MetricGrants::Only(HashSet::from([id])));
-            }
-            // an authorization outage is not a refusal, so another stream must not mask it
-            Some(res) if res.status() != StatusCode::FORBIDDEN => return Err(res),
-            Some(res) => denied = res,
-        }
-    }
-    Err(denied)
-}
-
 #[cfg(feature = "enterprise")]
 fn metrics_model() -> &'static str {
     let type_str = StreamType::Metrics.as_str();
@@ -2182,36 +2173,85 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_grant_on_any_member_reads_the_family_metadata() {
-        use openobserve_core::authz::list::UnavailableReason;
+        use openobserve_core::authz::{TypedStream, list::UnavailableReason};
 
-        let user = "promql-authz-family@example.com";
-        let members = || {
-            ["lat_bucket", "lat_count", "lat_sum"]
-                .map(String::from)
-                .to_vec()
-        };
-        let read = async |fake: &openobserve_core::authz::FakeStreamChecker| {
-            first_readable(members(), async |name| {
-                authorize(fake, user, &[&name]).await
-            })
-            .await
-        };
-
-        let grants = read(&metric_fake(user, &["lat_count"])).await;
-        let grants = grants.unwrap_or_else(|res| panic!("denied with {}", res.status()));
-        let readable = members().into_iter().filter(|name| grants.allows(name));
-        assert_eq!(readable.collect::<Vec<_>>(), ["lat_count"]);
-
-        let denied = read(&metric_fake(user, &["lat"])).await.err();
-        assert_eq!(denied.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
-
-        let fake = metric_fake(user, &["lat_count"]);
-        fake.fail_every_call(user, UnavailableReason::Timeout);
-        let outage = read(&fake).await.err();
-        assert_eq!(
-            outage.map(|r| r.status()),
-            Some(StatusCode::SERVICE_UNAVAILABLE)
-        );
+        infra::db::create_table().await.unwrap();
+        let org = "promql_authz_family_org";
+        let blob =
+            r#"{"metric_type":"Histogram","metric_family_name":"lat","help":"h","unit":"ms"}"#;
+        for member in ["lat_bucket", "lat_count", "lat_sum"] {
+            let schema = arrow_schema::Schema::empty().with_metadata([(
+                config::meta::promql::METADATA_LABEL.to_string(),
+                blob.to_string(),
+            )]);
+            infra::schema::STREAM_SCHEMAS_LATEST.write().await.insert(
+                format!("{org}/metrics/{member}"),
+                infra::schema::SchemaCache::new(schema),
+            );
+        }
+        let fake = openobserve_core::authz::fake_checker();
+        for (user, granted, outage, status) in [
+            ("member@authz-family.test", "lat_count", false, 200),
+            ("plain@authz-family.test", "lat", false, 403),
+            ("outage@authz-family.test", "lat_count", true, 503),
+        ] {
+            common::infra::config::USERS.insert(
+                user.to_string(),
+                infra::table::users::UserRecord {
+                    email: user.to_string(),
+                    first_name: String::new(),
+                    last_name: String::new(),
+                    password: String::new(),
+                    salt: String::new(),
+                    is_root: false,
+                    password_ext: None,
+                    user_type: config::meta::user::UserType::Internal,
+                    created_at: 0,
+                    updated_at: 0,
+                    must_reset_password: false,
+                    password_reset_reason: None,
+                    flagged_at: None,
+                    password_updated_at: None,
+                },
+            );
+            common::infra::config::ORG_USERS.insert(
+                format!("{org}/{user}"),
+                infra::table::org_users::OrgUserRecord {
+                    role: config::meta::user::UserRole::User,
+                    token: String::new(),
+                    rum_token: None,
+                    org_id: org.to_string(),
+                    email: user.to_string(),
+                    created_at: 0,
+                    allow_static_token: true,
+                },
+            );
+            let stream = TypedStream {
+                org_id: org.to_string(),
+                stream_type: StreamType::Metrics,
+                name: granted.to_string(),
+            };
+            fake.grant_read(user, &stream);
+            if outage {
+                fake.fail_every_call(user, UnavailableReason::Timeout);
+            }
+            let request = config::meta::promql::RequestMetadata {
+                metric: Some("lat".to_string()),
+                limit: None,
+            };
+            let email = UserEmail {
+                user_id: user.to_string(),
+            };
+            let resp = metadata(Path(org.to_string()), Query(request), Headers(email)).await;
+            assert_eq!(resp.status().as_u16(), status, "{user}");
+            if status == 200 {
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["data"]["lat"][0]["type"], "histogram", "{body}");
+            }
+        }
     }
 
     #[cfg(feature = "enterprise")]
