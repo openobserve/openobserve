@@ -85,7 +85,7 @@ use crate::{
               "cluster": "cluster-0",
               "duration": 0,
               "component": "wal:memtable load",
-              "desc": "wal->mem->search: load groups 1, files 6, scan_size 16787701, compressed_size 17668505"
+              "desc": "wal mem search load groups 1, files 6, scan_size 16.01 MB, compressed_size 16.85 MB"
             }]})),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),

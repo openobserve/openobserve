@@ -134,7 +134,15 @@ pub async fn tantivy_search(
         format!(" downloading others into {cache_type:?} in background,")
     };
     inspect!(
-        query.ctx.step("tantivy load files", start),
+        query
+            .ctx
+            .step("tantivy load files", start)
+            .with_desc(format!(
+                "load tantivy index files {}, memory cached {}, disk cached {}",
+                scan_stats.querier_files,
+                scan_stats.querier_memory_cached_files,
+                scan_stats.querier_disk_cached_files,
+            )),
         "[trace_id {trace_id}] search->tantivy: stream {}/{}/{}, load tantivy index files {}, index size: {}, memory cached {}, disk cached {}, cached ratio {}%,{download_msg} took: {} ms",
         query.ctx.org_id,
         query.stream_type,
@@ -296,7 +304,13 @@ pub async fn tantivy_search(
     let tantivy_result = tantivy_result_builder.build(trace_id, &mut file_list_map);
 
     inspect!(
-        query.ctx.step("tantivy search", search_start),
+        query
+            .ctx
+            .step("tantivy search", search_start)
+            .with_desc(format!(
+                "found {tantivy_result}, file_num: {}",
+                file_list_map.len(),
+            )),
         "[trace_id {trace_id}] search->tantivy: total hits for index_condition: {index_condition:?} found {tantivy_result}, file_num: {}, took: {} ms",
         file_list_map.len(),
         search_start.elapsed().as_millis(),
