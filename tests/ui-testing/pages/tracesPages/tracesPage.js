@@ -3771,12 +3771,19 @@ export class TracesPage {
       .filter({ hasText: title })
       .first()
       .click();
+    await expect(
+      this.page.locator('[data-test="dashboard-dropdown-dashboard-selection-trigger"]')
+    ).toHaveAttribute('data-test-selected-label', title, { timeout: 15000 });
+    // Add is refused, with the dialog left open, until the picked dashboard's tabs have loaded.
+    await expect(
+      this.page.locator('[data-test="dashboard-dropdown-tab-selection-trigger"]')
+    ).toHaveAttribute('data-test-selected-value', /.+/, { timeout: 30000 });
   }
 
   async confirmAddToDashboard() {
-    await this.page
-      .locator('[data-test="add-to-dashboard-dialog"] [data-test="o-dialog-primary-btn"]')
-      .click();
+    const dialog = this.page.locator('[data-test="add-to-dashboard-dialog"]');
+    await dialog.locator('[data-test="o-dialog-primary-btn"]').click();
+    await expect(dialog, 'Add to dashboard dialog should close after Add').toBeHidden({ timeout: 30000 });
   }
 
   async expectAlertFormPrefilledFromTraces() {
