@@ -53,7 +53,7 @@ export interface TimelineEntry {
   at: string;
   title: I18nText;
   detail: I18nText;
-  variant: "primary" | "success" | "destructive" | "info" | "muted";
+  variant: "primary" | "success" | "destructive" | "warning" | "info" | "muted";
 }
 
 export type { UnfoldCard, UnfoldKind, UnfoldOutcome } from "./unfold.types";
