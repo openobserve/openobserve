@@ -19,6 +19,8 @@
 
 pub mod enrichment;
 pub mod enrichment_table;
+#[cfg(feature = "enterprise")]
+pub mod intel_feed;
 
 /// The migrated SQLite meta store, set up once per test process.
 #[cfg(test)]

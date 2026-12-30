@@ -104,7 +104,8 @@
         "execution": "执行",
         "persistence": "持久化",
         "privilege_escalation": "权限提升",
-        "defense_evasion": "防御规避",
+        "stealth": "Stealth",
+        "defense_impairment": "Defense Impairment",
         "credential_access": "凭据访问",
         "discovery": "发现",
         "lateral_movement": "横向移动",
@@ -211,6 +212,7 @@
       "hits": "{n} 次命中 | {n} 次命中",
       "viewHits": "查看命中",
       "createDetection": "创建检测",
+      "showAllRules": "Show all {n} rules",
       "events": "事件",
       "sqlTimelineNote": "时间线和严重性细分遵循构建器的过滤器。切换回构建器以查看此搜索的结果。",
       "noStreamTitle": "没有可搜索的数据流",
@@ -517,7 +519,8 @@
         "primary_match": "基于主要维度关联",
         "secondary_match": "基于次要维度关联",
         "alert_id": "同一检测",
-        "entity": "相同主机、用户或地址"
+        "entity": "相同主机、用户或地址",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "为团队添加备注",
       "postComment": "发布备注",
@@ -978,6 +981,7 @@
       "enabled": "开",
       "disabled": "关",
       "inCatalog": "目录中可用",
+      "showAllRules": "Show all {n} rules",
       "enable": "启用",
       "noFirings": "最近 {range} 内此技术没有触发",
       "referenceHint": "技术名称、攻击过程与缓解措施由 MITRE 维护。本页展示你的规则所包含的 ID，并链接到权威条目。",
@@ -1485,7 +1489,36 @@
         "openAllowlists": "打开允许列表"
       },
       "otherSourceOnly": "仅其他来源",
-      "otherSourceOnlyHint": "为 {logsource} 编写。它只因共用字段名才能在你的数据流上编译，因此不计为可安装。"
+      "otherSourceOnlyHint": "为 {logsource} 编写。它只因共用字段名才能在你的数据流上编译，因此不计为可安装。",
+      "version": {
+        "version": "版本",
+        "number": "v{version}",
+        "license": "许可证",
+        "source": "来源",
+        "badge": {
+          "update": "有可用更新",
+          "edited": "已编辑",
+          "deprecated": "已弃用"
+        },
+        "review": "查看更新",
+        "reviewTitle": "查看规则更新",
+        "updateDetection": "{stream} 上的检测运行 v{from}；v{to} 已可用。",
+        "deprecatedDetection": "此规则已弃用。{stream} 上的检测会继续运行，直到你将其删除。",
+        "installedVersion": "已安装：v{version}",
+        "latestVersion": "最新：v{version}",
+        "update": "更新检测",
+        "fork": "将 v{version} 安装为新检测",
+        "forkHint": "你编辑过的检测保持不变。版本 {version} 会作为单独的检测安装在旁边。",
+        "openReplacement": "打开替代规则",
+        "updated": "{name} 现在运行 v{version}",
+        "updateFailed": "无法更新检测",
+        "loadError": "无法加载更新",
+        "folded": "{n} 行未更改 | {n} 行未更改",
+        "addedLine": "已添加：",
+        "removedLine": "已删除：",
+        "attribution": "规则作者：{author}",
+        "attributionLicensed": "规则作者：{author} · {license}"
+      }
     },
     "entities": {
       "title": "实体",
@@ -1825,7 +1858,7 @@
         "added": "已向 {table} 添加 {n} 个指标 | 已向 {table} 添加 {n} 个指标",
         "importedSkipped": "已向 {table} 添加 {n} 个指标；跳过了 {skipped} 行非指标数据 | 已向 {table} 添加 {n} 个指标；跳过了 {skipped} 行非指标数据",
         "saveFailed": "无法保存指标",
-        "feedReadOnly": "{table} 由情报源刷新，无法添加新行。请选择其他列表。",
+        "feedReadOnly": "{table} 由 URL 填充，无法添加行。请选择其他列表；定时数据源请在“情报源”选项卡中设置。",
         "importTitle": "从 CSV 导入指标",
         "importSubtitle": "需要包含指标列；类型、严重程度、来源和过期时间为可选。",
         "importSubmit": "导入",
@@ -1872,7 +1905,119 @@
       },
       "partialChecked": "结果不完整：已检查 {total} 个指标中的 {checked} 个。其余指标的计数可能偏低。",
       "partialCapped": "结果不完整：已检查 {total} 个指标中的 {checked} 个。扫描在 {n} 个查询处停止；严重程度最低的指标未被检查。",
-      "inText": "{column}（文本中）"
+      "inText": "{column}（文本中）",
+      "feeds": {
+        "tab": "情报源",
+        "add": "添加情报源",
+        "edit": "编辑",
+        "delete": "删除",
+        "enable": "启用",
+        "disable": "停用",
+        "syncNow": "立即同步",
+        "syncDisabled": "请先启用情报源再同步",
+        "syncQueued": "{name} 即将同步。",
+        "syncRunning": "{name} 正在同步，请在完成后重试。",
+        "syncFailed": "无法启动同步。",
+        "enabled": "已启用 {name}。",
+        "disabled": "已暂停 {name}。",
+        "saved": "已保存 {name}。",
+        "saveFailed": "无法保存情报源。",
+        "forbidden": "更改情报源需要 Security 作者权限。",
+        "deleteTitle": "删除情报源？",
+        "deleteMessage": "将删除 {name} 及其存储的指标。此操作无法撤销。",
+        "deleted": "已删除 {name}。",
+        "deleteFailed": "无法删除情报源。",
+        "loadFailed": "无法加载情报源。",
+        "retry": "重试",
+        "search": "搜索情报源",
+        "empty": "暂无情报源",
+        "emptyHint": "添加 {examples} 等数据源，服务器会按计划刷新。",
+        "noMatch": "没有与搜索匹配的情报源",
+        "paused": "已暂停",
+        "never": "从未",
+        "warnings": "{n} 条警告 | {n} 条警告",
+        "status": {
+          "never": "尚未同步",
+          "ok": "正常",
+          "warning": "同步但有警告",
+          "error": "失败"
+        },
+        "skippedReason": {
+          "invalid": "无效：{n}",
+          "pending": "Not valid yet: {n}",
+          "unsupported_type": "不支持的类型：{n}",
+          "complex_pattern": "复杂模式：{n}",
+          "duplicate": "重复：{n}",
+          "over_cap": "超出指标上限：{n}"
+        },
+        "col": {
+          "name": "名称",
+          "kind": "类型",
+          "status": "状态",
+          "lastSync": "上次同步",
+          "nextRun": "下次运行",
+          "active": "有效",
+          "activeHint": "情报源当前持有的指标",
+          "added": "新增",
+          "updated": "更新",
+          "removed": "移除",
+          "removedHint": "上次同步中过期、撤回或吊销的指标",
+          "lastSyncHint": "上次同步中",
+          "skipped": "跳过",
+          "actions": "操作"
+        },
+        "form": {
+          "addTitle": "添加情报源",
+          "editTitle": "编辑情报源",
+          "subtitle": "服务器按计划拉取数据源，并保持其指标为最新。",
+          "save": "保存",
+          "name": "名称",
+          "nameRequired": "请输入名称。",
+          "nameTaken": "已有同名情报源。",
+          "kind": "类型",
+          "url": "URL",
+          "urlHelp": "凭据只会发送到此 URL 的源站。",
+          "urlInvalid": "请输入 http 或 https URL。",
+          "urlHoldsSecret": "请勿在 URL 中放置密钥引用，请填写在凭据中。",
+          "collection": "集合",
+          "collectionHelp": "TAXII 集合的 ID 或标题。当 API 根只有一个可读集合时留空。",
+          "header": "凭据请求头",
+          "headerNone": "此数据源不需要凭据。",
+          "headerInvalid": "这不是有效的请求头名称。",
+          "headerRequired": "请输入发送凭据所用的请求头。",
+          "value": "凭据值",
+          "valueHelp": "对组织密钥的引用，例如 {example}。",
+          "valueRequired": "请输入密钥引用，或清空请求头。",
+          "valueNotReference": "请引用组织密钥，例如 {example}。直接填写密钥会被拒绝。",
+          "cadence": "间隔（分钟）",
+          "cadenceHelp": "至少 {min} 分钟。",
+          "cadenceRange": "请输入 {min} 到 {max} 之间的整数分钟。",
+          "jitter": "抖动（分钟）",
+          "jitterHelp": "每次运行附加的随机延迟，避免所有情报源同时触发。",
+          "jitterRange": "请输入 0 到 {max} 之间的整数分钟，最多为间隔的一半。",
+          "confidence": "默认置信度",
+          "confidenceRange": "请输入 0 到 100 之间的整数。",
+          "defaultsHelp": "数据源未提供时使用。",
+          "severity": "默认严重性",
+          "tlp": "默认 TLP",
+          "enabled": "按计划运行"
+        }
+      },
+      "match": {
+        "title": "威胁情报",
+        "none": "没有列表或订阅源包含这些值。",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
+        "error": "无法读取威胁情报。",
+        "truncated": "由于内存上限，{n} 个指标未参与匹配。",
+        "list": "列表",
+        "feed": "订阅源",
+        "confidence": "置信度 {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "首次发现",
+        "lastSeen": "最近发现",
+        "seenAs": "以 {value} 出现"
+      }
     },
     "sources": {
       "title": "数据源",
@@ -2007,6 +2152,38 @@
       "indicatorType": "指标类型",
       "severityFilter": "严重性筛选",
       "stream": "数据流"
+    },
+    "risk": {
+      "column": "风险",
+      "cellHint": "通报窗口内 {points} 分 · {tactics} 个战术 · {sources} 个来源",
+      "tab": "风险",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "特权或关键实体",
+        "externalGrant": "来自外部地址的管理员授权",
+        "intel": "威胁情报匹配"
+      },
+      "rule": {
+        "score": "窗口内风险 {value} 分（阈值 {threshold}）",
+        "tactics": "{value} 个 ATT&CK 战术（阈值 {threshold}）：{items}",
+        "sources": "{value} 个安全来源（阈值 {threshold}）：{items}"
+      },
+      "reasons": {
+        "title": "风险原因",
+        "entity": "{entity} 的风险通报",
+        "score": "分数 {score}"
+      },
+      "history": {
+        "window": "通报窗口内 {points} 分、{tactics} 个战术和 {sources} 个来源",
+        "lastNotable": "最近通报",
+        "partial": "部分风险贡献无法读取。",
+        "error": "无法加载风险历史。",
+        "empty": "过去 {n} 天内没有检测增加风险。",
+        "notable": "通报"
+      },
+      "timeline": {
+        "notable": "{entity} 的风险通报"
+      }
     }
   }
 }

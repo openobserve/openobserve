@@ -79,6 +79,8 @@ export interface NewDetectionPreset {
   sigmaId?: string;
   stream?: string;
   source?: string;
+  /** A fork of an edited detection takes its own name, so both can live in one folder. */
+  name?: string;
 }
 
 /** An installed detection opened for editing; its name, history and cases stay as they are. */
@@ -231,6 +233,7 @@ const packQuery = useQuery(() => ({
     stream: pickedStream.value,
     fields: streamFields.value,
     field_types: streamFieldTypes.value,
+    summary: true,
   }),
   enabled: shown.value && !!props.orgId && fieldsReady.value && !!draftSource.value,
 }));
@@ -262,10 +265,10 @@ const draftCompiled = computed(() => {
   return compileResult.value?.compiled ?? null;
 });
 
-/** The server-built detection SQL for the picked rule, from its own compile or the pack's. */
+/** The server-built detection SQL for the picked rule, from its own compile. */
 const draftServerSql = computed(() => {
   if (!draftRule.value || !draftCompiled.value) return undefined;
-  return draftCompiled.value.sql || packCompiled.value.get(draftRule.value.key)?.sql || undefined;
+  return draftCompiled.value.sql || undefined;
 });
 
 /** The picked correlation compiled for the picked stream; null for a single-event rule. */
@@ -333,8 +336,11 @@ function buildDraft(
   if (!rule || !compiled?.runnable || !pickedStream.value) return null;
   const correlation = draftCorrelation.value;
   if (rule.correlation && !correlation?.runnable) return null;
+  const presetName =
+    props.preset?.name && props.preset.sigmaId === rule.id ? props.preset.name : undefined;
   return buildDetectionAlert({
     rule,
+    name: presetName,
     where: compiled.where,
     fields: compiled.fields,
     stream: pickedStream.value,

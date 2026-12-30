@@ -349,6 +349,8 @@ mod m20261231_000026_add_security_entity_evaluations_entity_index;
 mod m20261231_000027_add_soc_metrics_to_alert_incidents;
 mod m20261231_000028_add_scheduler_facts_to_eval_job_states;
 mod m20261231_000029_delete_eval_watermark_kv;
+mod m20261231_000030_add_security_entity_risk;
+mod m20261231_000031_add_threat_intel_feeds;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1168,6 +1170,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000027_add_soc_metrics_to_alert_incidents::Migration),
             Box::new(m20261231_000028_add_scheduler_facts_to_eval_job_states::Migration),
             Box::new(m20261231_000029_delete_eval_watermark_kv::Migration),
+            Box::new(m20261231_000030_add_security_entity_risk::Migration),
+            Box::new(m20261231_000031_add_threat_intel_feeds::Migration),
         ]
     }
 }
@@ -1386,6 +1390,8 @@ mod tests {
         ),
         (213, "m20261231_000027_add_soc_metrics_to_alert_incidents"),
         (214, "m20261231_000029_delete_eval_watermark_kv"),
+        (215, "m20261231_000030_add_security_entity_risk"),
+        (216, "m20261231_000031_add_threat_intel_feeds"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

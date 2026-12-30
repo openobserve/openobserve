@@ -62,6 +62,8 @@ pub mod destination_usage;
 pub mod destinations;
 pub mod downtimes;
 pub mod dry_run;
+#[cfg(feature = "enterprise")]
+pub mod entity_risk;
 pub mod external_alerts;
 #[cfg(feature = "enterprise")]
 pub mod incident_links;

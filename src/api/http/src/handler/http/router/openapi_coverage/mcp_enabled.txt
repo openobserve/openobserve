@@ -222,6 +222,7 @@ all GetSearchJobStatus
 ent GetSecurityCaseStats
 ent GetSecurityEntityDetail
 ent GetSecurityEntityGraph
+ent GetSecurityEntityRisk
 all GetSemanticGroups
 all GetServiceIdentityConfig
 all GetServiceStreamAnalytics

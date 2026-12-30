@@ -20,13 +20,13 @@ import {
   promoteEventMutation,
 } from "@/services/securityCases.queries";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import { runSql } from "@/composables/security/useSecurityStreamPlans";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import SecurityRecordDrawer, {
   type RecordFact,
   type RecordTab,
 } from "@/components/security/SecurityRecordDrawer.vue";
 import SecurityKeyValues, { type KeyValueRow } from "@/components/security/SecurityKeyValues.vue";
+import SecurityIntelMatchPanel from "@/components/security/SecurityIntelMatchPanel.vue";
 import SecurityOpenCaseDialog from "@/components/security/SecurityOpenCaseDialog.vue";
 import {
   eventCaseTitle,
@@ -34,7 +34,7 @@ import {
   type CasePriority,
 } from "@/components/security/SecurityOpenCaseDialog.schema";
 import type { PromoteEventOptions } from "@/services/securityCases";
-import { buildRuleCountSql, type RuleHit } from "@/composables/security/useSigmaRules";
+import { countRuleHits, type RuleHit } from "@/composables/security/useSigmaRules";
 import type { Classification } from "@/services/securitySources";
 import { ocsfCategoryOf, ocsfStatusName, type NormalizedEvent } from "@/utils/security/ocsf";
 import { sourceColumnFor } from "@/utils/security/normalize";
@@ -100,6 +100,12 @@ interface Entity {
   field: string | null;
   mono?: boolean;
 }
+
+// A source's own column names (CloudTrail `sourceipaddress`) are read through the normalized view.
+const intelValues = computed(() => {
+  const n = props.normalized;
+  return [n.srcIp, n.dstIp, n.host, n.actor].filter(Boolean);
+});
 
 const entities = computed<Entity[]>(() => {
   const n = props.normalized;
@@ -191,18 +197,19 @@ async function evaluateRules() {
   if (!rules.length || !Number.isFinite(ts) || !props.stream) return;
   matching.value = true;
   try {
-    const sql = `${buildRuleCountSql(
+    const counts = await countRuleHits(
+      props.orgId,
       props.stream,
       rules.map((r) => r.compiled.where),
-    )} WHERE ${eventMatchWhere(props.event)}`;
-    const { hits } = await runSql(props.orgId, sql, ts - 1_000_000, ts + 1_000_000, 1);
+      { start: ts - 1_000_000, end: ts + 1_000_000 },
+      eventMatchWhere(props.event),
+    );
     // A different event may have been opened while this one was evaluating.
     if (eventKey(props.event) !== key) return;
-    const row = hits[0] ?? {};
-    matched.value = rules.filter((_, i) => Number(row[`r${i}`] ?? 0) > 0);
+    matched.value = rules.filter((_, i) => counts[i] > 0);
   } catch (e: any) {
     if (eventKey(props.event) !== key) return;
-    matchError.value = e?.response?.data?.error ?? e?.message ?? t("siem.drawer.matchError");
+    matchError.value = e?.response?.data?.error || e?.message || t("siem.drawer.matchError");
   } finally {
     if (eventKey(props.event) === key) matching.value = false;
   }
@@ -462,6 +469,7 @@ function copy(text: string) {
         :title="t('siem.drawer.noEntities')"
         :description="t('siem.drawer.noEntitiesHint')"
       />
+      <SecurityIntelMatchPanel :org="orgId" :row="event" :values="intelValues" />
 
       <div v-if="detected" class="bg-surface-subtle rounded-surface flex flex-col gap-1.5 p-3">
         <span class="text-text-secondary text-xs font-medium">{{

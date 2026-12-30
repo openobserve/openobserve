@@ -1805,6 +1805,10 @@ pub async fn correlate_alert_to_incident(
         record_correlation(alert, correlated.as_ref());
         merged = merge_correlations(merged, correlated);
     }
+    // A firing inside a downtime is expected activity, so it adds no risk.
+    if downtime.is_none() {
+        record_risk(alert, &parts, triggered_at, &scan, group_window).await;
+    }
     Ok(merged)
 }
 
@@ -1951,6 +1955,17 @@ fn related_detections(
     related
 }
 
+/// Distinct ATT&CK tactics across detections, so legacy and hyphenated spellings count once.
+fn distinct_tactics<'a>(
+    attrs: impl IntoIterator<Item = Option<&'a hashbrown::HashMap<String, String>>>,
+) -> usize {
+    attrs
+        .into_iter()
+        .flat_map(o2_enterprise::enterprise::security::risk::score::tactics)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// What raises a detection's case above its rule level: the entity, the evidence, its other cases.
 async fn siem_case_risk(
     alert: &Alert,
@@ -1961,39 +1976,29 @@ async fn siem_case_risk(
     use o2_enterprise::enterprise::security::{cases, risk};
 
     let own_id = cases::detection_key(alert.context_attributes.as_ref(), &alert.get_unique_key());
-    let tactics_of = |attrs: Option<&hashbrown::HashMap<String, String>>| -> Vec<String> {
-        attrs
-            .and_then(|a| a.get("mitre_tactics"))
-            .map(|t| {
-                t.split(',')
-                    .map(|v| v.trim().to_ascii_lowercase())
-                    .filter(|v| !v.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     let mut detections = std::collections::HashSet::from([own_id.clone()]);
-    let mut tactics: std::collections::HashSet<String> =
-        tactics_of(alert.context_attributes.as_ref())
-            .into_iter()
-            .collect();
+    let mut related = Vec::new();
     if let Some(entity) = entity {
         for other in related_detections(&scan.open_cases, entity, &own_id) {
             if let Some((_, stored)) =
                 crate::db::alerts::alert::get_alert_from_cache(&alert.org_id, &other).await
             {
-                tactics.extend(tactics_of(stored.context_attributes.as_ref()));
+                related.push(stored);
             }
             detections.insert(other);
         }
     }
+    let tactics = distinct_tactics(
+        std::iter::once(alert.context_attributes.as_ref())
+            .chain(related.iter().map(|a| a.context_attributes.as_ref())),
+    );
     let sql = alert.query_condition.sql.as_deref().unwrap_or_default();
     risk::RiskInputs {
         privileged_entity: entity.is_some_and(|e| risk::privileged_entity(e, &scan.tuning)),
         privileged_grant_external: risk::privileged_grant_external(evidence, &scan.tuning),
         related_detections: detections.len(),
-        related_tactics: tactics.len(),
-        intel_match: risk::reads_intel(sql),
+        related_tactics: tactics,
+        intel_match: risk::intel_match(sql, evidence),
     }
 }
 
@@ -2023,6 +2028,298 @@ async fn record_entity_evaluations(
     if let Err(e) = recorded.await {
         log::error!("[incidents] could not record {org_id}/{key} firing on its entities: {e}");
     }
+}
+
+/// Counts a firing toward every entity it names and raises its notables; history adds none.
+async fn record_risk(
+    alert: &Alert,
+    parts: &[o2_enterprise::enterprise::security::cases::CasePartition],
+    fired_at: i64,
+    scan: &RiskScan,
+    window: Option<i64>,
+) {
+    use o2_enterprise::enterprise::security::cases;
+
+    let live: Vec<&cases::CasePartition> = parts.iter().filter(|p| !p.historical).collect();
+    if live.is_empty() {
+        return;
+    }
+    let mut named: Vec<Option<cases::Entity>> = live.iter().map(|p| p.entity.clone()).collect();
+    let mut seen: HashSet<(&'static str, String)> = named
+        .iter()
+        .flatten()
+        .map(|e| (e.key, e.value.clone()))
+        .collect();
+    // Twice the cap before resolving, since a bare and a qualified spelling may become one.
+    let room = 2 * super::entity_risk::MAX_RISK_ENTITIES;
+    for entity in live
+        .iter()
+        .flat_map(|p| p.rows.iter())
+        .flat_map(cases::all_entities)
+    {
+        if seen.len() >= room {
+            break;
+        }
+        if seen.insert((entity.key, entity.value.clone())) {
+            named.push(Some(entity));
+        }
+    }
+    resolve_bare_accounts(&alert.org_id, named.iter_mut()).await;
+    let mut entities: Vec<cases::Entity> = Vec::new();
+    for entity in named.into_iter().flatten() {
+        if !entities
+            .iter()
+            .any(|e| e.key == entity.key && e.value == entity.value)
+        {
+            entities.push(entity);
+        }
+    }
+    let firing = super::entity_risk::RiskFiring {
+        alert,
+        rule: detection_rule_title(alert),
+        fired_at,
+        entities,
+        evidence: live.iter().map(|p| p.rows.as_slice()).collect(),
+        tuning: &scan.tuning,
+    };
+    let (notables, settings) = super::entity_risk::record_firing(firing).await;
+    let window = window.unwrap_or(i64::from(cases::DEFAULT_GROUP_WINDOW_MINUTES) * 60_000_000);
+    for raised in &notables {
+        match raise_risk_notable(&alert.org_id, raised, &settings, window).await {
+            Ok(case_id) => log::info!(
+                "[SECURITY] {}/{} raised a risk notable on case {case_id}",
+                alert.org_id,
+                raised.identity
+            ),
+            Err(e) => {
+                log::error!(
+                    "[SECURITY] the risk notable of {}/{} raised no case: {e}",
+                    alert.org_id,
+                    raised.identity
+                );
+                super::entity_risk::give_back(&alert.org_id, raised).await;
+            }
+        }
+    }
+}
+
+/// Raises a notable under the entity's turn, so no firing on the entity opens a second case.
+async fn raise_risk_notable(
+    org_id: &str,
+    raised: &super::entity_risk::RaisedNotable,
+    settings: &o2_enterprise::enterprise::security::risk::settings::RiskSettings,
+    window: i64,
+) -> Result<String, anyhow::Error> {
+    let Some(turn) = CaseTurn::take(org_id, &entity_turn_key(&raised.entity)).await else {
+        anyhow::bail!("no case turn for {}", raised.entity.value);
+    };
+    let case = raise_notable_in_turn(org_id, raised, settings, window).await;
+    turn.release().await;
+    case
+}
+
+/// The entity's newest keyed case, else a new one, takes the notable's firings, priority and why.
+async fn raise_notable_in_turn(
+    org_id: &str,
+    raised: &super::entity_risk::RaisedNotable,
+    settings: &o2_enterprise::enterprise::security::risk::settings::RiskSettings,
+    window: i64,
+) -> Result<String, anyhow::Error> {
+    use o2_enterprise::enterprise::security::{cases, risk::score};
+
+    let (entity, notable) = (&raised.entity, &raised.notable);
+    let span = notable
+        .contributions
+        .iter()
+        .fold((raised.at, raised.at), |(first, last), c| {
+            (first.min(c.at), last.max(c.at))
+        });
+    // The primary: the firing that raised the notable may have just opened the entity's case.
+    let client = infra::db::get_orm_client_rw().await;
+    let mut open = Vec::new();
+    for candidate in infra::table::alert_incidents::find_correlation_candidates_with(
+        client,
+        org_id,
+        infra::table::alert_incidents::CaseFilter::OnlyCases,
+    )
+    .await?
+    {
+        let keyed =
+            cases::match_key(&candidate.group_values).get(entity.key) == Some(&entity.value);
+        if keyed
+            && let Some(case) =
+                infra::table::alert_incidents::get_with(client, org_id, &candidate.id).await?
+        {
+            open.push(case);
+        }
+    }
+    let priority = score::notable_priority(notable);
+    let case = match cases::pick_entity_case(open, entity, span, window, true) {
+        Some(case) => case,
+        None => open_notable_case(org_id, entity, priority, span, notable).await?,
+    };
+    attach_notable_firings(org_id, &case.id, notable).await?;
+    if let Some((from, to)) = escalated_severity(&case.severity, Some(priority), None) {
+        infra::table::alert_incidents::update_severity(org_id, &case.id, &to.to_string()).await?;
+        let why = format!(
+            "Risk notable: {}",
+            score::notable_summary(&notable.rules, settings)
+        );
+        let event = IncidentEvent::severity_upgrade(from, to, why);
+        if let Err(e) = crate::incidents::append_event(org_id, &case.id, event).await {
+            log::error!(
+                "[incidents] could not record the raise of case {org_id}/{}: {e}",
+                case.id
+            );
+        }
+        notify_severity_change(org_id, &case.id, case.muted_by_downtime_id.is_some()).await;
+    }
+    infra::table::incident_events::append(
+        org_id,
+        &case.id,
+        IncidentEvent::risk_notable(notable.clone()),
+    )
+    .await?;
+    if is_worked_case(&case)
+        && let Err(e) = infra::table::alert_incidents::mark_new_detection(
+            org_id,
+            &case.id,
+            chrono::Utc::now().timestamp_micros(),
+        )
+        .await
+    {
+        log::error!(
+            "[incidents] could not flag case {org_id}/{} updated: {e}",
+            case.id
+        );
+    }
+    absorb_roll_ups(org_id, &case.id, entity, span, window, true).await;
+    Ok(case.id)
+}
+
+/// A notable's case, keyed apart from rules' cases and opened with its first firing atomically.
+async fn open_notable_case(
+    org_id: &str,
+    entity: &o2_enterprise::enterprise::security::cases::Entity,
+    priority: config::meta::alerts::incidents::IncidentSeverity,
+    (first, last): (i64, i64),
+    notable: &config::meta::alerts::risk::RiskNotable,
+) -> Result<infra::table::entity::alert_incidents::Model, anyhow::Error> {
+    use infra::table::alert_incidents::{CaseActivity, CaseOpening, FirstAlert, NewCase};
+    use o2_enterprise::enterprise::security::risk::score;
+
+    let opening = notable
+        .contributions
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("a notable without a contribution opens no case"))?;
+    let key_type = config::meta::alerts::incidents::KeyType::Primary.to_string();
+    let title = score::notable_case_title(entity);
+    let group = serde_json::to_value(entity.detection_group_values(score::RISK_DETECTION_KEY))?;
+    let severity = priority.to_string();
+    let alert = FirstAlert {
+        alert_id: &opening.alert_id,
+        alert_name: &opening.alert_name,
+        alert_kind: AlertKind::Internal.as_str(),
+        correlation_reason: "risk",
+        labels: None,
+        row_labels: None,
+        severity: None,
+    };
+    let case = infra::table::alert_incidents::open_security_case(
+        org_id,
+        NewCase {
+            severity: &severity,
+            group_values: group,
+            key_type: &key_type,
+            activity: CaseActivity {
+                first_event_at: first,
+                last_event_at: last,
+                historical: false,
+            },
+            title: Some(title.clone()),
+            muted_by_downtime_id: None,
+        },
+        CaseOpening {
+            alert: &alert,
+            fired_at: opening.at,
+            activity: None,
+            listing: None,
+            links: Vec::new(),
+        },
+    )
+    .await?;
+    if let Err(e) = infra::table::incident_events::init(org_id, &case.id).await {
+        log::error!(
+            "[incidents] could not start the timeline of case {org_id}/{}: {e}",
+            case.id
+        );
+    }
+    if let Err(e) = publish_case_create(org_id, &case.id, &key_type, priority, first, &title).await
+    {
+        log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
+    }
+    let firing = o2_enterprise::enterprise::security::cases::AttachedFiring {
+        alert_id: opening.alert_id.clone(),
+        alert_name: opening.alert_name.clone(),
+        fired_at: opening.at,
+    };
+    if let Err(e) = publish_case_add_alert(org_id, &case.id, &firing, "risk").await {
+        log::error!(
+            "[SUPER_CLUSTER] Failed to publish case add_alert: org_id: {org_id}, error: {e}"
+        );
+    }
+    Ok(case)
+}
+
+/// Links each firing a notable counted to its case, once, as the case's evidence.
+async fn attach_notable_firings(
+    org_id: &str,
+    case_id: &str,
+    notable: &config::meta::alerts::risk::RiskNotable,
+) -> Result<(), anyhow::Error> {
+    let mut linked: HashSet<(String, i64)> =
+        infra::table::alert_incidents::get_incident_alerts_rw(case_id)
+            .await?
+            .into_iter()
+            .map(|l| (l.alert_id, l.alert_fired_at))
+            .collect();
+    for c in &notable.contributions {
+        if !linked.insert((c.alert_id.clone(), c.at)) {
+            continue;
+        }
+        infra::table::alert_incidents::add_alert_to_incident(
+            case_id,
+            &c.alert_id,
+            &c.alert_name,
+            AlertKind::Internal.as_str(),
+            c.at,
+            "risk",
+        )
+        .await?;
+        let firing = o2_enterprise::enterprise::security::cases::AttachedFiring {
+            alert_id: c.alert_id.clone(),
+            alert_name: c.alert_name.clone(),
+            fired_at: c.at,
+        };
+        if let Err(e) = publish_case_add_alert(org_id, case_id, &firing, "risk").await {
+            log::error!(
+                "[SUPER_CLUSTER] Failed to publish case add_alert: org_id: {org_id}, error: {e}"
+            );
+        }
+        let recorded = infra::table::incident_events::record_alert(
+            org_id,
+            case_id,
+            &c.alert_id,
+            &c.alert_name,
+            c.at,
+        );
+        if let Err(e) = recorded.await {
+            log::error!(
+                "[incidents] could not record a risk firing on case {org_id}/{case_id}: {e}"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Resolves bare accounts against the qualified ones open cases name, read only when one is bare.
@@ -9439,7 +9736,8 @@ pub async fn attach_firings_to_case(
         infra::table::alert_incidents::mark_security_case(org_id, &case.id).await?;
     }
     if let Some(first) = opened_at
-        && let Err(e) = publish_case_create(org_id, &key_type, severity, first, title).await
+        && let Err(e) =
+            publish_case_create(org_id, &case.id, &key_type, severity, first, title).await
     {
         log::error!("[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}");
     }
@@ -9465,7 +9763,7 @@ pub async fn attach_firings_to_case(
             "manual",
         )
         .await?;
-        if let Err(e) = publish_case_add_alert(org_id, &case.id, firing).await {
+        if let Err(e) = publish_case_add_alert(org_id, &case.id, firing, "manual").await {
             log::error!(
                 "[SUPER_CLUSTER] Failed to publish case add_alert: org_id: {org_id}, error: {e}"
             );
@@ -9592,7 +9890,8 @@ pub async fn attach_event_to_case(
                     case.id
                 );
             }
-            if let Err(e) = publish_case_create(org_id, &key_type, severity, event.at, &title).await
+            if let Err(e) =
+                publish_case_create(org_id, &case.id, &key_type, severity, event.at, &title).await
             {
                 log::error!(
                     "[SUPER_CLUSTER] Failed to publish case create: org_id: {org_id}, error: {e}"
@@ -9638,6 +9937,7 @@ fn replicates_incidents() -> bool {
 /// Replicates a manually opened case, as correlation does for one a firing opens.
 async fn publish_case_create(
     org_id: &str,
+    case_id: &str,
     key_type: &str,
     severity: config::meta::alerts::incidents::IncidentSeverity,
     first: i64,
@@ -9646,9 +9946,10 @@ async fn publish_case_create(
     if !replicates_incidents() {
         return Ok(());
     }
+    // A peer region creates the case under this id, so the firings replicated after it find it.
     o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
         org_id,
-        None,
+        Some(case_id),
         infra::table::alert_incidents::IncidentCreate {
             severity: &severity.to_string(),
             group_values: serde_json::json!({}),
@@ -9661,11 +9962,12 @@ async fn publish_case_create(
     .await
 }
 
-/// Replicates one firing attached to a case by hand.
+/// Replicates one firing attached to a case by hand or by entity risk, with that reason.
 async fn publish_case_add_alert(
     org_id: &str,
     case_id: &str,
     firing: &o2_enterprise::enterprise::security::cases::AttachedFiring,
+    correlation_reason: &str,
 ) -> Result<(), anyhow::Error> {
     if !replicates_incidents() {
         return Ok(());
@@ -9674,7 +9976,7 @@ async fn publish_case_add_alert(
         alert_id: &firing.alert_id,
         alert_name: &firing.alert_name,
         alert_kind: "internal",
-        correlation_reason: "manual",
+        correlation_reason,
         labels: None,
         row_labels: None,
         severity: None,
@@ -13975,6 +14277,17 @@ mod tests {
     }
 
     #[test]
+    fn test_related_tactics_count_legacy_and_v19_spellings_once() {
+        let attrs = |tactics: &str| {
+            hashbrown::HashMap::from([("mitre_tactics".to_string(), tactics.to_string())])
+        };
+        let old = attrs("defense_evasion, Privilege-Escalation");
+        let new = attrs("stealth,privilege_escalation,execution");
+        assert_eq!(distinct_tactics([Some(&old), Some(&new), None]), 3);
+        assert_eq!(distinct_tactics([Some(&attrs("nonsense"))]), 0);
+    }
+
+    #[test]
     fn test_a_firing_scans_open_cases_once_not_per_partition() {
         let text = include_str!("incidents.rs");
         let body = |signature: &str| {
@@ -17737,6 +18050,120 @@ mod tests {
                 "backfill {backfill}"
             );
         }
+    }
+
+    /// A chain on one host raises one notable per entity it names, and the cooldown holds.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_risk_chain_on_one_host_raises_one_notable_per_entity() {
+        use config::meta::alerts::{incidents::IncidentEventType, risk::RiskRule};
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("risk_chain_{}", config::ider::ksuid());
+        let chain = [
+            ("Account discovery", "medium", "discovery", "sysmon"),
+            ("Encoded PowerShell", "high", "execution", "sysmon"),
+            ("Run key persistence", "medium", "persistence", "edr"),
+            ("Lsass dump", "high", "credential_access", "edr"),
+        ];
+        let detections: Vec<Alert> = chain
+            .iter()
+            .map(|(title, level, tactic, stream)| {
+                let mut alert = siem_alert(&org, title, level, &[("mitre_tactics", tactic)]);
+                alert.stream_name = stream.to_string();
+                alert
+            })
+            .collect();
+        cache_detections(&org, &detections).await;
+        let mut host_cases = std::collections::BTreeSet::new();
+        for (i, alert) in detections.iter().enumerate() {
+            let at = 10 * HOUR + i64::try_from(i).unwrap() * HOUR;
+            let row = serde_json::json!({"hostname": "WIN-FIN-07", "user": "CORP\\dave", "_timestamp": at});
+            let rows = vec![row.as_object().unwrap().clone()];
+            let filed =
+                correlate_alert_to_incident(alert, &rows[0], &rows, at, None, None, None, None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            host_cases.insert(filed.outcome.incident_id().to_string());
+        }
+        assert_eq!(host_cases.len(), 1, "the chain files one host case");
+        let host_case = host_cases.into_iter().next().unwrap();
+        let notables = |id: String| {
+            let org = org.clone();
+            async move {
+                infra::table::incident_events::get(&org, &id)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter_map(|e| match e.event_type {
+                        IncidentEventType::RiskNotable(n) => Some(n),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            }
+        };
+        let host = notables(host_case.clone()).await;
+        assert_eq!(
+            host.len(),
+            1,
+            "one notable; the cooldown holds the fourth firing"
+        );
+        assert_eq!(host[0].entity, "win-fin-07");
+        let rules: Vec<RiskRule> = host[0].rules.iter().map(|r| r.rule).collect();
+        assert_eq!(rules, vec![RiskRule::Score, RiskRule::Tactics]);
+        assert_eq!(host[0].contributions.len(), 3);
+        let case = infra::table::alert_incidents::get(&org, &host_case)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            case.severity, "P1",
+            "two rules at once raise the case to P1"
+        );
+
+        let (cases, _) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            cases.len(),
+            2,
+            "the host's case and the user's notable case"
+        );
+        let user_case = cases
+            .iter()
+            .find(|c| c.title.as_deref() == Some("Risk notable on CORP\\dave"))
+            .expect("the user's notable opens a case keyed on the account");
+        let user = notables(user_case.id.clone()).await;
+        assert_eq!(user.len(), 1);
+        assert_eq!(user[0].entity, "dave@corp");
+        let evidence = infra::table::alert_incidents::get_incident_alerts_rw(&user_case.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            evidence.len(),
+            3,
+            "the contributing firings are its evidence"
+        );
+
+        let users = infra::table::security_entity_risk::list(&org, "user", 10)
+            .await
+            .unwrap();
+        assert_eq!(users.len(), 1, "one row for the account");
+        assert_eq!(users[0].identity, "dave@corp");
+        let hosts = infra::table::security_entity_risk::list(&org, "host", 10)
+            .await
+            .unwrap();
+        let state = crate::alerts::entity_risk::state_of(&hosts[0]);
+        assert_eq!(
+            state.contributions.len(),
+            4,
+            "the fourth firing still adds points"
+        );
+        assert_eq!(state.last_notable_at, Some(12 * HOUR));
     }
 
     /// A bare account joins the one qualified account of its name, and neither of two.

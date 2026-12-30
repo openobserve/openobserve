@@ -104,7 +104,8 @@
         "execution": "Esecuzione",
         "persistence": "Persistenza",
         "privilege_escalation": "Escalation dei privilegi",
-        "defense_evasion": "Evasione delle difese",
+        "stealth": "Stealth",
+        "defense_impairment": "Defense Impairment",
         "credential_access": "Accesso alle credenziali",
         "discovery": "Scoperta",
         "lateral_movement": "Movimento laterale",
@@ -211,6 +212,7 @@
       "hits": "{n} occorrenza | {n} occorrenze",
       "viewHits": "Visualizza occorrenze",
       "createDetection": "Crea rilevazione",
+      "showAllRules": "Show all {n} rules",
       "events": "Eventi",
       "sqlTimelineNote": "La timeline e la suddivisione per gravità seguono i filtri del builder. Torna al Builder per vederle per questa ricerca.",
       "noStreamTitle": "Nessuno stream da cercare",
@@ -517,7 +519,8 @@
         "primary_match": "Correlato sulle dimensioni primarie",
         "secondary_match": "Correlato sulle dimensioni secondarie",
         "alert_id": "Stesso rilevamento",
-        "entity": "Stesso host, utente o indirizzo"
+        "entity": "Stesso host, utente o indirizzo",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Aggiungi una nota per il team",
       "postComment": "Pubblica nota",
@@ -978,6 +981,7 @@
       "enabled": "Attivo",
       "disabled": "Disattivo",
       "inCatalog": "Disponibile nel catalogo",
+      "showAllRules": "Show all {n} rules",
       "enable": "Abilita",
       "noFirings": "Nessuna attivazione per questa tecnica negli ultimi {range}",
       "referenceHint": "I nomi delle tecniche, le procedure e le mitigazioni sono gestiti da MITRE. Questa pagina mostra l'id che le tue regole riportano e collega alla voce ufficiale.",
@@ -1485,7 +1489,36 @@
         "openAllowlists": "Apri allowlist"
       },
       "otherSourceOnly": "Solo altre sorgenti",
-      "otherSourceOnlyHint": "Scritta per {logsource}. Si compila sui tuoi stream solo tramite nomi di campo condivisi, quindi non è conteggiata come pronta da installare."
+      "otherSourceOnlyHint": "Scritta per {logsource}. Si compila sui tuoi stream solo tramite nomi di campo condivisi, quindi non è conteggiata come pronta da installare.",
+      "version": {
+        "version": "Versione",
+        "number": "v{version}",
+        "license": "Licenza",
+        "source": "Origine",
+        "badge": {
+          "update": "Aggiornamento disponibile",
+          "edited": "Modificata",
+          "deprecated": "Deprecata"
+        },
+        "review": "Esamina aggiornamento",
+        "reviewTitle": "Esamina l'aggiornamento della regola",
+        "updateDetection": "Il rilevamento su {stream} esegue la v{from}; è disponibile la v{to}.",
+        "deprecatedDetection": "Questa regola è deprecata. Il rilevamento su {stream} continua a funzionare finché non lo rimuovi.",
+        "installedVersion": "Installata: v{version}",
+        "latestVersion": "Più recente: v{version}",
+        "update": "Aggiorna rilevamento",
+        "fork": "Installa la v{version} come nuovo rilevamento",
+        "forkHint": "Il rilevamento modificato resta com'è. La versione {version} viene installata accanto come rilevamento separato.",
+        "openReplacement": "Apri la regola sostitutiva",
+        "updated": "{name} ora esegue la v{version}",
+        "updateFailed": "Impossibile aggiornare il rilevamento",
+        "loadError": "Impossibile caricare l'aggiornamento",
+        "folded": "{n} riga invariata | {n} righe invariate",
+        "addedLine": "Aggiunta:",
+        "removedLine": "Rimossa:",
+        "attribution": "Regola di {author}",
+        "attributionLicensed": "Regola di {author} · {license}"
+      }
     },
     "entities": {
       "title": "Entità",
@@ -1825,7 +1858,7 @@
         "added": "Aggiunto {n} indicatore a {table} | Aggiunti {n} indicatori a {table}",
         "importedSkipped": "Aggiunti {n} indicatori a {table}; saltata {skipped} riga che non era un indicatore | Aggiunti {n} indicatori a {table}; saltate {skipped} righe che non erano indicatori",
         "saveFailed": "Impossibile salvare gli indicatori",
-        "feedReadOnly": "{table} viene aggiornata da un feed e non può accettare righe aggiunte. Scegli un altro elenco.",
+        "feedReadOnly": "{table} viene popolata da un URL e non accetta righe aggiunte. Scegli un'altra lista; le fonti pianificate si configurano nella scheda Feed.",
         "importTitle": "Importa indicatori da CSV",
         "importSubtitle": "Richiede una colonna indicatore; tipo, gravità, origine e scadenza sono facoltativi.",
         "importSubmit": "Importa",
@@ -1872,7 +1905,119 @@
       },
       "partialChecked": "Risultato parziale: controllati {checked} indicatori su {total}. I conteggi per gli altri potrebbero essere bassi.",
       "partialCapped": "Risultato parziale: controllati {checked} indicatori su {total}. La scansione si ferma a {n} query; gli indicatori meno gravi non sono stati controllati.",
-      "inText": "{column} (nel testo)"
+      "inText": "{column} (nel testo)",
+      "feeds": {
+        "tab": "Feed",
+        "add": "Aggiungi feed",
+        "edit": "Modifica",
+        "delete": "Elimina",
+        "enable": "Abilita",
+        "disable": "Disabilita",
+        "syncNow": "Sincronizza ora",
+        "syncDisabled": "Abilita il feed per sincronizzarlo",
+        "syncQueued": "{name} verrà sincronizzato a breve.",
+        "syncRunning": "{name} è già in sincronizzazione. Riprova al termine.",
+        "syncFailed": "Impossibile avviare la sincronizzazione.",
+        "enabled": "{name} è abilitato.",
+        "disabled": "{name} è in pausa.",
+        "saved": "{name} salvato.",
+        "saveFailed": "Impossibile salvare il feed.",
+        "forbidden": "Per modificare i feed serve il permesso di autore Security.",
+        "deleteTitle": "Eliminare il feed?",
+        "deleteMessage": "{name} e gli indicatori che ha memorizzato vengono rimossi. L'operazione non può essere annullata.",
+        "deleted": "{name} eliminato.",
+        "deleteFailed": "Impossibile eliminare il feed.",
+        "loadFailed": "Impossibile caricare i feed.",
+        "retry": "Riprova",
+        "search": "Cerca feed",
+        "empty": "Ancora nessun feed",
+        "emptyHint": "Aggiungi una fonte come {examples} e il server la aggiorna secondo una pianificazione.",
+        "noMatch": "Nessun feed corrisponde alla ricerca",
+        "paused": "In pausa",
+        "never": "Mai",
+        "warnings": "{n} avviso | {n} avvisi",
+        "status": {
+          "never": "Non ancora sincronizzato",
+          "ok": "Integro",
+          "warning": "Sincronizzato con avvisi",
+          "error": "Non riuscito"
+        },
+        "skippedReason": {
+          "invalid": "Non validi: {n}",
+          "pending": "Not valid yet: {n}",
+          "unsupported_type": "Tipo non supportato: {n}",
+          "complex_pattern": "Pattern complesso: {n}",
+          "duplicate": "Duplicati: {n}",
+          "over_cap": "Oltre il limite di indicatori: {n}"
+        },
+        "col": {
+          "name": "Nome",
+          "kind": "Tipo",
+          "status": "Stato",
+          "lastSync": "Ultima sincronizzazione",
+          "nextRun": "Prossima esecuzione",
+          "active": "Attivi",
+          "activeHint": "Indicatori che il feed contiene ora",
+          "added": "Aggiunti",
+          "updated": "Aggiornati",
+          "removed": "Rimossi",
+          "removedHint": "Scaduti, ritirati o revocati nell'ultima sincronizzazione",
+          "lastSyncHint": "Nell'ultima sincronizzazione",
+          "skipped": "Saltati",
+          "actions": "Azioni"
+        },
+        "form": {
+          "addTitle": "Aggiungi feed",
+          "editTitle": "Modifica feed",
+          "subtitle": "Il server recupera la fonte secondo una pianificazione e mantiene aggiornati i suoi indicatori.",
+          "save": "Salva",
+          "name": "Nome",
+          "nameRequired": "Inserisci un nome.",
+          "nameTaken": "Un altro feed ha questo nome.",
+          "kind": "Tipo",
+          "url": "URL",
+          "urlHelp": "La credenziale viene inviata solo all'origine di questo URL.",
+          "urlInvalid": "Inserisci un URL http o https.",
+          "urlHoldsSecret": "Non inserire riferimenti a secret nell'URL; mettili nella credenziale.",
+          "collection": "Collezione",
+          "collectionHelp": "L'ID o il titolo della collezione TAXII. Lascia vuoto se la radice API ha una sola collezione leggibile.",
+          "header": "Header della credenziale",
+          "headerNone": "Questa fonte non richiede credenziali.",
+          "headerInvalid": "Non è un nome di header valido.",
+          "headerRequired": "Inserisci l'header in cui viene inviata la credenziale.",
+          "value": "Valore della credenziale",
+          "valueHelp": "Un riferimento a un secret dell'organizzazione, ad esempio {example}.",
+          "valueRequired": "Inserisci un riferimento a un secret o svuota l'header.",
+          "valueNotReference": "Fai riferimento a un secret dell'organizzazione, ad esempio {example}. Una chiave in chiaro viene rifiutata.",
+          "cadence": "Intervallo (minuti)",
+          "cadenceHelp": "Almeno {min} minuti.",
+          "cadenceRange": "Inserisci minuti interi da {min} a {max}.",
+          "jitter": "Jitter (minuti)",
+          "jitterHelp": "Un ritardo casuale aggiunto a ogni esecuzione, così i feed non partono tutti insieme.",
+          "jitterRange": "Inserisci minuti interi da 0 a {max}, al massimo metà dell'intervallo.",
+          "confidence": "Confidenza predefinita",
+          "confidenceRange": "Inserisci un numero intero da 0 a 100.",
+          "defaultsHelp": "Usato quando la fonte non ne indica uno.",
+          "severity": "Gravità predefinita",
+          "tlp": "TLP predefinito",
+          "enabled": "Esegui secondo pianificazione"
+        }
+      },
+      "match": {
+        "title": "Threat intelligence",
+        "none": "Nessun elenco o feed contiene questi valori.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
+        "error": "Impossibile leggere la threat intelligence.",
+        "truncated": "{n} indicatori sono stati esclusi dal confronto per il limite di memoria.",
+        "list": "Elenco",
+        "feed": "Feed",
+        "confidence": "Affidabilità {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "Visto per la prima volta",
+        "lastSeen": "Visto per l'ultima volta",
+        "seenAs": "Visto come {value}"
+      }
     },
     "sources": {
       "title": "Origini dei dati",
@@ -2007,6 +2152,38 @@
       "indicatorType": "Tipo di indicatore",
       "severityFilter": "Filtro gravità",
       "stream": "Stream"
+    },
+    "risk": {
+      "column": "Rischio",
+      "cellHint": "{points} punti nella finestra del notable · {tactics} tattiche · {sources} sorgenti",
+      "tab": "Rischio",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Entità privilegiata o critica",
+        "externalGrant": "Permesso di amministratore da un indirizzo esterno",
+        "intel": "Corrispondenza di threat intelligence"
+      },
+      "rule": {
+        "score": "{value} punti di rischio nella finestra (soglia {threshold})",
+        "tactics": "{value} tattiche ATT&CK (soglia {threshold}): {items}",
+        "sources": "{value} sorgenti di sicurezza (soglia {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "Motivi del rischio",
+        "entity": "Notable di rischio su {entity}",
+        "score": "Punteggio {score}"
+      },
+      "history": {
+        "window": "{points} punti, {tactics} tattiche e {sources} sorgenti nelle finestre del notable",
+        "lastNotable": "Ultimo notable",
+        "partial": "Alcuni contributi al rischio non sono stati letti.",
+        "error": "Impossibile caricare la cronologia del rischio.",
+        "empty": "Nessuna detection ha aggiunto rischio negli ultimi {n} giorni.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "Notable di rischio su {entity}"
+      }
     }
   }
 }

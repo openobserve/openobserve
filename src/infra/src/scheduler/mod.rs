@@ -404,6 +404,28 @@ pub async fn arm_with<C: ConnectionTrait>(
     Ok(())
 }
 
+/// [`arm_with`] in the same statement only while no claim runs the job; false while one does.
+pub async fn arm_unless_running_with<C: ConnectionTrait>(
+    conn: &C,
+    trigger: &Trigger,
+) -> std::result::Result<bool, sea_orm::DbErr> {
+    let sql = "INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, \
+               status, retries, next_run_at, data) VALUES (?, ?, ?, ?, false, ?, 0, ?, '') \
+               ON CONFLICT (org, module, module_key) DO UPDATE SET status = excluded.status, \
+               next_run_at = excluded.next_run_at, retries = 0 \
+               WHERE scheduled_jobs.status <> ?";
+    let values = [
+        trigger.org.clone().into(),
+        (trigger.module.clone() as i32).into(),
+        trigger.module_key.clone().into(),
+        trigger.module.hidden_from_older_pullers().into(),
+        (TriggerStatus::Waiting as i32).into(),
+        trigger.next_run_at.into(),
+        (TriggerStatus::Processing as i32).into(),
+    ];
+    claim_statement(conn, sql, values).await
+}
+
 pub async fn delete_with<C: ConnectionTrait>(
     conn: &C,
     trigger: &Trigger,
@@ -1039,6 +1061,62 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(left.try_get::<i64>("", "n").unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_arm_unless_running_leaves_a_claimed_job_to_its_claim() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE scheduled_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, org TEXT NOT NULL, \
+             module INT NOT NULL, module_key TEXT NOT NULL, is_realtime BOOLEAN DEFAULT false \
+             NOT NULL, is_silenced BOOLEAN DEFAULT false NOT NULL, status INT NOT NULL, \
+             start_time BIGINT, end_time BIGINT, retries INT NOT NULL, next_run_at BIGINT NOT \
+             NULL, data TEXT NOT NULL, claim_epoch BIGINT DEFAULT 0 NOT NULL, \
+             UNIQUE (org, module, module_key))",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO scheduled_jobs (org, module, module_key, status, retries, next_run_at, \
+             data) VALUES ('o', {}, 'k', {}, 0, 900, '')",
+            TriggerModule::ThreatIntelFeed as i32,
+            TriggerStatus::Processing as i32
+        ))
+        .await
+        .unwrap();
+        let job = |key: &str, at: i64| Trigger {
+            org: "o".to_string(),
+            module: TriggerModule::ThreatIntelFeed,
+            module_key: key.to_string(),
+            next_run_at: at,
+            ..Default::default()
+        };
+        let status = || async {
+            let row = db
+                .query_one(sea_orm::Statement::from_string(
+                    sea_orm::DatabaseBackend::Sqlite,
+                    "SELECT status, next_run_at FROM scheduled_jobs WHERE module_key = 'k'"
+                        .to_string(),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            (
+                row.try_get::<i32>("", "status").unwrap(),
+                row.try_get::<i64>("", "next_run_at").unwrap(),
+            )
+        };
+        assert!(!arm_unless_running_with(&db, &job("k", 50)).await.unwrap());
+        assert_eq!(status().await, (TriggerStatus::Processing as i32, 900));
+        db.execute_unprepared(&format!(
+            "UPDATE scheduled_jobs SET status = {}",
+            TriggerStatus::Waiting as i32
+        ))
+        .await
+        .unwrap();
+        assert!(arm_unless_running_with(&db, &job("k", 50)).await.unwrap());
+        assert_eq!(status().await, (TriggerStatus::Waiting as i32, 50));
+        assert!(arm_unless_running_with(&db, &job("new", 60)).await.unwrap());
     }
 
     #[tokio::test]

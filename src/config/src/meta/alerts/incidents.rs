@@ -1185,6 +1185,9 @@ pub enum IncidentEventType {
         to_severity: Option<IncidentSeverity>,
     },
 
+    /// An entity's risk met a notable rule; it is the case's persisted why.
+    RiskNotable(super::risk::RiskNotable),
+
     /// User comment
     Comment {
         user_id: String,
@@ -1399,6 +1402,7 @@ impl IncidentEventType {
         "AlertsAttached",
         "EventAttached",
         "DetectionJoined",
+        "RiskNotable",
         "Comment",
         "ai_analysis_begin",
         "ai_analysis_complete",
@@ -1790,6 +1794,10 @@ impl IncidentEvent {
             from_severity: raised.map(|(from, _)| from),
             to_severity: raised.map(|(_, to)| to),
         })
+    }
+
+    pub fn risk_notable(notable: super::risk::RiskNotable) -> Self {
+        Self::now(IncidentEventType::RiskNotable(notable))
     }
 
     pub fn comment(user_id: impl Into<String>, comment: impl Into<String>) -> Self {
@@ -2618,7 +2626,20 @@ mod tests {
                 allowlist: None,
                 change_started: None,
             },
+            IncidentEventType::RiskNotable(super::super::risk::RiskNotable {
+                entity_kind: "host".into(),
+                entity: "h".into(),
+                score: 1.0,
+                rules: Vec::new(),
+                contributions: Vec::new(),
+            }),
         ];
+        assert!(
+            IncidentEventType::is_known_tag(
+                &serde_json::json!({"type": "RiskNotable", "score": "x"})
+            ),
+            "a malformed notable is a schema bug, not a newer node's event"
+        );
 
         let mut actual: Vec<String> = variants
             .iter()

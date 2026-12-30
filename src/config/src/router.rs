@@ -251,6 +251,8 @@ fn is_security_search_path(method: &str, segments: &[&str]) -> bool {
         | ["sources"]
         | ["intel", "lists", _, "indicators"]
         | ["detections", _, "evidence"] => reads,
+        // SIEM Phase 1 item 1: one entity's risk reads its contributions from `_o2_siem_risk`
+        ["risk", "entities", _, _] => reads,
         ["intel", "sweep" | "sightings"]
         | ["entities"]
         | ["entities", "graph" | "detail"]
@@ -569,6 +571,9 @@ mod tests {
                 ("POST", "/api/acme/security/intel/lists/ioc/indicators"),
                 ("GET", "/api/acme/security/audit/extra"),
                 ("GET", "/api/acme/streams/api/x/security/audit"),
+                ("PUT", "/api/acme/security/risk/settings"),
+                ("GET", "/api/acme/security/risk/settings"),
+                ("PUT", "/api/acme/security/risk/entities/host/h1"),
             ] {
                 assert!(
                     !is_security_search_request(method, path, base),
@@ -589,6 +594,10 @@ mod tests {
         for (method, path) in [
             ("GET", "/api/org1/security/audit?from=0&size=100"),
             ("HEAD", "/api/org1/security/audit"),
+            (
+                "GET",
+                "/api/org1/security/risk/entities/host/win-fin-07?days=7",
+            ),
             ("GET", "/api/org1/security/sources"),
             ("POST", "/api/org1/security/intel/sweep"),
             ("POST", "/api/org1/security/intel/sightings"),

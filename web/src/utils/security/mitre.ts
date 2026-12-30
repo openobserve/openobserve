@@ -1,6 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
-// Sigma tags spell tactics inconsistently (`defense_evasion` / `defense-evasion`), so they are normalised.
+// Sigma tags spell tactics inconsistently (`privilege_escalation` / `privilege-escalation`), so they are normalised.
 
 export const ATTACK_TACTICS = [
   "reconnaissance",
@@ -9,7 +9,8 @@ export const ATTACK_TACTICS = [
   "execution",
   "persistence",
   "privilege_escalation",
-  "defense_evasion",
+  "stealth",
+  "defense_impairment",
   "credential_access",
   "discovery",
   "lateral_movement",
@@ -23,12 +24,14 @@ export type AttackTactic = (typeof ATTACK_TACTICS)[number];
 
 const KNOWN = new Set<string>(ATTACK_TACTICS);
 
-/** `Defense-Evasion` / `defense_evasion` → `defense_evasion`; null when not a tactic. */
+/** `Privilege-Escalation` / `privilege_escalation` → `privilege_escalation`; null when not a tactic. */
 export function normalizeTactic(value: string | null | undefined): AttackTactic | null {
   const key = String(value ?? "")
     .trim()
     .toLowerCase()
-    .replace(/[\s-]+/g, "_");
+    .replace(/[\s_-]+/g, "_");
+  // ATT&CK v19 split Defense Evasion; a bare legacy tag reads as Stealth, as the server maps it.
+  if (key === "defense_evasion") return "stealth";
   return KNOWN.has(key) ? (key as AttackTactic) : null;
 }
 

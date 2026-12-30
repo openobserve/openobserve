@@ -1531,6 +1531,10 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/alert_calibration: {e}"))?;
     delete_org_advisor(org_id).await?;
+    delete_org_intel_feeds(org_id).await?;
+    infra::table::security_entity_risk::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/security_entity_risk: {e}"))?;
     delete_org_search_jobs(org_id).await?;
 
     // Cloud-only resources: pending org invites, billing-group invites, and
@@ -1569,6 +1573,25 @@ async fn delete_org_advisor(org_id: &str) -> Result<(), anyhow::Error> {
     advisor_rules::delete_by_org(conn, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/advisor_rules: {e}"))?;
+    Ok(())
+}
+
+/// Org ids are reused, so the next org must not inherit the feeds or the indicators they stored.
+async fn delete_org_intel_feeds(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{security_intel_feeds, security_intel_indicators};
+    let conn = get_orm_client_rw().await;
+    security_intel_indicators::delete_by_org(conn, org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/security_intel_indicators: {e}"))?;
+    security_intel_feeds::delete_by_org(conn, org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/security_intel_feeds: {e}"))?;
+    #[cfg(feature = "enterprise")]
+    {
+        // Other nodes rebuild the org's snapshot on the change, which now finds nothing to hold.
+        crate::threat_intel::forget(org_id);
+        crate::threat_intel::publish_change(org_id).await;
+    }
     Ok(())
 }
 

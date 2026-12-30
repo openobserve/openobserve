@@ -614,6 +614,9 @@ pub(crate) mod tests {
                     schema.create_table_from_entity(
                         infra::table::entity::security_entity_evaluations::Entity,
                     ),
+                    schema.create_table_from_entity(
+                        infra::table::entity::security_entity_risk::Entity,
+                    ),
                 ] {
                     conn.execute(backend.build(table.if_not_exists()))
                         .await

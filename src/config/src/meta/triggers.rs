@@ -68,6 +68,8 @@ pub enum TriggerModule {
     TelemetryAdvisor = 14,
     /// Trace/session online eval job: one region-local row per job; its `data` is the job's cursor.
     EvalJob = 15,
+    /// Threat-intel feed sync: one job per feed, keyed by the feed id; region-local.
+    ThreatIntelFeed = 16,
 }
 
 impl TriggerModule {
@@ -80,7 +82,8 @@ impl TriggerModule {
             | Self::OncallSlackSync
             | Self::AutoObserve
             | Self::TelemetryAdvisor
-            | Self::EvalJob => true,
+            | Self::EvalJob
+            | Self::ThreatIntelFeed => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -96,7 +99,9 @@ impl TriggerModule {
     /// Exhaustive; a hidden module's rows are stored realtime, which every older shared pull skips.
     pub fn hidden_from_older_pullers(&self) -> bool {
         match self {
-            Self::AutoObserve | Self::TelemetryAdvisor | Self::EvalJob => true,
+            Self::AutoObserve | Self::TelemetryAdvisor | Self::EvalJob | Self::ThreatIntelFeed => {
+                true
+            }
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -133,6 +138,7 @@ impl std::fmt::Display for TriggerModule {
             Self::AutoObserve => write!(f, "autoobserve"),
             Self::TelemetryAdvisor => write!(f, "telemetry_advisor"),
             Self::EvalJob => write!(f, "eval_job"),
+            Self::ThreatIntelFeed => write!(f, "threat_intel_feed"),
         }
     }
 }
@@ -513,6 +519,7 @@ mod tests {
             TriggerModule::AutoObserve,
             TriggerModule::TelemetryAdvisor,
             TriggerModule::EvalJob,
+            TriggerModule::ThreatIntelFeed,
         ]
         .map(|m| m as i32);
         let distinct: std::collections::HashSet<_> = taken.iter().collect();
@@ -537,6 +544,20 @@ mod tests {
         let module = TriggerModule::TelemetryAdvisor;
         let encoded = serde_json::to_string(&module).unwrap();
         assert_eq!(encoded, r#""TelemetryAdvisor""#);
+        assert_eq!(
+            serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
+            module
+        );
+        assert!(module.hidden_from_older_pullers());
+        assert!(module.completes_by_claim());
+    }
+
+    #[test]
+    fn threat_intel_feed_keeps_slot_16_and_is_pulled_only_by_its_own_lane() {
+        let module = TriggerModule::ThreatIntelFeed;
+        assert_eq!(module.clone() as i32, 16);
+        assert_eq!(module.to_string(), "threat_intel_feed");
+        let encoded = serde_json::to_string(&module).unwrap();
         assert_eq!(
             serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
             module

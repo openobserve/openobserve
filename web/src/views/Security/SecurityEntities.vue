@@ -38,6 +38,8 @@ import SecurityRecordDrawer, {
   type RecordTab,
 } from "@/components/security/SecurityRecordDrawer.vue";
 import SecuritySeverityChart from "@/components/security/SecuritySeverityChart.vue";
+import SecurityEntityRiskHistory from "@/components/security/SecurityEntityRiskHistory.vue";
+import { formatRiskScore, riskVariant } from "@/utils/security/risk";
 import SecurityNotices, { type SecurityNotice } from "@/components/security/SecurityNotices.vue";
 import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
 import { forbiddenReason, isForbiddenError } from "@/composables/security/useSecurityAccess";
@@ -384,6 +386,14 @@ const columns = computed<OTableColumnDef<Row>[]>(() => [
   },
   { id: "signals", header: t("siem.entities.col.signals"), accessorKey: "signals", size: 220 },
   {
+    id: "risk",
+    header: t("siem.risk.column"),
+    accessorFn: (r: Row) => r.risk?.score ?? 0,
+    size: 100,
+    sortable: true,
+    meta: { align: "right" },
+  },
+  {
     id: "events",
     header: t("siem.entities.col.events"),
     accessorKey: "events",
@@ -670,6 +680,7 @@ const drawerTabs = computed<RecordTab[]>(() => [
     icon: "assignment",
     count: cases.value.length || null,
   },
+  { name: "risk", label: t("siem.risk.tab"), icon: "trending-up" },
 ]);
 
 function fmtAbsolute(us: number): string {
@@ -687,6 +698,7 @@ const facts = computed<RecordFact[]>(() => {
     },
     { label: t("siem.entities.col.firstSeen"), value: fmtAbsolute(r.firstSeen) },
     { label: t("siem.entities.col.lastSeen"), value: fmtAbsolute(r.lastSeen) },
+    { label: t("siem.risk.column"), value: r.risk ? formatRiskScore(r.risk.score) : "—" },
   ];
 });
 
@@ -968,6 +980,25 @@ const noSources = computed(
             <span v-if="!row.signals.length" class="text-text-secondary">—</span>
           </div>
         </template>
+        <template #cell-risk="{ row }">
+          <OTag
+            v-if="row.risk"
+            :variant="riskVariant(row.risk.score)"
+            size="xs"
+            class="tabular-nums"
+            :data-test="`security-entities-risk-${row.value}`"
+            >{{ formatRiskScore(row.risk.score)
+            }}<OTooltip
+              :content="
+                t('siem.risk.cellHint', {
+                  points: row.risk.windowPoints,
+                  tactics: row.risk.tactics.length,
+                  sources: row.risk.sources.length,
+                })
+              "
+          /></OTag>
+          <span v-else class="text-text-secondary">—</span>
+        </template>
         <template #cell-events="{ row }">
           <span class="tabular-nums">{{ formatEventCount(row.events) }}</span>
         </template>
@@ -1225,6 +1256,10 @@ const noSources = computed(
           data-test="security-entity-drawer-no-cases"
           >{{ t("siem.entities.noCases") }}</span
         >
+      </template>
+
+      <template #tab-risk>
+        <SecurityEntityRiskHistory :org="orgId" :kind="kind" :value="selected.value" />
       </template>
 
       <template #tab-sources>

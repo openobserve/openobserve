@@ -2,6 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 <script setup lang="ts">
+import { computed, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -31,7 +32,7 @@ export interface DetectedSummary {
 
 type RankedRule = ReturnType<typeof useSigmaRules>["ranked"]["value"][number];
 
-defineProps<{
+const props = defineProps<{
   summary: DetectedSummary;
   rules: RankedRule[];
   counting: boolean;
@@ -46,6 +47,17 @@ const emit = defineEmits<{
 }>();
 const showRules = defineModel<boolean>("showRules", { default: false });
 const { t } = useI18nTyped();
+
+/** A broad logsource matches hundreds of rules, so the panel renders the first page of them. */
+const RULES_PREVIEW = 50;
+const showAllRules = ref(false);
+watch(
+  () => props.summary.sigma,
+  () => (showAllRules.value = false),
+);
+const shownRules = computed(() =>
+  showAllRules.value ? props.rules : props.rules.slice(0, RULES_PREVIEW),
+);
 </script>
 
 <template>
@@ -144,10 +156,11 @@ const { t } = useI18nTyped();
       <span v-else-if="error" class="text-status-error-text">{{ error }}</span>
     </div>
     <div
-      v-for="entry in rules"
+      v-for="entry in shownRules"
       :key="entry.rule.key"
       class="px-page-edge border-border-subtle flex items-center gap-2 border-t py-1.5 text-xs"
       :class="{ 'opacity-60': !entry.compiled.runnable }"
+      data-test="security-events-rule-row"
     >
       <OTag
         type="severity"
@@ -208,6 +221,19 @@ const { t } = useI18nTyped();
           {{ t("siem.events.createDetection") }}
         </OButton>
       </template>
+    </div>
+    <div
+      v-if="shownRules.length < rules.length"
+      class="px-page-edge border-border-subtle border-t py-1.5"
+    >
+      <OButton
+        variant="outline"
+        size="xs"
+        data-test="security-events-rules-show-all"
+        @click="showAllRules = true"
+      >
+        {{ t("siem.events.showAllRules", { n: rules.length }) }}
+      </OButton>
     </div>
   </div>
 </template>

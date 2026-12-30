@@ -104,7 +104,8 @@
         "execution": "Ausführung",
         "persistence": "Persistenz",
         "privilege_escalation": "Rechteausweitung",
-        "defense_evasion": "Umgehung der Verteidigung",
+        "stealth": "Stealth",
+        "defense_impairment": "Defense Impairment",
         "credential_access": "Zugriff auf Anmeldedaten",
         "discovery": "Erkundung",
         "lateral_movement": "Laterale Bewegung",
@@ -211,6 +212,7 @@
       "hits": "{n} Treffer | {n} Treffer",
       "viewHits": "Treffer anzeigen",
       "createDetection": "Erkennung erstellen",
+      "showAllRules": "Show all {n} rules",
       "events": "Ereignisse",
       "sqlTimelineNote": "Die Zeitachse und die Aufteilung nach Schweregrad folgen den Filtern des Builders. Wechseln Sie zurück zu Builder, um sie für diese Suche zu sehen.",
       "noStreamTitle": "Keine Streams zum Durchsuchen",
@@ -517,7 +519,8 @@
         "primary_match": "Anhand primärer Dimensionen korreliert",
         "secondary_match": "Anhand sekundärer Dimensionen korreliert",
         "alert_id": "Gleiche Detektion",
-        "entity": "Gleicher Host, Benutzer oder gleiche Adresse"
+        "entity": "Gleicher Host, Benutzer oder gleiche Adresse",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Notiz für das Team hinzufügen",
       "postComment": "Notiz posten",
@@ -978,6 +981,7 @@
       "enabled": "Ein",
       "disabled": "Aus",
       "inCatalog": "Im Katalog verfügbar",
+      "showAllRules": "Show all {n} rules",
       "enable": "Aktivieren",
       "noFirings": "In den letzten {range} wurde für diese Technik nichts ausgelöst",
       "referenceHint": "Techniknamen, Prozeduren und Gegenmaßnahmen werden von MITRE gepflegt. Diese Seite zeigt die ID, die Ihre Regeln tragen, und verlinkt auf den maßgeblichen Eintrag.",
@@ -1485,7 +1489,36 @@
         "openAllowlists": "Allowlists öffnen"
       },
       "otherSourceOnly": "Nur andere Quellen",
-      "otherSourceOnlyHint": "Für {logsource} geschrieben. Sie lässt sich auf Ihren Streams nur über gemeinsame Feldnamen kompilieren und zählt daher nicht als installationsbereit."
+      "otherSourceOnlyHint": "Für {logsource} geschrieben. Sie lässt sich auf Ihren Streams nur über gemeinsame Feldnamen kompilieren und zählt daher nicht als installationsbereit.",
+      "version": {
+        "version": "Version",
+        "number": "v{version}",
+        "license": "Lizenz",
+        "source": "Quelle",
+        "badge": {
+          "update": "Update verfügbar",
+          "edited": "Bearbeitet",
+          "deprecated": "Veraltet"
+        },
+        "review": "Update prüfen",
+        "reviewTitle": "Regel-Update prüfen",
+        "updateDetection": "Die Erkennung auf {stream} läuft mit v{from}; v{to} ist verfügbar.",
+        "deprecatedDetection": "Diese Regel ist veraltet. Die Erkennung auf {stream} läuft weiter, bis Sie sie entfernen.",
+        "installedVersion": "Installiert: v{version}",
+        "latestVersion": "Neueste: v{version}",
+        "update": "Erkennung aktualisieren",
+        "fork": "v{version} als neue Erkennung installieren",
+        "forkHint": "Ihre bearbeitete Erkennung bleibt unverändert. Version {version} wird daneben als eigene Erkennung installiert.",
+        "openReplacement": "Ersatzregel öffnen",
+        "updated": "{name} läuft jetzt mit v{version}",
+        "updateFailed": "Die Erkennung konnte nicht aktualisiert werden",
+        "loadError": "Das Update konnte nicht geladen werden",
+        "folded": "{n} unveränderte Zeile | {n} unveränderte Zeilen",
+        "addedLine": "Hinzugefügt:",
+        "removedLine": "Entfernt:",
+        "attribution": "Regel von {author}",
+        "attributionLicensed": "Regel von {author} · {license}"
+      }
     },
     "entities": {
       "title": "Entitäten",
@@ -1825,7 +1858,7 @@
         "added": "{n} Indikator zu {table} hinzugefügt | {n} Indikatoren zu {table} hinzugefügt",
         "importedSkipped": "{n} Indikatoren zu {table} hinzugefügt; {skipped} Zeile übersprungen, die kein Indikator war | {n} Indikatoren zu {table} hinzugefügt; {skipped} Zeilen übersprungen, die keine Indikatoren waren",
         "saveFailed": "Die Indikatoren konnten nicht gespeichert werden",
-        "feedReadOnly": "{table} wird aus einem Feed aktualisiert und kann keine hinzugefügten Zeilen aufnehmen. Wählen Sie eine andere Liste.",
+        "feedReadOnly": "{table} wird aus einer URL befüllt und kann keine hinzugefügten Zeilen aufnehmen. Wählen Sie eine andere Liste; geplante Quellen richten Sie im Tab „Feeds“ ein.",
         "importTitle": "Indikatoren aus CSV importieren",
         "importSubtitle": "Erfordert eine Indikator-Spalte; Typ, Schweregrad, Quelle und Ablaufdatum sind optional.",
         "importSubmit": "Importieren",
@@ -1872,7 +1905,119 @@
       },
       "partialChecked": "Teilergebnis: {checked} von {total} Indikatoren geprüft. Die Zählwerte für den Rest sind möglicherweise zu niedrig.",
       "partialCapped": "Teilergebnis: {checked} von {total} Indikatoren geprüft. Der Sweep endet bei {n} Abfragen; die am wenigsten schwerwiegenden Indikatoren wurden nicht geprüft.",
-      "inText": "{column} (im Text)"
+      "inText": "{column} (im Text)",
+      "feeds": {
+        "tab": "Feeds",
+        "add": "Feed hinzufügen",
+        "edit": "Bearbeiten",
+        "delete": "Löschen",
+        "enable": "Aktivieren",
+        "disable": "Deaktivieren",
+        "syncNow": "Jetzt synchronisieren",
+        "syncDisabled": "Aktivieren Sie den Feed, um ihn zu synchronisieren",
+        "syncQueued": "{name} wird in Kürze synchronisiert.",
+        "syncRunning": "{name} wird bereits synchronisiert. Versuchen Sie es erneut, wenn der Lauf beendet ist.",
+        "syncFailed": "Die Synchronisierung konnte nicht gestartet werden.",
+        "enabled": "{name} ist aktiviert.",
+        "disabled": "{name} ist pausiert.",
+        "saved": "{name} gespeichert.",
+        "saveFailed": "Der Feed konnte nicht gespeichert werden.",
+        "forbidden": "Zum Ändern von Feeds ist die Security-Autorenberechtigung erforderlich.",
+        "deleteTitle": "Feed löschen?",
+        "deleteMessage": "{name} und die gespeicherten Indikatoren werden entfernt. Dies kann nicht rückgängig gemacht werden.",
+        "deleted": "{name} gelöscht.",
+        "deleteFailed": "Der Feed konnte nicht gelöscht werden.",
+        "loadFailed": "Feeds konnten nicht geladen werden.",
+        "retry": "Erneut versuchen",
+        "search": "Feeds durchsuchen",
+        "empty": "Noch keine Feeds",
+        "emptyHint": "Fügen Sie eine Quelle wie {examples} hinzu, und der Server aktualisiert sie nach Zeitplan.",
+        "noMatch": "Keine Feeds entsprechen der Suche",
+        "paused": "Pausiert",
+        "never": "Nie",
+        "warnings": "{n} Warnung | {n} Warnungen",
+        "status": {
+          "never": "Noch nicht synchronisiert",
+          "ok": "Fehlerfrei",
+          "warning": "Mit Warnungen synchronisiert",
+          "error": "Fehlgeschlagen"
+        },
+        "skippedReason": {
+          "invalid": "Ungültig: {n}",
+          "pending": "Not valid yet: {n}",
+          "unsupported_type": "Nicht unterstützter Typ: {n}",
+          "complex_pattern": "Komplexes Muster: {n}",
+          "duplicate": "Duplikat: {n}",
+          "over_cap": "Über der Indikatorgrenze: {n}"
+        },
+        "col": {
+          "name": "Name",
+          "kind": "Typ",
+          "status": "Status",
+          "lastSync": "Letzte Synchronisierung",
+          "nextRun": "Nächster Lauf",
+          "active": "Aktiv",
+          "activeHint": "Indikatoren, die der Feed aktuell enthält",
+          "added": "Hinzugefügt",
+          "updated": "Aktualisiert",
+          "removed": "Entfernt",
+          "removedHint": "In der letzten Synchronisierung abgelaufen, zurückgezogen oder widerrufen",
+          "lastSyncHint": "In der letzten Synchronisierung",
+          "skipped": "Übersprungen",
+          "actions": "Aktionen"
+        },
+        "form": {
+          "addTitle": "Feed hinzufügen",
+          "editTitle": "Feed bearbeiten",
+          "subtitle": "Der Server ruft die Quelle nach Zeitplan ab und hält ihre Indikatoren aktuell.",
+          "save": "Speichern",
+          "name": "Name",
+          "nameRequired": "Geben Sie einen Namen ein.",
+          "nameTaken": "Ein anderer Feed hat diesen Namen.",
+          "kind": "Typ",
+          "url": "URL",
+          "urlHelp": "Die Zugangsdaten werden nur an den Ursprung dieser URL gesendet.",
+          "urlInvalid": "Geben Sie eine http- oder https-URL ein.",
+          "urlHoldsSecret": "Halten Sie Secret-Verweise aus der URL heraus und tragen Sie sie bei den Zugangsdaten ein.",
+          "collection": "Collection",
+          "collectionHelp": "ID oder Titel der TAXII-Collection. Leer lassen, wenn der API-Root nur eine lesbare Collection hat.",
+          "header": "Header für Zugangsdaten",
+          "headerNone": "Diese Quelle benötigt keine Zugangsdaten.",
+          "headerInvalid": "Dies ist kein gültiger Header-Name.",
+          "headerRequired": "Geben Sie den Header ein, in dem die Zugangsdaten gesendet werden.",
+          "value": "Wert der Zugangsdaten",
+          "valueHelp": "Ein Verweis auf ein Org-Secret, z. B. {example}.",
+          "valueRequired": "Geben Sie einen Secret-Verweis ein oder leeren Sie den Header.",
+          "valueNotReference": "Verweisen Sie auf ein Org-Secret, z. B. {example}. Ein direkter Schlüssel wird abgelehnt.",
+          "cadence": "Intervall (Minuten)",
+          "cadenceHelp": "Mindestens {min} Minuten.",
+          "cadenceRange": "Geben Sie ganze Minuten von {min} bis {max} ein.",
+          "jitter": "Jitter (Minuten)",
+          "jitterHelp": "Eine zufällige Verzögerung pro Lauf, damit nicht alle Feeds gleichzeitig starten.",
+          "jitterRange": "Geben Sie ganze Minuten von 0 bis {max} ein, höchstens das halbe Intervall.",
+          "confidence": "Standard-Konfidenz",
+          "confidenceRange": "Geben Sie eine ganze Zahl von 0 bis 100 ein.",
+          "defaultsHelp": "Wird verwendet, wenn die Quelle keinen Wert liefert.",
+          "severity": "Standard-Schweregrad",
+          "tlp": "Standard-TLP",
+          "enabled": "Nach Zeitplan ausführen"
+        }
+      },
+      "match": {
+        "title": "Threat Intelligence",
+        "none": "Keine Liste und kein Feed enthält diese Werte.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
+        "error": "Threat Intelligence konnte nicht gelesen werden.",
+        "truncated": "{n} Indikatoren wurden wegen des Speicherbudgets nicht abgeglichen.",
+        "list": "Liste",
+        "feed": "Feed",
+        "confidence": "Konfidenz {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "Zuerst gesehen",
+        "lastSeen": "Zuletzt gesehen",
+        "seenAs": "Gesehen als {value}"
+      }
     },
     "sources": {
       "title": "Datenquellen",
@@ -2007,6 +2152,38 @@
       "indicatorType": "Indikatortyp",
       "severityFilter": "Schweregradfilter",
       "stream": "Stream"
+    },
+    "risk": {
+      "column": "Risiko",
+      "cellHint": "{points} Punkte im Notable-Fenster · {tactics} Taktiken · {sources} Quellen",
+      "tab": "Risiko",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Privilegierte oder kritische Entität",
+        "externalGrant": "Admin-Berechtigung von einer externen Adresse",
+        "intel": "Threat-Intel-Treffer"
+      },
+      "rule": {
+        "score": "{value} Risikopunkte im Fenster (Schwelle {threshold})",
+        "tactics": "{value} ATT&CK-Taktiken (Schwelle {threshold}): {items}",
+        "sources": "{value} Security-Quellen (Schwelle {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "Risikogründe",
+        "entity": "Risiko-Notable für {entity}",
+        "score": "Wert {score}"
+      },
+      "history": {
+        "window": "{points} Punkte, {tactics} Taktiken und {sources} Quellen in den Notable-Fenstern",
+        "lastNotable": "Letztes Notable",
+        "partial": "Einige Risikobeiträge konnten nicht gelesen werden.",
+        "error": "Der Risikoverlauf konnte nicht geladen werden.",
+        "empty": "Keine Detection hat in den letzten {n} Tagen Risiko hinzugefügt.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "Risiko-Notable für {entity}"
+      }
     }
   }
 }

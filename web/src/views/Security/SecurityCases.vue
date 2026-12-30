@@ -98,6 +98,8 @@ import IncidentAutoResolve from "@/components/alerts/IncidentAutoResolve.vue";
 import AutoResolveEntityStatus from "@/components/autoresolve/AutoResolveEntityStatus.vue";
 import AutoResolveUnblockDialog from "@/components/autoresolve/AutoResolveUnblockDialog.vue";
 import SecurityCaseAnalysis from "@/components/security/SecurityCaseAnalysis.vue";
+import SecurityCaseRiskReasons from "@/components/security/SecurityCaseRiskReasons.vue";
+import SecurityIntelMatchPanel from "@/components/security/SecurityIntelMatchPanel.vue";
 import { autoresolveIncidentQuery } from "@/services/autoresolve.queries";
 import { isForbidden, type AutoResolveResponseEntity } from "@/services/autoresolve";
 import {
@@ -1625,7 +1627,7 @@ function linkEventTitle(e: TimelineEntry) {
 /** A run line also counts the digests it folded, in its own plural. */
 function eventTitle(e: TimelineEntry) {
   if (e.kind === "link") return linkEventTitle(e);
-  if (e.response) return t(e.key, e.params);
+  if (e.response || e.fullKey) return t(e.key, e.params);
   const n = Number(e.params.n ?? 1);
   const digests = Number(e.params.digests ?? 0);
   const params = {
@@ -2596,6 +2598,8 @@ onMounted(() => {
             </RouterLink>
           </div>
         </section>
+        <SecurityCaseRiskReasons :entries="events" />
+        <SecurityIntelMatchPanel :org="orgId" :values="shownEntities.map((e) => e.value)" />
         <section class="flex flex-col gap-2">
           <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
             {{ t("siem.cases.detections") }}
@@ -2806,6 +2810,7 @@ onMounted(() => {
                 <OTimeCell :value="a.alert_fired_at" unit="us" class="shrink-0 text-xs" />
               </div>
             </template>
+            <!-- A risk firing's events may predate the case it joined, so the case span cuts nothing. -->
             <SecurityCaseFiringEvidence
               v-if="a.alert_kind !== 'external' && byId.get(String(a.alert_id))"
               :org="orgId"
@@ -2814,7 +2819,7 @@ onMounted(() => {
               :period-minutes="byId.get(String(a.alert_id))?.alert.trigger_condition?.period"
               :source-type="byId.get(String(a.alert_id))?.meta.sourceType"
               :entities="shownEntities"
-              :case-span="caseSpan"
+              :case-span="String(a.correlation_reason) === 'risk' ? undefined : caseSpan"
               :data-test="`security-cases-drawer-evidence-${i}`"
             />
           </OCollapsible>

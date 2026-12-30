@@ -8,6 +8,7 @@ import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import type { SeverityTone } from "./severity";
 import { NO_FURTHER_ACTIVITY_REASON, visibleEvents } from "./caseGrouping";
 import { responseEvent } from "@/utils/autoresolve/responseText";
+import { asNotable, type RiskNotable } from "@/utils/security/risk";
 import type { AutoResolveEntityRef } from "@/services/autoresolve";
 
 export type CaseStatus = "open" | "acknowledged" | "resolved";
@@ -98,6 +99,10 @@ export interface TimelineEntry {
   /** A response entry's run and the entities it covers, for its second line. */
   runId?: string;
   entities?: AutoResolveEntityRef[];
+  /** `key` is a full i18n key, not one under siem.cases.event. */
+  fullKey?: boolean;
+  /** A risk notable's rules and contributions, for the case's risk reasons. */
+  risk?: RiskNotable;
 }
 
 /** A response's tone as a timeline kind: failed red, waiting amber, approved and done blue, the rest muted. */
@@ -257,6 +262,18 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
         },
         actor: d.user_id,
       };
+    case "RiskNotable": {
+      const risk = asNotable(d);
+      return {
+        ...base,
+        kind: "warning",
+        icon: "trending-up",
+        key: "siem.risk.timeline.notable",
+        fullKey: true,
+        params: { entity: String(d.entity ?? "") },
+        ...(risk ? { risk } : {}),
+      };
+    }
     case "Comment":
       return {
         ...base,

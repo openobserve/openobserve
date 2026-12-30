@@ -32,6 +32,7 @@ use o2_enterprise::enterprise::security::sigma::{
     attack::{MatrixDetection, matrix_detection},
     catalog::{self, SourceLogsource},
     compile::{CompiledSigma, UnseenField},
+    content::{self, Attribution},
     correlation::{CompiledCorrelation, FiredGroup, fired_groups},
     types::SigmaRule,
 };
@@ -80,6 +81,8 @@ pub struct SigmaCatalogError {
 pub struct SigmaCatalogResponse {
     /// Single-event rules, then correlations.
     pub rules: Vec<CatalogRule>,
+    /// Deprecated rules: never offered for install, listed so their detections can be flagged.
+    pub deprecated: Vec<CatalogRule>,
     /// Shipped rules that failed to parse, surfaced rather than dropped.
     pub errors: Vec<SigmaCatalogError>,
 }
@@ -106,6 +109,9 @@ pub struct SigmaCompileRequest {
     /// Column to stored type; loaded with the schema when `fields` is omitted.
     #[serde(default)]
     pub field_types: Option<HashMap<String, String>>,
+    /// With no rule named, list runnability and reasons only, without predicates or SQL.
+    #[serde(default)]
+    pub summary: bool,
 }
 
 /// The OCSF class guard a rule runs under on an OCSF-native stream.
@@ -177,6 +183,9 @@ pub struct DetectionEvidence {
     /// False when the firing predates stored groups, so they were re-derived from its window.
     pub stored: bool,
     pub groups: Vec<EvidenceGroup>,
+    /// Who wrote the rule; DRL 1.1 asks for the author wherever matches are shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<Attribution>,
     /// Why there is no evidence query, such as a rule that no longer compiles on the stream.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -202,6 +211,10 @@ pub async fn get_catalog(
         .collect();
     MetaHttpResponse::json(SigmaCatalogResponse {
         rules: catalog::detection_catalog()
+            .iter()
+            .map(sigma::catalog_rule)
+            .collect(),
+        deprecated: catalog::deprecated_catalog()
             .iter()
             .map(sigma::catalog_rule)
             .collect(),
@@ -357,6 +370,7 @@ pub async fn get_detection_evidence(
     let mut evidence = DetectionEvidence {
         stream: stream.clone(),
         correlation: rule.correlation.is_some(),
+        attribution: content::attribution_of(&attrs, rule.author.as_deref()),
         ..Default::default()
     };
     let firing = match stored_firing(&org_id, &user_id, &alert_id, params.firing_time).await {
@@ -539,6 +553,22 @@ pub(super) async fn search_rows(
         .flatten()
 }
 
+/// [`search_rows`] with whether the search covered less than the whole window.
+pub(super) async fn search_rows_partial(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    sql: String,
+    (start_time, end_time): (i64, i64),
+    size: i64,
+) -> Option<(Vec<Value>, bool)> {
+    let res = try_search(org_id, user_id, stream, sql, (start_time, end_time), size)
+        .await
+        .ok()
+        .flatten()?;
+    Some((res.hits, res.is_partial))
+}
+
 /// [`search_rows`], except a permission-service outage is an error rather than no rows.
 async fn try_search_rows(
     org_id: &str,
@@ -549,6 +579,18 @@ async fn try_search_rows(
     end_time: i64,
     size: i64,
 ) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+    let res = try_search(org_id, user_id, stream, sql, (start_time, end_time), size).await?;
+    Ok(res.map(|res| res.hits))
+}
+
+async fn try_search(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    sql: String,
+    (start_time, end_time): (i64, i64),
+    size: i64,
+) -> Result<Option<config::meta::search::Response>, AuthzUnavailable> {
     if search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).is_err()
     {
         return Ok(None);
@@ -557,7 +599,7 @@ async fn try_search_rows(
     let trace_id = config::ider::generate_trace_id();
     let input =
         SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
-    rows_or_outage(search_service::search(input).await.map(|res| res.hits))
+    rows_or_outage(search_service::search(input).await)
 }
 
 /// The firing trigger row claimed nearest `firing_time`, with its stored groups and window.
@@ -630,9 +672,9 @@ fn stored_groups(row: &Value) -> Option<Vec<FiredGroup>> {
 }
 
 /// No rows for a failed search, except an outage, which must not read as an empty answer.
-fn rows_or_outage(
-    result: Result<Vec<Value>, infra::errors::Error>,
-) -> Result<Option<Vec<Value>>, AuthzUnavailable> {
+fn rows_or_outage<T>(
+    result: Result<T, infra::errors::Error>,
+) -> Result<Option<T>, AuthzUnavailable> {
     match result {
         Ok(rows) => Ok(Some(rows)),
         Err(e) => search_unavailable(&e).map_or(Ok(None), Err),
@@ -700,9 +742,15 @@ fn respond(
                     "source_type is required to list the rules for a stream",
                 ));
             };
+            // A source's pack runs to thousands of rules, so listing pages skip the SQL.
+            let applicable = if req.summary {
+                sigma::applicable_summaries(source, fields, field_types)
+            } else {
+                sigma::applicable_rules(source, stream, fields, field_types)
+            };
             return Ok(SigmaCompileResponse {
                 applies: true,
-                applicable: sigma::applicable_rules(source, stream, fields, field_types),
+                applicable,
                 ..Default::default()
             });
         }
@@ -925,10 +973,10 @@ mod tests {
     fn test_evidence_keeps_an_outage_and_reads_other_failures_as_no_rows() {
         use infra::errors::{Error, ErrorCodes};
         let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".into()));
-        assert!(rows_or_outage(Err(outage)).is_err());
+        assert!(rows_or_outage::<Vec<Value>>(Err(outage)).is_err());
         let other = Error::Message("boom".into());
-        assert_eq!(rows_or_outage(Err(other)), Ok(None));
-        assert_eq!(rows_or_outage(Ok(vec![])), Ok(Some(vec![])));
+        assert_eq!(rows_or_outage::<Vec<Value>>(Err(other)), Ok(None));
+        assert_eq!(rows_or_outage(Ok(Vec::<Value>::new())), Ok(Some(vec![])));
     }
 
     #[test]
@@ -1054,6 +1102,60 @@ mod tests {
         let types = types.unwrap();
         assert_eq!(types["eventid"], "Int64");
         assert_eq!(types["user"], "Utf8");
+    }
+
+    #[test]
+    fn test_a_summary_lists_the_whole_pack_without_its_sql() {
+        let pack = |source_id: &str, fields: &[String]| {
+            let source = catalog::source_logsource(source_id).unwrap();
+            let mut req = request(None, None);
+            req.source_type = Some(source_id.to_string());
+            let full = respond(&req, Some(source), "s", fields, None).unwrap();
+            req.summary = true;
+            let summary = respond(&req, Some(source), "s", fields, None).unwrap();
+            assert_eq!(summary.applicable.len(), full.applicable.len());
+            for (s, f) in summary.applicable.iter().zip(&full.applicable) {
+                assert_eq!(
+                    (&s.key, s.runnable, &s.reason),
+                    (&f.key, f.runnable, &f.reason)
+                );
+                assert_eq!(s.compiled.assumed_absent, f.compiled.assumed_absent);
+                assert_eq!(s.compiled.unsupported, f.compiled.unsupported);
+                assert!(s.sql.is_none() && s.compiled.where_clause.is_empty());
+            }
+            let again = respond(&req, Some(source), "s", fields, None).unwrap();
+            assert_eq!(
+                again.applicable, summary.applicable,
+                "a cached pack answers the same"
+            );
+            (full, summary)
+        };
+        let sysmon = catalog::source_logsource("windows_sysmon").unwrap();
+        let mut fields: Vec<String> = catalog::documented_fields(sysmon).into_keys().collect();
+        fields.push("_timestamp".to_string());
+        fields.sort();
+        let (full, summary) = pack("windows_sysmon", &fields);
+        let runnable = full.applicable.iter().filter(|r| r.runnable).count();
+        assert!(
+            runnable > 0,
+            "{} rules, none runnable",
+            full.applicable.len()
+        );
+        // Each rule sheds its SQL, so the ratio holds for any pack size (166 rules: 9.5x).
+        let size = |r: &SigmaCompileResponse| serde_json::to_vec(r).unwrap().len();
+        assert!(
+            size(&summary) * 4 < size(&full),
+            "summary {} bytes, full {} bytes, {runnable} runnable rules",
+            size(&summary),
+            size(&full)
+        );
+        let (_, refused) = pack("ocsf_native", &strings(&["class_uid"]));
+        assert!(
+            refused
+                .applicable
+                .iter()
+                .any(|r| !r.runnable && r.reason.is_some())
+        );
     }
 
     #[test]

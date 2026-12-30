@@ -84,6 +84,17 @@ const groups = computed(() =>
   })),
 );
 const shown = computed(() => groups.value.reduce((n, g) => n + g.events.length, 0));
+/** DRL 1.1 asks for the rule's author wherever its matches are shown. */
+const attribution = computed(() => {
+  const credit = evidence.data.value?.attribution;
+  if (!credit?.author) return "";
+  return credit.license
+    ? t("siem.content.version.attributionLicensed", {
+        author: credit.author,
+        license: credit.license,
+      })
+    : t("siem.content.version.attribution", { author: credit.author });
+});
 const failure = computed(() => {
   const e = evidence.error.value as any;
   if (e) return raw(e?.response?.data?.message) || t("siem.alerts.evidenceError");
@@ -146,6 +157,12 @@ const failure = computed(() => {
           data-test="security-case-firing-evidence-row"
         />
       </template>
+      <span
+        v-if="attribution"
+        class="text-text-secondary border-border-subtle border-t px-3 py-1.5 text-xs"
+        data-test="security-case-firing-evidence-attribution"
+        >{{ attribution }}</span
+      >
     </template>
   </div>
 </template>

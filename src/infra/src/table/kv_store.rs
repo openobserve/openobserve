@@ -441,7 +441,7 @@ async fn execute_counted<C: ConnectionTrait>(
     Ok(client.execute(statement).await?.rows_affected())
 }
 
-async fn get_in<C: ConnectionTrait>(
+pub(crate) async fn get_in<C: ConnectionTrait>(
     client: &C,
     org_id: &str,
     key: &str,

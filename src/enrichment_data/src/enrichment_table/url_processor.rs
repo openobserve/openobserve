@@ -667,6 +667,7 @@ type CsvChunkResult = (
 ///
 /// - `buffer`: Raw bytes to parse (may contain incomplete line at end)
 /// - `existing_headers`: Headers from a previous chunk, or None for first chunk
+/// - `comments`: Security lists only: drop `#` lines and read a commented header
 ///
 /// # Returns
 ///
@@ -676,6 +677,7 @@ type CsvChunkResult = (
 fn parse_csv_chunk(
     buffer: &[u8],
     existing_headers: Option<&Vec<String>>,
+    comments: bool,
 ) -> Result<CsvChunkResult> {
     // Find the last newline to split complete vs incomplete lines.
     // We search from the end (rposition) for efficiency on large buffers.
@@ -701,12 +703,27 @@ fn parse_csv_chunk(
         }
     };
 
+    let (data, last_comment) = if comments {
+        let (kept, last_comment) = without_comment_lines(complete_data);
+        (std::borrow::Cow::Owned(kept), last_comment)
+    } else {
+        (std::borrow::Cow::Borrowed(complete_data), None)
+    };
+    if existing_headers.is_none() && last_comment.is_some() && data.trim_ascii().is_empty() {
+        // The header may sit in a comment whose first data line has not arrived yet.
+        return Ok((Vec::new(), None, buffer.to_vec()));
+    }
+    let comment_header = existing_headers
+        .is_none()
+        .then(|| header_from_comment(last_comment.as_deref()?, &data))
+        .flatten();
+
     // Configure CSV reader based on whether we've seen headers yet.
     // If existing_headers is None, this is the first chunk and we expect
     // the CSV to start with a header row. Otherwise, it's all data rows.
     let mut reader = csv::ReaderBuilder::new()
-        .has_headers(existing_headers.is_none())
-        .from_reader(complete_data);
+        .has_headers(existing_headers.is_none() && comment_header.is_none())
+        .from_reader(&data[..]);
 
     let mut records = Vec::new();
     let mut headers = None;
@@ -714,13 +731,14 @@ fn parse_csv_chunk(
     // Extract headers from the first chunk only.
     // Subsequent chunks reuse these headers to construct JSON objects.
     if existing_headers.is_none() {
-        headers = Some(
-            reader
+        headers = Some(match comment_header {
+            Some(header) => header,
+            None => reader
                 .headers()?
                 .iter()
                 .map(|s| s.to_string())
                 .collect::<Vec<_>>(),
-        );
+        });
     }
 
     // Determine which headers to use for mapping CSV fields to JSON keys.
@@ -750,6 +768,67 @@ fn parse_csv_chunk(
     }
 
     Ok((records, headers, leftover))
+}
+
+/// The lines of `data` that are not `#` comments, and the comment just above the first data line.
+fn without_comment_lines(data: &[u8]) -> (Vec<u8>, Option<String>) {
+    let mut kept = Vec::with_capacity(data.len());
+    let mut last_comment = None;
+    let mut seen_data = false;
+    for line in data.split_inclusive(|&b| b == b'\n') {
+        let text = line.trim_ascii();
+        if let Some(comment) = text.strip_prefix(b"#") {
+            if !seen_data {
+                last_comment = Some(String::from_utf8_lossy(comment).trim().to_string());
+            }
+            continue;
+        }
+        seen_data |= !text.is_empty();
+        kept.extend_from_slice(line);
+    }
+    (kept, last_comment)
+}
+
+/// abuse.ch puts the header in a comment: one of column names as wide as the first data line.
+fn header_from_comment(comment: &str, data: &[u8]) -> Option<Vec<String>> {
+    // "generated Wednesday, 12 June" is a banner; names may hold spaces beside an indicator column.
+    let is_column = |name: &str, spaced: bool| {
+        name.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') || (spaced && c == ' ')
+            })
+    };
+    let read = |text: &[u8]| -> Option<Vec<String>> {
+        let mut reader = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .trim(csv::Trim::All)
+            .from_reader(text);
+        let record = reader.records().next()?.ok()?;
+        Some(record.iter().map(str::to_string).collect())
+    };
+    let header = read(comment.as_bytes())?;
+    let first = data
+        .split(|&b| b == b'\n')
+        .find(|line| !line.trim_ascii().is_empty())?;
+    let spaced = header.iter().any(|name| is_indicator_column(name));
+    (header.len() >= 2
+        && header.iter().all(|name| is_column(name, spaced))
+        && read(first)?.len() == header.len())
+    .then_some(header)
+}
+
+/// Whether a threat-intel list keeps its indicator in a column named `name`.
+fn is_indicator_column(_name: &str) -> bool {
+    #[cfg(feature = "enterprise")]
+    {
+        o2_enterprise::enterprise::security::intel::lists::INDICATOR_COLUMNS.contains(&_name)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        false
+    }
 }
 
 // ============================================================================
@@ -865,6 +944,7 @@ async fn fetch_headers_only(
     url: &str,
     org_id: &str,
     table_name: &str,
+    comments: bool,
 ) -> Result<Vec<String>> {
     let cfg = get_config();
     let header_size = cfg.enrichment_table.url_header_fetch_size_bytes;
@@ -885,6 +965,19 @@ async fn fetch_headers_only(
 
     // Read the small chunk into memory
     let bytes = response.bytes().await.map_err(without_url)?;
+
+    // A Security list's header may sit in a comment, found the way a fresh import finds it.
+    if comments {
+        let (_, headers, _) = parse_csv_chunk(&bytes, None, true)?;
+        return headers.ok_or_else(|| {
+            anyhow!(
+                "{}/{} - No header and first data line in the first {} bytes",
+                org_id,
+                table_name,
+                header_size
+            )
+        });
+    }
 
     // Find first newline to extract header row
     let header_end = bytes.iter().position(|&b| b == b'\n').ok_or_else(|| {
@@ -1098,6 +1191,7 @@ impl UrlCsvProcessor {
         batch_size_bytes: u64,
         resume_from_byte: Option<u64>,
         resume_headers: Option<Vec<String>>,
+        comments: bool,
         mut on_batch: F,
     ) -> Result<usize>
     where
@@ -1200,7 +1294,8 @@ impl UrlCsvProcessor {
             let bytes_before_parse = buffer.len() as u64;
 
             // Parse complete lines from buffer
-            let (records, parsed_headers, leftover) = parse_csv_chunk(&buffer, headers.as_ref())?;
+            let (records, parsed_headers, leftover) =
+                parse_csv_chunk(&buffer, headers.as_ref(), comments)?;
 
             // Calculate how many bytes were successfully parsed (excluding leftover)
             let bytes_parsed = bytes_before_parse - leftover.len() as u64;
@@ -1291,7 +1386,7 @@ impl UrlCsvProcessor {
             let buffer_size = buffer.len() as u64;
             total_bytes_processed += buffer_size; // Now we can count these bytes as processed
 
-            let (records, ..) = parse_csv_chunk(&buffer, headers.as_ref())?;
+            let (records, ..) = parse_csv_chunk(&buffer, headers.as_ref(), comments)?;
             for record in records {
                 let record_size = serde_json::to_string(&record)
                     .map(|s| s.len() as u64)
@@ -1603,6 +1698,9 @@ async fn fetch_job_url(
     lock: Option<&super::write_lock::TableWriteLock>,
 ) -> Result<(i64, u64, Option<String>)> {
     let url = processor.url();
+    let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
+    // An ordinary table keeps rows that start with `#`, whatever its name.
+    let comments = super::list_marker::has_list_rules(org_id, &stream_name).await?;
 
     // Determine if we should attempt resume
     let should_resume = job.supports_range && job.last_byte_position > 0;
@@ -1622,6 +1720,7 @@ async fn fetch_job_url(
             processor.request_url(),
             org_id,
             table_name,
+            comments,
         )
         .await
         {
@@ -1707,7 +1806,6 @@ async fn fetch_job_url(
     let is_resuming = resume_from_byte.is_some();
     let feed = match lock {
         Some(lock) => {
-            let stream_name = config::utils::schema::format_stream_name(table_name.to_string());
             Some(FeedList::start(lock, org_id, &stream_name, append_data || is_resuming).await?)
         }
         None => None,
@@ -1732,6 +1830,7 @@ async fn fetch_job_url(
             batch_size_bytes,
             resume_from_byte,
             resume_headers,
+            comments,
             |records, batch_bytes, batch_idx, bytes_processed_so_far| {
             // Clone variables needed in async block
             let org_id = org_id.to_string();
@@ -2357,7 +2456,7 @@ mod tests {
     #[test]
     fn test_parse_csv_chunk_complete_lines() {
         let csv_data = b"name,age,city\nAlice,30,NYC\nBob,25,LA\n";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert_eq!(headers.as_ref().unwrap().len(), 3);
         assert_eq!(headers.as_ref().unwrap()[0], "name");
@@ -2370,7 +2469,7 @@ mod tests {
     #[test]
     fn test_parse_csv_chunk_incomplete_line() {
         let csv_data = b"name,age,city\nAlice,30,NYC\nBob,25";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert_eq!(headers.as_ref().unwrap().len(), 3);
         assert_eq!(records.len(), 1); // Only Alice is complete
@@ -2383,7 +2482,7 @@ mod tests {
         let headers = vec!["name".to_string(), "age".to_string(), "city".to_string()];
         let csv_data = b"Charlie,35,SF\nDiana,28,Boston\n";
         let (records, parsed_headers, leftover) =
-            parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+            parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         assert!(parsed_headers.is_none()); // Headers should not be parsed again
         assert_eq!(records.len(), 2);
@@ -2395,7 +2494,7 @@ mod tests {
     #[test]
     fn test_parse_csv_chunk_no_complete_lines() {
         let csv_data = b"name,age";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert!(headers.is_none());
         assert_eq!(records.len(), 0);
@@ -2405,7 +2504,7 @@ mod tests {
     #[test]
     fn test_parse_csv_chunk_empty_buffer() {
         let csv_data = b"";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert!(headers.is_none());
         assert_eq!(records.len(), 0);
@@ -2418,7 +2517,7 @@ mod tests {
     fn test_parse_csv_chunk_header_only_line() {
         // A CSV with just a header row and a newline — no data rows
         let csv_data = b"col_a,col_b,col_c\n";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert!(headers.is_some());
         let h = headers.unwrap();
@@ -2430,7 +2529,7 @@ mod tests {
     #[test]
     fn test_parse_csv_chunk_single_column() {
         let csv_data = b"value\n10\n20\n30\n";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert_eq!(headers.as_ref().unwrap(), &vec!["value".to_string()]);
         assert_eq!(records.len(), 3);
@@ -2445,7 +2544,7 @@ mod tests {
         // Last line is incomplete (no trailing newline)
         let csv_data = b"1,2\n3,4\n5";
         let (records, parsed_headers, leftover) =
-            parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+            parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         assert!(parsed_headers.is_none());
         assert_eq!(records.len(), 2);
@@ -2457,7 +2556,7 @@ mod tests {
     #[test]
     fn test_parse_csv_chunk_empty_fields() {
         let csv_data = b"a,b,c\n,,\n1,,3\n";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert!(headers.is_some());
         assert_eq!(records.len(), 2);
@@ -2478,7 +2577,7 @@ mod tests {
         let headers = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         let csv_data = b"1,2\n";
         let (records, parsed_headers, leftover) =
-            parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+            parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         assert!(parsed_headers.is_none());
         assert_eq!(records.len(), 1);
@@ -2495,7 +2594,7 @@ mod tests {
         //   chunk 1: header + partial data
         //   chunk 2: continuation of data
         let chunk1 = b"id,name\n1,Alice\n2,Bo";
-        let (records1, headers1, leftover1) = parse_csv_chunk(chunk1, None).unwrap();
+        let (records1, headers1, leftover1) = parse_csv_chunk(chunk1, None, false).unwrap();
 
         assert!(headers1.is_some());
         let h = headers1.as_ref().unwrap();
@@ -2506,7 +2605,7 @@ mod tests {
         // Prepend leftover to chunk 2
         let mut chunk2 = leftover1.clone();
         chunk2.extend_from_slice(b"b\n3,Carol\n");
-        let (records2, headers2, leftover2) = parse_csv_chunk(&chunk2, Some(h)).unwrap();
+        let (records2, headers2, leftover2) = parse_csv_chunk(&chunk2, Some(h), false).unwrap();
 
         assert!(headers2.is_none()); // headers already known
         assert_eq!(records2.len(), 2);
@@ -2524,7 +2623,7 @@ mod tests {
         let data_line = values.join(",") + "\n";
         let csv = format!("{}{}", header_line, data_line);
 
-        let (records, headers, leftover) = parse_csv_chunk(csv.as_bytes(), None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv.as_bytes(), None, false).unwrap();
 
         assert!(headers.is_some());
         assert_eq!(headers.as_ref().unwrap().len(), 20);
@@ -2547,7 +2646,7 @@ mod tests {
         // csv reader with has_headers=true will see an empty header; the result
         // may be an empty or single-empty-string header vec and 0 records.
         let csv_data = b"\n";
-        let result = parse_csv_chunk(csv_data, None);
+        let result = parse_csv_chunk(csv_data, None, false);
         // The important thing: it doesn't panic and returns Ok
         assert!(result.is_ok());
         let (records, _headers, leftover) = result.unwrap();
@@ -2561,7 +2660,7 @@ mod tests {
         // they look numeric
         let headers = vec!["id".to_string(), "score".to_string(), "ratio".to_string()];
         let csv_data = b"42,99,3.14\n";
-        let (records, ..) = parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+        let (records, ..) = parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         assert_eq!(records.len(), 1);
         // Values must be JSON strings, not numbers
@@ -2576,7 +2675,7 @@ mod tests {
         // When the last newline IS the only newline (end of header), the single
         // data row that follows without a newline becomes leftover
         let csv_data = b"name,age\nAlice,30";
-        let (records, headers, leftover) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         assert!(headers.is_some());
         assert_eq!(records.len(), 0); // Alice has no trailing newline → leftover
@@ -2588,7 +2687,7 @@ mod tests {
         // Extra blank lines at the end produce empty records that are included
         let headers = vec!["a".to_string(), "b".to_string()];
         let csv_data = b"1,2\n3,4\n\n";
-        let (records, _, leftover) = parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+        let (records, _, leftover) = parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         // The trailing empty line may be parsed as an empty record by csv crate
         // The key invariant is: no panic, leftover is empty (last char is \n)
@@ -2601,7 +2700,7 @@ mod tests {
     fn test_parse_csv_chunk_leftover_is_not_empty_when_no_trailing_newline() {
         let headers = vec!["k".to_string(), "v".to_string()];
         let csv_data = b"alpha,beta\ngamma,delta\nepsilon";
-        let (records, _, leftover) = parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+        let (records, _, leftover) = parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         assert_eq!(records.len(), 2);
         assert_eq!(leftover, b"epsilon");
@@ -2615,7 +2714,7 @@ mod tests {
             "float".to_string(),
         ];
         let csv_data = b"true,null,1.23e10\n";
-        let (records, ..) = parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+        let (records, ..) = parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         assert_eq!(records.len(), 1);
         for key in &["bool_like", "null_like", "float"] {
@@ -2631,7 +2730,7 @@ mod tests {
     fn test_parse_csv_chunk_header_names_preserved() {
         // Header names with spaces, underscores, and hyphens
         let csv_data = b"first name,last_name,middle-name\nJohn,Doe,Q\n";
-        let (records, headers, _) = parse_csv_chunk(csv_data, None).unwrap();
+        let (records, headers, _) = parse_csv_chunk(csv_data, None, false).unwrap();
 
         let h = headers.unwrap();
         assert_eq!(h[0], "first name");
@@ -2659,7 +2758,7 @@ mod tests {
         for i in 0..1000 {
             csv.push_str(&format!("{},{}\n", i, i * 2));
         }
-        let (records, headers, leftover) = parse_csv_chunk(csv.as_bytes(), None).unwrap();
+        let (records, headers, leftover) = parse_csv_chunk(csv.as_bytes(), None, false).unwrap();
 
         assert!(headers.is_some());
         assert_eq!(records.len(), 1000);
@@ -2673,7 +2772,7 @@ mod tests {
         let headers = vec!["ts".to_string(), "msg".to_string()];
         let csv_data = b"1234567890,hello world\n";
         let (records, parsed_headers, leftover) =
-            parse_csv_chunk(csv_data, Some(&headers)).unwrap();
+            parse_csv_chunk(csv_data, Some(&headers), false).unwrap();
 
         assert!(parsed_headers.is_none());
         assert_eq!(records.len(), 1);
@@ -2689,16 +2788,90 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_csv_chunk_reads_an_abuse_ch_header_from_its_comment() {
+        let csv_data = b"################\n# URLhaus recent\n#\n# id,dateadded,url\n\"1\",\"2024-05-02\",\"http://a.example/x\"\n# Number of entries: 1\n";
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, true).unwrap();
+        assert_eq!(headers.unwrap(), ["id", "dateadded", "url"]);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["url"], json::json!("http://a.example/x"));
+        assert!(leftover.is_empty());
+    }
+
+    #[test]
+    fn test_parse_csv_chunk_keeps_a_real_header_below_a_free_text_comment() {
+        let csv_data = b"# exported by hand\nindicator,threat\n1.2.3.4,c2\n";
+        let (records, headers, _) = parse_csv_chunk(csv_data, None, true).unwrap();
+        assert_eq!(headers.unwrap(), ["indicator", "threat"]);
+        assert_eq!(records[0]["indicator"], json::json!("1.2.3.4"));
+        let (later, ..) = parse_csv_chunk(
+            b"# mid-file note\n5.6.7.8,c2\n",
+            Some(&vec!["indicator".into(), "threat".into()]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(later.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_csv_chunk_never_takes_a_prose_banner_with_a_comma_as_the_header() {
+        let csv_data = b"# generated Wednesday, 12 June\nindicator,threat\n1.2.3.4,c2\n";
+        let (records, headers, _) = parse_csv_chunk(csv_data, None, true).unwrap();
+        assert_eq!(headers.unwrap(), ["indicator", "threat"]);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["indicator"], json::json!("1.2.3.4"));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_parse_csv_chunk_reads_a_commented_header_with_a_spaced_metadata_column() {
+        let csv_data = b"# indicator,first seen\n192.0.2.1,2026-01-02\n192.0.2.2,2026-01-03\n";
+        let (records, headers, _) = parse_csv_chunk(csv_data, None, true).unwrap();
+        assert_eq!(headers.unwrap(), ["indicator", "first seen"]);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["indicator"], json::json!("192.0.2.1"));
+        assert_eq!(records[1]["first seen"], json::json!("2026-01-03"));
+        let (records, headers, _) =
+            parse_csv_chunk(b"# first seen, last seen\nip,when\n1.2.3.4,x\n", None, true).unwrap();
+        assert_eq!(
+            headers.unwrap(),
+            ["ip", "when"],
+            "no indicator column, so still a banner"
+        );
+        assert_eq!(records.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_csv_chunk_waits_for_data_below_a_comment_block() {
+        let csv_data = b"# banner\n# id,url\n";
+        let (records, headers, leftover) = parse_csv_chunk(csv_data, None, true).unwrap();
+        assert!(records.is_empty() && headers.is_none());
+        assert_eq!(leftover, csv_data);
+    }
+
+    #[test]
+    fn test_parse_csv_chunk_keeps_hash_rows_of_an_ordinary_csv() {
+        let csv_data = b"ticket,team\n#123,finance\n456,sales\n";
+        let (records, headers, _) = parse_csv_chunk(csv_data, None, false).unwrap();
+        assert_eq!(headers.unwrap(), ["ticket", "team"]);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["ticket"], json::json!("#123"));
+        let (first, headers, _) =
+            parse_csv_chunk(b"# not a comment,x\n1,2\n", None, false).unwrap();
+        assert_eq!(headers.unwrap(), ["# not a comment", "x"]);
+        assert_eq!(first.len(), 1);
+    }
+
+    #[test]
     fn test_parse_csv_chunk_leftover_accumulation_pattern() {
         // Verify the leftover from one call can be prepended to the next correctly
         let first = b"a,b,c\n1,2,3\n4,5";
-        let (r1, h1, lo1) = parse_csv_chunk(first, None).unwrap();
+        let (r1, h1, lo1) = parse_csv_chunk(first, None, false).unwrap();
         assert_eq!(r1.len(), 1);
         assert_eq!(lo1, b"4,5");
 
         let mut second_buf = lo1.clone();
         second_buf.extend_from_slice(b",6\n7,8,9\n");
-        let (r2, h2, lo2) = parse_csv_chunk(&second_buf, h1.as_ref()).unwrap();
+        let (r2, h2, lo2) = parse_csv_chunk(&second_buf, h1.as_ref(), false).unwrap();
         assert!(h2.is_none()); // already have headers
         assert_eq!(r2.len(), 2);
         assert_eq!(r2[0].get("a").unwrap().as_str().unwrap(), "4");
@@ -2777,7 +2950,6 @@ mod tests {
     }
 
     /// A local server answering every request with `body` as CSV.
-    #[cfg(feature = "enterprise")]
     async fn serve_csv(body: &'static str) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2794,6 +2966,86 @@ mod tests {
             }
         });
         format!("http://127.0.0.1:{port}/feed.csv")
+    }
+
+    /// The rows a fresh fetch of `url` yields, reading `#` lines as comments when `comments`.
+    async fn fetched_rows(url: &str, comments: bool) -> Vec<json::Map<String, json::Value>> {
+        let rows = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = rows.clone();
+        UrlCsvProcessor::new(url.to_string())
+            .fetch_and_process_batches(
+                "org",
+                "feed",
+                0,
+                1 << 20,
+                None,
+                None,
+                comments,
+                |batch, _, _, _| {
+                    kept.lock().unwrap().extend(batch);
+                    async { Ok(()) }
+                },
+            )
+            .await
+            .unwrap();
+        rows.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn an_ordinary_table_keeps_rows_that_start_with_a_hash() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::an_ordinary_table_keeps_rows_that_start_with_a_hash"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ],
+            || async {
+                let url = serve_csv("ticket,team\n#123,finance\n456,sales\n").await;
+                let rows = fetched_rows(&url, false).await;
+                assert_eq!(rows.len(), 2, "{rows:?}");
+                assert_eq!(rows[0]["ticket"], json::json!("#123"));
+                let client = UrlCsvProcessor::new(url.clone()).client;
+                let resumed = fetch_headers_only(&client, &url, "org", "tickets", false).await;
+                assert_eq!(resumed.unwrap(), ["ticket", "team"]);
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_threat_intel_list_resumes_with_the_header_its_fresh_import_read() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_threat_intel_list_resumes_with_the_header_its_fresh_import_read"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+            ],
+            || async {
+                let url =
+                    serve_csv("########\n# id,dateadded,url\n1,2024-05-02,http://a.example/x\n")
+                        .await;
+                let rows = fetched_rows(&url, true).await;
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                assert_eq!(rows[0]["url"], json::json!("http://a.example/x"));
+                let client = UrlCsvProcessor::new(url.clone()).client;
+                let resumed = fetch_headers_only(&client, &url, "org", "ioc_urlhaus", true).await;
+                assert_eq!(resumed.unwrap(), ["id", "dateadded", "url"]);
+
+                let url = serve_csv("# indicator,first seen\n192.0.2.1,2026-01-02\n").await;
+                let rows = fetched_rows(&url, true).await;
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                assert_eq!(rows[0]["indicator"], json::json!("192.0.2.1"));
+                let client = UrlCsvProcessor::new(url.clone()).client;
+                let resumed = fetch_headers_only(&client, &url, "org", "ioc_dated", true).await;
+                assert_eq!(resumed.unwrap(), ["indicator", "first seen"]);
+            },
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -3000,6 +3252,57 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
+    fn only_a_marked_list_feed_reads_hash_lines_as_comments() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::only_a_marked_list_feed_reads_hash_lines_as_comments"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                ("ZO_DATA_DB_DIR", "./data/openobserve/db_hash_feed/"),
+            ],
+            || async {
+                crate::meta_store().await;
+                let stored = |table: String| async move {
+                    let mut cells = vec![];
+                    for r in infra::table::enrichment_tables::get_by_org_and_name("org1", &table)
+                        .await
+                        .unwrap()
+                    {
+                        for row in serde_json::from_slice::<Vec<json::Value>>(&r.data).unwrap() {
+                            let first = row.get("ticket").or_else(|| row.get("indicator"));
+                            cells.push(first.and_then(|v| v.as_str()).unwrap().to_string());
+                        }
+                    }
+                    cells.sort();
+                    cells
+                };
+
+                let plain = format!("ioc_hash_plain_{}", config::ider::generate_trace_id());
+                let (records, ..) =
+                    replace_from(&plain, "ticket,team\n#123,finance\n456,sales\n".into())
+                        .await
+                        .unwrap();
+                assert_eq!(records, 2);
+                assert_eq!(stored(plain).await, ["#123", "456"]);
+
+                let list = format!("ioc_hash_list_{}", config::ider::generate_trace_id());
+                super::super::list_marker::mark("org1", &list)
+                    .await
+                    .unwrap();
+                let body = "########\n# indicator,first seen\n192.0.2.1,2026-01-02\n\
+                            # a comment between rows\n198.51.100.7,2026-01-03\n";
+                let (records, ..) = replace_from(&list, body.into()).await.unwrap();
+                assert_eq!(records, 2);
+                assert_eq!(stored(list).await, ["192.0.2.1", "198.51.100.7"]);
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
     fn a_replacing_list_feed_past_the_cap_fails_and_keeps_the_list() {
         isolated(
             concat!(
@@ -3059,10 +3362,19 @@ mod tests {
         let rows = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = rows.clone();
         processor
-            .fetch_and_process_batches("org", "geo", 0, 1 << 20, None, None, |records, _, _, _| {
-                counted.fetch_add(records.len(), std::sync::atomic::Ordering::Relaxed);
-                async { Ok(()) }
-            })
+            .fetch_and_process_batches(
+                "org",
+                "geo",
+                0,
+                1 << 20,
+                None,
+                None,
+                false,
+                |records, _, _, _| {
+                    counted.fetch_add(records.len(), std::sync::atomic::Ordering::Relaxed);
+                    async { Ok(()) }
+                },
+            )
             .await?;
         Ok(rows.load(std::sync::atomic::Ordering::Relaxed))
     }

@@ -104,7 +104,8 @@
         "execution": "Yürütme",
         "persistence": "Kalıcılık",
         "privilege_escalation": "Yetki Yükseltme",
-        "defense_evasion": "Savunma Atlatma",
+        "stealth": "Stealth",
+        "defense_impairment": "Defense Impairment",
         "credential_access": "Kimlik Bilgisi Erişimi",
         "discovery": "Keşif",
         "lateral_movement": "Yanal Hareket",
@@ -211,6 +212,7 @@
       "hits": "{n} isabet | {n} isabet",
       "viewHits": "İsabetleri görüntüle",
       "createDetection": "Tespit oluştur",
+      "showAllRules": "Show all {n} rules",
       "events": "Olaylar",
       "sqlTimelineNote": "Zaman çizelgesi ve önem derecesi kırılımı oluşturucu filtrelerini izler. Bu arama için bunları görmek üzere Oluşturucu'ya geri dönün.",
       "noStreamTitle": "Aranacak akış yok",
@@ -517,7 +519,8 @@
         "primary_match": "Birincil boyutlar üzerinden korelasyon kuruldu",
         "secondary_match": "İkincil boyutlar üzerinden korelasyon kuruldu",
         "alert_id": "Aynı tespit",
-        "entity": "Aynı ana bilgisayar, kullanıcı veya adres"
+        "entity": "Aynı ana bilgisayar, kullanıcı veya adres",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Ekibe bir not ekleyin",
       "postComment": "Not gönder",
@@ -978,6 +981,7 @@
       "enabled": "Açık",
       "disabled": "Kapalı",
       "inCatalog": "Katalogda kullanılabilir",
+      "showAllRules": "Show all {n} rules",
       "enable": "Etkinleştir",
       "noFirings": "Son {range} içinde bu teknik için hiçbir şey tetiklenmedi",
       "referenceHint": "Teknik adları, prosedürler ve azaltma önlemleri MITRE tarafından sürdürülür. Bu sayfa, kurallarınızın taşıdığı kimliği gösterir ve yetkili girdiye bağlantı verir.",
@@ -1485,7 +1489,36 @@
         "openAllowlists": "İzin listelerini aç"
       },
       "otherSourceOnly": "Yalnızca diğer kaynaklar",
-      "otherSourceOnlyHint": "{logsource} için yazıldı. Akışlarınızda yalnızca ortak alan adları sayesinde derleniyor, bu yüzden yüklemeye hazır sayılmaz."
+      "otherSourceOnlyHint": "{logsource} için yazıldı. Akışlarınızda yalnızca ortak alan adları sayesinde derleniyor, bu yüzden yüklemeye hazır sayılmaz.",
+      "version": {
+        "version": "Sürüm",
+        "number": "v{version}",
+        "license": "Lisans",
+        "source": "Kaynak",
+        "badge": {
+          "update": "Güncelleme var",
+          "edited": "Düzenlendi",
+          "deprecated": "Kullanımdan kaldırıldı"
+        },
+        "review": "Güncellemeyi incele",
+        "reviewTitle": "Kural güncellemesini incele",
+        "updateDetection": "{stream} üzerindeki tespit v{from} çalıştırıyor; v{to} kullanılabilir.",
+        "deprecatedDetection": "Bu kural kullanımdan kaldırıldı. {stream} üzerindeki tespit siz kaldırana kadar çalışmaya devam eder.",
+        "installedVersion": "Yüklü: v{version}",
+        "latestVersion": "En yeni: v{version}",
+        "update": "Tespiti güncelle",
+        "fork": "v{version} sürümünü yeni tespit olarak yükle",
+        "forkHint": "Düzenlediğiniz tespit olduğu gibi kalır. {version} sürümü yanına ayrı bir tespit olarak yüklenir.",
+        "openReplacement": "Yerine geçen kuralı aç",
+        "updated": "{name} artık v{version} çalıştırıyor",
+        "updateFailed": "Tespit güncellenemedi",
+        "loadError": "Güncelleme yüklenemedi",
+        "folded": "{n} değişmeyen satır | {n} değişmeyen satır",
+        "addedLine": "Eklendi:",
+        "removedLine": "Kaldırıldı:",
+        "attribution": "Kural yazarı: {author}",
+        "attributionLicensed": "Kural yazarı: {author} · {license}"
+      }
     },
     "entities": {
       "title": "Varlıklar",
@@ -1825,7 +1858,7 @@
         "added": "{table} tablosuna {n} gösterge eklendi | {table} tablosuna {n} gösterge eklendi",
         "importedSkipped": "{table} tablosuna {n} gösterge eklendi; gösterge olmayan {skipped} satır atlandı | {table} tablosuna {n} gösterge eklendi; gösterge olmayan {skipped} satır atlandı",
         "saveFailed": "Göstergeler kaydedilemedi",
-        "feedReadOnly": "{table} bir beslemeden yenilenir ve eklenen satırları kabul edemez. Başka bir liste seçin.",
+        "feedReadOnly": "{table} bir URL'den doldurulur ve eklenen satırları kabul etmez. Başka bir liste seçin; zamanlanmış kaynaklar Akışlar sekmesinde ayarlanır.",
         "importTitle": "CSV'den gösterge içe aktar",
         "importSubtitle": "Bir gösterge sütunu gerekir; tür, önem derecesi, kaynak ve son kullanma isteğe bağlıdır.",
         "importSubmit": "İçe Aktar",
@@ -1872,7 +1905,119 @@
       },
       "partialChecked": "Kısmi sonuç: {total} göstergeden {checked} tanesi kontrol edildi. Kalanların sayıları düşük olabilir.",
       "partialCapped": "Kısmi sonuç: {total} göstergeden {checked} tanesi kontrol edildi. Tarama {n} sorguda durur; en az ciddi göstergeler kontrol edilmedi.",
-      "inText": "{column} (metin içinde)"
+      "inText": "{column} (metin içinde)",
+      "feeds": {
+        "tab": "Akışlar",
+        "add": "Akış ekle",
+        "edit": "Düzenle",
+        "delete": "Sil",
+        "enable": "Etkinleştir",
+        "disable": "Devre dışı bırak",
+        "syncNow": "Şimdi eşitle",
+        "syncDisabled": "Eşitlemek için akışı etkinleştirin",
+        "syncQueued": "{name} birazdan eşitlenecek.",
+        "syncRunning": "{name} zaten eşitleniyor. Bittiğinde yeniden deneyin.",
+        "syncFailed": "Eşitleme başlatılamadı.",
+        "enabled": "{name} etkinleştirildi.",
+        "disabled": "{name} duraklatıldı.",
+        "saved": "{name} kaydedildi.",
+        "saveFailed": "Akış kaydedilemedi.",
+        "forbidden": "Akışları değiştirmek için Security yazar izni gerekir.",
+        "deleteTitle": "Akış silinsin mi?",
+        "deleteMessage": "{name} ve depoladığı göstergeler kaldırılır. Bu işlem geri alınamaz.",
+        "deleted": "{name} silindi.",
+        "deleteFailed": "Akış silinemedi.",
+        "loadFailed": "Akışlar yüklenemedi.",
+        "retry": "Yeniden dene",
+        "search": "Akışlarda ara",
+        "empty": "Henüz akış yok",
+        "emptyHint": "{examples} gibi bir kaynak ekleyin; sunucu onu bir zamanlamaya göre yeniler.",
+        "noMatch": "Aramayla eşleşen akış yok",
+        "paused": "Duraklatıldı",
+        "never": "Hiç",
+        "warnings": "{n} uyarı | {n} uyarı",
+        "status": {
+          "never": "Henüz eşitlenmedi",
+          "ok": "Sağlıklı",
+          "warning": "Uyarılarla eşitlendi",
+          "error": "Başarısız"
+        },
+        "skippedReason": {
+          "invalid": "Geçersiz: {n}",
+          "pending": "Not valid yet: {n}",
+          "unsupported_type": "Desteklenmeyen tür: {n}",
+          "complex_pattern": "Karmaşık desen: {n}",
+          "duplicate": "Yinelenen: {n}",
+          "over_cap": "Gösterge sınırının üzerinde: {n}"
+        },
+        "col": {
+          "name": "Ad",
+          "kind": "Tür",
+          "status": "Durum",
+          "lastSync": "Son eşitleme",
+          "nextRun": "Sonraki çalışma",
+          "active": "Etkin",
+          "activeHint": "Akışın şu anda tuttuğu göstergeler",
+          "added": "Eklenen",
+          "updated": "Güncellenen",
+          "removed": "Kaldırılan",
+          "removedHint": "Son eşitlemede süresi dolan, geri çekilen veya iptal edilen",
+          "lastSyncHint": "Son eşitlemede",
+          "skipped": "Atlanan",
+          "actions": "İşlemler"
+        },
+        "form": {
+          "addTitle": "Akış ekle",
+          "editTitle": "Akışı düzenle",
+          "subtitle": "Sunucu kaynağı bir zamanlamaya göre çeker ve göstergelerini güncel tutar.",
+          "save": "Kaydet",
+          "name": "Ad",
+          "nameRequired": "Bir ad girin.",
+          "nameTaken": "Bu ada sahip başka bir akış var.",
+          "kind": "Tür",
+          "url": "URL",
+          "urlHelp": "Kimlik bilgisi yalnızca bu URL'nin kaynağına (origin) gönderilir.",
+          "urlInvalid": "Bir http veya https URL'si girin.",
+          "urlHoldsSecret": "Gizli bilgi referanslarını URL'ye değil, kimlik bilgisine yazın.",
+          "collection": "Koleksiyon",
+          "collectionHelp": "TAXII koleksiyonunun kimliği veya başlığı. API kökünde yalnızca bir okunabilir koleksiyon varsa boş bırakın.",
+          "header": "Kimlik bilgisi başlığı",
+          "headerNone": "Bu kaynak kimlik bilgisi gerektirmez.",
+          "headerInvalid": "Bu geçerli bir başlık adı değil.",
+          "headerRequired": "Kimlik bilgisinin gönderileceği başlığı girin.",
+          "value": "Kimlik bilgisi değeri",
+          "valueHelp": "Kuruluşa ait bir gizli bilgiye referans, örneğin {example}.",
+          "valueRequired": "Bir gizli bilgi referansı girin veya başlığı temizleyin.",
+          "valueNotReference": "Kuruluşa ait bir gizli bilgiye referans verin, örneğin {example}. Açık anahtar reddedilir.",
+          "cadence": "Aralık (dakika)",
+          "cadenceHelp": "En az {min} dakika.",
+          "cadenceRange": "{min} ile {max} arasında tam dakika girin.",
+          "jitter": "Sapma (dakika)",
+          "jitterHelp": "Akışların hepsi aynı anda başlamasın diye her çalışmaya eklenen rastgele gecikme.",
+          "jitterRange": "0 ile {max} arasında tam dakika girin; en fazla aralığın yarısı.",
+          "confidence": "Varsayılan güven",
+          "confidenceRange": "0 ile 100 arasında bir tam sayı girin.",
+          "defaultsHelp": "Kaynak bir değer vermediğinde kullanılır.",
+          "severity": "Varsayılan önem",
+          "tlp": "Varsayılan TLP",
+          "enabled": "Zamanlamaya göre çalıştır"
+        }
+      },
+      "match": {
+        "title": "Tehdit istihbaratı",
+        "none": "Bu değerleri içeren liste veya akış yok.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
+        "error": "Tehdit istihbaratı okunamadı.",
+        "truncated": "Bellek sınırı nedeniyle {n} gösterge eşleştirmeye alınmadı.",
+        "list": "Liste",
+        "feed": "Akış",
+        "confidence": "Güven {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "İlk görülme",
+        "lastSeen": "Son görülme",
+        "seenAs": "{value} olarak görüldü"
+      }
     },
     "sources": {
       "title": "Veri kaynakları",
@@ -2007,6 +2152,38 @@
       "indicatorType": "Gösterge türü",
       "severityFilter": "Önem derecesi filtresi",
       "stream": "Akış"
+    },
+    "risk": {
+      "column": "Risk",
+      "cellHint": "Notable penceresinde {points} puan · {tactics} taktik · {sources} kaynak",
+      "tab": "Risk",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Ayrıcalıklı veya kritik varlık",
+        "externalGrant": "Harici bir adresten yönetici yetkisi verilmesi",
+        "intel": "Tehdit istihbaratı eşleşmesi"
+      },
+      "rule": {
+        "score": "Pencerede {value} risk puanı (eşik {threshold})",
+        "tactics": "{value} ATT&CK taktiği (eşik {threshold}): {items}",
+        "sources": "{value} güvenlik kaynağı (eşik {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "Risk nedenleri",
+        "entity": "{entity} için risk notable",
+        "score": "Puan {score}"
+      },
+      "history": {
+        "window": "Notable pencerelerinde {points} puan, {tactics} taktik ve {sources} kaynak",
+        "lastNotable": "Son notable",
+        "partial": "Bazı risk katkıları okunamadı.",
+        "error": "Risk geçmişi yüklenemedi.",
+        "empty": "Son {n} günde hiçbir tespit risk eklemedi.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "{entity} için risk notable"
+      }
     }
   }
 }

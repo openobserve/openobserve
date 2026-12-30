@@ -282,7 +282,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -297,7 +297,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/management/src/request/security/intel.rs", "run_search", Caller::InHandler),
     ("api/management/src/request/security/intel_inventory.rs", "run_search", Caller::InHandler),
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
-    ("api/management/src/request/security/sigma.rs", "try_search_rows", Caller::InHandler),
+    ("api/management/src/request/security/sigma.rs", "try_search", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
@@ -358,6 +358,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("core/src/slo/job.rs", "search", Caller::Background("SLO job")),
     ("core/src/slo/reconcile.rs", "search_slices_page", Caller::Background("SLO reconcile")),
     ("core/src/telemetry_advisor/mod.rs", "search", Caller::Background("Telemetry Advisor runs, and its routes, which carry the telemetry_advisor licence feature")),
+    ("core/src/threat_intel/retro.rs", "search", Caller::Background("threat-intel retro-hunt sweeps after a feed sync or a list add")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_aggregate", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "fetch_arm_failures", Caller::Routed("traces::get_agent_signals")),
     ("core/src/traces/agent_signals/api.rs", "get_agent_signals", Caller::Routed("traces::get_agent_signals")),

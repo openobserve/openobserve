@@ -162,6 +162,11 @@ const mountView = async (query = "") => {
           props: ["graph", "loading"],
           template: "<div />",
         },
+        SecurityEntityRiskHistory: {
+          name: "SecurityEntityRiskHistory",
+          props: ["org", "kind", "value"],
+          template: "<div />",
+        },
       },
     },
   });
@@ -282,6 +287,55 @@ describe("SecurityEntities", () => {
       path: "/security/cases",
       query: { org_identifier: "default", case: "c-open" },
     });
+  });
+
+  it("shows each entity's stored risk and sorts the riskiest first", async () => {
+    const withRisk: EntitiesResponse = {
+      ...ENTITIES,
+      user: {
+        ...ENTITIES.user,
+        rows: [
+          ENTITIES.user.rows[0],
+          row("alice", {
+            risk: {
+              score: 120.4,
+              windowPoints: 110,
+              tactics: ["discovery", "execution", "persistence"],
+              sources: ["okta_auth"],
+              lastContributionAt: 2,
+              lastNotableAt: 2,
+            },
+          }),
+        ],
+      },
+    };
+    vi.mocked(securityInvestigate.entities).mockResolvedValue({ data: withRisk } as never);
+    const w = await mountView();
+    expect(w.find('[data-test="security-entities-risk-alice"]').text()).toBe("120");
+    expect(w.find('[data-test="security-entities-risk-dave"]').exists()).toBe(false);
+    const order = () =>
+      w
+        .findAll('[data-test="security-entities-table"] tbody tr')
+        .map((tr) =>
+          tr.text().includes("alice") ? "alice" : tr.text().includes("dave") ? "dave" : "",
+        )
+        .filter(Boolean);
+    expect(order()).toEqual(["dave", "alice"]);
+    const header = w
+      .findAll('[data-test="security-entities-table"] [data-test="o2-table-th-sort-trigger"]')
+      .find((h) => h.text().includes("Risk"))!;
+    await header.trigger("click");
+    await flushPromises();
+    expect(order()).toEqual(["alice", "dave"]);
+  });
+
+  it("opens the entity's risk history in the drawer", async () => {
+    const w = await mountView("?kind=user&entity=dave");
+    await settle();
+    w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "risk");
+    await settle();
+    const history = w.findComponent({ name: "SecurityEntityRiskHistory" });
+    expect(history.props()).toMatchObject({ org: "default", kind: "user", value: "dave" });
   });
 
   it("draws the risk graph the server built", async () => {

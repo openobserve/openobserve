@@ -104,7 +104,8 @@
         "execution": "Uitvoering",
         "persistence": "Persistentie",
         "privilege_escalation": "Privilege-escalatie",
-        "defense_evasion": "Verdedigingsontwijking",
+        "stealth": "Stealth",
+        "defense_impairment": "Defense Impairment",
         "credential_access": "Toegang tot inloggegevens",
         "discovery": "Ontdekking",
         "lateral_movement": "Laterale beweging",
@@ -211,6 +212,7 @@
       "hits": "{n} treffer | {n} treffers",
       "viewHits": "Treffers bekijken",
       "createDetection": "Detectie maken",
+      "showAllRules": "Show all {n} rules",
       "events": "Gebeurtenissen",
       "sqlTimelineNote": "De tijdlijn en de verdeling naar ernst volgen de filters van de builder. Schakel terug naar Builder om ze voor deze zoekopdracht te zien.",
       "noStreamTitle": "Geen streams om te doorzoeken",
@@ -517,7 +519,8 @@
         "primary_match": "Gecorreleerd op primaire dimensies",
         "secondary_match": "Gecorreleerd op secundaire dimensies",
         "alert_id": "Dezelfde detectie",
-        "entity": "Zelfde host, gebruiker of adres"
+        "entity": "Zelfde host, gebruiker of adres",
+        "risk": "Raised by entity risk"
       },
       "commentPlaceholder": "Voeg een notitie toe voor het team",
       "postComment": "Notitie plaatsen",
@@ -978,6 +981,7 @@
       "enabled": "Aan",
       "disabled": "Uit",
       "inCatalog": "Beschikbaar in de catalogus",
+      "showAllRules": "Show all {n} rules",
       "enable": "Inschakelen",
       "noFirings": "Niets afgegaan voor deze techniek in de afgelopen {range}",
       "referenceHint": "Technieknamen, procedures en mitigaties worden onderhouden door MITRE. Deze pagina toont de id die je regels bevatten en linkt naar de officiële vermelding.",
@@ -1485,7 +1489,36 @@
         "openAllowlists": "Allowlists openen"
       },
       "otherSourceOnly": "Alleen andere bronnen",
-      "otherSourceOnlyHint": "Geschreven voor {logsource}. Hij compileert op uw streams alleen via gedeelde veldnamen, dus telt niet als klaar om te installeren."
+      "otherSourceOnlyHint": "Geschreven voor {logsource}. Hij compileert op uw streams alleen via gedeelde veldnamen, dus telt niet als klaar om te installeren.",
+      "version": {
+        "version": "Versie",
+        "number": "v{version}",
+        "license": "Licentie",
+        "source": "Bron",
+        "badge": {
+          "update": "Update beschikbaar",
+          "edited": "Bewerkt",
+          "deprecated": "Verouderd"
+        },
+        "review": "Update bekijken",
+        "reviewTitle": "Regelupdate bekijken",
+        "updateDetection": "De detectie op {stream} draait v{from}; v{to} is beschikbaar.",
+        "deprecatedDetection": "Deze regel is verouderd. De detectie op {stream} blijft draaien tot je hem verwijdert.",
+        "installedVersion": "Geïnstalleerd: v{version}",
+        "latestVersion": "Nieuwste: v{version}",
+        "update": "Detectie bijwerken",
+        "fork": "v{version} installeren als nieuwe detectie",
+        "forkHint": "Je bewerkte detectie blijft zoals hij is. Versie {version} wordt ernaast geïnstalleerd als aparte detectie.",
+        "openReplacement": "Vervangende regel openen",
+        "updated": "{name} draait nu v{version}",
+        "updateFailed": "Kan de detectie niet bijwerken",
+        "loadError": "Kan de update niet laden",
+        "folded": "{n} ongewijzigde regel | {n} ongewijzigde regels",
+        "addedLine": "Toegevoegd:",
+        "removedLine": "Verwijderd:",
+        "attribution": "Regel van {author}",
+        "attributionLicensed": "Regel van {author} · {license}"
+      }
     },
     "entities": {
       "title": "Entiteiten",
@@ -1825,7 +1858,7 @@
         "added": "{n} indicator toegevoegd aan {table} | {n} indicatoren toegevoegd aan {table}",
         "importedSkipped": "{n} indicatoren toegevoegd aan {table}; {skipped} rij overgeslagen die geen indicator was | {n} indicatoren toegevoegd aan {table}; {skipped} rijen overgeslagen die geen indicatoren waren",
         "saveFailed": "Kan de indicatoren niet opslaan",
-        "feedReadOnly": "{table} wordt vernieuwd vanuit een feed en kan geen toegevoegde rijen aannemen. Kies een andere lijst.",
+        "feedReadOnly": "{table} wordt gevuld vanaf een URL en kan geen toegevoegde rijen opnemen. Kies een andere lijst; geplande bronnen stel je in op het tabblad Feeds.",
         "importTitle": "Indicatoren importeren uit CSV",
         "importSubtitle": "Vereist een indicator-kolom; type, ernst, bron en vervaldatum zijn optioneel.",
         "importSubmit": "Importeren",
@@ -1872,7 +1905,119 @@
       },
       "partialChecked": "Gedeeltelijk resultaat: {checked} van {total} indicatoren gecontroleerd. Aantallen voor de rest kunnen te laag zijn.",
       "partialCapped": "Gedeeltelijk resultaat: {checked} van {total} indicatoren gecontroleerd. De sweep stopt bij {n} queries; de minst ernstige indicatoren zijn niet gecontroleerd.",
-      "inText": "{column} (in tekst)"
+      "inText": "{column} (in tekst)",
+      "feeds": {
+        "tab": "Feeds",
+        "add": "Feed toevoegen",
+        "edit": "Bewerken",
+        "delete": "Verwijderen",
+        "enable": "Inschakelen",
+        "disable": "Uitschakelen",
+        "syncNow": "Nu synchroniseren",
+        "syncDisabled": "Schakel de feed in om hem te synchroniseren",
+        "syncQueued": "{name} wordt zo gesynchroniseerd.",
+        "syncRunning": "{name} wordt al gesynchroniseerd. Probeer het opnieuw als dat klaar is.",
+        "syncFailed": "De synchronisatie kon niet worden gestart.",
+        "enabled": "{name} is ingeschakeld.",
+        "disabled": "{name} is gepauzeerd.",
+        "saved": "{name} opgeslagen.",
+        "saveFailed": "De feed kon niet worden opgeslagen.",
+        "forbidden": "Voor het wijzigen van feeds is het Security-auteursrecht nodig.",
+        "deleteTitle": "Feed verwijderen?",
+        "deleteMessage": "{name} en de opgeslagen indicatoren worden verwijderd. Dit kan niet ongedaan worden gemaakt.",
+        "deleted": "{name} verwijderd.",
+        "deleteFailed": "De feed kon niet worden verwijderd.",
+        "loadFailed": "Feeds konden niet worden geladen.",
+        "retry": "Opnieuw proberen",
+        "search": "Feeds zoeken",
+        "empty": "Nog geen feeds",
+        "emptyHint": "Voeg een bron toe zoals {examples}, en de server ververst die volgens een schema.",
+        "noMatch": "Geen feeds komen overeen met de zoekopdracht",
+        "paused": "Gepauzeerd",
+        "never": "Nooit",
+        "warnings": "{n} waarschuwing | {n} waarschuwingen",
+        "status": {
+          "never": "Nog niet gesynchroniseerd",
+          "ok": "In orde",
+          "warning": "Gesynchroniseerd met waarschuwingen",
+          "error": "Mislukt"
+        },
+        "skippedReason": {
+          "invalid": "Ongeldig: {n}",
+          "pending": "Not valid yet: {n}",
+          "unsupported_type": "Niet-ondersteund type: {n}",
+          "complex_pattern": "Complex patroon: {n}",
+          "duplicate": "Duplicaat: {n}",
+          "over_cap": "Boven de indicatorlimiet: {n}"
+        },
+        "col": {
+          "name": "Naam",
+          "kind": "Type",
+          "status": "Status",
+          "lastSync": "Laatste synchronisatie",
+          "nextRun": "Volgende run",
+          "active": "Actief",
+          "activeHint": "Indicatoren die de feed nu bevat",
+          "added": "Toegevoegd",
+          "updated": "Bijgewerkt",
+          "removed": "Verwijderd",
+          "removedHint": "Verlopen, ingetrokken of herroepen in de laatste synchronisatie",
+          "lastSyncHint": "In de laatste synchronisatie",
+          "skipped": "Overgeslagen",
+          "actions": "Acties"
+        },
+        "form": {
+          "addTitle": "Feed toevoegen",
+          "editTitle": "Feed bewerken",
+          "subtitle": "De server haalt de bron volgens een schema op en houdt de indicatoren actueel.",
+          "save": "Opslaan",
+          "name": "Naam",
+          "nameRequired": "Voer een naam in.",
+          "nameTaken": "Een andere feed heeft deze naam.",
+          "kind": "Type",
+          "url": "URL",
+          "urlHelp": "De referentie wordt alleen naar de oorsprong van deze URL verzonden.",
+          "urlInvalid": "Voer een http- of https-URL in.",
+          "urlHoldsSecret": "Zet geen secret-verwijzingen in de URL, maar in de referentie.",
+          "collection": "Collectie",
+          "collectionHelp": "De ID of titel van de TAXII-collectie. Laat leeg als de API-root maar één leesbare collectie heeft.",
+          "header": "Header van de referentie",
+          "headerNone": "Deze bron heeft geen referentie nodig.",
+          "headerInvalid": "Dit is geen geldige headernaam.",
+          "headerRequired": "Voer de header in waarin de referentie wordt verzonden.",
+          "value": "Waarde van de referentie",
+          "valueHelp": "Een verwijzing naar een org-secret, zoals {example}.",
+          "valueRequired": "Voer een secret-verwijzing in of maak de header leeg.",
+          "valueNotReference": "Verwijs naar een org-secret, zoals {example}. Een kale sleutel wordt geweigerd.",
+          "cadence": "Interval (minuten)",
+          "cadenceHelp": "Minstens {min} minuten.",
+          "cadenceRange": "Voer hele minuten in van {min} tot {max}.",
+          "jitter": "Jitter (minuten)",
+          "jitterHelp": "Een willekeurige vertraging per run, zodat feeds niet allemaal tegelijk starten.",
+          "jitterRange": "Voer hele minuten in van 0 tot {max}, hoogstens de helft van het interval.",
+          "confidence": "Standaardbetrouwbaarheid",
+          "confidenceRange": "Voer een geheel getal in van 0 tot 100.",
+          "defaultsHelp": "Gebruikt als de bron er geen geeft.",
+          "severity": "Standaardernst",
+          "tlp": "Standaard-TLP",
+          "enabled": "Volgens schema uitvoeren"
+        }
+      },
+      "match": {
+        "title": "Dreigingsinformatie",
+        "none": "Geen lijst of feed bevat deze waarden.",
+        "noneChecked": "No list or feed holds the values checked, but the lookup was incomplete.",
+        "leftOut": "{n} more value was not checked. | {n} more values were not checked.",
+        "error": "Dreigingsinformatie kon niet worden gelezen.",
+        "truncated": "{n} indicatoren zijn door het geheugenbudget buiten de matching gelaten.",
+        "list": "Lijst",
+        "feed": "Feed",
+        "confidence": "Betrouwbaarheid {n}",
+        "tlp": "TLP {level}",
+        "firstSeen": "Eerst gezien",
+        "lastSeen": "Laatst gezien",
+        "seenAs": "Gezien als {value}"
+      }
     },
     "sources": {
       "title": "Gegevensbronnen",
@@ -2007,6 +2152,38 @@
       "indicatorType": "Type indicator",
       "severityFilter": "Ernstfilter",
       "stream": "Stream"
+    },
+    "risk": {
+      "column": "Risico",
+      "cellHint": "{points} punten in het notable-venster · {tactics} tactieken · {sources} bronnen",
+      "tab": "Risico",
+      "points": "+{n}",
+      "reason": {
+        "privileged": "Bevoorrechte of kritieke entiteit",
+        "externalGrant": "Beheerdersrecht vanaf een extern adres",
+        "intel": "Threat-intel-match"
+      },
+      "rule": {
+        "score": "{value} risicopunten in het venster (drempel {threshold})",
+        "tactics": "{value} ATT&CK-tactieken (drempel {threshold}): {items}",
+        "sources": "{value} Security-bronnen (drempel {threshold}): {items}"
+      },
+      "reasons": {
+        "title": "Risicoredenen",
+        "entity": "Risico-notable op {entity}",
+        "score": "Score {score}"
+      },
+      "history": {
+        "window": "{points} punten, {tactics} tactieken en {sources} bronnen in de notable-vensters",
+        "lastNotable": "Laatste notable",
+        "partial": "Sommige risicobijdragen konden niet worden gelezen.",
+        "error": "De risicogeschiedenis kon niet worden geladen.",
+        "empty": "Geen detectie heeft in de afgelopen {n} dagen risico toegevoegd.",
+        "notable": "Notable"
+      },
+      "timeline": {
+        "notable": "Risico-notable op {entity}"
+      }
     }
   }
 }

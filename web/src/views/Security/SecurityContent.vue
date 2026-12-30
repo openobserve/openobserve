@@ -44,6 +44,9 @@ import SecurityRecordDrawer, {
   type RecordTab,
 } from "@/components/security/SecurityRecordDrawer.vue";
 import SecurityKeyValues, { type KeyValueRow } from "@/components/security/SecurityKeyValues.vue";
+import SecurityContentUpdateDialog, {
+  type ContentUpdateTarget,
+} from "@/components/security/SecurityContentUpdateDialog.vue";
 import streamService from "@/services/stream";
 import { useSiemDetections } from "@/composables/security/useSiemDetections";
 import {
@@ -85,6 +88,11 @@ import {
   ruleStreams,
   DETECTED_RAIL,
   checksByRule,
+  contentBadge,
+  forkDetectionName,
+  installedVersionOf,
+  needsReview,
+  type ContentBadge,
   type StreamCheck,
   type StreamSchema,
 } from "@/utils/security/content";
@@ -270,6 +278,10 @@ watch(orgId, refresh);
 
 const catalog = computed<CatalogRule[]>(() => catalogQuery.data.value?.rules ?? []);
 const installed = computed(() => installedBySigmaId(siemRows.value));
+/** Deprecated rules are never offered, but stay listed while a detection still runs one. */
+const deprecatedInstalled = computed<CatalogRule[]>(() =>
+  (catalogQuery.data.value?.deprecated ?? []).filter((r) => installed.value.has(r.id ?? "")),
+);
 const installedStreams = computed(() => installedStreamsBySigmaId(siemRows.value));
 const bySource = computed(() => streamsBySource(streams.value));
 const fieldsByStream = computed(() => new Map(streams.value.map((s) => [s.name, s.fields])));
@@ -294,6 +306,8 @@ interface RuleRow {
   /** Why the rule cannot run on any matching stream yet, from the first stream's compile. */
   blocked: I18nText;
   installed: boolean;
+  /** Its detections' standing against the shipped content, when one needs a look. */
+  badge: ContentBadge | null;
   rule: CatalogRule;
 }
 
@@ -311,6 +325,8 @@ const streamCompiles = useQueries({
         source_type: source.id,
         stream,
         fields: fieldsByStream.value.get(stream) ?? [],
+        // The page reads only runnability; a rule's SQL is compiled when it is installed.
+        summary: true,
       }),
     ),
   ),
@@ -386,8 +402,9 @@ function reviewNewRules(stream: string) {
 }
 
 const ruleRows = computed<RuleRow[]>(() =>
-  catalog.value.map((rule) => {
-    const ruleChecks = checks.value.get(rule.key) ?? [];
+  [...catalog.value, ...deprecatedInstalled.value].map((rule) => {
+    // A deprecated rule is shown for its detections only, so it is never ready to install.
+    const ruleChecks = rule.deprecated ? [] : (checks.value.get(rule.key) ?? []);
     const matched = matchedRunnable(rule, ruleChecks);
     return {
       id: rule.key,
@@ -403,6 +420,7 @@ const ruleRows = computed<RuleRow[]>(() =>
       checks: ruleChecks,
       blocked: ruleChecks[0] ? blockedReason(ruleChecks[0].compiled) : raw(""),
       installed: installed.value.has(rule.id ?? ""),
+      badge: contentBadge(installed.value.get(rule.id ?? "") ?? [], rule.version),
       rule,
     };
   }),
@@ -769,6 +787,10 @@ function showRule(id: string | null, fromSource: string | null = null) {
   const { rule: _r, source: _s, ...rest } = route.query;
   router.replace({ query: id ? { ...rest, rule: id } : rest });
 }
+/** A rule opened from the source drawer steps through that source's rules. */
+function showSourceRule(key: string) {
+  showRule(key, openSourceId.value);
+}
 function showSource(id: string | null) {
   if (id && !openRuleId.value && !openSourceId.value)
     analytics.track("security_detail_opened", { view: "content_source" });
@@ -852,8 +874,48 @@ const ruleFacts = computed<RecordFact[]>(() => {
     },
     { label: t("siem.content.field.author"), value: rule.author },
     { label: t("siem.content.field.modified"), value: rule.modified ?? rule.date },
+    {
+      label: t("siem.content.version.version"),
+      value: rule.version ? t("siem.content.version.number", { version: rule.version }) : "",
+    },
+    { label: t("siem.content.version.license"), value: rule.license, mono: true },
+    { label: t("siem.content.version.source"), value: rule.sourceRepo, mono: true },
   ];
 });
+
+/** Detections of the open rule with an update, an edit with a newer version, or a deprecation. */
+const reviewRows = computed(() => {
+  const rule = openRule.value?.rule;
+  return rule ? needsReview(installed.value.get(rule.id ?? "") ?? [], rule.version) : [];
+});
+const updateOpen = ref(false);
+const updateTarget = shallowRef<ContentUpdateTarget | null>(null);
+
+function reviewUpdate(alert: Record<string, any>) {
+  updateTarget.value = {
+    alertId: String(alert.id ?? ""),
+    name: String(alert.name ?? ""),
+    stream: String(alert.stream_name ?? ""),
+    sourceType: String(alert.context_attributes?.source_type ?? ""),
+  };
+  updateOpen.value = true;
+}
+
+/** The edited detection stays as it is; the newest version installs next to it under its own name. */
+function forkUpdate(target: ContentUpdateTarget, version: number) {
+  const rule = openRule.value?.rule;
+  if (!rule || !canAuthor.value) return;
+  router.push({
+    path: "/security/detections",
+    query: {
+      org_identifier: orgId.value,
+      sigma_id: rule.id ?? rule.key,
+      stream: target.stream,
+      ...(target.sourceType ? { source: target.sourceType } : {}),
+      name: forkDetectionName(rule.title, version, target.stream),
+    },
+  });
+}
 
 const ruleTactics = computed(() =>
   (openRule.value?.rule.tactics ?? [])
@@ -896,6 +958,24 @@ function viewDetection() {
   });
 }
 
+const sourceRuleColumns = computed<OTableColumnDef<CatalogRule>[]>(() => [
+  { id: "severity", header: t("siem.common.severity"), accessorKey: "level", size: 110 },
+  {
+    id: "title",
+    header: t("siem.content.column.rule"),
+    accessorKey: "title",
+    size: 320,
+    minSize: 200,
+    meta: { isName: true },
+    sortable: true,
+  },
+  {
+    id: "installed",
+    header: t("siem.content.column.installed"),
+    accessorKey: "id",
+    size: 120,
+  },
+]);
 const sourceRulesList = computed(() =>
   openSource.value ? rulesForSource(openSource.value.source, catalog.value) : [],
 );
@@ -1246,6 +1326,14 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         <template #cell-installed="{ row }">
           <span v-if="installPending" class="text-text-secondary">—</span>
           <OTag
+            v-else-if="row.badge"
+            :variant="row.badge === 'edited' ? 'default-soft' : 'warning-soft'"
+            :icon="row.badge === 'edited' ? 'edit' : 'update'"
+            size="xs"
+            :data-test="`security-content-version-${row.id}`"
+            >{{ t(`siem.content.version.badge.${row.badge}`) }}</OTag
+          >
+          <OTag
             v-else-if="isPartlyInstalled(row)"
             variant="warning-soft"
             icon="lightbulb"
@@ -1429,6 +1517,13 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
           t("siem.content.installed")
         }}</OTag>
         <OTag
+          v-if="openRule.badge"
+          :variant="openRule.badge === 'edited' ? 'default-soft' : 'warning-soft'"
+          size="sm"
+          data-test="security-content-rule-version-badge"
+          >{{ t(`siem.content.version.badge.${openRule.badge}`) }}</OTag
+        >
+        <OTag
           v-if="isPartlyInstalled(openRule)"
           variant="warning-soft"
           icon="lightbulb"
@@ -1443,6 +1538,36 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
       </template>
 
       <template #tab-overview>
+        <OBanner
+          v-for="row in reviewRows"
+          :key="String(row.alert.id)"
+          :variant="openRule.rule.deprecated ? 'warning' : 'info'"
+          icon="info-outline"
+          dense
+          inline-actions
+          :data-test="`security-content-rule-review-${row.alert.id}`"
+        >
+          {{
+            openRule.rule.deprecated
+              ? t("siem.content.version.deprecatedDetection", {
+                  stream: String(row.alert.stream_name ?? ""),
+                })
+              : t("siem.content.version.updateDetection", {
+                  stream: String(row.alert.stream_name ?? ""),
+                  from: installedVersionOf(row),
+                  to: openRule.rule.version ?? 1,
+                })
+          }}
+          <template #actions>
+            <OButton
+              variant="outline"
+              size="sm"
+              :data-test="`security-content-rule-review-open-${row.alert.id}`"
+              @click="reviewUpdate(row.alert)"
+              >{{ t("siem.content.version.review") }}</OButton
+            >
+          </template>
+        </OBanner>
         <p v-if="openRule.rule.description" class="text-text-heading text-sm leading-relaxed">
           {{ openRule.rule.description }}
         </p>
@@ -1587,7 +1712,9 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         >
           {{ t("siem.content.viewDetection") }}
         </OButton>
+        <!-- A deprecated rule is only in the deprecated catalog, which install cannot find. -->
         <OButton
+          v-if="!openRule.rule.deprecated"
           variant="primary"
           size="sm-action"
           icon-left="add"
@@ -1676,39 +1803,47 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
           icon="rule"
           :title="t('siem.content.noRulesForSource')"
         />
-        <ul
+        <OTable
           v-else
-          role="group"
-          class="border-border-default rounded-surface overflow-hidden border"
+          :data="sourceRulesList"
+          :columns="sourceRuleColumns"
+          row-key="key"
+          :page-size="50"
+          :page-size-options="[50, 100, 250]"
+          :show-global-filter="false"
+          :fill-height="false"
+          data-test="security-content-source-rules-table"
+          @row-click="(rule: CatalogRule) => showSourceRule(rule.key)"
         >
-          <li
-            v-for="rule in sourceRulesList"
-            :key="rule.key"
-            role="button"
-            tabindex="0"
-            class="border-border-subtle hover:bg-surface-subtle focus-visible:ring-accent flex cursor-pointer items-center gap-2 border-b px-3 py-2 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-inset"
-            :data-test="`security-content-source-rule-${rule.key}`"
-            @click="showRule(rule.key, openSource.id)"
-            @keydown.enter="showRule(rule.key, openSource.id)"
-            @keydown.space.prevent="showRule(rule.key, openSource.id)"
-          >
+          <template #cell-severity="{ row }">
             <OTag
               type="severity"
-              :value="severityTagValue(toneOfSigmaLevel(rule.level))"
-              :label="t(toneLabelKey(toneOfSigmaLevel(rule.level)))"
+              :value="severityTagValue(toneOfSigmaLevel(row.level))"
+              :label="t(toneLabelKey(toneOfSigmaLevel(row.level)))"
               size="xs"
             />
-            <span class="text-text-heading min-w-0 flex-1 truncate text-sm">{{ rule.title }}</span>
+          </template>
+          <template #cell-title="{ row }">
+            <span
+              role="button"
+              tabindex="0"
+              class="text-text-heading focus-visible:ring-accent rounded-default min-w-0 truncate text-sm outline-none focus-visible:ring-2"
+              :data-test="`security-content-source-rule-${row.key}`"
+              @keydown.enter="showSourceRule(row.key)"
+              @keydown.space.prevent="showSourceRule(row.key)"
+              >{{ row.title }}</span
+            >
+          </template>
+          <template #cell-installed="{ row }">
             <OTag
-              v-if="installed.has(rule.id ?? '')"
+              v-if="installed.has(row.id ?? '')"
               variant="success-soft"
               icon="check-circle"
               size="xs"
               >{{ t("siem.content.installed") }}</OTag
             >
-            <OIcon name="chevron-right" size="sm" class="text-text-secondary" />
-          </li>
-        </ul>
+          </template>
+        </OTable>
       </template>
 
       <template #tab-mapping>
@@ -1718,6 +1853,16 @@ const STATUS_VARIANT: Record<string, "success-soft" | "blue-soft" | "amber-soft"
         <SecurityKeyValues :rows="mappingRows" data-test="security-content-source-mapping" />
       </template>
     </SecurityRecordDrawer>
+
+    <SecurityContentUpdateDialog
+      v-model:open="updateOpen"
+      :org-id="orgId"
+      :target="updateTarget"
+      :can-author="canAuthor"
+      @updated="loadDetections(orgId)"
+      @fork="forkUpdate"
+      @open-rule="showRule"
+    />
 
     <SecurityBulkInstallDialog
       v-model:open="bulkOpen"

@@ -17,8 +17,17 @@ import {
   ruleStreams,
   streamsForRule,
   toMicros,
+  contentBadge,
+  contentStateOf,
+  foldDiff,
+  forkDetectionName,
+  hasNewerVersion,
+  installedVersionOf,
+  needsReview,
+  yamlLineDiff,
 } from "./content";
 import type { CatalogRule } from "@/services/securitySigma";
+import { detectionAlertName } from "@/utils/security/detection";
 import { SOURCE_TYPE_BY_ID } from "@/views/Security/__fixtures__/securitySourceTypes";
 
 const meta = (over: Record<string, unknown>) =>
@@ -209,5 +218,144 @@ describe("Content counters", () => {
       { streams: ["ct"], runnable: ["ct"], matched: ["ct"], installed: false },
     ]);
     expect(counts.ready).toBe(1);
+  });
+});
+
+const installedAs = (state: string | undefined, version?: string) => ({
+  alert: {
+    id: `a-${state}-${version}`,
+    stream_name: "ct",
+    context_attributes: {
+      siem: "true",
+      sigma_id: "r1",
+      ...(state ? { sigma_content: state } : {}),
+      ...(version ? { sigma_version: version } : {}),
+    },
+  },
+  meta: meta({ sigmaId: "r1" }),
+});
+
+describe("content state", () => {
+  it("reads the server's state and treats anything else as unknown", () => {
+    expect(contentStateOf(installedAs("update_available"))).toBe("update_available");
+    expect(contentStateOf(installedAs("bogus"))).toBeNull();
+    expect(contentStateOf(installedAs(undefined))).toBeNull();
+  });
+
+  it("takes an unrecorded install as v1", () => {
+    expect(installedVersionOf(installedAs("current"))).toBe(1);
+    expect(installedVersionOf(installedAs("current", "3"))).toBe(3);
+    expect(installedVersionOf(installedAs("current", "x"))).toBe(1);
+  });
+
+  it("offers an edited detection the newer version only when one exists", () => {
+    expect(hasNewerVersion(installedAs("edited", "1"), 2)).toBe(true);
+    expect(hasNewerVersion(installedAs("edited", "2"), 2)).toBe(false);
+    expect(hasNewerVersion(installedAs("update_available", "1"), 2)).toBe(true);
+    expect(hasNewerVersion(installedAs("current", "2"), 2)).toBe(false);
+  });
+});
+
+describe("contentBadge", () => {
+  it("shows the state most in need of a look", () => {
+    expect(contentBadge([], 1)).toBeNull();
+    expect(contentBadge([installedAs("current", "1")], 1)).toBeNull();
+    expect(contentBadge([installedAs("custom")], null)).toBeNull();
+    expect(contentBadge([installedAs("edited", "1")], 1)).toBe("edited");
+    expect(contentBadge([installedAs("edited", "1"), installedAs("current", "2")], 2)).toBe(
+      "update",
+    );
+    expect(
+      contentBadge([installedAs("update_available", "1"), installedAs("edited", "1")], 2),
+    ).toBe("update");
+    expect(
+      contentBadge([installedAs("update_available", "1"), installedAs("deprecated", "1")], 2),
+    ).toBe("deprecated");
+  });
+
+  it("asks for a review only of detections with somewhere to go", () => {
+    const rows = [
+      installedAs("current", "2"),
+      installedAs("update_available", "1"),
+      installedAs("edited", "2"),
+      installedAs("deprecated", "1"),
+    ];
+    expect(needsReview(rows, 2).map((r) => r.alert.context_attributes.sigma_content)).toEqual([
+      "update_available",
+      "deprecated",
+    ]);
+  });
+
+  it("names a fork after its version, so it never takes the edited detection's name", () => {
+    expect(forkDetectionName("AWS Root Login", 2, "cloudtrail")).toBe(
+      "AWS_Root_Login_v2__cloudtrail",
+    );
+    expect(forkDetectionName("AWS Root Login", 2, "cloudtrail")).not.toBe(
+      forkDetectionName("AWS Root Login", 1, "cloudtrail"),
+    );
+  });
+
+  it("keeps a long title's fork version, so the name differs from the installed detection's", () => {
+    const title = "AWS CloudTrail Logging Disabled By A Principal Outside The Organization";
+    const stream = "aws_cloudtrail_production_us_east_1";
+    const fork = forkDetectionName(title, 2, stream);
+    expect(fork).not.toBe(detectionAlertName(title, stream));
+    expect(fork).toContain(`_v2__${stream}_`);
+    expect(fork.length).toBeLessThanOrEqual(100);
+  });
+
+  it("keeps two rules' forks apart and within 100 characters on a very long stream", () => {
+    const stream91 = `aws_cloudtrail_${"x".repeat(76)}`;
+    const stream96 = `aws_cloudtrail_${"x".repeat(81)}`;
+    const a = forkDetectionName("AWS Root Login", 2, stream91);
+    const b = forkDetectionName("AWS IAM Access Key Created", 2, stream91);
+    expect(a).not.toBe(b);
+    expect(a).not.toBe(detectionAlertName("AWS Root Login", stream91));
+    expect(a).toContain("_v2__aws_cloudtrail_");
+    for (const fork of [a, b, forkDetectionName("AWS Root Login", 2, stream96)]) {
+      expect(fork.length).toBeLessThanOrEqual(100);
+    }
+    expect(forkDetectionName("AWS Root Login", 2, stream91)).toBe(a);
+  });
+});
+
+describe("yamlLineDiff", () => {
+  it("marks added and removed lines and keeps the rest", () => {
+    const before = "title: A\nlevel: high\ndetection:\n  sel: x\n";
+    const after = "title: A\nlevel: critical\ndetection:\n  sel: x\n  other: y";
+    expect(yamlLineDiff(before, after)).toEqual([
+      { kind: "same", text: "title: A" },
+      { kind: "removed", text: "level: high" },
+      { kind: "added", text: "level: critical" },
+      { kind: "same", text: "detection:" },
+      { kind: "same", text: "  sel: x" },
+      { kind: "added", text: "  other: y" },
+    ]);
+  });
+
+  it("finds no change between identical texts", () => {
+    const text = "a\nb\nc";
+    expect(yamlLineDiff(text, `${text}\n`).every((l) => l.kind === "same")).toBe(true);
+  });
+
+  it("folds long unchanged runs but keeps context around each change", () => {
+    const before = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
+    const after = before.replace("line 10", "line ten");
+    const rows = foldDiff(yamlLineDiff(before, after), 2);
+    expect(rows[0]).toEqual({ kind: "folded", count: 8 });
+    expect(rows.slice(1, 3)).toEqual([
+      { kind: "same", text: "line 8" },
+      { kind: "same", text: "line 9" },
+    ]);
+    expect(rows.filter((r) => r.kind === "removed")).toEqual([
+      { kind: "removed", text: "line 10" },
+    ]);
+    expect(rows.filter((r) => r.kind === "added")).toEqual([{ kind: "added", text: "line ten" }]);
+    expect(rows[rows.length - 1]).toEqual({ kind: "folded", count: 7 });
+  });
+
+  it("keeps a short unchanged run whole", () => {
+    const rows = foldDiff(yamlLineDiff("a\nb\nc", "a\nx\nc"), 3);
+    expect(rows.some((r) => r.kind === "folded")).toBe(false);
   });
 });

@@ -254,7 +254,7 @@ const summary = computed(() => {
     gaps: 0,
   };
   const firing = [...matrix.value.cells.values()].filter((c) => c.firings > 0);
-  return { ...base, techniquesFiring: new Set(firing.map((c) => parentTechnique(c.id))).size };
+  return { ...base, techniquesFiring: new Set(firing.map((c) => c.parent)).size };
 });
 
 type View = "all" | "covered" | "gaps" | "firing";
@@ -390,6 +390,13 @@ const installed = computed(
 );
 const availableRules = computed(() =>
   (selected.value?.catalogRules ?? []).filter((r) => !r.id || !installed.value.has(r.id)),
+);
+/** A technique can carry well over a hundred rules, so the drawer opens on the first page of them. */
+const CATALOG_PREVIEW = 50;
+const showAllRules = ref(false);
+watch(selectedId, () => (showAllRules.value = false));
+const shownRules = computed(() =>
+  showAllRules.value ? availableRules.value : availableRules.value.slice(0, CATALOG_PREVIEW),
 );
 const recentFirings = computed(() =>
   selected.value
@@ -555,7 +562,7 @@ function openDetections() {
         class="bg-card-glass-bg border-border-default rounded-surface overflow-x-auto border"
         data-test="security-mitre-matrix"
       >
-        <div class="grid grid-cols-[repeat(14,minmax(6.5rem,1fr))] gap-px">
+        <div class="grid grid-cols-[repeat(15,minmax(6.5rem,1fr))] gap-px">
           <div
             v-for="col in columns"
             :key="col.tactic"
@@ -743,7 +750,7 @@ function openDetections() {
             t("siem.mitrePage.inCatalog")
           }}</span>
           <div
-            v-for="rule in availableRules"
+            v-for="rule in shownRules"
             :key="rule.key"
             class="border-border-default rounded-surface flex items-start gap-3 border border-dashed p-3"
             :data-test="`security-mitre-catalog-${rule.id}`"
@@ -776,6 +783,16 @@ function openDetections() {
               {{ t("siem.mitrePage.enable") }}
             </OButton>
           </div>
+          <OButton
+            v-if="shownRules.length < availableRules.length"
+            variant="outline"
+            size="sm"
+            class="self-start"
+            data-test="security-mitre-catalog-show-all"
+            @click="showAllRules = true"
+          >
+            {{ t("siem.mitrePage.showAllRules", { n: availableRules.length }) }}
+          </OButton>
         </div>
       </template>
 
