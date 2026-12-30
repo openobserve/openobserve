@@ -180,7 +180,7 @@ const { nameOf } = useOrgUserNames();
 /// The engine's own split (`is_broadcast`): webhook is a room the whole team watches; email is one person's inbox. Typed on the record, never parsed from the recipient.
 const BROADCAST_CHANNELS = new Set<Channel>(["webhook"]);
 
-/// The server cuts the newest sends, and a report past the cut may belong to one of those.
+/// Newest run first: the current climb is the one being worked.
 const groups = computed(() => {
   const byRun = new Map<number, DeliveryRecord[]>();
   for (const row of props.records) {
