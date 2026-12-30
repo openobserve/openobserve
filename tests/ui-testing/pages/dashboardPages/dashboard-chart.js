@@ -113,6 +113,16 @@ export default class ChartTypeSelector {
       .toBe(true);
   }
 
+  /** Waits until the map looks exactly like an earlier getSettledMapImage(). */
+  async expectMapMatches(expectedImage, timeout = 15000) {
+    await expect
+      .poll(async () => (await this.getMapImage()) === expectedImage, {
+        message: "the map does not look like it did before",
+        timeout,
+      })
+      .toBe(true);
+  }
+
   /** Returns the map image once two reads in a row match, so it is safe to use as a baseline. */
   async getSettledMapImage() {
     let image = "";

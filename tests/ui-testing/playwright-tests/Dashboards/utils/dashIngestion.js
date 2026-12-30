@@ -434,7 +434,7 @@ export const ingestionForTrellisYAxis = async (page, streamName = TRELLIS_Y_AXIS
 };
 
 const MAP_REGION_ROWS = ["United States", "united states", "USA", "UK", "Ivory Coast", "BRAZIL"];
-// Lowercase "in" is an ordinary word here, not the country code for India.
+// Country codes match only in upper case, so "in" is an ordinary word and not India.
 export const MAP_UNKNOWN_REGIONS = ["Atlantis", "in", "us-east-1"];
 
 /** Seeds one log row per country spelling, plus names that match no country. */

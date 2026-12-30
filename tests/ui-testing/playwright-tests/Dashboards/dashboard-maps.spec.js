@@ -171,7 +171,7 @@ test.describe("dashboard maps testcases", () => {
     await configs.expectMapRoam(false);
   });
 
-  test("map is redrawn when the theme changes", {
+  test("map is redrawn when the theme changes and looks the same again after switching back", {
     tag: ["@dashboard", "@dashboardMaps", "@P2", "@all"],
   }, async ({ page }) => {
     dashboardName = generateDashboardName();
@@ -182,6 +182,10 @@ test.describe("dashboard maps testcases", () => {
     await pm.chartTypeSelector.expectMapRepainted(before);
     await pm.chartTypeSelector.expectMapDrawn();
     await pm.dashboardNotices.expectNoticeText(UNMATCHED, "3 not on the map");
+
+    await pm.themePage.toggleThemeMode();
+    await pm.chartTypeSelector.expectMapMatches(before);
+    testLogger.info("Country colours are kept across theme changes");
   });
 
   test("map is drawn after reloading a dashboard that has only maps", {
