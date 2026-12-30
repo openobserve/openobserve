@@ -1,6 +1,7 @@
 const { test, expect } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { PA_LOAD_TIMEOUT } = require('../../../pages/rumPages/rumProductAnalyticsPage.js');
 const { seedBuilt, buildFunnelSessions, runAppId } = require('../../utils/rum-analytics-ingestion.js');
 
 const TAGS = ['@bug-2924', '@P1', '@regression', '@rumRegression'];
@@ -34,7 +35,7 @@ test.describe('Product Analytics Overview summary cards below 1024px (ENT#2924 P
     await page.setViewportSize(NARROW);
     await pa.goto('overview', { app: appId, period: '7d' });
     expect(await page.evaluate(() => window.innerWidth), 'the page must really be laid out below 1024px').toBe(NARROW.width);
-    await expect.poll(() => pa.kpiValue('sessions'), { timeout: 30000 }).toBe('6');
+    await expect.poll(() => pa.kpiValue('sessions'), { timeout: PA_LOAD_TIMEOUT }).toBe('6');
 
     for (const { key, label } of CARDS) {
       const { cardBox, labelBox } = await pa.expectKpiLabelVisible(key, label);
