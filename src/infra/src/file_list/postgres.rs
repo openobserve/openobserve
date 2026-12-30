@@ -27,7 +27,7 @@ use config::{
     utils::{
         hash::Sum64,
         parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
+        time::{DAY_MICRO_SECS, now_micros},
     },
 };
 use hashbrown::{HashMap, HashSet};
@@ -717,24 +717,10 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         time_range: (i64, i64),
     ) -> Result<Vec<super::FileId>> {
         let start = std::time::Instant::now();
-        let (time_start, time_end) = time_range;
         let stream_key = format!("{org_id}/{stream_type}/{stream_name}");
 
-        let day_partitions = if time_end - time_start <= DAY_MICRO_SECS
-            || time_end - time_start > DAY_MICRO_SECS * 30
-            || !get_config().compact.file_list_multi_thread
-        {
-            vec![(time_start, time_end)]
-        } else {
-            let mut partitions = Vec::new();
-            let mut start = time_start;
-            while start < time_end {
-                let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
-                partitions.push((start, end_of_day));
-                start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
-            }
-            partitions
-        };
+        let by_day = get_config().compact.file_list_multi_thread;
+        let day_partitions = super::day_partitions(time_range, by_day);
         log::debug!("file_list day_partitions: {day_partitions:?}");
 
         let mut tasks = Vec::with_capacity(day_partitions.len());
@@ -2438,8 +2424,9 @@ fn build_query_by_ids_statement(ids: &[(i32, i64)], time_range: Option<(i64, i64
 /// Returns (date_from, date_to) in "YYYY/MM/DD/HH" format suitable for `WHERE date >= $from AND
 /// date < $to`.
 fn derive_date_range(time_start: i64, time_end: i64) -> (String, String) {
-    let start_dt = chrono::Utc.timestamp_nanos(time_start * 1_000);
-    let end_dt = chrono::Utc.timestamp_nanos(time_end * 1_000);
+    // past what nanoseconds hold, the furthest day still bounds every stored file
+    let start_dt = chrono::Utc.timestamp_nanos(time_start.saturating_mul(1_000));
+    let end_dt = chrono::Utc.timestamp_nanos(time_end.saturating_mul(1_000));
     // date_from: start of the day of time_start
     let date_from = format!(
         "{}/{}/{}/00",
@@ -3822,6 +3809,20 @@ mod tests {
 
     static _INIT: Once = Once::new();
     static DB_POOL: OnceCell<PgPool> = OnceCell::const_new();
+
+    #[test]
+    fn test_derive_date_range_covers_the_days_up_to_the_i64_limits() {
+        let range = |start, end| derive_date_range(start, end);
+        assert_eq!(
+            range(1_790_640_000_000_005, 1_790_640_000_000_005),
+            ("2026/09/29/00".to_string(), "2026/09/30/00".to_string())
+        );
+        // the furthest days an i64 of nanoseconds holds, past every stored file
+        assert_eq!(
+            range(i64::MIN, i64::MAX),
+            ("1677/09/21/00".to_string(), "2262/04/12/00".to_string())
+        );
+    }
 
     // Mock database setup for testing
     async fn setup_test_db() -> PgPool {

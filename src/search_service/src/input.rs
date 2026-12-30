@@ -13,11 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::{
-    dashboards::usage_report::DashboardInfo,
-    search::{RawStreams, Request, SearchEventType},
-    stream::StreamType,
+use config::{
+    meta::{
+        dashboards::usage_report::DashboardInfo,
+        search::{RawStreams, Request, SearchEventType},
+        stream::StreamType,
+    },
+    utils::time::is_time_in_limits,
 };
+use infra::errors::{Error, ErrorCodes};
 
 /// One search: who runs it, its request, and how the engine runs it.
 pub struct SearchInput {
@@ -111,6 +115,16 @@ impl SearchInput {
         self.fallback_order_by_col = col;
         self
     }
+}
+
+/// Refuses a window whose arithmetic could overflow anywhere in the search. [pure]
+pub(crate) fn check_window((start_time, end_time): (i64, i64)) -> Result<(), Error> {
+    if is_time_in_limits(start_time) && is_time_in_limits(end_time) {
+        return Ok(());
+    }
+    Err(Error::ErrorCode(ErrorCodes::InvalidParams(
+        "start_time or end_time is out of range".to_string(),
+    )))
 }
 
 /// How the engine runs a search's window.

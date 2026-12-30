@@ -26,7 +26,7 @@ use config::{
 
 use super::apply_range_warning;
 use crate::{
-    input::{SearchInput, SearchMode},
+    input::{SearchInput, SearchMode, check_window},
     query_range::apply_range_limit,
     raw_streams::resolve_input,
     sql::Sql,
@@ -48,6 +48,8 @@ pub(crate) struct ResolvedSearch {
 impl ResolvedSearch {
     /// Resolves `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
+        check_window((input.req.query.start_time, input.req.query.end_time))?;
+
         // The histogram interval follows the window, so the max query range cuts it first; SQL
         // that does not parse skips the cut and fails in `resolve_sql`.
         let range_streams = resolve_stream_names(&input.req.query.sql).unwrap_or_default();
@@ -147,10 +149,31 @@ fn resolve_page(req: &mut Request, sql_limit: Option<i64>) -> Option<usize> {
 mod tests {
     use config::{
         QUERY_WITH_NO_LIMIT, get_config,
-        meta::search::{Request, Response},
+        meta::{
+            search::{Request, Response},
+            stream::StreamType,
+        },
     };
 
-    use super::{ChunkFinish, resolve_page};
+    use super::{ChunkFinish, ResolvedSearch, SearchInput, resolve_page};
+
+    #[tokio::test]
+    async fn a_window_near_the_i64_limits_is_refused() {
+        infra::db_init().await.unwrap();
+        for (start, end) in [
+            (i64::MIN, i64::MAX),
+            (i64::MIN, 1),
+            (1, i64::MAX),
+            (i64::MAX - 900_000_000, i64::MAX),
+        ] {
+            let req = Request::new("SELECT * FROM logs", start, end);
+            let mut input = SearchInput::new("t", "org", StreamType::Logs, req);
+            let err = ResolvedSearch::resolve(&mut input).await.err();
+            let err = err.unwrap_or_else(|| panic!("{start}..{end} is searched"));
+            assert_eq!(err.http_status(), 400);
+            assert!(err.to_string().contains("out of range"), "{err}");
+        }
+    }
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {

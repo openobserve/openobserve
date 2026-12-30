@@ -283,6 +283,19 @@ mod tests {
     }
 
     #[test]
+    fn the_widest_window_a_search_accepts_is_cut_to_its_end() {
+        use config::utils::time::TIME_LIMIT_MICROS as LIMIT;
+        let window = (-LIMIT, LIMIT);
+        assert!(crate::input::check_window(window).is_ok());
+        let step = time_step("t", window, 1, 0);
+        for grid in [None, Some((&[][..], i64::MAX))] {
+            let parts = row_partitions(window, step, OrderBy::Asc, grid);
+            assert_eq!(parts.first().unwrap().range[0], window.0);
+            assert_eq!(parts.last().unwrap().range[1], window.1);
+        }
+    }
+
+    #[test]
     fn cells_snap_to_the_grid_and_fragments_stay_uncached() {
         // 07:07..10:07 with a 30 minute step, everything past the delay window.
         let parts = row_partitions(

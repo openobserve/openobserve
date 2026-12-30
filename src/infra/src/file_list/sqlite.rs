@@ -21,10 +21,7 @@ use config::{
     meta::stream::{
         FileKey, FileListDeleted, FileMeta, PartitionTimeLevel, StreamStats, StreamType,
     },
-    utils::{
-        parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
-    },
+    utils::{parquet::parse_file_key_columns, time::now_micros},
 };
 use hashbrown::HashMap;
 use sqlx::{Executor, QueryBuilder, Row, Sqlite};
@@ -588,24 +585,10 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         stream_name: &str,
         time_range: (i64, i64),
     ) -> Result<Vec<super::FileId>> {
-        let (time_start, time_end) = time_range;
         let stream_key = format!("{org_id}/{stream_type}/{stream_name}");
 
-        let day_partitions = if time_end - time_start <= DAY_MICRO_SECS
-            || time_end - time_start > DAY_MICRO_SECS * 30
-            || !get_config().compact.file_list_multi_thread
-        {
-            vec![(time_start, time_end)]
-        } else {
-            let mut partitions = Vec::new();
-            let mut start = time_start;
-            while start < time_end {
-                let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
-                partitions.push((start, end_of_day));
-                start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
-            }
-            partitions
-        };
+        let by_day = get_config().compact.file_list_multi_thread;
+        let day_partitions = super::day_partitions(time_range, by_day);
         log::debug!("file_list day_partitions: {day_partitions:?}");
 
         let mut tasks = Vec::with_capacity(day_partitions.len());
@@ -2732,6 +2715,16 @@ mod tests {
 
         // Should attempt the query (may fail due to no database, but shouldn't short-circuit)
         let _ = result;
+    }
+
+    #[tokio::test]
+    async fn test_query_ids_answers_at_the_i64_limits() {
+        crate::db_init().await.unwrap();
+        let list = SqliteFileList::new();
+        for range in [(i64::MIN, i64::MAX), (i64::MIN, i64::MIN), (1, i64::MAX)] {
+            let ids = list.query_ids("i64_limits", StreamType::Logs, "s", range);
+            assert!(ids.await.unwrap().is_empty(), "{range:?}");
+        }
     }
 
     // ── bloom_ver schema migration + round-trip on a fresh in-memory DB ──────

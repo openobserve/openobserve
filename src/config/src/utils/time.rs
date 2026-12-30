@@ -88,7 +88,7 @@ pub fn get_ymdh_from_micros(n: i64, hour_format: HourFormat) -> String {
     } else {
         Utc::now().timestamp_micros()
     };
-    let t = Utc.timestamp_nanos(n * 1000);
+    let t = Utc.timestamp_nanos(n.saturating_mul(1000));
     match hour_format {
         HourFormat::Zero => t.format("%Y/%m/%d/00").to_string(),
         HourFormat::Real => t.format("%Y/%m/%d/%H").to_string(),
@@ -361,12 +361,7 @@ pub fn parse_str_to_timestamp_micros_as_option(v: &str) -> Option<i64> {
 
 /// Get the end of the day timestamp_micros
 pub fn end_of_the_day(timestamp: i64) -> i64 {
-    let t = Utc.timestamp_nanos((timestamp + DAY_MICRO_SECS) * 1000);
-    let t_next_day_zero = Utc
-        .with_ymd_and_hms(t.year(), t.month(), t.day(), 0, 0, 0)
-        .unwrap()
-        .timestamp_micros();
-    t_next_day_zero - 1
+    timestamp.saturating_add(DAY_MICRO_SECS - 1 - timestamp.rem_euclid(DAY_MICRO_SECS))
 }
 
 pub fn format_duration(ms: u64) -> String {
@@ -410,6 +405,14 @@ pub fn parse_interval_to_minutes(s: &str) -> i64 {
     } else {
         s.parse().unwrap_or(0)
     }
+}
+
+/// The furthest time a request may ask for, either way from the epoch.
+pub const TIME_LIMIT_MICROS: i64 = i64::MAX / 4;
+
+/// Whether `time` leaves room to add the length of any window between two such times. [pure]
+pub fn is_time_in_limits(time: i64) -> bool {
+    (-TIME_LIMIT_MICROS..=TIME_LIMIT_MICROS).contains(&time)
 }
 
 /// Rejects a range `file_list` would refuse, so a handler can answer 400 before searching.
@@ -797,10 +800,20 @@ mod tests {
         let t_d_arr = [
             (1609545599999999, 1609459200000000),
             (1727827199999999, 1727740800000000),
+            (1727827199999999, 1727827199999999),
+            (-1, -1),
+            (i64::MAX, i64::MAX),
+            (i64::MIN + 14_454_775_807, i64::MIN),
         ];
         for (d_exp, t) in t_d_arr {
             assert_eq!(end_of_the_day(t), d_exp);
         }
+    }
+
+    #[test]
+    fn test_get_ymdh_from_micros_past_what_nanoseconds_hold() {
+        let last = "2262/04/11/23";
+        assert_eq!(get_ymdh_from_micros(i64::MAX, HourFormat::Real), last);
     }
 
     #[test]
@@ -1018,6 +1031,24 @@ mod tests {
         // Both i64 parse and str parse fail → Err("invalid time format [string]")
         let result = parse_str_to_timestamp_micros("not_a_time_string!!!$$$");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_times_in_limits_never_overflow_a_window() {
+        const LIMIT: i64 = TIME_LIMIT_MICROS;
+        let widest = 2 * LIMIT;
+        assert!(LIMIT.checked_add(widest).is_some() && (-LIMIT).checked_sub(widest).is_some());
+        for (time, fits) in [
+            (0, true),
+            (LIMIT, true),
+            (-LIMIT, true),
+            (LIMIT + 1, false),
+            (-LIMIT - 1, false),
+            (i64::MAX, false),
+            (i64::MIN, false),
+        ] {
+            assert_eq!(is_time_in_limits(time), fits, "{time}");
+        }
     }
 
     #[test]

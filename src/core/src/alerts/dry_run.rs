@@ -661,6 +661,20 @@ pub fn check_times(
     schedule: &Schedule,
     now: i64,
 ) -> Result<(Vec<i64>, bool), DryRunError> {
+    let fits = config::utils::time::is_time_in_limits;
+    let out_of_range = |what: &str| DryRunError::InvalidSchedule(format!("{what} is out of range"));
+    let period = alert.trigger_condition.period.checked_mul(MINUTE_MICROS);
+    if !period.is_some_and(fits) {
+        return Err(out_of_range("period"));
+    }
+    let window = window_minutes(alert) * MINUTE_MICROS;
+    let given = match schedule {
+        Schedule::Times(times) => times.clone(),
+        Schedule::Range { start, end, .. } => start.iter().chain(end).copied().collect(),
+    };
+    if !given.into_iter().all(fits) {
+        return Err(out_of_range("a check time"));
+    }
     let mut times = match schedule {
         Schedule::Times(times) => times.clone(),
         Schedule::Range { start, end, step } => {
@@ -679,6 +693,10 @@ pub fn check_times(
     let truncated = times.len() > MAX_CHECKS;
     if truncated {
         times.drain(..times.len() - MAX_CHECKS);
+    }
+    let first_window = times.first().map(|time| time.checked_sub(window));
+    if !first_window.is_none_or(|start| start.is_some_and(fits)) {
+        return Err(out_of_range("the first check's window"));
     }
     Ok((times, truncated))
 }
@@ -700,7 +718,7 @@ pub fn as_scheduled(alert: &Alert) -> Alert {
     alert.trigger_condition.threshold = 1;
     alert.trigger_condition.warning_threshold = None;
     alert.trigger_condition.period = window_minutes(&alert);
-    alert.trigger_condition.frequency = alert.trigger_condition.period * 60;
+    alert.trigger_condition.frequency = alert.trigger_condition.period.saturating_mul(60);
     alert.trigger_condition.frequency_type = FrequencyType::Minutes;
     // Real-time silence has a floor; rounded up so a held check is never sent early.
     let silence = alert.trigger_condition.effective_silence_micros();
@@ -1909,6 +1927,51 @@ mod tests {
         );
         let bad = check_times(&alert, &range(Some(T0), Some(T0 - 1), None), T0);
         assert!(matches!(bad, Err(DryRunError::InvalidSchedule(_))));
+    }
+
+    #[tokio::test]
+    async fn times_and_periods_near_the_i64_limits_are_refused() {
+        let range = |start, end| Schedule::Range {
+            start,
+            end,
+            step: None,
+        };
+        let mut cron = Alert::default();
+        cron.trigger_condition.frequency_type = FrequencyType::Cron;
+        cron.trigger_condition.cron = "0 * * * * *".into();
+        let refused = |alert: &Alert, schedule: &Schedule| {
+            let times = check_times(alert, schedule, T0);
+            assert!(
+                matches!(times, Err(DryRunError::InvalidSchedule(_))),
+                "{schedule:?} {times:?}"
+            );
+        };
+        for limit in [i64::MIN, i64::MAX] {
+            for schedule in [
+                range(None, Some(limit)),
+                range(Some(limit), Some(limit)),
+                Schedule::Times(vec![T0, limit]),
+            ] {
+                refused(&Alert::default(), &schedule);
+                refused(&cron, &schedule);
+            }
+        }
+        refused(&Alert::default(), &range(Some(i64::MIN), None));
+
+        let mut long = Alert::default();
+        long.trigger_condition.period = i64::MIN;
+        refused(&long, &Schedule::Times(vec![T0]));
+        long.trigger_condition.period = i64::MAX;
+        refused(&long, &Schedule::Times(vec![T0]));
+        long.is_real_time = true;
+        refused(&as_scheduled(&long), &Schedule::Times(vec![T0]));
+
+        // The furthest times accepted can be evaluated.
+        let limit = config::utils::time::TIME_LIMIT_MICROS;
+        let schedule = Schedule::Times(vec![MIN - limit, limit]);
+        let (times, _) = check_times(&Alert::default(), &schedule, T0).unwrap();
+        let results = times.into_iter().map(|t| (t, count(0, 1.0))).collect();
+        assert_eq!(run(&Alert::default(), results).await.checks.len(), 2);
     }
 
     fn rule_alert(pending: i64, keep: i64) -> Alert {
