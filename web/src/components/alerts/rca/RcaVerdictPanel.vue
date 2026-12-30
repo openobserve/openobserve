@@ -58,9 +58,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <RcaInlineText :text="card.impact.summary" />
     </p>
 
-    <dl
+    <div
       data-test="rca-verdict-facts"
-      class="rounded-default border-border-default bg-border-default m-0 flex flex-wrap gap-px overflow-hidden border"
+      class="rounded-default border-border-default bg-border-default flex flex-wrap gap-px overflow-hidden border"
     >
       <RcaFactTile
         data-test="rca-fact-impact"
@@ -132,7 +132,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span data-test="rca-verdict-page-action">{{ pageWord }}</span>
         <template #detail>{{ pageHint }}</template>
       </RcaFactTile>
-    </dl>
+    </div>
 
     <RcaVerdictJumps
       :summary="summary"

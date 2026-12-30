@@ -15,12 +15,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <!-- One row, except the incident page on phones, where the subtitle wraps below. When space runs
-       out the subtitle truncates first, then Ask drops to an icon, then the run label truncates. -->
+  <!-- One row; in a narrow panel or on a phone the subtitle wraps below. When space runs out the
+       subtitle truncates first, then Ask drops to an icon, then the run label truncates. -->
   <div
     data-test="rca-analysis-bar"
-    class="@container flex flex-nowrap items-center gap-2.5"
-    :class="$slots['view-switch'] ? 'max-md:flex-wrap' : ''"
+    class="@container flex items-center gap-2.5"
+    :class="$slots['view-switch'] ? 'max-md:flex-wrap' : 'flex-wrap'"
   >
     <ODropdown align="start" content-class="w-80">
       <template #trigger>
@@ -68,75 +68,81 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OTruncatedText
       data-test="rca-analysis-subtitle"
       class="text-text-secondary flex-1 text-xs"
-      :class="$slots['view-switch'] ? 'max-md:order-last max-md:basis-full' : ''"
+      :class="
+        $slots['view-switch']
+          ? 'max-md:order-last max-md:basis-full'
+          : '@max-lg:order-last @max-lg:basis-full'
+      "
     >
       {{ subtitle }}
     </OTruncatedText>
 
     <slot name="view-switch" />
 
-    <OButton
-      v-if="!live && canAsk"
-      data-test="rca-ask-btn"
-      variant="outline"
-      size="sm"
-      class="shrink-0"
-      icon-left="auto-awesome"
-      @click="$emit('ask')"
-    >
-      <span class="sr-only @2xl:not-sr-only">{{ t("alerts.incidents.rcaAsk.button") }}</span>
-    </OButton>
+    <div class="ms-auto flex shrink-0 items-center gap-2.5">
+      <OButton
+        v-if="!live && canAsk"
+        data-test="rca-ask-btn"
+        variant="outline"
+        size="sm"
+        class="shrink-0"
+        icon-left="auto-awesome"
+        @click="$emit('ask')"
+      >
+        <span class="sr-only @2xl:not-sr-only">{{ t("alerts.incidents.rcaAsk.button") }}</span>
+      </OButton>
 
-    <ODropdown align="end" content-class="w-55">
-      <template #trigger>
-        <OButton
-          data-test="rca-more-btn"
-          variant="outline"
-          size="icon-toolbar"
-          class="shrink-0"
-          :aria-label="t('alerts.incidents.rcaRun.more')"
-        >
-          <OIcon name="more-horiz" size="sm" />
-        </OButton>
-      </template>
-      <ODropdownItem
-        data-test="rca-copy-btn"
-        icon-left="content-copy"
-        :disabled="!hasReport"
-        @select="$emit('copy-report')"
-      >
-        {{ t("alerts.incidents.rcaCopy") }}
-      </ODropdownItem>
-      <ODropdownItem
-        data-test="rca-download-btn"
-        icon-left="download"
-        :disabled="!hasReport"
-        @select="$emit('download-report')"
-      >
-        {{ t("alerts.incidents.rcaDownload") }}
-      </ODropdownItem>
-      <ODropdownItem
-        data-test="rca-copy-thread-btn"
-        icon-left="forum"
-        :disabled="!hasThread"
-        @select="$emit('copy-thread')"
-      >
-        {{ t("alerts.incidents.rcaThread.copy") }}
-      </ODropdownItem>
-      <!-- Cancel stops the run for everyone on the incident, so it sits here behind a confirm. -->
-      <template v-if="live">
-        <ODropdownSeparator />
+      <ODropdown align="end" content-class="w-55">
+        <template #trigger>
+          <OButton
+            data-test="rca-more-btn"
+            variant="outline"
+            size="icon-toolbar"
+            class="shrink-0"
+            :aria-label="t('alerts.incidents.rcaRun.more')"
+          >
+            <OIcon name="more-horiz" size="sm" />
+          </OButton>
+        </template>
         <ODropdownItem
-          data-test="rca-cancel-btn"
-          variant="destructive"
-          icon-left="stop-circle"
-          :disabled="cancelling"
-          @select="$emit('cancel')"
+          data-test="rca-copy-btn"
+          icon-left="content-copy"
+          :disabled="!hasReport"
+          @select="$emit('copy-report')"
         >
-          {{ t("alerts.incidents.rcaRun.cancelRun") }}
+          {{ t("alerts.incidents.rcaCopy") }}
         </ODropdownItem>
-      </template>
-    </ODropdown>
+        <ODropdownItem
+          data-test="rca-download-btn"
+          icon-left="download"
+          :disabled="!hasReport"
+          @select="$emit('download-report')"
+        >
+          {{ t("alerts.incidents.rcaDownload") }}
+        </ODropdownItem>
+        <ODropdownItem
+          data-test="rca-copy-thread-btn"
+          icon-left="forum"
+          :disabled="!hasThread"
+          @select="$emit('copy-thread')"
+        >
+          {{ t("alerts.incidents.rcaThread.copy") }}
+        </ODropdownItem>
+        <!-- Cancel stops the run for everyone on the incident, so it sits here behind a confirm. -->
+        <template v-if="live">
+          <ODropdownSeparator />
+          <ODropdownItem
+            data-test="rca-cancel-btn"
+            variant="destructive"
+            icon-left="stop-circle"
+            :disabled="cancelling"
+            @select="$emit('cancel')"
+          >
+            {{ t("alerts.incidents.rcaRun.cancelRun") }}
+          </ODropdownItem>
+        </template>
+      </ODropdown>
+    </div>
   </div>
 </template>
 

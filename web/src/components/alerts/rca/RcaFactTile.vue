@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <OIcon :name="icon" size="sm" />
     </span>
-    <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+    <dl class="m-0 flex min-w-0 flex-1 flex-col gap-0.5">
       <dt class="text-text-secondary flex min-h-5 items-center gap-1 text-xs">
         {{ label }}
         <slot name="info" />
@@ -39,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <dd v-if="$slots.detail" class="text-text-secondary m-0 text-xs break-words">
         <slot name="detail" />
       </dd>
-    </div>
+    </dl>
   </div>
 </template>
 
