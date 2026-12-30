@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "On-Call",
       "onCallState": "Status",
-      "onCallTeam": "Alarmiertes Team",
+      "onCallTeam": "On-Call-Team",
       "onCallPriority": "Priorität",
-      "onCallOpened": "Alarmiert",
+      "onCallOpened": "Eröffnet",
       "onCallUnanswered": "Nicht bestätigt",
       "onCallSnoozedUntil": "Pausiert bis",
       "onCallResolved": "Geschlossen",
       "onCallLadderRun": "Eskalationslauf",
-      "onCallAlsoPaged": "Zusätzlich alarmiert",
+      "onCallAlsoPaged": "Andere On-Call-Teams",
       "onCallAckedBy": "Bestätigt von",
       "openPage": "Alarmierung öffnen",
       "activityTab": "Aktivität",
@@ -19116,6 +19116,14 @@
     "success": "ERFOLG",
     "applyPendingFilters": "Ausstehende Filter anwenden und Traces suchen",
     "backToTraces": "Zurück zu Traces",
+    "traceNotFoundState": {
+      "title": "Trace nicht gefunden",
+      "description": "Für Trace {traceId} wurden in diesem Stream und Zeitraum keine Spans gefunden."
+    },
+    "traceLoadErrorState": {
+      "title": "Dieser Trace konnte nicht geladen werden",
+      "description": "Beim Laden von Trace {traceId} ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
+    },
     "loadingTrace": "Wird geladen...",
     "traceId": "Trace-ID",
     "copyTraceId": "Trace-ID kopieren",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Anwenden & Suchen (ungleich)",
     "timestamp": "Zeitstempel",
     "noErrorPresent": "Kein Fehler für diesen Span vorhanden",
+    "noErrorMessageRecorded": "Für diesen Span wurde keine Fehlermeldung aufgezeichnet",
     "noEventsPresent": "Keine Ereignisse für diesen Span",
     "noLinksPresent": "Keine Links für diesen Span",
     "loadingTraceDag": "Trace-DAG wird geladen...",
     "exceptionsWithCount": "Ausnahmen ({count})",
+    "errorEventsWithCount": "Fehlerereignisse ({count})",
+    "eventLabel": "Ereignis",
     "typeLabel": "Typ:",
     "messageLabel": "Nachricht:",
     "escapedLabel": "Entkommen:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filter hinzugefügt: {field} {operator} '{value}'",
       "timeline": "Zeitleiste",
       "serviceMap": "Dienstkarte",
-      "traceNotFound": "Trace {traceId} nicht gefunden",
+      "traceNotFound": "Trace nicht gefunden: {traceId}",
       "spanNotFound": "Span {spanId} im Trace nicht gefunden",
       "unknownOperation": "Unbekannte Operation",
       "unknownService": "Unbekannter Dienst",
@@ -31264,7 +31275,7 @@
       "leads": {
         "coverage": "Was AutoObserve tut, wenn ein Dienst keinen Alarm für ein Signal hat, das er überwachen sollte.",
         "alerts": "Was AutoObserve tut, wenn die Einstellungen eines Alarms ihn zu laut oder zu still machen.",
-        "investigation": "Wer alarmiert wird, wenn ein überwachter Stream stoppt oder die Fehlerrate eines Service stark ansteigt, und wie Vorfälle analysiert werden.",
+        "investigation": "Wer benachrichtigt wird, wenn ein überwachter Stream stoppt oder die Fehlerrate eines Dienstes stark ansteigt, und wie Vorfälle analysiert werden.",
         "channels": "Wo AutoObserve Ihnen mitteilt, was es gefunden hat."
       },
       "modes": {
@@ -31372,6 +31383,7 @@
         "opened": "Ich habe einen Vorfall eröffnet: {title}.",
         "paged": "Ich habe {team} wegen {title} alarmiert.",
         "pagedOnCall": "Ich habe On-Call wegen {title} alarmiert.",
+        "raised": "Ich habe einen Vorfall auf {severity} hochgestuft: {title}. {what}",
         "dismissed": "{actor} hat meinen Vorschlag verworfen: {title}.",
         "accepted": "{actor} hat meinen Bericht zu {title} als beabsichtigt markiert.",
         "applied": "{actor} hat meine Änderung an {title} angewendet.",
@@ -31379,7 +31391,9 @@
         "you": "Sie",
         "reason": "Grund: {reason}",
         "seeChange": "Änderung ansehen",
-        "openIssue": "Problem öffnen"
+        "openIssue": "Problem öffnen",
+        "emailed": "Ich habe {team} zu {title} eine E-Mail geschickt.",
+        "notified": "Ich habe {team} über {title} benachrichtigt."
       },
       "showMore": "Noch {count} Änderung anzeigen | Noch {count} weitere Änderungen anzeigen",
       "whoUndone": "Rückgängig gemacht von {actor}",
@@ -31803,7 +31817,20 @@
         "unrouted": "Niemand wurde alarmiert",
         "failed": "Alarmierung fehlgeschlagen",
         "pending": "Alarmierung noch nicht bestätigt",
-        "budgeted": "Nicht alarmiert"
+        "budgeted": "Nicht alarmiert",
+        "paged": "On-Call alarmiert",
+        "emailed": "On-Call per E-Mail benachrichtigt",
+        "notified": "On-Call benachrichtigt",
+        "covered": "Bereits benachrichtigt",
+        "noSteps": "On-Call nicht benachrichtigt",
+        "raiseAcknowledged": "Bereits bestätigt",
+        "raiseAcknowledgedLater": "Bestätigt",
+        "raiseSending": "Wird gerade kontaktiert",
+        "raiseSnoozed": "Zurückgestellt",
+        "raiseWaiting": "Niemand kontaktiert",
+        "mayRise": "Es wird zu P2 und benachrichtigt {team}, wenn innerhalb von 30 Minuten 3 oder mehr Streams stoppen.",
+        "raised": "Als {from} eröffnet um {opened}. Hochgestuft um {raised}.",
+        "raisedByStreams": "Als {from} eröffnet um {opened}. Hochgestuft um {raised}, als AutoObserve weitere gestoppte Streams gefunden hat."
       },
       "logs": {
         "title": "Zeilen von {stream} in Logs ansehen",
@@ -31870,7 +31897,19 @@
         "by": "von {user}",
         "now": "Jetzt",
         "analyzedRuns": "Analyse abgeschlossen · {count} Lauf | Analyse abgeschlossen · {count} Läufe",
-        "runsFirstLast": "zuerst um {first}, zuletzt um {last}"
+        "runsFirstLast": "zuerst um {first}, zuletzt um {last}",
+        "raised": "Von {from} auf {to} hochgestuft",
+        "wasPaged": "{team} wurde alarmiert.",
+        "wasEmailed": "{team} wurde per E-Mail benachrichtigt.",
+        "wasNotified": "{team} wurde benachrichtigt.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Von keinem Stream kommen Daten an.",
+          "org_stopped": "Alle Streams in dieser Organisation sind gestoppt.",
+          "streams_stopped": "{count} Stream ist innerhalb von 30 Minuten gestoppt. | {count} Streams sind innerhalb von 30 Minuten gestoppt.",
+          "alert_uses": "Ein aktivierter Alarm verwendet diesen Stream. | Ein aktivierter Alarm verwendet einen dieser Streams.",
+          "alert_unknown": "Es konnte nicht geprüft werden, ob ein Alarm diesen Stream verwendet. | Es konnte nicht geprüft werden, ob ein Alarm diese Streams verwendet."
+        }
       },
       "unfold": {
         "back": "Sendet wieder Daten",
@@ -32133,7 +32172,7 @@
       "what": {
         "coverage": "Abdeckung",
         "suggestions": "Vorschläge",
-        "incidents": "alarmierte Befunde",
+        "incidents": "Vorfälle",
         "issues": "Probleme",
         "history": "Verlauf"
       },
@@ -32175,12 +32214,12 @@
         "failedDesc": "Beim Laden ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
       },
       "incidents": {
-        "deniedTitle": "Sie haben keine Berechtigung, alarmierte Befunde anzuzeigen",
-        "deniedDesc": "Alarmierte Befunde eröffnen Vorfälle. Um sie anzuzeigen, benötigen Sie die Berechtigung, Vorfälle in dieser Organisation aufzulisten. Bitten Sie einen Administrator der Organisation darum.",
-        "offDesc": "Alarmierte Befunde werden hier angezeigt, nachdem ein Administrator sie für diese Bereitstellung aktiviert hat.",
-        "unavailableTitle": "Alarmierte Befunde sind vorübergehend nicht verfügbar",
+        "deniedTitle": "Sie haben keine Berechtigung, Vorfälle anzuzeigen",
+        "deniedDesc": "Um sie anzuzeigen, ist die Berechtigung zum Auflisten von Vorfällen in dieser Organisation erforderlich. Bitten Sie einen Organisationsadministrator darum.",
+        "offDesc": "Die Vorfälle von AutoObserve erscheinen hier, nachdem ein Administrator sie für diese Bereitstellung aktiviert hat.",
+        "unavailableTitle": "Vorfälle sind vorübergehend nicht verfügbar",
         "unavailableDesc": "AutoObserve antwortet derzeit nicht. Das dauert normalerweise nur ein bis zwei Minuten.",
-        "failedTitle": "Alarmierte Befunde konnten nicht geladen werden",
+        "failedTitle": "Vorfälle konnten nicht geladen werden",
         "failedDesc": "Beim Laden ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
       },
       "issues": {
@@ -32213,7 +32252,7 @@
       "loaded": "Verlauf geladen"
     },
     "incidents": {
-      "title": "Alarmierte Befunde",
+      "title": "Vorfälle",
       "pagingNote": "Das Alarmieren ist für diese Organisation deaktiviert, daher eröffnet AutoObserve keine Vorfälle.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32245,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Niemand wurde alarmiert",
+        "title": "Keine Vorfälle eröffnet",
         "desc": "Wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt, erscheinen der Vorfall und die Analyse hier."
       },
       "emptyOff": {
         "title": "Alarmierung ist deaktiviert",
         "desc": "AutoObserve zeichnet Erkenntnisse zu Streams für diese Organisation auf, öffnet aber keine Vorfälle. Ein Administrator aktiviert die Alarmierung."
       },
-      "loading": "Alarmierte Befunde werden geladen…",
-      "loaded": "Alarmierte Befunde geladen",
-      "subtitleWho": "Befunde, die einen Vorfall eröffnet haben, wer alarmiert wurde und die Analyse dazu.",
+      "loading": "Vorfälle werden geladen…",
+      "loaded": "Vorfälle geladen",
+      "subtitleWho": "Erkenntnisse, die einen Vorfall eröffnet haben, wer benachrichtigt wurde und die Analyse dazu.",
       "routing": "On-Call-Routing einrichten",
       "started": "Gestartet {when}",
-      "openedLater": "Vorfall wurde {gap} später geöffnet"
+      "openedLater": "Vorfall wurde {gap} später geöffnet",
+      "openCovering": "Den anderen Vorfall öffnen"
     },
     "issues": {
       "searchPlaceholder": "Nach Vorfall oder Stream suchen",
@@ -32268,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Gestartet",
         "analysis": "Analyse",
-        "page": "Wer alarmiert wurde"
+        "page": "Wer benachrichtigt wurde"
       },
       "count": "Keine Vorfälle | {count} Vorfall | {count} Vorfälle",
       "capNote": "Die neuesten {count} Vorfälle werden angezeigt. Grenzen Sie den Bereich ein, um ältere zu sehen.",
@@ -32282,7 +32322,15 @@
         "unrouted": "Niemand alarmiert",
         "failed": "Alarmierung fehlgeschlagen",
         "pending": "Noch nicht bestätigt",
-        "budgeted": "Nicht alarmiert: Tageslimit für Alarmierungen erreicht"
+        "budgeted": "Nicht alarmiert: Tageslimit für Alarmierungen erreicht",
+        "covered": "Bereits benachrichtigt",
+        "noSteps": "Nicht benachrichtigt: {team} hat keine Schritte für {severity}",
+        "noStepsUnknown": "Nicht benachrichtigt: keine On-Call-Schritte",
+        "raiseAcknowledged": "Hochgestuft auf {severity}: bereits bestätigt",
+        "raiseAcknowledgedLater": "Hochgestuft auf {severity}: bestätigt",
+        "raiseSending": "Hochgestuft auf {severity}: wird jetzt kontaktiert",
+        "raiseSnoozed": "Hochgestuft auf {severity}: stummgeschaltet",
+        "raiseWaiting": "Hochgestuft auf {severity}: niemand kontaktiert"
       },
       "today": "Heute",
       "yesterday": "Gestern",
@@ -32326,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "On-Call alarmieren, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
-      "description": "Alarmierungen gehen an das On-Call-Team, dem der Service gehört, andernfalls an das Standardteam der Organisation. Rückgänge und Anstiege im Volumen eines Streams erscheinen auf der AutoObserve-Startseite als Befunde und alarmieren nie.",
+      "label": "On-Call benachrichtigen, wenn ein Stream stoppt oder die Fehlerrate eines Dienstes stark steigt",
+      "description": "Ruft telefonisch an (P1 oder P2), wenn alle Daten ausbleiben, eine Organisation verstummt, 3 oder mehr Streams innerhalb von 30 Minuten stoppen, ein Alarm einen gestoppten Stream verwendet oder die Fehler eines Dienstes stark steigen.",
+      "descriptionQuiet": "Ein oder zwei weitere gestoppte Streams senden eine E-Mail (P3). P2-Alarmierungen für gestoppte Streams haben ein Tageslimit, und wenn mehrere Organisationen gleichzeitig verstummen, wird niemand alarmiert.",
+      "descriptionWho": "Die On-Call-Richtlinie jedes Teams kann ändern, wie es kontaktiert wird. Alarmierungen gehen an das On-Call-Team, dem der Dienst gehört, andernfalls an das Standardteam der Organisation. Rückgänge und Anstiege im Volumen eines Streams werden auf der AutoObserve-Startseite als Erkenntnisse angezeigt und alarmieren nie.",
       "routing": "On-Call-Routing",
       "unavailable": "Die Alarmierung ist für dieses Deployment deaktiviert.",
       "denied": "{denied} {askAdmin}",
@@ -32484,8 +32534,8 @@
       "s1": "Ich durchsuche die Daten, die Sie bereits senden, und finde die Dienste darin. Ein neuer Dienst erscheint nach meiner nächsten Prüfung; Sie müssen ihn nicht hinzufügen.",
       "s2Title": "Ich lerne, was normal ist",
       "s2": "Ich lerne aus 14 Tagen Verlauf, wie viele Daten jeder Stream normalerweise sendet. Solange ein Stream diesen Verlauf nicht hat, sage ich, dass ich noch lerne, und beurteile ihn nicht.",
-      "s3Title": "Ich alarmiere nur, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
-      "s3": "Wenn ein Stream keine Daten mehr sendet oder die Fehlerrate eines Service stark ansteigt, eröffne ich einen Vorfall und alarmiere, falls die Alarmierung aktiv ist, das On-Call-Team, dem der Service gehört. Starke Rückgänge und Anstiege im Volumen eines Streams erscheinen als Befunde und alarmieren nie. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
+      "s3Title": "Ich benachrichtige On-Call nur, wenn ein Stream stoppt oder die Fehlerrate eines Dienstes stark steigt",
+      "s3": "Wenn ein Stream aufhört, Daten zu senden, oder die Fehlerrate eines Dienstes stark steigt, öffne ich einen Vorfall und benachrichtige, wenn die Alarmierung aktiviert ist, das On-Call-Team, dem der Dienst gehört. Standardmäßig wird telefonisch angerufen, wenn die Fehler stark steigen oder mehrere Streams stoppen, und bei einem oder zwei gestoppten Streams, die kein Alarm verwendet, wird eine E-Mail gesendet. Starke Rückgänge und Anstiege im Volumen eines Streams werden als Erkenntnisse angezeigt und alarmieren nie. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
       "s4Title": "Ich sage, was passiert ist",
       "s4": "Jeder Vorfall nennt, was gestoppt wurde oder bei welchem Service die Fehler gestiegen sind, und seit wann. Mit aktivierter KI-Analyse enthält er außerdem eine bestmögliche Einschätzung der Ursache.",
       "s5Title": "Sie entscheiden, was sich ändert",
@@ -35621,9 +35671,36 @@
           "unrouted": "Niemand wurde alarmiert: Kein On-Call-Team war für diesen Service zuständig und die Organisation hatte kein Standardteam.",
           "failed": "Alarmierung fehlgeschlagen: Der On-Call-Dienst hat die Alarmierung nicht angenommen. Öffnen Sie den Vorfall, um jemanden manuell zu alarmieren.",
           "pending": "On-Call wird alarmiert: Der On-Call-Dienst hat die Alarmierung noch nicht bestätigt.",
-          "budgeted": "Nicht alarmiert: Das tägliche Alarmierungslimit wurde erreicht. AutoObserve hat dieses Problem geöffnet und analysiert, ohne jemanden zu alarmieren."
+          "budgeted": "Nicht alarmiert: Das tägliche Alarmierungslimit wurde erreicht. AutoObserve hat dieses Problem geöffnet und analysiert, ohne jemanden zu alarmieren.",
+          "emailed": "{team} per E-Mail benachrichtigt",
+          "notified": "{team} benachrichtigt",
+          "someTeam": "das On-Call-Team",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} wurde bereits über diese Stopps benachrichtigt.",
+          "noSteps": "Nicht benachrichtigt: Die On-Call-Richtlinie von {team} hat keine Schritte für {severity}.",
+          "noStepsUnknown": "Nicht benachrichtigt: Die On-Call-Richtlinie hat keine Schritte für diesen Schweregrad.",
+          "raise": {
+            "sentence": "Auf {severity} hochgestuft. {what}",
+            "acknowledged": "{team} hatte bereits bestätigt, daher wurde niemand erneut kontaktiert.",
+            "acknowledgedLater": "{team} hat nach der Hochstufung bestätigt, bevor die Alarmierung versendet wurde.",
+            "sending": "{team} wird jetzt kontaktiert.",
+            "snoozedPaged": "{team} wird alarmiert, wenn die Stummschaltung endet.",
+            "snoozedEmailed": "{team} wird per E-Mail benachrichtigt, wenn die Stummschaltung endet.",
+            "snoozedNotified": "{team} wird benachrichtigt, wenn die Stummschaltung endet.",
+            "waiting": "Auf {severity} wurde niemand kontaktiert."
+          },
+          "reason": {
+            "whole_deployment": "von keinem Stream kommen Daten an.",
+            "service_errors": "die Fehlerrate ist stark gestiegen.",
+            "streams_stopped": "{count} Stream ist innerhalb von 30 Minuten gestoppt. | {count} Streams sind innerhalb von 30 Minuten gestoppt.",
+            "org_stopped": "jeder Stream in dieser Organisation ist gestoppt.",
+            "alert_uses": "ein aktivierter Alarm verwendet diesen Stream. | ein aktivierter Alarm verwendet einen dieser Streams.",
+            "alert_unknown": "es konnte nicht geprüft werden, ob ein Alarm diesen Stream verwendet. | es konnte nicht geprüft werden, ob ein Alarm diese Streams verwendet.",
+            "no_alert_uses": "ein Stream ist gestoppt und wird von keinem Alarm verwendet. | {count} Streams sind gestoppt und werden von keinem Alarm verwendet."
+          },
+          "someTeamStart": "Das On-Call-Team"
         },
-        "nextRouting": "Richten Sie das On-Call-Routing ein, damit beim nächsten Vorfall jemand alarmiert wird.",
+        "nextRouting": "Richten Sie On-Call-Routing ein, damit beim nächsten Vorfall jemand benachrichtigt wird.",
         "recoveredAt": "Wieder da um {time}.",
         "stream_silence": {
           "headline": "{count} Streams senden keine Daten mehr",

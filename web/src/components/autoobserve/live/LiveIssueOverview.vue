@@ -166,13 +166,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OCardSection>
           <OCardSection role="body" dense class="flex flex-col gap-2">
             <p
-              class="text-sm"
+              class="text-sm wrap-anywhere"
               :class="NOTICE_INK[notice.tone]"
               :data-tone="notice.tone"
               data-test="autoobserve-live-issue-page"
             >
               {{ notice.text }}
             </p>
+            <p
+              v-if="pageNote"
+              class="text-text-secondary text-xs wrap-anywhere"
+              data-test="autoobserve-live-issue-page-note"
+            >
+              {{ pageNote }}
+            </p>
+            <OButton
+              v-if="notice.coveredBy"
+              variant="ghost-primary"
+              size="xs"
+              class="self-start"
+              data-test="autoobserve-live-issue-covering"
+              @click="router.push(incidentLink(org, notice.coveredBy))"
+            >
+              {{ t("autoobserveLive.incidents.openCovering") }}
+            </OButton>
             <OButton
               v-if="notice.routing"
               variant="outline"
@@ -282,7 +299,7 @@ import AoConfidenceMeter from "./AoConfidenceMeter.vue";
 import CauseList from "./CauseList.vue";
 import NextStepLine from "./NextStepLine.vue";
 import { BLOCK_HEIGHT, securityBadge } from "./causeCopy";
-import { pageOutcomeCopy } from "./incidentsCopy";
+import { incidentLink, pageOutcomeCopy } from "./incidentsCopy";
 import IssueCheckSlot from "./IssueCheckSlot.vue";
 import IssueSignal from "./IssueSignal.vue";
 import { issueEndUs, type IssueStreamInfo, type IssueTimelineView } from "./issueModel";
@@ -301,6 +318,8 @@ const props = defineProps<{
   causeNote: I18nText | null;
   band: RcaBand | null;
   bandReason: string | null;
+  // How the severity rose, or what would still raise it.
+  pageNote: I18nText | null;
   timeline: IssueTimelineView;
   eventsFailed: boolean;
   nowMs: number;
@@ -376,6 +395,7 @@ const notice = computed<{
   tone: NoticeTone;
   icon: IconName;
   routing: boolean;
+  coveredBy?: string;
 }>(() => {
   const page = pagedFindingCopy(t, zone.value, props.item, props.nowMs).page;
   if (!page)
@@ -388,6 +408,13 @@ const notice = computed<{
     };
   const tone: NoticeTone = page.tone === "pending" ? "neutral" : page.tone;
   const title = pageOutcomeCopy(t, props.item.page)?.title ?? t("autoobserve.drawer.notification");
-  return { title, text: page.text, tone, icon: "send", routing: page.routing };
+  return {
+    title,
+    text: page.text,
+    tone,
+    icon: "send",
+    routing: page.routing,
+    coveredBy: page.coveredBy,
+  };
 });
 </script>

@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 import "@/locales";
 import { gt } from "@/types/i18n";
-import type { AutoObserveIncidentItem } from "@/services/autoobserve";
+import type { AutoObserveIncidentItem, AutoObserveRaiseState } from "@/services/autoobserve";
 import type { IncidentAlert } from "@/services/incidents";
 import type { IncidentEvent } from "@/services/incidents.queries";
 import {
@@ -31,6 +31,7 @@ import {
   issueKindLabel,
   issueMeta,
   issueNext,
+  issuePageNote,
   issueSparkMarkers,
   issueStreams,
   issueTimeline,
@@ -221,6 +222,107 @@ describe("issueTimeline", () => {
     const view = issueTimeline(gt, zone, item(), events);
     expect(view.entries).toHaveLength(TIMELINE_CAP);
     expect(view.more).toBe(1 + 12 + 1 - TIMELINE_CAP);
+  });
+});
+
+describe("a severity raise", () => {
+  const page = {
+    outcome: "paged",
+    team_id: "t",
+    team_name: "Platform",
+    severity: "P2",
+    reason: "streams_stopped",
+    streams: 3,
+    contact: "paged",
+  } as const;
+  const p3 = { ...page, severity: "P3", reason: "no_alert_uses", contact: "emailed" } as const;
+  const raise = (min: number, data: Record<string, string>) => ({
+    ...event("SeverityUpgrade", min),
+    data: { from: "P3", to: "P2", ...data },
+  });
+  const seen = (over: Partial<AutoObserveIncidentItem>, events: IncidentEvent[]) => {
+    const it = item(over);
+    return {
+      lines: issueTimeline(gt, zone, it, events).entries.map((e) => `${e.title}: ${e.detail}`),
+      note: issuePageNote(gt, zone, it, events),
+      cards: issueUnfoldCards(gt, zone, it, [], events, null)
+        .filter((c) => c.lane === null)
+        .map((c) => [c.id, c.outcome, c.detail]),
+    };
+  };
+
+  it("before any raise, the opening says who was told and what would raise it", () => {
+    const incident = { ...item().incident, severity: "P3" as const };
+    const got = seen({ page: p3, incident }, [event("Created", 1)]);
+    expect(got.lines).toContain("Incident opened: Platform was emailed.");
+    expect(got.note).toBe(
+      "It becomes P2 and notifies Platform if 3 or more streams stop within 30 minutes.",
+    );
+    expect(got.cards).toEqual([
+      ["page", "notified", "Emailed Platform (P3): 3 streams stopped and no alert uses them."],
+    ]);
+    const resolved = { ...incident, status: "resolved" as const };
+    expect(seen({ page: p3, incident: resolved }, []).note).toBeNull();
+  });
+
+  it("after it, the page belongs to the raise and the opening claims no contact", () => {
+    const got = seen({ page }, [raise(16, {}), event("Created", 1)]);
+    expect(got.lines).toContain("Incident opened: ");
+    expect(got.lines).toContain(
+      "Raised from P3 to P2: 3 streams stopped within 30 minutes. Platform was paged.",
+    );
+    expect(got.note).toBe(
+      "Opened as P3 at 4:46 PM UTC. Raised at 5:01 PM UTC, when AutoObserve found more stopped streams.",
+    );
+    expect(got.cards).toEqual([
+      ["page", "open", undefined],
+      ["raise", "paged", "Paged Platform (P2): 3 streams stopped within 30 minutes."],
+    ]);
+  });
+
+  it("a raise that contacted nobody says so, and a later page has its own row and card", () => {
+    const at = Number(raise(16, {}).timestamp);
+    const raised = (state: AutoObserveRaiseState, min: number) =>
+      seen({ page: { ...page, raise: { state, at: at + min * 60_000_000 } } }, [raise(16, {})]);
+    const reason = "Raised from P3 to P2: 3 streams stopped within 30 minutes.";
+
+    const snoozed = raised("snoozed", 0);
+    const held = "Platform will be paged when the snooze ends.";
+    expect(snoozed.lines).toContain(`${reason} ${held}`);
+    expect(snoozed.cards[1]).toEqual(["raise", "held", held]);
+
+    const sent = "Paged Platform (P2): 3 streams stopped within 30 minutes.";
+    const atOnce = raised("sent", 1);
+    expect(atOnce.lines).toContain(`${reason} Platform was paged.`);
+    expect(atOnce.cards.slice(1)).toEqual([["raise", "paged", sent]]);
+
+    const unlisted = seen({ page: { ...page, raise: { state: "sent", at } } }, [
+      event("Created", 1),
+    ]);
+    expect(unlisted.lines).toContain("Incident opened: ");
+
+    const later = raised("sent", 20);
+    expect(later.lines).toEqual(
+      expect.arrayContaining([reason, "On-call paged: Platform was paged."]),
+    );
+    expect(later.cards.slice(1)).toEqual([
+      ["raise", "open", undefined],
+      ["raise-page", "paged", sent],
+    ]);
+  });
+
+  it("a raise covered by another incident gives the reason and claims no contact", () => {
+    const got = seen({ page: { ...page, outcome: "covered" } }, [raise(16, {})]);
+    expect(got.lines).toContain("Raised from P3 to P2: 3 streams stopped within 30 minutes.");
+  });
+
+  it("another alert's raise is listed without AutoObserve's reason, and a put-back is not", () => {
+    const got = seen({ page }, [
+      raise(5, { alert_id: "a" }),
+      raise(6, { alert_id: "a", from: "P2", to: "P3" }),
+    ]);
+    expect(got.lines.filter((l) => l.startsWith("Raised"))).toEqual(["Raised from P3 to P2: "]);
+    expect(got.note).toBeNull();
   });
 });
 
