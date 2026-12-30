@@ -546,7 +546,7 @@ pub async fn list_all_orgs_with_created_at(
 }
 
 pub async fn list_orgs_by_user(user_email: &str) -> Result<Vec<Organization>, anyhow::Error> {
-    Ok(list_orgs_by_user_with_created_at(user_email)
+    Ok(list_orgs_by_user_with_created_at(user_email, false)
         .await?
         .into_iter()
         .map(|(org, _)| org)
@@ -554,12 +554,15 @@ pub async fn list_orgs_by_user(user_email: &str) -> Result<Vec<Organization>, an
 }
 
 /// Same as [`list_orgs_by_user`], paired with each org's (not the membership's) creation time.
+/// `skip_service_accounts` leaves out the orgs the user is only a service account of.
 pub async fn list_orgs_by_user_with_created_at(
     user_email: &str,
+    skip_service_accounts: bool,
 ) -> Result<Vec<(Organization, i64)>, anyhow::Error> {
     let records = db::org_users::list_orgs_by_user(user_email).await?;
     Ok(records
         .into_iter()
+        .filter(|record| !(skip_service_accounts && record.role.is_service_account()))
         .map(|record| {
             let org = Organization {
                 identifier: record.org_id,

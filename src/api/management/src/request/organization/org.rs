@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query},
     response::{IntoResponse, Response},
 };
@@ -26,7 +26,7 @@ use db::user::is_root_user;
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, try_check_permissions},
+    auth::{NativeSessionCaller, UserEmail, try_check_permissions},
     authz::unavailable,
     organization::{self, get_passcode, get_rum_token, update_passcode, update_rum_token},
     overview,
@@ -120,6 +120,7 @@ config::any_of_schema!(AdminOrganizationResponse, AdminOrganizationList);
 )]
 pub async fn organizations(
     Headers(user_email): Headers<UserEmail>,
+    native_session: Option<Extension<NativeSessionCaller>>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let user_id = user_email.user_id.as_str();
@@ -146,7 +147,11 @@ pub async fn organizations(
         };
         records
     } else {
-        let Ok(records) = organization::list_orgs_by_user_with_created_at(user_id).await else {
+        // A session is refused in an org the person is a service account of, and the UI opens the
+        // first org listed, so listing it would sign them out.
+        let skip = native_session.is_some();
+        let Ok(records) = organization::list_orgs_by_user_with_created_at(user_id, skip).await
+        else {
             return MetaHttpResponse::not_found("Something went wrong");
         };
         records
