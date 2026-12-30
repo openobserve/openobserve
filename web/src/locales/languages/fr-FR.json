@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "Astreinte",
       "onCallState": "État",
-      "onCallTeam": "Équipe notifiée",
+      "onCallTeam": "Équipe d'astreinte",
       "onCallPriority": "Priorité",
-      "onCallOpened": "Notifié",
+      "onCallOpened": "Ouvert",
       "onCallUnanswered": "Non acquitté",
       "onCallSnoozedUntil": "En pause jusqu'à",
       "onCallResolved": "Fermé",
       "onCallLadderRun": "Exécution de l'escalade",
-      "onCallAlsoPaged": "Également notifiés",
+      "onCallAlsoPaged": "Autres équipes d'astreinte",
       "onCallAckedBy": "Acquitté par",
       "openPage": "Ouvrir la page",
       "activityTab": "Activité",
@@ -31383,6 +31383,7 @@
         "opened": "J'ai ouvert un incident : {title}.",
         "paged": "J'ai notifié {team} au sujet de {title}.",
         "pagedOnCall": "J'ai notifié l'astreinte au sujet de {title}.",
+        "raised": "J'ai fait passer un incident au niveau {severity} : {title}. {what}",
         "dismissed": "{actor} a rejeté ma suggestion : {title}.",
         "accepted": "{actor} a marqué mon signalement sur {title} comme intentionnel.",
         "applied": "{actor} a appliqué ma modification à {title}.",
@@ -31390,7 +31391,9 @@
         "you": "Vous",
         "reason": "Raison : {reason}",
         "seeChange": "Voir la modification",
-        "openIssue": "Ouvrir le problème"
+        "openIssue": "Ouvrir le problème",
+        "emailed": "J'ai envoyé un e-mail à {team} au sujet de {title}.",
+        "notified": "J'ai notifié {team} au sujet de {title}."
       },
       "showMore": "Afficher {count} modification supplémentaire | Afficher {count} modifications supplémentaires",
       "whoUndone": "Annulé par {actor}",
@@ -31814,7 +31817,20 @@
         "unrouted": "Personne n'a été notifié",
         "failed": "Échec de la notification",
         "pending": "Notification pas encore confirmée",
-        "budgeted": "Non notifié"
+        "budgeted": "Non notifié",
+        "paged": "Notification envoyée à l'astreinte",
+        "emailed": "E-mail envoyé à l'astreinte",
+        "notified": "Astreinte notifiée",
+        "covered": "Déjà notifiée",
+        "noSteps": "Astreinte non notifiée",
+        "raiseAcknowledged": "Déjà pris en charge",
+        "raiseAcknowledgedLater": "Pris en charge",
+        "raiseSending": "Contact en cours",
+        "raiseSnoozed": "Mis en sourdine",
+        "raiseWaiting": "Aucun contact",
+        "mayRise": "Il passe en P2 et notifie {team} si au moins 3 flux s'arrêtent en 30 minutes.",
+        "raised": "Ouvert au niveau {from} à {opened}. Élevé à {raised}.",
+        "raisedByStreams": "Ouvert au niveau {from} à {opened}. Élevé à {raised}, lorsque AutoObserve a trouvé d'autres flux arrêtés."
       },
       "logs": {
         "title": "Voir les lignes du flux {stream} dans Logs",
@@ -31881,7 +31897,19 @@
         "by": "par {user}",
         "now": "Maintenant",
         "analyzedRuns": "Analyse terminée · {count} exécution | Analyse terminée · {count} exécutions",
-        "runsFirstLast": "première à {first}, dernière à {last}"
+        "runsFirstLast": "première à {first}, dernière à {last}",
+        "raised": "Élevé de {from} à {to}",
+        "wasPaged": "Notification envoyée à {team}.",
+        "wasEmailed": "E-mail envoyé à {team}.",
+        "wasNotified": "{team} a été prévenue.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Aucune donnée n'arrive d'aucun flux.",
+          "org_stopped": "Tous les flux de cette organisation se sont arrêtés.",
+          "streams_stopped": "{count} flux s'est arrêté en 30 minutes. | {count} flux se sont arrêtés en 30 minutes.",
+          "alert_uses": "Une alerte active utilise ce flux. | Une alerte active utilise l'un de ces flux.",
+          "alert_unknown": "Impossible de vérifier si une alerte utilise ce flux. | Impossible de vérifier si une alerte utilise ces flux."
+        }
       },
       "unfold": {
         "back": "Envoi de données rétabli",
@@ -32144,7 +32172,7 @@
       "what": {
         "coverage": "couverture",
         "suggestions": "suggestions",
-        "incidents": "constats notifiés",
+        "incidents": "incidents",
         "issues": "problèmes",
         "history": "historique"
       },
@@ -32186,12 +32214,12 @@
         "failedDesc": "Une erreur s'est produite lors du chargement. Réessayez dans un instant."
       },
       "incidents": {
-        "deniedTitle": "Vous n'avez pas l'autorisation de consulter les constats notifiés",
-        "deniedDesc": "Les constats notifiés ouvrent des incidents ; pour les consulter, vous devez avoir l'autorisation de lister les incidents de cette organisation. Demandez-la à un administrateur de l'organisation.",
-        "offDesc": "Les constats notifiés s'affichent ici une fois qu'un administrateur a activé cette fonctionnalité pour ce déploiement.",
-        "unavailableTitle": "Les constats notifiés sont temporairement indisponibles",
+        "deniedTitle": "Vous n'avez pas l'autorisation de voir les incidents",
+        "deniedDesc": "Pour les voir, il faut l'autorisation de lister les incidents dans cette organisation. Demandez-la à un administrateur de l'organisation.",
+        "offDesc": "Les incidents d'AutoObserve apparaissent ici après qu'un administrateur a activé cette fonctionnalité pour ce déploiement.",
+        "unavailableTitle": "Les incidents sont temporairement indisponibles",
         "unavailableDesc": "AutoObserve ne répond pas pour le moment. Cela se rétablit généralement en une ou deux minutes.",
-        "failedTitle": "Impossible de charger les constats notifiés",
+        "failedTitle": "Impossible de charger les incidents",
         "failedDesc": "Une erreur s'est produite lors de leur chargement. Réessayez dans un instant."
       },
       "issues": {
@@ -32224,7 +32252,7 @@
       "loaded": "Historique chargé"
     },
     "incidents": {
-      "title": "Constats notifiés",
+      "title": "Incidents",
       "pagingNote": "La notification d'astreinte est désactivée pour cette organisation, donc AutoObserve n'ouvre aucun incident.",
       "sharedFor": "{label} : {reason}",
       "finding": {
@@ -32256,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Aucune notification d'astreinte envoyée",
+        "title": "Aucun incident ouvert",
         "desc": "Lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement, l'incident et son analyse s'affichent ici."
       },
       "emptyOff": {
         "title": "Les notifications d'astreinte sont désactivées",
         "desc": "AutoObserve enregistre les constats sur les flux pour cette organisation mais n'ouvre aucun incident. Un administrateur peut activer les notifications d'astreinte."
       },
-      "loading": "Chargement des constats notifiés…",
-      "loaded": "Constats notifiés chargés",
-      "subtitleWho": "Constats ayant ouvert un incident, personnes notifiées et analyse associée.",
+      "loading": "Chargement des incidents…",
+      "loaded": "Incidents chargés",
+      "subtitleWho": "Constats à l'origine d'un incident, destinataires des notifications et analyse de l'incident.",
       "routing": "Configurer le routage d'astreinte",
       "started": "Démarré {when}",
-      "openedLater": "Incident ouvert {gap} plus tard"
+      "openedLater": "Incident ouvert {gap} plus tard",
+      "openCovering": "Ouvrir l'autre incident"
     },
     "issues": {
       "searchPlaceholder": "Rechercher ce qui s'est passé ou un flux",
@@ -32293,7 +32322,15 @@
         "unrouted": "Personne n'a été notifié",
         "failed": "Échec de la notification",
         "pending": "Pas encore confirmé",
-        "budgeted": "Non notifié : limite quotidienne de notifications atteinte"
+        "budgeted": "Non notifié : limite quotidienne de notifications atteinte",
+        "covered": "Déjà notifié",
+        "noSteps": "Non notifié : {team} n'a aucune étape {severity}",
+        "noStepsUnknown": "Non notifié : aucune étape d'astreinte",
+        "raiseAcknowledged": "Élevé à {severity} : déjà acquitté",
+        "raiseAcknowledgedLater": "Élevé à {severity} : acquitté",
+        "raiseSending": "Élevé à {severity} : contact en cours",
+        "raiseSnoozed": "Élevé à {severity} : mis en sourdine",
+        "raiseWaiting": "Élevé à {severity} : personne n'a été contacté"
       },
       "today": "Aujourd'hui",
       "yesterday": "Hier",
@@ -32338,7 +32375,9 @@
     "paging": {
       "title": "Notifications d'astreinte",
       "label": "Notifier l'astreinte lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
-      "description": "Les notifications sont envoyées à l'équipe d'astreinte responsable du service, ou sinon à l'équipe par défaut de l'organisation. Les baisses et hausses du volume d'un flux s'affichent comme des constats sur l'accueil AutoObserve et ne déclenchent jamais de notification.",
+      "description": "Appelle le téléphone (P1 ou P2) lorsque toutes les données s'arrêtent, qu'une organisation devient silencieuse, que 3 flux ou plus s'arrêtent en 30 minutes, qu'une alerte utilise un flux arrêté ou que les erreurs d'un service augmentent fortement.",
+      "descriptionQuiet": "Un ou deux autres flux arrêtés envoient un e-mail (P3). Les notifications P2 pour les flux arrêtés ont une limite quotidienne, et plusieurs organisations qui deviennent silencieuses en même temps ne notifient personne.",
+      "descriptionWho": "La politique d'astreinte de chaque équipe peut modifier la façon dont elle est contactée. Les notifications sont envoyées à l'équipe d'astreinte qui possède le service, sinon à l'équipe par défaut de l'organisation. Les baisses et hausses du volume d'un flux s'affichent comme constats sur l'accueil AutoObserve et ne notifient jamais.",
       "routing": "Routage des astreintes",
       "unavailable": "La notification d'astreinte est désactivée pour ce déploiement.",
       "denied": "{denied} {askAdmin}",
@@ -32495,8 +32534,8 @@
       "s1": "J'examine les données que vous envoyez déjà et j'y trouve les services. Un nouveau service apparaît après ma prochaine vérification ; vous n'avez pas besoin de l'ajouter.",
       "s2Title": "J'apprends ce qui est normal",
       "s2": "J'apprends combien de données chaque flux envoie normalement, à partir de 14 jours de son historique. Tant qu'un flux n'a pas cet historique, j'indique qu'il est encore en apprentissage et je ne le juge pas.",
-      "s3Title": "Je n'envoie une notification que lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
-      "s3": "Lorsqu'un flux cesse d'envoyer des données ou que le taux d'erreur d'un service augmente fortement, j'ouvre un incident et, si les notifications sont activées, j'envoie une notification à l'équipe d'astreinte qui possède le service. Les fortes baisses et hausses du volume d'un flux s'affichent comme des constats et ne déclenchent jamais de notification. Les éléments moins importants attendent le résumé quotidien.",
+      "s3Title": "Je notifie l'astreinte uniquement lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
+      "s3": "Lorsqu'un flux cesse d'envoyer des données ou que le taux d'erreur d'un service augmente fortement, j'ouvre un incident et, si les notifications sont activées, je notifie l'équipe d'astreinte qui possède le service. Par défaut, une forte hausse des erreurs ou l'arrêt de plusieurs flux déclenche un appel téléphonique, et un ou deux flux arrêtés qu'aucune alerte n'utilise envoient un e-mail. Les baisses et hausses marquées du volume d'un flux s'affichent comme constats et ne notifient jamais. Les éléments moins importants attendent le récapitulatif quotidien.",
       "s4Title": "Je dis ce qui s'est passé",
       "s4": "Chaque incident indique ce qui s'est arrêté ou quel service a vu ses erreurs augmenter, et depuis quand. Avec l'analyse IA activée, il contient aussi la meilleure interprétation de la cause.",
       "s5Title": "Vous décidez de ce qui change",
@@ -35632,7 +35671,34 @@
           "unrouted": "Personne n'a été notifié : aucune équipe d'astreinte n'était responsable de ce service et l'organisation n'avait pas d'équipe par défaut.",
           "failed": "Échec de la notification : le service d'astreinte n'a pas accepté la notification. Ouvrez l'incident pour notifier quelqu'un manuellement.",
           "pending": "Notification d'astreinte : le service d'astreinte n'a pas encore confirmé la notification.",
-          "budgeted": "Aucune notification envoyée : la limite quotidienne de notifications a été atteinte. AutoObserve a ouvert et analysé ce problème sans notifier personne."
+          "budgeted": "Aucune notification envoyée : la limite quotidienne de notifications a été atteinte. AutoObserve a ouvert et analysé ce problème sans notifier personne.",
+          "emailed": "E-mail envoyé à {team}",
+          "notified": "Notification à {team}",
+          "someTeam": "l'équipe d'astreinte",
+          "withReason": "{who} ({severity}) : {reason}",
+          "covered": "{team} avait déjà reçu une notification pour ces arrêts.",
+          "noSteps": "Non notifié : la politique d'astreinte de {team} ne comporte aucune étape pour {severity}.",
+          "noStepsUnknown": "Non notifié : la politique d'astreinte ne comporte aucune étape pour cette sévérité.",
+          "raise": {
+            "sentence": "Élevé à {severity}. {what}",
+            "acknowledged": "{team} avait déjà acquitté, personne n'a donc été recontacté.",
+            "acknowledgedLater": "{team} a acquitté après l'élévation de la sévérité, avant l'envoi de sa notification.",
+            "sending": "Contact en cours avec {team}.",
+            "snoozedPaged": "{team} recevra une notification lorsque la mise en sourdine prendra fin.",
+            "snoozedEmailed": "Un e-mail sera envoyé à {team} lorsque la mise en sourdine prendra fin.",
+            "snoozedNotified": "{team} recevra une notification lorsque la mise en sourdine prendra fin.",
+            "waiting": "Personne n'a été contacté pour la sévérité {severity}."
+          },
+          "reason": {
+            "whole_deployment": "aucune donnée n'arrive d'aucun flux.",
+            "service_errors": "le taux d'erreur a fortement augmenté.",
+            "streams_stopped": "{count} flux s'est arrêté en 30 minutes. | {count} flux se sont arrêtés en 30 minutes.",
+            "org_stopped": "tous les flux de cette organisation se sont arrêtés.",
+            "alert_uses": "une alerte activée utilise ce flux. | une alerte activée utilise l'un de ces flux.",
+            "alert_unknown": "impossible de vérifier si une alerte utilise ce flux. | impossible de vérifier si une alerte utilise ces flux.",
+            "no_alert_uses": "un flux s'est arrêté et aucune alerte ne l'utilise. | {count} flux se sont arrêtés et aucune alerte ne les utilise."
+          },
+          "someTeamStart": "L'équipe d'astreinte"
         },
         "nextRouting": "Configurez le routage d'astreinte pour que le prochain incident notifie quelqu'un.",
         "recoveredAt": "Rétabli à {time}.",

@@ -8607,7 +8607,12 @@
     "typeText": "文字",
     "sectionValueFormatting": "數值格式化",
     "sectionFieldType": "欄位類型",
-    "configSectionFieldOverridesAliases": ["欄位覆寫", "覆寫設定", "覆寫", "欄位格式化"],
+    "configSectionFieldOverridesAliases": [
+      "欄位覆寫",
+      "覆寫設定",
+      "覆寫",
+      "欄位格式化"
+    ],
     "sectionAlignment": "對齊",
     "alignLeft": "靠左",
     "alignCenter": "置中",
@@ -12817,14 +12822,14 @@
     "incidents": {
       "onCall": "值班",
       "onCallState": "狀態",
-      "onCallTeam": "被呼叫團隊",
+      "onCallTeam": "值班團隊",
       "onCallPriority": "優先順序",
-      "onCallOpened": "已呼叫",
+      "onCallOpened": "已開啟",
       "onCallUnanswered": "尚未確認",
       "onCallSnoozedUntil": "延後至",
       "onCallResolved": "已關閉",
       "onCallLadderRun": "階梯執行",
-      "onCallAlsoPaged": "同時呼叫",
+      "onCallAlsoPaged": "其他值班團隊",
       "onCallAckedBy": "確認者",
       "openPage": "進行中的呼叫",
       "activityTab": "活動",
@@ -19113,11 +19118,11 @@
     "backToTraces": "返回追蹤",
     "traceNotFoundState": {
       "title": "找不到追蹤",
-      "description": "在此串流與時間範圍內找不到追蹤 {traceId} 的 Span。"
+      "description": "在此串流和時間範圍內找不到追蹤 {traceId} 的 Span。"
     },
     "traceLoadErrorState": {
       "title": "無法載入此追蹤",
-      "description": "載入追蹤 {traceId} 時發生問題。請稍後再試。"
+      "description": "載入追蹤 {traceId} 時發生錯誤。請稍後再試。"
     },
     "loadingTrace": "載入中...",
     "traceId": "Trace ID",
@@ -19150,7 +19155,7 @@
     "applyAndSearchNotEquals": "套用並搜尋（不等於）",
     "timestamp": "時間戳記",
     "noErrorPresent": "此 span 無錯誤",
-    "noErrorMessageRecorded": "此 Span 未記錄錯誤訊息",
+    "noErrorMessageRecorded": "此 Span 未記錄任何錯誤訊息",
     "noEventsPresent": "此 Span 沒有事件",
     "noLinksPresent": "此 Span 沒有連結",
     "loadingTraceDag": "正在載入追蹤 DAG...",
@@ -31270,7 +31275,7 @@
       "leads": {
         "coverage": "當服務應監看的訊號沒有警示時，AutoObserve 會怎麼做。",
         "alerts": "當警示的設定使其過度觸發或毫無聲息時，AutoObserve 會怎麼做。",
-        "investigation": "當受監控的串流停止或服務的錯誤率急遽上升時通知哪位值班人員，以及事件如何進行分析。",
+        "investigation": "當受監控的串流停止或服務的錯誤率急劇上升時會通知誰，以及事件的分析方式。",
         "channels": "AutoObserve 在哪裡告訴你它發現了什麼。"
       },
       "modes": {
@@ -31378,6 +31383,7 @@
         "opened": "我開啟了一個事件：{title}。",
         "paged": "我就 {title} 向 {team} 發出值班通知。",
         "pagedOnCall": "我就 {title} 向值班人員發出通知。",
+        "raised": "我已將事件提升至 {severity}：{title}。{what}",
         "dismissed": "{actor} 已忽略我的建議：{title}。",
         "accepted": "{actor} 已將我對 {title} 的報表標記為預期。",
         "applied": "{actor} 已套用我對 {title} 的變更。",
@@ -31385,7 +31391,9 @@
         "you": "您",
         "reason": "原因：{reason}",
         "seeChange": "查看變更",
-        "openIssue": "開啟問題"
+        "openIssue": "開啟問題",
+        "emailed": "我已就 {title} 以電子郵件通知 {team}。",
+        "notified": "我已就 {title} 通知 {team}。"
       },
       "showMore": "顯示另外 {count} 項變更 | 顯示另外 {count} 項變更",
       "whoUndone": "已由 {actor} 復原",
@@ -31809,7 +31817,20 @@
         "unrouted": "沒有人收到值班通知",
         "failed": "值班通知失敗",
         "pending": "值班通知尚未確認",
-        "budgeted": "未通知值班人員"
+        "budgeted": "未通知值班人員",
+        "paged": "已呼叫值班人員",
+        "emailed": "已寄送電子郵件給值班人員",
+        "notified": "已通知值班人員",
+        "covered": "已通知",
+        "noSteps": "未通知值班人員",
+        "raiseAcknowledged": "已確認",
+        "raiseAcknowledgedLater": "已確認",
+        "raiseSending": "正在聯絡",
+        "raiseSnoozed": "已延後",
+        "raiseWaiting": "尚未聯絡任何人",
+        "mayRise": "若 30 分鐘內有 3 個或以上串流停止，就會變成 P2 並通知 {team}。",
+        "raised": "已於 {opened} 以 {from} 開啟。已於 {raised} 提升。",
+        "raisedByStreams": "已於 {opened} 以 {from} 開啟。已於 {raised} 提升，當時 AutoObserve 發現更多已停止的串流。"
       },
       "logs": {
         "title": "在日誌中查看 {stream} 的資料列",
@@ -31876,7 +31897,19 @@
         "by": "由 {user}",
         "now": "現在",
         "analyzedRuns": "分析完成 · {count} 次執行 | 分析完成 · {count} 次執行",
-        "runsFirstLast": "首次於 {first}，最後於 {last}"
+        "runsFirstLast": "首次於 {first}，最後於 {last}",
+        "raised": "已從 {from} 提升至 {to}",
+        "wasPaged": "已呼叫 {team}。",
+        "wasEmailed": "已寄送電子郵件給 {team}。",
+        "wasNotified": "已通知 {team}。",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "所有串流都沒有資料傳入。",
+          "org_stopped": "此組織中的每個串流都已停止。",
+          "streams_stopped": "30 分鐘內有 {count} 個串流停止。 | 30 分鐘內有 {count} 個串流停止。",
+          "alert_uses": "有已啟用的警示使用此串流。 | 有已啟用的警示使用這些串流之一。",
+          "alert_unknown": "無法檢查是否有警示使用此串流。 | 無法檢查是否有警示使用這些串流。"
+        }
       },
       "unfold": {
         "back": "重新傳送資料",
@@ -32139,7 +32172,7 @@
       "what": {
         "coverage": "涵蓋範圍",
         "suggestions": "建議",
-        "incidents": "已傳送通知的發現",
+        "incidents": "事件",
         "issues": "問題",
         "history": "歷史記錄"
       },
@@ -32181,12 +32214,12 @@
         "failedDesc": "載入時發生錯誤。請稍後再試。"
       },
       "incidents": {
-        "deniedTitle": "您沒有權限查看觸發值班的發現",
-        "deniedDesc": "觸發值班的發現會開啟事件，因此查看這些發現需要在此組織中列出事件的權限。請向組織管理員申請。",
-        "offDesc": "管理員為此部署開啟後，觸發值班的發現就會顯示在這裡。",
-        "unavailableTitle": "觸發值班的發現暫時無法使用",
+        "deniedTitle": "您沒有權限查看事件",
+        "deniedDesc": "查看事件需要此組織中的事件列出權限。請向組織管理員申請。",
+        "offDesc": "管理員為此部署開啟後，AutoObserve 的事件就會顯示在這裡。",
+        "unavailableTitle": "事件暫時無法使用",
         "unavailableDesc": "AutoObserve 目前沒有回應。這通常會在一、兩分鐘內恢復。",
-        "failedTitle": "無法載入觸發值班的發現",
+        "failedTitle": "無法載入事件",
         "failedDesc": "載入時發生錯誤。請稍後再試。"
       },
       "issues": {
@@ -32219,7 +32252,7 @@
       "loaded": "歷史記錄已載入"
     },
     "incidents": {
-      "title": "觸發值班的發現",
+      "title": "事件",
       "pagingNote": "此組織已關閉值班通知，因此 AutoObserve 不會開啟任何事件。",
       "sharedFor": "{label}：{reason}",
       "finding": {
@@ -32251,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "尚未通知任何值班人員",
+        "title": "尚未開啟任何事件",
         "desc": "當串流停止或服務的錯誤率急遽上升時，其事件與分析會顯示於此。"
       },
       "emptyOff": {
         "title": "值班通知已關閉",
         "desc": "AutoObserve 會為此組織記錄串流偵測結果，但不會建立事件。管理員會開啟值班通知。"
       },
-      "loading": "正在載入已發出值班通知的偵測結果…",
-      "loaded": "已載入已發出值班通知的偵測結果",
-      "subtitleWho": "引發事件的發現項目、被呼叫的人員及其分析。",
+      "loading": "正在載入事件…",
+      "loaded": "事件已載入",
+      "subtitleWho": "開啟事件的發現、通知對象及其分析。",
       "routing": "設定值班路由",
       "started": "開始於 {when}",
-      "openedLater": "事件於 {gap} 後開啟"
+      "openedLater": "事件於 {gap} 後開啟",
+      "openCovering": "開啟另一事件"
     },
     "issues": {
       "searchPlaceholder": "搜尋發生的事或串流",
@@ -32274,7 +32308,7 @@
         "stream": "串流",
         "opened": "開始時間",
         "analysis": "分析",
-        "page": "值班通知對象"
+        "page": "通知對象"
       },
       "count": "沒有事件 | {count} 個事件 | {count} 個事件",
       "capNote": "顯示最新的 {count} 個事件。縮小範圍以查看較舊的事件。",
@@ -32288,7 +32322,15 @@
         "unrouted": "未通知任何人",
         "failed": "值班通知失敗",
         "pending": "尚未確認",
-        "budgeted": "未通知值班人員：已達每日通知上限"
+        "budgeted": "未通知值班人員：已達每日通知上限",
+        "covered": "已通知",
+        "noSteps": "未通知：{team} 沒有 {severity} 步驟",
+        "noStepsUnknown": "未通知：沒有值班步驟",
+        "raiseAcknowledged": "已提升至 {severity}：已接手",
+        "raiseAcknowledgedLater": "已提升至 {severity}：已接手",
+        "raiseSending": "已提升至 {severity}：正在聯絡",
+        "raiseSnoozed": "已提升至 {severity}：已暫停通知",
+        "raiseWaiting": "已提升至 {severity}：未聯絡任何人"
       },
       "today": "今天",
       "yesterday": "昨天",
@@ -32332,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "當串流停止或服務的錯誤率急遽上升時通知值班人員",
-      "description": "通知會發送給負責該服務的值班團隊，否則發送給組織的預設團隊。串流量的下降與上升會作為發現項目顯示在 AutoObserve 首頁，絕不會發出通知。",
+      "label": "當串流停止或服務錯誤率急劇上升時通知值班人員",
+      "description": "當所有資料停止、一個組織完全沒有資料、30 分鐘內有 3 個以上串流停止、警示使用了已停止的串流，或服務錯誤急劇上升時，會撥打電話（P1 或 P2）。",
+      "descriptionQuiet": "另外一或兩個停止的串流會寄送電子郵件（P3）。針對串流停止的 P2 呼叫有每日上限，而多個組織同時沒有資料時不會呼叫任何人。",
+      "descriptionWho": "每個團隊的值班政策可以改變其聯絡方式。呼叫通知會送往擁有該服務的值班團隊，否則送往組織的預設團隊。串流量下降和上升會在 AutoObserve 首頁顯示為發現項目，且絕不會發出呼叫。",
       "routing": "值班路由",
       "unavailable": "此部署已關閉呼叫功能。",
       "denied": "{denied} {askAdmin}",
@@ -32490,8 +32534,8 @@
       "s1": "我會檢查你已傳送的資料，並從中找出服務。新服務會在我下次檢查後出現；你不需要手動新增。",
       "s2Title": "我會學習正常狀態",
       "s2": "我會從每個串流 14 天的歷史記錄，學習它平常傳送多少資料。在串流累積到這段歷史記錄之前，我會標示仍在學習中，且不會對它做出判斷。",
-      "s3Title": "我只會在串流停止或服務的錯誤率急遽上升時發出通知",
-      "s3": "當串流停止傳送資料或服務的錯誤率急遽上升時，我會開啟事件，若已啟用通知，則通知負責該服務的值班團隊。串流量的急遽下降與上升會顯示為發現項目，絕不會發出通知。較小的事情會留待每日摘要。",
+      "s3Title": "我只會在串流停止或服務錯誤率急劇上升時通知值班人員",
+      "s3": "當串流停止傳送資料或服務的錯誤率急劇上升時，我會建立事件，並在已啟用呼叫時通知擁有該服務的值班團隊。預設情況下，錯誤急劇上升或數個串流停止會撥打電話，而一或兩個沒有警示使用的已停止串流會寄送電子郵件。串流量急劇下降和上升會顯示為發現項目，且絕不會發出呼叫。較小的事項會等到每日摘要。",
       "s4Title": "我會說明發生了什麼事",
       "s4": "每個事件都會說明什麼停止了或哪個服務的錯誤上升，以及從何時開始。開啟 AI 分析後，還會附上對原因的最佳解讀。",
       "s5Title": "由你決定要變更什麼",
@@ -35627,7 +35671,34 @@
           "unrouted": "未通知任何人：沒有值班團隊負責此服務，且組織沒有預設團隊。",
           "failed": "呼叫失敗：值班服務未接受此呼叫。請開啟事件手動呼叫人員。",
           "pending": "正在傳呼值班：值班服務尚未確認此傳呼。",
-          "budgeted": "未發出值班通知：已達每日值班通知上限。AutoObserve 已開立並分析此問題，未向任何人發出值班通知。"
+          "budgeted": "未發出值班通知：已達每日值班通知上限。AutoObserve 已開立並分析此問題，未向任何人發出值班通知。",
+          "emailed": "已寄送電子郵件給 {team}",
+          "notified": "已通知 {team}",
+          "someTeam": "值班團隊",
+          "withReason": "{who}（{severity}）：{reason}",
+          "covered": "{team} 已收到關於這些停止情況的通知。",
+          "noSteps": "未通知：{team} 的值班政策沒有 {severity} 的步驟。",
+          "noStepsUnknown": "未通知：值班政策沒有此嚴重程度的步驟。",
+          "raise": {
+            "sentence": "已提升至 {severity}。{what}",
+            "acknowledged": "{team} 已經接手，因此未再次聯絡任何人。",
+            "acknowledgedLater": "{team} 在提升後、呼叫通知發出前接手了。",
+            "sending": "正在聯絡 {team}。",
+            "snoozedPaged": "暫停通知結束時，將會呼叫 {team}。",
+            "snoozedEmailed": "暫停通知結束時，將會寄送電子郵件給 {team}。",
+            "snoozedNotified": "暫停通知結束時，將會通知 {team}。",
+            "waiting": "在 {severity} 層級尚未聯絡任何人。"
+          },
+          "reason": {
+            "whole_deployment": "沒有任何串流傳入資料。",
+            "service_errors": "錯誤率急劇上升。",
+            "streams_stopped": "{count} 個串流在 30 分鐘內停止。 | {count} 個串流在 30 分鐘內停止。",
+            "org_stopped": "此組織中的每個串流都已停止。",
+            "alert_uses": "已啟用的警示使用了此串流。 | 已啟用的警示使用了此串流。",
+            "alert_unknown": "無法檢查是否有警示使用此串流。 | 無法檢查是否有警示使用此串流。",
+            "no_alert_uses": "一個串流停止，且沒有警示使用它。 | {count} 個串流停止，且沒有警示使用它們。"
+          },
+          "someTeamStart": "值班團隊"
         },
         "nextRouting": "設定值班路由，讓下一個事件能通知到人。",
         "recoveredAt": "已於 {time} 恢復。",

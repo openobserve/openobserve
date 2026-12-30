@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "De guardia",
       "onCallState": "Estado",
-      "onCallTeam": "Equipo avisado",
+      "onCallTeam": "Equipo de guardia",
       "onCallPriority": "Prioridad",
-      "onCallOpened": "Avisado",
+      "onCallOpened": "Abierto",
       "onCallUnanswered": "No reconocido",
       "onCallSnoozedUntil": "Pospuesto hasta",
       "onCallResolved": "Cerrado",
       "onCallLadderRun": "Escalera ejecutada",
-      "onCallAlsoPaged": "También avisado",
+      "onCallAlsoPaged": "Otros equipos de guardia",
       "onCallAckedBy": "Reconocido por",
       "openPage": "Abrir aviso",
       "activityTab": "Actividad",
@@ -31275,7 +31275,7 @@
       "leads": {
         "coverage": "Qué hace AutoObserve cuando un servicio no tiene ninguna alerta para una señal que debería vigilar.",
         "alerts": "Qué hace AutoObserve cuando la configuración de una alerta la vuelve ruidosa o silenciosa.",
-        "investigation": "A quién se avisa cuando un stream vigilado se detiene o la tasa de error de un servicio aumenta bruscamente, y cómo se analizan los incidentes.",
+        "investigation": "A quién se notifica cuando un stream supervisado se detiene o la tasa de errores de un servicio sube bruscamente, y cómo se analizan los incidentes.",
         "channels": "Dónde te informa AutoObserve de lo que ha encontrado."
       },
       "modes": {
@@ -31383,6 +31383,7 @@
         "opened": "Abrí un incidente: {title}.",
         "paged": "Avisé a {team} sobre {title}.",
         "pagedOnCall": "Avisé al equipo de guardia sobre {title}.",
+        "raised": "He abierto un incidente con severidad {severity}: {title}. {what}",
         "dismissed": "{actor} descartó mi sugerencia: {title}.",
         "accepted": "{actor} marcó mi informe sobre {title} como comportamiento previsto.",
         "applied": "{actor} aplicó mi cambio a {title}.",
@@ -31390,7 +31391,9 @@
         "you": "Tú",
         "reason": "Motivo: {reason}",
         "seeChange": "Ver el cambio",
-        "openIssue": "Abrir incidencia"
+        "openIssue": "Abrir incidencia",
+        "emailed": "Envié un correo a {team} sobre {title}.",
+        "notified": "Notifiqué a {team} sobre {title}."
       },
       "showMore": "Mostrar {count} cambio más | Mostrar {count} cambios más",
       "whoUndone": "Deshecho por {actor}",
@@ -31814,7 +31817,20 @@
         "unrouted": "No se avisó a nadie",
         "failed": "Error al avisar",
         "pending": "Aviso aún sin confirmar",
-        "budgeted": "Sin aviso"
+        "budgeted": "Sin aviso",
+        "paged": "Guardia avisada",
+        "emailed": "Correo a guardia",
+        "notified": "Guardia notificada",
+        "covered": "Ya notificado",
+        "noSteps": "Guardia no notificada",
+        "raiseAcknowledged": "Ya reconocido",
+        "raiseAcknowledgedLater": "Reconocido",
+        "raiseSending": "Contactando ahora",
+        "raiseSnoozed": "Silenciado",
+        "raiseWaiting": "Nadie contactado",
+        "mayRise": "Pasa a P2 y notifica a {team} si se detienen 3 o más streams en 30 minutos.",
+        "raised": "Abierto como {from} a las {opened}. Elevado a las {raised}.",
+        "raisedByStreams": "Abierto como {from} a las {opened}. Elevado a las {raised}, cuando AutoObserve encontró más streams detenidos."
       },
       "logs": {
         "title": "Ver las filas de {stream} en Logs",
@@ -31881,7 +31897,19 @@
         "by": "por {user}",
         "now": "Ahora",
         "analyzedRuns": "Análisis finalizado · {count} ejecución | Análisis finalizado · {count} ejecuciones",
-        "runsFirstLast": "primera: {first}, última: {last}"
+        "runsFirstLast": "primera: {first}, última: {last}",
+        "raised": "Elevado de {from} a {to}",
+        "wasPaged": "Se avisó a {team}.",
+        "wasEmailed": "Se envió un correo a {team}.",
+        "wasNotified": "Se notificó a {team}.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "No llegan datos de ningún stream.",
+          "org_stopped": "Todos los streams de esta organización se detuvieron.",
+          "streams_stopped": "{count} stream se detuvo en 30 minutos. | {count} streams se detuvieron en 30 minutos.",
+          "alert_uses": "Una alerta habilitada usa este stream. | Una alerta habilitada usa uno de estos streams.",
+          "alert_unknown": "No se pudo comprobar si una alerta usa este stream. | No se pudo comprobar si una alerta usa estos streams."
+        }
       },
       "unfold": {
         "back": "Vuelve a enviar datos",
@@ -32144,7 +32172,7 @@
       "what": {
         "coverage": "cobertura",
         "suggestions": "sugerencias",
-        "incidents": "hallazgos notificados",
+        "incidents": "incidentes",
         "issues": "problemas",
         "history": "historial"
       },
@@ -32186,12 +32214,12 @@
         "failedDesc": "Algo salió mal al cargarlo. Inténtalo de nuevo en un momento."
       },
       "incidents": {
-        "deniedTitle": "No tienes permiso para ver los hallazgos con aviso",
-        "deniedDesc": "Los hallazgos con aviso abren incidentes, por lo que para verlos se necesita permiso para enumerar incidentes en esta organización. Pídeselo a un administrador de la organización.",
-        "offDesc": "Los hallazgos con aviso aparecen aquí después de que un administrador lo active para esta implementación.",
-        "unavailableTitle": "Los hallazgos con aviso no están disponibles temporalmente",
+        "deniedTitle": "No tienes permiso para ver incidentes",
+        "deniedDesc": "Para verlos necesitas permiso para listar incidentes en esta organización. Pídeselo a un administrador de la organización.",
+        "offDesc": "Los incidentes de AutoObserve aparecen aquí después de que un administrador lo active para esta implementación.",
+        "unavailableTitle": "Los incidentes no están disponibles temporalmente",
         "unavailableDesc": "AutoObserve no responde en este momento. Normalmente se resuelve en uno o dos minutos.",
-        "failedTitle": "No se pudieron cargar los hallazgos con aviso",
+        "failedTitle": "No se pudieron cargar los incidentes",
         "failedDesc": "Algo salió mal al cargarlos. Inténtalo de nuevo en un momento."
       },
       "issues": {
@@ -32224,7 +32252,7 @@
       "loaded": "Historial cargado"
     },
     "incidents": {
-      "title": "Hallazgos con aviso",
+      "title": "Incidentes",
       "pagingNote": "El sistema de avisos está desactivado para esta organización, por lo que AutoObserve no abre incidentes.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32256,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "No se ha avisado a nadie",
+        "title": "No se han abierto incidentes",
         "desc": "Cuando un stream se detiene o la tasa de error de un servicio aumenta bruscamente, aquí aparecen el incidente y el análisis correspondientes."
       },
       "emptyOff": {
         "title": "Los avisos están desactivados",
         "desc": "AutoObserve registra los hallazgos de los streams de esta organización, pero no abre incidentes. Un administrador activa los avisos."
       },
-      "loading": "Cargando hallazgos con aviso…",
-      "loaded": "Hallazgos con aviso cargados",
-      "subtitleWho": "Hallazgos que abrieron un incidente, a quién se avisó y su análisis.",
+      "loading": "Cargando incidentes…",
+      "loaded": "Incidentes cargados",
+      "subtitleWho": "Hallazgos que abrieron un incidente, a quién se notificó y su análisis.",
       "routing": "Configurar el enrutamiento de guardia",
       "started": "Iniciado {when}",
-      "openedLater": "El incidente se abrió {gap} después"
+      "openedLater": "El incidente se abrió {gap} después",
+      "openCovering": "Abrir el otro incidente"
     },
     "issues": {
       "searchPlaceholder": "Buscar qué ocurrió o un stream",
@@ -32279,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Inicio",
         "analysis": "Análisis",
-        "page": "A quién se avisó"
+        "page": "A quién se notificó"
       },
       "count": "Sin incidencias | {count} incidencia | {count} incidencias",
       "capNote": "Se muestran las {count} incidencias más recientes. Acota el intervalo para ver las más antiguas.",
@@ -32293,7 +32322,15 @@
         "unrouted": "No se avisó a nadie",
         "failed": "Error al avisar",
         "pending": "Aún sin confirmar",
-        "budgeted": "Sin aviso: se alcanzó el límite diario de avisos"
+        "budgeted": "Sin aviso: se alcanzó el límite diario de avisos",
+        "covered": "Ya notificado",
+        "noSteps": "No se notificó: {team} no tiene pasos para {severity}",
+        "noStepsUnknown": "No se notificó: no hay pasos de guardia",
+        "raiseAcknowledged": "Elevado a {severity}: ya confirmado",
+        "raiseAcknowledgedLater": "Elevado a {severity}: confirmado",
+        "raiseSending": "Elevado a {severity}: contactando ahora",
+        "raiseSnoozed": "Elevado a {severity}: en pausa",
+        "raiseWaiting": "Elevado a {severity}: no se contactó a nadie"
       },
       "today": "Hoy",
       "yesterday": "Ayer",
@@ -32337,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Avisar al equipo de guardia cuando un stream se detiene o la tasa de error de un servicio aumenta bruscamente",
-      "description": "Los avisos se envían al equipo de guardia propietario del servicio; en caso contrario, al equipo predeterminado de la organización. Las caídas y subidas en el volumen de un stream se muestran en la página de inicio de AutoObserve como hallazgos y nunca generan avisos.",
+      "label": "Avisar a guardia cuando un stream se detiene o la tasa de errores de un servicio sube bruscamente",
+      "description": "Llama al teléfono (P1 o P2) cuando todos los datos se detienen, una organización se queda en silencio, se detienen 3 o más streams en 30 minutos, una alerta usa un stream detenido o los errores de un servicio aumentan bruscamente.",
+      "descriptionQuiet": "Uno o dos streams detenidos adicionales envían un correo electrónico (P3). Los avisos P2 por streams detenidos tienen un límite diario, y varias organizaciones que se quedan en silencio a la vez no avisan a nadie.",
+      "descriptionWho": "La política de guardia de cada equipo puede cambiar cómo se contacta con él. Los avisos van al equipo de guardia que posee el servicio o, en su defecto, al equipo predeterminado de la organización. Las caídas y subidas del volumen de un stream se muestran en el inicio de AutoObserve como hallazgos y nunca avisan.",
       "routing": "Enrutamiento de guardia",
       "unavailable": "Los avisos a guardia están desactivados en esta implementación.",
       "denied": "{denied} {askAdmin}",
@@ -32495,8 +32534,8 @@
       "s1": "Reviso los datos que ya envías y encuentro los servicios que hay en ellos. Un servicio nuevo aparece después de mi siguiente comprobación; no necesitas añadirlo.",
       "s2Title": "Aprendo cómo es lo normal",
       "s2": "Aprendo qué volumen de datos envía normalmente cada stream a partir de 14 días de su historial. Hasta que un stream tenga ese historial, indico que todavía está aprendiendo y no lo juzgo.",
-      "s3Title": "Solo aviso cuando un stream se detiene o la tasa de error de un servicio aumenta bruscamente",
-      "s3": "Cuando un stream deja de enviar datos o la tasa de error de un servicio aumenta bruscamente, abro un incidente y, si los avisos están activados, envío un aviso al equipo de guardia propietario del servicio. Las caídas y subidas pronunciadas en el volumen de un stream se muestran como hallazgos y nunca generan avisos. Las incidencias menores esperan al resumen diario.",
+      "s3Title": "Solo aviso a guardia cuando un stream se detiene o la tasa de errores de un servicio sube bruscamente",
+      "s3": "Cuando un stream deja de enviar datos o la tasa de errores de un servicio sube bruscamente, abro un incidente y, si los avisos están activados, notifico al equipo de guardia propietario del servicio. De forma predeterminada, un aumento brusco de errores o que se detengan varios streams llama al teléfono, y uno o dos streams detenidos que ninguna alerta usa envían correo electrónico. Las caídas y subidas bruscas del volumen de un stream se muestran como hallazgos y nunca avisan. Lo de menor importancia espera al resumen diario.",
       "s4Title": "Explico qué pasó",
       "s4": "Cada incidente indica qué se detuvo o en qué servicio aumentaron los errores y desde cuándo. Con el análisis de IA activado, también incluye la mejor interpretación de por qué.",
       "s5Title": "Tú decides qué cambia",
@@ -35632,9 +35671,36 @@
           "unrouted": "No se avisó a nadie: ningún equipo de guardia tenía asignado este servicio y la organización no tenía un equipo predeterminado.",
           "failed": "El aviso ha fallado: el servicio de guardia no aceptó el aviso. Abre el incidente para avisar a alguien manualmente.",
           "pending": "Avisando a guardia: el servicio de guardia aún no ha confirmado el aviso.",
-          "budgeted": "No se envió aviso: se alcanzó el límite diario de avisos. AutoObserve abrió y analizó este problema sin avisar a nadie."
+          "budgeted": "No se envió aviso: se alcanzó el límite diario de avisos. AutoObserve abrió y analizó este problema sin avisar a nadie.",
+          "emailed": "Se envió un correo a {team}",
+          "notified": "Se notificó a {team}",
+          "someTeam": "el equipo de guardia",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "Ya se notificó a {team} sobre estas paradas.",
+          "noSteps": "No se notificó: la política de guardia de {team} no tiene pasos para {severity}.",
+          "noStepsUnknown": "No se notificó: la política de guardia no tiene pasos para esta gravedad.",
+          "raise": {
+            "sentence": "Elevado a {severity}. {what}",
+            "acknowledged": "{team} ya había confirmado, así que no se volvió a contactar a nadie.",
+            "acknowledgedLater": "{team} confirmó después de la elevación, antes de que se enviara su aviso.",
+            "sending": "Contactando a {team} ahora.",
+            "snoozedPaged": "Se avisará a {team} cuando termine la pausa.",
+            "snoozedEmailed": "Se enviará un correo a {team} cuando termine la pausa.",
+            "snoozedNotified": "Se notificará a {team} cuando termine la pausa.",
+            "waiting": "No se ha contactado a nadie en {severity}."
+          },
+          "reason": {
+            "whole_deployment": "no llegan datos de ningún stream.",
+            "service_errors": "la tasa de errores subió bruscamente.",
+            "streams_stopped": "{count} stream se detuvo en 30 minutos. | {count} streams se detuvieron en 30 minutos.",
+            "org_stopped": "todos los streams de esta organización se detuvieron.",
+            "alert_uses": "una alerta habilitada usa este stream. | una alerta habilitada usa uno de estos streams.",
+            "alert_unknown": "no se pudo comprobar si una alerta usa este stream. | no se pudo comprobar si una alerta usa estos streams.",
+            "no_alert_uses": "un stream se detuvo y ninguna alerta lo usa. | {count} streams se detuvieron y ninguna alerta los usa."
+          },
+          "someTeamStart": "El equipo de guardia"
         },
-        "nextRouting": "Configura el enrutamiento de guardia para que el próximo incidente avise a alguien.",
+        "nextRouting": "Configura el enrutamiento de guardia para que el próximo incidente notifique a alguien.",
         "recoveredAt": "Recuperado a las {time}.",
         "stream_silence": {
           "headline": "{count} streams dejaron de enviar datos",

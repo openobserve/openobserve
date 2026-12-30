@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "值班",
       "onCallState": "状态",
-      "onCallTeam": "被呼叫团队",
+      "onCallTeam": "值班团队",
       "onCallPriority": "优先级",
-      "onCallOpened": "已呼叫",
+      "onCallOpened": "开启时间",
       "onCallUnanswered": "未确认",
       "onCallSnoozedUntil": "暂停至",
       "onCallResolved": "已关闭",
       "onCallLadderRun": "升级已触发",
-      "onCallAlsoPaged": "同时被呼叫",
+      "onCallAlsoPaged": "其他值班团队",
       "onCallAckedBy": "确认人",
       "openPage": "未处理的呼叫",
       "activityTab": "活动",
@@ -19155,12 +19155,12 @@
     "applyAndSearchNotEquals": "应用并搜索（不等于）",
     "timestamp": "时间戳",
     "noErrorPresent": "此 Span 无错误",
-    "noErrorMessageRecorded": "未为此 Span 记录错误消息",
+    "noErrorMessageRecorded": "此 Span 未记录错误消息",
     "noEventsPresent": "此 Span 没有事件",
     "noLinksPresent": "此 Span 没有链接",
     "loadingTraceDag": "正在加载追踪 DAG...",
     "exceptionsWithCount": "异常 ({count})",
-    "errorEventsWithCount": "错误事件 ({count})",
+    "errorEventsWithCount": "错误事件（{count}）",
     "eventLabel": "事件",
     "typeLabel": "类型：",
     "messageLabel": "消息：",
@@ -31275,7 +31275,7 @@
       "leads": {
         "coverage": "当服务缺少应监控信号的告警时，AutoObserve 会做什么。",
         "alerts": "当告警设置导致其频繁告警或不发出通知时，AutoObserve 会做什么。",
-        "investigation": "当受监视的数据流停止或服务的错误率急剧上升时，向谁发送值班通知，以及如何分析事件。",
+        "investigation": "当受监控的数据流停止或服务的错误率急剧上升时通知谁，以及如何分析事件。",
         "channels": "AutoObserve 通过哪些渠道告知你其发现。"
       },
       "modes": {
@@ -31383,6 +31383,7 @@
         "opened": "我创建了一个事件：{title}。",
         "paged": "我就 {title} 呼叫了 {team}。",
         "pagedOnCall": "我就 {title} 呼叫了值班人员。",
+        "raised": "我将事件升级为 {severity}：{title}。{what}",
         "dismissed": "{actor} 忽略了我的建议：{title}。",
         "accepted": "{actor} 将我对 {title} 的报告标记为符合预期。",
         "applied": "{actor} 应用了我对 {title} 的变更。",
@@ -31390,7 +31391,9 @@
         "you": "您",
         "reason": "原因：{reason}",
         "seeChange": "查看变更",
-        "openIssue": "打开问题"
+        "openIssue": "打开问题",
+        "emailed": "我已就 {title} 通过邮件通知了 {team}。",
+        "notified": "我已就 {title} 通知了 {team}。"
       },
       "showMore": "再显示 {count} 项变更 | 再显示 {count} 项变更",
       "whoUndone": "由 {actor} 撤销",
@@ -31814,7 +31817,20 @@
         "unrouted": "无人被寻呼",
         "failed": "寻呼失败",
         "pending": "寻呼尚未确认",
-        "budgeted": "未发送值班通知"
+        "budgeted": "未发送值班通知",
+        "paged": "已呼叫值班人员",
+        "emailed": "已向值班人员发送邮件",
+        "notified": "已通知值班人员",
+        "covered": "已通知",
+        "noSteps": "未通知值班人员",
+        "raiseAcknowledged": "已确认",
+        "raiseAcknowledgedLater": "已确认",
+        "raiseSending": "正在联系",
+        "raiseSnoozed": "已暂缓",
+        "raiseWaiting": "未联系任何人",
+        "mayRise": "如果 30 分钟内有 3 个或更多数据流停止，它将变为 P2 并通知 {team}。",
+        "raised": "于 {opened} 以 {from} 开启。于 {raised} 升级。",
+        "raisedByStreams": "于 {opened} 以 {from} 开启。于 {raised} 升级，当时 AutoObserve 发现了更多停止的数据流。"
       },
       "logs": {
         "title": "在日志中查看 {stream} 的数据行",
@@ -31881,7 +31897,19 @@
         "by": "由 {user}",
         "now": "现在",
         "analyzedRuns": "分析完成 · {count} 次运行 | 分析完成 · {count} 次运行",
-        "runsFirstLast": "首次于 {first}，最近于 {last}"
+        "runsFirstLast": "首次于 {first}，最近于 {last}",
+        "raised": "从 {from} 升级为 {to}",
+        "wasPaged": "已呼叫 {team}。",
+        "wasEmailed": "已向 {team} 发送邮件。",
+        "wasNotified": "已通知 {team}。",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "没有任何数据流在发送数据。",
+          "org_stopped": "此组织中的每个数据流都已停止。",
+          "streams_stopped": "{count} 个数据流在 30 分钟内停止。 | {count} 个数据流在 30 分钟内停止。",
+          "alert_uses": "已启用的告警使用了此数据流。 | 已启用的告警使用了这些数据流之一。",
+          "alert_unknown": "无法检查是否有告警使用了此数据流。 | 无法检查是否有告警使用了这些数据流。"
+        }
       },
       "unfold": {
         "back": "恢复发送数据",
@@ -32144,7 +32172,7 @@
       "what": {
         "coverage": "覆盖情况",
         "suggestions": "建议",
-        "incidents": "已触发值班通知的发现",
+        "incidents": "事件",
         "issues": "问题",
         "history": "历史记录"
       },
@@ -32186,12 +32214,12 @@
         "failedDesc": "加载时出现问题。请稍后重试。"
       },
       "incidents": {
-        "deniedTitle": "您没有查看已触发寻呼的发现的权限",
-        "deniedDesc": "已触发寻呼的发现会打开事件，因此查看它们需要拥有列出此组织中事件的权限。请联系组织管理员获取。",
-        "offDesc": "管理员为此部署开启后，已触发寻呼的发现将显示在此处。",
-        "unavailableTitle": "已触发寻呼的发现暂时不可用",
+        "deniedTitle": "您没有查看事件的权限",
+        "deniedDesc": "查看事件需要拥有列出此组织事件的权限。请联系组织管理员获取。",
+        "offDesc": "管理员为此部署开启后，AutoObserve 的事件将显示在这里。",
+        "unavailableTitle": "事件暂时不可用",
         "unavailableDesc": "AutoObserve 当前无响应。通常在一两分钟内会恢复正常。",
-        "failedTitle": "无法加载已触发寻呼的发现",
+        "failedTitle": "无法加载事件",
         "failedDesc": "加载时出现问题。请稍后重试。"
       },
       "issues": {
@@ -32224,7 +32252,7 @@
       "loaded": "历史记录已加载"
     },
     "incidents": {
-      "title": "已触发寻呼的发现",
+      "title": "事件",
       "pagingNote": "此组织已关闭寻呼，因此 AutoObserve 不会打开任何事件。",
       "sharedFor": "{label}：{reason}",
       "finding": {
@@ -32256,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "尚未通知任何人值班",
+        "title": "未开启任何事件",
         "desc": "当数据流停止或服务的错误率急剧上升时，其事件和分析会显示在这里。"
       },
       "emptyOff": {
         "title": "值班通知已关闭",
         "desc": "AutoObserve 会为此组织记录数据流发现项，但不会创建事件。由管理员开启值班通知。"
       },
-      "loading": "正在加载值班通知发现项…",
-      "loaded": "值班通知发现项已加载",
-      "subtitleWho": "引发事件的发现项、被呼叫的人员及其分析。",
+      "loading": "正在加载事件…",
+      "loaded": "事件已加载",
+      "subtitleWho": "开启事件的发现项、已通知的对象及其分析。",
       "routing": "设置值班路由",
       "started": "开始于 {when}",
-      "openedLater": "事件于 {gap} 后开启"
+      "openedLater": "事件于 {gap} 后开启",
+      "openCovering": "打开另一个事件"
     },
     "issues": {
       "searchPlaceholder": "搜索发生了什么或数据流",
@@ -32279,7 +32308,7 @@
         "stream": "数据流",
         "opened": "开始时间",
         "analysis": "分析",
-        "page": "通知了谁"
+        "page": "已通知谁"
       },
       "count": "无问题 | {count} 个问题 | {count} 个问题",
       "capNote": "仅显示最新的 {count} 个问题。缩小时间范围以查看更早的问题。",
@@ -32293,7 +32322,15 @@
         "unrouted": "未通知任何人",
         "failed": "值班通知失败",
         "pending": "尚未确认",
-        "budgeted": "未发送值班通知：已达到每日呼叫上限"
+        "budgeted": "未发送值班通知：已达到每日呼叫上限",
+        "covered": "已通知",
+        "noSteps": "未通知：{team} 没有针对 {severity} 的步骤",
+        "noStepsUnknown": "未通知：没有值班步骤",
+        "raiseAcknowledged": "已升级到 {severity}：已认领",
+        "raiseAcknowledgedLater": "已升级到 {severity}：已认领",
+        "raiseSending": "已升级到 {severity}：正在联系",
+        "raiseSnoozed": "已升级到 {severity}：已暂停通知",
+        "raiseWaiting": "已升级到 {severity}：未联系任何人"
       },
       "today": "今天",
       "yesterday": "昨天",
@@ -32337,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "当数据流停止或服务的错误率急剧上升时呼叫值班人员",
-      "description": "值班通知会发送给负责该服务的值班团队，否则发送给组织的默认团队。数据流量的下降和上升会作为发现显示在 AutoObserve 主页上，绝不会发送值班通知。",
+      "label": "当数据流停止或服务的错误率急剧上升时通知值班人员",
+      "description": "当所有数据都停止、某个组织完全无数据、30 分钟内有 3 个或更多数据流停止、有告警使用已停止的数据流，或服务错误急剧上升时，拨打电话（P1 或 P2）。",
+      "descriptionQuiet": "其他一两个已停止的数据流会发送邮件（P3）。针对数据流停止的 P2 呼叫有每日上限，而多个组织同时无数据时不会呼叫任何人。",
+      "descriptionWho": "每个团队的值班策略可以更改联系该团队的方式。呼叫会发送给拥有该服务的值班团队，否则发送给组织的默认团队。数据流数据量的下降和上升会作为发现项显示在 AutoObserve 主页上，绝不会触发呼叫。",
       "routing": "值班路由",
       "unavailable": "此部署已关闭呼叫功能。",
       "denied": "{denied} {askAdmin}",
@@ -32495,8 +32534,8 @@
       "s1": "我会检查您已经发送的数据，并从中发现服务。新服务会在我的下一次检查后出现；您无需手动添加。",
       "s2Title": "我会学习正常状态是什么样的",
       "s2": "我会根据每个数据流过去 14 天的历史，学习它通常发送多少数据。在数据流积累到这段历史之前，我会将其标记为仍在学习中，不会对其做出判断。",
-      "s3Title": "我只在数据流停止或服务的错误率急剧上升时发送值班通知",
-      "s3": "当数据流停止发送数据或服务的错误率急剧上升时，我会创建一个事件，并且如果已开启值班通知，则通知负责该服务的值班团队。数据流量的急剧下降和上升会作为发现显示，绝不会发送值班通知。较小的事项会等待每日摘要。",
+      "s3Title": "我只在数据流停止或服务的错误率急剧上升时通知值班人员",
+      "s3": "当数据流停止发送数据或服务的错误率急剧上升时，我会创建一个事件；如果启用了呼叫，还会通知拥有该服务的值班团队。默认情况下，错误急剧上升或多个数据流停止会拨打电话，而一两个没有告警使用的已停止数据流会发送邮件。数据流数据量的急剧下降和上升会显示为发现项，绝不会触发呼叫。较小的变化会留到每日摘要中。",
       "s4Title": "我会说明发生了什么",
       "s4": "每个事件都会说明什么停止了或哪个服务的错误率上升，以及从何时开始。开启 AI 分析后，它还会附带对原因的最佳判断。",
       "s5Title": "由您决定要更改什么",
@@ -35632,9 +35671,36 @@
           "unrouted": "没有人收到值班通知：没有值班团队负责此服务，且组织没有默认团队。",
           "failed": "呼叫失败：值班服务未接受该呼叫。请打开事件手动呼叫人员。",
           "pending": "正在呼叫值班人员：值班服务尚未确认该寻呼。",
-          "budgeted": "未寻呼：已达到每日寻呼上限。AutoObserve 已打开并分析了此问题，但未寻呼任何人。"
+          "budgeted": "未寻呼：已达到每日寻呼上限。AutoObserve 已打开并分析了此问题，但未寻呼任何人。",
+          "emailed": "已通过邮件通知 {team}",
+          "notified": "已通知 {team}",
+          "someTeam": "值班团队",
+          "withReason": "{who}（{severity}）：{reason}",
+          "covered": "已就这些停止情况通知过 {team}。",
+          "noSteps": "未通知：{team} 的值班策略没有针对 {severity} 的步骤。",
+          "noStepsUnknown": "未通知：值班策略没有针对此严重级别的步骤。",
+          "raise": {
+            "sentence": "已升级到 {severity}。{what}",
+            "acknowledged": "{team} 已认领，因此没有再联系任何人。",
+            "acknowledgedLater": "{team} 在升级后、呼叫发出前已认领。",
+            "sending": "正在联系 {team}。",
+            "snoozedPaged": "{team} 将在暂停通知结束后被呼叫。",
+            "snoozedEmailed": "暂停通知结束后，将通过邮件通知 {team}。",
+            "snoozedNotified": "暂停通知结束后，将通知 {team}。",
+            "waiting": "尚未以 {severity} 级别联系任何人。"
+          },
+          "reason": {
+            "whole_deployment": "没有任何数据流发送数据。",
+            "service_errors": "错误率急剧上升。",
+            "streams_stopped": "30 分钟内有 {count} 个数据流停止。 | 30 分钟内有 {count} 个数据流停止。",
+            "org_stopped": "此组织中的每个数据流都已停止。",
+            "alert_uses": "有已启用的告警使用此数据流。 | 有已启用的告警使用这些数据流之一。",
+            "alert_unknown": "无法检查是否有告警使用此数据流。 | 无法检查是否有告警使用这些数据流。",
+            "no_alert_uses": "一个数据流已停止，且没有告警使用它。 | {count} 个数据流已停止，且没有告警使用它们。"
+          },
+          "someTeamStart": "值班团队"
         },
-        "nextRouting": "设置值班路由，以便下一个事件能通知到人。",
+        "nextRouting": "设置值班路由，让下一个事件能够通知到相关人员。",
         "recoveredAt": "已于 {time} 恢复。",
         "stream_silence": {
           "headline": "{count} 个数据流停止发送数据",
