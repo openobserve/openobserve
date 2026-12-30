@@ -28,6 +28,8 @@ pub static BASE_TIME: Lazy<DateTime<Utc>> =
 pub static DAY_MICRO_SECS: i64 = 24 * 3600 * 1_000_000;
 pub static HOUR_MICRO_SECS: i64 = 3600 * 1_000_000;
 pub static SECOND_MICRO_SECS: i64 = 1_000_000;
+/// The furthest time a request may ask for, either way from the epoch.
+pub const TIME_LIMIT_MICROS: i64 = i64::MAX / 4;
 
 pub enum HourFormat {
     Zero,
@@ -406,9 +408,6 @@ pub fn parse_interval_to_minutes(s: &str) -> i64 {
         s.parse().unwrap_or(0)
     }
 }
-
-/// The furthest time a request may ask for, either way from the epoch.
-pub const TIME_LIMIT_MICROS: i64 = i64::MAX / 4;
 
 /// Whether `time` leaves room to add the length of any window between two such times. [pure]
 pub fn is_time_in_limits(time: i64) -> bool {

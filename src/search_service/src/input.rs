@@ -117,16 +117,6 @@ impl SearchInput {
     }
 }
 
-/// Refuses a window whose arithmetic could overflow anywhere in the search. [pure]
-pub(crate) fn check_window((start_time, end_time): (i64, i64)) -> Result<(), Error> {
-    if is_time_in_limits(start_time) && is_time_in_limits(end_time) {
-        return Ok(());
-    }
-    Err(Error::ErrorCode(ErrorCodes::InvalidParams(
-        "start_time or end_time is out of range".to_string(),
-    )))
-}
-
 /// How the engine runs a search's window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SearchMode {
@@ -197,6 +187,16 @@ pub enum RangeLimit {
     Apply,
     /// Reads the whole window, as background jobs and callers that cut it themselves do.
     Skip,
+}
+
+/// Refuses a window whose arithmetic could overflow anywhere in the search. [pure]
+pub(crate) fn check_window((start_time, end_time): (i64, i64)) -> Result<(), Error> {
+    if is_time_in_limits(start_time) && is_time_in_limits(end_time) {
+        return Ok(());
+    }
+    Err(Error::ErrorCode(ErrorCodes::InvalidParams(
+        "start_time or end_time is out of range".to_string(),
+    )))
 }
 
 #[cfg(test)]
