@@ -21,7 +21,7 @@ use chrono::{TimeZone, Timelike, Utc};
 use common::meta::{
     authz::Authz,
     http::HttpResponse as MetaHttpResponse,
-    stream::{FieldUpdate, Stream, StreamCreate},
+    stream::{FieldUpdate, Stream, StreamCreate, StreamSchema},
 };
 #[cfg(feature = "enterprise")]
 use config::meta::stream::{PatternAssociation, UpdateSettingsWrapper};
@@ -110,7 +110,9 @@ pub async fn try_get_streams(
     fetch_schema: bool,
     permitted_streams: Option<Vec<String>>,
 ) -> Result<Vec<Stream>, anyhow::Error> {
-    let indices = db::schema::list(org_id, stream_type, fetch_schema).await?;
+    let mut indices = db::schema::list(org_id, stream_type, fetch_schema).await?;
+    // before the grant filter, or a caller who may read only the plain name would still see it
+    drop_metadata_only_streams(&mut indices);
 
     let filtered_indices = match permitted_streams {
         Some(permitted) => {
@@ -161,6 +163,22 @@ pub async fn try_get_streams(
     Ok(indices_res)
 }
 
+/// Drops metrics streams that hold only the metadata of a family whose rows are in suffixed ones.
+pub fn drop_metadata_only_streams(streams: &mut Vec<StreamSchema>) {
+    let metrics: HashSet<String> = streams
+        .iter()
+        .filter(|s| s.stream_type == StreamType::Metrics)
+        .map(|s| s.stream_name.clone())
+        .collect();
+    streams.retain(|s| {
+        s.stream_type != StreamType::Metrics
+            || s.has_fields
+            || !promql::CLASSIC_HISTOGRAM_SUFFIXES
+                .iter()
+                .any(|suffix| metrics.contains(&format!("{}{suffix}", s.stream_name)))
+    });
+}
+
 pub fn stream_res(
     org_id: &str,
     stream_name: &str,
@@ -181,8 +199,12 @@ pub fn stream_res(
     let mut stats = stats.unwrap_or_default();
     stats.created_at = unwrap_stream_created_at(&schema).unwrap_or_default();
 
+    let mut stored_meta = (stream_type == StreamType::Metrics)
+        .then(|| get_prom_metadata_from_schema(&schema))
+        .flatten();
+    let family_meta = stored_meta.take_if(|meta| meta.is_family_of(stream_name));
     let metrics_meta = if stream_type == StreamType::Metrics {
-        let mut meta = get_prom_metadata_from_schema(&schema).unwrap_or_else(|| promql::Metadata {
+        let mut meta = stored_meta.unwrap_or_else(|| promql::Metadata {
             metric_type: promql::MetricType::Empty,
             metric_family_name: stream_name.to_string(),
             help: stream_name.to_string(),
@@ -231,6 +253,7 @@ pub fn stream_res(
         stats,
         settings,
         metrics_meta,
+        family_meta,
         pattern_associations,
         is_derived,
         is_internal: is_system_stream(org_id, stream_name),
@@ -1420,6 +1443,7 @@ mod tests {
 
     use arrow_schema::{DataType, Field};
     use config::meta::stream::{SecuritySourceSetting, UpdateSettingsWrapper};
+    use infra::schema::SchemaCache;
 
     use super::*;
 
@@ -2628,6 +2652,97 @@ mod tests {
                 stream_type.support_sdr(),
                 "{stream_type}: {conflict:?}"
             );
+        }
+    }
+
+    #[test]
+    fn test_drop_metadata_only_streams_drops_empty_metrics_bases_with_a_suffixed_stream() {
+        let listed = |stream_type: StreamType, name: &str, has_fields: bool| StreamSchema {
+            stream_name: name.to_string(),
+            stream_type,
+            schema: Schema::empty(),
+            has_fields,
+        };
+        let metrics = StreamType::Metrics;
+        let kept = vec![
+            listed(metrics, "latency_bucket", true),
+            listed(metrics, "latency_count", true),
+            listed(metrics, "no_buckets_count", true),
+            listed(metrics, "summary_with_quantiles", true),
+            listed(metrics, "summary_with_quantiles_sum", true),
+            listed(metrics, "metadata_before_samples", false),
+            listed(metrics, "suffix_is_a_log_stream", false),
+            listed(StreamType::Logs, "suffix_is_a_log_stream_count", true),
+            listed(StreamType::Logs, "latency", false),
+            listed(StreamType::Logs, "empty_log", false),
+            listed(StreamType::Logs, "empty_log_count", true),
+        ];
+        let mut streams = kept.clone();
+        streams.push(listed(metrics, "latency", false));
+        streams.push(listed(metrics, "no_buckets", false));
+        drop_metadata_only_streams(&mut streams);
+        let names = |streams: &[StreamSchema]| -> Vec<(StreamType, String)> {
+            let name = |s: &StreamSchema| (s.stream_type, s.stream_name.clone());
+            streams.iter().map(name).collect()
+        };
+        assert_eq!(names(&streams), names(&kept));
+    }
+
+    #[tokio::test]
+    async fn test_metadata_only_streams_stay_hidden_from_a_grant_on_the_plain_name() {
+        let org = "metadata_only_hidden_org";
+        let row = Schema::new(vec![Field::new("value", DataType::Float64, true)]);
+        for (key, schema) in [
+            ("metrics/latency", Schema::empty()),
+            ("metrics/latency_bucket", row),
+        ] {
+            let mut w = STREAM_SCHEMAS_LATEST.write().await;
+            w.insert(format!("{org}/{key}"), SchemaCache::new(schema));
+        }
+        let base_grant = Some(vec!["metrics:latency".to_string()]);
+        for fetch_schema in [false, true] {
+            for (permitted, expected) in
+                [(None, vec!["latency_bucket"]), (base_grant.clone(), vec![])]
+            {
+                let streams = try_get_streams(org, None, fetch_schema, permitted)
+                    .await
+                    .unwrap();
+                let names: Vec<&str> = streams.iter().map(|s| s.name.as_str()).collect();
+                assert_eq!(names, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn test_stream_res_separates_family_metadata_from_the_streams_own() {
+        let described = |name: &str, family: &str| {
+            let blob = format!(
+                r#"{{"metric_type":"Histogram","metric_family_name":"{family}","help":"h","unit":"ms"}}"#
+            );
+            let metadata =
+                std::collections::HashMap::from([(promql::METADATA_LABEL.to_string(), blob)]);
+            let schema = Schema::empty().with_metadata(metadata);
+            stream_res("org1", name, StreamType::Metrics, schema, None)
+        };
+        for suffix in promql::CLASSIC_HISTOGRAM_SUFFIXES {
+            let name = format!("latency{suffix}");
+            let stream = described(&name, "latency");
+            let own = stream.metrics_meta.unwrap();
+            assert_eq!(own.metric_type, promql::MetricType::Counter);
+            assert_eq!((own.help, own.unit), (name, String::new()));
+            let family = stream.family_meta.unwrap();
+            assert_eq!(family.metric_type, promql::MetricType::Histogram);
+            assert_eq!(family.metric_family_name, "latency");
+            assert_eq!(family.unit, "ms");
+        }
+        for (name, family) in [
+            ("latency", "latency"),
+            ("latency_count", "latency_count"),
+            ("httplatency", "httpLatency"),
+        ] {
+            let stream = described(name, family);
+            assert!(stream.family_meta.is_none());
+            assert_eq!(stream.metrics_meta.unwrap().unit, "ms");
         }
     }
 }

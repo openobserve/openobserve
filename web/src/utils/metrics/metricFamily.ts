@@ -42,16 +42,20 @@ import {
   TYPE_FILTER_BUCKET,
 } from "./metricDefaults";
 
+export interface MetricMetadata {
+  metric_type?: string;
+  metric_family_name?: string;
+  help?: string;
+  unit?: string;
+}
+
 /** A metrics stream as it arrives from `GET /api/{org}/streams?type=metrics`. */
 export interface MetricStream {
   name: string;
   stream_type?: string;
-  metrics_meta?: {
-    metric_type?: string;
-    metric_family_name?: string;
-    help?: string;
-    unit?: string;
-  };
+  metrics_meta?: MetricMetadata;
+  /** The histogram or summary a suffixed stream belongs to; `metrics_meta` is the stream's own. */
+  family_meta?: MetricMetadata;
   stats?: { doc_num?: number };
   /** Present only on a `fetchSchema=true` load. */
   schema?: Array<{ name: string; type: string }>;
@@ -155,6 +159,7 @@ function isAuthoritative(stream: MetricStream): boolean {
  * fused into one family.
  */
 function familyNameOf(stream: MetricStream): string {
+  if (stream.family_meta?.metric_family_name) return stream.family_meta.metric_family_name;
   const declared = stream.metrics_meta?.metric_family_name;
   if (isAuthoritative(stream) && declared) return declared;
   return baseNameOf(stream.name);
@@ -224,24 +229,28 @@ export function buildMetricFamilies(streams: MetricStream[]): {
       }
     }
 
-    // Metadata comes from the base stream when it has any, else from whichever
-    // member carries real metadata (partial ingestion, RBAC-hidden base, ...).
+    // The base stream's own metadata wins, then what a member says of the family, then
+    // whichever member carries real metadata of its own.
     const baseStream = members.find((s) => s.name === slots.base);
-    const authoritative =
-      (baseStream && isAuthoritative(baseStream) ? baseStream : undefined) ??
-      members.find(isAuthoritative);
-
-    const source = authoritative ?? baseStream ?? members[0];
+    const familyMeta = members.find((s) => s.family_meta)?.family_meta;
+    const authoritative = members.find(isAuthoritative);
+    const described =
+      baseStream && isAuthoritative(baseStream)
+        ? { name: baseStream.name, meta: baseStream.metrics_meta }
+        : familyMeta
+          ? { name: familyName, meta: familyMeta }
+          : authoritative && { name: authoritative.name, meta: authoritative.metrics_meta };
+    const source = described?.meta ?? (baseStream ?? members[0])?.metrics_meta;
 
     families.set(familyName, {
       familyName,
-      familyType: lower(source?.metrics_meta?.metric_type),
-      metadataSource: authoritative ? "authoritative" : "fallback",
+      familyType: lower(source?.metric_type),
+      metadataSource: described ? "authoritative" : "fallback",
       help:
-        authoritative && !isFallbackHelp(authoritative.metrics_meta?.help, authoritative.name)
-          ? (authoritative.metrics_meta?.help ?? "")
+        described && !isFallbackHelp(described.meta?.help, described.name)
+          ? (described.meta?.help ?? "")
           : "",
-      unit: authoritative?.metrics_meta?.unit ?? "",
+      unit: described?.meta?.unit ?? "",
       members: slots,
       perMemberHasData,
       perMemberLabels: anyLabels ? perMemberLabels : undefined,

@@ -465,23 +465,29 @@ async fn list_stream_schemas(
                         (columns[0].into(), columns[1].into())
                     }
                 };
-                StreamSchema {
-                    stream_name,
-                    stream_type,
-                    schema: if fetch_schema {
-                        val.schema().as_ref().clone()
-                    } else {
-                        // Even when the caller did not ask for the full schema,
-                        // preserve the metadata (which carries `settings`,
-                        // `created_at`, etc.) so downstream consumers can read
-                        // properties like `is_llm_stream` from the cached
-                        // schema. The fields list itself is omitted.
-                        Schema::empty().with_metadata(val.schema().metadata().clone())
-                    },
-                }
+                to_stream_schema(stream_name, stream_type, val.schema(), fetch_schema)
             })
         })
         .collect()
+}
+
+fn to_stream_schema(
+    stream_name: String,
+    stream_type: StreamType,
+    stored: &Schema,
+    fetch_schema: bool,
+) -> StreamSchema {
+    StreamSchema {
+        stream_name,
+        stream_type,
+        // The metadata always survives: callers read settings such as `is_llm_stream` from it.
+        schema: if fetch_schema {
+            stored.clone()
+        } else {
+            Schema::empty().with_metadata(stored.metadata().clone())
+        },
+        has_fields: !stored.fields().is_empty(),
+    }
 }
 
 /// Splits a listed key into `lead` segments plus its version; a missing one is 0.
@@ -547,18 +553,7 @@ pub async fn list(
                     }
                 })
                 .unwrap_or_else(Schema::empty);
-            // When the caller didn't request full schema, drop the field list
-            // but keep the metadata so settings (e.g. `is_llm_stream`) survive.
-            let schema = if fetch_schema {
-                latest
-            } else {
-                Schema::empty().with_metadata(latest.metadata().clone())
-            };
-            StreamSchema {
-                stream_name,
-                stream_type,
-                schema,
-            }
+            to_stream_schema(stream_name, stream_type, &latest, fetch_schema)
         })
         .collect())
 }
@@ -982,5 +977,25 @@ mod tests {
         let prompt_version_field = missing.iter().find(|f| f.name() == "gen_ai_prompt_version");
         assert!(prompt_version_field.is_some());
         assert_eq!(prompt_version_field.unwrap().data_type(), &DataType::Utf8);
+    }
+
+    #[test]
+    fn test_to_stream_schema_reports_fields_it_drops() {
+        let metadata = std::collections::HashMap::from([("k".to_string(), "v".to_string())]);
+        let field = Field::new("value", arrow_schema::DataType::Float64, true);
+        let with_fields = Schema::new(vec![field]).with_metadata(metadata.clone());
+        let without = Schema::empty().with_metadata(metadata.clone());
+        for (stored, fetch_schema, listed_fields, has_fields) in [
+            (&with_fields, true, 1, true),
+            (&with_fields, false, 0, true),
+            (&without, true, 0, false),
+            (&without, false, 0, false),
+        ] {
+            let listed =
+                to_stream_schema("s".to_string(), StreamType::Metrics, stored, fetch_schema);
+            assert_eq!(listed.schema.fields().len(), listed_fields);
+            assert_eq!(listed.has_fields, has_fields);
+            assert_eq!(listed.schema.metadata(), &metadata);
+        }
     }
 }

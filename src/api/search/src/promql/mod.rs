@@ -92,29 +92,6 @@ impl MetricGrants {
     fn retain_names(&self, names: &mut Vec<String>) {
         names.retain(|name| self.allows(name));
     }
-
-    /// Applies `limit` after filtering, keeping the alphabetically first metrics as listing does.
-    fn retain_keys<V>(&self, map: &mut hashbrown::HashMap<String, V>, limit: Option<usize>) {
-        map.retain(|name, _| self.allows(name));
-        if let Some(limit) = limit
-            && map.len() > limit
-        {
-            let mut names = map.keys().cloned().collect::<Vec<_>>();
-            names.sort();
-            for name in names.into_iter().skip(limit) {
-                map.remove(&name);
-            }
-        }
-    }
-
-    /// A limit applied before filtering would cut permitted metrics; `0` stays so the read is
-    /// skipped.
-    fn take_limit(&self, limit: &mut Option<usize>) -> Option<usize> {
-        match self {
-            Self::Only(_) if *limit != Some(0) => limit.take(),
-            _ => None,
-        }
-    }
 }
 
 /// prometheus remote-write endpoint for metrics
@@ -811,39 +788,26 @@ pub async fn metadata(
     Headers(_user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    let mut req = req;
-    #[cfg(feature = "enterprise")]
-    let grants = match req.metric.clone() {
-        Some(metric) => {
-            if let Some(res) =
-                check_metric_permissions(&org_id, &_user_email.user_id, [metric]).await
-            {
-                return res;
-            }
-            MetricGrants::All
-        }
-        None => match metric_grants(&org_id, &_user_email.user_id).await {
-            Ok(grants) => grants,
-            Err(res) => return res,
-        },
+    let grants = match &req.metric {
+        Some(metric) => metadata_grants(&org_id, &_user_email.user_id, metric).await,
+        None => metric_grants(&org_id, &_user_email.user_id).await,
     };
     #[cfg(feature = "enterprise")]
-    let limit = grants.take_limit(&mut req.limit);
+    let grants = match grants {
+        Ok(grants) => grants,
+        Err(res) => return res,
+    };
+    #[cfg(feature = "enterprise")]
+    let readable = |stream: &str| grants.allows(stream);
+    #[cfg(not(feature = "enterprise"))]
+    let readable = |_: &str| true;
 
-    match metrics::prom::get_metadata(&org_id, req).await {
-        Ok(resp) => {
-            #[cfg(feature = "enterprise")]
-            let resp = {
-                let mut resp = resp;
-                grants.retain_keys(&mut resp, limit);
-                resp
-            };
-            (
-                StatusCode::OK,
-                axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
-            )
-                .into_response()
-        }
+    match metrics::prom::get_metadata(&org_id, req, readable).await {
+        Ok(resp) => (
+            StatusCode::OK,
+            axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
+        )
+            .into_response(),
         Err(err) => {
             log::error!("get_metadata failed: {err}");
             (
@@ -1688,6 +1652,41 @@ async fn metric_grants(org_id: &str, user_id: &str) -> Result<MetricGrants, Resp
     }
 }
 
+/// Grants for the first stream describing `metric` that the user may read: a histogram's metadata
+/// is on its suffixed streams, so a grant on any of them is enough.
+#[cfg(feature = "enterprise")]
+async fn metadata_grants(
+    org_id: &str,
+    user_id: &str,
+    metric: &str,
+) -> Result<MetricGrants, Response> {
+    let streams = metrics::prom::metadata_streams(org_id, metric).await;
+    first_readable(streams, async |stream| {
+        check_metric_permissions(org_id, user_id, [stream]).await
+    })
+    .await
+}
+
+#[cfg(feature = "enterprise")]
+async fn first_readable(
+    streams: Vec<String>,
+    check: impl AsyncFn(String) -> Option<Response>,
+) -> Result<MetricGrants, Response> {
+    let mut denied = MetaHttpResponse::forbidden("Unauthorized Access");
+    for stream in streams {
+        match check(stream.clone()).await {
+            None => {
+                let id = config::utils::str::into_ofga_supported_format(&stream);
+                return Ok(MetricGrants::Only(HashSet::from([id])));
+            }
+            // an authorization outage is not a refusal, so another stream must not mask it
+            Some(res) if res.status() != StatusCode::FORBIDDEN => return Err(res),
+            Some(res) => denied = res,
+        }
+    }
+    Err(denied)
+}
+
 #[cfg(feature = "enterprise")]
 fn metrics_model() -> &'static str {
     let type_str = StreamType::Metrics.as_str();
@@ -2102,6 +2101,7 @@ mod tests {
             "async fn labels(",
             "pub async fn label_values(",
             "pub async fn metadata(",
+            "async fn metadata_grants(",
         ] {
             let start = text
                 .find(signature)
@@ -2109,7 +2109,9 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("check_metric_permissions("),
+                body.contains("check_metric_permissions(")
+                    || body.contains("= metadata_grants(")
+                    || body.contains("=> metadata_grants("),
                 "{signature} must check every metric it reads"
             );
             assert!(
@@ -2185,6 +2187,41 @@ mod tests {
             assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE, "{mode:?}");
             assert_eq!(resp.headers()["x-o2-authz"], "unavailable", "{mode:?}");
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_grant_on_any_member_reads_the_family_metadata() {
+        use openobserve_core::authz::list::UnavailableReason;
+
+        let user = "promql-authz-family@example.com";
+        let members = || {
+            ["lat_bucket", "lat_count", "lat_sum"]
+                .map(String::from)
+                .to_vec()
+        };
+        let read = async |fake: &openobserve_core::authz::FakeStreamChecker| {
+            first_readable(members(), async |name| {
+                authorize(fake, user, &[&name]).await
+            })
+            .await
+        };
+
+        let grants = read(&metric_fake(user, &["lat_count"])).await;
+        let grants = grants.unwrap_or_else(|res| panic!("denied with {}", res.status()));
+        let readable = members().into_iter().filter(|name| grants.allows(name));
+        assert_eq!(readable.collect::<Vec<_>>(), ["lat_count"]);
+
+        let denied = read(&metric_fake(user, &["lat"])).await.err();
+        assert_eq!(denied.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+
+        let fake = metric_fake(user, &["lat_count"]);
+        fake.fail_every_call(user, UnavailableReason::Timeout);
+        let outage = read(&fake).await.err();
+        assert_eq!(
+            outage.map(|r| r.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -2405,43 +2442,6 @@ mod tests {
         let mut names = objects(&["a", "b", "c"]);
         MetricGrants::All.retain_names(&mut names);
         assert_eq!(names, ["a", "b", "c"]);
-    }
-
-    #[test]
-    fn metadata_limit_counts_only_permitted_metrics_in_name_order() {
-        let grants = MetricGrants::from_objects(
-            "default",
-            "metrics",
-            &objects(&["metrics:d", "metrics:b", "metrics:c"]),
-        );
-        let mut map: hashbrown::HashMap<String, ()> =
-            ["a", "b", "c", "d"].map(|k| (k.to_string(), ())).into();
-        grants.retain_keys(&mut map, Some(2));
-        let mut keys = map.into_keys().collect::<Vec<_>>();
-        keys.sort();
-        assert_eq!(keys, ["b", "c"]);
-
-        let mut map: hashbrown::HashMap<String, ()> =
-            ["a", "b"].map(|k| (k.to_string(), ())).into();
-        MetricGrants::All.retain_keys(&mut map, None);
-        assert_eq!(map.len(), 2);
-    }
-
-    #[test]
-    fn metadata_limit_moves_after_the_filter_except_zero() {
-        let only = MetricGrants::from_objects("default", "metrics", &objects(&["metrics:b"]));
-
-        let mut limit = Some(2);
-        assert_eq!(only.take_limit(&mut limit), Some(2));
-        assert_eq!(limit, None);
-
-        let mut limit = Some(0);
-        assert_eq!(only.take_limit(&mut limit), None);
-        assert_eq!(limit, Some(0));
-
-        let mut limit = Some(2);
-        assert_eq!(MetricGrants::All.take_limit(&mut limit), None);
-        assert_eq!(limit, Some(2));
     }
 
     async fn parse_tree_response(query: &str) -> (StatusCode, serde_json::Value) {

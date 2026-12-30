@@ -941,23 +941,11 @@ pub async fn update_setting_with_change(
                     }
                 }
             };
-            let mut schema_metadata = latest_schema.metadata().clone();
-            for (k, v) in metadata.iter() {
-                schema_metadata.insert(k.clone(), v.clone());
-            }
-            let start_dt = schema_metadata
-                .get("created_at")
-                .and_then(|created_at| created_at.parse::<i64>().ok())
-                .filter(|created_at| *created_at > 0)
-                .unwrap_or_else(|| Utc::now().timestamp_micros());
-            if !schema_metadata.contains_key("created_at") {
-                schema_metadata.insert("created_at".to_string(), start_dt.to_string());
-            }
-            if !schema_metadata.contains_key("start_dt") {
-                schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
-            }
-            let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
             tx.send(not_exists).ok();
+            let Some((schema, start_dt)) = merge_metadata(latest_schema, &metadata) else {
+                return Ok(None);
+            };
+            let new_schema = vec![schema];
             if not_exists {
                 Ok(Some((
                     None,
@@ -977,6 +965,27 @@ pub async fn update_setting_with_change(
     )
     .await?;
     rx.await.map_err(|e| Error::Message(e.to_string()))
+}
+
+/// `latest` with `metadata` applied, and its start time; `None` when it already holds all of it.
+fn merge_metadata(latest: Schema, metadata: &Metadata) -> Option<(Schema, i64)> {
+    let mut merged = latest.metadata().clone();
+    for (k, v) in metadata.iter() {
+        merged.insert(k.clone(), v.clone());
+    }
+    let start_dt = merged
+        .get("created_at")
+        .and_then(|created_at| created_at.parse::<i64>().ok())
+        .filter(|created_at| *created_at > 0)
+        .unwrap_or_else(|| Utc::now().timestamp_micros());
+    if !merged.contains_key("created_at") {
+        merged.insert("created_at".to_string(), start_dt.to_string());
+    }
+    if !merged.contains_key("start_dt") {
+        merged.insert("start_dt".to_string(), start_dt.to_string());
+    }
+    // concurrent requests describe the same stream, and every write reloads it on all nodes
+    (merged != *latest.metadata()).then(|| (latest.with_metadata(merged), start_dt))
 }
 
 pub async fn delete_fields(
@@ -1330,6 +1339,23 @@ fn remove_counted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_merge_metadata_is_none_when_nothing_changes() {
+        let set = |k: &str, v: &str| Metadata::from([(k.to_string(), v.to_string())]);
+        let fields = vec![Field::new("value", DataType::Float64, true)];
+        let created = Schema::new(fields).with_metadata(set("created_at", "7"));
+
+        let (stored, start_dt) = merge_metadata(created, &set("k", "v")).unwrap();
+        assert_eq!(start_dt, 7);
+        assert_eq!(stored.fields().len(), 1);
+        assert_eq!(stored.metadata()["k"], "v");
+        assert_eq!(stored.metadata()["start_dt"], "7");
+
+        assert!(merge_metadata(stored.clone(), &set("k", "v")).is_none());
+        assert!(merge_metadata(stored, &set("k", "v2")).is_some());
+        assert!(merge_metadata(Schema::empty(), &Metadata::new()).is_some());
+    }
 
     #[test]
     fn test_missing_fields_never_retypes_an_existing_field() {

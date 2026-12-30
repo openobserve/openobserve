@@ -89,6 +89,8 @@ pub const STALE_NAN_BITS: u64 = 0x7ff0_0000_0000_0002;
 pub const EXEMPLARS_STREAM_SUFFIX: &str = "_exemplars";
 /// The stream a histogram's buckets degrade into; `le` on it is what marks a histogram family.
 pub const BUCKET_STREAM_SUFFIX: &str = "_bucket";
+/// The streams that hold a histogram's rows; none are written under its plain name.
+pub const CLASSIC_HISTOGRAM_SUFFIXES: [&str; 3] = [BUCKET_STREAM_SUFFIX, "_count", "_sum"];
 
 /// Columns that metrics ingestion may exclude when deriving [`HASH_LABEL`].
 ///
@@ -193,6 +195,16 @@ pub enum MetricType {
     Empty,
 }
 
+impl MetricType {
+    /// Whether the metric's rows go to suffixed streams, so its plain name may never get a stream.
+    pub fn is_family(self) -> bool {
+        matches!(
+            self,
+            Self::Histogram | Self::GaugeHistogram | Self::ExponentialHistogram | Self::Summary
+        )
+    }
+}
+
 impl From<prometheus_rpc::metric_metadata::MetricType> for MetricType {
     fn from(mt: prometheus_rpc::metric_metadata::MetricType) -> Self {
         use prometheus_rpc::metric_metadata::MetricType as ProtoMetricType;
@@ -242,6 +254,13 @@ impl Metadata {
             help: String::new(),
             unit: String::new(),
         }
+    }
+
+    /// Whether this is the metadata of the family `stream` is a suffixed member of, not its own.
+    pub fn is_family_of(&self, stream: &str) -> bool {
+        CLASSIC_HISTOGRAM_SUFFIXES
+            .iter()
+            .any(|suffix| stream.strip_suffix(suffix) == Some(self.metric_family_name.as_str()))
     }
 }
 

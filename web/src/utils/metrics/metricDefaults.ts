@@ -410,9 +410,9 @@ function pickTypeEvidence(ownType: string, familyType: string): string {
 /**
  * Resolves a stream to a card kind.
  *
- * Family suffixes dispatch on the *name*, not the declared type: OpenObserve
- * writes real metadata only to the base family stream, and its fallback coerces
- * `_bucket`/`_sum`/`_count` streams to `counter` (src/service/stream.rs:198).
+ * Family suffixes dispatch on the *name*, not the declared type: the stream
+ * list reports `_bucket`/`_sum`/`_count` streams as `counter` and their family's
+ * type apart from it (`stream_res` in src/stream/src/lib.rs).
  * Routing `X_sum` by that coerced type would yield `sum(rate(X_sum))` instead of
  * the mean pair. Declared type is decisive only for bare names.
  *
