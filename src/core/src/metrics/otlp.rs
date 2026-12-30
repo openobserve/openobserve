@@ -639,11 +639,9 @@ pub async fn handle_otlp_request(
 
     let mut metric_data_map: HashMap<String, HashMap<String, SchemaRecords>> = HashMap::new();
     for (local_metric_name, mut json_data) in json_data_by_stream {
-        // A pipeline, UDS trimming or flattening changed labels after the first hash. Every
-        // row, or one batch carries two hash formulas and splits a series in two.
+        // Only now: flattening, a pipeline and UDS trimming all change the labels it covers.
         for (record, _) in json_data.iter_mut() {
-            let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
-            record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
+            insert_series_hash(record);
         }
         let record_refs: Vec<&json::Map<String, json::Value>> =
             json_data.iter().map(|(record, _)| record).collect();
@@ -832,6 +830,11 @@ fn flatten_record(mut rec: json::Value) -> Result<json::Value, anyhow::Error> {
     flatten::flatten(rec)
 }
 
+fn insert_series_hash(record: &mut json::Map<String, json::Value>) {
+    let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
+    record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
+}
+
 fn batch_min_timestamp<M: Borrow<json::Map<String, json::Value>>>(
     json_data: &[M],
     default: i64,
@@ -909,7 +912,7 @@ fn stored_as_counter(
             .is_some_and(|meta| meta.metric_type == MetricType::Counter)
 }
 
-/// One hashed record per gauge or sum data point that writes one, stale markers included.
+/// One record per gauge or sum data point that writes one, stale markers included.
 fn number_point_records<'a>(
     rec: &json::Value,
     data_points: impl IntoIterator<Item = &'a NumberDataPoint>,
@@ -923,9 +926,6 @@ fn number_point_records<'a>(
         if !process_data_point(&mut dp_rec, data_point) {
             continue;
         }
-        let val_map = dp_rec.as_object_mut().unwrap();
-        let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-        val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
         records.push(dp_rec);
     }
     records
@@ -1004,7 +1004,7 @@ fn append_number_point(
         }
         let value = match attr.value.as_ref().and_then(|v| v.value.as_ref()) {
             Some(AnyValueKind::StringValue(s)) => Cow::Borrowed(s.as_str()),
-            // flattening turns a nested value into other columns, an unset one hashes as empty
+            // flattening turns a nested value into other columns and drops an unset one
             _ => match get_val(&attr.value.as_ref()) {
                 json::Value::String(s) => Cow::Owned(s),
                 _ => return false,
@@ -1063,12 +1063,7 @@ fn process_histogram(
             continue;
         }
         exemplars.extend(exemplar_records(&dp_rec, &data_point.exemplars));
-        for mut bucket_rec in bucket_recs {
-            let val_map = bucket_rec.as_object_mut().unwrap();
-            let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-            val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            records.push(bucket_rec);
-        }
+        records.extend(bucket_recs);
     }
     (records, exemplars)
 }
@@ -1096,12 +1091,7 @@ fn process_exponential_histogram(
             continue;
         }
         exemplars.extend(exemplar_records(&dp_rec, &data_point.exemplars));
-        for mut bucket_rec in bucket_recs {
-            let val_map = bucket_rec.as_object_mut().unwrap();
-            let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-            val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            records.push(bucket_rec);
-        }
+        records.extend(bucket_recs);
     }
     (records, exemplars)
 }
@@ -1122,12 +1112,7 @@ fn process_summary(
     let mut records = vec![];
     for data_point in &summary.data_points {
         let mut dp_rec = rec.clone();
-        for mut bucket_rec in process_summary_data_point(&mut dp_rec, data_point) {
-            let val_map = bucket_rec.as_object_mut().unwrap();
-            let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-            val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            records.push(bucket_rec);
-        }
+        records.extend(process_summary_data_point(&mut dp_rec, data_point));
     }
     records
 }
@@ -1341,8 +1326,6 @@ fn exemplar_records(rec: &json::Value, exemplars: &[Exemplar]) -> Vec<json::Valu
                 EXEMPLARS_LABEL.to_string(),
                 json::Value::String(json::Value::Array(vec![entry]).to_string()),
             );
-            let hash = super::signature_without_labels(&row, METRICS_HASH_EXCLUDED_LABELS);
-            row.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
             Some(json::Value::Object(row))
         })
         .collect()
@@ -1483,6 +1466,13 @@ mod tests {
     ) -> Vec<serde_json::Value> {
         prepare_sum(rec, sum, metadata, prom_meta);
         number_point_records(rec, &sum.data_points)
+    }
+
+    fn hashed(mut records: Vec<json::Value>) -> Vec<json::Value> {
+        for record in &mut records {
+            insert_series_hash(record.as_object_mut().unwrap());
+        }
+        records
     }
 
     fn create_test_gauge_metric(name: &str, value: f64) -> Metric {
@@ -2007,7 +1997,7 @@ mod tests {
             ..exemplar.clone()
         };
 
-        let rows = exemplar_records(&rec, &[exemplar, no_value]);
+        let rows = hashed(exemplar_records(&rec, &[exemplar, no_value]));
 
         assert_eq!(rows.len(), 1);
         let row = rows[0].as_object().unwrap();
@@ -2174,10 +2164,12 @@ mod tests {
             number_point(vec![string_attr("not_in_schema", "x")], 10.0, 11),
         ];
 
-        let json_records: Vec<json::Value> = number_point_records(&rec, &points)
-            .into_iter()
-            .map(|record| flatten_record(record).unwrap())
-            .collect();
+        let json_records = hashed(
+            number_point_records(&rec, &points)
+                .into_iter()
+                .map(|record| flatten_record(record).unwrap())
+                .collect(),
+        );
         let columns = [
             "service_name",
             "region",
@@ -2205,10 +2197,12 @@ mod tests {
         fields.push(Field::new(HASH_LABEL, DataType::UInt64, true));
         let mut columnar = ColumnarStream::for_schema(&Arc::new(Schema::new(fields))).unwrap();
 
-        let rejected: Vec<json::Value> = append_number_points(&mut columnar, &rec, &points)
-            .into_iter()
-            .map(|record| flatten_record(record).unwrap())
-            .collect();
+        let rejected = hashed(
+            append_number_points(&mut columnar, &rec, &points)
+                .into_iter()
+                .map(|record| flatten_record(record).unwrap())
+                .collect(),
+        );
         let entries = columnar.into_entries("org", "requests").unwrap();
         let written_size: usize = entries.iter().map(|entry| entry.data_size).sum();
         let written = batch_rows(entries);
@@ -2239,7 +2233,7 @@ mod tests {
         }];
         let plain = number_point(vec![string_attr("host", "b")], 2.5, 1);
 
-        let rows = number_point_exemplar_records(&rec, &[plain, point.clone()]);
+        let rows = hashed(number_point_exemplar_records(&rec, &[plain, point.clone()]));
 
         assert_eq!(rows.len(), 1);
         let row = rows[0].as_object().unwrap();
@@ -2250,7 +2244,7 @@ mod tests {
             row[TIMESTAMP_COL_NAME],
             ((point.time_unix_nano - 1_000_000_000) / 1000) as i64
         );
-        let sample = &number_point_records(&rec, &[point])[0];
+        let sample = &hashed(number_point_records(&rec, &[point]))[0];
         assert_eq!(row[HASH_LABEL], sample[HASH_LABEL]);
     }
 
@@ -3738,18 +3732,18 @@ mod tests {
         fn gauge_records(data_points: Vec<NumberDataPoint>) -> Vec<serde_json::Value> {
             let rec = json!({"__name__": "test_metric"});
             let mut prom_meta = HashMap::new();
-            process_gauge(
+            hashed(process_gauge(
                 &rec,
                 &Gauge { data_points },
                 test_metadata(),
                 &mut prom_meta,
-            )
+            ))
         }
 
         fn sum_records(data_points: Vec<NumberDataPoint>) -> Vec<serde_json::Value> {
             let mut rec = json!({"__name__": "test_metric"});
             let mut prom_meta = HashMap::new();
-            process_sum(
+            hashed(process_sum(
                 &mut rec,
                 &Sum {
                     data_points,
@@ -3758,7 +3752,7 @@ mod tests {
                 },
                 test_metadata(),
                 &mut prom_meta,
-            )
+            ))
         }
 
         fn hist_dp(sum: Option<f64>, min: Option<f64>, max: Option<f64>) -> HistogramDataPoint {
