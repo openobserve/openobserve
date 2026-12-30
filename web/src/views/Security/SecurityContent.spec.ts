@@ -313,6 +313,140 @@ describe("SecurityContent rules not runnable yet", () => {
     await flushPromises();
   };
 
+  describe("when the dialog's folders or destinations fail to load", () => {
+    const FOLDERS = '[data-test="security-content-bulk-folders-error"]';
+    const DESTINATIONS = '[data-test="security-content-bulk-destinations-error"]';
+    const openDialog = async (folders: "ok" | "fail", destinations: "ok" | "fail") => {
+      const commonService = (await import("@/services/common")).default;
+      const destinationService = (await import("@/services/alert_destination")).default;
+      const { DETECTIONS_FOLDER_NAME } = await import("@/utils/security/detectionFolder");
+      const listFolders = vi.spyOn(commonService, "list_Folders");
+      listFolders.mockImplementation((async () => {
+        if (folders === "fail") throw new Error("boom");
+        return { data: { list: [{ name: DETECTIONS_FOLDER_NAME, folderId: "f1" }] } };
+      }) as never);
+      const listDestinations = vi.spyOn(destinationService, "list");
+      listDestinations.mockImplementation((async () => {
+        if (destinations === "fail") throw new Error("boom");
+        return { data: { list: [{ name: "pager" }] } };
+      }) as never);
+      const w = await mountView();
+      await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+      await flushPromises();
+      await w.find('[data-test="security-content-install-selected"]').trigger("click");
+      await flushPromises();
+      return { w, listFolders, listDestinations };
+    };
+    const shown = (sel: string) => document.querySelector(sel);
+
+    it("says the folders did not load, keeps saying it while a retry runs, and clears it once a retry loads them", async () => {
+      const { listFolders } = await openDialog("fail", "ok");
+      expect(shown(FOLDERS)?.textContent).toContain("could not be loaded");
+      expect(shown(DESTINATIONS)).toBeNull();
+      const calls = listFolders.mock.calls.length;
+      let release!: () => void;
+      listFolders.mockImplementation(
+        (() =>
+          new Promise((resolve) => (release = () => resolve({ data: { list: [] } })))) as never,
+      );
+      const retry = () =>
+        (shown('[data-test="security-content-bulk-folders-error-retry"]') as HTMLElement).click();
+      retry();
+      await flushPromises();
+      retry();
+      await flushPromises();
+      expect(listFolders.mock.calls.length).toBe(calls + 1);
+      expect(shown(FOLDERS)).not.toBeNull();
+      release();
+      await flushPromises();
+      expect(shown(FOLDERS)).toBeNull();
+    });
+
+    it.each([
+      ["folders", "list_Folders", "@/services/common", FOLDERS],
+      ["notification destinations", "list", "@/services/alert_destination", DESTINATIONS],
+    ])(
+      "ignores a %s load from an earlier open that fails after the dialog was reopened",
+      async (_name, method, module, banner) => {
+        const service = (await import(/* @vite-ignore */ module)).default;
+        const { DETECTIONS_FOLDER_NAME } = await import("@/utils/security/detectionFolder");
+        const okFolders = { data: { list: [{ name: DETECTIONS_FOLDER_NAME, folderId: "f1" }] } };
+        const okDestinations = { data: { list: [{ name: "pager" }] } };
+        const commonService = (await import("@/services/common")).default;
+        const destinationService = (await import("@/services/alert_destination")).default;
+        vi.spyOn(commonService, "list_Folders").mockResolvedValue(okFolders as never);
+        vi.spyOn(destinationService, "list").mockResolvedValue(okDestinations as never);
+        let failEarlier!: () => void;
+        const spy = vi.spyOn(service, method);
+        spy.mockImplementationOnce(
+          (() =>
+            new Promise((_, reject) => (failEarlier = () => reject(new Error("late"))))) as never,
+        );
+        const w = await mountView();
+        await w.find('[data-test="security-content-select-runnable"]').trigger("click");
+        await flushPromises();
+        await w.find('[data-test="security-content-install-selected"]').trigger("click");
+        await flushPromises();
+        (shown('[data-test="o-dialog-secondary-btn"]') as HTMLElement).click();
+        await flushPromises();
+        await w.find('[data-test="security-content-install-selected"]').trigger("click");
+        await flushPromises();
+        failEarlier();
+        await flushPromises();
+        expect(spy.mock.calls.length).toBe(2);
+        expect(shown(banner)).toBeNull();
+      },
+    );
+
+    it("starts a reopened dialog with no destination picked", async () => {
+      const { w } = await openDialog("ok", "ok");
+      const picker = () =>
+        w
+          .findAllComponents({ name: "OSelect" })
+          .find((c) => c.attributes("data-test") === "security-content-bulk-destinations")!;
+      picker().vm.$emit("update:modelValue", ["pager"]);
+      await flushPromises();
+      expect(picker().props("modelValue")).toEqual(["pager"]);
+      (shown('[data-test="o-dialog-secondary-btn"]') as HTMLElement).click();
+      await flushPromises();
+      await w.find('[data-test="security-content-install-selected"]').trigger("click");
+      await flushPromises();
+      expect(picker().props("modelValue")).toEqual([]);
+    });
+
+    it("brings the folders banner back when a retry fails again", async () => {
+      const { listFolders } = await openDialog("fail", "ok");
+      (shown('[data-test="security-content-bulk-folders-error-retry"]') as HTMLElement).click();
+      await flushPromises();
+      expect(listFolders.mock.calls.length).toBeGreaterThan(1);
+      expect(shown(FOLDERS)).not.toBeNull();
+    });
+
+    it("says the notification destinations did not load, and a retry refills the picker", async () => {
+      const { w, listDestinations } = await openDialog("ok", "fail");
+      expect(shown(DESTINATIONS)?.textContent).toContain("could not be loaded");
+      expect(shown(FOLDERS)).toBeNull();
+      const calls = listDestinations.mock.calls.length;
+      listDestinations.mockResolvedValue({ data: { list: [{ name: "pager" }] } } as never);
+      (
+        shown('[data-test="security-content-bulk-destinations-error-retry"]') as HTMLElement
+      ).click();
+      await flushPromises();
+      expect(listDestinations.mock.calls.length).toBe(calls + 1);
+      expect(shown(DESTINATIONS)).toBeNull();
+      const picker = w
+        .findAllComponents({ name: "OSelect" })
+        .find((c) => c.attributes("data-test") === "security-content-bulk-destinations");
+      expect(picker?.props("options")).toEqual([expect.objectContaining({ value: "pager" })]);
+    });
+
+    it("shows no load error when both lists load", async () => {
+      await openDialog("ok", "ok");
+      expect(shown(FOLDERS)).toBeNull();
+      expect(shown(DESTINATIONS)).toBeNull();
+    });
+  });
+
   it("learns from current data first by default, then suggests the allowlists to set", async () => {
     vi.mocked(alertsService.create_by_alert_id).mockResolvedValue({ data: {} } as never);
     const w = await mountView();

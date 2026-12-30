@@ -1446,6 +1446,8 @@
         "subtitle": "Each rule is compiled for its stream on the server and saved as a detection with these settings.",
         "stream": "Streams",
         "everyStream": "Every stream each rule runs on",
+        "foldersLoadFailed": "Folders could not be loaded, so the rules may not go into the folder you expect.",
+        "destinationsLoadFailed": "Notification destinations could not be loaded, so you cannot choose who is notified.",
         "folder": "Alert folder",
         "correlationWindow": "A correlation rule looks back at least its own window.",
         "nothing": "None of the selected rules runs on this stream.",
