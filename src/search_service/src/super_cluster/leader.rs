@@ -72,7 +72,7 @@ pub async fn search(
     let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, req.role_group()).await?;
     inspect!(
         inspect_ctx.step("super get clusters", get_cluster_start),
-        "clusters: {}",
+        "[trace_id {trace_id}] super get clusters: {}",
         clusters.len(),
     );
 
@@ -172,7 +172,10 @@ async fn run_datafusion(
         log::error!("[trace_id {trace_id}] super cluster leader: datafusion collect error: {e}");
     })?;
 
-    inspect!(inspect_ctx.step("super:leader:run_datafusion collect done", start));
+    inspect!(
+        inspect_ctx.step("super:leader:run_datafusion collect done", start),
+        "[trace_id {trace_id}] super cluster leader: datafusion collect done"
+    );
     visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
     Ok(SearchResult {
         batches,

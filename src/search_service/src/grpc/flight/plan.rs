@@ -148,6 +148,7 @@ pub(super) async fn replace_table_scan(
     mut tables: Vec<Arc<dyn TableProvider>>,
     redaction: &ScanRedaction,
 ) -> Result<Arc<dyn ExecutionPlan>, Error> {
+    let trace_id = &query.ctx.trace_id;
     // due to we rewrite empty exec in rewrite match_all
     let visitor = find_empty_exec(&physical_plan)?;
     let empty_exec = visitor.plan();
@@ -172,7 +173,8 @@ pub(super) async fn replace_table_scan(
     inspect!(
         query
             .ctx
-            .step("flight:do_get::search union table creation", start)
+            .step("flight:do_get::search union table creation", start),
+        "[trace_id {trace_id}] flight->search: created union table"
     );
 
     let scan_start = std::time::Instant::now();
@@ -195,7 +197,8 @@ pub(super) async fn replace_table_scan(
     inspect!(
         query
             .ctx
-            .step("flight:do_get::search union table scan", scan_start)
+            .step("flight:do_get::search union table scan", scan_start),
+        "[trace_id {trace_id}] flight->search: union table scan"
     );
 
     let rewrite_start = std::time::Instant::now();
@@ -204,7 +207,8 @@ pub(super) async fn replace_table_scan(
     inspect!(
         query
             .ctx
-            .step("flight:do_get::search physical plan rewrite", rewrite_start)
+            .step("flight:do_get::search physical plan rewrite", rewrite_start),
+        "[trace_id {trace_id}] flight->search: physical plan rewrite"
     );
 
     Ok(physical_plan)
@@ -268,10 +272,13 @@ pub(super) fn apply_pushdown_rules(
         }
         physical_plan =
             aggregate_optimize_rewrite(metadata_count_file_list, index_aggregate, physical_plan)?;
-        inspect!(inspect_ctx.step(
-            "flight:do_get::search index optimize rewrite",
-            index_optimize_start,
-        ));
+        inspect!(
+            inspect_ctx.step(
+                "flight:do_get::search index optimize rewrite",
+                index_optimize_start
+            ),
+            "[trace_id {trace_id}] flight->search: index optimize rewrite"
+        );
     }
 
     Ok(physical_plan)

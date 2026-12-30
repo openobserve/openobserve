@@ -170,7 +170,7 @@ impl<'a> PartitionedSearch<'a> {
             if self.pagination.is_full() {
                 inspect!(
                     self.inspect_ctx.step("stream_reached_size", Instant::now()),
-                    "Reached requested result size: {}, stopping search",
+                    "[SEARCH_STREAM trace_id {trace_id}] Reached requested result size: {}, stopping search",
                     self.pagination.req_size,
                 );
                 break;
@@ -352,14 +352,18 @@ pub async fn stream_search(
     }
 
     let query = &input.req.query;
-    inspect!(SearchInspectorFields {
-        sql: Some(query.sql.clone()),
-        time_range: Some((query.start_time.to_string(), query.end_time.to_string())),
-        scan_size: Some(run.scan_size),
-        scan_records: Some(run.scan_records),
-        data_records: Some(run.records),
-        ..run.inspect_ctx.step("stream_summary", start)
-    });
+    inspect!(
+        SearchInspectorFields {
+            sql: Some(query.sql.clone()),
+            time_range: Some((query.start_time.to_string(), query.end_time.to_string())),
+            scan_size: Some(run.scan_size),
+            scan_records: Some(run.scan_records),
+            data_records: Some(run.records),
+            ..run.inspect_ctx.step("stream_summary", start)
+        },
+        "[SEARCH_STREAM trace_id {trace_id}] search stream is done, took: {} ms",
+        start.elapsed().as_millis(),
+    );
     run.emit.done().await;
     Ok(())
 }

@@ -124,8 +124,11 @@ pub async fn search(
 
     let file_id_list_took = start.elapsed().as_millis() as usize;
     inspect!(
-        inspect_ctx.step("super:leader get file id", start),
-        "get files {file_id_list_num} ids"
+        inspect_ctx
+            .step("super:leader get file id", start)
+            .with_desc(format!("get files {file_id_list_num} ids")),
+        "[trace_id {trace_id}] flight->follower_leader: get file_list time_range: {:?}, files: {file_id_list_num}, took: {file_id_list_took} ms",
+        req.time_range,
     );
 
     let scan_stats = ScanStats {
@@ -161,8 +164,13 @@ pub async fn search(
     }
 
     inspect!(
-        inspect_ctx.step("super:leader get nodes", get_node_start),
-        "get nodes num: {}, querier num: {querier_num}",
+        inspect_ctx
+            .step("super:leader get nodes", get_node_start)
+            .with_desc(format!(
+                "get nodes num: {}, querier num: {querier_num}",
+                nodes.len(),
+            )),
+        "[trace_id {trace_id}] flight->follower_leader: get nodes num: {}, querier num: {querier_num}",
         nodes.len(),
     );
 

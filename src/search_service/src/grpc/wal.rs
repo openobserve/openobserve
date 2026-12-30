@@ -193,11 +193,19 @@ async fn search_parquet_files(
     };
 
     inspect!(
-        query.ctx.step("wal:parquet load", load_start),
-        "wal parquet search load files {}, scan_size {}, compressed_size {}",
+        query
+            .ctx
+            .step("wal:parquet load", load_start)
+            .with_desc(format!(
+                "wal parquet search load files {}, scan_size {}, compressed_size {}",
+                files.len(),
+                bytes_to_human_readable(scan_stats.original_size as f64),
+                bytes_to_human_readable(scan_stats.compressed_size as f64),
+            )),
+        "[trace_id {trace_id}] wal->parquet->search: load files {}, scan_size {}, compressed_size {}",
         files.len(),
-        bytes_to_human_readable(scan_stats.original_size as f64),
-        bytes_to_human_readable(scan_stats.compressed_size as f64),
+        scan_stats.original_size,
+        scan_stats.compressed_size,
     );
 
     // check memory circuit breaker
@@ -228,7 +236,11 @@ async fn search_parquet_files(
     // hand the locks to the request; released by wal::release_request on stream teardown
     locks.into_request();
 
-    inspect!(query.ctx.step("wal:parquet create tables", start));
+    inspect!(
+        query.ctx.step("wal:parquet create tables", start),
+        "[trace_id {trace_id}] wal->parquet->search: create tables took {} ms",
+        start.elapsed().as_millis(),
+    );
 
     Ok((tables, scan_stats, HashSet::new()))
 }
@@ -311,12 +323,22 @@ pub async fn search_memtable(
     }
 
     inspect!(
-        query.ctx.step("wal:memtable load", load_start),
-        "wal mem search load groups {}, files {}, scan_size {}, compressed_size {}",
+        query
+            .ctx
+            .step("wal:memtable load", load_start)
+            .with_desc(format!(
+                "wal mem search load groups {}, files {}, scan_size {}, compressed_size {}",
+                batch_groups.len(),
+                scan_stats.files,
+                bytes_to_human_readable(scan_stats.original_size as f64),
+                bytes_to_human_readable(scan_stats.compressed_size as f64),
+            )),
+        "[trace_id {}] wal->mem->search: load groups {}, files {}, scan_size {}, compressed_size {}",
+        query.ctx.trace_id,
         batch_groups.len(),
         scan_stats.files,
-        bytes_to_human_readable(scan_stats.original_size as f64),
-        bytes_to_human_readable(scan_stats.compressed_size as f64),
+        scan_stats.original_size,
+        scan_stats.compressed_size,
     );
 
     // check memory circuit breaker
@@ -333,7 +355,12 @@ pub async fn search_memtable(
     )
     .await?;
 
-    inspect!(query.ctx.step("wal:memtable create tables", start));
+    inspect!(
+        query.ctx.step("wal:memtable create tables", start),
+        "[trace_id {}] wal->mem->search: create tables took {} ms",
+        query.ctx.trace_id,
+        start.elapsed().as_millis(),
+    );
     Ok((tables, scan_stats, memtable_ids))
 }
 
@@ -398,11 +425,20 @@ async fn search_pack_segments(
     .await?;
 
     inspect!(
-        query.ctx.step("wal:pack load", load_start),
-        "wal pack search load segments {}, scan_size {}, compressed_size {}",
+        query
+            .ctx
+            .step("wal:pack load", load_start)
+            .with_desc(format!(
+                "wal pack search load segments {}, scan_size {}, compressed_size {}",
+                scan_stats.files,
+                bytes_to_human_readable(scan_stats.original_size as f64),
+                bytes_to_human_readable(scan_stats.compressed_size as f64),
+            )),
+        "[trace_id {}] wal->pack->search: load segments {}, scan_size {}, compressed_size {}",
+        query.ctx.trace_id,
         scan_stats.files,
-        bytes_to_human_readable(scan_stats.original_size as f64),
-        bytes_to_human_readable(scan_stats.compressed_size as f64),
+        scan_stats.original_size,
+        scan_stats.compressed_size,
     );
 
     Ok((tables, scan_stats))

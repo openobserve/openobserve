@@ -117,7 +117,11 @@ impl FlightService for FlightServiceImpl {
 
         // runs after the instrumented future: without in_scope the event has no current span
         span.in_scope(|| {
-            inspect!(inspect_ctx.step("flight::do_get get_ctx_and_physical_plan", _start));
+            inspect!(
+                inspect_ctx.step("flight::do_get get_ctx_and_physical_plan", _start),
+                "[trace_id {trace_id}] flight->do_get: get_ctx_and_physical_plan took: {} ms",
+                _start.elapsed().as_millis(),
+            );
         });
 
         // prepare dataufion context

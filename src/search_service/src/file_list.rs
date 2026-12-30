@@ -93,6 +93,7 @@ pub async fn query_by_ids(
     time_range: Option<(i64, i64)>,
     ids: &[FileId],
 ) -> Result<Vec<FileKey>> {
+    let trace_id = &ctx.trace_id;
     let cfg = get_config();
     FILE_LIST_ID_SELECT_COUNT
         .with_label_values::<&str>(&[])
@@ -107,19 +108,21 @@ pub async fn query_by_ids(
         {
             Ok(files) => files,
             Err(err) => {
-                log::error!(
-                    "[trace_id {}] file_list query cache failed: {err:?}",
-                    ctx.trace_id
-                );
+                log::error!("[trace_id {trace_id}] file_list query cache failed: {err:?}");
                 Vec::new()
             }
         };
         let cached_ids: HashSet<_> = cached_files.iter().map(|file| file.id).collect();
         inspect!(
-            ctx.step("file_list get cached_ids", start),
-            "get cached_ids: {}, left ids: {}",
+            ctx.step("file_list get cached_ids", start)
+                .with_desc(format!(
+                    "get cached_ids: {}, left ids: {}",
+                    cached_ids.len(),
+                    ids.len() - cached_ids.len(),
+                )),
+            "[trace_id {trace_id}] file_list get cached_ids: {}, took: {} ms",
             cached_ids.len(),
-            ids.len() - cached_ids.len(),
+            start.elapsed().as_millis(),
         );
         FILE_LIST_CACHE_HIT_COUNT
             .with_label_values::<&str>(&[])
@@ -135,9 +138,11 @@ pub async fn query_by_ids(
     let start = std::time::Instant::now();
     let mut db_files = infra_file_list::query_by_ids(&ids, time_range).await?;
     inspect!(
-        ctx.step("file_list query from db", start),
-        "query from db: {}",
+        ctx.step("file_list query from db", start)
+            .with_desc(format!("query from db: {}", db_files.len())),
+        "[trace_id {trace_id}] file_list query from db: {}, took: {} ms",
         db_files.len(),
+        start.elapsed().as_millis(),
     );
     let db_ids: HashSet<_> = db_files.iter().map(|file| file.id).collect();
     let ids_set: HashSet<_> = ids
@@ -148,7 +153,7 @@ pub async fn query_by_ids(
     if !ids_set.is_empty() {
         let ids: Vec<_> = ids_set.iter().copied().collect();
         let dumped_files = crate::file_list_dump::query(
-            &ctx.trace_id,
+            trace_id,
             &ctx.org_id,
             stream_type,
             stream_name,
@@ -168,20 +173,20 @@ pub async fn query_by_ids(
         let cached_files = db_files.clone();
         let ctx = ctx.clone();
         tokio::task::spawn(async move {
+            let trace_id = &ctx.trace_id;
             let start = std::time::Instant::now();
             if let Err(err) = infra_file_list::LOCAL_CACHE
                 .batch_add_with_id(&cached_files)
                 .await
             {
-                log::error!(
-                    "[trace_id {}] file_list set cache failed for db files: {err}",
-                    ctx.trace_id
-                );
+                log::error!("[trace_id {trace_id}] file_list set cache failed for db files: {err}");
             }
             inspect!(
-                ctx.step("file_list set cached_ids", start),
-                "set cached_ids: {}",
+                ctx.step("file_list set cached_ids", start)
+                    .with_desc(format!("set cached_ids: {}", cached_files.len())),
+                "[trace_id {trace_id}] file_list set cached_ids: {}, took: {} ms",
                 cached_files.len(),
+                start.elapsed().as_millis(),
             );
         });
     }

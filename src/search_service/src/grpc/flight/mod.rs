@@ -96,6 +96,10 @@ pub async fn search(
         aggregates,
         &mut scan_stats,
     )?;
-    inspect!(inspect_ctx.step("flight:do_get::search generated physical plan", start));
+    inspect!(
+        inspect_ctx.step("flight:do_get::search generated physical plan", start),
+        "[trace_id {trace_id}] flight->search: generated physical plan, took: {} ms",
+        start.elapsed().as_millis(),
+    );
     Ok((ctx, physical_plan, scan_stats))
 }

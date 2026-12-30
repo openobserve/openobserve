@@ -95,8 +95,13 @@ pub async fn search(
     let file_id_list_records = file_id_list_vec.iter().map(|v| v.records).sum::<i64>();
     let file_id_list_took = start.elapsed().as_millis() as usize;
     inspect!(
-        inspect_ctx.step("flight:leader get file id", start),
-        "get files {file_id_list_num} ids, records {file_id_list_records}"
+        inspect_ctx
+            .step("flight:leader get file id", start)
+            .with_desc(format!(
+                "get files {file_id_list_num} ids, records {file_id_list_records}"
+            )),
+        "[trace_id {trace_id}] flight->search: get file_list time_range: {:?}, files: {file_id_list_num}, records: {file_id_list_records}, took: {file_id_list_took} ms",
+        sql.time_range,
     );
 
     #[cfg(feature = "enterprise")]
@@ -142,8 +147,13 @@ pub async fn search(
     }
 
     inspect!(
-        inspect_ctx.step("flight:leader get nodes", nodes_start),
-        "get nodes num: {}, querier num: {querier_num}",
+        inspect_ctx
+            .step("flight:leader get nodes", nodes_start)
+            .with_desc(format!(
+                "get nodes num: {}, querier num: {querier_num}",
+                nodes.len(),
+            )),
+        "[trace_id {trace_id}] flight->search: get nodes num: {}, querier num: {querier_num}",
         nodes.len(),
     );
 
@@ -314,7 +324,10 @@ pub async fn run_datafusion(
         log::error!("[trace_id {trace_id}] flight->search: datafusion collect error: {e}");
         Err(e.into())
     } else {
-        inspect!(inspect_ctx.step("flight:run_datafusion collect done", datafusion_start));
+        inspect!(
+            inspect_ctx.step("flight:run_datafusion collect done", datafusion_start),
+            "[trace_id {trace_id}] flight->search: datafusion collect done"
+        );
         visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
         ret.map(|batches| SearchResult {
             batches,

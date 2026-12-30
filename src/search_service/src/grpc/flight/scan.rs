@@ -237,9 +237,10 @@ pub(super) async fn split_scan_files(
         query
             .ctx
             .step("flight:do_get::search get file_list by ids", start),
-        "part_id: {}, files: {}",
+        "[trace_id {trace_id}] flight->search in: part_id: {}, get file_list by ids, files: {}, took: {} ms",
         req.query_identifier.partition,
         scan_files.len(),
+        start.elapsed().as_millis(),
     );
 
     let mut metadata_count_files = Vec::new();
@@ -270,7 +271,7 @@ pub(super) async fn split_scan_files(
             query
                 .ctx
                 .step("flight:do_get::search handle tantivy optimize", start),
-            "tantivy files: {}, datafusion files: {}",
+            "[trace_id {trace_id}] flight->search: handle tantivy optimize, tantivy files: {}, datafusion files: {}",
             index_files.len(),
             scan_files.len(),
         );
@@ -338,7 +339,7 @@ pub(super) async fn collect_table_providers(
             query
                 .ctx
                 .step("flight:do_get::search storage search", start),
-            "files: {}",
+            "[trace_id {trace_id}] flight->search: storage search completed, {} files",
             files.len(),
         );
         tables.extend(tbls);

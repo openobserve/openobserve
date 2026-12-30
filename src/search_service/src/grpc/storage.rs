@@ -88,11 +88,13 @@ pub async fn search(
         )
         .await?;
         if bloom_checked {
-            inspect!(
-                ctx.step("storage bloom filter reduced file_list num", start),
-                "bloom filter reduced file_list from {original_files_len} to {}",
-                files.len(),
-            );
+            let bloom_took = start.elapsed().as_millis();
+            inspect!(ctx.step("storage bloom filter reduced file_list num", start).with_desc(format!(
+    "bloom filter reduced file_list from {original_files_len} to {} in {bloom_took} ms",
+    files.len(),
+)),
+"[trace_id {trace_id}] search->bloom: stream {org_id}/{stream_type}/{stream_name}, bloom filter reduced file_list num to {} in {bloom_took} ms",
+files.len(),);
         }
 
         // check tantivy index
@@ -105,11 +107,12 @@ pub async fn search(
         )
         .await?;
 
-        inspect!(
-            ctx.step("storage inverted index reduced file_list num", start),
-            "inverted index reduced file_list from {original_files_len} to {}",
-            files.len(),
-        );
+        inspect!(ctx.step("storage inverted index reduced file_list num", start).with_desc(format!(
+    "inverted index reduced file_list from {original_files_len} to {} in {idx_took} ms",
+    files.len(),
+)),
+"[trace_id {trace_id}] search->tantivy: stream {org_id}/{stream_type}/{stream_name}, inverted index reduced file_list num to {} in {idx_took} ms",
+files.len(),);
     }
 
     let cfg = get_config();
@@ -172,17 +175,24 @@ pub async fn search(
     let download_msg = if cache_type == file_data::CacheType::None {
         "".to_string()
     } else {
-        format!(", downloading others into {cache_type:?} in background")
+        format!(" downloading others into {cache_type:?} in background,")
     };
     inspect!(
-        ctx.step("storage load files", cache_start),
-        "load files {}, memory cached {}, disk cached {}, cached ratio {}%, scan_size {}, compressed_size {}{download_msg}",
+        ctx.step("storage load files", cache_start)
+            .with_desc(format!(
+                "load files {}, memory cached {}, disk cached {}, scan_size {}, compressed_size {}",
+                scan_stats.querier_files,
+                scan_stats.querier_memory_cached_files,
+                scan_stats.querier_disk_cached_files,
+                bytes_to_human_readable(scan_stats.original_size as f64),
+                bytes_to_human_readable(scan_stats.compressed_size as f64),
+            )),
+        "[trace_id {trace_id}] search->storage: stream {org_id}/{stream_type}/{stream_name}, load files {}, memory cached {}, disk cached {}, cached ratio {}%,{download_msg} took: {} ms",
         scan_stats.querier_files,
         scan_stats.querier_memory_cached_files,
         scan_stats.querier_disk_cached_files,
         (cached_ratio * 100.0) as usize,
-        bytes_to_human_readable(scan_stats.original_size as f64),
-        bytes_to_human_readable(scan_stats.compressed_size as f64),
+        cache_start.elapsed().as_millis(),
     );
 
     if scan_stats.querier_files > 0 {
@@ -217,7 +227,11 @@ pub async fn search(
     )
     .await?;
 
-    inspect!(ctx.step("storage create tables", start));
+    inspect!(
+        ctx.step("storage create tables", start),
+        "[trace_id {trace_id}] search->storage: create tables took: {} ms",
+        start.elapsed().as_millis(),
+    );
     Ok((tables, scan_stats, HashSet::new()))
 }
 

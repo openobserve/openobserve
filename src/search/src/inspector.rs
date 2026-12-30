@@ -20,15 +20,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::datafusion::request::FlightSearchRequest;
 
-/// Logs a [`InspectContext::step`], described by an optional format string, for the inspector.
-/// A macro so that the log line keeps the caller's module as its target.
+/// Logs the formatted text, followed by the fields of an [`InspectContext::step`] for the
+/// inspector. A macro so that the log line keeps the caller's module as its target.
 #[macro_export]
 macro_rules! inspect {
-    ($step:expr $(,)?) => {
-        log::info!("{}", $step.into_log_line())
-    };
-    ($step:expr, $($desc:tt)+) => {
-        $crate::inspect!($step.with_desc(format!($($desc)+)))
+    ($step:expr, $($text:tt)+) => {
+        log::info!("{}{}", format_args!($($text)+), $step.log_suffix())
     };
 }
 
@@ -174,32 +171,19 @@ impl SearchInspectorFields {
         self
     }
 
-    /// The step as text, followed by its fields while the search inspector is on.
-    pub fn into_log_line(self) -> String {
+    /// The fields as the inspector reads them from a log line; empty while the inspector is off.
+    pub fn log_suffix(&self) -> String {
         if get_config().common.search_inspector_enabled {
-            self.text_with_fields()
+            self.json_suffix()
         } else {
-            self.text()
+            String::new()
         }
     }
 
-    fn text(&self) -> String {
-        let trace_id = self.trace_id.as_deref().unwrap_or_default();
-        let component = self.component.as_deref().unwrap_or_default();
-        let desc = self.desc.as_ref().map(|desc| format!(": {desc}"));
-        format!(
-            "[trace_id {trace_id}] {component}{}, took: {} ms",
-            desc.unwrap_or_default(),
-            self.duration.unwrap_or_default()
-        )
-    }
-
-    fn text_with_fields(&self) -> String {
-        let mut line = self.text();
-        if let Ok(fields) = serde_json::to_string(self) {
-            line.push_str(&format!(" #{fields}#"));
-        }
-        line
+    fn json_suffix(&self) -> String {
+        serde_json::to_string(self)
+            .map(|fields| format!(" #{fields}#"))
+            .unwrap_or_default()
     }
 }
 
@@ -266,24 +250,11 @@ mod tests {
         assert_eq!(step.cluster, Some(LOCAL_NODE.get_cluster()));
     }
 
-    #[test]
-    fn a_step_reads_as_text_with_or_without_a_description() {
-        assert_eq!(
-            step().text(),
-            "[trace_id abc123-7] storage load files, took: 12 ms"
-        );
-        assert_eq!(
-            step().with_desc("load files 3".to_string()).text(),
-            "[trace_id abc123-7] storage load files: load files 3, took: 12 ms"
-        );
-    }
-
     #[cfg(feature = "enterprise")]
     #[test]
     fn the_inspector_reads_back_the_fields_a_step_logs() {
-        let line = step()
-            .with_desc("load files 3".to_string())
-            .text_with_fields();
+        let suffix = step().with_desc("load files 3".to_string()).json_suffix();
+        let line = format!("[trace_id abc123-7] load files 3, took: 12 ms{suffix}");
         let fields = extract_search_inspector_fields(&line).unwrap();
         assert_eq!(fields.org_id.as_deref(), Some("org1"));
         assert_eq!(fields.component.as_deref(), Some("storage load files"));

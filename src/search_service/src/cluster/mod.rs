@@ -166,7 +166,10 @@ pub(crate) async fn search(
     drop(registration);
 
     let inspect_ctx = InspectContext::new(trace_id, &input.org_id, leader_role());
-    inspect!(inspect_ctx.step("service:search leader finish", start));
+    inspect!(
+        inspect_ctx.step("service:search leader finish", start),
+        "[trace_id {trace_id}] in leader task finish"
+    );
 
     response::build(trace_id, result?, &sql, page, start)
 }
