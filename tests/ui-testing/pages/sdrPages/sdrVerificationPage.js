@@ -185,6 +185,15 @@ export class SDRVerificationPage {
     }
   }
 
+  /** Ingests via `ingest` (returns its marker) and verifies that row, re-ingesting a fresh row until the newly linked ingest-time pattern applies. */
+  async verifySingleFieldOnFreshIngest(ingest, streamName, fieldName, shouldBeDropped, shouldBeRedacted, streamType = 'logs') {
+    // Ingesters pick up a just-saved stream setting asynchronously, so a row written in that window is untransformed for good.
+    await expect(async () => {
+      const marker = await ingest();
+      await this.verifySingleFieldInLatestLog(null, streamName, fieldName, shouldBeDropped, shouldBeRedacted, marker, streamType);
+    }).toPass({ timeout: 90000, intervals: [5000] });
+  }
+
   /**
    * Verify multiple fields written by one ingest batch (each field lives in its own
    * record). Each descriptor: { fieldName, shouldBeDropped?, shouldBeRedacted?, shouldBeHashed? }.
