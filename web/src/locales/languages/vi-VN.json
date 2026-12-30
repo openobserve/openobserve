@@ -19168,7 +19168,7 @@
       "tokenTooltip": "Đầu vào: {input} · Đầu ra: {output} · Tổng: {total}",
       "durationNs": "ns",
       "unknownUser": "Người dùng không xác định",
-      "errorCount": "{n} span lỗi | {n} span lỗi",
+      "failedCalls": "{n} lệnh gọi lỗi | {n} lệnh gọi lỗi",
       "copySessionId": "Sao chép ID phiên",
       "sessionIdCopied": "Đã sao chép ID phiên",
       "columns": {
@@ -19231,7 +19231,7 @@
         "turns": "Lượt",
         "duration": "Thời gian",
         "cost": "Chi phí",
-        "errors": "Lỗi",
+        "errors": "Lượt thất bại",
         "tokens": "Token",
         "cacheImpact": "Tác động của bộ nhớ đệm"
       },
@@ -19243,6 +19243,7 @@
         "errorsLeadMany": "{errors} trong {total} lượt",
         "errorsLeadManyLoaded": "{errors} trong {total} lượt đã tải",
         "filterErrors": "Lọc lỗi",
+        "failedCallsIn": "{n} lệnh gọi lỗi trong | {n} lệnh gọi lỗi trong",
         "resetFilters": "Đặt lại bộ lọc",
         "errorsNone": "Không có lỗi · {total} lượt | Không có lỗi · {total} lượt",
         "errorsNoneLoaded": "Không có lỗi · {total} lượt đã tải | Không có lỗi · {total} lượt đã tải",
@@ -19266,7 +19267,11 @@
       "conversation": "Hội thoại",
       "turnLabel": "Lượt",
       "statusOk": "Tốt",
-      "statusError": "Lỗi",
+      "statusError": "Thất bại",
+      "statusFailedCalls": "Có lệnh gọi lỗi",
+      "turnFailedBy": "{name} lỗi: {error}",
+      "noErrorText": "Không có nội dung lỗi",
+      "moreFailedCalls": "+{n} lệnh gọi lỗi khác | +{n} lệnh gọi lỗi khác",
       "noUserMessage": "Không có tin nhắn người dùng nào được ghi lại cho lượt này.",
       "spansFailed": "Không tải được các span của lượt này.",
       "turnLoadFailed": "Không thể tải lượt này",
@@ -26247,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Lỗi"
+        "error": "Thất bại"
       },
       "crossLinkSource": {
         "stream": "Stream",

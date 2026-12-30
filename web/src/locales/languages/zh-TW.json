@@ -19163,7 +19163,7 @@
       "tokenTooltip": "輸入：{input} · 輸出：{output} · 總計：{total}",
       "durationNs": "ns",
       "unknownUser": "未知使用者",
-      "errorCount": "{n} 個錯誤 span | {n} 個錯誤 span",
+      "failedCalls": "{n} 個失敗的呼叫 | {n} 個失敗的呼叫",
       "copySessionId": "複製工作階段 ID",
       "sessionIdCopied": "已複製工作階段 ID",
       "columns": {
@@ -19226,7 +19226,7 @@
         "turns": "輪次",
         "duration": "持續時間",
         "cost": "費用",
-        "errors": "錯誤",
+        "errors": "失敗回合",
         "tokens": "令牌",
         "cacheImpact": "快取影響"
       },
@@ -19238,6 +19238,7 @@
         "errorsLeadMany": "{total} 個輪次中有 {errors} 個",
         "errorsLeadManyLoaded": "已載入的 {total} 個輪次中有 {errors} 個",
         "filterErrors": "篩選錯誤",
+        "failedCallsIn": "{n} 個失敗的呼叫，位於 | {n} 個失敗的呼叫，位於",
         "resetFilters": "重設篩選條件",
         "errorsNone": "無錯誤 · {total} 個輪次 | 無錯誤 · {total} 個輪次",
         "errorsNoneLoaded": "無錯誤 · 已載入 {total} 個輪次 | 無錯誤 · 已載入 {total} 個輪次",
@@ -19261,7 +19262,11 @@
       "conversation": "對話",
       "turnLabel": "輪次",
       "statusOk": "確定",
-      "statusError": "錯誤",
+      "statusError": "失敗",
+      "statusFailedCalls": "有失敗的呼叫",
+      "turnFailedBy": "{name} 失敗：{error}",
+      "noErrorText": "無錯誤文字",
+      "moreFailedCalls": "另有 {n} 個失敗的呼叫 | 另有 {n} 個失敗的呼叫",
       "noUserMessage": "此輪次未擷取到使用者訊息。",
       "spansFailed": "此回合的 Span 載入失敗。",
       "turnLoadFailed": "無法載入此輪次",
@@ -26242,7 +26247,7 @@
       },
       "sessionStatus": {
         "ok": "確定",
-        "error": "錯誤"
+        "error": "失敗"
       },
       "crossLinkSource": {
         "stream": "串流",

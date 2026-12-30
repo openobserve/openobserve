@@ -19168,7 +19168,7 @@
       "tokenTooltip": "Ingresso: {input} · Uscita: {output} · Totale: {total}",
       "durationNs": "ns",
       "unknownUser": "Utente sconosciuto",
-      "errorCount": "{n} span con errore | {n} span con errore",
+      "failedCalls": "{n} chiamata non riuscita | {n} chiamate non riuscite",
       "copySessionId": "Copia ID sessione",
       "sessionIdCopied": "ID sessione copiato",
       "columns": {
@@ -19231,7 +19231,7 @@
         "turns": "Turni",
         "duration": "Durata",
         "cost": "Costo",
-        "errors": "Errori",
+        "errors": "Turni non riusciti",
         "tokens": "Token",
         "cacheImpact": "Impatto della cache"
       },
@@ -19243,6 +19243,7 @@
         "errorsLeadMany": "{errors} di {total} turni",
         "errorsLeadManyLoaded": "{errors} di {total} turni caricati",
         "filterErrors": "Filtra errori",
+        "failedCallsIn": "{n} chiamata non riuscita in | {n} chiamate non riuscite in",
         "resetFilters": "Reimposta filtri",
         "errorsNone": "Nessun errore · {total} turno | Nessun errore · {total} turni",
         "errorsNoneLoaded": "Nessun errore · {total} turno caricato | Nessun errore · {total} turni caricati",
@@ -19266,7 +19267,11 @@
       "conversation": "Conversazione",
       "turnLabel": "Turno",
       "statusOk": "Ok",
-      "statusError": "Errore",
+      "statusError": "Non riuscito",
+      "statusFailedCalls": "Con chiamate non riuscite",
+      "turnFailedBy": "{name} non riuscito: {error}",
+      "noErrorText": "Nessun testo di errore",
+      "moreFailedCalls": "+{n} altra chiamata non riuscita | +{n} altre chiamate non riuscite",
       "noUserMessage": "Nessun messaggio utente ricevuto per questo turno.",
       "spansFailed": "Impossibile caricare gli span di questo turno.",
       "turnLoadFailed": "Impossibile caricare questo turno",
@@ -26247,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Errore"
+        "error": "Non riuscito"
       },
       "crossLinkSource": {
         "stream": "Stream",

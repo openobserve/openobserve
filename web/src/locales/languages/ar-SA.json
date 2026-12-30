@@ -19168,7 +19168,7 @@
       "tokenTooltip": "الإدخال: {input} · المخرج: {output} · الإجمالي: {total}",
       "durationNs": "ns",
       "unknownUser": "مستخدم غير معروف",
-      "errorCount": "{n} امتداد بخطأ | {n} امتدادات بأخطاء",
+      "failedCalls": "{n} استدعاء فاشل | {n} استدعاءات فاشلة",
       "copySessionId": "نسخ معرّف الجلسة",
       "sessionIdCopied": "تم نسخ معرّف الجلسة",
       "columns": {
@@ -19231,7 +19231,7 @@
         "turns": "الدورات",
         "duration": "المدة",
         "cost": "التكلفة",
-        "errors": "الأخطاء",
+        "errors": "الجولات الفاشلة",
         "tokens": "الرموز",
         "cacheImpact": "أثر التخزين المؤقت"
       },
@@ -19243,6 +19243,7 @@
         "errorsLeadMany": "{errors} من {total} دور",
         "errorsLeadManyLoaded": "{errors} من {total} دور محمّل",
         "filterErrors": "فلترة الأخطاء",
+        "failedCallsIn": "{n} استدعاء فاشل في | {n} استدعاءات فاشلة في",
         "resetFilters": "إعادة تعيين الفلاتر",
         "errorsNone": "لا أخطاء · {total} دور | لا أخطاء · {total} أدوار",
         "errorsNoneLoaded": "لا أخطاء · {total} دور محمّل | لا أخطاء · {total} أدوار محمّلة",
@@ -19266,7 +19267,11 @@
       "conversation": "المحادثة",
       "turnLabel": "الدوران",
       "statusOk": "حسنا",
-      "statusError": "خطأ",
+      "statusError": "فشل",
+      "statusFailedCalls": "به استدعاءات فاشلة",
+      "turnFailedBy": "فشل {name}: {error}",
+      "noErrorText": "لا يوجد نص خطأ",
+      "moreFailedCalls": "+{n} استدعاء فاشل آخر | +{n} استدعاءات فاشلة أخرى",
       "noUserMessage": "لم يتم التقاط رسالة مستخدم في هذا الدور.",
       "spansFailed": "تعذّر تحميل امتدادات هذه الجولة.",
       "turnLoadFailed": "تعذّر تحميل هذا الدور",
@@ -26247,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "حسنا",
-        "error": "خطأ"
+        "error": "فشل"
       },
       "crossLinkSource": {
         "stream": "التدفق",
