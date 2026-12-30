@@ -15,14 +15,26 @@
 
 use std::{cmp::max, net::SocketAddr, time::Duration};
 
+use axum::{extract::Request, middleware::Next, response::Response};
+use axum_server::{accept::NoDelayAcceptor, tls_rustls::RustlsAcceptor};
 use axum_tracing_opentelemetry::middleware::OtelAxumLayer;
+use http::{Extensions, HeaderMap, HeaderName, HeaderValue, StatusCode, Version, header};
 use tokio::sync::OnceCell;
-use tower_http::compression::CompressionLayer;
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 
-use crate::handler::http::router::create_app_router;
+use crate::{handler::http::router::create_app_router, router::http::is_search_stream};
+
+const X_ACCEL_BUFFERING: HeaderName = HeaderName::from_static("x-accel-buffering");
+/// One level for zstd, brotli and gzip. Brotli 4 holds four times the memory per open stream, and
+/// gzip 6 takes twice the CPU.
+const STREAM_COMPRESSION_LEVEL: CompressionLevel = CompressionLevel::Precise(3);
 
 static SIGNALLED: OnceCell<()> = OnceCell::const_new();
 static OFFLINE: OnceCell<()> = OnceCell::const_new();
+
+/// Response extension of a search answer sent as an event stream.
+#[derive(Clone, Copy)]
+struct SearchStream;
 
 /// Run the primary HTTP frontend.
 ///
@@ -47,7 +59,7 @@ pub async fn run(ui_routes: fn(&str) -> axum::Router) -> Result<(), anyhow::Erro
         }
     );
 
-    let app = apply_common_middlewares(create_app_router(ui_routes)).layer(CompressionLayer::new());
+    let app = compress_responses(apply_common_middlewares(create_app_router(ui_routes)));
     let app = if !cfg.common.tracing_enabled
         && (cfg.common.tracing_search_enabled || cfg.common.search_inspector_enabled)
     {
@@ -103,6 +115,40 @@ pub fn apply_common_middlewares(app: axum::Router) -> axum::Router {
     ))
 }
 
+/// Compresses search streams and ordinary bodies. Live event streams stay as they are.
+fn compress_responses(app: axum::Router) -> axum::Router {
+    let search_streams = CompressionLayer::new()
+        .quality(STREAM_COMPRESSION_LEVEL)
+        .compress_when(
+            |_: StatusCode, _: Version, _: &HeaderMap, extensions: &Extensions| {
+                extensions.get::<SearchStream>().is_some()
+            },
+        );
+    app.layer(axum::middleware::from_fn(mark_search_stream))
+        .layer(search_streams)
+        .layer(CompressionLayer::new().no_zstd())
+}
+
+/// Marks a search stream for compression and asks a proxy in front not to hold it back.
+async fn mark_search_stream(request: Request, next: Next) -> Response {
+    let search = is_search_stream(request.uri().path());
+    let mut response = next.run(request).await;
+    if search && is_event_stream(response.headers()) {
+        response.extensions_mut().insert(SearchStream);
+        response
+            .headers_mut()
+            .entry(X_ACCEL_BUFFERING)
+            .or_insert(HeaderValue::from_static("no"));
+    }
+    response
+}
+
+fn is_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"))
+}
+
 /// Serve a router with the configured TLS and bounded graceful shutdown.
 pub async fn serve(haddr: SocketAddr, app: axum::Router) -> Result<(), anyhow::Error> {
     let cfg = config::get_config();
@@ -126,12 +172,14 @@ pub async fn serve(haddr: SocketAddr, app: axum::Router) -> Result<(), anyhow::E
             &cfg.http.tls_key_path,
         )
         .await?;
-        axum_server::bind_rustls(haddr, tls_config)
+        axum_server::bind(haddr)
+            .acceptor(RustlsAcceptor::new(tls_config).acceptor(NoDelayAcceptor::new()))
             .handle(handle)
             .serve(service)
             .await?;
     } else {
         axum_server::bind(haddr)
+            .acceptor(NoDelayAcceptor::new())
             .handle(handle)
             .serve(service)
             .await?;
@@ -251,12 +299,29 @@ async fn end_listener(listener: Option<tokio::task::JoinHandle<()>>, drained: bo
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        convert::Infallible,
+        sync::{Arc, Mutex},
+    };
 
+    use axum::body::{Body, Bytes};
+    use futures::{StreamExt, channel::mpsc};
+    use tokio::time::timeout;
     use tower::ServiceExt;
+    use tower_http::decompression::DecompressionLayer;
     use tracing_subscriber::{Layer, filter::LevelFilter, layer::Context, prelude::*};
 
     use super::*;
+
+    const SEARCH: &str = "/api/default/_search_stream";
+    const CHAT: &str = "/api/default/ai/chat_stream";
+    const EVENTS: &str = "text/event-stream";
+    const EVENT_STREAM: Headers = &[("content-type", EVENTS)];
+    const JSON: Headers = &[("content-type", "application/json")];
+    const BROWSER: &str = "gzip, deflate, br, zstd";
+    const WAIT: Duration = Duration::from_secs(5);
+
+    type Headers = &'static [(&'static str, &'static str)];
 
     struct WarnRecorder(Arc<Mutex<usize>>);
 
@@ -290,6 +355,91 @@ mod tests {
         for level in [LevelFilter::INFO, LevelFilter::TRACE] {
             assert!(warnings_per_request(OtelAxumLayer::default(), level).await > 0);
             assert_eq!(warnings_per_request(otel_layer(), level).await, 0);
+        }
+    }
+
+    fn get(path: &str, accept_encoding: &str) -> Request {
+        Request::get(path)
+            .header(header::ACCEPT_ENCODING, accept_encoding)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    /// What the server sends for a handler that answers with these headers and a body of 64 bytes.
+    async fn sent(request: Request, headers: Headers) -> Response {
+        let app = axum::Router::new().fallback(move || async move {
+            let mut response = Response::builder();
+            for (name, value) in headers {
+                response = response.header(*name, *value);
+            }
+            let body = Body::from("0123456789abcdef".repeat(4));
+            response.body(body).unwrap()
+        });
+        compress_responses(app).oneshot(request).await.unwrap()
+    }
+
+    fn values<'a>(response: &'a Response, name: &str) -> Vec<&'a str> {
+        let all = response.headers().get_all(name).iter();
+        all.map(|value| value.to_str().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_body_is_compressed_by_its_kind_and_what_the_client_accepts() {
+        const PROMQL: &str = "/api/default/prometheus/api/v1/query_range";
+        const GZIPPED: Headers = &[("content-type", EVENTS), ("content-encoding", "gzip")];
+        for (path, headers, accept, expected) in [
+            (SEARCH, EVENT_STREAM, BROWSER, vec!["zstd"]),
+            (SEARCH, EVENT_STREAM, "gzip, deflate, br", vec!["br"]),
+            (SEARCH, EVENT_STREAM, "gzip, deflate", vec!["gzip"]),
+            (SEARCH, EVENT_STREAM, "", vec![]),
+            (SEARCH, GZIPPED, BROWSER, vec!["gzip"]),
+            (CHAT, EVENT_STREAM, BROWSER, vec![]),
+            (PROMQL, EVENT_STREAM, BROWSER, vec!["zstd"]),
+            (PROMQL, JSON, BROWSER, vec!["br"]),
+            ("/api/default/_search", JSON, BROWSER, vec!["br"]),
+        ] {
+            let response = sent(get(path, accept), headers).await;
+            let encodings = values(&response, "content-encoding");
+            assert_eq!(encodings, expected, "{path} {headers:?} {accept}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_stream_asks_a_proxy_not_to_hold_it_back() {
+        const ALREADY_SET: Headers = &[("content-type", EVENTS), ("x-accel-buffering", "yes")];
+        for (path, headers, expected) in [
+            (SEARCH, EVENT_STREAM, vec!["no"]),
+            (SEARCH, ALREADY_SET, vec!["yes"]),
+            (SEARCH, JSON, vec![]),
+            (CHAT, EVENT_STREAM, vec![]),
+        ] {
+            let response = sent(get(path, ""), headers).await;
+            let actual = values(&response, "x-accel-buffering");
+            assert_eq!(actual, expected, "{path} {headers:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_event_arrives_while_the_search_still_runs() {
+        let echo = axum::Router::new().fallback(async |request: Request| {
+            ([(header::CONTENT_TYPE, EVENTS)], request.into_body())
+        });
+        let client = compress_responses(echo).layer(DecompressionLayer::new());
+        for encoding in ["zstd", "br", "gzip"] {
+            let (events, rx) = mpsc::unbounded();
+            let mut request = get(SEARCH, encoding);
+            *request.body_mut() = Body::from_stream(rx.map(Ok::<_, Infallible>));
+            let response = timeout(WAIT, client.clone().oneshot(request)).await;
+            let response = response.unwrap_or_else(|_| panic!("{encoding} holds the start back"));
+            let mut body = response.unwrap().into_body().into_data_stream();
+            for event in ["data: 1\n\n", "data: 2\n\n"] {
+                events.unbounded_send(event).unwrap();
+                let read = timeout(WAIT, body.next()).await;
+                let read = read.unwrap_or_else(|_| panic!("{encoding} holds {event:?} back"));
+                assert_eq!(read.unwrap().unwrap(), Bytes::from(event), "{encoding}");
+            }
+            drop(events);
+            assert!(body.next().await.is_none(), "{encoding}");
         }
     }
 }
