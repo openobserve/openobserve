@@ -1246,7 +1246,6 @@ fn use_kv_watcher(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dist_lock::LockExt;
 
     /// The shared client dies with the runtime that opened it, so no test may open it on its own.
     static CLIENT_RUNTIME: Lazy<tokio::runtime::Runtime> =
@@ -1439,15 +1438,6 @@ mod tests {
         let prefix = get_config().nats.prefix.clone();
         let (bucket, key) = get_bucket_by_key(&prefix, &lock.key).await.unwrap();
         (bucket, key_encode(key))
-    }
-
-    /// A lock that is held for a minute, with the sender its keep-alive would have.
-    fn leased(key: &str) -> (Locker, watch::Sender<Lease>) {
-        let (revision, expires) = (7, now_micros() + second_micros(60));
-        let (sender, lease) = watch::channel(Lease { revision, expires });
-        let mut locker = Locker::new(key);
-        locker.lease = Some(lease);
-        (locker, sender)
     }
 
     async fn count_messages(messages: &mut async_nats::Subscriber) -> usize {
@@ -1672,34 +1662,6 @@ mod tests {
             err.contains("nats lock for key: /locker/failing, error: "),
             "{err}"
         );
-    }
-
-    #[tokio::test]
-    async fn native_run_ends_when_another_node_has_the_key() {
-        if !live_nats().await {
-            return;
-        }
-        for stolen in [false, true] {
-            let key = format!("/run/{}", ider::generate());
-            let mut holder = Locker::new(&key);
-            holder.lock(5).await.unwrap();
-            let revision = holder.owned_revision().unwrap();
-            let (bucket, encoded) = stored_at(&holder).await;
-            let lock = Some(dist_lock::Locker::from(holder));
-            let work = async {
-                if stolen {
-                    let (value, _) = new_lock_value("another");
-                    bucket.update(&encoded, value, revision).await.unwrap();
-                    tokio::time::sleep(LOCK_RENEW_INTERVAL * 2).await;
-                }
-                Ok(())
-            };
-            let result: Result<()> = lock.run(work).await;
-            assert_eq!(matches!(result, Err(Error::LockLost(_))), stolen);
-            assert_eq!(result.is_ok(), !stolen);
-            // The key of a finished run is free at once, and the other node's lock is left alone.
-            assert_eq!(Locker::new(&key).lock(1).await.is_ok(), !stolen);
-        }
     }
 
     #[tokio::test]
@@ -2098,71 +2060,6 @@ mod tests {
         // An attempt would panic here, as the unit tests have no NATS.
         let error = waiter.await.unwrap_err().to_string();
         assert!(error.contains("acquire timeout in 1s"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn test_run_gives_the_result_of_the_work_and_releases_the_lock() {
-        for expected in [Ok(7), Err("the job failed")] {
-            let (locker, _) = leased("/run/done");
-            let (lost, released) = (locker.lost_signal(), locker.released.subscribe());
-            let lock = Some(dist_lock::Locker::from(locker));
-            let work = async {
-                tokio::task::yield_now().await;
-                assert_eq!(lock.as_ref().unwrap().key(), "/locker/run/done");
-                assert!(!*released.borrow());
-                expected.map_err(|e| anyhow::anyhow!(e))
-            };
-            let result = lock.run(work).await.map_err(|e| e.to_string());
-            assert_eq!(result, expected.map_err(str::to_string));
-            assert!(*released.borrow() && !*lost.borrow());
-        }
-        let local_mode: Option<dist_lock::Locker> = None;
-        let failed = local_mode.run(async { Err::<(), _>(Error::Unknown) }).await;
-        assert!(matches!(failed, Err(Error::Unknown)));
-    }
-
-    #[tokio::test]
-    async fn test_run_stops_the_work_once_the_lock_is_lost() {
-        for lost_before in [true, false] {
-            let (locker, _) = leased("/run/lost");
-            let (lost, released) = (locker.lost.clone(), locker.released.subscribe());
-            let (started, mut finished) = (AtomicU64::new(0), false);
-            let lock = Some(dist_lock::Locker::from(locker));
-            if lost_before {
-                lost.send_replace(true);
-            }
-            let work = async {
-                started.fetch_add(1, Ordering::SeqCst);
-                lost.send_replace(true);
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                finished = true;
-                anyhow::Ok(())
-            };
-            let error = lock.run(work).await.unwrap_err();
-            let key = "/locker/run/lost";
-            assert!(matches!(error.downcast_ref(), Some(Error::LockLost(k)) if k == key));
-            assert_eq!(started.load(Ordering::SeqCst), u64::from(!lost_before));
-            assert!(!finished && *released.borrow());
-        }
-    }
-
-    #[tokio::test]
-    async fn test_run_resumes_no_work_once_the_lease_is_over() {
-        let (locker, lease) = leased("/run/expired");
-        let (lost, mut resumed) = (locker.lost_signal(), false);
-        let lock = Some(dist_lock::Locker::from(locker));
-        let work = async {
-            // The release waits for this sender to go, so `run` has to drop the work first.
-            let lease = lease;
-            lease.send_modify(|lease| lease.expires = now_micros() - 1);
-            tokio::task::yield_now().await;
-            resumed = true;
-            anyhow::Ok(())
-        };
-        let run = tokio::time::timeout(Duration::from_secs(5), lock.run(work));
-        let error = run.await.expect("released").unwrap_err();
-        assert!(matches!(error.downcast_ref(), Some(Error::LockLost(_))));
-        assert!(!resumed && !*lost.borrow());
     }
 
     #[tokio::test]

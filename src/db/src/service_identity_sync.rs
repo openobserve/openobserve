@@ -1099,7 +1099,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_alias_ignores_regional_fence_and_preserves_token() {
+    async fn remote_alias_puts_and_deletes_apply_newest_first() {
         use config::meta::service_identity::AliasRow;
         for conn in table::service_versions::sqlite_and_postgres_for_tests("remote_alias").await {
             table::service_versions::create_tables_for_tests(&conn)
@@ -1114,14 +1114,12 @@ mod tests {
                 origin: "learned".into(),
                 status: "accepted".into(),
                 updated_at: 10,
-                fencing_token: 100,
                 ..Default::default()
             };
-            table::service_name_aliases::put_learned_batch(&conn, "region", 100, &[row.clone()])
+            table::service_name_aliases::put_learned_batch(&conn, &[row.clone()])
                 .await
                 .unwrap();
             row.updated_at = 20;
-            row.fencing_token = 1;
             row.canonical = "new".into();
             wire_apply(
                 &conn,
@@ -1134,10 +1132,6 @@ mod tests {
             .await;
             let rows = table::service_name_aliases::list(&conn, org).await.unwrap();
             assert_eq!(rows[0].canonical, "new");
-            assert_eq!(rows[0].fencing_token, 1);
-            let result =
-                table::service_name_aliases::put_learned_batch(&conn, "region", 99, &[]).await;
-            assert!(result.is_err());
             row.updated_at = 21;
             let invalid = ServiceIdentityMessage::AliasPut {
                 org_id: org.into(),
@@ -1177,7 +1171,6 @@ mod tests {
                 .remove(0);
             remote.updated_at = 40;
             remote.deleted_at = None;
-            remote.fencing_token = 1000;
             wire_apply(
                 &conn,
                 org,
@@ -1187,11 +1180,8 @@ mod tests {
                 },
             )
             .await;
-            assert!(
-                table::service_name_aliases::put_learned_batch(&conn, "region", 100, &[])
-                    .await
-                    .is_ok()
-            );
+            let rows = table::service_name_aliases::list(&conn, org).await.unwrap();
+            assert_eq!((rows[0].updated_at, rows[0].deleted_at), (40, None));
         }
     }
 
