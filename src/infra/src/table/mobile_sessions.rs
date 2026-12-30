@@ -74,8 +74,7 @@ pub async fn issue_for_login(session: &MobileSession, now: i64) -> Result<String
     issue_for_login_in(get_orm_client_rw().await, session, now).await
 }
 
-/// Revokes one session, already revoked or not; `false` when it is gone or a newer sign-in owns it.
-/// [strong]
+/// Revokes one session; `false` when it is gone or a newer sign-in owns it. [strong]
 pub async fn revoke(id: &str, device_public_key: &str, now: i64) -> Result<bool, errors::Error> {
     // A sign-in keeps the row's id and brings a new device key; a refresh keeps the key.
     let revoked = Entity::update_many()

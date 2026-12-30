@@ -2219,15 +2219,6 @@ export function staleLine(
   return t("oncall.deviceNotSeenFor", { n: days }, days);
 }
 
-/** Whether a tested phone in `phones` can still turn up as verified; `waits` is install id to deadline. [pure] */
-export function testPolls(
-  waits: Record<string, number>,
-  phones: Pick<DeviceView, "install_id" | "verified_at">[],
-  nowMs: number,
-): boolean {
-  return phones.some((p) => !p.verified_at && nowMs < (waits[p.install_id] ?? 0));
-}
-
 /** A member's one phone flag: not loud, signed out, stale, then a sign-out within 14 days. [pure] */
 export function pushFlag(
   summary: PushSummary | undefined,
@@ -2256,28 +2247,17 @@ export function pushHint(
 /** What a phone itself reported about a push. */
 export type PhoneReport = "rang" | "delivered";
 
-/** What `device` reported for the push in `row`; `loadedUntil` is how far `records` is complete. [pure] */
+/** What `device` reported about the push in `row`; the server puts that push's time on the report. [pure] */
 export function phoneReport(
-  row: DeliveryRecord,
+  row: Pick<DeliveryRecord, "at">,
   device: PushedDevice,
-  records: DeliveryRecord[],
   events: OnCallResponseEvent[],
-  loadedUntil: number,
 ): PhoneReport | null {
-  if (device.status !== PUSH_ACCEPTED) return null;
-  const run = row.ladder_run ?? 1;
-  const isPhone = (d: PushedDevice) => d.registration_id === device.registration_id;
-  // The server ties a report to the phone's latest push before it.
-  const nextPush = Math.min(
-    ...records
-      .filter((r) => r.at > row.at && (r.ladder_run ?? 1) === run)
-      .filter((r) => r.devices?.some((d) => isPhone(d) && d.status === PUSH_ACCEPTED))
-      .map((r) => r.at),
-  );
   const reported = events
-    .filter((e) => e.kind === "device_receipt" && (e.ladder_run ?? 1) === run)
-    .filter((e) => e.at >= row.at && e.at < nextPush && e.at <= loadedUntil)
-    .flatMap((e) => (e.devices ?? []).filter(isPhone).map((d) => d.status));
+    .filter((e) => e.kind === "device_receipt")
+    .flatMap((e) => e.devices ?? [])
+    .filter((d) => d.registration_id === device.registration_id && d.sent_at === row.at)
+    .map((d) => d.status);
   if (reported.includes("rang")) return "rang";
   return reported.includes("delivered") ? "delivered" : null;
 }
@@ -2306,14 +2286,13 @@ function pushedStatusKey(device: PushedDevice, reported: PhoneReport | null): I1
 export function runStartLine(
   run: number,
   events: Pick<OnCallResponseEvent, "kind" | "body" | "ladder_run">[],
-  teamNames: string[],
   nameOf: (who: string) => string,
   t: TranslateFn,
 ): I18nText {
   if (run === 1) return t("oncall.deliveriesRunFirst");
   for (const { kind, body } of events.filter((e) => e.ladder_run === run)) {
-    const to = kind === "handoff" ? handedTo(body, teamNames) : null;
-    if (to) return t("oncall.tlHandedOff", { to: raw(nameOf(to)) });
+    const handoff = kind === "handoff" ? parseHandoff(body) : null;
+    if (handoff) return t("oncall.tlHandedOff", { to: raw(nameOf(handoff.to)) });
     if (kind === "state" && body.endsWith(" unacknowledged"))
       return t("oncall.deliveriesRunUnacked");
     if (kind === "sys" && body.startsWith(NEW_ALERT_REPAGED))
@@ -2322,15 +2301,10 @@ export function runStartLine(
   return t("oncall.deliveriesRun", { run });
 }
 
-/** Who a hand-off line names: an email, or the one team that fits; null when a ": " leaves it open. [pure] */
-function handedTo(body: string, teamNames: string[]): string | null {
-  const rest = body.match(/^.+? handed off to ([^]+)$/)?.[1];
-  if (!rest) return null;
-  const email = rest.match(/^[^\s:]+@[^\s:]+(?=: |$)/);
-  if (email) return email[0];
-  const fits = teamNames.filter((name) => rest === name || rest.startsWith(`${name}: `));
-  if (fits.length === 1) return fits[0];
-  return fits.length === 0 && !rest.includes(": ") ? rest : null;
+/** Who a hand-off line names, and its note; a team name that holds ": " ends there. [pure] */
+function parseHandoff(body: string): { to: string; note?: string } | null {
+  const m = body.match(/^.+? handed off to (.+?)(?:: ([^]+))?$/);
+  return m ? { to: m[1], note: m[2] } : null;
 }
 
 /** Which pages ring a loud phone, from its `ring_through`. [pure] */
@@ -2518,11 +2492,11 @@ export function timelineSentence(
       break;
     }
     case "handoff": {
-      const m = body.match(/^.+? handed off to (.+?)(?:: (.+))?$/);
-      if (m) {
-        const to = raw(ctx.nameOf(m[1]));
-        line = m[2]
-          ? t("oncall.tlHandedOffNote", { to, note: raw(m[2]) })
+      const handoff = parseHandoff(body);
+      if (handoff) {
+        const to = raw(ctx.nameOf(handoff.to));
+        line = handoff.note
+          ? t("oncall.tlHandedOffNote", { to, note: raw(handoff.note) })
           : t("oncall.tlHandedOff", { to });
       }
       break;

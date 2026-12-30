@@ -492,7 +492,7 @@ mod tests {
         let id = mobile_sessions::issue_for_login(&session, tag)
             .await
             .unwrap();
-        oncall_push_devices::upsert_own(&PushDevice {
+        oncall_push_devices::put_replica(&PushDevice {
             id: format!("d_{tag}"),
             org_id: format!("acme_{tag}"),
             user_email: owner.clone(),

@@ -36,7 +36,6 @@ import {
   runStartLine,
   signOutLine,
   staleLine,
-  testPolls,
   DEFAULT_ACTIVITY_KINDS,
   addPhoneStep,
   matchNumberOf,
@@ -2869,36 +2868,25 @@ describe("mobile app lines (A6)", () => {
   });
 
   /// W6: a phone's report belongs to its latest push before it, in the same run.
+  /// W6: the report carries the time of the push it is about.
   describe("phoneReport", () => {
-    const phone = (status: string, id = "reg_1") => ({
-      registration_id: id,
+    const phone = (status: string, sent_at?: number, registration_id = "reg_1") => ({
+      registration_id,
       device_name: "Pixel 8",
       status,
+      sent_at,
     });
-    const push = (at: number, status = "accepted", run = 1) =>
-      ({ at, ladder_run: run, channel: "push", devices: [phone(status)] }) as any;
-    const receipt = (at: number, status: string, over = {}) =>
-      ({ kind: "device_receipt", at, devices: [phone(status)], ...over }) as any;
-    const first = push(10);
-    const second = push(50);
 
     it.each([
-      ["rang wins over delivered", first, [receipt(11, "delivered"), receipt(12, "rang")], "rang"],
-      ["only delivered", first, [receipt(11, "delivered")], "delivered"],
-      ["no report", first, [], null],
-      ["the later push's report", first, [receipt(51, "rang")], null],
-      ["its own report", second, [receipt(51, "rang")], "rang"],
-      ["another run's report", first, [receipt(11, "rang", { ladder_run: 2 })], null],
-      [
-        "another phone's report",
-        first,
-        [receipt(11, "rang", { devices: [phone("rang", "reg_2")] })],
-        null,
-      ],
-      ["a push that was not sent", push(10, "unavailable"), [receipt(11, "rang")], null],
-      ["a report past what is loaded", second, [receipt(99, "rang")], null],
-    ])("%s", (_name, row, events, want) => {
-      expect(phoneReport(row, row.devices[0], [first, second], events, 90)).toBe(want);
+      ["rang wins over delivered", [phone("delivered", 10), phone("rang", 10)], "rang"],
+      ["only delivered", [phone("delivered", 10)], "delivered"],
+      ["no report", [], null],
+      ["another push's report", [phone("rang", 50)], null],
+      ["another phone's report", [phone("rang", 10, "reg_2")], null],
+      ["a report from a server that sent no time", [phone("rang")], null],
+    ])("%s", (_name, reports, want) => {
+      const events = reports.map((d) => ({ kind: "device_receipt", at: 11, devices: [d] })) as any;
+      expect(phoneReport({ at: 10 }, phone("accepted"), events)).toBe(want);
     });
   });
 
@@ -2911,15 +2899,12 @@ describe("mobile app lines (A6)", () => {
       [["handoff", "ana@o2.ai handed off to Checkout: line 1\nline 2", 2]],
       "Handed off to Checkout",
     ],
-    // A team's name may hold ": ", so it is only read off the line when the org's teams settle where it ends.
+    // A team's name that holds ": " ends there, as in the timeline.
     [
       2,
       [["handoff", "ana@o2.ai handed off to Payments: EU: over to you", 2]],
-      "Handed off to Payments: EU",
+      "Handed off to Payments",
     ],
-    [2, [["handoff", "ana@o2.ai handed off to Ops: EU", 2]], "Paging run 2"],
-    [2, [["handoff", "ana@o2.ai handed off to Gone: over to you", 2]], "Paging run 2"],
-    [2, [["handoff", "ana@o2.ai handed off to Gone", 2]], "Handed off to Gone"],
     [2, [["state", "ana@o2.ai unacknowledged", 2]], "Unacknowledged, paging restarted"],
     [
       3,
@@ -2932,27 +2917,6 @@ describe("mobile app lines (A6)", () => {
   ])("run %i started because %o", (run, lines, want) => {
     const events = lines.map(([kind, body, ladder_run]) => ({ kind, body, ladder_run })) as any;
     const nameOf = (who: string) => (who === "dan@o2.ai" ? "Dan" : who);
-    expect(
-      runStartLine(run, events, ["Checkout", "Payments: EU", "Ops", "Ops: EU"], nameOf, t),
-    ).toBe(want);
-  });
-
-  /// W4: each tested phone is waited for until it is verified or gone, for its own two minutes.
-  it.each([
-    [{ i_1: 120_000 }, [{ install_id: "i_1", verified_at: null }], 0, true],
-    [{ i_1: 120_000 }, [{ install_id: "i_1", verified_at: 5 }], 0, false],
-    [{ i_1: 120_000 }, [{ install_id: "i_2", verified_at: null }], 0, false],
-    [{ i_1: 120_000 }, [{ install_id: "i_1", verified_at: null }], 120_000, false],
-    [
-      { i_1: 120_000, i_2: 150_000 },
-      [
-        { install_id: "i_1", verified_at: null },
-        { install_id: "i_2", verified_at: 5 },
-      ],
-      0,
-      true,
-    ],
-  ])("waits for tests %o (%o at %i ms)", (waits, phones, nowMs, want) => {
-    expect(testPolls(waits, phones, nowMs)).toBe(want);
+    expect(runStartLine(run, events, nameOf, t)).toBe(want);
   });
 });

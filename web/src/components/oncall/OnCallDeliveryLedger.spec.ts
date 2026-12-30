@@ -199,31 +199,19 @@ describe("OnCallDeliveryLedger", () => {
     expect(wrapper.html()).not.toContain("reg_secret");
   });
 
-  /// W6: the phone's own report replaces "sent", but never on sends older than the reports or cut short.
-  it.each([
-    [1, true, "Pixel 8: rang"],
-    [9, true, "Pixel 8: sent"],
-    [1, false, "Pixel 8: sent"],
-  ])("shows what the phone reported, of %i sends, up to date %s", (total, upToDate, line) => {
+  /// W6: the phone's own report replaces "sent".
+  it("shows what the phone reported", () => {
     const phone = { registration_id: "reg_1", device_name: "Pixel 8" };
     const sent = row({ channel: "push", devices: [{ ...phone, status: "accepted" }] });
-    const wrapper = mount(OnCallDeliveryLedger, {
-      props: {
-        records: [sent],
-        total,
-        upToDate,
-        events: [
-          {
-            kind: "device_receipt",
-            at: sent.at + 5,
-            actor: "ana@o2.ai",
-            body: "Rang on Pixel 8",
-            devices: [{ ...phone, status: "rang" }],
-          },
-        ],
+    const wrapper = render([sent], 1, [
+      {
+        kind: "device_receipt",
+        at: sent.at + 5,
+        actor: "ana@o2.ai",
+        body: "Rang on Pixel 8",
+        devices: [{ ...phone, status: "rang", sent_at: sent.at }],
       },
-      global: { plugins: [i18n], stubs },
-    });
-    expect(wrapper.find('[data-test="oncall-delivery-device"]').text()).toBe(line);
+    ]);
+    expect(wrapper.find('[data-test="oncall-delivery-device"]').text()).toBe("Pixel 8: rang");
   });
 });

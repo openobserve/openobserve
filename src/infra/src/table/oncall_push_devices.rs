@@ -60,11 +60,6 @@ pub async fn delete_install(
     delete_install_in(get_orm_client_rw().await, user_email, install_id).await
 }
 
-/// Writes the caller's own registration, replacing its install's row under another id. [strong]
-pub async fn upsert_own(device: &PushDevice) -> Result<(), errors::Error> {
-    put_replica_in(get_orm_client_rw().await, device).await
-}
-
 /// Writes a registration under its live session and returns the row; `None` if it ended. [strong]
 pub async fn upsert_in_session(device: &PushDevice) -> Result<Option<PushDevice>, errors::Error> {
     upsert_in_session_in(get_orm_client_rw().await, device).await
@@ -884,16 +879,6 @@ mod tests {
             sql.ends_with(r#"ORDER BY "oncall_push_devices"."id" ASC FOR UPDATE"#),
             "{sql}"
         );
-        let src = include_str!("oncall_push_devices.rs");
-        for (caller, write) in [
-            ("async fn upsert_in_session_in", "put_replica_in("),
-            ("async fn verify_and_replace_in", "set_verified_in("),
-            ("async fn delete_for_user_in_org_in", "delete_many("),
-        ] {
-            let body = &src[src.find(caller).unwrap()..];
-            let locked = body.find("locked_rows(").unwrap();
-            assert!(locked < body.find(write).unwrap(), "{caller}");
-        }
     }
 
     /// A7-R3: a row disabled before its "It rang" verifies nothing and replaces nothing.

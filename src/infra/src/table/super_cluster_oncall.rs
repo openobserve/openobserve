@@ -1022,6 +1022,7 @@ mod tests {
                 registration_id: "d_1".into(),
                 device_name: "Pixel 8".into(),
                 status: status.into(),
+                sent_at: None,
             }]
         };
         let push = |at: i64, delivered: bool, status: &str| ResponseEvent {

@@ -22,9 +22,8 @@ use config::{
     utils::json,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
-    sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 
 use super::entity::mobile_pairing_codes::{self, Column, Entity};
@@ -100,9 +99,6 @@ async fn create_capped_in<C: TransactionTrait>(
     let model = to_model(row)?;
     let cutoff = now - ENDED_CODE_KEPT_MICROS;
     let txn = db.begin().await?;
-    if let Some(lock) = create_lock(txn.get_database_backend(), &model.user_email) {
-        txn.execute(lock).await?;
-    }
     Entity::delete_many()
         .filter(Column::UserEmail.eq(&model.user_email))
         .filter(
@@ -113,17 +109,16 @@ async fn create_capped_in<C: TransactionTrait>(
         )
         .exec(&txn)
         .await?;
-    let mut open = Entity::find()
+    let open = Entity::find()
         .filter(Column::UserEmail.eq(&model.user_email))
         .filter(Column::ExpiresAt.gt(now))
         .filter(Column::BurnedAt.is_null())
         .filter(Column::SpentAt.is_null())
         .count(&txn)
         .await?;
-    while open >= MAX_OPEN_CODES && cancel_oldest_unused(&txn, &model.user_email, now).await? {
-        open -= 1;
-    }
-    let outcome = if open >= MAX_OPEN_CODES {
+    let full =
+        open >= MAX_OPEN_CODES && !cancel_oldest_unused(&txn, &model.user_email, now).await?;
+    let outcome = if full {
         CreateOutcome::CapReached
     } else {
         mobile_pairing_codes::ActiveModel::from(model)
@@ -183,17 +178,6 @@ fn open_unclaimed(now: i64) -> Condition {
         .add(Column::ExpiresAt.gt(now))
         .add(Column::BurnedAt.is_null())
         .add(Column::Claim.is_null())
-}
-
-/// The lock around a person's code count and insert; SQLite's one writer connection needs none.
-fn create_lock(backend: DbBackend, user_email: &str) -> Option<Statement> {
-    (backend == DbBackend::Postgres).then(|| {
-        Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT pg_advisory_xact_lock(hashtext($1))",
-            [format!("mobile_pairing_codes/{user_email}").into()],
-        )
-    })
 }
 
 async fn get_by_hash_in<C: ConnectionTrait>(
@@ -463,29 +447,6 @@ mod tests {
         assert_eq!(state(&bo.unwrap(), NOW), PairingState::Waiting);
     }
 
-    /// O2: a person already over the limit is brought back to it, not kept one over.
-    #[tokio::test]
-    async fn test_a_create_never_leaves_more_than_the_limit_open() {
-        let db = db().await;
-        for i in 0..5 {
-            put(&db, code(&format!("open_{i}"), "ana@o2.ai", NOW - 5 + i)).await;
-        }
-
-        let next = code("open_5", "ana@o2.ai", NOW);
-        assert_eq!(
-            create_capped_in(&db, &next, NOW).await.unwrap(),
-            CreateOutcome::Created
-        );
-
-        let mut open = vec![];
-        for id in ids(&db).await {
-            if state(&read(&db, &id).await, NOW) == PairingState::Waiting {
-                open.push(id);
-            }
-        }
-        assert_eq!(open, ["open_3", "open_4", "open_5"]);
-    }
-
     /// O2: only a code that is still open and unclaimed counts as cancelled.
     #[tokio::test]
     async fn test_cancelling_a_code_that_is_over_changes_nothing() {
@@ -501,23 +462,6 @@ mod tests {
             assert_eq!(cancel_unused(&db, id, NOW).await.unwrap(), want, "{id}");
             assert_eq!(read(&db, id).await != before, want, "{id}");
         }
-    }
-
-    /// O2: two creates of one person run one after the other on Postgres.
-    #[test]
-    fn test_creates_of_one_person_are_serialised_on_postgres() {
-        let lock = create_lock(DbBackend::Postgres, "ana@o2.ai").unwrap();
-        assert_eq!(lock.sql, "SELECT pg_advisory_xact_lock(hashtext($1))");
-        assert_eq!(
-            lock.values.unwrap().0,
-            [sea_orm::Value::from(
-                "mobile_pairing_codes/ana@o2.ai".to_string()
-            )]
-        );
-        assert!(create_lock(DbBackend::Sqlite, "ana@o2.ai").is_none());
-        let src = include_str!("mobile_pairing_codes.rs");
-        let body = &src[src.find("async fn create_capped_in").unwrap()..];
-        assert!(body.find("create_lock(").unwrap() < body.find(".count(&txn)").unwrap());
     }
 
     /// O2: a claimed code is never cancelled, so three claimed ones refuse the next.

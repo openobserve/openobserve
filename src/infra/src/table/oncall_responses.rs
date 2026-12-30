@@ -2927,6 +2927,7 @@ mod tests {
                 registration_id: "d_1".into(),
                 device_name: "Pixel 8".into(),
                 status: status.into(),
+                sent_at: None,
             }],
             ..ResponseEvent::new(ResponseEventKind::Delivery, at, "o2-engine", "push")
                 .at_rung(0)

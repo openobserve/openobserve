@@ -2148,8 +2148,7 @@ pub(crate) mod tests {
         assert_eq!(left[0].install_id, "i_2");
     }
 
-    /// A sign-out that finishes late leaves a newer sign-in on the phone alone; a refresh does not
-    /// save it.
+    /// A late sign-out leaves a newer sign-in alone, but ends a refreshed session.
     #[tokio::test]
     async fn test_a_late_sign_out_spares_a_newer_sign_in_but_not_a_refresh() {
         if !meta_store().await {
@@ -3438,6 +3437,7 @@ pub(crate) mod tests {
                 registration_id: (*id).into(),
                 device_name: "Pixel 8".into(),
                 status: (*status).into(),
+                sent_at: None,
             })
             .collect();
         infra::table::oncall_responses::add_event(response_id, &row)

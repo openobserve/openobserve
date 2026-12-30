@@ -703,6 +703,8 @@ export interface PushedDevice {
   device_name: string;
   /** The relay's word; `accepted` means it was sent. */
   status: string;
+  /** On a phone's report, the `at` of the delivery it is about. */
+  sent_at?: number;
 }
 
 /** `GET /oncall/my/devices` and `/oncall/members/{email}/devices`: one phone, no secrets. */

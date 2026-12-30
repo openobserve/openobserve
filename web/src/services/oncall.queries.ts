@@ -419,17 +419,15 @@ export const responseDeliveriesQuery = (
 ) =>
   queryOptions({
     queryKey: oncallKeys.responseDeliveries(org, responseId, limit, offset),
-    queryFn: async () => {
-      // When it was asked for, not answered: only then is it known to hold every earlier send.
-      const askedAt = Date.now();
-      const { data } = await oncallService.listDeliveries({
-        org_identifier: org,
-        response_id: responseId,
-        limit,
-        offset,
-      });
-      return data ? { ...data, askedAt } : null;
-    },
+    queryFn: async () =>
+      (
+        await oncallService.listDeliveries({
+          org_identifier: org,
+          response_id: responseId,
+          limit,
+          offset,
+        })
+      ).data ?? null,
     staleTime: LIVE_STALE_TIME,
   });
 

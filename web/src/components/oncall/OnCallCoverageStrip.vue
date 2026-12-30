@@ -32,20 +32,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="oncall-coverage-now"
     >
       <span class="text-text-secondary text-xs">{{ t("oncall.onCallNow") }}</span>
-      <template v-if="holders.length">
+      <template v-if="onCallNow.length">
         <span
-          v-for="holder in holders"
-          :key="holder.rotationId"
+          v-for="holder in onCallNow"
+          :key="holder.rotation_id"
           class="min-w-0 break-words"
           data-test="oncall-coverage-now-holder"
         >
-          <i18n-t v-if="holder.label" :keypath="holder.label.keypath" tag="span" scope="global">
-            <template #rotation>{{ holder.rotation }}</template>
-            <template #[holder.label.slot]>
-              <OnCallPersonName :email="holder.email" />
+          <i18n-t keypath="oncall.coverageRotationOnly" tag="span" scope="global">
+            <template #rotation>{{ raw(holder.rotation_name) }}</template>
+            <template #person>
+              <OnCallPersonName :email="holder.user_email" />
             </template>
           </i18n-t>
-          <OnCallPersonName v-else :email="holder.email" />
         </span>
       </template>
       <span v-else class="text-status-error-text" data-test="oncall-coverage-now-nobody">
@@ -151,7 +150,7 @@ const props = withDefaults(
     fromMicros?: number | null;
     /** People a page would not reach; holding a shift does not make them cover. */
     unreachable?: string[];
-    /** The server's answer to who is on call now, in rotation order. */
+    /** Who the server says is on call now; the rotations alone miss leave and cover shifts. */
     onCallNow?: OnCallPosition[];
   }>(),
   {
@@ -323,26 +322,6 @@ const holderRuns = computed<HolderRun[]>(() => {
   });
   return out;
 });
-
-const ROTATION_LABEL = { slot: "person", keypath: "oncall.coverageRotationOnly" };
-
-/// What an unnamed rotation is called, by its place in the team; a third one has no word.
-const POSITION_LABELS = [
-  { slot: "primary", keypath: "oncall.coveragePrimaryOnly" },
-  { slot: "secondary", keypath: "oncall.coverageSecondaryOnly" },
-];
-
-// The server's answer, because the rotations alone miss leave and cover shifts.
-const holders = computed(() =>
-  props.onCallNow.map((position) => ({
-    rotationId: position.rotation_id,
-    rotation: raw(position.rotation_name),
-    email: position.user_email,
-    label: position.rotation_name
-      ? ROTATION_LABEL
-      : POSITION_LABELS[props.rotations.findIndex((r) => r.id === position.rotation_id)],
-  })),
-);
 
 /** Handover rows shown before a tooltip defers to the on-call-now line above. */
 const TOOLTIP_MAX_ROWS = 2;

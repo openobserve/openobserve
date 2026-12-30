@@ -53,6 +53,9 @@ pub struct PushedDevice {
     pub device_name: String,
     /// The relay's wire status for this device, kept as text so a newer value still decodes.
     pub status: String,
+    /// On a phone's report, the `at` of the delivery it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<i64>,
 }
 
 /// One member's phones in an org as the Members page shows them (A6-R3).
@@ -439,6 +442,7 @@ fn page_receipt(
         registration_id: device.id.clone(),
         device_name: device.device_name.clone(),
         status: reached.as_str().to_string(),
+        sent_at: Some(delivery.at),
     }];
     ReceiptDecision::Write(Box::new(entry))
 }
@@ -510,6 +514,15 @@ mod tests {
             registration_id: registration_id.into(),
             device_name: "Pixel 8".into(),
             status: status.into(),
+            sent_at: None,
+        }
+    }
+
+    /// A phone's report about the push sent at `sent_at`.
+    fn reported(registration_id: &str, status: &str, sent_at: i64) -> PushedDevice {
+        PushedDevice {
+            sent_at: Some(sent_at),
+            ..pushed(registration_id, status)
         }
     }
 
@@ -865,7 +878,7 @@ mod tests {
             ladder_run: Some(2),
             recipient: Some("ana@o2.ai".into()),
             channel: Some(Channel::Push),
-            devices: vec![pushed("d_1", "delivered")],
+            devices: vec![reported("d_1", "delivered", 100_000_000)],
             ..ResponseEvent::new(
                 ResponseEventKind::DeviceReceipt,
                 77,
@@ -880,7 +893,7 @@ mod tests {
             &[],
             78,
         ));
-        assert_eq!(rang.devices, vec![pushed("d_1", "rang")]);
+        assert_eq!(rang.devices, vec![reported("d_1", "rang", 100_000_000)]);
         assert_eq!(rang.body, "Rang on Pixel 8, 5 s after sending");
     }
 

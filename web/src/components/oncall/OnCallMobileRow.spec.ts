@@ -251,17 +251,6 @@ describe("OnCallMobileRow", () => {
       expect(service.listMyDevices).toHaveBeenCalledTimes(2);
     });
 
-    it("keeps one timer when a second phone is tested", async () => {
-      wrapper = await render([
-        device({ verified_at: null }),
-        device({ verified_at: null, install_id: "i_2" }),
-      ]);
-      await send();
-      await send("i_2");
-      await pass(10);
-      expect(service.listMyDevices).toHaveBeenCalledTimes(2);
-    });
-
     it("waits for nothing when the test was not sent", async () => {
       service.testMyDevice.mockResolvedValue(
         axiosReply({ test_id: "t", relay_status: "unavailable" }),

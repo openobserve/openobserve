@@ -569,8 +569,7 @@ async fn send_removal_email(notice: &RemovalNotice) {
     use o2_enterprise::enterprise::oncall::notify;
 
     let web_url = notify::web_root();
-    let rendered =
-        notify::render_device_removed(&notice.org_id, &notice.device_name, None, &web_url);
+    let rendered = notify::render_device_removed(&notice.org_id, &notice.device_name, &web_url);
     let about = "a device on your account no longer gets on-call pages";
     send_device_email(&notice.org_id, &notice.owner, &rendered, web_url, about).await;
 }

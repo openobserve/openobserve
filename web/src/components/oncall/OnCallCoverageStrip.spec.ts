@@ -158,15 +158,6 @@ describe("OnCallCoverageStrip", () => {
       expect(text).not.toMatch(/Primary|Secondary/);
     });
 
-    /// The server leaves out a rotation with nobody, so the word follows the rotation's place in the team.
-    it.each([
-      ["rot_primary", "Primary: dan@o2.ai"],
-      ["rot_secondary", "Secondary: dan@o2.ai"],
-      ["rot_new", "On call nowdan@o2.ai"],
-    ])("labels a holder of the unnamed rotation %s by its position", (id, label) => {
-      expect(now(render(both, [], [on(id, "", "dan@o2.ai")]))).toContain(label);
-    });
-
     it("says nobody, and no covered sentence, when the server says nobody", () => {
       const wrapper = render([rotation(["ana@o2.ai"])], [], []);
       expect(wrapper.find('[data-test="oncall-coverage-now-nobody"]').exists()).toBe(true);

@@ -2361,6 +2361,7 @@ mod tests {
                 registration_id: "d_1".into(),
                 device_name: "Pixel 8".into(),
                 status: "accepted".into(),
+                sent_at: None,
             }],
             ..plain
         };
