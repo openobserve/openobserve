@@ -14741,7 +14741,12 @@
         "weeklySentence": "Wöchentlich am {days} · {time} für {duration} · {zone}",
         "fromNoEnd": "{schedule}, ab {start} ohne Enddatum",
         "fromUntil": "{schedule}, von {start} bis {until}",
-        "onceFor": "Einmalig, {duration}"
+        "onceFor": "Einmalig, {duration}",
+        "onceRange": "{start} bis {end}",
+        "onceZone": "Einmalig · {zone}",
+        "timeFor": "{time} für {duration}",
+        "dailyZone": "Täglich · {zone}",
+        "weeklyZone": "Wöchentlich am {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Das Entfernen dieses Alarms entfernt auch das Gruppenlimit. Bestätigen Sie mit „Alle Gruppen stummschalten“.",
@@ -14851,7 +14856,7 @@
         "cancel": "Wartungsfenster absagen",
         "delete": "Löschen",
         "more": "Weitere Aktionen",
-        "muteForHour": "Jetzt für 1 Std. stummschalten",
+        "muteForHour": "Neues 1-h-Wartungsfenster",
         "extend": "Verlängern"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "Synthetics-Prüfungen",
           "slos": "SLOs"
         },
+        "namedItems": "begrenzt auf {names}",
+        "onlyGroups": "nur mit diesen Alarmgruppen: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "UND",
+        "conditionOr": "ODER",
         "whenOnce": "Einmalig, von {start} bis {end} {zone}",
         "whenDaily": "Täglich um {time} {zone}, für {duration}",
         "whenWeekly": "Jeden {days} um {time} {zone}, für {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Hätte benachrichtigt",
         "noSuppressed": "Bisher wurde nichts unterdrückt",
         "muteHourName": "{name} · 1 h stumm",
+        "newHourTitle": "1-h-Wartungsfenster erstellen?",
+        "newHourMessage": "Ein neues Wartungsfenster \"{name}\" wird erstellt. {effect} Es sendet keine eigenen Benachrichtigungen und zeigt kein Banner.",
+        "newHourStops": "Für 1 Stunde ab Ihrer Bestätigung senden {targets} keine Benachrichtigungen mehr.",
+        "newHourMore": "{names} +{count} weitere",
+        "newHourConfirm": "Wartungsfenster erstellen",
         "notFoundTitle": "Wartungsfenster nicht gefunden",
         "notFoundDescription": "Sie wurde möglicherweise gelöscht, oder der Link verweist auf eine andere Organisation.",
         "backToList": "Zurück zu den Wartungsfenstern"
@@ -19116,6 +19131,14 @@
     "success": "ERFOLG",
     "applyPendingFilters": "Ausstehende Filter anwenden und Traces suchen",
     "backToTraces": "Zurück zu Traces",
+    "traceNotFoundState": {
+      "title": "Trace nicht gefunden",
+      "description": "Für Trace {traceId} wurden in diesem Stream und Zeitraum keine Spans gefunden."
+    },
+    "traceLoadErrorState": {
+      "title": "Dieser Trace konnte nicht geladen werden",
+      "description": "Beim Laden von Trace {traceId} ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
+    },
     "loadingTrace": "Wird geladen...",
     "traceId": "Trace-ID",
     "copyTraceId": "Trace-ID kopieren",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Anwenden & Suchen (ungleich)",
     "timestamp": "Zeitstempel",
     "noErrorPresent": "Kein Fehler für diesen Span vorhanden",
+    "noErrorMessageRecorded": "Für diesen Span wurde keine Fehlermeldung aufgezeichnet",
     "noEventsPresent": "Keine Ereignisse für diesen Span",
     "noLinksPresent": "Keine Links für diesen Span",
     "loadingTraceDag": "Trace-DAG wird geladen...",
     "exceptionsWithCount": "Ausnahmen ({count})",
+    "errorEventsWithCount": "Fehlerereignisse ({count})",
+    "eventLabel": "Ereignis",
     "typeLabel": "Typ:",
     "messageLabel": "Nachricht:",
     "escapedLabel": "Entkommen:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Filter hinzugefügt: {field} {operator} '{value}'",
       "timeline": "Zeitleiste",
       "serviceMap": "Dienstkarte",
-      "traceNotFound": "Trace {traceId} nicht gefunden",
+      "traceNotFound": "Trace nicht gefunden: {traceId}",
       "spanNotFound": "Span {spanId} im Trace nicht gefunden",
       "unknownOperation": "Unbekannte Operation",
       "unknownService": "Unbekannter Dienst",

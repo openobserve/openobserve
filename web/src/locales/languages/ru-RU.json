@@ -14741,7 +14741,12 @@
         "weeklySentence": "Еженедельно в {days} · {time} на {duration} · {zone}",
         "fromNoEnd": "{schedule}, с {start} без даты окончания",
         "fromUntil": "{schedule}, с {start} по {until}",
-        "onceFor": "Однократно, {duration}"
+        "onceFor": "Однократно, {duration}",
+        "onceRange": "{start} – {end}",
+        "onceZone": "Один раз · {zone}",
+        "timeFor": "{time} на {duration}",
+        "dailyZone": "Ежедневно · {zone}",
+        "weeklyZone": "Еженедельно по {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Удаление этого оповещения также удаляет ограничение по группам. Для подтверждения используйте «Заглушить все группы».",
@@ -14851,7 +14856,7 @@
         "cancel": "Отменить окно обслуживания",
         "delete": "Удалить",
         "more": "Другие действия",
-        "muteForHour": "Заглушить сейчас на 1 ч",
+        "muteForHour": "Новое окно обслуживания на 1 ч",
         "extend": "Продлить"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "проверки синтетики",
           "slos": "SLO"
         },
+        "namedItems": "ограничено {names}",
+        "onlyGroups": "только с этими группами оповещений: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "И",
+        "conditionOr": "ИЛИ",
         "whenOnce": "Однократно, с {start} по {end} {zone}",
         "whenDaily": "Каждый день в {time} {zone}, на {duration}",
         "whenWeekly": "Каждую {days} в {time} {zone}, на {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Отправило бы уведомления",
         "noSuppressed": "Пока ничего не было подавлено",
         "muteHourName": "{name} · заглушить на 1 ч",
+        "newHourTitle": "Создать окно обслуживания на 1 ч?",
+        "newHourMessage": "Будет создано новое окно обслуживания «{name}». {effect} Оно не отправляет собственных уведомлений и не показывает баннер.",
+        "newHourStops": "В течение 1 часа после подтверждения {targets} не будут отправлять уведомления.",
+        "newHourMore": "{names} и ещё +{count}",
+        "newHourConfirm": "Создать окно обслуживания",
         "notFoundTitle": "Окно обслуживания не найдено",
         "notFoundDescription": "Возможно, оно было удалено, или ссылка ведёт в другую организацию.",
         "backToList": "Назад к окнам обслуживания"
@@ -19116,6 +19131,14 @@
     "success": "УСПЕХ",
     "applyPendingFilters": "Применить ожидающие фильтры и выполнить поиск трейсов",
     "backToTraces": "Назад к трейсам",
+    "traceNotFoundState": {
+      "title": "Трейс не найден",
+      "description": "Для трейса {traceId} не найдено ни одного спана в этом потоке и временном диапазоне."
+    },
+    "traceLoadErrorState": {
+      "title": "Не удалось загрузить трейс",
+      "description": "Произошла ошибка при загрузке трейса {traceId}. Попробуйте ещё раз через некоторое время."
+    },
     "loadingTrace": "Загрузка...",
     "traceId": "ID трейса",
     "copyTraceId": "Копировать ID трейса",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Применить и искать (не равно)",
     "timestamp": "Временная метка",
     "noErrorPresent": "Для этого спана ошибок нет",
+    "noErrorMessageRecorded": "Для этого спана не записано сообщение об ошибке",
     "noEventsPresent": "Для этого спана нет событий",
     "noLinksPresent": "Для этого спана нет ссылок",
     "loadingTraceDag": "Загрузка DAG трейса...",
     "exceptionsWithCount": "Исключения ({count})",
+    "errorEventsWithCount": "События ошибок ({count})",
+    "eventLabel": "Событие",
     "typeLabel": "Тип:",
     "messageLabel": "Сообщение:",
     "escapedLabel": "Экранировано:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Фильтр добавлен: {field} {operator} '{value}'",
       "timeline": "Временная шкала",
       "serviceMap": "Карта сервисов",
-      "traceNotFound": "Трейс {traceId} не найден",
+      "traceNotFound": "Трейс не найден: {traceId}",
       "spanNotFound": "Спан {spanId} не найден в трейсе",
       "unknownOperation": "Неизвестная операция",
       "unknownService": "Неизвестный сервис",

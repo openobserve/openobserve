@@ -15,402 +15,430 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OForm
-    :form="form"
-    v-slot="{ isSubmitting }"
-    class="h-full w-full"
-    data-test="add-downtime"
-    @keydown.capture="blockEnterSubmit"
-  >
-    <OPageLayout bleed>
-      <template #header>
-        <OPageHeader
-          class="border-border-default shrink-0 border-b"
-          :back="{ label: folderLabel, onClick: goBack, dataTest: 'add-downtime-back' }"
-          title-overflow="visible"
-        >
-          <template #title>
-            <OFormInlineEdit
-              name="name"
-              :placeholder="t('alerts.downtimes.form.namePlaceholder')"
-              :aria-label="t('alerts.downtimes.form.nameLabel')"
-              :edit-hint="
-                autoName.isAuto.value
-                  ? t('common.inlineEdit.autoHint')
-                  : t('alerts.downtimes.form.renameHint')
-              "
-              :submit-on-enter="false"
-              :inert="isLoadingRow || undefined"
-              data-test="add-downtime-name"
-              @update:model-value="autoName.markManual"
-              @commit="autoName.onCommit"
-              @cancel="autoName.onCommit"
-            />
-          </template>
-          <template #title-trail>
-            <span class="inline-flex shrink-0 items-center gap-2">
-              <BetaBadge />
-              <OTag
-                v-if="editStatus"
-                type="downtimeStatus"
-                :value="editStatus"
-                data-test="add-downtime-status"
+  <div class="h-full w-full">
+    <OPageLayout
+      v-if="loadFailed"
+      class="h-full"
+      bleed
+      :title="t('alerts.downtimes.detailTitle')"
+      icon="notifications-paused"
+      :back="{ label: t('alerts.downtimes.title'), onClick: goBack, dataTest: 'add-downtime-back' }"
+    >
+      <OContent class="flex min-h-0 flex-1 flex-col gap-4 overflow-auto py-3">
+        <div class="relative min-h-40" data-test="add-downtime-load-failed">
+          <DowntimeLoadError
+            :error="detailQuery.error.value"
+            test-prefix="add-downtime"
+            @retry="detailQuery.refetch()"
+            @back="goBack"
+          />
+        </div>
+      </OContent>
+    </OPageLayout>
+
+    <OForm
+      v-else
+      :form="form"
+      v-slot="{ isSubmitting }"
+      class="h-full w-full"
+      data-test="add-downtime"
+      @keydown.capture="blockEnterSubmit"
+    >
+      <OPageLayout bleed>
+        <template #header>
+          <OPageHeader
+            class="border-border-default shrink-0 border-b"
+            :back="{ label: folderLabel, onClick: goBack, dataTest: 'add-downtime-back' }"
+            title-overflow="visible"
+          >
+            <template #title>
+              <OFormInlineEdit
+                name="name"
+                :placeholder="t('alerts.downtimes.form.namePlaceholder')"
+                :aria-label="t('alerts.downtimes.form.nameLabel')"
+                :edit-hint="
+                  autoName.isAuto.value
+                    ? t('common.inlineEdit.autoHint')
+                    : t('alerts.downtimes.form.renameHint')
+                "
+                :submit-on-enter="false"
+                :inert="isLoadingRow || undefined"
+                data-test="add-downtime-name"
+                @update:model-value="autoName.markManual"
+                @commit="autoName.onCommit"
+                @cancel="autoName.onCommit"
               />
-            </span>
-          </template>
-          <template #subtitle>
-            <span
-              class="flex min-w-0 items-center gap-1 leading-normal"
-              :inert="isLoadingRow || undefined"
-              data-test="add-downtime-subtitle"
-            >
-              <span class="whitespace-nowrap">
-                {{
-                  t("alerts.downtimes.form.modeInFolder", {
-                    mode: isEdit
-                      ? t("alerts.downtimes.form.editMode")
-                      : t("alerts.downtimes.form.newMode"),
-                  })
-                }}
+            </template>
+            <template #title-trail>
+              <span class="inline-flex shrink-0 items-center gap-2">
+                <BetaBadge />
+                <OTag
+                  v-if="editStatus"
+                  type="downtimeStatus"
+                  :value="editStatus"
+                  data-test="add-downtime-status"
+                />
               </span>
-              <InlineSelectFolderDropdown
-                v-if="!isEdit"
-                variant="inline"
-                type="downtimes"
-                :model-value="folderId"
-                data-test="add-downtime-folder"
-                @update:model-value="setFolder"
-              />
-              <span v-else class="text-text-body min-w-0 truncate font-medium">
-                {{ folderLabel }}
+            </template>
+            <template #subtitle>
+              <span
+                class="flex min-w-0 items-center gap-1 leading-normal"
+                :inert="isLoadingRow || undefined"
+                data-test="add-downtime-subtitle"
+              >
+                <span class="whitespace-nowrap">
+                  {{
+                    t("alerts.downtimes.form.modeInFolder", {
+                      mode: isEdit
+                        ? t("alerts.downtimes.form.editMode")
+                        : t("alerts.downtimes.form.newMode"),
+                    })
+                  }}
+                </span>
+                <InlineSelectFolderDropdown
+                  v-if="!isEdit"
+                  variant="inline"
+                  type="downtimes"
+                  :model-value="folderId"
+                  data-test="add-downtime-folder"
+                  @update:model-value="setFolder"
+                />
+                <span v-else class="text-text-body min-w-0 truncate font-medium">
+                  {{ folderLabel }}
+                </span>
               </span>
-            </span>
-          </template>
-          <template #actions>
-            <div class="flex gap-2">
+            </template>
+            <template #actions>
+              <div class="flex gap-2">
+                <OButton
+                  variant="outline"
+                  size="sm-action"
+                  :disabled="isSubmitting"
+                  data-test="add-downtime-cancel"
+                  @click="goBack"
+                >
+                  {{ t("alerts.downtimes.form.cancel") }}
+                </OButton>
+                <OButton
+                  variant="primary"
+                  size="sm-action"
+                  type="submit"
+                  :loading="isSubmitting || isLoadingRow"
+                  :disabled="noFolder"
+                  data-test="add-downtime-save"
+                  @click="onSaveClick"
+                >
+                  {{ t("alerts.downtimes.form.save") }}
+                </OButton>
+              </div>
+            </template>
+          </OPageHeader>
+        </template>
+
+        <div v-if="noFolder" class="shrink-0 px-3 pt-2">
+          <OBanner
+            variant="warning"
+            dense
+            :content="t('alerts.downtimes.noFolder')"
+            data-test="add-downtime-no-folder"
+          />
+        </div>
+
+        <div v-if="staleMessage" class="shrink-0 px-3 pt-2">
+          <OBanner
+            variant="warning"
+            dense
+            inline-actions
+            :content="staleMessage"
+            data-test="add-downtime-stale-banner"
+          >
+            <template #actions>
               <OButton
                 variant="outline"
                 size="sm-action"
-                :disabled="isSubmitting"
-                data-test="add-downtime-cancel"
-                @click="goBack"
+                :loading="detailQuery.isFetching.value"
+                data-test="add-downtime-reload"
+                @click="reloadRow"
               >
-                {{ t("alerts.downtimes.form.cancel") }}
+                {{ t("alerts.downtimes.form.reload") }}
               </OButton>
-              <OButton
-                variant="primary"
-                size="sm-action"
-                type="submit"
-                :loading="isSubmitting || isLoadingRow"
-                :disabled="noFolder"
-                data-test="add-downtime-save"
-                @click="onSaveClick"
-              >
-                {{ t("alerts.downtimes.form.save") }}
-              </OButton>
-            </div>
-          </template>
-        </OPageHeader>
-      </template>
+            </template>
+          </OBanner>
+        </div>
 
-      <div v-if="noFolder" class="shrink-0 px-3 pt-2">
-        <OBanner
-          variant="warning"
-          dense
-          :content="t('alerts.downtimes.noFolder')"
-          data-test="add-downtime-no-folder"
-        />
-      </div>
-
-      <div v-if="staleMessage" class="shrink-0 px-3 pt-2">
-        <OBanner
-          variant="warning"
-          dense
-          inline-actions
-          :content="staleMessage"
-          data-test="add-downtime-stale-banner"
-        >
-          <template #actions>
-            <OButton
-              variant="outline"
-              size="sm-action"
-              :loading="detailQuery.isFetching.value"
-              data-test="add-downtime-reload"
-              @click="reloadRow"
-            >
-              {{ t("alerts.downtimes.form.reload") }}
-            </OButton>
-          </template>
-        </OBanner>
-      </div>
-
-      <div v-if="editStatus === 'active'" class="shrink-0 px-3 pt-2">
-        <OBanner
-          variant="info"
-          dense
-          :content="t('alerts.downtimes.form.activeBanner')"
-          data-test="add-downtime-active-banner"
-        />
-      </div>
-
-      <div
-        class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto"
-        :inert="isLoadingRow || undefined"
-        :aria-busy="isLoadingRow ? 'true' : undefined"
-        data-test="add-downtime-form-body"
-      >
-        <div class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 py-2 max-lg:flex-none">
-          <div class="bg-card-glass-bg border-border-default shrink-0 border-b px-3 py-2.5">
-            <div
-              class="flex flex-wrap items-center gap-x-3 gap-y-2 max-md:flex-col max-md:items-start"
-            >
-              <div class="rounded-default bg-theme-accent h-4 w-0.75 shrink-0 max-md:hidden" />
-              <span class="text-compact font-semibold whitespace-nowrap">
-                {{ t("alerts.downtimes.form.appliesTo") }}
-              </span>
-              <OFormToggleGroup name="modules" type="multiple" data-test="add-downtime-modules">
-                <OToggleGroupItem
-                  v-for="m in MODULE_ORDER"
-                  :key="m"
-                  :value="m"
-                  size="sm"
-                  :icon-left="moduleLocks[m].locked.value ? 'lock' : MODULE_ICONS[m]"
-                  :disabled="moduleLocks[m].locked.value"
-                  :focusable-unavailable="moduleLocks[m].locked.value"
-                  :tooltip="
-                    moduleLocks[m].locked.value ? moduleLocks[m].lockedReason.value : undefined
-                  "
-                  :data-test="`add-downtime-module-${m}`"
-                >
-                  {{ t(MODULE_LABEL_KEYS[m]) }}
-                </OToggleGroupItem>
-              </OFormToggleGroup>
-            </div>
-            <div
-              v-if="groupScopeLines.length || groupLimitIsLost"
-              class="text-text-secondary mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
-              data-test="downtime-form-group-scope"
-            >
-              <span v-for="(line, i) in groupScopeLines" :key="i">{{ line }}</span>
-              <span
-                v-if="groupLimitIsLost && !values.targets.alerts.ids_open"
-                class="text-input-error-text"
-                role="alert"
-                data-test="downtime-form-group-scope-error"
-              >
-                {{ t("alerts.downtimes.validation.groupLimitLost") }}
-              </span>
-              <OButton
-                variant="ghost-primary"
-                size="xs"
-                :disabled="isSubmitting"
-                data-test="downtime-form-group-scope-clear"
-                @click="clearGroupScope"
-              >
-                {{ t("alerts.downtimes.form.groupScopeClear") }}
-              </OButton>
-            </div>
-          </div>
-
-          <div class="bg-card-glass-bg mx-2 flex min-h-0 flex-1 flex-col max-lg:flex-none">
-            <OToggleGroup
-              :model-value="activeTab"
-              class="shrink-0"
-              data-test="add-downtime-tabs"
-              @update:model-value="(v) => (activeTab = v as DowntimeTab)"
-            >
-              <OToggleGroupItem
-                v-for="tab in tabs"
-                :key="tab.key"
-                :value="tab.key"
-                size="sm"
-                :icon-left="tab.icon"
-                :data-test="`add-downtime-tab-${tab.key}`"
-              >
-                {{ tab.label }}{{ tab.required ? " *" : "" }}
-              </OToggleGroupItem>
-            </OToggleGroup>
-
-            <div class="flex-1 overflow-auto p-3 max-lg:flex-none max-lg:overflow-visible">
-              <div
-                v-show="activeTab === 'targets'"
-                data-tab-pane="targets"
-                class="flex flex-col gap-3"
-              >
-                <DowntimeConditionSection v-if="hasIdentityModule" :reset-token="resetToken" />
-                <p
-                  v-if="values.modules.length === 0"
-                  class="text-text-secondary text-sm"
-                  data-test="add-downtime-no-module"
-                >
-                  {{ t("alerts.downtimes.form.noModule") }}
-                </p>
-                <DowntimeTargetCard
-                  v-for="m in chosenModules"
-                  :key="m"
-                  :module="m"
-                  :match-count="matchCounts[m]"
-                />
-              </div>
-
-              <div
-                v-show="activeTab === 'schedule'"
-                ref="schedulePane"
-                data-tab-pane="schedule"
-                class="flex flex-col gap-5"
-              >
-                <OBanner
-                  v-if="scheduleNudged"
-                  variant="info"
-                  dense
-                  :content="t('alerts.downtimes.form.checkSchedule')"
-                  data-test="add-downtime-check-schedule"
-                />
-                <DowntimeScheduleFields :locked="scheduleLocked" />
-                <DowntimeNotifySection />
-              </div>
-
-              <div
-                v-show="activeTab === 'advanced'"
-                data-tab-pane="advanced"
-                class="flex flex-col gap-5"
-              >
-                <!-- maxlength counts UTF-16 units: a stricter cap than the server's code points, only for astral characters. -->
-                <OFormTextarea
-                  name="reason"
-                  :label="t('alerts.downtimes.form.reason')"
-                  :help-text="t('alerts.downtimes.form.reasonHelp')"
-                  :rows="3"
-                  :maxlength="MAX_REASON_LEN"
-                  autogrow
-                  data-test="add-downtime-reason"
-                />
-                <div class="flex flex-col gap-1">
-                  <OFormCheckbox
-                    name="show_banner"
-                    :label="t('alerts.downtimes.banner.showBanner')"
-                    data-test="add-downtime-show-banner"
-                  />
-                  <span class="text-text-secondary text-xs">
-                    {{ t("alerts.downtimes.banner.showBannerCaption") }}
-                  </span>
-                </div>
-                <div v-if="values.show_banner" class="flex flex-col gap-1">
-                  <span class="text-text-label text-xs font-medium">
-                    {{ t("alerts.downtimes.banner.preview") }}
-                  </span>
-                  <OBanner
-                    variant="warning"
-                    icon="warning"
-                    dense
-                    data-test="add-downtime-banner-preview"
-                  >
-                    {{
-                      t("alerts.downtimes.banner.previewMessage", {
-                        name: values.name || t("alerts.downtimes.form.namePlaceholder"),
-                      })
-                    }}
-                    <template #meta>
-                      <span class="text-xs font-medium whitespace-nowrap">
-                        {{ countdownText(request.schedule.duration_secs, t) }}
-                      </span>
-                    </template>
-                    <template v-if="bannerCounts.length" #footer>
-                      <div class="flex flex-wrap gap-1">
-                        <OTag
-                          v-for="c in bannerCounts"
-                          :key="c.module"
-                          type="downtimeTarget"
-                          :value="c.module"
-                          :label="countChipLabel(c, t)"
-                        />
-                      </div>
-                    </template>
-                  </OBanner>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div v-if="editStatus === 'active'" class="shrink-0 px-3 pt-2">
+          <OBanner
+            variant="info"
+            dense
+            :content="t('alerts.downtimes.form.activeBanner')"
+            data-test="add-downtime-active-banner"
+          />
         </div>
 
         <div
-          class="border-border-default flex min-h-0 min-w-0 flex-[3.5] flex-col gap-2 overflow-hidden border-s py-2 max-lg:h-auto max-lg:flex-none max-lg:border-s-0 max-lg:border-t"
+          class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto"
+          :inert="isLoadingRow || undefined"
+          :aria-busy="isLoadingRow ? 'true' : undefined"
+          data-test="add-downtime-form-body"
         >
-          <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div
-              class="border-border-default flex shrink-0 items-center border-b px-3 py-2.5 select-none"
-            >
-              <span class="text-sm font-medium">{{ t("alerts.downtimes.preview.title") }}</span>
-            </div>
-            <div class="min-h-0 flex-1 overflow-auto">
-              <p
-                v-if="conditionIncomplete"
-                class="text-text-secondary px-3 pt-2 text-xs"
-                data-test="add-downtime-preview-incomplete"
+          <div class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 py-2 max-lg:flex-none">
+            <div class="bg-card-glass-bg border-border-default shrink-0 border-b px-3 py-2.5">
+              <div
+                class="flex flex-wrap items-center gap-x-3 gap-y-2 max-md:flex-col max-md:items-start"
               >
-                {{ t("alerts.downtimes.preview.finishCondition") }}
-              </p>
-              <DowntimePreviewPane
-                :modules="values.modules"
-                :preview="previewQuery.data.value ?? null"
-                :loading="previewQuery.isFetching.value"
-                :error="previewQuery.isError.value"
-              />
+                <div class="rounded-default bg-theme-accent h-4 w-0.75 shrink-0 max-md:hidden" />
+                <span class="text-compact font-semibold whitespace-nowrap">
+                  {{ t("alerts.downtimes.form.appliesTo") }}
+                </span>
+                <OFormToggleGroup name="modules" type="multiple" data-test="add-downtime-modules">
+                  <OToggleGroupItem
+                    v-for="m in MODULE_ORDER"
+                    :key="m"
+                    :value="m"
+                    size="sm"
+                    :icon-left="moduleLocks[m].locked.value ? 'lock' : MODULE_ICONS[m]"
+                    :disabled="moduleLocks[m].locked.value"
+                    :focusable-unavailable="moduleLocks[m].locked.value"
+                    :tooltip="
+                      moduleLocks[m].locked.value ? moduleLocks[m].lockedReason.value : undefined
+                    "
+                    :data-test="`add-downtime-module-${m}`"
+                  >
+                    {{ t(MODULE_LABEL_KEYS[m]) }}
+                  </OToggleGroupItem>
+                </OFormToggleGroup>
+              </div>
+              <div
+                v-if="groupScopeLines.length || groupLimitIsLost"
+                class="text-text-secondary mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+                data-test="downtime-form-group-scope"
+              >
+                <span v-for="(line, i) in groupScopeLines" :key="i">{{ line }}</span>
+                <span
+                  v-if="groupLimitIsLost && !values.targets.alerts.ids_open"
+                  class="text-input-error-text"
+                  role="alert"
+                  data-test="downtime-form-group-scope-error"
+                >
+                  {{ t("alerts.downtimes.validation.groupLimitLost") }}
+                </span>
+                <OButton
+                  variant="ghost-primary"
+                  size="xs"
+                  :disabled="isSubmitting"
+                  data-test="downtime-form-group-scope-clear"
+                  @click="clearGroupScope"
+                >
+                  {{ t("alerts.downtimes.form.groupScopeClear") }}
+                </OButton>
+              </div>
+            </div>
+
+            <div class="bg-card-glass-bg mx-2 flex min-h-0 flex-1 flex-col max-lg:flex-none">
+              <OToggleGroup
+                :model-value="activeTab"
+                class="shrink-0"
+                data-test="add-downtime-tabs"
+                @update:model-value="(v) => (activeTab = v as DowntimeTab)"
+              >
+                <OToggleGroupItem
+                  v-for="tab in tabs"
+                  :key="tab.key"
+                  :value="tab.key"
+                  size="sm"
+                  :icon-left="tab.icon"
+                  :data-test="`add-downtime-tab-${tab.key}`"
+                >
+                  {{ tab.label }}{{ tab.required ? " *" : "" }}
+                </OToggleGroupItem>
+              </OToggleGroup>
+
+              <div class="flex-1 overflow-auto p-3 max-lg:flex-none max-lg:overflow-visible">
+                <div
+                  v-show="activeTab === 'targets'"
+                  data-tab-pane="targets"
+                  class="flex flex-col gap-3"
+                >
+                  <DowntimeConditionSection v-if="hasIdentityModule" :reset-token="resetToken" />
+                  <p
+                    v-if="values.modules.length === 0"
+                    class="text-text-secondary text-sm"
+                    data-test="add-downtime-no-module"
+                  >
+                    {{ t("alerts.downtimes.form.noModule") }}
+                  </p>
+                  <DowntimeTargetCard
+                    v-for="m in chosenModules"
+                    :key="m"
+                    :module="m"
+                    :match-count="matchCounts[m]"
+                  />
+                </div>
+
+                <div
+                  v-show="activeTab === 'schedule'"
+                  ref="schedulePane"
+                  data-tab-pane="schedule"
+                  class="flex flex-col gap-5"
+                >
+                  <OBanner
+                    v-if="scheduleNudged"
+                    variant="info"
+                    dense
+                    :content="t('alerts.downtimes.form.checkSchedule')"
+                    data-test="add-downtime-check-schedule"
+                  />
+                  <DowntimeScheduleFields :locked="scheduleLocked" />
+                  <DowntimeNotifySection />
+                </div>
+
+                <div
+                  v-show="activeTab === 'advanced'"
+                  data-tab-pane="advanced"
+                  class="flex flex-col gap-5"
+                >
+                  <!-- maxlength counts UTF-16 units: a stricter cap than the server's code points, only for astral characters. -->
+                  <OFormTextarea
+                    name="reason"
+                    :label="t('alerts.downtimes.form.reason')"
+                    :help-text="t('alerts.downtimes.form.reasonHelp')"
+                    :rows="3"
+                    :maxlength="MAX_REASON_LEN"
+                    autogrow
+                    data-test="add-downtime-reason"
+                  />
+                  <div class="flex flex-col gap-1">
+                    <OFormCheckbox
+                      name="show_banner"
+                      :label="t('alerts.downtimes.banner.showBanner')"
+                      data-test="add-downtime-show-banner"
+                    />
+                    <span class="text-text-secondary text-xs">
+                      {{ t("alerts.downtimes.banner.showBannerCaption") }}
+                    </span>
+                  </div>
+                  <div v-if="values.show_banner" class="flex flex-col gap-1">
+                    <span class="text-text-label text-xs font-medium">
+                      {{ t("alerts.downtimes.banner.preview") }}
+                    </span>
+                    <OBanner
+                      variant="warning"
+                      icon="warning"
+                      dense
+                      data-test="add-downtime-banner-preview"
+                    >
+                      {{
+                        t("alerts.downtimes.banner.previewMessage", {
+                          name: values.name || t("alerts.downtimes.form.namePlaceholder"),
+                        })
+                      }}
+                      <template #meta>
+                        <span class="text-xs font-medium whitespace-nowrap">
+                          {{ countdownText(request.schedule.duration_secs, t) }}
+                        </span>
+                      </template>
+                      <template v-if="bannerCounts.length" #footer>
+                        <div class="flex flex-wrap gap-1">
+                          <OTag
+                            v-for="c in bannerCounts"
+                            :key="c.module"
+                            type="downtimeTarget"
+                            :value="c.module"
+                            :label="countChipLabel(c, t)"
+                          />
+                        </div>
+                      </template>
+                    </OBanner>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div
-              class="border-border-default flex shrink-0 items-center border-b px-3 py-2.5 select-none"
-            >
-              <span class="text-sm font-medium">
-                {{ t("alerts.downtimes.summaryPane.title") }}
-              </span>
+
+          <div
+            class="border-border-default flex min-h-0 min-w-0 flex-[3.5] flex-col gap-2 overflow-hidden border-s py-2 max-lg:h-auto max-lg:flex-none max-lg:border-s-0 max-lg:border-t"
+          >
+            <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div
+                class="border-border-default flex shrink-0 items-center border-b px-3 py-2.5 select-none"
+              >
+                <span class="text-sm font-medium">{{ t("alerts.downtimes.preview.title") }}</span>
+              </div>
+              <div class="min-h-0 flex-1 overflow-auto">
+                <p
+                  v-if="conditionIncomplete"
+                  class="text-text-secondary px-3 pt-2 text-xs"
+                  data-test="add-downtime-preview-incomplete"
+                >
+                  {{ t("alerts.downtimes.preview.finishCondition") }}
+                </p>
+                <DowntimePreviewPane
+                  :modules="values.modules"
+                  :preview="previewQuery.data.value ?? null"
+                  :loading="previewQuery.isFetching.value"
+                  :error="previewQuery.isError.value"
+                />
+              </div>
             </div>
-            <div class="min-h-0 flex-1 overflow-auto">
-              <DowntimeSummary
-                :request="request"
-                :folder-label="folderLabel"
-                :folder-name="targetFolderName"
-                :value-label="valueLabel"
-                :large-modules="largeModules"
-              />
+            <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div
+                class="border-border-default flex shrink-0 items-center border-b px-3 py-2.5 select-none"
+              >
+                <span class="text-sm font-medium">
+                  {{ t("alerts.downtimes.summaryPane.title") }}
+                </span>
+              </div>
+              <div class="min-h-0 flex-1 overflow-auto">
+                <DowntimeSummary
+                  :request="request"
+                  :folder-label="folderLabel"
+                  :folder-name="targetFolderName"
+                  :value-label="valueLabel"
+                  :large-modules="largeModules"
+                />
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </OPageLayout>
+      </OPageLayout>
 
-    <ODialog
-      v-model:open="muteAllOpen"
-      size="sm"
-      :title="muteAllTitle"
-      :primary-button-label="t('alerts.downtimes.muteAllDialog.confirm')"
-      primary-button-variant="destructive"
-      :primary-button-loading="saveMutation.isPending.value"
-      :secondary-button-label="t('alerts.downtimes.muteAllDialog.cancel')"
-      initial-focus="secondary"
-      data-test="add-downtime-mute-all-dialog"
-      @click:primary="confirmMuteAll"
-      @click:secondary="muteAllOpen = false"
-    >
-      <div class="flex flex-col gap-3 text-sm">
-        <p class="text-text-body">{{ t("alerts.downtimes.muteAllDialog.intro") }}</p>
-        <ul class="text-text-body flex list-disc flex-col gap-1 ps-5">
-          <li v-for="m in muteAllModules" :key="m" :data-test="`add-downtime-mute-all-module-${m}`">
-            <span class="font-medium">{{ t(MUTE_ALL_EVERY_KEYS[m]) }}</span>
-            <span v-if="matchedText(m)" class="text-text-secondary">
-              · {{ t("alerts.downtimes.muteAllDialog.matchedNow", { matched: matchedText(m) }) }}
-            </span>
-          </li>
-        </ul>
-        <p v-if="pendingWindow" class="text-text-body" data-test="add-downtime-mute-all-window">
-          {{ t("alerts.downtimes.muteAllDialog.window", { window: pendingWindow }) }}
-        </p>
-        <p class="text-text-secondary text-xs">{{ t("alerts.downtimes.muteAllDialog.outro") }}</p>
-      </div>
-    </ODialog>
+      <ODialog
+        v-model:open="muteAllOpen"
+        size="sm"
+        :title="muteAllTitle"
+        :primary-button-label="t('alerts.downtimes.muteAllDialog.confirm')"
+        primary-button-variant="destructive"
+        :primary-button-loading="saveMutation.isPending.value"
+        :secondary-button-label="t('alerts.downtimes.muteAllDialog.cancel')"
+        initial-focus="secondary"
+        data-test="add-downtime-mute-all-dialog"
+        @click:primary="confirmMuteAll"
+        @click:secondary="muteAllOpen = false"
+      >
+        <div class="flex flex-col gap-3 text-sm">
+          <p class="text-text-body">{{ t("alerts.downtimes.muteAllDialog.intro") }}</p>
+          <ul class="text-text-body flex list-disc flex-col gap-1 ps-5">
+            <li
+              v-for="m in muteAllModules"
+              :key="m"
+              :data-test="`add-downtime-mute-all-module-${m}`"
+            >
+              <span class="font-medium">{{ t(MUTE_ALL_EVERY_KEYS[m]) }}</span>
+              <span v-if="matchedText(m)" class="text-text-secondary">
+                · {{ t("alerts.downtimes.muteAllDialog.matchedNow", { matched: matchedText(m) }) }}
+              </span>
+            </li>
+          </ul>
+          <p v-if="pendingWindow" class="text-text-body" data-test="add-downtime-mute-all-window">
+            {{ t("alerts.downtimes.muteAllDialog.window", { window: pendingWindow }) }}
+          </p>
+          <p class="text-text-secondary text-xs">{{ t("alerts.downtimes.muteAllDialog.outro") }}</p>
+        </div>
+      </ODialog>
+    </OForm>
+    <!-- Outside both states: the leave guard stays armed when the row disappears under a dirty form. -->
     <EditorDraftDialogs :draft="downtimeDraft" />
-  </OForm>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -476,6 +504,8 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
+import OContent from "@/lib/core/Content/OContent.vue";
+import DowntimeLoadError from "./DowntimeLoadError.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -1010,10 +1040,20 @@ const storedDowntime = (row: DowntimeDetail | undefined) =>
       }
     : null;
 
-const detailMissing = computed(() => {
+const sourceGone = computed(() => {
   const err = detailQuery.error.value as { status?: number; response?: { status?: number } } | null;
-  return isEdit.value && (err?.status === 404 || err?.response?.status === 404);
+  return err?.status === 404 || err?.response?.status === 404;
 });
+
+const detailMissing = computed(() => isEdit.value && sourceGone.value);
+
+// No form without the source row: an edit would save over it blind, a duplicate would copy nothing.
+const loadFailed = computed(
+  () =>
+    !!sourceId.value &&
+    detailQuery.isError.value &&
+    (!detailQuery.data.value || detailMissing.value),
+);
 
 const downtimeDraft = useEditorDraft<DowntimeFormValues>({
   kind: "downtime",
@@ -1062,6 +1102,9 @@ watch(draftReady, startDraft);
 const goBack = () =>
   router.push({
     name: "downtimes",
-    query: { org_identifier: orgId.value, folder: folderId.value },
+    query: {
+      org_identifier: orgId.value,
+      folder: (loadFailed.value && sourceFolder) || folderId.value,
+    },
   });
 </script>

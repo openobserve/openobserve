@@ -14741,7 +14741,12 @@
         "weeklySentence": "毎週 {days} · {time}、{duration} 間 · {zone}",
         "fromNoEnd": "{schedule}、{start} から（終了日なし）",
         "fromUntil": "{schedule}、{start} から {until} まで",
-        "onceFor": "1 回、{duration}"
+        "onceFor": "1 回、{duration}",
+        "onceRange": "{start} ～ {end}",
+        "onceZone": "1回 · {zone}",
+        "timeFor": "{time}、{duration} 間",
+        "dailyZone": "毎日 · {zone}",
+        "weeklyZone": "毎週 {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "このアラートを削除するとグループ制限も削除されます。確認するには「すべてのグループをミュート」を使用してください。",
@@ -14851,7 +14856,7 @@
         "cancel": "ダウンタイムをキャンセル",
         "delete": "削除",
         "more": "その他のアクション",
-        "muteForHour": "今すぐ 1 時間ミュート",
+        "muteForHour": "新規 1 時間ダウンタイム",
         "extend": "延長"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "合成モニタリングチェック",
           "slos": "SLOs"
         },
+        "namedItems": "{names} に限定",
+        "onlyGroups": "これらのアラートグループのみ: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "AND",
+        "conditionOr": "OR",
         "whenOnce": "1 回、{start} から {end} {zone} まで",
         "whenDaily": "毎日 {time} {zone} に、{duration} の間",
         "whenWeekly": "毎週 {days} の {time} {zone} に、{duration} の間",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "通知されていたはず",
         "noSuppressed": "まだ何も抑制されていません",
         "muteHourName": "{name} · 1 時間ミュート",
+        "newHourTitle": "1 時間のダウンタイムを作成しますか？",
+        "newHourMessage": "新しいダウンタイム「{name}」が作成されます。{effect} これ自体は通知を送信せず、バナーも表示しません。",
+        "newHourStops": "確認した時点から 1 時間、{targets} の通知が停止します。",
+        "newHourMore": "{names} 他 {count} 件",
+        "newHourConfirm": "ダウンタイムを作成",
         "notFoundTitle": "ダウンタイムが見つかりません",
         "notFoundDescription": "削除されたか、リンクが別の組織を指している可能性があります。",
         "backToList": "ダウンタイム一覧に戻る"
@@ -19116,6 +19131,14 @@
     "success": "成功",
     "applyPendingFilters": "保留中のフィルターを適用してトレースを検索",
     "backToTraces": "トレースに戻る",
+    "traceNotFoundState": {
+      "title": "トレースが見つかりません",
+      "description": "このストリームと時間範囲にトレース {traceId} のスパンは見つかりませんでした。"
+    },
+    "traceLoadErrorState": {
+      "title": "このトレースを読み込めませんでした",
+      "description": "トレース {traceId} の読み込み中に問題が発生しました。しばらくしてから再度お試しください。"
+    },
     "loadingTrace": "読み込み中...",
     "traceId": "トレースID",
     "copyTraceId": "トレースIDをコピー",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "適用して検索 (等しくない)",
     "timestamp": "タイムスタンプ",
     "noErrorPresent": "このスパンにはエラーがありません",
+    "noErrorMessageRecorded": "このスパンにはエラーメッセージが記録されていません",
     "noEventsPresent": "このスパンにはイベントがありません",
     "noLinksPresent": "このスパンにはリンクがありません",
     "loadingTraceDag": "トレースDAGを読み込んでいます...",
     "exceptionsWithCount": "例外 ({count})",
+    "errorEventsWithCount": "エラーイベント ({count})",
+    "eventLabel": "イベント",
     "typeLabel": "タイプ:",
     "messageLabel": "メッセージ:",
     "escapedLabel": "エスケープ:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "フィルター追加: {field} {operator} '{value}'",
       "timeline": "タイムライン",
       "serviceMap": "サービスマップ",
-      "traceNotFound": "トレース {traceId} が見つかりません",
+      "traceNotFound": "トレースが見つかりません: {traceId}",
       "spanNotFound": "トレース内にスパン {spanId} が見つかりません",
       "unknownOperation": "不明な操作",
       "unknownService": "不明なサービス",

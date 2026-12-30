@@ -14741,7 +14741,12 @@
         "weeklySentence": "أسبوعيًا في {days} · {time} لمدة {duration} · {zone}",
         "fromNoEnd": "{schedule}، من {start} بدون تاريخ انتهاء",
         "fromUntil": "{schedule}، من {start} حتى {until}",
-        "onceFor": "مرة واحدة، {duration}"
+        "onceFor": "مرة واحدة، {duration}",
+        "onceRange": "{start} إلى {end}",
+        "onceZone": "مرة واحدة · {zone}",
+        "timeFor": "{time} لمدة {duration}",
+        "dailyZone": "يوميًا · {zone}",
+        "weeklyZone": "أسبوعيًا في {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "تؤدي إزالة هذا التنبيه أيضًا إلى إزالة حد المجموعة. استخدم كتم كل المجموعات للتأكيد.",
@@ -14851,7 +14856,7 @@
         "cancel": "إلغاء فترة الصيانة",
         "delete": "حذف",
         "more": "مزيد من الإجراءات",
-        "muteForHour": "كتم الآن لمدة ساعة واحدة",
+        "muteForHour": "فترة صيانة جديدة لمدة ساعة واحدة",
         "extend": "تمديد"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "الفحوصات الاصطناعية",
           "slos": "SLOs"
         },
+        "namedItems": "مقتصرة على {names}",
+        "onlyGroups": "مع مجموعات التنبيهات هذه فقط: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "و",
+        "conditionOr": "أو",
         "whenOnce": "مرة واحدة، من {start} إلى {end} {zone}",
         "whenDaily": "كل يوم في {time} {zone}، لمدة {duration}",
         "whenWeekly": "كل {days} في {time} {zone}، لمدة {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "كان سيرسل إشعارًا",
         "noSuppressed": "لم يتم كتم أي شيء بعد",
         "muteHourName": "{name} · كتم لمدة ساعة",
+        "newHourTitle": "هل تريد إنشاء فترة صيانة لمدة ساعة واحدة؟",
+        "newHourMessage": "سيتم إنشاء فترة صيانة جديدة \"{name}\". {effect} لن ترسل أي إشعارات خاصة بها ولن تعرض أي لافتة.",
+        "newHourStops": "لمدة ساعة واحدة من وقت تأكيدك، سيتم إيقاف إشعارات {targets}.",
+        "newHourMore": "{names} +{count} أخرى",
+        "newHourConfirm": "إنشاء فترة صيانة",
         "notFoundTitle": "لم يتم العثور على فترة الصيانة",
         "notFoundDescription": "ربما تم حذفها، أو أن الرابط يشير إلى مؤسسة أخرى.",
         "backToList": "العودة إلى فترات الصيانة"
@@ -19116,6 +19131,14 @@
     "success": "النجاح",
     "applyPendingFilters": "تطبيق الفلاتر المعلقة وتتبع البحث",
     "backToTraces": "العودة إلى التتبع",
+    "traceNotFoundState": {
+      "title": "التتبع غير موجود",
+      "description": "لم يتم العثور على امتدادات للتتبع {traceId} في هذا التدفق ونطاق الوقت هذا."
+    },
+    "traceLoadErrorState": {
+      "title": "تعذّر تحميل هذا التتبع",
+      "description": "حدث خطأ ما أثناء تحميل التتبع {traceId}. حاول مرة أخرى بعد قليل."
+    },
     "loadingTrace": "جار التحميل...",
     "traceId": "معرف التتبع",
     "copyTraceId": "نسخ معرف التتبع",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "تطبيق والبحث (لا يساوي)",
     "timestamp": "الطابع الزمني",
     "noErrorPresent": "لا يوجد خطأ لهذا الامتداد",
+    "noErrorMessageRecorded": "لم يتم تسجيل أي رسالة خطأ لهذا الامتداد",
     "noEventsPresent": "لا توجد أحداث لهذا الامتداد",
     "noLinksPresent": "لا توجد روابط لهذا الامتداد",
     "loadingTraceDag": "جار تحميل تتبع داج...",
     "exceptionsWithCount": "الاستثناءات ({count})",
+    "errorEventsWithCount": "أحداث الأخطاء ({count})",
+    "eventLabel": "الحدث",
     "typeLabel": "النوع:",
     "messageLabel": "الرسالة:",
     "escapedLabel": "الهروب:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "تمت إضافة الفلتر: {field} {operator} '{value}'",
       "timeline": "الجدول الزمني",
       "serviceMap": "خريطة الخدمة",
-      "traceNotFound": "تتبع {traceId} لم يعثر عليه",
+      "traceNotFound": "التتبع غير موجود: {traceId}",
       "spanNotFound": "الامتداد {spanId} غير موجود في التتبع",
       "unknownOperation": "عملية غير معروفة",
       "unknownService": "خدمة غير معروفة",

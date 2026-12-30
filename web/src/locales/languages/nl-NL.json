@@ -14741,7 +14741,12 @@
         "weeklySentence": "Wekelijks op {days} · {time} gedurende {duration} · {zone}",
         "fromNoEnd": "{schedule}, vanaf {start} zonder einddatum",
         "fromUntil": "{schedule}, van {start} tot en met {until}",
-        "onceFor": "Eenmalig, {duration}"
+        "onceFor": "Eenmalig, {duration}",
+        "onceRange": "{start} tot {end}",
+        "onceZone": "Eenmalig · {zone}",
+        "timeFor": "{time} gedurende {duration}",
+        "dailyZone": "Dagelijks · {zone}",
+        "weeklyZone": "Wekelijks op {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Als je dit alarm verwijdert, vervalt ook de groepslimiet. Gebruik 'Alle groepen dempen' om te bevestigen.",
@@ -14851,7 +14856,7 @@
         "cancel": "Onderhoudsperiode annuleren",
         "delete": "Verwijderen",
         "more": "Meer acties",
-        "muteForHour": "Nu 1 uur dempen",
+        "muteForHour": "Nieuwe onderhoudsperiode van 1 u",
         "extend": "Verlengen"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "synthetics-checks",
           "slos": "SLO's"
         },
+        "namedItems": "beperkt tot {names}",
+        "onlyGroups": "met alleen deze alarmgroepen: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "EN",
+        "conditionOr": "OF",
         "whenOnce": "Eenmalig, van {start} tot {end} {zone}",
         "whenDaily": "Elke dag om {time} {zone}, gedurende {duration}",
         "whenWeekly": "Elke {days} om {time} {zone}, gedurende {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Zou hebben gemeld",
         "noSuppressed": "Er is nog niets onderdrukt",
         "muteHourName": "{name} · 1 u dempen",
+        "newHourTitle": "Een onderhoudsperiode van 1 u aanmaken?",
+        "newHourMessage": "Er wordt een nieuwe onderhoudsperiode \"{name}\" aangemaakt. {effect} De onderhoudsperiode verstuurt zelf geen meldingen en toont geen banner.",
+        "newHourStops": "Vanaf het moment dat je bevestigt, stoppen {targets} 1 uur lang met meldingen versturen.",
+        "newHourMore": "{names} +{count} meer",
+        "newHourConfirm": "Onderhoudsperiode aanmaken",
         "notFoundTitle": "Onderhoudsperiode niet gevonden",
         "notFoundDescription": "Mogelijk is deze verwijderd, of verwijst de link naar een andere organisatie.",
         "backToList": "Terug naar onderhoudsperiodes"
@@ -19116,6 +19131,14 @@
     "success": "SUCCES",
     "applyPendingFilters": "Pas de openstaande filters toe en zoek traces",
     "backToTraces": "Terug naar Traces",
+    "traceNotFoundState": {
+      "title": "Trace niet gevonden",
+      "description": "Er zijn geen spans gevonden voor trace {traceId} in deze stream en dit tijdsbereik."
+    },
+    "traceLoadErrorState": {
+      "title": "Kan deze trace niet laden",
+      "description": "Er is iets misgegaan bij het laden van trace {traceId}. Probeer het zo opnieuw."
+    },
     "loadingTrace": "Aan het laden...",
     "traceId": "Trace ID",
     "copyTraceId": "Kopieer Trace ID",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Toepassen en zoeken (niet gelijk aan)",
     "timestamp": "Tijdstempel",
     "noErrorPresent": "Geen fout aanwezig voor dit span",
+    "noErrorMessageRecorded": "Er is geen foutmelding vastgelegd voor deze span",
     "noEventsPresent": "Geen events voor dit span",
     "noLinksPresent": "Geen koppelingen voor dit span",
     "loadingTraceDag": "Trace-DAG laden...",
     "exceptionsWithCount": "Uitzonderingen ({count})",
+    "errorEventsWithCount": "Foutgebeurtenissen ({count})",
+    "eventLabel": "Gebeurtenis",
     "typeLabel": "Typ:",
     "messageLabel": "Bericht:",
     "escapedLabel": "Ontsnapt:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Filter toegevoegd: {field} {operator} '{value}'",
       "timeline": "Tijdlijn",
       "serviceMap": "Servicekaart",
-      "traceNotFound": "Trace {traceId} niet gevonden",
+      "traceNotFound": "Trace niet gevonden: {traceId}",
       "spanNotFound": "Span {spanId} niet gevonden in trace",
       "unknownOperation": "Onbekende bewerking",
       "unknownService": "Onbekende service",

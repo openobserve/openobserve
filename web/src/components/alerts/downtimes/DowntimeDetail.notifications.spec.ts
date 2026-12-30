@@ -90,7 +90,7 @@ const DETAIL = {
   matched_anomalies: 0,
   matched_synthetics: 0,
   matched_slos: 0,
-  affected: { alerts: [], anomalies: [], synthetics: [], slos: [] },
+  affected: { alerts: [], resolved_at_fire_time: [], anomalies: [], synthetics: [], slos: [] },
   notification_log: [
     {
       window_start: NOW - 24 * HOUR,

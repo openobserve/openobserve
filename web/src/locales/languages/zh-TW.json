@@ -14736,7 +14736,12 @@
         "weeklySentence": "每週於 {days} · {time}，持續 {duration} · {zone}",
         "fromNoEnd": "{schedule}，自 {start} 起，無結束日期",
         "fromUntil": "{schedule}，自 {start} 至 {until}",
-        "onceFor": "一次，{duration}"
+        "onceFor": "一次，{duration}",
+        "onceRange": "{start} 至 {end}",
+        "onceZone": "單次 · {zone}",
+        "timeFor": "{time}，持續 {duration}",
+        "dailyZone": "每日 · {zone}",
+        "weeklyZone": "每週 {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "移除此警示也會移除群組限制。請使用「靜音所有群組」來確認。",
@@ -14846,7 +14851,7 @@
         "cancel": "取消停機時段",
         "delete": "刪除",
         "more": "更多動作",
-        "muteForHour": "立即靜音 1 小時",
+        "muteForHour": "新增 1 小時停機時段",
         "extend": "延長"
       },
       "confirmCancel": {
@@ -14925,6 +14930,11 @@
           "synthetics": "合成監控檢查",
           "slos": "SLOs"
         },
+        "namedItems": "僅限於 {names}",
+        "onlyGroups": "僅限這些警示群組：{groups}",
+        "alertGroups": "{alert}（{groups}）",
+        "conditionAnd": "且",
+        "conditionOr": "或",
         "whenOnce": "單次，從 {start} 到 {end} {zone}",
         "whenDaily": "每天 {time} {zone}，持續 {duration}",
         "whenWeekly": "每週 {days} 的 {time} {zone}，持續 {duration}",
@@ -15082,6 +15092,11 @@
         "wouldHaveNotified": "原本會通知",
         "noSuppressed": "尚未抑制任何內容",
         "muteHourName": "{name} · 靜音 1 小時",
+        "newHourTitle": "建立 1 小時停機時段？",
+        "newHourMessage": "將建立新的停機時段「{name}」。{effect} 它本身不會發送任何通知，也不會顯示橫幅。",
+        "newHourStops": "從您確認起 1 小時內，{targets} 將停止發送通知。",
+        "newHourMore": "{names} +{count} 個",
+        "newHourConfirm": "建立停機時段",
         "notFoundTitle": "找不到停機時段",
         "notFoundDescription": "它可能已被刪除，或連結指向其他組織。",
         "backToList": "返回停機時段"
@@ -19111,6 +19126,14 @@
     "success": "成功",
     "applyPendingFilters": "套用待處理的篩選條件並搜尋追蹤",
     "backToTraces": "返回追蹤",
+    "traceNotFoundState": {
+      "title": "找不到追蹤",
+      "description": "在此串流與時間範圍內找不到追蹤 {traceId} 的 Span。"
+    },
+    "traceLoadErrorState": {
+      "title": "無法載入此追蹤",
+      "description": "載入追蹤 {traceId} 時發生錯誤。請稍後再試。"
+    },
     "loadingTrace": "載入中...",
     "traceId": "Trace ID",
     "copyTraceId": "複製 Trace ID",
@@ -19142,10 +19165,13 @@
     "applyAndSearchNotEquals": "套用並搜尋（不等於）",
     "timestamp": "時間戳記",
     "noErrorPresent": "此 span 無錯誤",
+    "noErrorMessageRecorded": "此 Span 未記錄錯誤訊息",
     "noEventsPresent": "此 Span 沒有事件",
     "noLinksPresent": "此 Span 沒有連結",
     "loadingTraceDag": "正在載入追蹤 DAG...",
     "exceptionsWithCount": "例外狀況 ({count})",
+    "errorEventsWithCount": "錯誤事件（{count}）",
+    "eventLabel": "事件",
     "typeLabel": "類型：",
     "messageLabel": "訊息：",
     "escapedLabel": "已跳脫：",
@@ -19622,7 +19648,7 @@
       "filterAdded": "已新增篩選條件：{field} {operator} '{value}'",
       "timeline": "時間軸",
       "serviceMap": "服務地圖",
-      "traceNotFound": "找不到追蹤 {traceId}",
+      "traceNotFound": "找不到追蹤：{traceId}",
       "spanNotFound": "在追蹤中找不到 Span {spanId}",
       "unknownOperation": "未知操作",
       "unknownService": "未知服務",

@@ -14741,7 +14741,12 @@
         "weeklySentence": "Co tydzień w {days} · {time} przez {duration} · {zone}",
         "fromNoEnd": "{schedule}, od {start} bez daty końcowej",
         "fromUntil": "{schedule}, od {start} do {until}",
-        "onceFor": "Jednorazowo, {duration}"
+        "onceFor": "Jednorazowo, {duration}",
+        "onceRange": "{start} do {end}",
+        "onceZone": "Jednorazowo · {zone}",
+        "timeFor": "{time} przez {duration}",
+        "dailyZone": "Codziennie · {zone}",
+        "weeklyZone": "Co tydzień w {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Usunięcie tego alertu usuwa także limit grup. Użyj opcji Wycisz wszystkie grupy, aby potwierdzić.",
@@ -14851,7 +14856,7 @@
         "cancel": "Anuluj okno serwisowe",
         "delete": "Usuń",
         "more": "Więcej akcji",
-        "muteForHour": "Wycisz teraz na 1 godz.",
+        "muteForHour": "Nowe okno serwisowe na 1 h",
         "extend": "Przedłuż"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "kontrole syntetyczne",
           "slos": "SLO"
         },
+        "namedItems": "ograniczone do {names}",
+        "onlyGroups": "tylko z tymi grupami alertów: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "I",
+        "conditionOr": "LUB",
         "whenOnce": "Jednorazowo, od {start} do {end} {zone}",
         "whenDaily": "Codziennie o {time} {zone}, przez {duration}",
         "whenWeekly": "W każdy {days} o {time} {zone}, przez {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Wysłałoby powiadomienie",
         "noSuppressed": "Nic nie zostało jeszcze wyciszone",
         "muteHourName": "{name} · wyciszenie 1 godz.",
+        "newHourTitle": "Utworzyć okno serwisowe na 1 h?",
+        "newHourMessage": "Zostanie utworzone nowe okno serwisowe „{name}”. {effect} Nie wysyła własnych powiadomień ani nie wyświetla banera.",
+        "newHourStops": "Od potwierdzenia przez 1 godzinę {targets} przestaną powiadamiać.",
+        "newHourMore": "{names} +{count} więcej",
+        "newHourConfirm": "Utwórz okno serwisowe",
         "notFoundTitle": "Nie znaleziono okna serwisowego",
         "notFoundDescription": "Mógł zostać usunięty albo link wskazuje inną organizację.",
         "backToList": "Wróć do okien serwisowych"
@@ -19116,6 +19131,14 @@
     "success": "SUKCES",
     "applyPendingFilters": "Zastosuj oczekujące filtry i wyszukaj trace",
     "backToTraces": "Wróć do Trace",
+    "traceNotFoundState": {
+      "title": "Nie znaleziono trace",
+      "description": "Nie znaleziono żadnych spanów dla trace {traceId} w tym strumieniu i zakresie czasu."
+    },
+    "traceLoadErrorState": {
+      "title": "Nie udało się wczytać tego trace",
+      "description": "Coś poszło nie tak podczas wczytywania trace {traceId}. Spróbuj ponownie za chwilę."
+    },
     "loadingTrace": "Ładowanie...",
     "traceId": "ID trace",
     "copyTraceId": "Kopiuj ID trace",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Zastosuj i wyszukaj (nie równa się)",
     "timestamp": "Znacznik czasu",
     "noErrorPresent": "Brak błędu dla tego spanu",
+    "noErrorMessageRecorded": "Dla tego spanu nie zapisano żadnego komunikatu o błędzie",
     "noEventsPresent": "Brak zdarzeń dla tego spanu",
     "noLinksPresent": "Brak linków dla tego spanu",
     "loadingTraceDag": "Ładowanie DAG trace...",
     "exceptionsWithCount": "Wyjatki ({count})",
+    "errorEventsWithCount": "Zdarzenia błędów ({count})",
+    "eventLabel": "Zdarzenie",
     "typeLabel": "Typ:",
     "messageLabel": "Wiadomość:",
     "escapedLabel": "Ucieczka:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Dodano filtr: {field} {operator} '{value}'",
       "timeline": "Oś czasu",
       "serviceMap": "Mapa usług",
-      "traceNotFound": "Nie znaleziono trace {traceId}",
+      "traceNotFound": "Nie znaleziono trace: {traceId}",
       "spanNotFound": "Nie znaleziono spanu {spanId} w trace",
       "unknownOperation": "Nieznana operacja",
       "unknownService": "Nieznana usługa",

@@ -96,7 +96,7 @@ const detail: DowntimeDetailData = {
   matched_anomalies: 0,
   matched_synthetics: 0,
   matched_slos: 0,
-  affected: { alerts: [], anomalies: [], synthetics: [], slos: [] },
+  affected: { alerts: [], resolved_at_fire_time: [], anomalies: [], synthetics: [], slos: [] },
 };
 
 const mountDetail = async () => {
@@ -368,6 +368,222 @@ describe("DowntimeDetail", () => {
       scheduled.wrapper.unmount();
     });
 
+    const dialog = () => document.body.querySelector<HTMLElement>('[data-test="confirm-dialog"]');
+    const press = async (which: "primary" | "secondary") => {
+      dialog()!.querySelector<HTMLButtonElement>(`[data-test="o-dialog-${which}-btn"]`)!.click();
+      await flushPromises();
+    };
+    const open = async () => {
+      serverNow.ms = NOW_MICROS / 1000;
+      vi.mocked(downtimes.get).mockResolvedValue({
+        data: { ...finished, alert_groups: null, end_on_clear: null },
+      } as never);
+      vi.mocked(downtimes.create).mockReset();
+      vi.mocked(downtimes.create).mockResolvedValue({ data: { id: "dt-2" } } as never);
+      const { wrapper } = await mountDetail();
+      const button = wrapper.get('[data-test="downtime-detail-mute-hour"]');
+      await button.trigger("click");
+      await flushPromises();
+      return { wrapper, button };
+    };
+
+    const HEAD = 'A new downtime "Kafka upgrade · mute 1 h" will be created.';
+    const TAIL = "It sends no notifications of its own and shows no banner.";
+    const LEAD = "For 1 hour from when you confirm,";
+    const UNCHANGED = "SLO scores are not changed.";
+
+    it("asks first, naming the new downtime and what stops", async () => {
+      const { wrapper, button } = await open();
+      expect(button.text()).toBe("New 1 h downtime");
+      expect(downtimes.create).not.toHaveBeenCalled();
+      const text = dialog()!.textContent;
+      expect(text).toContain("Create a 1 h downtime?");
+      expect(text).toContain(
+        `${HEAD} ${LEAD} alerts limited to 1 named item stop notifying. ${UNCHANGED} ${TAIL}`,
+      );
+      expect(text).not.toContain("until about");
+      expect(text).toContain("Create downtime");
+      wrapper.unmount();
+    });
+
+    const askWith = async (over: Partial<DowntimeDetailData>) => {
+      vi.mocked(downtimes.get).mockResolvedValue({
+        data: { ...finished, alert_groups: null, ...over },
+      } as never);
+      const { wrapper } = await mountDetail();
+      await wrapper.get('[data-test="downtime-detail-mute-hour"]').trigger("click");
+      await flushPromises();
+      const text = dialog()!.textContent;
+      wrapper.unmount();
+      return text;
+    };
+    const named = (ids: string[]) => ids.map((id) => ({ id, name: `rule ${id}`, folder_id: "d" }));
+    const all = { kind: "all" } as const;
+    const pair = (key: string, value: string, operator: "=" | "!=" = "=") =>
+      ({ type: "pair", key, operator, value }) as const;
+
+    it("never applies the condition to synthetics, and keeps the groups on the alerts", async () => {
+      const text = await askWith({
+        alert_groups: finished.alert_groups,
+        condition: pair("env", "prod"),
+        targets: [
+          { module: "slos", folders: all },
+          { module: "synthetics", folders: all },
+          { module: "alerts", folders: all },
+        ],
+      });
+      expect(text).toContain(
+        `${LEAD} alerts with env=prod with these alert groups only: a1 (Group: region=pune); synthetics checks stop notifying. SLOs with env=prod exclude the window from their score.`,
+      );
+    });
+
+    it.each([
+      ["exclude", "SLOs exclude the window from their score."],
+      ["count_as_good", "SLOs count the window as good time."],
+    ] as const)("says what an SLO-only %s downtime does to scores", async (slo_mode, clause) => {
+      const text = await askWith({ targets: [{ module: "slos", folders: all, slo_mode }] });
+      expect(text).toContain(`${HEAD} ${clause} ${TAIL}`);
+      expect(text).not.toContain("stop notifying");
+    });
+
+    it("spells out a condition the short summary cannot express", async () => {
+      const text = await askWith({
+        targets: [{ module: "alerts", folders: all }],
+        condition: {
+          type: "group",
+          op: "and",
+          items: [
+            pair("service", "payments"),
+            pair("env", "dev", "!="),
+            { type: "group", op: "or", items: [pair("region", "a"), pair("zone", "b", "!=")] },
+          ],
+        },
+      });
+      expect(text).toContain(
+        "alerts with service=payments AND env!=dev AND (region=a OR zone!=b) stop notifying.",
+      );
+    });
+
+    it.each([
+      [["a1", "a2"], "alerts limited to rule a1, rule a2 stop notifying."],
+      [
+        ["a1", "a2", "a3", "a4", "a5"],
+        "alerts limited to rule a1, rule a2, rule a3 +2 more stop notifying.",
+      ],
+    ])("names the listed ids %s", async (ids, sentence) => {
+      const text = await askWith({
+        targets: [{ module: "alerts", folders: all, ids }],
+        affected: { ...detail.affected, alerts: named(ids) },
+      });
+      expect(text).toContain(`${LEAD} ${sentence}`);
+    });
+
+    it("spells out the values of a same-key OR instead of counting them", async () => {
+      const text = await askWith({
+        targets: [{ module: "alerts", folders: all }],
+        condition: {
+          type: "group",
+          op: "or",
+          items: [pair("host", "db-1"), pair("host", "db-2")],
+        },
+      });
+      expect(text).toContain("alerts with host=db-1 OR host=db-2 stop notifying.");
+    });
+
+    it("names alerts that are resolved only at fire time", async () => {
+      const text = await askWith({
+        targets: [{ module: "alerts", folders: all, ids: ["a1", "a2"] }],
+        affected: {
+          ...detail.affected,
+          alerts: named(["a1"]),
+          resolved_at_fire_time: named(["a2"]),
+        },
+      });
+      expect(text).toContain("alerts limited to rule a1, rule a2 stop notifying.");
+    });
+
+    it("keeps the names it has and counts the ids without one", async () => {
+      const text = await askWith({
+        targets: [{ module: "alerts", folders: all, ids: ["a1", "a2", "a3"] }],
+        affected: { ...detail.affected, alerts: named(["a2"]) },
+      });
+      expect(text).toContain("alerts limited to rule a2 +2 more stop notifying.");
+    });
+
+    it("keeps each alert with its own groups", async () => {
+      const group = (alert_id: string, group_key: string, region: string) => ({
+        alert_id,
+        group_key,
+        group_labels: { region },
+      });
+      const text = await askWith({
+        targets: [{ module: "alerts", folders: all, ids: ["a1", "a2"] }],
+        alert_groups: [
+          group("a1", "k1", "pune"),
+          group("a2", "k2", "london"),
+          group("a1", "k3", "goa"),
+        ],
+        affected: { ...detail.affected, alerts: named(["a1", "a2"]) },
+      });
+      expect(text).toContain(
+        "alerts limited to rule a1, rule a2 with these alert groups only: rule a1 (Group: region=pune; Group: region=goa), rule a2 (Group: region=london) stop notifying.",
+      );
+    });
+
+    it("closes the question when the page moves to another downtime", async () => {
+      const { wrapper } = await open();
+      vi.mocked(downtimes.get).mockResolvedValue({
+        data: { ...finished, id: "dt-9", name: "Other" },
+      } as never);
+      await wrapper.vm.$router.push({
+        name: "downtimeDetail",
+        params: { id: "dt-9" },
+        query: { org_identifier: "default", folder: "default" },
+      });
+      await flushPromises();
+      expect(dialog()).toBeNull();
+      expect(downtimes.create).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it("creates the downtime it described, even if the row changed meanwhile", async () => {
+      const { wrapper } = await open();
+      vi.mocked(downtimes.get).mockResolvedValue({
+        data: { ...finished, name: "Renamed", targets: [{ module: "synthetics", folders: all }] },
+      } as never);
+      await queryClient.invalidateQueries();
+      await flushPromises();
+      expect(wrapper.text()).toContain("Renamed");
+      await press("primary");
+      const [, body] = vi.mocked(downtimes.create).mock.calls[0];
+      expect(body.name).toBe("Kafka upgrade · mute 1 h");
+      expect(body.targets).toEqual(finished.targets);
+      wrapper.unmount();
+    });
+
+    it("creates nothing on Cancel", async () => {
+      const { wrapper } = await open();
+      await press("secondary");
+      expect(downtimes.create).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it("creates one downtime when confirm is pressed twice", async () => {
+      const { wrapper, button } = await open();
+      vi.mocked(downtimes.create).mockReturnValue(new Promise(() => {}) as never);
+      const primary = dialog()!.querySelector<HTMLButtonElement>(
+        '[data-test="o-dialog-primary-btn"]',
+      )!;
+      primary.click();
+      primary.click();
+      await flushPromises();
+      await button.trigger("click");
+      await flushPromises();
+      if (dialog()) await press("primary");
+      expect(downtimes.create).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    });
+
     it("keeps the groups, drops the end and starts at the server time on a finished row", async () => {
       serverNow.ms = NOW_MICROS / 1000 + 180_000;
       vi.mocked(downtimes.get).mockResolvedValue({ data: finished } as never);
@@ -376,6 +592,8 @@ describe("DowntimeDetail", () => {
       const { wrapper } = await mountDetail();
       await wrapper.get('[data-test="downtime-detail-mute-hour"]').trigger("click");
       await flushPromises();
+      expect(downtimes.create).not.toHaveBeenCalled();
+      await press("primary");
       expect(downtimes.create).toHaveBeenCalledTimes(1);
       const [, body] = vi.mocked(downtimes.create).mock.calls[0];
       expect(body.alert_groups).toEqual(finished.alert_groups);
