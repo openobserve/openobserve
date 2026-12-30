@@ -22,6 +22,12 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub last_error_message: Option<String>,
     pub last_error_at: Option<i64>,
+    /// Scheduler cursor, in microseconds; `None` for jobs without a scheduler row.
+    pub cursor_at: Option<i64>,
+    pub skipped_from: Option<i64>,
+    pub skipped_to: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub scheduler_error: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -811,29 +811,6 @@ export interface QueryPlansParams {
 }
 
 /**
- * W6 — the database's own counters for one statement.
- *
- * `engine` and `database` are REQUIRED because they are part of the join key:
- * the join is (engine, database, fingerprint), deliberately omitting the
- * instance so it survives a connection pooler. An absent database cannot be
- * defaulted — an empty predicate would match every database and attribute the
- * wrong one's counters.
- */
-export interface QueryServerMetricsParams {
-  fingerprint: string;
-  engine: string;
-  /**
-   * Absent for engines whose server records carry no database (mysql/mariadb)
-   * — the endpoint matches instance-wide there and says so via `attribution`.
-   */
-  database?: string;
-  /** Optional — the handler defaults to the shared `_o2_dbm_server` logs stream. */
-  stream?: string;
-  startTime?: number;
-  endTime?: number;
-}
-
-/**
  * The query-detail page's server-vantage pair, in ONE request.
  *
  * `/query/plans` and `/query/server_metrics` were always co-fired from this
@@ -1239,10 +1216,8 @@ const dbMonitoringService = {
    * The query-detail page's server-vantage pair in one round trip: the plans
    * list and the database's own counters, each as its own nullable section.
    *
-   * Supersedes `getQueryPlans` + `getQueryServerMetrics`, which this page
-   * always called together. The sections ARE those endpoints' envelopes — the
-   * backend produces them with the same code — so nothing downstream of the
-   * call needs to know which shape it came from.
+   * The sections are the envelopes of the separate plans and server-metrics
+   * endpoints: the backend produces them with the same code.
    */
   getQueryInsights: (orgId: string, options: QueryInsightsParams) => {
     const params: QueryParams = { fingerprint: options.fingerprint };
@@ -1278,35 +1253,8 @@ const dbMonitoringService = {
   },
 
   /**
-   * W6 server-side counters for one query, to sit BESIDE the client-observed
-   * latency rather than merged into it.
-   *
-   * A sibling of `/query/plans` rather than a field on `/queries`: `/queries`
-   * reads the rollup and live trace tails under Traces auth, and this is a
-   * Logs-auth server-vantage source.
-   *
-   * SUPERSEDED by `getQueryInsights`, which returns this envelope as its
-   * `server_metrics` section — plans share this endpoint's stream, auth model
-   * and schema read, so folding the pair costs nothing. Kept for callers that
-   * want the counters alone.
-   */
-  getQueryServerMetrics: (orgId: string, options: QueryServerMetricsParams) => {
-    const params: QueryParams = {
-      fingerprint: options.fingerprint,
-      engine: options.engine,
-    };
-    put(params, "database", options.database);
-    put(params, "stream", options.stream);
-    put(params, "start_time", options.startTime);
-    put(params, "end_time", options.endTime);
-    return http().get<Record<string, unknown>>(`/api/${orgId}/db_monitoring/query/server_metrics`, {
-      params,
-    });
-  },
-
-  /**
    * The window's statements as the DATABASES report them — the whole-list
-   * sibling of `getQueryServerMetrics`, for deployments whose client vantage
+   * sibling of `getQueryInsights`, for deployments whose client vantage
    * is honestly empty (collector wired, no traced application traffic).
    *
    * A separate endpoint from `getQueries`, never a backend fallback: the two

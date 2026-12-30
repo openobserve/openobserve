@@ -271,10 +271,10 @@ describe("useLiveAutoObserve groups the rail from every gap (F8)", () => {
 
 describe("keepLatched", () => {
   const FIXTURE = fixture as unknown as AutoObserveIncidentList;
-  const withId = (id: string, title = id): AutoObserveIncidentItem => ({
+  const withId = (id: string, title = id, finding = id): AutoObserveIncidentItem => ({
     ...FIXTURE.items[0],
-    finding: { ...FIXTURE.items[0].finding, id },
-    incident: { ...FIXTURE.items[0].incident, title },
+    finding: { ...FIXTURE.items[0].finding, id: finding },
+    incident: { ...FIXTURE.items[0].incident, id, title },
   });
 
   it("retains only the latched rows across disjoint refreshes without Show", () => {
@@ -290,5 +290,11 @@ describe("keepLatched", () => {
     kept = keepLatched(ids, [withId("b", "b again"), withId("c")], kept);
     expect(kept.map((i) => i.incident.title)).toEqual(["a", "b again"]);
     expect(keepLatched([], [withId("a")], kept)).toEqual([]);
+  });
+
+  it("keeps two incidents of one finding as two rows", () => {
+    const repaged = [withId("second", "second", "f"), withId("first", "first", "f")];
+    const kept = keepLatched(["second", "first"], repaged, []);
+    expect(kept.map((i) => i.incident.title)).toEqual(["second", "first"]);
   });
 });

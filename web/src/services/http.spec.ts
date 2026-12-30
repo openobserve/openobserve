@@ -318,6 +318,16 @@ describe("http 403 interceptor", () => {
     await expect(errorHandler()(error)).rejects.toBe(error);
     expect(recordForbidden).not.toHaveBeenCalled();
   });
+
+  it.each(["logs_unredacted_required", "sdr_foreign_association"])(
+    "leaves %s to the screen",
+    async (error_code) => {
+      const data = { code: 403, error_code };
+      const error = { ...forbidden(), response: { status: 403, data } };
+      await expect(errorHandler()(error)).rejects.toBe(error);
+      expect(recordForbidden).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("403 handling", () => {

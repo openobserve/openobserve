@@ -236,7 +236,6 @@ export default defineComponent({
       pendingInitialField,
       openOverrideConfigPopup,
       saveOverrideConfigConfig,
-      saveSeriesOverrides,
       onPopupSave,
       legendSeriesNames,
       legendSeriesMatchNames,

@@ -27,8 +27,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Left: back + title + stream info -->
       <div class="flex min-w-0 items-center gap-2.5">
         <div
+          role="button"
+          tabindex="0"
+          @keydown.enter.prevent="closeDialog"
+          @keydown.space.prevent="closeDialog"
           data-test="add-alert-back-btn"
-          class="flex size-5 flex-shrink-0 cursor-pointer items-center justify-center rounded-full border opacity-60 transition-opacity hover:opacity-100"
+          class="focus-visible:ring-focus-ring-accent flex size-5 flex-shrink-0 cursor-pointer items-center justify-center rounded-full border opacity-60 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-inset"
           :title="t('common.goBack')"
           @click="closeDialog"
         >
@@ -574,7 +578,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import { toast } from "@/lib/feedback/Toast/useToast";
 import {
   assistantObjectNameKey,
   useAssistantPanelWidth,

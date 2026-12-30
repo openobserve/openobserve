@@ -4,8 +4,8 @@
   <section class="space-y-4" data-test="ai-experiment-browser">
     <div v-if="!compact" class="flex flex-wrap items-center gap-2">
       <!-- Filters share one wrapping cluster whose search absorbs the slack, so the selects never strand on a row of their own. -->
-      <div class="flex min-w-0 flex-1 basis-96 flex-wrap items-center gap-2">
-        <div class="w-44 shrink-0">
+      <div class="flex min-w-0 flex-1 basis-96 flex-wrap items-center gap-2 max-md:basis-full">
+        <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
           <OSelect
             v-model="datasetFilter"
             :aria-label="t('aiObservability.experiments.datasetFilter')"
@@ -15,7 +15,7 @@
             data-test="ai-experiment-dataset-filter"
           />
         </div>
-        <div class="w-44 shrink-0">
+        <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
           <OSelect
             :model-value="groupBy"
             :label="t('experimentsAtScale.groupBy')"
@@ -25,7 +25,7 @@
             @update:model-value="(value: unknown) => (groupBy = parseGroupBy(value))"
           />
         </div>
-        <div class="w-44 shrink-0">
+        <div class="w-44 shrink-0 max-md:min-w-35 max-md:flex-1">
           <OSelect
             :model-value="groupSort"
             :label="t('experimentsAtScale.sort')"
@@ -37,7 +37,7 @@
         </div>
         <OInput
           v-model="nameSearch"
-          class="min-w-40 flex-1 basis-48"
+          class="min-w-40 flex-1 basis-48 max-md:basis-full"
           clearable
           :aria-label="t('aiObservability.experiments.nameSearch')"
           :placeholder="t('aiObservability.experiments.nameSearchPlaceholder')"
@@ -75,7 +75,7 @@
           :is-loading="loading"
           :cancellable="cancellable"
           :last-run-at="lastUpdatedAt"
-          @refresh="$emit('refresh')"
+          @refresh="requestRefresh"
           @cancel="$emit('cancel')"
         />
       </div>
@@ -199,6 +199,8 @@
         :data-test="`ai-experiment-table-${group.datasetId}`"
         @update:selected-ids="(ids: string[]) => onSelectionChange(ids, group.children)"
         @row-click="(experiment: any) => $emit('select', experiment.id)"
+        @update:expanded-ids="(ids: string[]) => (openFolds[group.id] = ids)"
+        @vue:unmounted="openFolds[group.id] = []"
       >
         <template #group-header="{ sectionKey }">
           <div
@@ -612,6 +614,8 @@ const props = withDefaults(
     cancellable?: boolean;
     /** The host page binds the key; the browser only shows it in the tooltip. */
     shortcutId?: string;
+    /** Bumped by the host's Refresh key, which reloads the page without the button. */
+    refreshCount?: number;
   }>(),
   {
     fixedDatasetId: "",
@@ -621,6 +625,7 @@ const props = withDefaults(
     lastUpdatedAt: null,
     cancellable: false,
     shortcutId: undefined,
+    refreshCount: 0,
   },
 );
 
@@ -865,8 +870,8 @@ const comparisons = computed(() => {
   return result;
 });
 const datasetRows = computed<DatasetRow[]>(() =>
-  groups.value.map((group) => {
-    const unsorted = foldReruns(group.experiments);
+  foldedGroups.value.map((group) => {
+    const unsorted = group.folds;
     const sorted =
       groupSort.value === "regressions" ? sortByRegressions(unsorted, comparisons.value) : unsorted;
     const sections = ciGroups(sorted, groupBy.value, groupSort.value, comparisons.value);
@@ -880,7 +885,7 @@ const datasetRows = computed<DatasetRow[]>(() =>
         )
       : sorted;
     return {
-      id: `dataset:${group.datasetId}`,
+      id: group.id,
       isGroup: true as const,
       name: group.datasetName,
       datasetId: group.datasetId,
@@ -1003,25 +1008,53 @@ const groups = computed(() =>
     nameSearch.value,
   ),
 );
+// Folded apart from the sort: the Compare requests follow the folds, and the sort follows their answers.
+const foldedGroups = computed(() =>
+  groups.value.map((group) => ({
+    ...group,
+    id: `dataset:${group.datasetId}`,
+    folds: foldReruns(group.experiments),
+  })),
+);
+
+// A group's table mounts with every fold closed, so the opened ones are forgotten when it leaves the page.
+const openFolds = ref<Record<string, string[]>>({});
 
 // Runs on other cases than their baseline need Compare, which pairs cases; same-case runs cost no extra request.
+// Only runs on screen ask: an open group's fold heads, and a fold's earlier re-runs once it is opened.
 const sharedCasePairs = computed(() =>
-  groups.value.flatMap((group) => {
+  foldedGroups.value.flatMap((group) => {
     const baseline = baselines.value.get(group.datasetId);
-    if (baseline?.status !== "completed") return [];
-    return group.experiments
+    if (baseline?.status !== "completed" || !isGroupExpanded(group.id)) return [];
+    const open = openFolds.value[group.id] ?? [];
+    return group.folds
+      .flatMap((fold) =>
+        open.includes(fold.latest.id) ? [fold.latest, ...fold.earlier] : [fold.latest],
+      )
       .filter((run) => run.id !== baseline.id && isSettled(run) && !sameCases(run, baseline))
       .map((run) => ({ baselineId: baseline.id, candidateId: run.id }));
   }),
 );
+// A live poll or a keystroke rebuilds the rows without changing which pairs to ask for.
+const sharedCasePairsKey = computed(() =>
+  sharedCasePairs.value
+    .map(({ baselineId, candidateId }) => `${baselineId}:${candidateId}`)
+    .join("|"),
+);
+// Refresh re-asks for the pairs already held; the cache answers the ones the page did not invalidate.
+const refreshes = ref(0);
+function requestRefresh() {
+  refreshes.value += 1;
+  emit("refresh");
+}
 const sharedCases = ref(new Map<string, SharedCaseComparison>());
 watch(
-  [() => props.orgId, sharedCasePairs],
-  async ([orgId, pairs], _, onCleanup) => {
+  [() => props.orgId, sharedCasePairsKey, refreshes, () => props.refreshCount],
+  async ([orgId], _, onCleanup) => {
     let stale = false;
     onCleanup(() => (stale = true));
     const loaded = await Promise.all(
-      pairs.map(async ({ baselineId, candidateId }) => {
+      sharedCasePairs.value.map(async ({ baselineId, candidateId }) => {
         try {
           const comparison = await queryClient.fetchQuery(
             experimentCompareQuery(orgId, baselineId, candidateId),

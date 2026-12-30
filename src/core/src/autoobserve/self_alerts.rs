@@ -55,14 +55,15 @@ pub enum Ensured {
 
 /// Creates or updates the self-alerts; a pass after a finished one only reads one kv row.
 pub async fn ensure() -> anyhow::Result<Ensured> {
-    let defs = self_alerts::definitions();
+    let (defs, every) = (self_alerts::definitions(), every_definition());
     if defs.is_empty() {
-        remove_in(META_ORG_ID, &every_definition()).await?;
+        remove_in(META_ORG_ID, &every).await?;
         return Ok(Ensured::Off);
     }
     ensure_in(
         META_ORG_ID,
         &defs,
+        &every,
         HEALTH_REVISION,
         self_alerts::destination(),
     )
@@ -80,6 +81,7 @@ pub async fn wanted() -> anyhow::Result<bool> {
 async fn ensure_in(
     org: &str,
     defs: &[AlertDef],
+    known: &[AlertDef],
     revision: u32,
     destination: Option<String>,
 ) -> anyhow::Result<Ensured> {
@@ -94,6 +96,15 @@ async fn ensure_in(
         .map(|row| row.value);
     if stored.as_deref() == Some(applied.as_bytes()) {
         return Ok(Ensured::Done);
+    }
+    // A mode that keeps fewer alerts changes the digest, so the ones it dropped go here.
+    let stale: Vec<AlertDef> = known
+        .iter()
+        .filter(|k| !defs.iter().any(|d| d.name == k.name))
+        .cloned()
+        .collect();
+    if !stale.is_empty() {
+        remove_in(org, &stale).await?;
     }
     let folder = managed::folder(org, HEALTH_FOLDER, FOLDER_DESCRIPTION).await?;
     let mut waiting = Vec::new();
@@ -347,7 +358,7 @@ mod tests {
         with_schema(&org, "s_a").await;
         let defs = [def("ao_a", "s_a", "A"), def("ao_b", "s_b", "B")];
 
-        let first = ensure_in(&org, &defs, 1, Some("nope".to_string())).await;
+        let first = ensure_in(&org, &defs, &[], 1, Some("nope".to_string())).await;
         assert_eq!(first.unwrap(), Ensured::Waiting(vec!["ao_b".to_string()]));
         let a = stored(&org, "s_a", "ao_a").await;
         assert!(
@@ -363,7 +374,7 @@ mod tests {
             .await
             .unwrap();
         let before = written(&org, a.id).await;
-        let again = ensure_in(&org, &defs, 1, None).await.unwrap();
+        let again = ensure_in(&org, &defs, &[], 1, None).await.unwrap();
         assert_eq!(again, Ensured::Waiting(vec!["ao_b".to_string()]));
         let after = db::scheduler::get(&org, db::scheduler::TriggerModule::Alert, &key);
         let after = after.await.unwrap();
@@ -379,19 +390,19 @@ mod tests {
         db::scheduler::delete(&org, db::scheduler::TriggerModule::Alert, &key)
             .await
             .unwrap();
-        let again = ensure_in(&org, &defs, 1, None).await.unwrap();
+        let again = ensure_in(&org, &defs, &[], 1, None).await.unwrap();
         assert_eq!(again, Ensured::Waiting(vec!["ao_b".to_string()]));
         let job = db::scheduler::exists(&org, db::scheduler::TriggerModule::Alert, &key);
         assert!(job.await, "a row whose job is gone is saved again");
         with_schema(&org, "s_b").await;
         assert_eq!(
-            ensure_in(&org, &defs, 1, None).await.unwrap(),
+            ensure_in(&org, &defs, &[], 1, None).await.unwrap(),
             Ensured::Done
         );
         stored(&org, "s_b", "ao_b").await;
         let before = written(&org, a.id).await;
         assert_eq!(
-            ensure_in(&org, &defs, 1, None).await.unwrap(),
+            ensure_in(&org, &defs, &[], 1, None).await.unwrap(),
             Ensured::Done
         );
         assert_eq!(
@@ -402,7 +413,7 @@ mod tests {
         let mut resized = defs.clone();
         resized[0].sql.push_str(" WHERE message IS NOT NULL");
         assert_eq!(
-            ensure_in(&org, &resized, 1, None).await.unwrap(),
+            ensure_in(&org, &resized, &[], 1, None).await.unwrap(),
             Ensured::Done
         );
         assert_eq!(
@@ -413,7 +424,7 @@ mod tests {
 
         let changed = [def("ao_a", "s_a", "A2"), def("ao_b", "s_b", "B")];
         assert_eq!(
-            ensure_in(&org, &changed, 2, None).await.unwrap(),
+            ensure_in(&org, &changed, &[], 2, None).await.unwrap(),
             Ensured::Done
         );
         let a2 = stored(&org, "s_a", "ao_a").await;
@@ -427,12 +438,24 @@ mod tests {
             before,
             "a changed alert is saved"
         );
+        let kept = [changed[0].clone()];
+        assert_eq!(
+            ensure_in(&org, &kept, &changed, 2, None).await.unwrap(),
+            Ensured::Done
+        );
+        assert_eq!(
+            stored(&org, "s_a", "ao_a").await.id,
+            a.id,
+            "the kept one stays"
+        );
+        let dropped = stored_ids(&org, &changed[1..]).await.unwrap();
+        assert!(dropped.is_empty(), "one no longer returned is removed");
 
         remove_in(&org, &changed).await.unwrap();
         let left = stored_ids(&org, &changed).await.unwrap();
         assert!(left.is_empty(), "a rollback removes them: {left:?}");
         assert_eq!(
-            ensure_in(&org, &changed, 2, None).await.unwrap(),
+            ensure_in(&org, &changed, &[], 2, None).await.unwrap(),
             Ensured::Done
         );
         stored(&org, "s_a", "ao_a").await;
@@ -446,7 +469,7 @@ mod tests {
         remove_in(&org, &changed).await.unwrap();
         assert!(!left_in(&org, &changed).await.unwrap());
         assert_eq!(
-            ensure_in(&org, &changed, 2, None).await.unwrap(),
+            ensure_in(&org, &changed, &[], 2, None).await.unwrap(),
             Ensured::Done
         );
         stored(&org, "s_a", "ao_a").await;
@@ -460,25 +483,31 @@ mod tests {
             .unwrap();
         let theirs = [def("ao_m", "s_a", "M")];
         let blocked = Ensured::Waiting(vec!["ao_m".to_string()]);
-        assert_eq!(ensure_in(&org, &theirs, 3, None).await.unwrap(), blocked);
+        assert_eq!(
+            ensure_in(&org, &theirs, &[], 3, None).await.unwrap(),
+            blocked
+        );
         assert_eq!(stored(&org, "s_a", "ao_m").await.description, "mine");
         remove_in(&org, &theirs).await.unwrap();
         assert_eq!(stored(&org, "s_a", "ao_m").await.description, "mine");
         assert!(!left_in(&org, &theirs).await.unwrap());
         // Once the person's alert is gone, the next pass puts ours there.
-        assert_eq!(ensure_in(&org, &theirs, 3, None).await.unwrap(), blocked);
+        assert_eq!(
+            ensure_in(&org, &theirs, &[], 3, None).await.unwrap(),
+            blocked
+        );
         alert::delete_by_id(conn, &org, mine.id.unwrap())
             .await
             .unwrap();
         assert_eq!(
-            ensure_in(&org, &theirs, 3, None).await.unwrap(),
+            ensure_in(&org, &theirs, &[], 3, None).await.unwrap(),
             Ensured::Done
         );
         let ours = stored(&org, "s_a", "ao_m").await;
         assert_eq!(ours.description, "M");
         let before = written(&org, ours.id).await;
         assert_eq!(
-            ensure_in(&org, &theirs, 3, None).await.unwrap(),
+            ensure_in(&org, &theirs, &[], 3, None).await.unwrap(),
             Ensured::Done
         );
         assert_eq!(

@@ -182,7 +182,7 @@ describe("RcaThreadColumn", () => {
         },
       });
       const toggle = byTest(wrapper, "rca-thread-context-toggle");
-      expect(toggle.text()).toBe("Context used · 1 past cause · 1 skill · 2 toolsets");
+      expect(toggle.text()).toBe("Context used · 1 past cause · 1 skill · 2 integrations");
       expect(byTest(wrapper, "rca-thread-context").exists()).toBe(false);
 
       await toggle.trigger("click");
@@ -197,8 +197,8 @@ describe("RcaThreadColumn", () => {
       expect(context.findAll("p").map((p) => p.text())).toEqual([
         "Bad deploy of checkout · Past cause",
         "k8s-debug · Skill",
-        `github · ${en.brand.autobot} Toolset`,
-        `pagerduty · ${en.brand.autobot} Toolset`,
+        `github · ${en.brand.autobot} Integration`,
+        `pagerduty · ${en.brand.autobot} Integration`,
       ]);
     });
 

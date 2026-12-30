@@ -90,4 +90,21 @@ describe("PlaygroundMessageList", () => {
     expect(field.props("suggestions")).toEqual([{ name: "input" }]);
     expect(field.props("values")).toEqual(vars);
   });
+
+  it.each([
+    ["ArrowUp", "b", [[1, 0]]],
+    ["ArrowDown", "b", [[1, 2]]],
+    ["ArrowDown", "c", undefined],
+  ])("moves a message with %s on the grip of %s", async (key, id, expected) => {
+    const variant = emptyVariant("provider-1", "model-1");
+    variant.messages = ["a", "b", "c"].map((id) => ({ id, role: "user", content: id }));
+    const wrapper = mount(PlaygroundMessageList, {
+      props: { variant, varNames: [], vars: {} },
+      global: { stubs },
+    });
+
+    await wrapper.get(`[data-test="ai-playground-message-drag-${id}"]`).trigger("keydown", { key });
+
+    expect(wrapper.emitted("move")).toEqual(expected);
+  });
 });

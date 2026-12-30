@@ -2787,6 +2787,14 @@ export class AlertDestinationsPage {
         return this.page.locator(`[data-test="dependency-impact-row-${name}"]`);
     }
 
+    async expectPopupPipelineLoaded(popup) {
+        await expect(popup.locator('[data-test="pipeline-node-output-remote-stream-node"]')).toBeVisible({ timeout: 30000 });
+    }
+
+    async expectPopupAlertTitle(popup, name) {
+        await expect(popup.locator('[data-test="alerts-alertdetail-title"]')).toHaveText(name, { timeout: 30000 });
+    }
+
     getDeleteEntityBtn(name) {
         return this.page.locator(`[data-test="dependency-impact-delete-${name}"]`);
     }
@@ -2903,5 +2911,47 @@ export class AlertDestinationsPage {
         await expect(
             this.page.locator(this.successToastMessage).first(),
         ).toContainText(text, { timeout: 15000 });
+    }
+
+    /** Open a saved custom destination for edit and wait until its stored copy has filled the form. */
+    async openCustomDestinationForEdit(destinationName, expectedUrl) {
+        await this.searchDestinations(destinationName);
+        const btn = this.page.locator(this.updateDestinationButton.replace('{destinationName}', destinationName));
+        await btn.waitFor({ state: 'visible', timeout: 15000 });
+        await btn.click();
+        await expect(this.page.locator(this.urlInputField)).toHaveValue(expectedUrl, { timeout: 15000 });
+    }
+
+    /** Replace the URL in the open custom destination form without saving. */
+    async setCustomUrl(url) {
+        await this.page.locator(this.urlInputField).fill(url);
+        await expect(this.page.locator(this.urlInputField)).toHaveValue(url);
+    }
+
+    /** Click Save once and return, so the caller can assert the toast the click produced. */
+    async clickSaveOnce() {
+        const saveBtn = this.page.locator(this.saveButton).first();
+        await expect(saveBtn).toBeEnabled({ timeout: 15000 });
+        await saveBtn.click();
+    }
+
+    async expectErrorToast(text) {
+        await expect(
+            this.page.locator('[data-test-variant="error"] [data-test="o-toast-message"]').filter({ hasText: text }),
+        ).toBeVisible({ timeout: 15000 });
+    }
+
+    async expectNoErrorToast(text) {
+        await expect(
+            this.page.locator('[data-test-variant="error"] [data-test="o-toast-message"]').filter({ hasText: text }),
+        ).toHaveCount(0);
+    }
+
+    async expectCustomUrlValue(url) {
+        await expect(this.page.locator(this.urlInputField)).toHaveValue(url, { timeout: 15000 });
+    }
+
+    async expectFormClosed() {
+        await this.page.locator(this.addDestinationTitle).waitFor({ state: 'hidden', timeout: 30000 });
     }
 }

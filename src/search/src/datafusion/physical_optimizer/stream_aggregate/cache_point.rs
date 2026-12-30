@@ -637,7 +637,7 @@ pub(crate) mod tests {
         assert!(point.group_by_fields.is_empty());
     }
 
-    async fn segment_ctx(rows: &[(i64, &str, &str)]) -> SessionContext {
+    pub(crate) async fn segment_ctx(rows: &[(i64, &str, &str)]) -> SessionContext {
         let ctx = search_ctx().await;
         let batch = RecordBatch::try_from_iter([
             (
@@ -669,7 +669,7 @@ pub(crate) mod tests {
         ctx
     }
 
-    fn sorted_rows(batches: &[RecordBatch]) -> Vec<String> {
+    pub(crate) fn sorted_rows(batches: &[RecordBatch]) -> Vec<String> {
         let mut rows = pretty_format_batches(batches)
             .unwrap()
             .to_string()

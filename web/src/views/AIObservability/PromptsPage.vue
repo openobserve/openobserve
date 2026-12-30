@@ -81,7 +81,7 @@
                 >{{ option.label }}</OToggleGroupItem
               >
             </OToggleGroup>
-            <div class="min-w-40 flex-1 basis-56">
+            <div class="min-w-32 flex-1 md:basis-56">
               <OInput
                 v-model="search"
                 class="w-full"
@@ -145,10 +145,10 @@
           />
         </template>
         <template #cell-name="{ row }">
-          <span class="inline-flex items-center gap-2">
-            <OButton variant="ghost" size="xs" @click.stop="openDetail(row)">{{
-              row.name
-            }}</OButton>
+          <span class="flex min-w-0 items-center gap-2">
+            <OButton variant="ghost" size="xs" class="min-w-0" @click.stop="openDetail(row)"
+              ><OTruncatedText>{{ row.name }}</OTruncatedText></OButton
+            >
             <EditorDraftDot
               v-if="promptDrafts.ids.has(row.entityId)"
               :saved-at="promptDrafts.savedAt(row.entityId)"

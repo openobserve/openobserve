@@ -197,6 +197,21 @@ describe("AddExternalAlertSource", () => {
     expect(wrapper.find('[data-test="add-alert-source-created-snippet"]').exists()).toBe(false);
   });
 
+  it("leaves the step numbering to the stepper in every language", () => {
+    const locales = import.meta.glob("@/locales/languages/*.json", {
+      eager: true,
+      import: "default",
+    }) as Record<string, { alert_sources: Record<string, string> }>;
+    expect(Object.keys(locales).length).toBeGreaterThan(1);
+    const numbered = Object.entries(locales).flatMap(([file, messages]) =>
+      [1, 2, 3]
+        .map((step) => messages.alert_sources[`setupStep${step}Title`])
+        .filter((title) => /^\s*\d+\s*[.)、]/.test(title))
+        .map((title) => `${file}: ${title}`),
+    );
+    expect(numbered).toEqual([]);
+  });
+
   it("opens the Destinations page in a new tab to create a destination", async () => {
     const wrapper = buildWrapper();
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);

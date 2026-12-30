@@ -21,10 +21,7 @@ import {
 export {
   SYNTHETIC_PREFILL_KEY,
   writeSyntheticPrefill,
-  type SyntheticPrefill,
-  type SyntheticPrefillEvidence,
   type SyntheticPrefillInput,
-  type SyntheticPrefillService,
 } from "@/utils/synthetics/syntheticPrefill";
 
 /** U0's read-once take, narrowed to a prefill whose lists the form can fill without a guard per field. */

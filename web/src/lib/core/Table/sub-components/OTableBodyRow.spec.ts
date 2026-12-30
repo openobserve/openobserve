@@ -176,4 +176,32 @@ describe("OTableBodyRow auxclick", () => {
     cell.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1 }));
     expect(onAuxclick).toHaveBeenCalledTimes(1);
   });
+
+  it("reports focus entering and leaving the row as hover, but not focus moving inside it", async () => {
+    const enter = vi.fn();
+    const leave = vi.fn();
+    const Host = defineComponent({
+      setup: () => () =>
+        h("table", [
+          h("tbody", [
+            h(OTableBodyRow, {
+              row: row as any,
+              table: {} as any,
+              onRowMouseenter: enter,
+              onRowMouseleave: leave,
+            }),
+          ]),
+        ]),
+    });
+    wrapper = mount(Host, { global: { plugins: [i18n] } });
+    const tr = wrapper.find('[data-test="o2-table-row-0"]');
+    const inside = tr.element.appendChild(document.createElement("td"));
+    await tr.trigger("focusin", { relatedTarget: document.body });
+    await tr.trigger("focusout", { relatedTarget: inside });
+    await tr.trigger("focusin", { relatedTarget: inside });
+    expect(enter).toHaveBeenCalledTimes(1);
+    expect(leave).not.toHaveBeenCalled();
+    await tr.trigger("focusout", { relatedTarget: null });
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
 });

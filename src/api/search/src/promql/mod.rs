@@ -34,6 +34,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, metrics};
 use promql_parser::parser;
 use promql_service as core_promql;
+use tracing::Instrument;
 #[cfg(feature = "enterprise")]
 use {
     config::meta::stream::StreamType,
@@ -356,7 +357,9 @@ async fn query(
         search_event_context: Some(req.search_event_context),
     };
 
-    search(&trace_id, org_id, req, user_email, timeout).await
+    search(&trace_id, org_id, req, user_email, timeout)
+        .instrument(http_span)
+        .await
 }
 
 /// prometheus range queries
@@ -740,9 +743,13 @@ async fn query_range(
         && use_streaming
         && !query_exemplars
     {
-        search_streaming(&trace_id, org_id, search_req, user_email, timeout).await
+        search_streaming(&trace_id, org_id, search_req, user_email, timeout)
+            .instrument(http_span)
+            .await
     } else {
-        search(&trace_id, org_id, search_req, user_email, timeout).await
+        search(&trace_id, org_id, search_req, user_email, timeout)
+            .instrument(http_span)
+            .await
     }
 }
 
@@ -1802,7 +1809,7 @@ async fn search_streaming(
     let org_id = org_id.to_string();
     let user_email = user_email.to_string();
     let req_step = req.step;
-    tokio::spawn(async move {
+    let search_task = async move {
         // Send metadata first before any responses
         let promql_metadata = StreamResponses::PromqlMetadata {
             step: req_step,
@@ -1889,7 +1896,8 @@ async fn search_streaming(
                 "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending done event to client",
             );
         }
-    });
+    };
+    tokio::spawn(search_task.instrument(tracing::Span::current()));
 
     // Return streaming response
     let trace_id = trace_id.to_string();

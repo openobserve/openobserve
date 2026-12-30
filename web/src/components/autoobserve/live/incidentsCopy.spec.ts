@@ -22,6 +22,9 @@ import type {
   AutoObserveIncidentList,
   AutoObserveIssueContext,
   AutoObserveStepView,
+  AutoObservePage,
+  AutoObservePageContact,
+  AutoObserveRaiseState,
 } from "@/services/autoobserve";
 import type { Incident, RcaSummary } from "@/services/incidents";
 import { rcaCellModel } from "@/utils/incidents/rcaCell";
@@ -38,7 +41,9 @@ import {
   itemPolls,
   listPolls,
   newFindingsText,
+  openedLaterText,
   openedText,
+  pageOutcomeCopy,
   moreText,
   pagingNote,
   statusLabel,
@@ -48,6 +53,20 @@ import en from "@/locales/languages/en-US.json";
 
 const FIXTURE = fixture as unknown as AutoObserveIncidentList;
 const item = (i: number) => FIXTURE.items[i];
+
+const summary = (fields: Partial<RcaSummary["summary"]>): RcaSummary["summary"] => ({
+  stage: null,
+  stage_index: null,
+  stage_count: 7,
+  steps: 0,
+  tool_calls: 0,
+  steered_by: [],
+  unblocked_by: null,
+  detail: null,
+  deadline_at: null,
+  previous: null,
+  ...fields,
+});
 
 const withRun = (
   i: number,
@@ -240,19 +259,19 @@ describe("incidents notices", () => {
     const look = (f: LiveFailure) => liveNotice(gt, "incidents", f);
     expect(liveFailureOf(http(403))).toBe("denied");
     expect(look("denied")).toMatchObject({ severity: "error", retry: false, details: false });
-    expect(look("denied").title).toBe("You don't have permission to see paged findings");
+    expect(look("denied").title).toBe("You don't have permission to see incidents");
     expect(look("off")).toMatchObject({ severity: "neutral", retry: false });
     expect(look("off").title).toBe("AutoObserve isn't turned on");
     expect(look("unavailable")).toMatchObject({ severity: "error", retry: true, details: false });
     expect(look("failed")).toMatchObject({ severity: "error", retry: true, details: true });
-    expect(look("failed").title).toBe("Couldn't load paged findings");
+    expect(look("failed").title).toBe("Couldn't load incidents");
     for (const f of ["denied", "off", "unavailable", "failed"] as const) {
       expect(look(f).title).not.toMatch(/^autoobserveLive\./);
       expect(look(f).description).not.toMatch(/^autoobserveLive\./);
     }
     const stale = { failedAt: Date.UTC(2026, 10, 4, 9, 5), dataAt: Date.UTC(2026, 10, 4, 9, 4) };
     expect(refreshFailedText(gt, "en-GB", "UTC", "incidents", stale, stale.failedAt)).toBe(
-      "Refresh failed at 09:05 · showing paged findings from 09:04",
+      "Refresh failed at 09:05 · showing incidents from 09:04",
     );
   });
 });
@@ -278,7 +297,7 @@ describe("row text", () => {
     expect(statusLabel(gt, "acknowledged")).toBe("Acknowledged");
     expect(statusLabel(gt, "resolved")).toBe("Resolved");
     const now = item(0).incident.created_at / 1000 + 12 * 60_000;
-    expect(openedText(gt, "en-US", item(0), now)).toBe("Incident opened 12 minutes ago");
+    expect(openedText(gt, "en-US", item(0), now)).toBe("Started 13 minutes ago");
     expect(pagingNote(gt)).toBe(
       "Paging is off for this organization, so AutoObserve opens no incidents.",
     );
@@ -348,10 +367,32 @@ describe("polling", () => {
     ["a failed run owes no step", owed({}, { run_id: "r-failed", state: "failed" }), NOW, false],
     [
       "a re-analysis ended while the last run's step is still shown",
-      owed({ next_step: view("ready", "r-old") }, { run_id: "r-new", state: "completed" }),
+      owed(
+        { next_step: view("ready", "r-old") },
+        { run_id: "r-new", state: "completed", summary: summary({ ended_at: us(NOW - MIN) }) },
+      ),
       NOW,
       true,
     ],
+    [
+      "a resolved incident whose recheck is ahead",
+      { ...owed({ settled: false, recheck_at: us(NOW + 5 * MIN) }), incident: item(2).incident },
+      NOW,
+      false,
+    ],
+    [
+      "a resolved incident whose re-analysis just ended, the old step still shown",
+      {
+        ...owed(
+          { next_step: view("ready", "r-old") },
+          { run_id: "r-new", state: "completed", summary: summary({ ended_at: us(NOW - MIN) }) },
+        ),
+        incident: item(2).incident,
+      },
+      NOW,
+      true,
+    ],
+    ["a resolved incident whose analysis runs", withRun(2, { state: "running" }), NOW, true],
     [
       "an ended run whose step is shown",
       owed({ next_step: view("ready", "r-shown") }, { run_id: "r-shown", state: "completed" }),
@@ -363,11 +404,17 @@ describe("polling", () => {
   });
 
   it("keeps polling a short while after a run ends before its step attaches", () => {
+    // A completed run with no served end counts as ended long ago.
     const ended = owed({}, { run_id: "r-ended", state: "completed" });
-    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW)).toBe(true);
-    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW + CONTEXT_GRACE_MS - 1)).toBe(true);
-    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW + CONTEXT_GRACE_MS)).toBe(false);
+    expect(listPolls({ ...FIXTURE, items: [ended] }, NOW)).toBe(false);
     expect(listPolls(undefined, NOW)).toBe(false);
+    const at = (endedMs: number) =>
+      owed(
+        {},
+        { run_id: `r-${endedMs}`, state: "completed", summary: summary({ ended_at: us(endedMs) }) },
+      );
+    expect(listPolls({ ...FIXTURE, items: [at(NOW - CONTEXT_GRACE_MS + 1)] }, NOW)).toBe(true);
+    expect(listPolls({ ...FIXTURE, items: [at(NOW - CONTEXT_GRACE_MS)] }, NOW)).toBe(false);
   });
 });
 
@@ -469,5 +516,269 @@ describe("findingLogs on a group (T1-17)", () => {
     const route = findingLogs(item(0), 1_800_000_000_000) as { query: Record<string, string> };
     expect(route.query.stream).toBe(item(0).finding.stream_name);
     expect(route.query.from).toBe(String(item(0).finding.first_seen_at - HOUR_US));
+  });
+});
+
+describe("pageOutcomeCopy", () => {
+  it.each([
+    ["paged", "Payments", "Paged Payments", "Notification sent", "neutral", "paged"],
+    ["unrouted", null, "Nobody paged", "Nobody was paged", "warning", "notified"],
+    ["failed", null, "Paging failed", "Paging failed", "error", "fixFailed"],
+    ["pending", null, "Not confirmed yet", "Notification sent", "pending", "open"],
+    ["budgeted", null, "Not paged: daily page limit reached", "Not paged", "warning", "held"],
+  ] as const)("%s reads the same in every surface", (outcome, team, short, title, tone, unfold) => {
+    const copy = pageOutcomeCopy(gt, { outcome, team_id: null, team_name: team });
+    expect(copy).toMatchObject({ short, title, tone, unfold: { outcome: unfold } });
+    expect(String(copy?.sentence)).toContain(outcome === "budgeted" ? "daily page limit" : "");
+  });
+
+  const stops = (streams: number, over: Partial<AutoObservePage> = {}) => ({ streams, ...over });
+  const raised = (
+    state: AutoObserveRaiseState,
+    contact: AutoObservePageContact,
+  ): Partial<AutoObservePage> => ({
+    severity: "P2",
+    reason: "streams_stopped",
+    streams: 3,
+    contact,
+    raise: { state, at: 1 },
+  });
+
+  it.each<[string, Partial<AutoObservePage>, number, string, string, string]>([
+    [
+      "the whole deployment",
+      { severity: "P1", reason: "whole_deployment", contact: "paged" },
+      1,
+      "Paged Platform",
+      "Paged Platform (P1): no data is arriving from any stream.",
+      "On-call paged",
+    ],
+    [
+      "service errors",
+      { severity: "P2", reason: "service_errors", contact: "paged" },
+      1,
+      "Paged Platform",
+      "Paged Platform (P2): the error rate rose sharply.",
+      "On-call paged",
+    ],
+    [
+      "the whole organization",
+      { severity: "P2", reason: "org_stopped", contact: "paged" },
+      1,
+      "Paged Platform",
+      "Paged Platform (P2): every stream in this organization stopped.",
+      "On-call paged",
+    ],
+    [
+      "alert use unknown",
+      { severity: "P2", reason: "alert_unknown", contact: "paged" },
+      1,
+      "Paged Platform",
+      "Paged Platform (P2): couldn't check whether an alert uses this stream.",
+      "On-call paged",
+    ],
+    [
+      "several streams",
+      stops(3, { severity: "P2", reason: "streams_stopped", contact: "paged" }),
+      1,
+      "Paged Platform",
+      "Paged Platform (P2): 3 streams stopped within 30 minutes.",
+      "On-call paged",
+    ],
+    [
+      "an alert uses it, whatever else stopped",
+      stops(2, { severity: "P2", reason: "alert_uses", contact: "paged" }),
+      1,
+      "Paged Platform",
+      "Paged Platform (P2): an enabled alert uses this stream.",
+      "On-call paged",
+    ],
+    [
+      "an alert uses one of two",
+      stops(2, { severity: "P2", reason: "alert_uses", contact: "paged" }),
+      2,
+      "Paged Platform",
+      "Paged Platform (P2): an enabled alert uses one of these streams.",
+      "On-call paged",
+    ],
+    [
+      "P3 on other channels, two streams",
+      stops(2, { severity: "P3", reason: "no_alert_uses", contact: "notified" }),
+      1,
+      "Notified Platform",
+      "Notified Platform (P3): 2 streams stopped and no alert uses them.",
+      "On-call notified",
+    ],
+    [
+      "P3 with no team name",
+      stops(1, {
+        severity: "P3",
+        reason: "no_alert_uses",
+        contact: "emailed",
+        team_name: null,
+      }),
+      1,
+      "Emailed the on-call team",
+      "Emailed the on-call team (P3): one stream stopped and no alert uses it.",
+      "On-call emailed",
+    ],
+    [
+      "a reason this build does not know",
+      { severity: "P2", reason: "weird" as never },
+      1,
+      "Paged Platform",
+      "Paged Platform",
+      "Notification sent",
+    ],
+    [
+      "covered, with no team name",
+      { outcome: "covered", team_name: null },
+      1,
+      "Already notified",
+      "The on-call team was already notified about these stops.",
+      "Already notified",
+    ],
+    [
+      "raised after it was acknowledged",
+      raised("acknowledged", "emailed"),
+      3,
+      "Raised to P2: already acknowledged",
+      "Raised to P2. Platform had already acknowledged, so nobody was contacted again.",
+      "Already acknowledged",
+    ],
+    [
+      "raised, then acknowledged before its page went out",
+      raised("acknowledged_later", "paged"),
+      3,
+      "Raised to P2: acknowledged",
+      "Raised to P2. Platform acknowledged after the raise, before its page went out.",
+      "Acknowledged",
+    ],
+    [
+      "raised, its page going out",
+      raised("sending", "paged"),
+      3,
+      "Raised to P2: contacting now",
+      "Raised to P2. Contacting Platform now.",
+      "Contacting now",
+    ],
+    [
+      "raised, its page going out, no team name",
+      { ...raised("sending", "paged"), team_name: null },
+      3,
+      "Raised to P2: contacting now",
+      "Raised to P2. Contacting the on-call team now.",
+      "Contacting now",
+    ],
+    [
+      "raised while snoozed",
+      raised("snoozed", "paged"),
+      3,
+      "Raised to P2: snoozed",
+      "Raised to P2. Platform will be paged when the snooze ends.",
+      "Snoozed",
+    ],
+    [
+      "raised while snoozed, on a policy that emails, no team name",
+      { ...raised("snoozed", "emailed"), team_name: null },
+      3,
+      "Raised to P2: snoozed",
+      "Raised to P2. The on-call team will be emailed when the snooze ends.",
+      "Snoozed",
+    ],
+    [
+      "raised, its page not out",
+      raised("waiting", "paged"),
+      3,
+      "Raised to P2: nobody contacted",
+      "Raised to P2. Nobody has been contacted at P2.",
+      "Nobody contacted",
+    ],
+    [
+      "raised, its page out",
+      raised("sent", "paged"),
+      3,
+      "Paged Platform",
+      "Paged Platform (P2): 3 streams stopped within 30 minutes.",
+      "On-call paged",
+    ],
+    [
+      "no steps",
+      { outcome: "no_steps", severity: "P3" },
+      1,
+      "Not notified: Platform has no P3 steps",
+      "Not notified: Platform's on-call policy has no steps for P3.",
+      "On-call not notified",
+    ],
+    [
+      "no steps, severity unknown",
+      { outcome: "no_steps" },
+      1,
+      "Not notified: no on-call steps",
+      "Not notified: the on-call policy has no steps for this severity.",
+      "On-call not notified",
+    ],
+  ])("says who was told and why: %s", (_name, over, members, short, sentence, title) => {
+    const page: AutoObservePage = {
+      outcome: "paged",
+      team_id: "t",
+      team_name: "Platform",
+      ...over,
+    };
+    expect(pageOutcomeCopy(gt, page, members)).toMatchObject({ short, sentence, title });
+  });
+
+  it("an absent or unknown outcome makes no claim", () => {
+    expect(pageOutcomeCopy(gt, null)).toBeNull();
+    expect(
+      pageOutcomeCopy(gt, { outcome: "weird" as never, team_id: null, team_name: null }),
+    ).toBeNull();
+  });
+});
+
+describe("a stopped analysis", () => {
+  const failed = (failure?: RcaSummary["summary"]["failure"]) =>
+    analysisLine(
+      gt,
+      withRun(0, {
+        state: "failed",
+        summary: summary({ detail: "turn: provider_error: 402 from llm.internal", failure }),
+      }),
+      true,
+    );
+
+  it.each([
+    ["provider_out_of_credit", "account is out of credit"],
+    ["provider_unavailable", "didn't respond"],
+    ["timed_out", "ran out of time"],
+    ["interrupted", "was interrupted"],
+    ["other", "stopped before it finished"],
+    [undefined, "stopped before it finished"],
+  ] as const)("class %s reads as one fixed sentence, never the error text", (failure, words) => {
+    expect(String(failed(failure).detail)).toContain(words);
+    expect(String(failed(failure).detail)).not.toContain("llm.internal");
+  });
+
+  it("the shared line counts only the stopped rows among all of them", () => {
+    const running = analysisLine(gt, withRun(0, { state: "running" }), true);
+    const stopped = failed("timed_out");
+    expect(String(sharedAnalysis(gt, [stopped, running, stopped])?.text)).toBe(
+      "2 of 3 analyses stopped before they finished. They ran out of time. Run them again to continue.",
+    );
+  });
+});
+
+describe("openedLaterText", () => {
+  it.each([
+    [14, null],
+    [15, "Incident opened 15 minutes later"],
+    [3 * 1440 + 19 * 60, "Incident opened 3 days 19 hr later"],
+  ])("a %i-minute gap after the first signal", (gapMin, text) => {
+    const created = item(0).incident.created_at;
+    const late = {
+      ...item(0),
+      finding: { ...item(0).finding, first_seen_at: created - gapMin * 60e6 },
+    };
+    expect(openedLaterText(gt, "en-US", late)).toBe(text);
   });
 });

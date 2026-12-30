@@ -172,7 +172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div
-          class="hidden basis-full"
+          class="hidden basis-full max-md:hidden!"
           :class="spanControlsShown ? '@max-[64rem]/results:block' : '@max-[58rem]/results:block'"
           aria-hidden="true"
           data-test="traces-search-result-header-break"
@@ -191,7 +191,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div
-          class="me-1 flex min-w-0 items-center justify-end"
+          class="me-1 flex min-w-0 items-center justify-end max-md:min-w-20"
           :class="
             spanControlsShown
               ? '@max-[64rem]/results:flex-1 @min-[64rem]/results:min-w-33'
@@ -240,6 +240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
             :searchable="false"
             data-test="traces-search-result-records-per-page"
+            :aria-label="t('search.recordsPerPage')"
             @update:model-value="changeRowsPerPage"
           />
           <OPagination
@@ -475,6 +476,7 @@ import { formatRefreshFailed } from "@/utils/formatters";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import { allNullColumns } from "@/utils/traces/tracesSqlErrors";
+import { isGroupableField } from "@/utils/traces/tracesGroups";
 import { useExemplarTraceLookup } from "@/composables/dashboard/useExemplarTraceLookup";
 import type { TraceVerdict } from "@/ts/interfaces/exemplars";
 import { traceQueryWindow } from "@/utils/rum/traceWindow";
@@ -906,7 +908,10 @@ export default defineComponent({
       ...new Set(
         (searchObj.data.stream.selectedStreamFields ?? [])
           .filter((field: any) => !field.label && field.name)
-          .map((field: any) => String(field.name)),
+          .map((field: any) => String(field.name))
+          .filter((name: string) =>
+            isGroupableField(name, store.state.zoConfig, searchObj.data.stream.fieldsInAll),
+          ),
       ),
     ]);
 
@@ -1090,7 +1095,6 @@ export default defineComponent({
     return {
       t,
       store,
-      resultTotal,
       isMobile,
       searchObj,
       updatedLocalLogFilterField,

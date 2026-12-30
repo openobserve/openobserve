@@ -370,7 +370,7 @@ TERMS = {
         "ja-JP": "メトリクス",
         "ko-KR": "메트릭",
         "vi-VN": "chỉ số",
-        "th-TH": "เมทริกซ์",
+        "th-TH": "เมตริก",
     },
     "dashboard": {
         "sense": "a saved board of chart panels — never a control panel; a panel is "
@@ -668,10 +668,10 @@ MODULE_NAME_SUBTREES = ("menu",)
 # single literal-escape token whose body contains the very character a regex like
 # `{[^{}]*}` stops at.
 _PRINTF = re.compile(r"%[sd]")
-# `@` always starts a linked message in vue-i18n — `@:key` or `@.modifier:key`.
+# `@` always starts a linked message in vue-i18n — `@:key`, `@:{'key'}` or `@.modifier:key`.
 # A bare `@` (even inside a word, e.g. an email address) is a compile error; the
 # locale files spell it `{'@'}` for that reason.
-_LINKED = re.compile(r"@(?:\.[A-Za-z_$][A-Za-z0-9_$]*)?:[\w.]+")
+_LINKED = re.compile(r"@(?:\.[A-Za-z_$][A-Za-z0-9_$]*)?:(?:[\w.]+|\{'[^']*'\})")
 
 # A vue-i18n named placeholder is a JS-style identifier; a list placeholder is an
 # index. Anything else — most importantly a name the model helpfully translated,
@@ -837,7 +837,7 @@ def save_state(state):
 
 
 def new_counters():
-    return {"pending": 0, "kept": 0, "translated": 0, "failed": 0, "failed_paths": set()}
+    return {"pending": 0, "kept": 0, "translated": 0, "failed": 0, "failed_paths": {}}
 
 
 def _scan_tokens(text):
@@ -1046,7 +1046,7 @@ def _system_prompt(locale, module_terms):
         "containing exactly one translated string per input item, in the same order.\n"
         "- Preserve every interpolation placeholder EXACTLY as written and untranslated: "
         "curly-brace tokens like {count}, {name}, {0}; printf tokens like %s, %d; and "
-        "linked-message tokens like @:common.name. Never translate, reorder, or remove them.\n"
+        "linked-message tokens like @:common.name or @:{'brand.name'}. Never translate, reorder, or remove them.\n"
         "- Preserve the EXACT number of '|' pipe separators — they are vue-i18n plural "
         "forms. Translate each segment. If the target language has no plural distinction, "
         "repeat the same translated form for every segment, keeping the '|' separators "
@@ -1183,7 +1183,7 @@ def _src_text(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
-def _needs_translation(has_existing, prev_hash, cur_hash):
+def _needs_translation(has_existing, prev_hash, cur_hash, locale):
     """
     Whether a leaf must be (re)translated.
 
@@ -1191,15 +1191,19 @@ def _needs_translation(has_existing, prev_hash, cur_hash):
     but a translation already exists, we trust the existing translation and only
     record its hash — this avoids a one-time full re-translation (and overwriting
     manual fixes) the first time the state file is introduced.
+
+    A failed string is recorded as "<hash>:<locales>", so only those locales retry it.
     """
     if not has_existing:
         return True
     if prev_hash is None:
         return False  # bootstrap: adopt existing translation as up to date
-    return prev_hash != cur_hash  # re-translate only when the English source changed
+    done_hash, _, failed_locales = prev_hash.partition(":")
+    # Re-translate when the English source changed, or when this locale's last try failed.
+    return done_hash != cur_hash or locale in failed_locales.split(",")
 
 
-def collect_pending_leaves(source, existing, state, path=()):
+def collect_pending_leaves(source, existing, state, locale, path=()):
     """Return (path_tuple, value) for every leaf needing translation.
 
     `value` is the raw source value — a string, or a list of strings for an array
@@ -1212,7 +1216,7 @@ def collect_pending_leaves(source, existing, state, path=()):
             child_existing = existing.get(key) if isinstance(existing.get(key), dict) else {}
             child_state = state.get(key) if isinstance(state.get(key), dict) else {}
             pending.extend(
-                collect_pending_leaves(value, child_existing, child_state, cur_path)
+                collect_pending_leaves(value, child_existing, child_state, locale, cur_path)
             )
             continue
 
@@ -1224,21 +1228,21 @@ def collect_pending_leaves(source, existing, state, path=()):
         prev_hash = state.get(key) if isinstance(state.get(key), str) else None
         has_existing = key in existing and not isinstance(existing.get(key), dict)
 
-        if _needs_translation(has_existing, prev_hash, cur_hash):
+        if _needs_translation(has_existing, prev_hash, cur_hash, locale):
             # Keep the raw value (str or list) so translate_pending can handle
             # array leaves element-wise and preserve their type.
             pending.append((cur_path, value))
     return pending
 
 
-def build_locale(source, existing, state, translated, counters, path=()):
+def build_locale(source, existing, state, translated, counters, locale, path=()):
     """
     Build the target subtree for one locale from precomputed translations.
 
     `translated` maps a leaf's path-tuple to its translated string (only pending
     leaves that succeeded are present). Keys absent from `source` are pruned. A
-    pending leaf with no successful translation is counted as failed and its path
-    recorded in `counters['failed_paths']` so shared state is not advanced for it.
+    pending leaf with no successful translation is counted as failed and its locale
+    recorded under its path in `counters['failed_paths']` so shared state is not advanced for it.
     """
     target = {}
     for key, value in source.items():
@@ -1247,7 +1251,7 @@ def build_locale(source, existing, state, translated, counters, path=()):
             child_existing = existing.get(key) if isinstance(existing.get(key), dict) else {}
             child_state = state.get(key) if isinstance(state.get(key), dict) else {}
             target[key] = build_locale(
-                value, child_existing, child_state, translated, counters, cur_path
+                value, child_existing, child_state, translated, counters, locale, cur_path
             )
             continue
 
@@ -1261,7 +1265,7 @@ def build_locale(source, existing, state, translated, counters, path=()):
             counters["kept"] += 1
             continue
 
-        if not _needs_translation(has_existing, prev_hash, cur_hash):
+        if not _needs_translation(has_existing, prev_hash, cur_hash, locale):
             target[key] = existing[key]
             counters["kept"] += 1
             continue
@@ -1275,7 +1279,7 @@ def build_locale(source, existing, state, translated, counters, path=()):
             # one, otherwise leave English as a visible placeholder. State is NOT
             # advanced -> retried next run.
             counters["failed"] += 1
-            counters["failed_paths"].add(cur_path)
+            counters["failed_paths"].setdefault(cur_path, []).append(locale)
             target[key] = existing[key] if has_existing else value
 
     return target
@@ -1296,7 +1300,8 @@ def build_state(source, locale_targets, failed_paths, path=()):
 
     A key's hash is recorded only when its translation is present in *every*
     supported locale and it did not fail this run — guaranteeing the next run
-    treats it as done across all languages.
+    treats it as done across all languages. A failed key's hash carries the
+    locales that failed, because an absent hash means "adopt the existing text".
     """
     state = {}
     for key, value in source.items():
@@ -1312,7 +1317,8 @@ def build_state(source, locale_targets, failed_paths, path=()):
             state[key] = _hash(text)
             continue
         if cur_path in failed_paths:
-            continue  # leave unset -> retry next run
+            state[key] = f"{_hash(text)}:{','.join(sorted(failed_paths[cur_path]))}"
+            continue
         if all(_leaf_present(t, cur_path) for t in locale_targets.values()):
             state[key] = _hash(text)
     return state

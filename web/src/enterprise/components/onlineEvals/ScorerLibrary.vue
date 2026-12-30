@@ -11,10 +11,14 @@ the Free Software Foundation, either version 3 of the License, or
     <div class="flex min-h-0 flex-1 flex-col">
       <div class="mb-4 flex items-end gap-3">
         <div v-if="providers.length > 0" class="flex w-60 shrink-0 items-center gap-2">
-          <label class="text-text-secondary text-xs font-semibold whitespace-nowrap">{{
-            t("onlineEvals.scorer.providerLabel")
-          }}</label>
+          <label
+            :for="providerSelectId"
+            class="text-text-secondary text-xs font-semibold whitespace-nowrap"
+            >{{ t("onlineEvals.scorer.providerLabel") }}</label
+          >
           <OSelect
+            :id="providerSelectId"
+            :aria-label="t('onlineEvals.scorer.providerLabel')"
             v-model="selectedProviderId"
             :options="providerOptions"
             :placeholder="t('onlineEvals.scorer.providerPlaceholder')"
@@ -37,10 +41,15 @@ the Free Software Foundation, either version 3 of the License, or
       >
         <label
           v-if="filteredEntries.length > 0"
+          :for="selectAllId"
           class="text-text-body inline-flex cursor-pointer items-center gap-2 py-0.5 text-xs font-medium select-none"
           data-test="scorer-library-select-all"
         >
-          <OCheckbox :model-value="selectAllState" @update:model-value="toggleSelectAll" />
+          <OCheckbox
+            :id="selectAllId"
+            :model-value="selectAllState"
+            @update:model-value="toggleSelectAll"
+          />
           <span>{{ selectAllState === true ? t("common.clearAll") : t("common.selectAll") }}</span>
         </label>
         <span class="text-text-secondary text-xs tabular-nums">{{ countLabel }}</span>
@@ -73,6 +82,7 @@ the Free Software Foundation, either version 3 of the License, or
               >
             </h4>
             <ul class="rounded-default border-border-default flex flex-col border">
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
               <li
                 v-for="entry in group.entries"
                 :key="entry.name"
@@ -83,6 +93,7 @@ the Free Software Foundation, either version 3 of the License, or
               >
                 <div class="shrink-0 pe-2">
                   <OCheckbox
+                    :aria-label="raw(entry.displayName)"
                     :model-value="isSelected(entry.name)"
                     @update:model-value="toggle(entry)"
                     @click.stop
@@ -144,7 +155,7 @@ import {
 } from "@/services/online-evals.service.queries";
 import { useMutation } from "@tanstack/vue-query";
 import { queryClient } from "@/composables/query/queryClient";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, useId, watch } from "vue";
 import { useI18nTyped, raw } from "@/types/i18n";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -166,6 +177,8 @@ import { CODE_SCORER_STARTERS } from "./utils/codeScorerStarters";
 const CODE_GROUP = "__code__";
 
 const { t } = useI18nTyped();
+const providerSelectId = useId();
+const selectAllId = useId();
 
 const props = defineProps<{
   orgId: string;

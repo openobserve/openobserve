@@ -48,14 +48,6 @@ describe("EventDetailsSection", () => {
   });
 
   describe("initial render", () => {
-    it("renders without errors", () => {
-      // Arrange + Act
-      wrapper = mountComponent();
-
-      // Assert
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("displays the title text", () => {
       // Arrange + Act
       wrapper = mountComponent({ title: "My Section" });

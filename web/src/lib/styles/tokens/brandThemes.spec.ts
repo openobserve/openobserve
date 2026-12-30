@@ -86,6 +86,8 @@ const paletteFor = (themeColor: string, mode: "light" | "dark"): Map<string, str
 const scopeFor = (themeColor: string, mode: "light" | "dark"): Map<string, string> => {
   const scope = new Map(THEMES[mode]);
   for (const [name, value] of paletteFor(themeColor, mode)) scope.set(name, value);
+  const onPrimary = document.documentElement.style.getPropertyValue("--color-text-on-primary");
+  if (onPrimary) scope.set("--color-text-on-primary", onPrimary);
   return scope;
 };
 
@@ -186,4 +188,30 @@ describe("brand theme rail labels (AC-13)", () => {
       expect(resolveColor(NAV_LABEL, scope)).toEqual(resolveColor(NAV_CHEVRON, scope));
     },
   );
+});
+
+/** Small text on a brand-derived fill, which the static palette cannot judge. */
+const BRAND_TEXT_PAIRS = [
+  ["--color-stepper-indicator-fg", "--color-stepper-indicator-active"],
+  ["--color-datepicker-segment-focus-text", "--color-datepicker-segment-focus-bg"],
+  ["--color-progress-bar-label", "--color-progress-bar-default"],
+  ["--color-button-on-dark-primary-text", "--color-white"],
+  ["--color-thread-tool-link", "--color-surface-base"],
+];
+
+describe("brand theme small text", () => {
+  beforeEach(() => {
+    document.documentElement.removeAttribute("style");
+    document.body.removeAttribute("style");
+  });
+
+  it.each(CASES)("reaches 4.5:1 under $name in $mode", ({ themeColor, mode }) => {
+    const scope = scopeFor(themeColor, mode);
+    const offenders = BRAND_TEXT_PAIRS.map(([fg, bg]) => {
+      const paint = composite(resolveColor(bg, scope)!, resolveColor(SURFACE_BASE, scope)!);
+      const ratio = contrastRatio(composite(resolveColor(fg, scope)!, paint), paint);
+      return ratio < TEXT_MIN ? `${fg} on ${bg}: ${ratio.toFixed(2)}:1` : null;
+    }).filter((line) => line !== null);
+    expect(offenders).toEqual([]);
+  });
 });

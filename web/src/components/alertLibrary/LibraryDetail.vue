@@ -197,7 +197,13 @@ import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
 import { inThresholdUnit } from "@/utils/alerts/lookAlike";
 
 import { readTunables, applyTunables } from "./libraryTunables";
-import { alertTypeOf, queryTypeLabel, severityBadgeValue, severityLabel } from "./libraryFacets";
+import {
+  alertTypeOf,
+  displayDescription,
+  queryTypeLabel,
+  severityBadgeValue,
+  severityLabel,
+} from "./libraryFacets";
 
 const props = withDefaults(
   defineProps<{
@@ -220,16 +226,14 @@ const { loadAlertFile } = useAlertLibrary();
 
 const file = ref<AlertLibraryFile | null>(null);
 // The description quotes its threshold the way the query reads it, so "> 80%" never sits beside a 0.8.
-const description = computed(() =>
-  props.entry?.description && file.value
-    ? raw(
-        inThresholdUnit(
-          props.entry.description,
-          file.value as Parameters<typeof inThresholdUnit>[1],
-        ),
-      )
-    : props.entry?.description,
-);
+const description = computed(() => {
+  const source = props.entry?.description;
+  const text =
+    source && file.value
+      ? inThresholdUnit(source, file.value as Parameters<typeof inThresholdUnit>[1])
+      : source;
+  return raw(displayDescription(text));
+});
 const isLoading = ref(false);
 const loadFailed = ref(false);
 /** Bumped per open so the chart remounts instead of showing the last alert's. */

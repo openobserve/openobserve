@@ -134,7 +134,7 @@ const mountTable = async (props: Record<string, unknown> = {}) => {
         OSparkline: { name: "OSparkline", props: ["points"], template: "<i />" },
         QueryErrorState: {
           name: "QueryErrorState",
-          props: ["errorMsg", "errorCode", "errorDetail"],
+          props: ["errorMsg", "errorCode", "errorDetail", "filter"],
           template: "<div />",
         },
       },
@@ -161,7 +161,7 @@ describe("TracesGroupsTable", () => {
   it("streams the groups query over the request's window, then the sparklines for the visible keys", async () => {
     respond([hit("cart", 200, 10), hit(null, 5, 0)], []);
     const wrapper = await mountTable();
-    expect(mockSearch.mock.calls[0].slice(1)).toEqual([START, START + HOUR_US]);
+    expect(mockSearch.mock.calls[0].slice(1, 3)).toEqual([START, START + HOUR_US]);
     expect(sqlOf(0)).toContain('GROUP BY "service_name" ORDER BY errors DESC, spans DESC LIMIT 50');
     expect(sqlOf(0)).toContain("WHERE duration > 10");
     expect(sqlOf(1)).toContain("histogram(_timestamp");
@@ -282,6 +282,7 @@ describe("TracesGroupsTable", () => {
     expect(errorState.props("errorMsg")).toBe("Search SQL execute error");
     expect(errorState.props("errorCode")).toBe(20008);
     expect(errorState.props("errorDetail")).toBe("bad column");
+    expect(errorState.props("filter")).toBe("duration > 10");
     expect(mockSearch).toHaveBeenCalledTimes(1);
   });
 

@@ -250,6 +250,7 @@ test.describe('Alert Library', () => {
       else await page.reload();
       // Distinct error surface with a retry, never a silent empty catalog.
       await lib.expectErrorState(m.label);
+      await lib.expectRailAbsent();
     }
 
     // B3: a valid-but-empty manifest is its OWN state, not an error.
@@ -262,6 +263,7 @@ test.describe('Alert Library', () => {
     );
     await page.reload();
     await lib.expectEmptyCatalog();
+    await lib.expectRailAbsent();
 
     // B7: restoring a good manifest and hitting Retry recovers the gallery.
     await page.unroute(MANIFEST_GLOB);
@@ -270,6 +272,19 @@ test.describe('Alert Library', () => {
     );
     await lib.clickEmptyCatalogRetry();
     await lib.expectGalleryVisible();
+    await lib.expectRailVisible();
+  });
+
+  test('selecting a card does not move the grid', async () => {
+    await lib.openViaUrl();
+    await lib.expectCardVisible(entries[0].id);
+    const before = await lib.gridBox();
+
+    await lib.selectCard(entries[0].id);
+    await lib.expectSelectionBarVisible();
+    const after = await lib.gridBox();
+    expect({ x: after.x, y: after.y, width: after.width })
+      .toEqual({ x: before.x, y: before.y, width: before.width });
   });
 
   test('Customize opens the alert editor prefilled from the library file', async ({ page }) => {

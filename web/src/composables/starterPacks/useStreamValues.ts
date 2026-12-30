@@ -86,7 +86,7 @@ export function useStreamValues(org: string) {
     lastIngested = 0,
   ): Promise<IdentityValues> => {
     const end = windowEnd(lastIngested, WINDOW_US);
-    // `_values_stream` answers only the first field of a request, so each field gets its own.
+    // `_values_stream` refuses more than one field, so each field gets its own request.
     const values = await Promise.all(fields.map((field) => readField(stream, field, type, end)));
     const found: IdentityValues = {};
     fields.forEach((field, i) => {

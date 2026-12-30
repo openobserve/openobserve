@@ -165,5 +165,23 @@ describe("OSelect multi-select floats the selection to the top on open", () => {
       await flushPromises();
       expect(rows()).toEqual(["Destinations", "d3", "d1", "d2", "Workflows"]);
     });
+
+    it("collapses and reopens a group from the keyboard", async () => {
+      await openPinned({ modelValue: [], options: GROUPED, collapsibleGroups: true });
+      const press = async (key: string) => {
+        document.body
+          .querySelector('[data-test="unit-search"]')!
+          .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+        await flushPromises();
+      };
+      const collapsed = ["Destinations", "Workflows", "w1", "w2", "w3", "w4"];
+      await press("ArrowDown");
+      await press("Enter");
+      expect(rows()).toEqual(collapsed);
+      await press("ArrowRight");
+      expect(rows()).toHaveLength(GROUPED.length);
+      await press("ArrowLeft");
+      expect(rows()).toEqual(collapsed);
+    });
   });
 });

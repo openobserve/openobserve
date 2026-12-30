@@ -200,16 +200,6 @@ describe("UsageTab", () => {
     wrapper?.unmount();
   });
 
-  // ── initial render ──────────────────────────────────────────────────────
-
-  describe("initial render", () => {
-    it("should render without errors", async () => {
-      wrapper = mountUsageTab();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-  });
-
   // ── loading state ───────────────────────────────────────────────────────
 
   describe("loading state", () => {

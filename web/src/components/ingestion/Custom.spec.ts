@@ -121,14 +121,6 @@ describe("Custom Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should have correct props", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should initialize with correct data", () => {
       expect(wrapper.vm.currentUserEmail).toBeDefined();
       expect(wrapper.vm.tabs).toBeDefined();
@@ -849,10 +841,6 @@ describe("Custom Component", () => {
 
       expect(testWrapper.props("currOrgIdentifier")).toBe("");
       testWrapper.unmount();
-    });
-
-    it("should handle custom currOrgIdentifier prop", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should have correct prop type", () => {

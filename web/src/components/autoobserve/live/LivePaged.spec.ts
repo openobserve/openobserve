@@ -249,24 +249,34 @@ describe("LivePaged", () => {
     expect(w.emitted("open-incident")).toHaveLength(2);
   });
 
-  it("whatever is still happening leads, then priority, then newest", async () => {
+  it("whatever is still happening leads, then priority, then newest, each charting its drawer window", async () => {
+    const resolved = at(3, 2, { severity: "P1", status: "resolved" });
+    const { stream_type, stream_name, first_seen_at } = resolved.finding;
+    const back = (min: number) => first_seen_at + min * 60_000_000;
+    const member = (name: string, min: number) => ({
+      id: name,
+      title: "",
+      stream_type,
+      stream_name: name,
+      first_seen_at,
+      recovered_at: back(min),
+    });
+    // The lead came back first, so the row ends when the last stream did, as the drawer does.
+    resolved.members = [member(stream_name!, 30), member("b", 90)];
     api.mockResolvedValueOnce(
-      page([
-        at(0, 0.1),
-        at(4, 0.5, { severity: "P3" }),
-        at(1, 1, { severity: "P1" }),
-        at(3, 2, { severity: "P1", status: "resolved" }),
-      ]),
+      page([at(0, 0.1), at(4, 0.5, { severity: "P3" }), at(1, 1, { severity: "P1" }), resolved]),
     );
     const w = mountCard();
     await flushPromises();
-    expect(rows(w).map((r) => r.find(sel("severity")).text())).toEqual(["P1", "P2", "P3", "P1"]);
+    expect(w.find(sel("severity")).exists()).toBe(false);
     expect(rows(w).map((r) => r.find(sel("rail")).attributes("data-outcome"))).toEqual([
       "contained",
       "active",
       "active",
       "resolved",
     ]);
+    const signal = rows(w)[3].findComponent({ name: "IssueSignal" });
+    expect(signal.props("endUs")).toBe(back(90));
   });
 
   it("the range picker filters what was read and lives in the URL", async () => {
@@ -383,7 +393,7 @@ describe("LivePaged", () => {
     await flushPromises();
     const error = failed.find(sel("error"));
     expect(error.attributes("role")).toBe("alert");
-    expect(error.text()).toContain("Couldn't load paged findings");
+    expect(error.text()).toContain("Couldn't load incidents");
     expect(failed.find(sel("empty")).exists()).toBe(false);
     expect(failed.find(sel("error-details")).exists()).toBe(true);
     api.mockResolvedValueOnce(page(pick(0)));
@@ -449,7 +459,7 @@ describe("LivePaged", () => {
     ]);
     const failed = w.find(sel("subtitle-slot")).find(sel("refresh-failed"));
     expect(failed.attributes("role")).toBe("alert");
-    expect(failed.text()).toMatch(/Refresh failed at .+ · showing paged findings from .+/);
+    expect(failed.text()).toMatch(/Refresh failed at .+ · showing incidents from .+/);
     expect(w.find(sel("subtitle-slot")).element).toBe(slot.element);
     expect(Array.from(body.element.parentElement!.children).indexOf(body.element)).toBe(before);
     expect(w.findAll('[role="alert"]')).toHaveLength(1);
@@ -540,24 +550,39 @@ describe("LivePaged", () => {
     expect(announce().text()).toBe("");
     expect(w.attributes("aria-busy")).toBe("true");
     await vi.advanceTimersByTimeAsync(400);
-    expect(announce().text()).toBe("Loading paged findings…");
+    expect(announce().text()).toBe("Loading incidents…");
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(announce().text()).toBe("Paged findings loaded");
+    expect(announce().text()).toBe("Incidents loaded");
     expect(w.attributes("aria-busy")).toBe("false");
   });
 
-  it("the home reads fifty in one request, so a month has rows, and says so", async () => {
+  it("the home paints from the first page of the month Issues reads, then counts every page", async () => {
     vi.useFakeTimers({ now: NOW_MS });
     queryClient.clear();
-    api.mockReturnValueOnce(later(900, page(pick(0, 1, 2, 3), { has_more: true })) as never);
+    api.mockReturnValueOnce(later(900, page(pick(0, 1), { has_more: true })) as never);
+    api.mockRejectedValueOnce(httpError(500));
     const main = mountCard({ cap: 10 });
+    const all = () => main.find(sel("priority-all")).text();
     await vi.advanceTimersByTimeAsync(301);
-    expect(api).toHaveBeenCalledTimes(1);
-    expect(api).toHaveBeenCalledWith("demo-org", { limit: 50, offset: 0 });
     expect(main.find(sel("skeleton")).findAll("li")).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(rows(main)).toHaveLength(2);
+    expect(all()).toBe("All");
+    expect(main.find(sel("more")).exists()).toBe(true);
+    api.mockResolvedValueOnce(page(pick(0, 1), { has_more: true }));
+    api.mockResolvedValueOnce(page(pick(2, 3)));
+    await main.find(sel("refresh-failed-retry")).trigger("click");
+    await flushPromises();
+    expect(api.mock.calls).toEqual([
+      ["demo-org", { limit: 100, offset: 0 }],
+      ["demo-org", { limit: 100, offset: 2 }],
+      ["demo-org", { limit: 100, offset: 0 }],
+      ["demo-org", { limit: 100, offset: 2 }],
+    ]);
     expect(rows(main)).toHaveLength(4);
-    expect(main.find(sel("more")).text()).toContain("50");
+    expect(all()).toBe("All 4");
+    expect(main.find(sel("more")).exists()).toBe(false);
+    expect(main.find(sel("refresh-failed")).exists()).toBe(false);
   });
 
   describe("an analysis reason shared by rows", () => {
@@ -791,6 +816,15 @@ describe("LivePaged", () => {
         /^No data has arrived on checkout \(logs\) since /,
       );
       expect(rows(w)[0].find(sel("next")).text()).toContain("Check the sender or collector");
+    });
+
+    it("a service error row draws no stream chart", async () => {
+      const svc = at(0, 1);
+      svc.finding = { ...svc.finding, kind: "service_errors", stream_type: "traces" };
+      api.mockResolvedValueOnce(page([svc]));
+      const w = mountCard();
+      await flushPromises();
+      expect(rows(w)[0].findAllComponents({ name: "IssueSignal" })).toHaveLength(0);
     });
 
     it("a grouped incident heads with the count and names three", async () => {

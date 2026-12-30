@@ -164,11 +164,6 @@ describe("SelectFolderDropDown.vue", () => {
   // ─── Mounting ───────────────────────────────────────────────────────────────
 
   describe("Mounting", () => {
-    it("mounts without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("SelectedFolderDropdown");

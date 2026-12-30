@@ -548,7 +548,7 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
 
     async fn query_by_ids(
         &self,
-        ids: &[i64],
+        ids: &[super::FileId],
         _time_range: Option<(i64, i64)>,
     ) -> Result<Vec<FileKey>> {
         // SQLite backend is not partitioned, the id lookup is already a single
@@ -566,7 +566,7 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
             }
             let ids = chunk
                 .iter()
-                .map(|id| id.to_string())
+                .map(|f| f.id.to_string())
                 .collect::<Vec<String>>()
                 .join(",");
             let query_str = format!(
@@ -2953,7 +2953,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(files.iter().map(|f| f.meta.mindex_size).sum::<i64>(), 4000);
-        let files = list.query_by_ids(&[id], Some(range)).await.unwrap();
+        let ids = [crate::file_list::FileId {
+            id,
+            ..Default::default()
+        }];
+        let files = list.query_by_ids(&ids, Some(range)).await.unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].meta.mindex_size, 1700);
         let dumped = list

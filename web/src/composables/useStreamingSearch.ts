@@ -273,6 +273,8 @@ const useHttpStreaming = () => {
     url = `${store.state.API_ENDPOINT}/api/${org_id}` + url;
 
     try {
+      // The worker script loads before this request waits on a connection; slow reads queued later cannot starve it.
+      createStreamWorker();
       const spanId = getUUID().replace(/-/g, "").slice(0, 16);
       const traceparent = `00-${traceId}-${spanId}-01`;
 
