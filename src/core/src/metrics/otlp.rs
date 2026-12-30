@@ -638,19 +638,13 @@ pub async fn handle_otlp_request(
     }
 
     let mut metric_data_map: HashMap<String, HashMap<String, SchemaRecords>> = HashMap::new();
-    for (local_metric_name, json_data) in json_data_by_stream {
-        #[cfg(feature = "enterprise")]
-        let json_data = {
-            let mut json_data = json_data;
-            // A pipeline, UDS trimming or flattening changed labels after the first hash. Every
-            // row, or one batch carries two hash formulas and splits a series in two.
-            for (record, _) in json_data.iter_mut() {
-                let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
-                record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            }
-            json_data
-        };
-        let mut json_data = json_data;
+    for (local_metric_name, mut json_data) in json_data_by_stream {
+        // A pipeline, UDS trimming or flattening changed labels after the first hash. Every
+        // row, or one batch carries two hash formulas and splits a series in two.
+        for (record, _) in json_data.iter_mut() {
+            let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
+            record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
+        }
         let record_refs: Vec<&json::Map<String, json::Value>> =
             json_data.iter().map(|(record, _)| record).collect();
         let min_timestamp = batch_min_timestamp(&record_refs, Utc::now().timestamp_micros());
@@ -4588,6 +4582,67 @@ mod tests {
                 "test_otlp_window_all_old"
             )
             .await
+        );
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_otlp_series_differing_in_an_array_attribute_get_their_own_hash() {
+        use datafusion::arrow::{array::AsArray, compute::cast, datatypes::UInt64Type};
+        use opentelemetry_proto::tonic::common::v1::{AnyValue, ArrayValue};
+
+        let stream = "test_otlp_array_attribute_hash";
+        let now = Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        let point = |arg: &str| {
+            let args = AnyValueKind::ArrayValue(ArrayValue {
+                values: vec![AnyValue {
+                    value: Some(AnyValueKind::StringValue(arg.to_string())),
+                }],
+            });
+            NumberDataPoint {
+                attributes: vec![
+                    string_attr("pod", "a"),
+                    typed_attr("process.command_args", Some(args)),
+                ],
+                ..timed_point(now, &[])
+            }
+        };
+        let request = one_metric_request(
+            stream,
+            Data::Gauge(Gauge {
+                data_points: vec![point("--date=1"), point("--date=2")],
+            }),
+        );
+        let resp = otlp_proto(
+            "test_org_id",
+            request.encode_to_vec().into(),
+            IngestUser::from_user_email("a@a.com"),
+        )
+        .await;
+        assert_eq!(resp.status(), http::StatusCode::OK);
+
+        let (_, batches) = ingester::read_from_memtable(
+            "test_org_id",
+            StreamType::Metrics.as_str(),
+            stream,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        let mut hash_by_args = HashMap::new();
+        for entry in batches.into_iter().flat_map(|(_, entries)| entries) {
+            let args = cast(&entry.data["process_command_args"], &DataType::Utf8).unwrap();
+            let hashes = entry.data[HASH_LABEL].as_primitive::<UInt64Type>();
+            for (args, hash) in args.as_string::<i32>().iter().zip(hashes.values()) {
+                hash_by_args.insert(args.unwrap().to_string(), *hash);
+            }
+        }
+        assert_eq!(hash_by_args.len(), 2);
+        assert_ne!(
+            hash_by_args[r#"["--date=1"]"#],
+            hash_by_args[r#"["--date=2"]"#]
         );
     }
 
