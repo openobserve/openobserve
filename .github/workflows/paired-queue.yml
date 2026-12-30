@@ -1,0 +1,89 @@
+name: Paired queue build
+
+# Only the default branch holds the App token. Do not download artifacts or
+# execute code from the merge group. Missing status blocks the merge.
+on:
+  workflow_run:
+    workflows: [CI gate]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  queue:
+    if: >-
+      vars.PAIRED_LANDING_ENABLED == 'true' &&
+      github.event.workflow_run.path == '.github/workflows/ci-gate.yml' &&
+      github.event.workflow_run.event == 'merge_group' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            .github/scripts/paired-queue.cjs
+            .github/scripts/paired-queue.test.cjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: node --test .github/scripts/paired-queue.test.cjs
+      - id: group
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api graphql -f query='query {
+            repository(owner:"openobserve", name:"openobserve") {
+              mergeQueue(branch:"main") {
+                entries(first:100) { pageInfo { hasNextPage } nodes {
+                  position headCommit { oid }
+                  pullRequest {
+                    number headRepository { nameWithOwner } author { login }
+                    headRef { target { ... on Commit { status { context(name:"paired-landing") { state } } } } }
+                    labels(first:100) { pageInfo { hasNextPage } nodes { name } }
+                  }
+                } }
+              }
+            }
+          }' | node .github/scripts/paired-queue.cjs queue >> "$GITHUB_OUTPUT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)" = "$SHA"
+      - name: Preserve the PR result for unpaired entries
+        if: steps.group.outputs.build == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state=success -f context=ent-build-status-check -f description="Gate passed on unpaired PR heads"
+      - name: Generate dispatch token
+        if: steps.group.outputs.build == 'true'
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          private-key: ${{ secrets.PRIVATE_KEY }}
+          app-id: ${{ secrets.APP_ID }}
+          owner: openobserve
+          repositories: o2-enterprise
+          permission-contents: write
+      - name: Test the actual queue commit with landed Enterprise
+        if: steps.group.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          jq -n --arg sha "$SHA" '{event_type:"validate-queue-candidate",
+            client_payload:{o2_full_commit:$sha, o2_opensource_repo:("queue-"+$sha), o2_enterprise_repo:"main"}}' |
+            gh api -X POST repos/openobserve/o2-enterprise/dispatches --input -
+      - name: Report dispatch error
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state=error -f context=ent-build-status-check -f description="Queue validation failed. Inspect Paired queue build."
