@@ -372,6 +372,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_sev_num_/,               // logs-histogram-severity.spec.js (#11441)
         /^e2e_ms7332_/,                // logs-multistream-share-url.spec.js (#7332)
         /^e2e_kbd_logs_/,              // logs-query-editor-keyboard.spec.js seed stream (suffixed per worker)
+        /^e2e_rows_dropped_/,          // logsRowsNotShown.spec.js seed stream (suffixed per run)
         /^e2e_action_logs_/,           // logsActionReasons.spec.js seed stream (suffixed per worker)
         /^e2e_cancel_logs_/,           // logsSearchCancelled.spec.js seed stream (suffixed per worker)
         /^e2e_freetext_/,              // logsFreeText.spec.js fts/nofts/notext seed streams (suffixed per worker)

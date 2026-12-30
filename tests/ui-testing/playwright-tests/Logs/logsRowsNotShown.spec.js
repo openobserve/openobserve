@@ -27,7 +27,7 @@ const DROP_TOTAL = 120;
 
 test.describe.configure({ mode: 'serial' });
 
-test.describe('Logs says how many rows of a page are not shown', () => {
+test.describe('Logs says how many rows of a page are not shown', { tag: ['@all', '@logs', '@logsRowsNotShown'] }, () => {
   test.beforeAll(async ({ request }) => {
     await ingestRows(
       request,

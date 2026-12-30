@@ -26,10 +26,9 @@ export class LogsRowsNotShownPage {
     this.page = page;
 
     this.hiddenRowsChip = '[data-test="logs-result-hidden-rows-chip"]';
-    this.recordsChip = '[data-test="logs-result-records-chip"]';
     this.emptyPage = '[data-test="logs-search-result-empty-page"]';
+    this.title = '[data-test="logs-search-result-title"]';
     this.table = '[data-test="logs-search-result-logs-table"]';
-    this.pager = '[data-test="logs-search-result-pagination"]';
     this.editor = '[data-test="logs-search-bar-query-editor"] .monaco-editor';
   }
 
@@ -66,7 +65,7 @@ export class LogsRowsNotShownPage {
   async open({ org, stream, sql, vrl }) {
     const fn = vrl ? `&fn_editor=true&functionContent=${b64(vrl)}` : '';
     await this.page.goto(
-      `/web/logs?org_identifier=${org}&stream=${stream}&stream_type=logs&period=15m&refresh=0` +
+      `/web/logs?org_identifier=${org}&stream=${stream}&stream_type=logs&period=1h&refresh=0` +
         `&sql_mode=true&quick_mode=false&show_histogram=false&query=${b64(sql)}${fn}`,
     );
     await this.page.locator(this.editor).first().waitFor({ timeout: 60000 });
@@ -108,18 +107,16 @@ export class LogsRowsNotShownPage {
     });
   }
 
-  async goToPage(number) {
-    await this.page.locator(`${this.pager} button`, { hasText: new RegExp(`^${number}$`) }).click();
-  }
-
   /** The reasons ride in the chip's screen-reader text, so one locator checks the label and them. */
   async expectChip(label, reason) {
     const chip = this.page.locator(this.hiddenRowsChip);
-    await expect(chip).toContainText(label, { timeout: 60000 });
+    const exact = new RegExp(`(^|\\D)${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+    await expect(chip).toContainText(exact, { timeout: 60000 });
     await expect(chip).toContainText(reason);
   }
 
   async expectNoChip() {
+    await expect(this.page.locator(this.title)).toHaveAttribute('data-search-state', 'complete', { timeout: 60000 });
     await expect(this.page.locator(`${this.table} [data-test="o2-table-row-0"]`)).toBeVisible({ timeout: 60000 });
     await expect(this.page.locator(this.hiddenRowsChip)).toHaveCount(0);
   }
