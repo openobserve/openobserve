@@ -203,64 +203,15 @@ pub async fn remote_write(
     // an over-long stream is skipped, not failed: a partial-write 400 keeps the rest, unretried
     let mut stream_key_checks = ingest::StreamKeyChecks::default();
 
-    // parse metadata
-    for item in request.metadata {
-        let metric_name = format_stream_name(item.metric_family_name.to_string());
-        if stream_key_checks.violation(org_id, &metric_name).is_some() {
-            continue;
-        }
-        let metric_type: MetricType = item.r#type().into();
-        let is_family = metric_type.is_family();
-        let metadata = Metadata {
-            // a member stream is matched to its family by name, so both carry the stream spelling
-            metric_family_name: if is_family {
-                metric_name.clone()
-            } else {
-                item.metric_family_name.clone()
-            },
-            metric_type,
-            help: item.help.clone(),
-            unit: item.unit.clone(),
-        };
-        let streams = if is_family {
-            family_streams(&metric_name).to_vec()
-        } else {
-            vec![metric_name]
-        };
-        for stream_name in streams {
-            // from the cache: a family lacks some streams for good, and each miss would read the DB
-            let schema = infra::schema::get_stream_schema_from_cache(
-                org_id,
-                &stream_name,
-                StreamType::Metrics,
-            )
-            .await
-            .unwrap_or_else(Schema::empty);
-            let has_no_rows = schema.fields().is_empty();
-            if schema.metadata().contains_key(METADATA_LABEL) || (is_family && has_no_rows) {
-                continue;
-            }
-            let mut extra_metadata: HashMap<String, String> = HashMap::new();
-            extra_metadata.insert(
-                METADATA_LABEL.to_string(),
-                json::to_string(&metadata).unwrap(),
-            );
-            log::info!("Metadata for stream {org_id}/metrics/{stream_name} needs to be updated");
-            if let Err(e) = ::schema::update_stream_metadata(
-                org_id,
-                &stream_name,
-                StreamType::Metrics,
-                extra_metadata,
-            )
-            .await
-            {
-                log::error!("Error updating metadata for stream: {org_id}/{stream_name}, err: {e}");
-            }
-        }
-    }
-
     // maybe empty, we can return immediately
     if request.timeseries.is_empty() {
+        store_metadata(
+            org_id,
+            request.metadata,
+            &metric_schema_map,
+            &mut stream_key_checks,
+        )
+        .await;
         ingest::observe_request(WRITE_ENDPOINT, org_id, &start, http::StatusCode::OK);
         return Ok(RemoteWriteOutcome::default());
     }
@@ -779,6 +730,15 @@ pub async fn remote_write(
         crate::onboarding::on_user_stream_created(org_id, StreamType::Metrics, &stream_name);
     }
 
+    // a new histogram's streams exist only once the samples of this request are stored
+    store_metadata(
+        org_id,
+        request.metadata,
+        &metric_schema_map,
+        &mut stream_key_checks,
+    )
+    .await;
+
     let outcome = RemoteWriteOutcome::new(total, written, rejection);
     let status = match outcome.rejected {
         Some(_) => http::StatusCode::BAD_REQUEST,
@@ -1217,6 +1177,72 @@ fn metadata_sql(
         sql.push_str(&predicates.join(" AND "));
     }
     sql
+}
+
+/// Stores the metadata a request carries, `schemas` being what its samples left in the streams.
+async fn store_metadata(
+    org_id: &str,
+    metadata_items: Vec<prometheus_rpc::MetricMetadata>,
+    schemas: &HashMap<String, SchemaCache>,
+    stream_key_checks: &mut ingest::StreamKeyChecks,
+) {
+    for item in metadata_items {
+        let metric_name = format_stream_name(item.metric_family_name.to_string());
+        if stream_key_checks.violation(org_id, &metric_name).is_some() {
+            continue;
+        }
+        let metric_type: MetricType = item.r#type().into();
+        let is_family = metric_type.is_family();
+        let metadata = Metadata {
+            // a member stream is matched to its family by name, so both carry the stream spelling
+            metric_family_name: if is_family {
+                metric_name.clone()
+            } else {
+                item.metric_family_name.clone()
+            },
+            metric_type,
+            help: item.help.clone(),
+            unit: item.unit.clone(),
+        };
+        let streams = if is_family {
+            family_streams(&metric_name).to_vec()
+        } else {
+            vec![metric_name]
+        };
+        for stream_name in streams {
+            // never the DB: a family lacks some streams for good, and each miss would read it
+            let schema = match schemas.get(&stream_name) {
+                Some(schema) => schema.schema().as_ref().clone(),
+                None => infra::schema::get_stream_schema_from_cache(
+                    org_id,
+                    &stream_name,
+                    StreamType::Metrics,
+                )
+                .await
+                .unwrap_or_else(Schema::empty),
+            };
+            let has_no_rows = schema.fields().is_empty();
+            if schema.metadata().contains_key(METADATA_LABEL) || (is_family && has_no_rows) {
+                continue;
+            }
+            let mut extra_metadata: HashMap<String, String> = HashMap::new();
+            extra_metadata.insert(
+                METADATA_LABEL.to_string(),
+                json::to_string(&metadata).unwrap(),
+            );
+            log::info!("Metadata for stream {org_id}/metrics/{stream_name} needs to be updated");
+            if let Err(e) = ::schema::update_stream_metadata(
+                org_id,
+                &stream_name,
+                StreamType::Metrics,
+                extra_metadata,
+            )
+            .await
+            {
+                log::error!("Error updating metadata for stream: {org_id}/{stream_name}, err: {e}");
+            }
+        }
+    }
 }
 
 /// Fills in `__hash__` and `_timestamp`, so the schema below sees the fields that get written.
@@ -2111,18 +2137,35 @@ mod tests {
         for name in ["latency_bucket", "latency_count"] {
             ::schema::refresh_local_stream_cache(org_id, name, StreamType::Metrics).await;
         }
-        let mut changed = metadata;
+        let mut changed = metadata.clone();
         changed[0].unit = "s".to_string();
         write(vec![], changed).await.unwrap();
-        assert!(!exists("latency").await);
-        assert!(!exists("latency_sum").await);
-        for name in ["latency_bucket", "latency_count"] {
+
+        // a client may describe a histogram once only, along with its first samples
+        let mut described = metadata;
+        described[0].metric_family_name = "size".to_string();
+        let rows = vec![
+            series("size_bucket", Some("+Inf")),
+            series("size_count", None),
+        ];
+        write(rows, described).await.unwrap();
+
+        for name in ["latency", "latency_sum", "size", "size_sum"] {
+            assert!(!exists(name).await, "{name} was created without rows");
+        }
+        for (family, name) in [
+            ("latency", "latency_bucket"),
+            ("latency", "latency_count"),
+            ("size", "size_bucket"),
+            ("size", "size_count"),
+        ] {
             let schema = infra::schema::get_from_db(org_id, name, StreamType::Metrics)
                 .await
                 .unwrap();
             assert!(schema.field_with_name(VALUE_LABEL).is_ok());
-            let stored = crate::metrics::get_prom_metadata_from_schema(&schema).unwrap();
-            assert_eq!(stored.metric_family_name, "latency");
+            let stored = crate::metrics::get_prom_metadata_from_schema(&schema)
+                .unwrap_or_else(|| panic!("{name} has no metadata"));
+            assert_eq!(stored.metric_family_name, family);
             assert_eq!(stored.unit, "ms");
         }
     }

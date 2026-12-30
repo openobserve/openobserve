@@ -405,6 +405,7 @@ pub async fn handle_otlp_request(
                     );
                 }
 
+                let family = Metadata::new(&metric_name);
                 for stream_name in records.stream_names(&metric_name) {
                     if stream_key_checks.violation(org_id, &stream_name).is_some() {
                         continue;
@@ -433,8 +434,10 @@ pub async fn handle_otlp_request(
                         &mut streams_need_all_values_map,
                     )
                     .await;
-                    if (!schema_exists.has_metrics_metadata
-                        || stored_as_counter(metric, metric_schema_map.get(&stream_name)))
+                    // a histogram's `_min` and `_max` are gauges, which its metadata would mistype
+                    if (stream_name == metric_name || family.is_family_of(&stream_name))
+                        && (!schema_exists.has_metrics_metadata
+                            || stored_as_counter(metric, metric_schema_map.get(&stream_name)))
                         && described_streams.insert(stream_name.clone())
                     {
                         log::info!(
@@ -4318,6 +4321,23 @@ mod tests {
                                     sum: Some(1.0),
                                     bucket_counts: vec![1, 0],
                                     explicit_bounds: vec![5.0],
+                                    min: Some(1.0),
+                                    max: Some(1.0),
+                                    ..Default::default()
+                                }],
+                                aggregation_temporality: 2,
+                            }),
+                        ),
+                        metric(
+                            "family.exponential",
+                            Data::ExponentialHistogram(ExponentialHistogram {
+                                data_points: vec![ExponentialHistogramDataPoint {
+                                    time_unix_nano: now,
+                                    count: 1,
+                                    sum: Some(1.0),
+                                    zero_count: 1,
+                                    min: Some(1.0),
+                                    max: Some(1.0),
                                     ..Default::default()
                                 }],
                                 aggregation_temporality: 2,
@@ -4349,6 +4369,11 @@ mod tests {
                 MetricType::Histogram,
                 vec!["_bucket", "_count", "_sum"],
             ),
+            (
+                "family_exponential",
+                MetricType::ExponentialHistogram,
+                vec!["_bucket", "_count", "_sum"],
+            ),
             ("family_bare", MetricType::Summary, vec!["_count", "_sum"]),
             (
                 "family_quantiles",
@@ -4370,6 +4395,21 @@ mod tests {
                     assert!(schema.field_with_name(VALUE_LABEL).is_ok(), "{stream}");
                 }
             }
+        }
+
+        // the extremes are gauges of their own, not members of the histogram
+        for stream in [
+            "latency_min",
+            "latency_max",
+            "exponential_min",
+            "exponential_max",
+        ] {
+            let stream = format!("family_{stream}");
+            let schema = infra::schema::get_from_db(org_id, &stream, StreamType::Metrics)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name(VALUE_LABEL).is_ok(), "{stream}");
+            assert!(get_metadata_from_schema(&schema).is_none(), "{stream}");
         }
     }
 
