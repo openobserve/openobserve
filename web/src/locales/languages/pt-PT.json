@@ -19168,7 +19168,7 @@
       "tokenTooltip": "Entrada: {input} · Saída: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Utilizador desconhecido",
-      "errorCount": "{n} span com erro | {n} spans com erro",
+      "failedCalls": "{n} chamada falhada | {n} chamadas falhadas",
       "copySessionId": "Copiar ID da sessão",
       "sessionIdCopied": "ID da sessão copiado",
       "columns": {
@@ -19231,7 +19231,7 @@
         "turns": "Turnos",
         "duration": "Duração",
         "cost": "Custo",
-        "errors": "Erros",
+        "errors": "Turnos falhados",
         "tokens": "Tokens",
         "cacheImpact": "Impacto da cache"
       },
@@ -19243,6 +19243,7 @@
         "errorsLeadMany": "{errors} de {total} turnos",
         "errorsLeadManyLoaded": "{errors} de {total} turnos carregados",
         "filterErrors": "Filtrar erros",
+        "failedCallsIn": "{n} chamada falhada em | {n} chamadas falhadas em",
         "resetFilters": "Repor filtros",
         "errorsNone": "Sem erros · {total} turno | Sem erros · {total} turnos",
         "errorsNoneLoaded": "Sem erros · {total} turno carregado | Sem erros · {total} turnos carregados",
@@ -19266,7 +19267,11 @@
       "conversation": "Conversa",
       "turnLabel": "Turno",
       "statusOk": "Ok",
-      "statusError": "Erro",
+      "statusError": "Falhou",
+      "statusFailedCalls": "Com chamadas falhadas",
+      "turnFailedBy": "{name} falhou: {error}",
+      "noErrorText": "Sem texto de erro",
+      "moreFailedCalls": "+{n} outra chamada falhada | +{n} outras chamadas falhadas",
       "noUserMessage": "Nenhuma mensagem do utilizador foi capturada para este turno.",
       "spansFailed": "Não foi possível carregar os spans deste turno.",
       "turnLoadFailed": "Não foi possível carregar este turno",
@@ -26247,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "Ok",
-        "error": "Erro"
+        "error": "Falhou"
       },
       "crossLinkSource": {
         "stream": "Stream",

@@ -14576,7 +14576,7 @@
         "warning": "e981ddae45d8f4ca"
       },
       "sessionStatus": {
-        "error": "54a0e8c17ebb21a1",
+        "error": "031a8f0f659df890",
         "ok": "843ac01149cced78"
       },
       "setupCardMeta": {
@@ -42977,7 +42977,7 @@
         "cacheImpact": "be0ed819d77b223c",
         "cost": "204a5eb2cd28bcfd",
         "duration": "4fc52a3c4c558b51",
-        "errors": "cb702378f31507ef",
+        "errors": "c4106bc609aaf442",
         "tokens": "a039dfb9628b53dd",
         "turns": "53cf0c9bbf40a04a"
       },
@@ -42996,6 +42996,7 @@
         "errorsNone": "c9e9fdabb94b2563",
         "errorsNoneLoaded": "24b836ee12901c8a",
         "estimatedWithoutCache": "60f7e1e886691d9a",
+        "failedCallsIn": "2cffaad9cfc48fcf",
         "filterErrors": "9b09f759bc7c6383",
         "grossCacheReadSavings": "9083c1e2a33eeed2",
         "latencyLead": "5585a6f0f51dee2f",
@@ -43007,7 +43008,9 @@
       },
       "loadOlderTurns": "74f84cf101f92db9",
       "loadOlderTurnsFailed": "f1c28c11e1c61bad",
+      "moreFailedCalls": "39b75f1fa1b6369c",
       "noAssistantMessage": "84437ba301553498",
+      "noErrorText": "50c04b186265a1bf",
       "noMessagesCaptured": "4b2c99d6179ea894",
       "noSpansFound": "f1d33dfbf6636147",
       "noTurnsMatch": "cdbb30b1ebff1aba",
@@ -43043,11 +43046,13 @@
         "llmCalls": "5f7864d17c245382",
         "toolCalls": "da5122dc0f97b158"
       },
-      "statusError": "54a0e8c17ebb21a1",
+      "statusError": "031a8f0f659df890",
+      "statusFailedCalls": "0891750504c92e46",
       "statusOk": "843ac01149cced78",
       "tokensArrow": "161660030aa6c9e3",
       "turn": "9b473845f684444f",
       "turnCount": "e6c9e0e6d811e026",
+      "turnFailedBy": "1eea1fba94ee3002",
       "turnLabel": "b823d5f9d1ce690c",
       "turnLoadFailed": "5b36c4299ca1944c",
       "turns": "6976a029d065bf7d",
@@ -43073,7 +43078,7 @@
       },
       "copySessionId": "a0901579bf376b95",
       "durationNs": "7bfba6e0021f1fd1",
-      "errorCount": "b4f82d0dcfdec99c",
+      "failedCalls": "18e1ac14d0e4495a",
       "failedToLoad": "da6efefb0490f53d",
       "noAgentsDescription": "9cc0fb42091c2bde",
       "noAgentsTitle": "3bb4046c02fdd82f",
