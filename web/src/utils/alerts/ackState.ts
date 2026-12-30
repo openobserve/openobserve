@@ -228,6 +228,16 @@ export function incidentStatusToast(
   me: string | undefined,
   t: TranslateFn,
 ): ToastOptions | null {
+  if (status === "resolved")
+    return {
+      variant: "success",
+      message: t("toastMessages.alerts.ack.incidentResolved", { title: raw(title) }),
+    };
+  if (!ack && status === "open")
+    return {
+      variant: "success",
+      message: t("toastMessages.alerts.ack.incidentReopened", { title: raw(title) }),
+    };
   if (!ack) return null;
   if (status === "acknowledged" && "acks" in ack) return incidentAckToast(ack, title, me, t);
   return ack.changed

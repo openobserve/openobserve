@@ -27126,6 +27126,8 @@
         "incidentAckedPaging": "Acknowledged incident {title} · paging stopped for {teams}",
         "incidentUnacked": "Unacknowledged incident {title}",
         "incidentNotAcked": "{title} was not acknowledged",
+        "incidentResolved": "Resolved incident {title}",
+        "incidentReopened": "Reopened incident {title}",
         "oneGroup": "1 group acknowledged · {count} still unacknowledged",
         "oneGroupPaged": "1 group acknowledged · {count} still unacknowledged · {teams} still paged",
         "ackAll": "Acknowledge all",
