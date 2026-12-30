@@ -110,6 +110,9 @@ vi.mock("vue", async (importOriginal) => {
   };
 });
 
+// The page also starts the download itself; the stub above stands in for the component.
+vi.mock("@/plugins/traces/ServiceGraph.vue", () => ({ default: {} }));
+
 // Design-system stubs — reduced to just the contract these tests read.
 vi.mock("@/lib/core/PageLayout/OPageLayout.vue", () => ({
   default: {
