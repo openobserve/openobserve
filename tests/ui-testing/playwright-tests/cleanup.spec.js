@@ -127,6 +127,10 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], ['default']);
     await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], [], { streamType: 'metrics' });
 
+    // dashboard-maps.spec.js seeds a per-test log stream or gauge metric under e2e_maps_; this sweeps any its teardown missed.
+    await pm.apiCleanup.cleanupStreams([/^e2e_maps_/], ['default']);
+    await pm.apiCleanup.cleanupStreams([/^e2e_maps_/], [], { streamType: 'metrics' });
+
 
     // Reports owned by any test user; another owner's report is never swept.
     await pm.apiCleanup.cleanupReports();
