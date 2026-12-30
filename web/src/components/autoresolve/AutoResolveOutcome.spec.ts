@@ -91,7 +91,7 @@ describe("AutoResolveOutcome", () => {
     });
 
     const check = w.get('[data-test="autoresolve-unreachable-check-toolsets"]');
-    expect(check.text()).toBe(`Check the MCP in ${en.brand.autobot} Toolsets`);
+    expect(check.text()).toBe(`Check the MCP in ${en.brand.autobot} Integrations`);
     expect(check.attributes("href")).toContain("ai_toolsets");
     const again = w.get('[data-test="autoresolve-unreachable-start-new"]');
     expect(again.text()).toBe("Start a new run");
