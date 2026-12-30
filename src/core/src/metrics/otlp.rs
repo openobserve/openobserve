@@ -661,11 +661,6 @@ pub async fn handle_otlp_request(
             has_uds,
         )
         .await?;
-        ingest::rehash_text_columns(
-            json_data.iter_mut().map(|(record, _)| record),
-            &metric_schema_map[&local_metric_name],
-            METRICS_HASH_EXCLUDED_LABELS,
-        );
 
         let alerts = stream_alerts_map.get(&cache_stream_key(
             org_id,
@@ -836,6 +831,7 @@ fn flatten_record(mut rec: json::Value) -> Result<json::Value, anyhow::Error> {
 }
 
 fn insert_series_hash(record: &mut json::Map<String, json::Value>) {
+    ingest::stringify_labels(record);
     let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
     record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
 }
@@ -4581,6 +4577,25 @@ mod tests {
                 "test_otlp_window_all_old"
             )
             .await
+        );
+    }
+
+    #[test]
+    fn test_series_hash_covers_a_label_a_pipeline_made_numeric() {
+        let hashed = |code: json::Value| {
+            let mut record = json!({"code": code, "gone": null, "value": 1.5, "_timestamp": 7})
+                .as_object()
+                .unwrap()
+                .clone();
+            insert_series_hash(&mut record);
+            json::Value::Object(record)
+        };
+        let text = hashed(json!("200"));
+        assert_eq!(hashed(json!(200)), text);
+        assert_ne!(hashed(json!(500))[HASH_LABEL], text[HASH_LABEL]);
+        assert_eq!(
+            (&text["gone"], &text["value"], &text["_timestamp"]),
+            (&json!(null), &json!(1.5), &json!(7))
         );
     }
 
