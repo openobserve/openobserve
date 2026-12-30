@@ -23,16 +23,19 @@ use config::{
     },
     utils::sql::is_eligible_for_histogram,
 };
+use infra::errors::{Error, ErrorCodes};
 
 use super::apply_range_warning;
 use crate::{
-    cluster::leader_timeout,
     input::{SearchInput, SearchMode, check_window},
     query_range::apply_range_limit,
     raw_streams::resolve_input,
     sql::Sql,
     vrl::SearchVrl,
 };
+
+/// The longest timeout a request may ask for, which every clock and gRPC deadline can hold.
+const MAX_TIMEOUT_SECS: i64 = u32::MAX as i64;
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct ResolvedSearch {
@@ -48,7 +51,7 @@ pub(crate) struct ResolvedSearch {
 
 impl ResolvedSearch {
     /// Resolves `input` and rewrites its request into the form every partition runs.
-    pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
+    pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, Error> {
         check_window((input.req.query.start_time, input.req.query.end_time))?;
         // Refused here because the plan clears a refreshed cache and cached rows skip the leader.
         let default_timeout = get_config().limit.query_timeout as i64;
@@ -111,8 +114,19 @@ impl ChunkFinish {
     }
 }
 
+/// The seconds a leader search may run: the requested ones, or the default when none are.
+fn leader_timeout(requested: i64, default: i64) -> Result<i64, Error> {
+    match requested {
+        ..=0 => Ok(default),
+        1..=MAX_TIMEOUT_SECS => Ok(requested),
+        _ => Err(Error::ErrorCode(ErrorCodes::InvalidParams(
+            "timeout is out of range".to_string(),
+        ))),
+    }
+}
+
 /// Resolves the SQL, filling in the search type and histogram interval.
-async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Error> {
+async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = Sql::new(
@@ -159,7 +173,10 @@ mod tests {
         },
     };
 
-    use super::{ChunkFinish, ResolvedSearch, SearchInput, resolve_page};
+    use super::{
+        ChunkFinish, Error, ErrorCodes, MAX_TIMEOUT_SECS, ResolvedSearch, SearchInput,
+        leader_timeout, resolve_page,
+    };
 
     #[tokio::test]
     async fn a_window_near_the_i64_limits_is_refused() {
@@ -188,6 +205,22 @@ mod tests {
         let err = ResolvedSearch::resolve(&mut input).await.err().unwrap();
         assert_eq!(err.http_status(), 400);
         assert!(err.to_string().contains("timeout"), "{err}");
+    }
+
+    #[test]
+    fn a_timeout_is_defaulted_when_unset_and_refused_when_no_clock_holds_it() {
+        for (requested, expected) in [(i64::MIN, 600), (-1, 600), (0, 600), (30, 30)] {
+            assert_eq!(leader_timeout(requested, 600).unwrap(), expected);
+        }
+        for requested in [MAX_TIMEOUT_SECS + 1, i64::MAX] {
+            let err = leader_timeout(requested, 600).unwrap_err();
+            assert!(matches!(
+                err,
+                Error::ErrorCode(ErrorCodes::InvalidParams(_))
+            ));
+        }
+        let longest = std::time::Duration::from_secs(MAX_TIMEOUT_SECS as u64);
+        assert!(std::time::Instant::now().checked_add(longest).is_some());
     }
 
     #[test]

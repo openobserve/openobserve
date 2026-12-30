@@ -20,7 +20,7 @@ use std::{sync::Arc, time::Instant};
 
 use arrow::array::RecordBatch;
 use config::{cluster::LOCAL_NODE, get_config, ider, meta::search};
-use infra::errors::{Error, ErrorCodes};
+use infra::errors::Error;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use opentelemetry::trace::TraceContextExt;
@@ -40,9 +40,6 @@ use crate::{
     partition::aggregate::check_streaming_redaction,
     sql::Sql,
 };
-
-/// The longest timeout a request may ask for, which every clock and gRPC deadline can hold.
-const MAX_TIMEOUT_SECS: i64 = u32::MAX as i64;
 
 /// What a leader's distributed query returns, before it is shaped into a response.
 #[derive(Debug, Default)]
@@ -88,11 +85,10 @@ impl ClusterScope {
     /// `SEARCH_SERVER` first, as dropping that registration is what cancels it.
     async fn search(
         self,
-        mut req: PartitionRequest,
+        req: PartitionRequest,
         query_tracker: &QueryTracker,
         sql: Arc<Sql>,
     ) -> Result<SearchResult, Error> {
-        req.timeout = leader_timeout(req.timeout, get_config().limit.query_timeout as i64)?;
         if sql.schemas.values().any(|s| s.schema().fields().is_empty()) {
             return Ok(SearchResult::default());
         }
@@ -120,17 +116,6 @@ impl ClusterScope {
         let mut res = task.await.map_err(|e| Error::Message(e.to_string()))??;
         res.scan_stats.aggs_cache_ratio = if cache_hit { 100 } else { 0 };
         Ok(res)
-    }
-}
-
-/// The seconds a leader search may run: the requested ones, or the default when none are.
-pub(crate) fn leader_timeout(requested: i64, default: i64) -> Result<i64, Error> {
-    match requested {
-        ..=0 => Ok(default),
-        1..=MAX_TIMEOUT_SECS => Ok(requested),
-        _ => Err(Error::ErrorCode(ErrorCodes::InvalidParams(
-            "timeout is out of range".to_string(),
-        ))),
     }
 }
 
@@ -204,6 +189,9 @@ pub async fn search_batches(
     sql.raw_streams = req.raw_streams.clone();
     req.limit = sql.limit_clause.unwrap_or(query.size as i64);
     req.offset = query.from as i64;
+    if req.timeout <= 0 {
+        req.timeout = get_config().limit.query_timeout as i64;
+    }
 
     let registration = SEARCH_SERVER.register_leader(
         &req.org_id,
@@ -282,22 +270,6 @@ fn partition_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_timeout_is_defaulted_when_unset_and_refused_when_no_clock_holds_it() {
-        for (requested, expected) in [(i64::MIN, 600), (-1, 600), (0, 600), (30, 30)] {
-            assert_eq!(leader_timeout(requested, 600).unwrap(), expected);
-        }
-        for requested in [MAX_TIMEOUT_SECS + 1, i64::MAX] {
-            let err = leader_timeout(requested, 600).unwrap_err();
-            assert!(matches!(
-                err,
-                Error::ErrorCode(ErrorCodes::InvalidParams(_))
-            ));
-        }
-        let longest = std::time::Duration::from_secs(MAX_TIMEOUT_SECS as u64);
-        assert!(Instant::now().checked_add(longest).is_some());
-    }
 
     #[test]
     fn test_an_unset_trace_id_gets_a_fresh_one() {
