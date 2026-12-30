@@ -646,6 +646,7 @@ pub async fn create_user_rumtoken(
     request_body(content = inline(Organization), description = "Organization data", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(OrganizationCreationResponse)),
+        (status = 400, description = "Invalid request, for example the root user's email as the service account"),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "create"})),
