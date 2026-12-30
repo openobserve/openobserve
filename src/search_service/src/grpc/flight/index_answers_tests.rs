@@ -23,9 +23,11 @@ use ::datafusion::{
         Result, TableReference,
         tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion},
     },
+    config::ConfigOptions,
     datasource::{MemTable, TableProvider},
     error::DataFusionError,
     execution::{SendableRecordBatchStream, SessionStateBuilder, TaskContext},
+    physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{
         DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, PhysicalExpr,
         PlanProperties, collect,
@@ -34,6 +36,7 @@ use ::datafusion::{
 };
 use arrow::{
     array::{ArrayRef, Int64Array, RecordBatch, StringArray},
+    compute::concat_batches,
     util::display::{ArrayFormatter, FormatOptions},
 };
 use config::meta::{
@@ -42,7 +45,7 @@ use config::meta::{
     stream::{FileKey, FileMeta, StreamType},
 };
 use hashbrown::HashMap;
-use parquet::arrow::ArrowWriter;
+use parquet::{arrow::ArrowWriter, file::properties::WriterProperties};
 use proto::cluster_rpc::IndexInfo;
 use tantivy_utils::index_builder::{TantivyIndexOptions, create_tantivy_index};
 
@@ -57,7 +60,10 @@ use crate::{
         distributed::remote_scan::{node::RemoteScanNodes, remote_scan_exec::RemoteScanExec},
         exec::{DataFusionContextBuilder, register_builtin_udfs},
         optimizer::rewrite_histogram::RewriteHistogram,
-        physical_optimizer::remote_scan::{RemoteScanRewriter, remote_scan_to_top_if_needed},
+        physical_optimizer::{
+            index_optimizer::LeaderIndexOptimizerRule,
+            remote_scan::{RemoteScanRewriter, remote_scan_to_top_if_needed},
+        },
         request::{FlightSearchRequest, PartitionRequest},
         sort_order::FileSortOrder,
     },
@@ -68,6 +74,9 @@ use crate::{
 const STREAM: &str = "index_answers";
 const TIME_RANGE: (i64, i64) = (1757401694060000, 1757402594060000);
 const ROWS: usize = 60;
+/// The stored files that differ in more than their rows.
+const UNINDEXED: usize = 5;
+const WITHOUT_AGENT: usize = 8;
 
 /// The places one query reads its rows from.
 struct Source {
@@ -81,6 +90,8 @@ struct Source {
 struct Answer {
     /// The rows, or one row with the error.
     rows: Vec<String>,
+    /// What the leader told the follower to read from the index.
+    leader_mode: Option<IndexOptimizeMode>,
     /// Files the index answered, and files it left to the scan, for an aggregate it may answer.
     answered: usize,
     fallback: usize,
@@ -156,7 +167,8 @@ fn batch(part: usize, agents: &[Option<&str>], users: &[Option<&str>]) -> Record
         .map(|row| TIME_RANGE.0 + ((part * ROWS + row) as i64 + 1) * 1_000_000);
     let agent = rows.clone().map(|row| agents[row % agents.len()]);
     let user = rows.clone().map(|row| users[row % users.len()]);
-    let tokens = rows.map(|row| users[row % users.len()].map(|_| (row % 4) as i64));
+    // 10 is the third number, but the second one in text order
+    let tokens = rows.map(|row| users[row % users.len()].map(|_| [1i64, 2, 10, 30][row % 4]));
     RecordBatch::try_from_iter_with_nullable([
         (
             "_timestamp",
@@ -184,7 +196,10 @@ fn batch(part: usize, agents: &[Option<&str>], users: &[Option<&str>]) -> Record
 
 async fn store(org: &str, name: &str, batch: &RecordBatch, index_fields: &[String]) -> FileKey {
     let mut parquet = Vec::new();
-    let mut writer = ArrowWriter::try_new(&mut parquet, batch.schema(), None).unwrap();
+    // a longer file gets several row groups, whose index segments are merged
+    let properties = WriterProperties::builder().set_max_row_group_row_count(Some(ROWS));
+    let properties = Some(properties.build());
+    let mut writer = ArrowWriter::try_new(&mut parquet, batch.schema(), properties).unwrap();
     writer.write(batch).unwrap();
     writer.close().unwrap();
     let parquet = bytes::Bytes::from(parquet);
@@ -368,32 +383,11 @@ async fn answer(
             follower_plan(org, ctx, whole, source, settings, None).await;
         return Answer {
             rows: sorted_rows(plan, ctx).await.unwrap_or_else(as_row),
+            leader_mode: None,
             answered,
             fallback,
         };
     }
-
-    // the leader picks top-N and distinct from the whole plan, a follower can't see their limit
-    let index_info = IndexInfo {
-        use_index: true,
-        ..Default::default()
-    };
-    let (_, index) = apply_index_rules(
-        whole.clone(),
-        ctx,
-        &source.rows[0].schema(),
-        StreamType::Traces,
-        TIME_RANGE,
-        settings,
-        &index_info,
-    )
-    .unwrap();
-    let leader_mode = index.mode.filter(|mode| {
-        matches!(
-            mode,
-            IndexOptimizeMode::SimpleTopN(..) | IndexOptimizeMode::SimpleDistinct(..)
-        )
-    });
 
     let nodes = Arc::new(RemoteScanNodes::new(
         PartitionRequest::default(),
@@ -406,18 +400,23 @@ async fn answer(
     let mut rewriter = RemoteScanRewriter::new(nodes.clone());
     let leader = whole.rewrite(&mut rewriter).data().unwrap();
     let leader = remote_scan_to_top_if_needed(leader, nodes).unwrap();
-    let mut fragment = None;
+    let index_fields = settings.index_fields.iter().cloned().collect();
+    let rule = LeaderIndexOptimizerRule::new([("default".into(), index_fields)].into());
+    let leader = rule.optimize(leader, &ConfigOptions::default()).unwrap();
+    let mut remote = None;
     leader
         .apply(|node| {
-            if node.downcast_ref::<RemoteScanExec>().is_none() {
+            let Some(scan) = node.downcast_ref::<RemoteScanExec>() else {
                 return Ok(TreeNodeRecursion::Continue);
-            }
-            fragment = Some(Arc::clone(node.children()[0]));
+            };
+            remote = Some((Arc::clone(node.children()[0]), scan.index_optimize_mode()));
             Ok(TreeNodeRecursion::Stop)
         })
         .unwrap();
+    let (fragment, leader_mode) = remote.unwrap();
+    let mode = leader_mode.clone();
     let (follower, answered, fallback) =
-        follower_plan(org, ctx, fragment.unwrap(), source, settings, leader_mode).await;
+        follower_plan(org, ctx, fragment, source, settings, mode).await;
     let plan = leader
         .transform_up(|node| {
             let Some(scan) = node.downcast_ref::<RemoteScanExec>() else {
@@ -434,6 +433,7 @@ async fn answer(
         .unwrap();
     Answer {
         rows: sorted_rows(plan, ctx).await.unwrap_or_else(as_row),
+        leader_mode,
         answered,
         fallback,
     }
@@ -459,6 +459,8 @@ fn filtered_queries() -> Vec<String> {
         "WHERE agent != '' AND user_id = 'u1' OR agent = 'y'",
         "WHERE tokens = 1",
         "WHERE tokens != 1",
+        "WHERE CAST(tokens AS VARCHAR) = '1'",
+        "WHERE str_match(CAST(tokens AS VARCHAR), '1')",
     ];
     let mut queries = Vec::new();
     for filter in filters {
@@ -485,7 +487,7 @@ fn filtered_queries() -> Vec<String> {
                  GROUP BY {field} ORDER BY cnt DESC, {field} ASC LIMIT 3"
             ));
             queries.push(format!(
-                "SELECT {field} FROM default {filter} GROUP BY {field} ORDER BY {field} LIMIT 10"
+                "SELECT {field} FROM default {filter} GROUP BY {field} ORDER BY {field} LIMIT 2"
             ));
         }
     }
@@ -536,6 +538,47 @@ fn is_index_aggregate(sql: &str) -> bool {
     counts && !sql.contains(" IS ") && !sql.contains("CAST")
 }
 
+/// Queries whose own OFFSET skips rows after the index applied a limit.
+fn offset_queries() -> Vec<String> {
+    let filters = ["", "WHERE agent = 'x'", "WHERE agent != 'x'"];
+    let queries = filters.map(|filter| {
+        [
+            format!("SELECT _timestamp, agent FROM default {filter} ORDER BY _timestamp DESC"),
+            format!(
+                "SELECT agent, count(*) AS cnt FROM default {filter} \
+                 GROUP BY agent ORDER BY cnt DESC, agent ASC"
+            ),
+            format!("SELECT agent FROM default {filter} GROUP BY agent ORDER BY agent"),
+        ]
+        .map(|sql| format!("{sql} LIMIT 2 OFFSET 1"))
+    });
+    queries.concat()
+}
+
+/// Queries that group or sort by a computed column with the name of a stored one.
+fn computed_column_queries() -> Vec<String> {
+    let mut queries = vec![
+        "SELECT _timestamp, agent FROM (SELECT -_timestamp AS _timestamp, agent FROM default) \
+         ORDER BY _timestamp DESC LIMIT 7"
+            .to_string(),
+    ];
+    for (field, expr) in [("agent", "user_id"), ("tokens", "tokens / 10")] {
+        let rows = format!("(SELECT _timestamp, {expr} AS {field} FROM default)");
+        queries.push(format!(
+            "SELECT {field}, count(*) AS cnt FROM {rows} \
+             GROUP BY {field} ORDER BY cnt DESC, {field} ASC LIMIT 3"
+        ));
+        queries.push(format!(
+            "SELECT {field} FROM {rows} GROUP BY {field} ORDER BY {field} LIMIT 10"
+        ));
+        queries.push(format!(
+            "SELECT histogram(_timestamp) AS ts, {field}, count(*) AS cnt FROM {rows} \
+             GROUP BY ts, {field}"
+        ));
+    }
+    queries
+}
+
 #[tokio::test]
 async fn test_index_answers_match_the_rows() {
     let org = format!("index_answers_{}", rand::random::<u32>());
@@ -571,17 +614,29 @@ async fn check_answers(org: String) {
         batch(4, &[Some("x"), Some("")], &users),
         batch(5, &mixed, &sparse_users),
         batch(6, &oversized, &users),
-        batch(7, &mixed, &sparse_users),
+        batch(7, &[None], &users),
+        batch(8, &[None], &users),
+        concat_batches(
+            &batch(0, &full, &users).schema(),
+            &[batch(10, &full, &users), batch(9, &mixed, &sparse_users)],
+        )
+        .unwrap(),
+        batch(11, &mixed, &sparse_users),
     ];
     let (wal_batch, stored_batches) = batches.split_last().unwrap();
     let mut files = Vec::new();
     for (part, batch) in stored_batches.iter().enumerate() {
-        let index_fields: &[String] = if part == 5 {
+        let index_fields: &[String] = if part == UNINDEXED {
             &[]
         } else {
             index_fields.as_slice()
         };
-        files.push(store(&org, &format!("part{part}"), batch, index_fields).await);
+        let stored = if part == WITHOUT_AGENT {
+            batch.project(&[0, 2, 3]).unwrap()
+        } else {
+            batch.clone()
+        };
+        files.push(store(&org, &format!("part{part}"), &stored, index_fields).await);
     }
     let source = |name, stored: std::ops::Range<usize>, wal: bool| {
         let wal = if wal { vec![wal_batch.clone()] } else { vec![] };
@@ -599,14 +654,23 @@ async fn check_answers(org: String) {
         source("indexed, empty only", 4..5, false),
         source("unindexed", 5..6, false),
         source("indexed, oversized value", 6..7, false),
+        source("indexed, all NULL", 7..8, false),
+        source("written before the field existed", 8..9, false),
+        source("compacted", 9..10, false),
         source("WAL", 0..0, true),
-        source("all", 0..7, true),
+        source("all", 0..10, true),
     ];
 
     let schema = batches[0].schema();
     let empty = NewEmptyTable::new("default", schema.clone()).with_partitions(4);
     let ctx = context(Arc::new(empty)).await;
-    let queries = [filtered_queries(), outer_filter_queries()].concat();
+    let queries = [
+        filtered_queries(),
+        outer_filter_queries(),
+        offset_queries(),
+        computed_column_queries(),
+    ]
+    .concat();
     let mut wrong = Vec::new();
     for source in &sources {
         let partitions = source.rows.iter().map(|batch| vec![batch.clone()]);
@@ -653,4 +717,58 @@ async fn check_answers(org: String) {
         wrong.len(),
         wrong.join("\n").replace(&long, "<long>")
     );
+    let all = sources.last().unwrap();
+    assert_leader_modes(&org, &ctx, all, &settings).await;
+}
+
+/// Checks what the leader asks for in a split plan, and how many files the index then answers.
+async fn assert_leader_modes(
+    org: &str,
+    ctx: &SessionContext,
+    all: &Source,
+    settings: &StreamSearchSettings,
+) {
+    let top = Some(IndexOptimizeMode::SimpleTopN(
+        vec!["agent".into()],
+        3,
+        false,
+    ));
+    let distinct = Some(IndexOptimizeMode::SimpleDistinct("agent".into(), 2, true));
+    let top_of = |rows: &str| {
+        format!(
+            "SELECT agent, count(*) AS cnt FROM {rows} GROUP BY agent ORDER BY cnt DESC LIMIT 3"
+        )
+    };
+    let first_of = |field: &str, filter: &str| {
+        format!("SELECT {field} FROM default {filter} GROUP BY {field} ORDER BY {field} LIMIT 2")
+    };
+    // only two files have neither NULL nor `""`; three never answer for the agent, being
+    // unindexed, partly indexed, or older than the field
+    let cases = [
+        (top_of("default"), top.clone(), (2, 8)),
+        (top_of("default WHERE agent != ''"), top, (7, 3)),
+        (first_of("agent", ""), distinct.clone(), (2, 8)),
+        (
+            first_of("agent", "WHERE str_match(agent, 'x')"),
+            distinct,
+            (7, 3),
+        ),
+        (first_of("tokens", ""), None, (0, 0)),
+        (
+            top_of("(SELECT user_id AS agent FROM default)"),
+            None,
+            (0, 0),
+        ),
+        // the follower finds a count without the leader
+        (
+            "SELECT count(*) FROM default WHERE agent = 'x'".to_string(),
+            None,
+            (7, 3),
+        ),
+    ];
+    for (sql, mode, files) in cases {
+        let answer = answer(org, ctx, &sql, all, settings, true).await;
+        assert_eq!(answer.leader_mode, mode, "{sql}");
+        assert_eq!((answer.answered, answer.fallback), files, "{sql}");
+    }
 }
