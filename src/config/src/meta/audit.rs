@@ -61,6 +61,7 @@ pub enum ObjectType {
     RegexPattern,
     SyntheticsCheck,
     Report,
+    OrgSetting,
 }
 
 impl ObjectType {
@@ -98,6 +99,7 @@ impl ObjectType {
             ObjectType::RegexPattern => "regex_pattern",
             ObjectType::SyntheticsCheck => "synthetics_check",
             ObjectType::Report => "report",
+            ObjectType::OrgSetting => "org_setting",
         }
     }
 

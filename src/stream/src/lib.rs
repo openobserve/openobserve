@@ -17,7 +17,7 @@ use std::{collections::HashSet, future::Future, io::Error};
 
 use arrow_schema::{DataType, Field, Schema};
 use axum::{http, response::Response as HttpResponse};
-use chrono::{TimeZone, Timelike, Utc};
+use chrono::{Timelike, Utc};
 use common::meta::{
     authz::Authz,
     http::HttpResponse as MetaHttpResponse,
@@ -43,7 +43,7 @@ use config::{
     utils::{
         flatten::format_label_name,
         json,
-        time::now_micros,
+        time::{micros_to_datetime, now_micros},
         util::{get_distinct_stream_name, get_trace_time_index_stream_name},
     },
 };
@@ -1115,8 +1115,8 @@ pub async fn delete_stream_data_by_time_range(
     // we need check the date is hour or day, user can't delete data with minute and second
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let needs_whole_days = delete_needs_whole_days(stream_type, settings.as_deref(), &time_range);
-    let start_time = Utc.timestamp_nanos(time_range.start * 1000);
-    let end_time = Utc.timestamp_nanos(time_range.end * 1000);
+    let start_time = micros_to_datetime(time_range.start)?;
+    let end_time = micros_to_datetime(time_range.end)?;
     let (start_time, end_time) = if needs_whole_days {
         if start_time.hour() != 0 || start_time.minute() != 0 || start_time.second() != 0 {
             return Err(infra::errors::Error::Message(

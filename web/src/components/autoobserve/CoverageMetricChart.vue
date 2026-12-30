@@ -133,6 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ reason ?? t("autoobserveLive.drawer.chartNoData") }}
     </div>
     <template v-else>
+      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the Details button above -->
       <div
         role="img"
         :aria-label="summary"

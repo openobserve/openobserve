@@ -123,6 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- Kept in flow rather than overlaid: an overlay needs a backdrop
                  matching the row, and OTab only paints a hover background on
                  INACTIVE tabs, so it would read wrong on the open folder. -->
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- it only keeps the menu's clicks off the tab; the menu button inside is the control -->
                 <div
                   v-if="tab.folderId.toLowerCase() != 'default' && !isPseudoFolder(tab.folderId)"
                   class="hidden shrink-0 items-center group-hover/row:flex has-[[data-state=open]]:flex max-md:flex"
@@ -207,6 +208,7 @@ import { useI18nTyped, raw } from "@/types/i18n";
 import { folderKey } from "./folderTerms";
 
 import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import { deleteFolderByIdByType, getFoldersListByType } from "@/utils/commons";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -354,6 +356,15 @@ export default defineComponent({
         page: "Folders",
       });
     };
+    // Every list page that has this rail takes the pick through it, so none needs its own reader.
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (!showAddFolderDialog.value) addFolder();
+      },
+      { action: "addFolder", routeName: () => router.currentRoute.value.name },
+    );
 
     const updateFolderList = async (folders: any) => {
       showAddFolderDialog.value = false;
@@ -490,22 +501,5 @@ export default defineComponent({
 .folders-tabs :deep(.o-tabs) {
   height: auto !important;
   max-height: none !important;
-}
-
-.folders-tabs :deep(.o-tabs--vertical) {
-  margin: 0;
-}
-
-/* Horizontal padding is deliberately NOT set here — OTab's vertical variant
-   derives it from --spacing-page-edge so the rail lines up with the page
-   header. Overriding it here is what used to push these rows out of line. */
-.folders-tabs :deep(.o-tabs--vertical .o-tab) {
-  justify-content: flex-start;
-  border-radius: 0.5rem;
-  /* No forced capitalize — folder names render as authored. Weight 500
-     (record-name weight), not 600, so the list reads calm. Active state is
-     inherited from OTab vertical (tint bg + primary text) so the folder rail
-     matches the IAM/Settings rails exactly. */
-  font-weight: 500;
 }
 </style>

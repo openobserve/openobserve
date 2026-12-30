@@ -28,6 +28,8 @@ use crate::sso_lock::LockKey;
 #[cfg(test)]
 tokio::task_local! {
     static REPLICATING: bool;
+    // How many re-puts of an outbox entry fail before they succeed again.
+    static FAILING_REPOSTS: std::cell::Cell<usize>;
 }
 
 /// Not under a replicated prefix: an entry describes this region's writes only.
@@ -52,6 +54,7 @@ pub enum Replica {
 struct Entry {
     id: String,
     key: String,
+    carried: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,6 +64,9 @@ struct Stored {
     /// Set on a user delete's entry, which an older build reads as a resend of the email key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tombstone: Option<Pending>,
+    /// The org settings row a failed send carried, so its writer can tell its commit is covered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carried: Option<String>,
 }
 
 /// A user delete in progress: the users row it removes and the email whose tombstone follows.
@@ -254,6 +260,7 @@ pub async fn note_tombstone(
             account_id,
             account_key: Some(account_key),
         }),
+        carried: None,
     };
     get_db()
         .await
@@ -314,7 +321,11 @@ where
 }
 
 /// `replicate` with the message read after the write, under the key lock the sweep takes too.
-async fn write_then_send_with<T, W, WF, E, EF>(key: &str, write: W, emit: E) -> anyhow::Result<T>
+pub(crate) async fn write_then_send_with<T, W, WF, E, EF>(
+    key: &str,
+    write: W,
+    emit: E,
+) -> anyhow::Result<T>
 where
     W: FnOnce() -> WF,
     WF: Future<Output = anyhow::Result<T>>,
@@ -349,6 +360,12 @@ where
     E: FnOnce(Replica) -> EF,
     EF: Future<Output = anyhow::Result<()>>,
 {
+    let carried = match &replica {
+        Ok(Some(Replica::Put(key, value))) if is_org_setting(key) => {
+            String::from_utf8(value.to_vec()).ok()
+        }
+        _ => None,
+    };
     let sent = async {
         crate::sso_lock::fence().await?;
         match replica? {
@@ -361,7 +378,7 @@ where
             "[SSO] queueing {} for the other regions failed; the outbox resends it: {e}",
             entry.key
         );
-        repost(&entry).await?;
+        repost(&Entry { carried, ..entry }).await?;
         return Err(e);
     }
     forget(&entry.id).await;
@@ -575,6 +592,7 @@ fn new_entry(key: &str) -> Entry {
     Entry {
         id: format!("{prefix}{}", config::ider::generate()),
         key: key.to_string(),
+        carried: None,
     }
 }
 
@@ -589,6 +607,7 @@ fn entry_value(entry: &Entry, at: i64) -> anyhow::Result<Bytes> {
         key: entry.key.clone(),
         at,
         tombstone: None,
+        carried: entry.carried.clone(),
     };
     Ok(Bytes::from(serde_json::to_vec(&stored)?))
 }
@@ -615,13 +634,9 @@ async fn repost(entry: &Entry) -> anyhow::Result<()> {
 
 async fn repost_once(entry: &Entry) -> anyhow::Result<()> {
     #[cfg(test)]
-    if tests::FAILING_REPOSTS
-        .try_update(
-            std::sync::atomic::Ordering::SeqCst,
-            std::sync::atomic::Ordering::SeqCst,
-            |n| n.checked_sub(1),
-        )
-        .is_ok()
+    if FAILING_REPOSTS
+        .try_with(|n| n.get().checked_sub(1).map(|left| n.set(left)))
+        .is_ok_and(|failed| failed.is_some())
     {
         anyhow::bail!("test re-put failure");
     }
@@ -635,21 +650,68 @@ async fn forget(id: &str) {
     }
 }
 
+async fn entries_for(key: &str) -> anyhow::Result<Vec<(String, Stored)>> {
+    let mut entries = Vec::new();
+    for prefix in [OUTBOX_PREFIX, ORG_OUTBOX_PREFIX] {
+        for (id, value) in get_db().await.list(prefix).await? {
+            match serde_json::from_slice::<Stored>(&value) {
+                Ok(stored) if stored.key == key => entries.push((id, stored)),
+                _ => {}
+            }
+        }
+    }
+    Ok(entries)
+}
+
+fn is_org_setting(key: &str) -> bool {
+    key.strip_prefix(crate::organization::ORG_SETTINGS_KEY_PREFIX)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The rows that failed sends of `key` carried, from the entries left for the sweep.
+pub(crate) async fn carried(key: &str) -> anyhow::Result<Vec<String>> {
+    Ok(entries_for(key)
+        .await?
+        .into_iter()
+        .filter_map(|(_, stored)| stored.carried)
+        .collect())
+}
+
 /// Runs `work` as if writes replicated, so a test sees the outbox entries a super cluster writes.
 #[cfg(test)]
 pub(crate) async fn replicating<F: Future>(work: F) -> F::Output {
     REPLICATING.scope(true, work).await
 }
 
+/// Runs `work` with its first `failing` re-puts of an outbox entry failing.
+#[cfg(test)]
+pub(crate) async fn failing_reposts<F: Future>(failing: usize, work: F) -> F::Output {
+    FAILING_REPOSTS
+        .scope(std::cell::Cell::new(failing), work)
+        .await
+}
+
 #[cfg(test)]
 pub(crate) async fn queued_for(key: &str) -> usize {
-    let mut listed = get_db().await.list(OUTBOX_PREFIX).await.unwrap();
-    listed.extend(get_db().await.list(ORG_OUTBOX_PREFIX).await.unwrap());
-    listed
-        .values()
-        .filter_map(|v| serde_json::from_slice::<Stored>(v).ok())
-        .filter(|stored| stored.key == key)
-        .count()
+    entries_for(key).await.unwrap().len()
+}
+
+/// Drops `key`'s entries, as a sweep does once it has resent the key.
+#[cfg(test)]
+pub(crate) async fn swept(key: &str) {
+    for (id, _) in entries_for(key).await.unwrap() {
+        forget(&id).await;
+    }
+}
+
+/// Leaves an entry for `key` stamped `at` that carries `row`, as a failed send leaves one.
+#[cfg(all(test, feature = "enterprise"))]
+pub(crate) async fn leave_carried(key: &str, at: i64, row: String) {
+    let entry = Entry {
+        carried: Some(row),
+        ..new_entry(key)
+    };
+    put_entry(&entry, at).await.unwrap();
 }
 
 #[cfg_attr(not(feature = "enterprise"), allow(clippy::unused_async))]
@@ -661,6 +723,11 @@ pub(crate) async fn send(replica: Replica) -> anyhow::Result<()> {
             // Other regions insert an org only from its own message type, never from a plain put.
             Replica::Put(key, value) if key.starts_with(crate::organization::ORG_KEY_PREFIX) => {
                 queue::organization_add(&key, value, infra::db::NEED_WATCH, None).await?
+            }
+            // Every node caches org settings through the watch, so another region's put must fire
+            // it.
+            Replica::Put(key, value) if is_org_setting(&key) => {
+                queue::put(&key, value, infra::db::NEED_WATCH, None).await?
             }
             Replica::Put(key, value) => queue::put(&key, value, false, None).await?,
             Replica::Delete(key) => queue::delete(&key, false, false, None).await?,
@@ -675,15 +742,12 @@ pub(crate) async fn send(replica: Replica) -> anyhow::Result<()> {
 mod tests {
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     };
 
     use infra::table::org_domain_ownership::{self as ownership, OwnershipState, Stamp};
 
     use super::*;
-
-    // How many re-puts of an outbox entry fail before they succeed again.
-    pub(super) static FAILING_REPOSTS: AtomicUsize = AtomicUsize::new(0);
 
     /// A queue that fails while `down` is set and records what it was sent.
     #[derive(Clone, Default)]
@@ -869,9 +933,8 @@ mod tests {
                 sweep_with(now_micros() + step, sweeps.emit()).await;
                 let _ = swept.send(());
             };
-            FAILING_REPOSTS.store(failing, Ordering::SeqCst);
-            let (wrote, ()) = tokio::join!(writer, sweeper);
-            FAILING_REPOSTS.store(0, Ordering::SeqCst);
+            let (wrote, ()) =
+                failing_reposts(failing, async { tokio::join!(writer, sweeper) }).await;
             let said = format!("{:#}", wrote.expect_err("the writer hears it"));
             assert_eq!(
                 said.contains("re-recording the outbox entry"),

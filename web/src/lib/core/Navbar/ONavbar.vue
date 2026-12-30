@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <!-- The edge fades are masks on the rail's own pixels: no element, no width, no height. -->
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only moves focus between the links inside with the arrow keys -->
   <nav
     ref="navRef"
     v-show="visible"
@@ -64,6 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-for="entry in topEntries"
         :key="entry.type === 'group' ? `g-${entry.key}` : `l-${entry.item.name}`"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- hover only prefetches the page; the layout prefetches on focus too -->
         <MenuLink
           v-if="entry.type === 'link'"
           :link-name="entry.item.name"
@@ -71,6 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :paywalled="isPaywalled(entry.item.link)"
           @mouseenter="emit('menu-hover', entry.item.link)"
         />
+        <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events -- hover only prefetches the page; the layout prefetches on focus too -->
         <ONavGroup
           v-else-if="entry.type === 'linkGroup'"
           :group-key="entry.item.name"

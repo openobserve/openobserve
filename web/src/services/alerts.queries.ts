@@ -18,7 +18,7 @@ import { quantizeRange } from "@/composables/query/queryClient";
 import alerts from "./alerts";
 import analytics from "./product_analytics";
 import search from "./search";
-import type { AlertHistoryQuery, AlertHistorySummaryQuery } from "./alerts";
+import type { AlertHistoryQuery } from "./alerts";
 import { alertKeys, oneAckScopes } from "./alerts.querykeys";
 import { oncallKeys } from "./oncall.querykeys";
 import { anomalyKeys } from "./anomaly_detection.querykeys";
@@ -33,8 +33,6 @@ import type {
 } from "@/ts/interfaces/alert";
 import type { FiringPage } from "@/utils/alerts/firingAlerts";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
-
-type AlertSqlSource = { stream_name: string; stream_type: string; query_condition: unknown };
 
 export const alertsListQuery = (
   org: string,
@@ -129,30 +127,6 @@ export const alertDetailQuery = (
     staleTime: LIVE_STALE_TIME,
   });
 
-/** The SQL a builder alert runs; an alert written as SQL already carries it. */
-export const alertSqlQuery = (org: string, id: string, alert: AlertSqlSource | null) =>
-  queryOptions({
-    // The SQL follows the conditions, so a refreshed definition must not reuse an older answer.
-    queryKey: [
-      ...alertKeys.detail(org, id),
-      "sql",
-      {
-        stream_name: alert?.stream_name,
-        stream_type: alert?.stream_type,
-        query_condition: alert?.query_condition,
-      },
-    ],
-    queryFn: async (): Promise<string> => {
-      const { data } = await alerts.generate_sql(org, {
-        stream_name: alert?.stream_name,
-        stream_type: alert?.stream_type,
-        query_condition: alert?.query_condition,
-      });
-      return data?.sql || "";
-    },
-    staleTime: LIVE_STALE_TIME,
-  });
-
 export const alertAcksQuery = (org: string, id: string, folderId?: string) =>
   queryOptions({
     queryKey: [...alertKeys.acks(org, id), ...(folderId ? [folderId] : [])],
@@ -177,27 +151,6 @@ export const alertHistoryQuery = (org: string, query: AlertHistoryQuery, exact =
     queryKey: alertKeys.history(org, q),
     // Only the key buckets: a bucketed `end` would hide every evaluation from the current minute.
     queryFn: async () => (await alerts.getHistory(org, query)).data ?? {},
-    staleTime: LIVE_STALE_TIME,
-  });
-};
-
-/** One row per bucket, alert and outcome, as the history summary returns them. */
-export interface AlertHistorySummaryRow {
-  bucket: number;
-  alert_id: string;
-  outcome: string;
-  n: number;
-  silenced?: number;
-}
-
-export const alertHistorySummaryQuery = (org: string, query: AlertHistorySummaryQuery) => {
-  const bucketed = quantizeRange(query.start_time, query.end_time);
-  const q = { ...query, start_time: bucketed.start, end_time: bucketed.end };
-  return queryOptions({
-    queryKey: alertKeys.historySummary(org, q),
-    // Only the key buckets: a bucketed `end` would hide every evaluation from the current minute.
-    queryFn: async (): Promise<AlertHistorySummaryRow[]> =>
-      (await alerts.getHistorySummary(org, query)).data?.rows ?? [],
     staleTime: LIVE_STALE_TIME,
   });
 };

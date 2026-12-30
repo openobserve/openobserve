@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OSearchInput
                 v-model="filterQuery"
                 data-test="destination-list-search-input"
-                class="min-w-0 flex-1 max-md:min-w-40"
+                class="min-w-0 flex-1 max-md:min-w-32"
                 :placeholder="t('alert_destinations.search')"
               />
             </div>
@@ -446,7 +446,17 @@ import { destinationsQuery } from "@/services/alert_destination.queries";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { destinationKeys } from "@/services/alert_destination.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
-import { ref, onBeforeMount, onActivated, watch, defineComponent, onMounted, computed } from "vue";
+import {
+  ref,
+  onBeforeMount,
+  onBeforeUnmount,
+  onActivated,
+  watch,
+  defineComponent,
+  onMounted,
+  computed,
+} from "vue";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import type { Ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -887,6 +897,20 @@ export default defineComponent({
         // Template read can be denied (403) to users who may still manage destinations.
         .catch(() => (templates.value = []));
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showDestinationEditor.value || showImportDestination.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
+    // The New button is disabled without a template, so a link must not open the editor either.
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // Called both on mount and every time `getDestinations()` resolves (cache-hit
     // paint and the async fetch that follows it), so it can run more than once for
     // the same `?action=add|update` — guard against re-opening (and thereby
@@ -894,6 +918,7 @@ export default defineComponent({
     const updateRoute = () => {
       const action = router.currentRoute.value.query.action;
       if (action === "add") {
+        if (noTemplatesKnown()) return;
         if (!showDestinationEditor.value || editingDestination.value) editDestination(null);
       } else if (action === "update") {
         const name = router.currentRoute.value.query.name as string;
@@ -988,7 +1013,14 @@ export default defineComponent({
     const toggleDestinationEditor = () => {
       showDestinationEditor.value = !showDestinationEditor.value;
       if (!showDestinationEditor.value) {
-        const { action: _action, name: _name, ...restQuery } = router.currentRoute.value.query;
+        // A type picked from Command K belongs to that open only, or the page's own Add would re-seed it.
+        const {
+          action: _action,
+          name: _name,
+          type: _type,
+          palette_intent: _intent,
+          ...restQuery
+        } = router.currentRoute.value.query;
         router.push({
           name: "alertDestinations",
           query: {
@@ -1007,16 +1039,6 @@ export default defineComponent({
         }
       }
       return filtered;
-    };
-
-    const routeTo = (name: string) => {
-      router.push({
-        name: name,
-        query: {
-          action: "add",
-          org_identifier: store.state.selectedOrganization.identifier,
-        },
-      });
     };
 
     const exportDestination = (row: any) => {
@@ -1233,25 +1255,18 @@ export default defineComponent({
       pageSize,
       sortBy,
       sortOrder,
-      filterData,
       editingDestination,
       templates,
       toggleDestinationEditor,
-      getDestinations,
       onDependencyDeleted,
       deletingDestinations,
       deleteDestination,
       cancelDeleteDestination,
       confirmDelete,
-      routeTo,
       exportDestination,
       showImportDestination,
       importDestination,
       store,
-      getTemplates,
-      updateRoute,
-      getDestinationByName,
-      resetEditingDestination,
       visibleRows,
       activeTab,
       selectedDestinationIds,

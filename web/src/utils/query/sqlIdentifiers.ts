@@ -17,6 +17,21 @@ import store from "@/stores";
 import { addSpacesToOperators } from "@/utils/queryUtils";
 
 const SIMPLE_IDENTIFIER_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Words the UI's SQL parser cannot read as a bare name; the server's list covers only its own parser.
+const UI_PARSER_KEYWORDS = new Set(
+  (
+    "add all alter and as asc between by call case constraint contains create current_date current_time " +
+    "current_timestamp current_user delete desc distinct drop dual else end exists explain false from full " +
+    "global group having ilike in inner insert intersect into is join json left like limit local not null " +
+    "nulls offset on or order outer partition persist persist_only recursive rename right select session " +
+    "session_user set show sql_big_result sql_buffer_result sql_cache sql_calc_found_rows sql_no_cache " +
+    "sql_small_result system_user table then true truncate union update using when where window with"
+  )
+    .toUpperCase()
+    .split(" "),
+);
+
 let cachedKeywordSource: unknown = null;
 let cachedKeywordSet = new Set<string>();
 
@@ -64,7 +79,8 @@ export const needsSqlIdentifierQuoting = (identifier: string) => {
     return true;
   }
 
-  return getIdentifierKeywordSet().has(rawIdentifier.toUpperCase());
+  const word = rawIdentifier.toUpperCase();
+  return UI_PARSER_KEYWORDS.has(word) || getIdentifierKeywordSet().has(word);
 };
 
 export const quoteSqlIdentifierIfNeeded = (identifier: string) => {
@@ -99,6 +115,12 @@ function spanEnd(text: string, start: number, quote: string): number {
   return text.length;
 }
 
+/** Quotes a field name found in typed filter text; a bare word only the UI parser reserves may be SQL there (`ORDER BY`, `CASE … END`), so it stays. */
+export const quoteTypedFieldName = (token: string) =>
+  UI_PARSER_KEYWORDS.has(token.toUpperCase()) && !getIdentifierKeywordSet().has(token.toUpperCase())
+    ? token
+    : quoteSqlIdentifierIfNeeded(token);
+
 // Re-quotes known field names for the SQL toggle, adding quotes where needed; text inside a single-quoted literal is never touched.
 export function requoteFilterFieldNames(filter: string, fieldNames: ReadonlySet<string>): string {
   const spaced = addSpacesToOperators(filter);
@@ -123,7 +145,7 @@ export function requoteFilterFieldNames(filter: string, fieldNames: ReadonlySet<
       let end = i;
       while (end < spaced.length && !/[\s'"]/.test(spaced[end])) end++;
       const token = spaced.slice(i, end);
-      out += fieldNames.has(token) ? quoteSqlIdentifierIfNeeded(token) : token;
+      out += fieldNames.has(token) ? quoteTypedFieldName(token) : token;
       i = end;
     }
   }

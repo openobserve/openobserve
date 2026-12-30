@@ -279,10 +279,6 @@ export const useSearchConnection = (t: TranslateFn) => {
       payload.onError = callbacks.onError;
       payload.onComplete = callbacks.onComplete;
 
-      if (shouldGetPageCount(queryReq) && searchObj.meta.refreshInterval == 0) {
-        queryReq.query.size = queryReq.query.size + 1;
-      }
-
       // in case of live refresh, reset from to 0
       if (searchObj.meta.refreshInterval > 0 && window.location.pathname.includes("logs")) {
         queryReq.query.from = 0;
@@ -313,11 +309,6 @@ export const useSearchConnection = (t: TranslateFn) => {
       );
       notificationMsg.value = "";
     }
-  };
-
-  const shouldGetPageCount = (queryReq: SearchRequestPayload): boolean => {
-    // This is a simplified version - you may need to import the full logic
-    return queryReq.query.size > 0 && !queryReq.query.sql?.includes("LIMIT");
   };
 
   const cleanupConnection = (traceId: string) => {

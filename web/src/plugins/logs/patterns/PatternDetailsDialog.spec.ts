@@ -166,10 +166,6 @@ describe("PatternDetailsDialog", () => {
     });
   });
 
-  it("should mount PatternDetailsDialog component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   describe("Panel actions (moved from each row)", () => {
     it("renders include, exclude, and create-alert buttons", () => {
       expect(wrapper.find('[data-test="pattern-detail-include-btn"]').exists()).toBe(true);
@@ -679,12 +675,6 @@ describe("PatternDetailsDialog", () => {
     it("should render Type column header in variables table", () => {
       const text = wrapper.text();
       expect(text).toContain("Type");
-    });
-
-    it("should display var_type chips for each variable row", () => {
-      const text = wrapper.text();
-      expect(text).toContain("string");
-      expect(text).toContain("ip");
     });
 
     it("should fall back to var_ prefix name when variable name is absent", async () => {

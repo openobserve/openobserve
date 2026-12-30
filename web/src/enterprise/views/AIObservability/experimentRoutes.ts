@@ -66,6 +66,21 @@ export function aiExperimentCompareRoute(
   };
 }
 
+/** The score config list, or one config's edit dialog when `scoreConfigId` is given. */
+export function aiScoreConfigsRoute(
+  orgIdentifier: string,
+  scoreConfigId?: string,
+): RouteLocationRaw {
+  return {
+    name: "aiEvaluations",
+    query: {
+      org_identifier: orgIdentifier,
+      tab: "scoreConfigs",
+      ...(scoreConfigId ? { action: "update", id: scoreConfigId } : {}),
+    },
+  };
+}
+
 /**
  * The create form. `datasetId` preselects the dataset the user came from;
  * `cloneOf` opens it as an editable copy of that run, dataset already pinned.

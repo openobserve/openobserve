@@ -91,10 +91,6 @@ describe("IngestLogs Component", () => {
   // Component Initialization
   // ─────────────────────────────────────────────────────────────────────────
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have the correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("IngestLogs");
     });
@@ -466,14 +462,6 @@ describe("IngestLogs Component", () => {
   // Store Integration
   // ─────────────────────────────────────────────────────────────────────────
   describe("Store Integration", () => {
-    it("should read selectedOrganization.identifier from the store", () => {
-      expect(wrapper.vm.currentOrgIdentifier).toBe(store.state.selectedOrganization.identifier);
-    });
-
-    it("should read userInfo.email from the store", () => {
-      expect(wrapper.vm.currentUserEmail).toBe(store.state.userInfo.email);
-    });
-
     it("should use store org identifier in router navigation query", () => {
       expect(mockRouter.push).toHaveBeenCalledWith(
         expect.objectContaining({

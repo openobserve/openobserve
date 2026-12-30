@@ -1,8 +1,8 @@
 # Security review
 
 You are reviewing work you have never seen, for security only. Review the change named under "Where"
-in the brief below. Read `AGENTS.md` in the repository root first; its deployment facts describe how this
-code runs. Do not edit any file.
+in the brief below. Read `AGENTS.md` and `.agents/rules/deployment.md` in the repository root first; the
+deployment facts describe how this code runs. Do not edit any file.
 
 Report only exploits that would realistically work against the code as deployed: a multi-tenant
 service where every org is a tenant, reached through its HTTP and gRPC APIs. The threat model stops at

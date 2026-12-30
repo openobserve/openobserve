@@ -378,9 +378,6 @@ const remoteTasksService = {
     payload: RemoteTaskPayload,
   ): Promise<RemoteTask> => (await http().put(`/api/${orgId}/tasks/${entityId}`, payload)).data,
 
-  getDraft: async (orgId: string, entityId: string): Promise<RemoteTask> =>
-    (await http().get(`/api/${orgId}/tasks/${entityId}/draft`)).data,
-
   discardDraft: async (orgId: string, entityId: string): Promise<void> => {
     await http().delete(`/api/${orgId}/tasks/${entityId}/draft`);
   },

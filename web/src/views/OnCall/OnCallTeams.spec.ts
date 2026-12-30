@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import type { ComponentPublicInstance } from "vue";
+import { defineComponent, type ComponentPublicInstance } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __resetOnCallRoutingConfig } from "@/composables/useOnCallRoutingConfig";
@@ -27,6 +27,7 @@ import { orgUsersQuery } from "@/services/users.queries";
 import { ok } from "@/test/unit/helpers/mockService";
 import store from "@/test/unit/helpers/store";
 import OnCallTeams from "@/views/OnCall/OnCallTeams.vue";
+import { resetOnCallPermissions, useOnCallPermissions } from "@/composables/useOnCallPermissions";
 import {
   readEditorDraft,
   writeEditorDraft,
@@ -222,6 +223,28 @@ describe("OnCallTeams", () => {
       expect(replace).toHaveBeenCalledWith(
         expect.objectContaining({ query: { org_identifier: "default" } }),
       );
+    });
+
+    it("leaves the form closed, still stripping the parameter, once configuring was denied", async () => {
+      service.listTeams.mockResolvedValue(ok([]));
+      mount(
+        defineComponent({
+          setup: () =>
+            useOnCallPermissions().noteConfigurationDenied({ response: { status: 403 } }),
+          render: () => null,
+        }),
+        { global: { plugins: [store] } },
+      );
+      routeQuery.action = "add";
+      try {
+        const wrapper = mount(OnCallTeams, { global: { plugins: [i18n, store], stubs } });
+        await flushPromises();
+
+        expect(wrapper.findComponent({ name: "OnCallTeamForm" }).props("open")).toBe(false);
+        expect(replace).toHaveBeenCalled();
+      } finally {
+        resetOnCallPermissions();
+      }
     });
 
     it("leaves the form closed without it", async () => {

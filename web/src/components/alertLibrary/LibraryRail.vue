@@ -106,7 +106,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div class="min-h-0 flex-1 overflow-y-auto pb-3">
       <OEmptyState
-        v-if="visibleGroups.length === 0"
+        v-if="!loading && visibleGroups.length === 0"
         size="inline"
         class="px-2"
         illustration="no-results"
@@ -195,6 +195,8 @@ const props = defineProps<{
    * filters left the rail still narrowed by a term nobody had cleared.
    */
   search: string;
+  /** No catalog yet, so an empty list is not a failed match. */
+  loading?: boolean;
 }>();
 
 const emit = defineEmits<{

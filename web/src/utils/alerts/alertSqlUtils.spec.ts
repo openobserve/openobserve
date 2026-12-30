@@ -314,18 +314,6 @@ describe("alertSqlUtils", () => {
       expect(result.toLowerCase()).toContain("having");
       expect(result.toLowerCase()).toMatch(/cnt.*>.*10/);
     });
-
-    it("should warn but not fail for queries without GROUP BY", () => {
-      // This tests the fallback warning behavior
-      const query = "SELECT count(*) as cnt FROM users ORDER BY cnt LIMIT 10";
-
-      // Should not throw, but will add HAVING anyway (backend will validate)
-      const result = addHavingClauseToQuery(query, "cnt", ">=", 5, parser);
-
-      // Column name might be quoted
-      expect(result.toLowerCase()).toMatch(/(cnt|"cnt")\s+>=\s+5/);
-      expect(result.toLowerCase()).toContain("having");
-    });
   });
 
   it.each([

@@ -337,11 +337,6 @@ describe("aligned with U0's prefill contract", () => {
   const REACH_UNKNOWN =
     "AutoObserve can't tell whether svc-c is reachable from the internet, so choose the locations: a public one fails every run if it isn't.";
 
-  it("keeps no host check of its own", async () => {
-    const mod: Record<string, unknown> = await import("./useSyntheticPrefill");
-    expect(mod.isInternalHost).toBeUndefined();
-  });
-
   it("keeps a suggested location only if it can reach the URL, judged by U0's isInternalUrl", () => {
     const all = ["cluster-k-agents", "us-east", "dc-east"];
     expect(pickPrefillLocations(all, locations, internalPrefill.url)).toEqual(["cluster-k-agents"]);

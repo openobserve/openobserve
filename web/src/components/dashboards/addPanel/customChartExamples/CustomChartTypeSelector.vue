@@ -59,12 +59,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div class="mb-3 text-sm font-bold font-medium">
             {{ t("dashboard.customChartTypeSelector.chartTypes") }}
           </div>
-          <ul class="m-0 flex list-none flex-col p-0">
+          <ul role="group" class="m-0 flex list-none flex-col p-0">
             <li
               v-for="(category, index) in chartCategories"
               :key="index"
               @click="scrollToCategory(category.chartLabelKey)"
-              class="rounded-default mb-1 flex cursor-pointer items-center px-3 py-2 transition-all duration-200"
+              role="button"
+              tabindex="0"
+              :aria-pressed="selectedCategory === category.chartLabelKey"
+              @keydown.enter.prevent="scrollToCategory(category.chartLabelKey)"
+              @keydown.space.prevent="scrollToCategory(category.chartLabelKey)"
+              class="focus-visible:ring-focus-ring-accent rounded-default mb-1 flex cursor-pointer items-center px-3 py-2 transition-all duration-200 focus-visible:ring-2 focus-visible:ring-inset"
               :class="
                 selectedCategory === category.chartLabelKey
                   ? 'bg-theme-accent text-text-inverse font-semibold'

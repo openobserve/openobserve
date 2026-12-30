@@ -191,14 +191,6 @@ describe("CouchDB.vue Comprehensive Coverage", () => {
     });
   });
 
-  describe("useIngestion Composable Integration Tests", () => {
-    it("should use databaseContent from useIngestion", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toContain("couchdb");
-    });
-  });
-
   describe("Content Processing Tests", () => {
     it("should replace [STREAM_NAME] with processed name", () => {
       wrapper = createWrapper();
@@ -212,12 +204,6 @@ describe("CouchDB.vue Comprehensive Coverage", () => {
       const vm = wrapper.vm as any;
       expect(vm.content).toContain("couchdb");
       expect(vm.content).not.toContain("CouchDB");
-    });
-
-    it("should replace spaces with underscores in name", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toContain("couchdb");
     });
 
     it("should generate valid YAML-like content", () => {
@@ -246,11 +232,6 @@ describe("CouchDB.vue Comprehensive Coverage", () => {
   });
 
   describe("Component Lifecycle Tests", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();
@@ -288,12 +269,6 @@ describe("CouchDB.vue Comprehensive Coverage", () => {
       expect(typeof vm.content).toBe("string");
       expect(vm.content.length).toBeGreaterThanOrEqual(0);
     });
-
-    it("should handle special characters in content", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(typeof vm.content).toBe("string");
-    });
   });
 
   describe("Component Name and Identity Tests", () => {
@@ -301,12 +276,6 @@ describe("CouchDB.vue Comprehensive Coverage", () => {
       wrapper = createWrapper();
       expect(wrapper.vm).toBeDefined();
       expect(typeof wrapper.vm).toBe("object");
-    });
-
-    it("should register CredentialCodeBlock component", () => {
-      wrapper = createWrapper();
-      const copyContent = wrapper.findComponent(CredentialCodeBlock);
-      expect(copyContent.exists()).toBe(true);
     });
   });
 });

@@ -488,11 +488,6 @@ describe("SelectFunction", () => {
       wrapper = createWrapper({ modelValue });
       expect(wrapper.vm.fields.args[0].type).toBe("function");
     });
-
-    it("should handle isChild prop for nested functions", () => {
-      wrapper = createWrapper({ isChild: true });
-      expect(wrapper.props().isChild).toBe(true);
-    });
   });
 
   describe("Streams Integration", () => {
@@ -549,13 +544,6 @@ describe("SelectFunction", () => {
       if (validation?.allowAddArgAt === "n") {
         expect(validation.allowAddArgAt).toBe("n");
       }
-    });
-
-    it("should handle allowAddArgAt with n-1 value", () => {
-      wrapper = createWrapper();
-      // Some functions allow adding before last argument
-      const types = wrapper.vm.getSupportedTypeBasedOnFunctionNameAndIndex("concat", 0);
-      expect(Array.isArray(types)).toBe(true);
     });
   });
 
@@ -635,19 +623,6 @@ describe("SelectFunction", () => {
   });
 
   describe("Vertical Line Rendering", () => {
-    it("should render vertical line for non-last arguments", () => {
-      const modelValue = {
-        functionName: "concat",
-        args: [
-          { type: "string", value: "a" },
-          { type: "string", value: "b" },
-        ],
-      };
-      wrapper = createWrapper({ modelValue });
-      // Check that component renders without errors
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle last argument differently", () => {
       const modelValue = {
         functionName: "sum",

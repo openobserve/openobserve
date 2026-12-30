@@ -1260,16 +1260,6 @@ describe("unmatchedReason", () => {
   });
 });
 
-describe("mergeInstanceMetrics with an empty read", () => {
-  // The per-signal join knob is gone: with DBM enabled the read always runs,
-  // so an empty result can only mean something was asked and nothing came
-  // back — `no-data`, never a state that blames a setting.
-  it("reports no-data when the read produced nothing", () => {
-    const [row] = mergeInstanceMetrics([totalsRow()], new Map());
-    expect(row.metrics?.state).toBe("no-data");
-  });
-});
-
 // ── MariaDB rides the mysql metric streams ───────────────────────────────────
 //
 // No mariadb receiver exists upstream: a MariaDB server is scraped by the

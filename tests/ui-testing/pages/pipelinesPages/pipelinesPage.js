@@ -5,6 +5,7 @@ const { expect } = require('@playwright/test')
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const fetch = require('node-fetch');
 const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
+const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
 const { gotoWithAlpha1Reauth } = require('../../playwright-tests/utils/reauth-alpha1.js');
 import { openNavFlyoutChild } from '../commonActions.js';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
@@ -4582,6 +4583,36 @@ export class PipelinesPage {
             this.saveFromJsonEditor(),
         ]);
         return update;
+    }
+
+    get editorBody() {
+        return this.page.locator('[data-test="pipeline-editor-body"]');
+    }
+
+    /** Opens a saved pipeline's edit URL with the list call that loads it held; resolves once that call is parked. */
+    async openEditorHoldingLoad(pipelineName) {
+        const org = getOrgIdentifier();
+        const listed = await this.page.request.get(`${process.env.ZO_BASE_URL}/api/${org}/pipelines`, { headers: getAuthHeaders() });
+        const saved = (await listed.json()).list.find((p) => p.name === pipelineName);
+        expect(saved, `pipeline ${pipelineName} must exist`).toBeTruthy();
+        const hold = await holdGet(this.page, new RegExp(`/api/${org}/pipelines(\\?.*)?$`));
+        await this.page.goto(`/web/pipeline/pipelines/edit?id=${saved.pipeline_id}&org_identifier=${org}`);
+        await hold.requested;
+        return hold;
+    }
+
+    async expectEditorLocked() {
+        await expect(this.editorBody).toHaveAttribute('inert', '');
+        await expect(this.editorBody).toHaveAttribute('aria-busy', 'true');
+        await expect(this.savePipelineButton).toHaveAttribute('aria-busy', 'true');
+        await expect(this.page.locator('[data-test="pipeline-json-edit-btn"]')).toBeDisabled();
+    }
+
+    async expectEditorUnlocked() {
+        await expect(this.editorBody).not.toHaveAttribute('inert');
+        await expect(this.editorBody).not.toHaveAttribute('aria-busy');
+        await expect(this.savePipelineButton).not.toHaveAttribute('aria-busy');
+        await expect(this.page.locator('[data-test="pipeline-json-edit-btn"]')).toBeEnabled();
     }
 
     errorToast(text) {

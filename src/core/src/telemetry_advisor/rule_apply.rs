@@ -70,7 +70,7 @@ use crate::{authz::WriteCheck, common::meta::http::HttpResponse as MetaHttpRespo
 /// An apply is cut off well before its pending row turns stale, so no live write outlasts that row.
 const APPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 /// Collectors do not share a counter's state, so each would write its own part of the total.
-const MANY_COLLECTORS: &str = "more than one collector runs this configuration, and each would write its own part of a merged counter to the same series";
+const MANY_COLLECTORS: &str = "more than one collector runs this configuration, and each would write its own part of a merged counter to the same series; point these collectors at one gateway and merge in the gateway's configuration";
 const _: () = assert!(APPLY_TIMEOUT.as_secs() * 1_000_000 * 4 <= PENDING_STALE_MICROS as u64);
 
 /// The caller's grants on the features the Advisor writes to, checked by the route.

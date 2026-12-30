@@ -26,7 +26,6 @@ import {
   LEDGER,
   MACHINE_ALERT,
   PROBLEMS,
-  SCENARIOS,
   STALLED,
   chartPoints,
   confidenceBand,
@@ -50,7 +49,7 @@ import {
 } from "@/components/autoobserve/mock/data/facts";
 
 export type { Scenario };
-export { DEMO_DATE, SCENARIOS };
+export { DEMO_DATE };
 
 export type Severity = "p1" | "p2" | "p3" | "p4";
 export type IssueStatus = "open" | "acknowledged" | "resolved";
@@ -474,8 +473,8 @@ const durationOf = (fact: ProblemFact, t: TranslateFn, fixed: boolean): I18nText
   const count = minutesOf(fact, fixed);
   if (count === undefined) return undefined;
   return fact.resolvedIn
-    ? t("autoobserve.analysis.lasted", { count })
-    : t("autoobserve.analysis.soFar", { count });
+    ? t("autoobserve.analysis.lasted", { duration: raw(`${count} min`) })
+    : t("autoobserve.analysis.soFar", { duration: raw(`${count} min`) });
 };
 
 const analysisFor = (fact: ProblemFact, t: TranslateFn, fixed: boolean): Analysis => ({

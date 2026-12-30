@@ -115,11 +115,6 @@ describe("QueryEditor", () => {
   });
 
   describe("initial render", () => {
-    it("should render without errors", () => {
-      wrapper = mountQueryEditor();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the CodeQueryEditor stub", () => {
       wrapper = mountQueryEditor();
       expect(wrapper.find('[data-test="code-query-editor"]').exists()).toBe(true);

@@ -64,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OSearchInput
               v-model="search"
               :debounce="SEARCH_DEBOUNCE_MS"
-              class="min-w-0 flex-1 max-md:min-w-40"
+              class="min-w-0 flex-1 max-md:min-w-32"
               :placeholder="t('settings.userManagementPage.searchPlaceholder')"
               data-test="user-management-search-input"
             />
@@ -441,5 +441,5 @@ onMounted(() => {
   analytics.track("user_management_opened");
 });
 
-defineExpose({ rows, page, search, orgFilter, refresh, toggleBlocked, openDetail });
+defineExpose({ rows, page, search, orgFilter, refresh });
 </script>

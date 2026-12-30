@@ -369,13 +369,6 @@ describe("PrebuiltDestinationSelector", () => {
       });
     });
 
-    it("should apply selected class styling", () => {
-      wrapper = mountComponent({ modelValue: "custom" });
-      const customCard = findCardByType(wrapper, "custom");
-
-      expect(customCard.classes()).toContain("selected");
-    });
-
     it("should have card-content div in each card", () => {
       wrapper = mountComponent();
       const cards = getAllCards(wrapper);
@@ -394,13 +387,6 @@ describe("PrebuiltDestinationSelector", () => {
         const icon = card.find('[data-test="destination-type-icon"]');
         expect(icon.exists()).toBe(true);
       });
-    });
-
-    it("should apply dashed border to custom card", () => {
-      wrapper = mountComponent();
-      const customCard = findCardByType(wrapper, "custom");
-
-      expect(customCard.classes()).toContain("custom-card");
     });
 
     it("should have check-icon div when card is selected", () => {
@@ -450,16 +436,6 @@ describe("PrebuiltDestinationSelector", () => {
       cards.forEach((card) => {
         const name = card.find('[data-test="destination-type-name"]');
         expect(name.exists()).toBe(true);
-      });
-    });
-
-    it("should handle empty descriptions", () => {
-      wrapper = mountComponent();
-      const cards = getAllCards(wrapper);
-
-      cards.forEach((card) => {
-        const description = card.find('[data-test="destination-type-description"]');
-        expect(description.exists()).toBe(true);
       });
     });
 

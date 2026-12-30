@@ -583,6 +583,24 @@ pub mod database {
         Ok(())
     }
 
+    /// [`store`] under a guarded table's `hold`; false when the fence moved and nothing landed.
+    pub async fn store_held(
+        hold: &crate::enrichment_table::write_lock::FenceHold,
+        table_name: &str,
+        data: &[Value],
+        created_at: i64,
+        replace: bool,
+    ) -> Result<bool> {
+        let payload = if data.is_empty() {
+            None
+        } else {
+            Some((serde_json::to_vec(data)?, created_at))
+        };
+        hold.write_rows(table_name, replace, payload)
+            .await
+            .map_err(|e| anyhow!("Failed to save enrichment data: {e}"))
+    }
+
     pub async fn delete(org_id: &str, table_name: &str) -> Result<()> {
         // Use existing enrichment table deletion
         db::enrichment_table::delete_enrichment_data_from_db(org_id, table_name)

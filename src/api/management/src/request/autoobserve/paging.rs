@@ -24,12 +24,15 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use config::meta::audit::AuditChange;
 use o2_enterprise::enterprise::autoobserve::{
-    api::ApiError, paging_settings, plugins::stream::StreamPager,
+    api::{ApiError, Deps},
+    paging_settings::{self, NonProductionSource, PagingPut},
+    plugins::stream::StreamPager,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{deployment_disabled, serve};
+use super::{deployment_disabled, failed, serve};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// The web shows `message` beside the disabled toggle and keys on `error`.
@@ -40,7 +43,9 @@ const UNKNOWN_TEAM_MESSAGE: &str = "There is no on-call team with this id in thi
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PagingBody {
-    pub page_on_stop: bool,
+    /// Left out, the saved switch is kept, so a list save never undoes another admin's toggle.
+    #[serde(default)]
+    pub page_on_stop: Option<bool>,
     /// Left out, the stored budget is kept; 0 is refused because `page_on_stop` is the off switch.
     #[serde(default)]
     pub pages_per_day: Option<NonZeroU32>,
@@ -50,6 +55,20 @@ pub struct PagingBody {
     /// Unacknowledged pages of one alert in a day before a snooze is proposed; left out, kept.
     #[serde(default)]
     pub snooze_after_pages: Option<u32>,
+    /// Sources whose stops, drops and rises never page; left out, kept; present, it replaces the
+    /// list.
+    #[serde(default)]
+    pub non_production_sources: Option<Vec<NonProductionSource>>,
+}
+
+impl PagingBody {
+    /// Whether the body sets a field that decides who is paged, as opposed to only the list.
+    fn sets_paging(&self) -> bool {
+        self.page_on_stop.is_some()
+            || self.pages_per_day.is_some()
+            || self.team_id.is_some()
+            || self.snooze_after_pages.is_some()
+    }
 }
 
 /// The setting as stored, with the paging team's name while that team exists.
@@ -87,23 +106,11 @@ pub async fn put_paging_settings(
     if query.as_deref().is_some_and(|q| !q.is_empty()) {
         return MetaHttpResponse::bad_request("a paging settings PUT takes no query string");
     }
-    let body: PagingBody = match serde_json::from_slice(&body) {
-        Ok(body) => body,
-        Err(e) => return MetaHttpResponse::bad_request(format!("invalid paging body: {e}")),
+    let (put, sets_paging) = match parse_put(&body) {
+        Ok(parsed) => parsed,
+        Err(refused) => return refused,
     };
-    if body
-        .snooze_after_pages
-        .is_some_and(|n| n < MIN_SNOOZE_AFTER_PAGES)
-    {
-        return MetaHttpResponse::bad_request(format!(
-            "invalid paging body: snooze_after_pages must be at least {MIN_SNOOZE_AFTER_PAGES}"
-        ));
-    }
-    let team = body
-        .team_id
-        .as_ref()
-        .map(|t| t.as_deref().map(str::trim).filter(|t| !t.is_empty()));
-    if let Some(Some(team_id)) = team {
+    if let Some(Some(team_id)) = put.team.as_ref().map(Option::as_deref) {
         match infra::table::oncall_teams::get(&org_id, team_id).await {
             Ok(Some(_)) => {}
             Ok(None) => return MetaHttpResponse::bad_request(UNKNOWN_TEAM_MESSAGE),
@@ -115,22 +122,78 @@ pub async fn put_paging_settings(
             }
         }
     }
-    if StreamPager::shipped().is_none() {
+    // A list-only save is kept while nothing pages: the list still decides which rows would page.
+    let available = StreamPager::shipped().is_some();
+    if sets_paging && !available {
         return unavailable();
     }
-    serve(|deps| async move {
-        let saved = paging_settings::put_paging(
-            &deps,
-            &org_id,
-            body.page_on_stop,
-            (body.pages_per_day, body.snooze_after_pages),
-            team,
-            true,
-        )
-        .await?;
-        with_team_name(&org_id, saved).await
-    })
-    .await
+    let deps = match Deps::live() {
+        Ok(deps) => deps,
+        Err(e) => return failed(&e),
+    };
+    match save(&deps, &org_id, put, available).await {
+        Ok((answer, change)) => change.attach(MetaHttpResponse::json(answer)),
+        Err(e) => failed(&e),
+    }
+}
+
+/// The save a body asks for and whether it sets a paging field, or the 400 refusing it.
+fn parse_put(body: &[u8]) -> Result<(PagingPut, bool), Response> {
+    let refuse = |why: &dyn std::fmt::Display| {
+        MetaHttpResponse::bad_request(format!("invalid paging body: {why}"))
+    };
+    let body: PagingBody = serde_json::from_slice(body).map_err(|e| refuse(&e))?;
+    if body
+        .snooze_after_pages
+        .is_some_and(|n| n < MIN_SNOOZE_AFTER_PAGES)
+    {
+        return Err(refuse(&format_args!(
+            "snooze_after_pages must be at least {MIN_SNOOZE_AFTER_PAGES}"
+        )));
+    }
+    let sets_paging = body.sets_paging();
+    let sources = body
+        .non_production_sources
+        .map(paging_settings::check_sources)
+        .transpose()
+        .map_err(|why| refuse(&why))?;
+    if !sets_paging && sources.is_none() {
+        return Err(refuse(&"it sets no field"));
+    }
+    let team = body
+        .team_id
+        .map(|t| t.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
+    let put = PagingPut {
+        page_on_stop: body.page_on_stop,
+        pages_per_day: body.pages_per_day,
+        snooze_after_pages: body.snooze_after_pages,
+        team,
+        non_production_sources: sources,
+    };
+    Ok((put, sets_paging))
+}
+
+/// The audit row carries the list before and after only when the save changed the list.
+async fn save(
+    deps: &Deps,
+    org_id: &str,
+    put: PagingPut,
+    available: bool,
+) -> Result<(PagingAnswer, AuditChange), ApiError> {
+    let saved = paging_settings::put_paging(deps, org_id, put, available).await?;
+    let after = &saved.view.non_production_sources;
+    // `replaced` comes from the attempt that wrote, so a save racing this one never blurs `before`.
+    let change = if saved.replaced == *after {
+        AuditChange::default()
+    } else {
+        AuditChange {
+            before: Some(serde_json::json!({ "non_production_sources": saved.replaced })),
+            after: Some(serde_json::json!({ "non_production_sources": after })),
+            ..Default::default()
+        }
+    }
+    .if_changed(saved.written);
+    Ok((with_team_name(org_id, saved.view).await?, change))
 }
 
 /// A failed read errs, because a missing `team_name` tells the caller the team was deleted.
@@ -189,25 +252,55 @@ mod tests {
         (status, String::from_utf8(body.to_vec()).unwrap())
     }
 
+    fn entry(by: &str, value: &str) -> String {
+        serde_json::json!({ "by": by, "value": value }).to_string()
+    }
+
+    fn sources(entries: &[String]) -> String {
+        format!(r#"{{"non_production_sources":[{}]}}"#, entries.join(","))
+    }
+
     #[tokio::test]
     async fn a_put_refuses_a_bad_body_or_a_query_before_the_engine_is_asked() {
         super::super::tests::ENGINE_ON.with(|on| on.set(Some(true)));
         let uri = "/v2/o/autoobserve/settings/paging";
-        for body in [
-            "",
-            "{}",
-            r#"{"page_on_stop":"yes"}"#,
-            r#"{"page_on_stop":true,"x":1}"#,
-            r#"{"page_on_stop":true,"pages_per_day":0}"#,
-            r#"{"page_on_stop":true,"pages_per_day":-1}"#,
-            r#"{"page_on_stop":true,"pages_per_day":"1"}"#,
-            r#"{"page_on_stop":true,"team_id":5}"#,
-            r#"{"page_on_stop":true,"snooze_after_pages":1}"#,
-            r#"{"page_on_stop":true,"snooze_after_pages":-3}"#,
+        let many: Vec<String> = (0..101)
+            .map(|i| entry("namespace", &format!("ns-{i}")))
+            .collect();
+        for (body, why) in [
+            (String::new(), ""),
+            ("{}".into(), "it sets no field"),
+            (r#"{"page_on_stop":"yes"}"#.into(), ""),
+            (r#"{"page_on_stop":true,"x":1}"#.into(), ""),
+            (r#"{"page_on_stop":true,"pages_per_day":0}"#.into(), ""),
+            (r#"{"page_on_stop":true,"pages_per_day":-1}"#.into(), ""),
+            (r#"{"page_on_stop":true,"pages_per_day":"1"}"#.into(), ""),
+            (r#"{"page_on_stop":true,"team_id":5}"#.into(), ""),
+            (r#"{"page_on_stop":true,"snooze_after_pages":1}"#.into(), ""),
+            (
+                r#"{"page_on_stop":true,"snooze_after_pages":-3}"#.into(),
+                "",
+            ),
+            (r#"{"non_production_sources":"dev"}"#.into(), ""),
+            (sources(&[entry("service", "api")]), "unknown variant"),
+            (
+                sources(&[entry("namespace", "  ")]),
+                "a source needs a value",
+            ),
+            (
+                sources(&[entry("workload", &"w".repeat(257))]),
+                "a source value is longer than 256 characters",
+            ),
+            (
+                sources(&[entry("stream_prefix", "om")]),
+                "a stream name prefix needs at least 3 characters",
+            ),
+            (sources(&many), "at most 100 sources can be listed"),
         ] {
-            let (status, text) = send("PUT", uri, body).await;
+            let (status, text) = send("PUT", uri, &body).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {text}");
-            assert!(text.contains("invalid paging body"), "{body}: {text}");
+            let want = format!("invalid paging body: {why}");
+            assert!(text.contains(&want), "{body}: {text}");
         }
         let (status, _) = send("PUT", &format!("{uri}?x=1"), r#"{"page_on_stop":true}"#).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -224,6 +317,14 @@ mod tests {
                 "message": "Paging is turned off for this deployment."
             })
         );
+        let listed = sources(&[entry("namespace", "dev")]);
+        let (status, text) = send("PUT", uri, &listed).await;
+        assert!(
+            !matches!(status, StatusCode::CONFLICT | StatusCode::BAD_REQUEST),
+            "a list-only save passes while nothing pages: {status} {text}"
+        );
+        let with_switch = r#"{"page_on_stop":false,"non_production_sources":[]}"#;
+        assert_eq!(send("PUT", uri, with_switch).await.0, StatusCode::CONFLICT);
         super::super::tests::ENGINE_ON.with(|on| on.set(Some(false)));
         for method in ["GET", "PUT"] {
             let (status, _) = send(method, uri, r#"{"page_on_stop":true}"#).await;
@@ -272,5 +373,55 @@ mod tests {
                 assert!(text.contains("no on-call team"), "{body}: {text}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_list_save_while_nothing_pages_is_stored_and_audited_only_when_it_changes() {
+        use std::sync::Arc;
+
+        use o2_enterprise::enterprise::autoobserve::marks::TableKvReader;
+
+        crate::request::security::tests::meta_store().await;
+        let deps = Deps {
+            ports: Arc::new(openobserve_core::autoobserve::ports::ports()),
+            kv: Arc::new(TableKvReader),
+            heartbeat: Default::default(),
+            source_suggestions: false,
+            learning: None,
+        };
+        let org = format!("o{}", config::ider::generate().to_lowercase());
+        let body = sources(&[entry("namespace", " dev "), entry("namespace", "dev")]);
+        let Ok((put, false)) = parse_put(body.as_bytes()) else {
+            panic!("a list-only body is a save that sets no paging field");
+        };
+        let (answer, change) = save(&deps, &org, put.clone(), false).await.unwrap();
+        let list = serde_json::json!([{ "by": "namespace", "value": "dev" }]);
+        assert_eq!(
+            serde_json::to_value(&answer.setting.non_production_sources).unwrap(),
+            list
+        );
+        assert!(!answer.setting.available && !answer.setting.page_on_stop);
+        let before = serde_json::json!({ "non_production_sources": [] });
+        let after = serde_json::json!({ "non_production_sources": list });
+        assert_eq!(
+            (change.before, change.after, change.unchanged),
+            (Some(before), Some(after), false)
+        );
+        let (_, again) = save(&deps, &org, put.clone(), false).await.unwrap();
+        assert_eq!(again, AuditChange::default().if_changed(false));
+        let other = PagingPut {
+            non_production_sources: Some(vec![NonProductionSource {
+                by: paging_settings::SourceBy::Namespace,
+                value: "qa".into(),
+            }]),
+            ..Default::default()
+        };
+        paging_settings::put_paging(&deps, &org, other, false)
+            .await
+            .unwrap();
+        let (_, over) = save(&deps, &org, put, false).await.unwrap();
+        let replaced =
+            serde_json::json!({ "non_production_sources": [{ "by": "namespace", "value": "qa" }] });
+        assert_eq!((over.before, over.unchanged), (Some(replaced), false));
     }
 }

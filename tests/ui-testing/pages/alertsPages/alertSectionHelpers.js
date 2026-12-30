@@ -56,7 +56,7 @@ export async function waitForAlertForm(page) {
     await expect(page.locator(ALERT_FORM.sections)).toBeVisible({ timeout: 30000 });
 }
 
-/** The list's Add button opens a starter menu; "The form" row is the only path into the blank editor. */
+/** The list's Add button opens a starter menu; "Create from scratch" row is the only path into the blank editor. */
 export async function openNewAlertForm(page) {
     const add = page.locator(ALERT_FORM.addButton);
     await expect(add).toBeEnabled({ timeout: 30000 });

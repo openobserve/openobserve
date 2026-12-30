@@ -560,7 +560,11 @@ async function save(value: InsightsFormValues): Promise<void> {
           </div>
         </SlackInsightsRow>
 
-        <SlackInsightsRow :label="t('slackApp.insights.digestTime')" :help="help.digest">
+        <SlackInsightsRow
+          :label="t('slackApp.insights.digestTime')"
+          :help="help.digest"
+          data-field="slack_digest_time"
+        >
           <span class="text-input-label-text text-compact font-medium">{{
             t("slackApp.insights.timeAndZone")
           }}</span>
@@ -587,7 +591,11 @@ async function save(value: InsightsFormValues): Promise<void> {
           </div>
         </SlackInsightsRow>
 
-        <SlackInsightsRow :label="t('slackApp.insights.trial')" :help="help.trial">
+        <SlackInsightsRow
+          :label="t('slackApp.insights.trial')"
+          :help="help.trial"
+          data-field="slack_post_trial"
+        >
           <div class="flex items-center gap-2" data-test="slack-insights-trial">
             <OFormSwitch
               name="post_trial_findings"
@@ -604,7 +612,11 @@ async function save(value: InsightsFormValues): Promise<void> {
           </div>
         </SlackInsightsRow>
 
-        <SlackInsightsRow :label="t('slackApp.insights.allow')" :help="help.allow">
+        <SlackInsightsRow
+          :label="t('slackApp.insights.allow')"
+          :help="help.allow"
+          data-field="slack_allow_changes"
+        >
           <div class="flex items-center gap-2" data-test="slack-insights-allow">
             <OFormSwitch
               name="allow_changes_from_slack"
@@ -626,7 +638,7 @@ async function save(value: InsightsFormValues): Promise<void> {
           class="border-border-default flex min-h-16 items-center justify-between gap-4 border-t px-4 py-3 max-md:flex-wrap"
         >
           <div
-            class="text-text-secondary text-compact flex min-h-10 flex-1 items-center max-md:basis-full"
+            class="text-text-secondary text-compact flex min-h-10 flex-1 items-center max-md:not-empty:basis-full"
             aria-live="polite"
             data-test="slack-insights-status"
           >

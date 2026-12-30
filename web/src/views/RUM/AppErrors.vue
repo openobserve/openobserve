@@ -21,9 +21,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="bg-card-glass-bg border-border-default px-page-edge border-b py-1.5"
         data-drawer-anchor="rum-errors-toolbar"
       >
-        <div class="flex items-start gap-1 max-md:flex-wrap">
+        <div class="flex items-start gap-1 max-lg:flex-wrap @max-4xl/page:flex-wrap">
           <!-- Query editor (flex-grow to fill available space) -->
-          <div class="relative min-w-0 flex-1 max-md:basis-full">
+          <div
+            class="relative min-w-0 flex-1 max-md:min-w-[calc(100%-2.5rem)] md:max-lg:basis-full md:@max-4xl/page:basis-full"
+          >
             <QueryEditor
               ref="errorQueryEditorRef"
               editor-id="rum-errors-query-editor"
@@ -55,7 +57,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <!-- Controls on the right -->
-          <div class="flex shrink-0 items-start gap-1 max-md:w-full max-md:flex-wrap">
+          <div
+            class="flex shrink-0 items-start gap-1 max-md:contents md:max-lg:ms-auto md:@max-4xl/page:ms-auto"
+          >
             <OButton
               variant="outline"
               size="icon-toolbar"
@@ -70,6 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <DateTime
               auto-apply
               menu-align="end"
+              class="max-md:[&_.date-time-label]:hidden"
               :default-type="errorTrackingState.data.datetime?.valueType"
               :default-absolute-time="{
                 startTime: errorTrackingState.data.datetime.startTime,
@@ -149,10 +154,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- Errors-over-time chart + KPI summary -->
           <!-- Stacked < lg the grid must size itself, or it overflows into the filter bar below. -->
           <div
-            class="px-page-edge grid shrink-0 grid-cols-1 gap-2 pt-1.5 max-lg:auto-rows-min lg:h-44 lg:grid-cols-5"
+            class="px-page-edge grid shrink-0 grid-cols-1 gap-2 pt-1.5 max-lg:auto-rows-min lg:h-44 lg:grid-cols-5 lg:@max-4xl/page:h-auto lg:@max-4xl/page:auto-rows-min lg:@max-4xl/page:grid-cols-1"
           >
             <ErrorsOverTimeChart
-              class="max-lg:min-h-40 lg:col-span-3"
+              class="max-lg:min-h-40 max-md:min-h-32 lg:col-span-3 lg:@max-4xl/page:col-span-1 lg:@max-4xl/page:min-h-40"
               :buckets="chartSeries"
               :markers="deployMarkerList"
               :spike-factor="deploySpikeFactor"
@@ -161,7 +166,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @compare="compareMarker"
               @retry="runQuery"
             />
-            <ErrorsKpiCards class="lg:col-span-2" :kpis="kpis" :loading="isLoadingKpis" />
+            <ErrorsKpiCards
+              class="lg:col-span-2 lg:@max-4xl/page:col-span-1"
+              :kpis="kpis"
+              :loading="isLoadingKpis"
+            />
           </div>
 
           <!-- Status / type / service filters -->

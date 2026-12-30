@@ -303,7 +303,6 @@ export default defineComponent({
     };
 
     return {
-      raw,
       t,
       store,
       factor,

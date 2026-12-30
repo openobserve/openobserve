@@ -28,10 +28,6 @@ describe("AppTabs", () => {
     }
   });
 
-  it("should mount AppTabs component", () => {
-    expect(wrapper).toBeTruthy();
-  });
-
   it("should render all non-hidden tabs", () => {
     const tabs = wrapper.findAll('[data-test^="tab-"]');
     expect(tabs).toHaveLength(4); // tab4 has hide: true, filtered by visibleTabs

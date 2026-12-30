@@ -111,7 +111,7 @@ function removeHeader(index: number) {
       </h3>
     </div>
     <div class="flex flex-col gap-4 px-3 py-2">
-      <div class="flex items-end gap-2">
+      <div class="flex items-start gap-2">
         <OSelect
           v-model="method"
           :label="t('synthetics.protocolConfig.http.method')"
@@ -124,6 +124,8 @@ function removeHeader(index: number) {
           type="number"
           :label="t('synthetics.protocolConfig.timeoutMs')"
           width="sm"
+          :error="!!validationErrors?.['http.timeout_ms']"
+          :error-message="raw(validationErrors?.['http.timeout_ms'])"
           data-test="synthetics-check-http-timeout-input"
         />
       </div>
@@ -144,9 +146,9 @@ function removeHeader(index: number) {
 
       <!-- Headers -->
       <div>
-        <label class="text-text-body mb-1 block text-sm font-medium">{{
+        <span class="text-text-body mb-1 block text-sm font-medium">{{
           t("synthetics.protocolConfig.http.headers")
-        }}</label>
+        }}</span>
         <div v-for="(h, i) in cfg.headers" :key="i" class="mb-2 flex items-center gap-2">
           <div class="min-w-0 flex-1">
             <OInput
@@ -206,9 +208,9 @@ function removeHeader(index: number) {
 
       <!-- Assertions -->
       <div>
-        <label class="text-text-body mb-1 block text-sm font-medium">{{
+        <span class="text-text-body mb-1 block text-sm font-medium">{{
           t("synthetics.protocolConfig.http.assertions")
-        }}</label>
+        }}</span>
         <FilterBuilder
           profile="synthetics"
           :model-value="cfg.assertions"

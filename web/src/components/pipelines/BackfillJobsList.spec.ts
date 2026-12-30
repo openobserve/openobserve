@@ -148,12 +148,6 @@ describe("BackfillJobsList – mount and structure", () => {
     vi.mocked(backfillService.listBackfillJobs).mockResolvedValue([]);
   });
 
-  it("mounts without errors", async () => {
-    const wrapper = createWrapper();
-    await flushPromises();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders data-test='backfill-jobs-list-page'", async () => {
     const wrapper = createWrapper();
     await flushPromises();
