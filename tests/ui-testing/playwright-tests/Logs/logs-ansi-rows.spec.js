@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
-const { ingestRows, deleteStreamOrFail } = require('../utils/auto-run-helpers.js');
+const { ingestRows, deleteStreamOrFail, waitForSearchable } = require('../utils/auto-run-helpers.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
 const PageManager = require('../../pages/page-manager.js');
 const { LogsAnsiRowsPage } = require('../../pages/logsPages/logsAnsiRowsPage.js');
@@ -30,12 +30,9 @@ test.describe.configure({ mode: 'serial' });
 
 test.describe('Logs rows render ANSI colour codes', { tag: ['@all', '@logs', '@logsAnsiRows'] }, () => {
   test.beforeAll(async ({ request }) => {
-    await ingestRows(
-      request,
-      ORG,
-      STREAM,
-      LogsAnsiRowsPage.buildRows({ baseUs: (Date.now() - 10 * 60 * 1000) * 1000, service: SERVICE }),
-    );
+    const rows = LogsAnsiRowsPage.buildRows({ baseUs: (Date.now() - 10 * 60 * 1000) * 1000, service: SERVICE });
+    await ingestRows(request, ORG, STREAM, rows);
+    await waitForSearchable(request, ORG, STREAM, rows.length);
   });
 
   test.afterAll(async ({ request }) => {
