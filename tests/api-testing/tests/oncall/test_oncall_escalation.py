@@ -244,7 +244,8 @@ def test_a_ladder_with_nowhere_left_to_go_reports_exhausted(
     perfectly correct.
     """
     page_id = ladders["dead"]["page"]["id"]
-    progress = oncall.wait_for_exhausted(page_id)
+    # A lost step is tried four times over 3.5 minutes before the ladder has nowhere left to go.
+    progress = oncall.wait_for_exhausted(page_id, timeout=300.0)
 
     assert progress.get("exhausted") is True
     assert progress.get("next_targets") == [], "nobody is left to wake"
