@@ -31,6 +31,7 @@ export const OCSF_CLASSES: OcsfClass[] = [
   { uid: 201001, name: "Registry Key Activity", category: 1 },
   { uid: 201002, name: "Registry Value Activity", category: 1 },
   { uid: 2001, name: "Security Finding", category: 2 },
+  { uid: 2002, name: "Vulnerability Finding", category: 2 },
   { uid: 2004, name: "Detection Finding", category: 2 },
   { uid: 3001, name: "Account Change", category: 3 },
   { uid: 3002, name: "Authentication", category: 3 },
@@ -43,6 +44,7 @@ export const OCSF_CLASSES: OcsfClass[] = [
   { uid: 4009, name: "Email Activity", category: 4 },
   { uid: 6003, name: "API Activity", category: 6 },
   { uid: 6004, name: "Web Resource Access Activity", category: 6 },
+  { uid: 6007, name: "Scan Activity", category: 6 },
 ];
 
 const CLASS_BY_UID = new Map(OCSF_CLASSES.map((c) => [c.uid, c]));
