@@ -432,6 +432,7 @@
       "logsRefreshCacheDropdown.spec.js",
       "logsSavedFunctionOverwrite.spec.js",
       "logsSearchCancelled.spec.js",
+      "logsRowsNotShown.spec.js",
       "logsVisualizePersistence.spec.js",
       "logspage.spec.js",
       "logsquickmode.spec.js",
