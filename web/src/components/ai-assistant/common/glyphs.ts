@@ -45,6 +45,7 @@ export const assistantGlyph = {
   back: "arrow-back",
   close: "close",
   history: "history",
+  memory: "psychology",
   newChat: "add",
   share: "share",
   shared: "link",

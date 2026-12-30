@@ -122,7 +122,7 @@ describe("SharedOAuthAppsTab", () => {
     expect(hint).toContain("any vendor listed here at its default address");
     expect(hint).toContain("even before that vendor's app is set up");
     expect(hint).toContain("A custom address may still use its own app");
-    expect(hint).toContain("Connected toolsets keep working");
+    expect(hint).toContain("Connected integrations keep working");
     expect(w.text()).toContain(hint);
   });
 

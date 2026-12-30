@@ -354,57 +354,19 @@ async fn read_stream(
     (stream, tally): (&str, &AtomicUsize),
 ) -> Result<Vec<(String, Value)>, String> {
     let left = rows_room(scope, tally)?;
-    let cols = columns_of(scope.org, stream).await?;
+    let cols = Columns::of(columns_of(scope.org, stream, StreamType::Traces).await?);
     let Some(sql) = query.sql(stream, &cols, left + 1) else {
         return Ok(Vec::new());
     };
     let window = (scope.windows.placement, left + 1);
-    let hits = match scope.reader {
-        Reader::Request => run_sql(scope.org, sql, window).await?,
-        Reader::Linker => run_sql_on_querier(scope.org, sql, window).await?,
-    };
+    let hits = run_sql(scope, (sql, StreamType::Traces), window).await?;
     charge(scope, (stream, tally), (&hits, left))?;
     Ok(hits.into_iter().map(|h| (stream.to_string(), h)).collect())
 }
 
-async fn columns_of(org: &str, stream: &str) -> Result<Columns, String> {
-    let schema = infra::schema::get(org, stream, StreamType::Traces)
-        .await
-        .map_err(|e| format!("schema of {stream} not read: {e}"))?;
-    Ok(Columns::of(|name| schema.field_with_name(name).is_ok()))
-}
-
-/// Runs one SQL over a trace stream on this node's querier role; a partial answer is a failure.
-async fn run_sql(
-    org: &str,
-    sql: String,
-    window: ((i64, i64), usize),
-) -> Result<Vec<Value>, String> {
-    let input = sql_input(org, sql, window, Reader::Request);
-    let response = search_service::search(input)
-        .await
-        .map_err(|e| format!("read failed: {e}"))?;
-    complete_hits(response)
-}
-
-/// Runs one SQL on a Background querier, as a partitioned search that returns inline and ends
-/// within the linker's timeout; a scheduler node has no querier of its own.
-async fn run_sql_on_querier(
-    org: &str,
-    sql: String,
-    window: ((i64, i64), usize),
-) -> Result<Vec<Value>, String> {
-    let input = sql_input(org, sql, window, Reader::Linker);
-    let response = search_service::grpc_search::grpc_search(input)
-        .await
-        .and_then(|output| output.into_response())
-        .map_err(|e| format!("read failed: {e}"))?;
-    complete_hits(response)
-}
-
 fn sql_input(
     org: &str,
-    sql: String,
+    (sql, stream_type): (String, StreamType),
     ((start, end), size): ((i64, i64), usize),
     reader: Reader,
 ) -> SearchInput {
@@ -418,7 +380,36 @@ fn sql_input(
             ..Default::default()
         });
     }
-    SearchInput::internal(config::ider::generate(), org, StreamType::Traces, req)
+    SearchInput::internal(config::ider::generate(), org, stream_type, req)
+}
+
+/// Whether a stream has a column; a stream that does not exist has none.
+pub(super) async fn columns_of(
+    org: &str,
+    stream: &str,
+    stream_type: StreamType,
+) -> Result<impl Fn(&str) -> bool, String> {
+    let schema = infra::schema::get(org, stream, stream_type)
+        .await
+        .map_err(|e| format!("schema of {stream} not read: {e}"))?;
+    Ok(move |name: &str| schema.field_with_name(name).is_ok())
+}
+
+/// Runs one SQL over streams of one type; a partial answer is a failure. The linker's node has no
+/// querier, so a Background one runs it by partitions, inline and within the linker's timeout.
+pub(super) async fn run_sql(
+    scope: &ReadScope<'_>,
+    (sql, stream_type): (String, StreamType),
+    window: ((i64, i64), usize),
+) -> Result<Vec<Value>, String> {
+    let input = sql_input(scope.org, (sql, stream_type), window, scope.reader);
+    let response = match scope.reader {
+        Reader::Request => search_service::search(input).await,
+        Reader::Linker => search_service::grpc_search::grpc_search(input)
+            .await
+            .and_then(|output| output.into_response()),
+    };
+    complete_hits(response.map_err(|e| format!("read failed: {e}"))?)
 }
 
 pub(super) fn complete(read: &str, warnings: &[String]) -> Result<(), String> {
@@ -633,12 +624,13 @@ mod tests {
     #[test]
     fn the_linker_searches_by_partitions_within_thirty_seconds_and_the_request_does_not() {
         let window = ((1, 2), 10);
-        let linker = sql_input("acme", "SELECT 1".to_string(), window, Reader::Linker);
+        let sql = ("SELECT 1".to_string(), StreamType::Metrics);
+        let linker = sql_input("acme", sql.clone(), window, Reader::Linker);
         let options = linker.req.agent_options.as_ref();
         assert_eq!(options.map(|o| o.mode), Some(AgentSearchMode::Partition));
         assert_eq!(linker.req.timeout, 30);
         assert_eq!(linker.req.search_type, Some(SearchEventType::Other));
-        let request = sql_input("acme", "SELECT 1".to_string(), window, Reader::Request);
+        let request = sql_input("acme", sql, window, Reader::Request);
         assert!(request.req.agent_options.is_none());
         assert_eq!(request.req.timeout, 10);
         assert_eq!(request.req.search_type, Some(SearchEventType::Other));
