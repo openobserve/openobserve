@@ -31,8 +31,9 @@ use config::{
         SERVICE_SIGNALS_SCAN_RECORDS, SERVICE_SIGNALS_SEARCHES, SERVICE_SIGNALS_STEP_SECONDS,
         SERVICE_SIGNALS_STEPS, SERVICE_SIGNALS_WINDOW_FAILURES,
     },
-    utils::time::{SECOND_MICRO_SECS, now_micros},
+    utils::time::{DAY_MICRO_SECS, SECOND_MICRO_SECS, now_micros},
 };
+use db::service_signals::{OFFSET_KEY, RESYNC_KEY, get_offset, get_offset_primary, set_offset};
 use futures::StreamExt;
 use infra::dist_lock;
 use o2_enterprise::enterprise::{
@@ -235,7 +236,7 @@ pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future
 
 /// The node named in the cursor runs every org; the others skip while that node is alive.
 pub async fn process_service_signals() -> Result<(), anyhow::Error> {
-    let Some((offset, owner)) = claim_offset().await? else {
+    let Some((offset, owner)) = claim_offset(OFFSET_KEY).await? else {
         forget_state();
         super::snapshot::forget(|_| false);
         return Ok(());
@@ -247,6 +248,22 @@ pub async fn process_service_signals() -> Result<(), anyhow::Error> {
         log::info!("[ServiceSignals] claimed from {owner:?}; {restored} org snapshots restored");
     }
     run_tick(now_micros(), offset).await
+}
+
+/// Repeats the identity rows to the other regions once a day, to repair a lost publication.
+pub async fn resync_identity() -> Result<(), anyhow::Error> {
+    if !get_o2_config().super_cluster.enabled || config::get_config().common.local_mode {
+        return Ok(());
+    }
+    let Some((last, _)) = claim_offset(RESYNC_KEY).await? else {
+        return Ok(());
+    };
+    let now = now_micros();
+    if now - last < DAY_MICRO_SECS {
+        return Ok(());
+    }
+    db::service_identity_resync::run(now).await?;
+    set_offset(RESYNC_KEY, now, &LOCAL_NODE.uuid).await
 }
 
 pub(super) async fn query(
@@ -295,14 +312,14 @@ pub(super) async fn query(
 }
 
 /// The cursor and the node that held it before, or `None` while another live node holds it.
-async fn claim_offset() -> Result<Option<(i64, String)>, anyhow::Error> {
-    let (offset, owner) = db::service_signals::get_offset().await?;
+async fn claim_offset(key: &str) -> Result<Option<(i64, String)>, anyhow::Error> {
+    let (offset, owner) = get_offset(key).await?;
     match claim_decision(&owner, &LOCAL_NODE.uuid, node_alive(&owner).await) {
         ClaimDecision::Skip => Ok(None),
         ClaimDecision::Owned => Ok(Some((offset, owner))),
         ClaimDecision::Claim => {
-            let locker = dist_lock::lock(db::service_signals::OFFSET_KEY, 0).await?;
-            let claimed = claim_locked().await;
+            let locker = dist_lock::lock(key, 0).await?;
+            let claimed = claim_locked(key).await;
             if let Err(error) = dist_lock::unlock(&locker).await {
                 log::warn!("[ServiceSignals] claim unlock failed: {error}");
             }
@@ -312,13 +329,13 @@ async fn claim_offset() -> Result<Option<(i64, String)>, anyhow::Error> {
 }
 
 /// Decides again on a read under the lock, as another node may have claimed meanwhile.
-async fn claim_locked() -> Result<Option<(i64, String)>, anyhow::Error> {
-    let (offset, owner) = db::service_signals::get_offset_primary().await?;
+async fn claim_locked(key: &str) -> Result<Option<(i64, String)>, anyhow::Error> {
+    let (offset, owner) = get_offset_primary(key).await?;
     let decision = claim_decision(&owner, &LOCAL_NODE.uuid, node_alive(&owner).await);
     if decision == ClaimDecision::Skip {
         return Ok(None);
     }
-    db::service_signals::set_offset(offset, &LOCAL_NODE.uuid).await?;
+    set_offset(key, offset, &LOCAL_NODE.uuid).await?;
     Ok(Some((offset, owner)))
 }
 
@@ -556,7 +573,7 @@ async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
         log::warn!("[ServiceSignals] skipping backlog from {offset} to {planned}");
     }
     if planned != offset {
-        db::service_signals::set_offset(planned, &LOCAL_NODE.uuid).await?;
+        set_offset(OFFSET_KEY, planned, &LOCAL_NODE.uuid).await?;
     }
     let latest = align_down(horizon, interval);
     let (sources, every_org) = service_sources(planned.min(latest - interval), latest).await;
@@ -650,7 +667,7 @@ async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
         );
     }
     if reached > planned {
-        db::service_signals::set_offset(reached, &LOCAL_NODE.uuid).await?;
+        set_offset(OFFSET_KEY, reached, &LOCAL_NODE.uuid).await?;
     }
     let cutoff = now
         - o2_enterprise::enterprise::common::config::SERVICE_VERSIONS_TOMBSTONE_DAYS as i64
@@ -1505,20 +1522,22 @@ mod tests {
             })
             .await;
             let me = LOCAL_NODE.uuid.as_str();
-            for (owner, holder) in [
-                ("", me),
-                (me, me),
-                ("gone-peer", me),
-                ("live-peer", "live-peer"),
-            ] {
-                db::service_signals::set_offset(100, owner).await.unwrap();
-                let claimed = claim_offset().await.unwrap();
-                assert_eq!(claimed, (holder == me).then(|| (100, owner.to_string())));
-                let stored = db::service_signals::get_offset().await.unwrap();
-                assert_eq!(stored, (100, holder.to_string()));
+            for key in [OFFSET_KEY, RESYNC_KEY] {
+                for (owner, holder) in [
+                    ("", me),
+                    (me, me),
+                    ("gone-peer", me),
+                    ("live-peer", "live-peer"),
+                ] {
+                    set_offset(key, 100, owner).await.unwrap();
+                    let claimed = claim_offset(key).await.unwrap();
+                    assert_eq!(claimed, (holder == me).then(|| (100, owner.to_string())));
+                    let stored = get_offset(key).await.unwrap();
+                    assert_eq!(stored, (100, holder.to_string()));
+                }
+                // The peer claimed while this node waited for the lock.
+                assert_eq!(claim_locked(key).await.unwrap(), None);
             }
-            // The peer claimed while this node waited for the lock.
-            assert_eq!(claim_locked().await.unwrap(), None);
         });
     }
 
