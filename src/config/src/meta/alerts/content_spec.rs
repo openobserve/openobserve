@@ -65,6 +65,9 @@ pub struct RowsSpec {
     /// Per-row line template over selected row columns; operates on full row regardless of columns
     /// selection.
     pub format: Option<String>,
+    /// Ends the formatted lines with how many rows are not shown, and never cuts a line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub count_hidden: bool,
 }
 
 impl Default for RowsSpec {
@@ -74,6 +77,7 @@ impl Default for RowsSpec {
             max: 5,
             columns: None,
             format: None,
+            count_hidden: false,
         }
     }
 }

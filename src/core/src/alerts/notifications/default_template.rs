@@ -152,6 +152,7 @@ pub fn compiled_default_content() -> ContentSpec {
             max: 5,
             columns: None,
             format: None,
+            count_hidden: false,
         },
         // An anomaly's alert_url is this explore link, so resolve drops the copy; it stays for a
         // context whose data button points elsewhere.

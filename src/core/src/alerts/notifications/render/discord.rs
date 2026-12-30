@@ -42,12 +42,10 @@ const EMBED_TOTAL_MAX: usize = 6000;
 /// Row data, formatted as one more embed field — mirrors how Slack/Teams/
 /// Email all surface `rows`/`row_lines` rather than silently dropping them.
 fn row_data_field(c: &RenderedContent) -> Option<Value> {
-    let text = if let Some(lines) = &c.row_lines {
-        lines
-            .iter()
-            .map(|l| escape_discord_markdown(l))
-            .collect::<Vec<_>>()
-            .join("\n")
+    let text = if let Some(lines) =
+        c.lines_within(FIELD_VALUE_MAX, |l| escape_discord_markdown(l).to_string())
+    {
+        lines.join("\n")
     } else {
         c.rows
             .iter()

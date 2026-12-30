@@ -90,15 +90,11 @@ fn html_part(c: &RenderedContent, has_chart: bool) -> String {
         h.push_str("</table>");
     }
 
-    if let Some(lines) = &c.row_lines {
+    if let Some(lines) = c.lines_within(usize::MAX, |l| esc(l).to_string()) {
         if !lines.is_empty() {
             h.push_str(&format!(
                 r#"<div style="margin:16px 0;color:{TEXT_COLOR};">{}</div>"#,
-                lines
-                    .iter()
-                    .map(|l| esc(l))
-                    .collect::<Vec<_>>()
-                    .join("<br>")
+                lines.join("<br>")
             ));
         }
     } else if !c.rows.is_empty() {
@@ -185,7 +181,7 @@ fn text_part(c: &RenderedContent) -> String {
         );
     }
 
-    if let Some(lines) = &c.row_lines {
+    if let Some(lines) = c.lines_within(usize::MAX, str::to_string) {
         if !lines.is_empty() {
             parts.push(lines.join("\n"));
         }

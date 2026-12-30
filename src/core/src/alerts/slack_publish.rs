@@ -51,6 +51,8 @@ use crate::alerts::notifications::{
 pub const MAX_CHART_PNG_BYTES: usize = 512 * 1024;
 /// `slack_alert_messages.content` holds at most this much JSON (Q6).
 pub const MAX_CONTENT_BYTES: usize = 16 * 1024;
+/// The card cuts a longer body in the middle of a line.
+const MAX_BODY_CHARS: usize = 2_900;
 /// A predicted single-row firing start older than this belongs to a run that never persisted.
 const PENDING_START_TTL_MICROS: i64 = 60 * 60 * 1_000_000;
 
@@ -483,7 +485,11 @@ pub fn chart_b64(alert_id: &str, png: &[u8]) -> Option<String> {
 /// A content template's resolved parts; the alert link becomes Open in OpenObserve.
 pub fn wire_from_content(c: &RenderedContent, ctx: &NotificationContext) -> RenderedWire {
     let mut body = markdown_to_mrkdwn(&c.body_markdown);
-    if let Some(lines) = c.row_lines.as_ref().filter(|l| !l.is_empty()) {
+    let room = MAX_BODY_CHARS.saturating_sub(body.chars().count() + 1);
+    if let Some(lines) = c
+        .lines_within(room, str::to_string)
+        .filter(|l| !l.is_empty())
+    {
         if !body.is_empty() {
             body.push('\n');
         }
@@ -1417,6 +1423,7 @@ mod tests {
             links,
             rows: vec![],
             row_lines: Some(vec!["host=web-1".into()]),
+            rows_beyond: None,
             severity: None,
             unknown_variables: vec![],
         };
@@ -1446,6 +1453,7 @@ mod tests {
             links,
             rows: vec![],
             row_lines: None,
+            rows_beyond: None,
             severity: None,
             unknown_variables: vec![],
         };
@@ -1474,6 +1482,7 @@ mod tests {
             links,
             rows: vec![],
             row_lines: None,
+            rows_beyond: None,
             severity: None,
             unknown_variables: vec![],
         };
