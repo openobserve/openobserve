@@ -207,10 +207,10 @@
       "actionDesc": "Scrivi un avviso e pianificalo"
     },
     "noAiToolsets": {
-      "title": "Non ci sono ancora set di strumenti @:{'brand.autobot'}",
-      "description": "I set di strumenti @:{'brand.autobot'} collegano la tua organizzazione a funzionalità di intelligenza artificiale esterne.",
-      "action": "Nuovo set di strumenti",
-      "actionDesc": "Aggiungi un set di strumenti @:{'brand.autobot'}"
+      "title": "Ancora nessuna integrazione @:{'brand.autobot'}",
+      "description": "Le integrazioni @:{'brand.autobot'} collegano la tua organizzazione a funzionalità AI esterne.",
+      "action": "Nuova integrazione",
+      "actionDesc": "Aggiungi un'integrazione @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "Nessun provider LLM configurato",
@@ -499,7 +499,7 @@
       "enrichmentTables": "tabelle di arricchimento",
       "cipherKeys": "chiavi di cifratura",
       "announcementBanners": "banner di annuncio",
-      "aiToolsets": "set di strumenti @:{'brand.autobot'}",
+      "aiToolsets": "integrazioni @:{'brand.autobot'}",
       "llmProviders": "provider LLM",
       "sourceMaps": "source map",
       "backfillJobs": "job di backfill",
@@ -1199,7 +1199,7 @@
         "experiment": "esperimento",
         "dashboard_settings": "dashboard",
         "cipher_key": "chiave di cifratura",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "integrazione @:{'brand.autobot'}",
         "announcement_banner": "banner di annuncio",
         "status_page": "pagina di stato",
         "rum_named_event": "evento con nome",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "Chatta con @:{'brand.autobot'}, usa l'aiuto IA per le query ed esegui l'analisi degli incidenti.",
         "ai_chat_share": "Condividi chat all'interno dell'organizzazione e apri le chat condivise da altri. Solo amministratori finché non viene concesso.",
-        "ai_memory": "Leggi la memoria dell'organizzazione e dei set di strumenti usata da @:{'brand.autobot'}. Create propone una modifica da approvare; Update applica le modifiche e approva le proposte.",
+        "ai_memory": "Legge la memoria dell'organizzazione e quella delle integrazioni usata da @:{'brand.autobot'}. Crea propone una modifica da approvare; Aggiorna applica le modifiche e approva le proposte.",
         "ai_toolsets": "Aggiungi e modifica gli strumenti che @:{'brand.autobot'} può usare.",
         "autoobserve": "List e Get consentono a un ruolo di vedere AutoObserve. Create gli consente di approvare, ignorare, annullare e mettere in pausa.",
         "llmObservability": "Tracciamento, valutazione e prompt per le tue applicazioni LLM. Non {product}.",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Condivisione chat",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "Set di strumenti",
+        "ai_toolsets": "Integrazioni",
         "mcp": "Accesso MCP"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "In reperibilità",
       "onCallState": "Stato",
-      "onCallTeam": "Team contattato",
+      "onCallTeam": "Team di reperibilità",
       "onCallPriority": "Priorità",
-      "onCallOpened": "Contattato",
+      "onCallOpened": "Aperto",
       "onCallUnanswered": "Non preso in carico",
       "onCallSnoozedUntil": "In pausa fino a",
       "onCallResolved": "Chiuso",
       "onCallLadderRun": "Escalation attivata",
-      "onCallAlsoPaged": "Anche contattati",
+      "onCallAlsoPaged": "Altri team di reperibilità",
       "onCallAckedBy": "Preso in carico da",
       "openPage": "Apri la notifica",
       "activityTab": "Attività",
@@ -13227,10 +13227,10 @@
         "contextUsed": "Contesto utilizzato",
         "pastCauses": "{count} causa precedente | {count} cause precedenti",
         "skills": "{count} abilità | {count} abilità",
-        "toolsets": "{count} set di strumenti | {count} set di strumenti",
+        "toolsets": "{count} integrazione | {count} integrazioni",
         "contextPastCause": "Causa precedente",
         "contextSkill": "Abilità",
-        "contextToolset": "Set di strumenti @:{'brand.autobot'}",
+        "contextToolset": "Integrazione @:{'brand.autobot'}",
         "leadsNotEvidence": "Indizi, non prove",
         "working": "Elaborazione in corso. I messaggi inviati ora saranno letti dopo questo turno.",
         "resumableNote": "Questa esecuzione si è fermata prima di terminare. Riprendi l'esecuzione continua dall'ultimo passaggio completato.",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "Nessuno. L'agente non ha segnalato lacune.",
         "noBlindSpotsLive": "Nessuno finora. Le lacune compaiono qui con l'esecuzione dei controlli.",
         "fix": {
-          "connectToolset": "Connetti @:{'brand.autobot'} Toolset",
+          "connectToolset": "Connetti l'integrazione @:{'brand.autobot'}",
           "ingestData": "Ingerisci dati",
           "openPipeline": "Apri pipeline",
           "samplingRules": "Regole di campionamento",
@@ -19116,6 +19116,14 @@
     "success": "SUCCESSO",
     "applyPendingFilters": "Applica i filtri in sospeso e cerca tracce",
     "backToTraces": "Torna alle tracce",
+    "traceNotFoundState": {
+      "title": "Traccia non trovata",
+      "description": "Nessuno span trovato per la traccia {traceId} in questo stream e intervallo di tempo."
+    },
+    "traceLoadErrorState": {
+      "title": "Impossibile caricare questa traccia",
+      "description": "Si è verificato un errore durante il caricamento della traccia {traceId}. Riprova tra un momento."
+    },
     "loadingTrace": "Caricamento...",
     "traceId": "ID traccia",
     "copyTraceId": "Copia ID traccia",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Applica e cerca (diverso)",
     "timestamp": "Timestamp",
     "noErrorPresent": "Nessun errore presente per questo span",
+    "noErrorMessageRecorded": "Non è stato registrato alcun messaggio di errore per questo span",
     "noEventsPresent": "Nessun evento per questo span",
     "noLinksPresent": "Nessun link per questo span",
     "loadingTraceDag": "Caricamento del DAG della traccia...",
     "exceptionsWithCount": "Eccezioni ({count})",
+    "errorEventsWithCount": "Eventi di errore ({count})",
+    "eventLabel": "Evento",
     "typeLabel": "Tipo:",
     "messageLabel": "Messaggio:",
     "escapedLabel": "Fuggito:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filtro aggiunto: {field} {operator} '{value}'",
       "timeline": "Timeline",
       "serviceMap": "Mappa dei servizi",
-      "traceNotFound": "Traccia {traceId} non trovata",
+      "traceNotFound": "Traccia non trovata: {traceId}",
       "spanNotFound": "Span {spanId} non trovato nella traccia",
       "unknownOperation": "Operazione sconosciuta",
       "unknownService": "Servizio sconosciuto",
@@ -19766,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "Set di strumenti @:{'brand.autobot'}",
+    "header": "Integrazioni @:{'brand.autobot'}",
     "name": "Nome",
     "nameRequired": "Il nome è obbligatorio",
     "nameInvalid": "Usa lettere minuscole, cifre e singoli trattini, non all'inizio o alla fine (es. search-prod)",
     "nameTooLong": "Il nome non deve superare i 64 caratteri",
     "kind": "Tipo",
     "chooseTypeTitle": "Scegli il tipo",
-    "selectType": "Tipo di set di strumenti",
+    "selectType": "Tipo di integrazione",
     "configureStepTitle": "Configurazione",
     "mcpUrl": "URL dell'endpoint",
     "mcpUrlRequired": "L'URL dell'endpoint è obbligatorio",
@@ -19809,7 +19820,7 @@
     "presetReviewHint": "Scegli le modifiche da applicare. Le credenziali non vengono mai modificate.",
     "presetApplySelected": "Applica selezionate",
     "presetDismiss": "Ignora aggiornamento",
-    "presetNothingChanged": "Nessun elemento di questo aggiornamento differisce da questo toolset.",
+    "presetNothingChanged": "Questo aggiornamento non differisce in nulla da questa integrazione.",
     "presetReviewFailed": "Impossibile applicare l'aggiornamento del preset.",
     "tools": "Strumenti",
     "refreshTools": "Aggiorna strumenti",
@@ -19881,7 +19892,7 @@
       "oauthCode": "OAuth (accedi con {vendor})",
       "oauthClientCredentials": "Credenziali client OAuth",
       "clientCredentialsHint": "L'agente accede con questo ID client e secret e rinnova automaticamente il proprio token.",
-      "reconnectHint": "Quando il fornitore rifiuta il refresh token salvato, il toolset mostra \"Riconnessione richiesta\" finché non ti connetti di nuovo."
+      "reconnectHint": "Quando il fornitore rifiuta il refresh token salvato, l'integrazione mostra \"Riconnessione richiesta\" finché non ti connetti di nuovo."
     },
     "oauth": {
       "title": "Connessione OAuth",
@@ -19904,29 +19915,29 @@
       "reconnectRequired": "Riconnessione richiesta: il fornitore ha rifiutato la connessione salvata.",
       "appChanged": "L'app di questa installazione è cambiata o è stata rimossa. Connettiti di nuovo.",
       "regionNote": "Lo stato della connessione è per regione. Connetti e Disconnetti si applicano solo a questa regione; connetti ogni regione separatamente.",
-      "changeDisconnects": "Salvare un URL MCP, un client ID, uno scope, un URL di autorizzazione o un URL del token diversi, oppure passare dall'app condivisa alla tua app, disconnette questo toolset.",
-      "saveFirst": "Salva il toolset, poi aprilo di nuovo per connetterti.",
+      "changeDisconnects": "Salvare un URL MCP, un client ID, uno scope, un URL di autorizzazione o un URL del token diverso, oppure passare tra l'app condivisa e la tua app, disconnette questa integrazione.",
+      "saveFirst": "Salva l'integrazione, poi aprila di nuovo per connetterti.",
       "saveChangesFirst": "Salva le modifiche prima di connetterti.",
       "popupBlocked": "Il browser ha bloccato la finestra di autorizzazione. Consenti i popup per questo sito e riprova.",
       "startFailed": "Impossibile avviare la connessione. Controlla l'URL di autorizzazione, l'ID client e il secret, quindi riprova.",
       "authorizationDenied": "L'accesso non è stato concesso. Scegli Connetti per riprovare.",
       "exchangeFailed": "Impossibile completare l'autorizzazione. Riprova.",
-      "connectedToast": "Toolset connesso",
-      "disconnectedToast": "Toolset disconnesso in questa regione",
-      "reloadFailed": "La modifica è stata apportata, ma non è stato possibile ricaricare il toolset. Aggiorna la pagina.",
-      "disconnectFailed": "Impossibile disconnettere il toolset. Riprova.",
-      "callbackTitle": "Connessione del toolset",
+      "connectedToast": "Integrazione connessa",
+      "disconnectedToast": "Integrazione disconnessa in questa regione",
+      "reloadFailed": "La modifica è stata eseguita, ma non è stato possibile ricaricare l'integrazione. Aggiorna la pagina.",
+      "disconnectFailed": "Non è stato possibile disconnettere l'integrazione. Riprova.",
+      "callbackTitle": "Connessione integrazione",
       "callbackWorking": "Completamento della connessione…",
       "callbackError": "Non è possibile completare questa connessione. Chiudi questa finestra e riprova."
     },
     "sharedApps": {
       "tab": "App OAuth condivise",
-      "tabToolsets": "Toolset",
+      "tabToolsets": "Integrazioni",
       "description": "Registra un'app OAuth per fornitore per l'intera installazione. Ogni organizzazione connette poi il proprio workspace tramite essa, senza registrare un'app propria. I token restano in ciascuna organizzazione.",
       "redirectUri": "URI di reindirizzamento di questa regione",
       "regionNote": "Registra questo URL come URL di reindirizzamento (callback) di ogni app del fornitore. Ogni regione è configurata separatamente: salva l'app in ogni regione, con l'URL di quella regione.",
       "allowOverride": "Consenti alle organizzazioni di usare la propria app",
-      "allowOverrideHint": "Se disattivato, un'organizzazione non può salvare un toolset con la propria app per nessun fornitore elencato qui al suo indirizzo predefinito, nemmeno prima che l'app di quel fornitore sia configurata. Un indirizzo personalizzato può comunque usare la propria app. I toolset connessi continuano a funzionare.",
+      "allowOverrideHint": "Se disattivato, un'organizzazione non può salvare un'integrazione con la propria app per nessun fornitore elencato qui al proprio indirizzo predefinito, anche prima che l'app di quel fornitore venga configurata. Un indirizzo personalizzato può comunque usare la propria app. Le integrazioni connesse continuano a funzionare.",
       "configured": "Configurato",
       "notConfigured": "Non configurato",
       "setUp": "Configura",
@@ -19935,7 +19946,7 @@
       "saveFailed": "Non è stato possibile salvare l'app. Riprova.",
       "changedSinceEdit": "Questa app è stata modificata dopo che l'hai aperta. Annulla e modificala di nuovo per caricare i valori più recenti.",
       "deleteTitle": "Eliminare l'app {name}?",
-      "deleteMessage": "I toolset che usano questa app mostrano riconnessione richiesta e non effettuano chiamate al fornitore finché un'app non viene configurata di nuovo e non si riconnettono.",
+      "deleteMessage": "Le integrazioni che usano questa app mostrano \"Riconnessione richiesta\" e non effettuano chiamate al fornitore finché non viene configurata di nuovo un'app e non si riconnettono.",
       "deleted": "App {name} eliminata",
       "deleteFailed": "Non è stato possibile eliminare l'app. Riprova.",
       "settingFailed": "Non è stato possibile modificare l'impostazione. Riprova.",
@@ -19967,10 +19978,10 @@
     "authorizationWithOauth": "Rimuovi l'intestazione Authorization; la impostano le credenziali client",
     "reenterSecretForUrl": "Reinserisci questo valore: diversi campi correlati sono stati modificati",
     "regionOnly": "Solo questa regione",
-    "regionOnlyHint": "Non copiare questo toolset nelle altre regioni né applicarvi le loro modifiche",
+    "regionOnlyHint": "Non copiare questa integrazione in altre regioni né applicarle le modifiche provenienti dalle altre regioni.",
     "setupGuide": "Guida alla configurazione",
     "resync": "Risincronizza le impostazioni AI",
-    "resyncMessage": "Inviare di nuovo alle altre regioni i toolset @:{'brand.autobot'} di questa organizzazione e le eliminazioni recenti? Nulla viene eliminato se un'altra regione lo possiede ancora.",
+    "resyncMessage": "Inviare di nuovo alle altre regioni le integrazioni @:{'brand.autobot'} di questa organizzazione e le eliminazioni recenti? Non viene eliminato nulla che un'altra regione possieda ancora.",
     "resynced": "Inviati {count} aggiornamenti alle altre regioni",
     "resyncFailed": "Impossibile risincronizzare le impostazioni AI",
     "skillContent": "Definizione delle abilità (Markdown)",
@@ -25708,7 +25719,7 @@
       "scoreConfigs": "Valutazioni online — Configurazioni dei punteggi",
       "actions": "Azioni",
       "llmProviders": "Provider LLM",
-      "aiToolsets": "Set di strumenti @:{'brand.autobot'}",
+      "aiToolsets": "Integrazioni @:{'brand.autobot'}",
       "aiMemory": "Memoria @:{'brand.autobot'}",
       "orgManagement": "Gestione dell'organizzazione",
       "userManagement": "Gestione utenti",
@@ -27528,7 +27539,7 @@
     "dashboardTvPlaylist": "Playlist TV",
     "loginCallback": "Callback di accesso",
     "slackOAuthCallback": "Connessione a Slack",
-    "aiToolsetOAuthCallback": "Connessione del toolset",
+    "aiToolsetOAuthCallback": "Connessione integrazione",
     "searchScheduler": "Pianificatore di ricerche",
     "traceDetails": "Dettagli della traccia",
     "sessionDetails": "Dettagli Sessione",
@@ -31372,6 +31383,7 @@
         "opened": "Ho aperto un incidente: {title}.",
         "paged": "Ho inviato una notifica a {team} per {title}.",
         "pagedOnCall": "Ho inviato una notifica al reperibile per {title}.",
+        "raised": "Ho aperto un incidente con livello {severity}: {title}. {what}",
         "dismissed": "{actor} ha scartato il mio suggerimento: {title}.",
         "accepted": "{actor} ha contrassegnato il mio report su {title} come previsto.",
         "applied": "{actor} ha applicato la mia modifica a {title}.",
@@ -31379,7 +31391,9 @@
         "you": "Tu",
         "reason": "Motivo: {reason}",
         "seeChange": "Vedi la modifica",
-        "openIssue": "Apri problema"
+        "openIssue": "Apri problema",
+        "emailed": "Ho inviato un'email a {team} in merito a {title}.",
+        "notified": "Ho notificato {team} in merito a {title}."
       },
       "showMore": "Mostra {count} altra modifica | Mostra {count} altre modifiche",
       "whoUndone": "Annullato da {actor}",
@@ -31803,7 +31817,20 @@
         "unrouted": "Nessuno è stato notificato",
         "failed": "Notifica non riuscita",
         "pending": "Notifica non ancora confermata",
-        "budgeted": "Non notificato"
+        "budgeted": "Non notificato",
+        "paged": "Notifica inviata alla reperibilità",
+        "emailed": "Email inviata alla reperibilità",
+        "notified": "Reperibilità notificata",
+        "covered": "Già notificato",
+        "noSteps": "Reperibilità non notificata",
+        "raiseAcknowledged": "Già preso in carico",
+        "raiseAcknowledgedLater": "Preso in carico",
+        "raiseSending": "Contatto in corso",
+        "raiseSnoozed": "Posticipato",
+        "raiseWaiting": "Nessuno contattato",
+        "mayRise": "Diventa P2 e notifica {team} se 3 o più stream si interrompono entro 30 minuti.",
+        "raised": "Aperto come {from} alle {opened}. Elevato alle {raised}.",
+        "raisedByStreams": "Aperto come {from} alle {opened}. Elevato alle {raised}, quando AutoObserve ha rilevato più stream interrotti."
       },
       "logs": {
         "title": "Vedi le righe di {stream} nei Log",
@@ -31870,7 +31897,19 @@
         "by": "da {user}",
         "now": "Adesso",
         "analyzedRuns": "Analisi completata · {count} esecuzione | Analisi completata · {count} esecuzioni",
-        "runsFirstLast": "primo alle {first}, ultimo alle {last}"
+        "runsFirstLast": "primo alle {first}, ultimo alle {last}",
+        "raised": "Elevato da {from} a {to}",
+        "wasPaged": "{team} è stato notificato.",
+        "wasEmailed": "È stata inviata un'email a {team}.",
+        "wasNotified": "{team} è stato informato.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Nessun dato sta arrivando da alcuno stream.",
+          "org_stopped": "Tutti gli stream di questa organizzazione si sono interrotti.",
+          "streams_stopped": "{count} stream si è interrotto entro 30 minuti. | {count} stream si sono interrotti entro 30 minuti.",
+          "alert_uses": "Un avviso attivo utilizza questo stream. | Un avviso attivo utilizza uno di questi stream.",
+          "alert_unknown": "Impossibile verificare se un avviso utilizza questo stream. | Impossibile verificare se un avviso utilizza questi stream."
+        }
       },
       "unfold": {
         "back": "Invio dati ripreso",
@@ -32133,7 +32172,7 @@
       "what": {
         "coverage": "copertura",
         "suggestions": "suggerimenti",
-        "incidents": "segnalazioni notificate",
+        "incidents": "incidenti",
         "issues": "problemi",
         "history": "cronologia"
       },
@@ -32175,12 +32214,12 @@
         "failedDesc": "Si è verificato un errore durante il caricamento. Riprova tra un momento."
       },
       "incidents": {
-        "deniedTitle": "Non hai l'autorizzazione per vedere le segnalazioni con notifica",
-        "deniedDesc": "Le segnalazioni con notifica aprono incidenti, quindi per vederle serve l'autorizzazione a elencare gli incidenti in questa organizzazione. Richiedila a un amministratore dell'organizzazione.",
-        "offDesc": "Le segnalazioni con notifica appaiono qui dopo che un amministratore l'ha attivata per questa distribuzione.",
-        "unavailableTitle": "Le segnalazioni con notifica sono temporaneamente non disponibili",
+        "deniedTitle": "Non hai l'autorizzazione per visualizzare gli incidenti",
+        "deniedDesc": "Per visualizzarli serve l'autorizzazione a elencare gli incidenti in questa organizzazione. Richiedila a un amministratore dell'organizzazione.",
+        "offDesc": "Gli incidenti di AutoObserve compaiono qui dopo che un amministratore ha attivato questa funzione per questa distribuzione.",
+        "unavailableTitle": "Gli incidenti sono temporaneamente non disponibili",
         "unavailableDesc": "AutoObserve non risponde in questo momento. Di solito si risolve entro un minuto o due.",
-        "failedTitle": "Impossibile caricare le segnalazioni con notifica",
+        "failedTitle": "Impossibile caricare gli incidenti",
         "failedDesc": "Si è verificato un errore durante il caricamento. Riprova tra un momento."
       },
       "issues": {
@@ -32213,7 +32252,7 @@
       "loaded": "Cronologia caricata"
     },
     "incidents": {
-      "title": "Segnalazioni con notifica",
+      "title": "Incidenti",
       "pagingNote": "Le notifiche sono disattivate per questa organizzazione, quindi AutoObserve non apre incidenti.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32245,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Nessuno ha ricevuto notifiche",
+        "title": "Nessun incidente aperto",
         "desc": "Quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente, l'incidente e l'analisi corrispondenti vengono mostrati qui."
       },
       "emptyOff": {
         "title": "Le notifiche sono disattivate",
         "desc": "AutoObserve registra i risultati degli stream per questa organizzazione ma non apre incidenti. È un amministratore ad attivare le notifiche."
       },
-      "loading": "Caricamento dei risultati notificati…",
-      "loaded": "Risultati notificati caricati",
-      "subtitleWho": "Rilevazioni che hanno aperto un incidente, chi è stato notificato e la relativa analisi.",
+      "loading": "Caricamento incidenti…",
+      "loaded": "Incidenti caricati",
+      "subtitleWho": "Rilevamenti che hanno aperto un incidente, chi è stato notificato e la relativa analisi.",
       "routing": "Configura l'instradamento della reperibilità",
       "started": "Avviato {when}",
-      "openedLater": "Incidente aperto {gap} più tardi"
+      "openedLater": "Incidente aperto {gap} più tardi",
+      "openCovering": "Apri l'altro incidente"
     },
     "issues": {
       "searchPlaceholder": "Cerca cosa è successo o uno stream",
@@ -32268,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Avviato",
         "analysis": "Analisi",
-        "page": "Chi ha ricevuto la notifica"
+        "page": "Chi è stato notificato"
       },
       "count": "Nessun problema | {count} problema | {count} problemi",
       "capNote": "Visualizzazione dei {count} problemi più recenti. Restringi l'intervallo per vedere quelli meno recenti.",
@@ -32282,7 +32322,15 @@
         "unrouted": "Nessuno notificato",
         "failed": "Notifica non riuscita",
         "pending": "Non ancora confermato",
-        "budgeted": "Non notificato: limite giornaliero di notifiche raggiunto"
+        "budgeted": "Non notificato: limite giornaliero di notifiche raggiunto",
+        "covered": "Già notificato",
+        "noSteps": "Non notificato: {team} non ha passaggi per {severity}",
+        "noStepsUnknown": "Non notificato: nessun passaggio di reperibilità",
+        "raiseAcknowledged": "Elevato a {severity}: già preso in carico",
+        "raiseAcknowledgedLater": "Elevato a {severity}: preso in carico",
+        "raiseSending": "Elevato a {severity}: contatto in corso",
+        "raiseSnoozed": "Elevato a {severity}: in pausa",
+        "raiseWaiting": "Elevato a {severity}: nessuno contattato"
       },
       "today": "Oggi",
       "yesterday": "Ieri",
@@ -32326,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Invia notifica alla reperibilità quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente",
-      "description": "Le notifiche vanno al team di reperibilità proprietario del servizio, altrimenti al team predefinito dell'organizzazione. Cali e aumenti nel volume di uno stream vengono mostrati nella home di AutoObserve come rilevamenti e non generano mai notifiche.",
+      "label": "Notifica la reperibilità quando uno stream si ferma o il tasso di errori di un servizio aumenta bruscamente",
+      "description": "Effettua una chiamata telefonica (P1 o P2) quando tutti i dati si interrompono, un'organizzazione smette di inviare dati, 3 o più stream si fermano entro 30 minuti, un avviso utilizza uno stream fermo o gli errori di un servizio aumentano bruscamente.",
+      "descriptionQuiet": "Uno o due altri stream fermati inviano un'email (P3). Le notifiche P2 per gli stream fermati hanno un limite giornaliero e, se più organizzazioni smettono di inviare dati contemporaneamente, non viene inviata alcuna notifica.",
+      "descriptionWho": "La politica di reperibilità di ciascun team può modificare le modalità di contatto. Le notifiche vanno al team di reperibilità proprietario del servizio o, in alternativa, al team predefinito dell'organizzazione. Cali e aumenti del volume di uno stream vengono mostrati nella Home di AutoObserve come rilevazioni e non generano mai notifiche.",
       "routing": "Instradamento della reperibilità",
       "unavailable": "Le notifiche di reperibilità sono disattivate per questo deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32484,8 +32534,8 @@
       "s1": "Esamino i dati che già invii e individuo i servizi al loro interno. Un nuovo servizio compare dopo il mio prossimo controllo; non devi aggiungerlo.",
       "s2Title": "Imparo com'è la normalità",
       "s2": "Imparo quanti dati invia normalmente ogni stream dai suoi 14 giorni di storico. Finché uno stream non ha questo storico, indico che è ancora in fase di apprendimento e non lo valuto.",
-      "s3Title": "Invio notifiche solo quando uno stream si interrompe o il tasso di errore di un servizio aumenta bruscamente",
-      "s3": "Quando uno stream smette di inviare dati o il tasso di errore di un servizio aumenta bruscamente, apro un incidente e, se le notifiche sono attive, notifico il team di reperibilità proprietario del servizio. Cali e aumenti bruschi nel volume di uno stream vengono mostrati come rilevamenti e non generano mai notifiche. Gli eventi minori attendono il riepilogo giornaliero.",
+      "s3Title": "Notifico la reperibilità solo quando uno stream si ferma o il tasso di errori di un servizio aumenta bruscamente",
+      "s3": "Quando uno stream smette di inviare dati o il tasso di errori di un servizio aumenta bruscamente, apro un incidente e, se le notifiche sono attive, notifico il team di reperibilità proprietario del servizio. Per impostazione predefinita, un aumento brusco degli errori o l'arresto di più stream effettua una chiamata telefonica, mentre uno o due stream fermati che nessun avviso utilizza inviano un'email. Cali e aumenti bruschi nel volume di uno stream vengono mostrati come rilevazioni e non generano mai notifiche. Le questioni minori attendono il riepilogo giornaliero.",
       "s4Title": "Dico cos'è successo",
       "s4": "Ogni incidente indica cosa si è interrotto o gli errori di quale servizio sono aumentati e da quando. Con l'analisi AI attiva, include anche la migliore interpretazione del motivo.",
       "s5Title": "Decidi tu cosa cambia",
@@ -35621,9 +35671,36 @@
           "unrouted": "Nessuno è stato notificato: nessun team di reperibilità era proprietario di questo servizio e l'organizzazione non aveva un team predefinito.",
           "failed": "Notifica non riuscita: il servizio di reperibilità non ha accettato la notifica. Apri l'incidente per notificare qualcuno manualmente.",
           "pending": "Notifiche di reperibilità: il servizio di reperibilità non ha ancora confermato la notifica.",
-          "budgeted": "Nessuna notifica inviata: è stato raggiunto il limite giornaliero di notifiche. AutoObserve ha aperto e analizzato questo problema senza inviare notifiche a nessuno."
+          "budgeted": "Nessuna notifica inviata: è stato raggiunto il limite giornaliero di notifiche. AutoObserve ha aperto e analizzato questo problema senza inviare notifiche a nessuno.",
+          "emailed": "Inviata un'email a {team}",
+          "notified": "Notificato {team}",
+          "someTeam": "il team di reperibilità",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} aveva già ricevuto una notifica per queste interruzioni.",
+          "noSteps": "Non notificato: la politica di reperibilità di {team} non ha passaggi per {severity}.",
+          "noStepsUnknown": "Non notificato: la politica di reperibilità non ha passaggi per questa severità.",
+          "raise": {
+            "sentence": "Elevato a {severity}. {what}",
+            "acknowledged": "{team} aveva già preso in carico, quindi nessuno è stato contattato di nuovo.",
+            "acknowledgedLater": "{team} ha preso in carico dopo l'elevazione, prima che la notifica venisse inviata.",
+            "sending": "Contatto {team} in corso.",
+            "snoozedPaged": "A {team} verrà inviata una notifica al termine della pausa.",
+            "snoozedEmailed": "A {team} verrà inviata un'email al termine della pausa.",
+            "snoozedNotified": "{team} riceverà una notifica al termine della pausa.",
+            "waiting": "Nessuno è stato contattato al livello {severity}."
+          },
+          "reason": {
+            "whole_deployment": "non arrivano dati da nessuno stream.",
+            "service_errors": "il tasso di errori è aumentato bruscamente.",
+            "streams_stopped": "{count} stream si è fermato entro 30 minuti. | {count} stream si sono fermati entro 30 minuti.",
+            "org_stopped": "tutti gli stream di questa organizzazione si sono fermati.",
+            "alert_uses": "un avviso abilitato utilizza questo stream. | un avviso abilitato utilizza uno di questi stream.",
+            "alert_unknown": "impossibile verificare se un avviso utilizza questo stream. | impossibile verificare se un avviso utilizza questi stream.",
+            "no_alert_uses": "uno stream si è fermato e nessun avviso lo utilizza. | {count} stream si sono fermati e nessun avviso li utilizza."
+          },
+          "someTeamStart": "Il team di reperibilità"
         },
-        "nextRouting": "Configura l'instradamento della reperibilità in modo che il prossimo incidente notifichi qualcuno.",
+        "nextRouting": "Configura il routing di reperibilità affinché il prossimo incidente notifichi qualcuno.",
         "recoveredAt": "Ripristinato alle {time}.",
         "stream_silence": {
           "headline": "{count} stream hanno smesso di inviare dati",
@@ -36832,13 +36909,13 @@
       "connectionsLabel": "MCP che questa esecuzione può usare"
     },
     "connectionPicker": {
-      "whatIsMcp": "Un MCP è un set di strumenti che collega AutoResolve a un sistema, come un cluster o un host di codice, così che possa leggerlo e apportare modifiche.",
-      "docs": "Come funzionano i set di strumenti",
-      "addToolset": "Aggiungi un toolset",
+      "whatIsMcp": "Un MCP è un'integrazione che connette AutoResolve a un sistema, come un cluster o un host di codice, così può leggerlo e apportare modifiche.",
+      "docs": "Come funzionano le integrazioni",
+      "addToolset": "Aggiungi un'integrazione",
       "chooseOne": "Scegli almeno un MCP.",
       "upTo": "Fino a {mcps}",
       "noneYouCanUse": "Nessun MCP utilizzabile. Chiedi a un amministratore l'accesso in IAM › Ruoli.",
-      "noneYet": "Questa organizzazione non ha ancora MCP. Aggiungine uno prima in Impostazioni › Strumenti @:{'brand.autobot'}."
+      "noneYet": "Questa organizzazione non ha ancora MCP. Aggiungine uno prima in Impostazioni › Integrazioni @:{'brand.autobot'}."
     },
     "runs": {
       "regionNote": "Le esecuzioni e gli AutoResolve salvati appartengono alla regione in cui sono stati creati.",
@@ -36933,7 +37010,7 @@
         "refusedReason": "Perché l'ultimo piano è stato rifiutato: {reason}",
         "causeFound": "Causa trovata dall'agente: {cause}",
         "unreachableNext": "Poi:",
-        "checkToolsets": "Controlla l'MCP in @:{'brand.autobot'} Toolsets",
+        "checkToolsets": "Controlla l'MCP in Integrazioni @:{'brand.autobot'}",
         "startNew": "Avvia una nuova esecuzione"
       },
       "timeline": {
@@ -37859,10 +37936,10 @@
       "plus": "Aggiungi al messaggio",
       "connectors": {
         "on": "{count} attivi",
-        "empty": "Nessun toolset è attivo per questa organizzazione.",
-        "failed": "Impossibile caricare i toolset.",
-        "add": "Aggiungi un toolset",
-        "noPermission": "Solo un amministratore può modificare i toolset.",
+        "empty": "Nessuna integrazione è attiva per questa organizzazione.",
+        "failed": "Impossibile caricare le integrazioni.",
+        "add": "Aggiungi un'integrazione",
+        "noPermission": "Solo un amministratore può modificare le integrazioni.",
         "toggleFailed": "Impossibile cambiare {name}. Riprova."
       },
       "inert": "Decidi sopra per continuare",
@@ -39336,9 +39413,9 @@
       "copyForAgentBusy": "Attendi la fine della risposta"
     },
     "toolsets": {
-      "add": "Nuovo toolset",
+      "add": "Nuova integrazione",
       "clash": "Collisione di nomi",
-      "clashTip": "Conflitti tra nomi di set di strumenti, rinomina il set. La memoria di @:{'brand.autobot'} non può essere aggiornata dall'agente finché non è risolto",
+      "clashTip": "Collisioni tra nomi di integrazione: rinomina l'integrazione. La memoria di @:{'brand.autobot'} non può essere aggiornata dall'agente finché non vengono risolte.",
       "columns": {
         "actions": "Azioni",
         "kind": "Tipo",
@@ -39351,43 +39428,43 @@
       "deleteTitle": "Eliminare {name}?",
       "deleted": "{name} eliminato",
       "empty": "Aggiungi un server MCP o una skill che @:{'brand.autobot'} può usare.",
-      "emptyTitle": "Nessun toolset per ora",
+      "emptyTitle": "Ancora nessuna integrazione",
       "enableFailed": "Impossibile aggiornare {name}.",
       "form": {
-        "added": "Toolset aggiunto",
+        "added": "Integrazione aggiunta",
         "agentName": "@:{'brand.autobot'} lo chiama {agent}",
-        "back": "Torna ai toolset",
+        "back": "Torna alle integrazioni",
         "descriptionHelp": "Descrivi cosa fa e quando usarlo.",
         "descriptionLabel": "Per cosa @:{'brand.autobot'} deve usare questo strumento",
-        "editTitle": "Modifica toolset",
+        "editTitle": "Modifica integrazione",
         "enterAgain": "Inserisci di nuovo il valore",
         "wholeNumber": "Inserisci un numero intero maggiore di 0",
         "insertTemplate": "Inserisci template",
         "kindLocked": "Il tipo non può essere modificato dopo la creazione.",
         "leaveName": "diventa {name} in {org}",
-        "loadFailed": "Impossibile caricare questo toolset.",
+        "loadFailed": "Impossibile caricare questa integrazione.",
         "maskValue": "*** è il modo in cui viene inviato un segreto conservato. Inserisci il valore reale.",
         "mcpSection": "Server MCP",
-        "nameClash": "Un altro set di strumenti raggiunge già @:{'brand.autobot'} come {agent}",
-        "renameWarning": "Rinominando, la memoria di @:{'brand.autobot'} di questo set di strumenti passa al nuovo nome. Potrebbe essere necessario aggiornare i ricordi, poiché i riferimenti al vecchio nome potrebbero non funzionare più.",
-        "newTitle": "Nuovo toolset",
+        "nameClash": "Un'altra integrazione raggiunge già @:{'brand.autobot'} come {agent}",
+        "renameWarning": "La modifica del nome sposta la memoria di @:{'brand.autobot'} di questa integrazione al nuovo nome. Le memorie potrebbero dover essere aggiornate, poiché eventuali riferimenti al vecchio nome potrebbero non essere più validi.",
+        "newTitle": "Nuova integrazione",
         "reenterDestination": "Inserisci di nuovo ogni segreto prima di salvare un URL modificato.",
         "reenterRefused": "Il server ha eliminato i segreti memorizzati per questa modifica. Inserisci di nuovo ogni segreto, poi salva.",
         "reenterSecret": "I segreti memorizzati non possono essere mantenuti accanto a uno nuovo o sostituito. Inserisci di nuovo ogni segreto prima di salvare.",
         "retypeNotice": "Questa versione del server richiede di inserire di nuovo ogni segreto al salvataggio.",
-        "saveFailed": "Impossibile salvare il toolset.",
+        "saveFailed": "Impossibile salvare l'integrazione.",
         "skillTemplate": "## Quando usarlo\n\n## Passaggi\n\n## Esempi\n",
-        "updated": "Toolset aggiornato",
-        "viewTitle": "Visualizza toolset"
+        "updated": "Integrazione aggiornata",
+        "viewTitle": "Visualizza integrazione"
       },
-      "healthUnsupported": "Lo stato, l'ultimo utilizzo e l'abilitazione per singolo toolset richiedono una versione del server più recente.",
+      "healthUnsupported": "Stato, ultimo utilizzo e abilitazione per integrazione richiedono una versione del server più recente.",
       "kinds": {
         "generic": "Generico",
         "mcp": "Server MCP",
         "skill": "Skill"
       },
-      "loadFailed": "Impossibile caricare i toolset.",
-      "search": "Cerca toolset",
+      "loadFailed": "Impossibile caricare le integrazioni.",
+      "search": "Cerca integrazioni",
       "secret": {
         "hide": "Nascondi valore",
         "keep": "Mantieni attuale",
@@ -39420,7 +39497,7 @@
       "testPassed": "Test superato per {name} in {ms} ms",
       "testUnsupported": "il test richiede una versione del server più recente",
       "testing": "Test in corso",
-      "viewOnly": "Solo visualizzazione. La modifica richiede il permesso Toolset."
+      "viewOnly": "Solo visualizzazione. La modifica richiede l'autorizzazione Integrazioni."
     },
     "transcript": {
       "answerName": "{agent}, risposta a {prompt}",
@@ -39849,7 +39926,7 @@
     "colReason": "Motivo",
     "none": "—",
     "noMemories": "Nessuna memoria",
-    "noMemoriesHint": "La memoria dell'organizzazione e quella di ciascun toolset MCP compaiono qui.",
+    "noMemoriesHint": "La memoria dell'organizzazione e la memoria di ciascuna integrazione MCP compaiono qui.",
     "noPendingHint": "Le modifiche proposte dall'AI compaiono qui per la verifica.",
     "noHistory": "Nessuna cronologia",
     "noHistoryHint": "Le modifiche salvate e proposte a questa memoria compaiono qui.",
@@ -39880,7 +39957,7 @@
       "auto": "L'AI salva subito le modifiche, senza approvazione.",
       "off": "L'AI non può modificare questa memoria."
     },
-    "notesHint": "L'AI legge la memoria dell'organizzazione e la memoria di ogni set di strumenti in ogni chat, anche quando non utilizza quel set di strumenti.",
+    "notesHint": "L'AI legge la memoria dell'organizzazione e la memoria di ogni integrazione in ogni chat, anche quando non utilizza tale integrazione.",
     "about": "Informazioni sulla memoria",
     "authorAgent": "Agente AI"
   },

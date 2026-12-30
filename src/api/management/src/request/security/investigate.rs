@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashSet};
 use axum::{Json, extract::Path, response::Response};
 use config::{
     meta::{search::Request as SearchRequest, stream::StreamType},
-    utils::json::Value,
+    utils::{json::Value, time::validate_time_range},
 };
 use futures::{StreamExt, stream};
 use o2_enterprise::enterprise::security::investigate::{
@@ -51,10 +51,7 @@ use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::{
-    common::meta::http::HttpResponse as MetaHttpResponse,
-    request::alerts::history::validate_history_range,
-};
+use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Searches in flight at once per request; the search service rejects a flood with 429.
 const CONCURRENCY: usize = 4;
@@ -453,7 +450,7 @@ async fn guard(
     if let Err(e) = SearchService::gate::check_org_search_allowed(org_id) {
         return Err(MetaHttpResponse::too_many_requests(e.to_string()));
     }
-    validate_history_range(start_time, end_time).map_err(MetaHttpResponse::bad_request)?;
+    validate_time_range(start_time, end_time).map_err(MetaHttpResponse::bad_request)?;
     validate_plans(plans).map_err(MetaHttpResponse::bad_request)?;
     super::guard_stream_reads(org_id, user_id, plans.iter().map(|p| p.stream.as_str())).await
 }

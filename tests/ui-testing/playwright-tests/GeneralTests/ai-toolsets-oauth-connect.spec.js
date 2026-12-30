@@ -7,8 +7,8 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 
 // Expected copy, from aiToolset.oauth.* in web/src/locales/languages/en-US.json.
-const CONNECTED_TOAST = 'Toolset connected';
-const DISCONNECTED_TOAST = 'Toolset disconnected in this region';
+const CONNECTED_TOAST = 'Integration connected';
+const DISCONNECTED_TOAST = 'Integration disconnected in this region';
 const AUTHORIZATION_DENIED = 'Access was not granted. Choose Connect to try again.';
 const EXCHANGE_FAILED = 'The authorization could not be completed. Please try again.';
 const RECONNECT_REQUIRED = 'Reconnect required: the vendor rejected the saved connection.';

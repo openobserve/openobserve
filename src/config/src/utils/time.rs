@@ -73,6 +73,14 @@ pub fn second_micros(n: i64) -> i64 {
         .unwrap()
 }
 
+/// Fails outside the years 1677 to 2262: other code holds the same time as i64 nanoseconds.
+pub fn micros_to_datetime(micros: i64) -> Result<DateTime<Utc>, anyhow::Error> {
+    micros
+        .checked_mul(1000)
+        .map(|nanos| Utc.timestamp_nanos(nanos))
+        .ok_or_else(|| anyhow::anyhow!("timestamp {micros} is out of range"))
+}
+
 /// The `YYYYMM` of a microsecond timestamp, UTC. One encoding, or a period compares against
 /// something that was written with another.
 #[inline(always)]
@@ -88,7 +96,7 @@ pub fn get_ymdh_from_micros(n: i64, hour_format: HourFormat) -> String {
     } else {
         Utc::now().timestamp_micros()
     };
-    let t = Utc.timestamp_nanos(n * 1000);
+    let t = Utc.timestamp_nanos(n.saturating_mul(1000));
     match hour_format {
         HourFormat::Zero => t.format("%Y/%m/%d/00").to_string(),
         HourFormat::Real => t.format("%Y/%m/%d/%H").to_string(),
@@ -361,12 +369,7 @@ pub fn parse_str_to_timestamp_micros_as_option(v: &str) -> Option<i64> {
 
 /// Get the end of the day timestamp_micros
 pub fn end_of_the_day(timestamp: i64) -> i64 {
-    let t = Utc.timestamp_nanos((timestamp + DAY_MICRO_SECS) * 1000);
-    let t_next_day_zero = Utc
-        .with_ymd_and_hms(t.year(), t.month(), t.day(), 0, 0, 0)
-        .unwrap()
-        .timestamp_micros();
-    t_next_day_zero - 1
+    timestamp.saturating_add(DAY_MICRO_SECS - 1 - timestamp.rem_euclid(DAY_MICRO_SECS))
 }
 
 pub fn format_duration(ms: u64) -> String {
@@ -412,13 +415,16 @@ pub fn parse_interval_to_minutes(s: &str) -> i64 {
     }
 }
 
-/// Rejects a range `file_list` would refuse, so a handler can answer 400 before searching.
+/// Rejects a range a search would refuse, so a handler can answer 400 before searching.
 pub fn validate_time_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
     if start_time <= 0 || end_time <= 0 {
         return Err("start_time and end_time must be positive microsecond timestamps");
     }
     if start_time >= end_time {
         return Err("start_time must be before end_time");
+    }
+    if micros_to_datetime(end_time).is_err() {
+        return Err("end_time is out of range");
     }
     Ok(())
 }
@@ -797,10 +803,20 @@ mod tests {
         let t_d_arr = [
             (1609545599999999, 1609459200000000),
             (1727827199999999, 1727740800000000),
+            (1727827199999999, 1727827199999999),
+            (-1, -1),
+            (i64::MAX, i64::MAX),
+            (i64::MIN + 14_454_775_807, i64::MIN),
         ];
         for (d_exp, t) in t_d_arr {
             assert_eq!(end_of_the_day(t), d_exp);
         }
+    }
+
+    #[test]
+    fn test_get_ymdh_from_micros_past_what_nanoseconds_hold() {
+        let last = "2262/04/11/23";
+        assert_eq!(get_ymdh_from_micros(i64::MAX, HourFormat::Real), last);
     }
 
     #[test]
@@ -1021,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_time_range_rejects_what_file_list_refuses() {
+    fn test_validate_time_range_rejects_what_a_search_refuses() {
         let positive = Err("start_time and end_time must be positive microsecond timestamps");
         let ordered = Err("start_time must be before end_time");
         assert_eq!(validate_time_range(0, 10), positive);
@@ -1031,6 +1047,10 @@ mod tests {
         assert_eq!(validate_time_range(10, 10), ordered);
         assert_eq!(validate_time_range(11, 10), ordered);
         assert_eq!(validate_time_range(1, 2), Ok(()));
+        let last = i64::MAX / 1000;
+        assert_eq!(validate_time_range(1, last), Ok(()));
+        let range = Err("end_time is out of range");
+        assert_eq!(validate_time_range(1, last + 1), range);
     }
 
     #[test]

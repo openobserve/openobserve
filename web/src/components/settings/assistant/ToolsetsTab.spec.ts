@@ -250,7 +250,7 @@ describe("ToolsetsTab", () => {
     wrapper = w;
     const add = w.get('[data-test="ai-toolsets-add-btn"]');
     expect(add.find('[data-test="ai-toolsets-add-draft-dot"]').exists()).toBe(true);
-    expect(add.attributes("aria-label")).toBe("New toolset · unsaved draft");
+    expect(add.attributes("aria-label")).toBe("New integration · unsaved draft");
     expect(w.find('[data-test="ai-toolsets-pagerduty-draft-dot"]').exists()).toBe(true);
     expect(w.find('[data-test="ai-toolsets-my-tool-draft-dot"]').exists()).toBe(false);
     await w.find('[data-test="ai-toolset-pagerduty-delete"]').trigger("click");
@@ -379,7 +379,7 @@ describe("ToolsetsTab", () => {
     expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(false);
   });
 
-  it("leaves editing to the server's Toolsets permission, then turns read-only on a 403", async () => {
+  it("leaves editing to the server's Integrations permission, then turns read-only on a 403", async () => {
     fake.current = fakeAssistant("available", { isAdmin: false });
     vi.mocked(assistantSettings.setToolsetEnabled).mockRejectedValue({ response: { status: 403 } });
     const { w, router } = await mountTab([{ ...ROWS[0], enabled: true, status: { state: "ok" } }]);
@@ -390,7 +390,7 @@ describe("ToolsetsTab", () => {
     await settle();
     expect(toast).not.toHaveBeenCalled();
     expect(w.find('[data-test="ai-toolsets-view-only"]').text()).toBe(
-      "View only. Editing needs the Toolsets permission.",
+      "View only. Editing needs the Integrations permission.",
     );
     expect(w.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(false);
     expect(w.find('[data-test="o2-table-row-actions"]').exists()).toBe(false);

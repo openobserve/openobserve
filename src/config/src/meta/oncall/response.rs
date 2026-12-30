@@ -18,7 +18,12 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{policy::Channel, push::PushedDevice, subject::SubjectRef};
+use super::{
+    policy::{Channel, PageContact},
+    push::PushedDevice,
+    subject::SubjectRef,
+};
+use crate::meta::alerts::priority::AlertPriority;
 
 /// The run a record's ladder starts on. A record written before handoffs
 /// restarted the ladder carries no run at all and is on this one, so `None` and
@@ -685,6 +690,32 @@ impl Response {
         }
     }
 
+    /// The record paging at `to` from its first step, or `None` when it already pages that loudly
+    /// or has nobody to page. An owner keeps the page, and a snooze runs to its end.
+    pub fn raised(&self, to: AlertPriority, now: i64) -> Option<Self> {
+        let louder = to.to_i32() < self.priority;
+        if !louder || self.closed_at.is_some() || self.state.is_terminal() || self.team_id.is_none()
+        {
+            return None;
+        }
+        let priority = to.to_i32();
+        if self.state == ResponseState::Acknowledged {
+            return Some(Self {
+                priority,
+                ..self.clone()
+            });
+        }
+        let starts = self.snoozed_until.filter(|until| now < *until);
+        Some(Self {
+            priority,
+            state: ResponseState::Triggered,
+            exhausted_at: None,
+            ladder_anchor: Some(starts.unwrap_or(now)),
+            ladder_run: Some(next_ladder_run(self.ladder_run)),
+            ..self.clone()
+        })
+    }
+
     /// Whether paging is currently suppressed.
     pub fn is_snoozed(&self, now: i64) -> bool {
         self.snoozed_until.is_some_and(|until| now < until)
@@ -959,6 +990,16 @@ impl ChannelPostStage {
         Self::of(state).unwrap_or(Self::Paged)
     }
 
+    /// The stage in the words of how the team was contacted. [pure]
+    pub fn told(self, contact: Option<PageContact>) -> &'static str {
+        match (self, contact) {
+            (Self::Paged, Some(PageContact::Emailed)) => "emailed",
+            (Self::Paged, Some(PageContact::Notified)) => "notified",
+            (Self::Paged, Some(PageContact::NoSteps)) => "not notified",
+            _ => self.as_str(),
+        }
+    }
+
     /// Whether the page has moved past this stage, so a post of it would be stale (RO-5). [pure]
     pub fn is_behind(self, state: ResponseState) -> bool {
         self < Self::current(state)
@@ -994,6 +1035,20 @@ pub fn channel_post_key(response_id: &str) -> String {
     format!("{CHANNEL_POST_KEY_PREFIX}:{response_id}")
 }
 
+/// How `team` heard about `what`; `None` when all that is known is that a page went out.
+pub fn contact_line(contact: Option<PageContact>, team: &str, what: &str, priority: i32) -> String {
+    match contact {
+        None | Some(PageContact::Paged) => format!("{team} has been paged for {what}."),
+        Some(PageContact::Emailed) => format!("{team} has been emailed about {what}."),
+        Some(PageContact::Notified) => format!("{team} has been notified about {what}."),
+        Some(PageContact::NoSteps) => {
+            format!(
+                "Not notified about {what}: {team}'s on-call policy has no steps for P{priority}."
+            )
+        }
+    }
+}
+
 /// What the room is told about a record right now.
 ///
 /// `detail_url` links to the record rather than reproducing the alert: the
@@ -1003,18 +1058,20 @@ pub fn channel_post(
     response: &Response,
     team_name: &str,
     stage: ChannelPostStage,
+    contact: Option<PageContact>,
     detail_url: &str,
 ) -> ChannelPost {
     let what = response
         .title
         .clone()
         .unwrap_or_else(|| response.subject.source_id.clone());
-    let title = format!("[{stage}] {what} — {team_name}");
+    let title = format!("[{}] {what} — {team_name}", stage.told(contact));
 
     let mut body = String::with_capacity(256);
     match stage {
         ChannelPostStage::Paged => {
-            body.push_str(&format!("{team_name} has been paged for {what}.\n"));
+            body.push_str(&contact_line(contact, team_name, &what, response.priority));
+            body.push('\n');
             if response.responder_role == ResponderRole::Impacted {
                 // Impacted, not owner: "we fix this" versus "we contain a blast radius".
                 body.push_str(
@@ -1975,13 +2032,20 @@ mod tests {
             &record(ResponseState::Triggered),
             "Platform",
             ChannelPostStage::Paged,
+            None,
             URL,
         );
         let mut acked = record(ResponseState::Acknowledged);
         acked.acked_by = Some("ana@o2.ai".into());
         acked.ladder_run = Some(4);
         acked.team_id = Some("another_team".into());
-        let acked = channel_post(&acked, "Platform", ChannelPostStage::Acknowledged, URL);
+        let acked = channel_post(
+            &acked,
+            "Platform",
+            ChannelPostStage::Acknowledged,
+            None,
+            URL,
+        );
 
         assert_eq!(paged.key, acked.key, "one message, edited, for one record");
         assert_eq!(paged.key, "o2-oncall-response:resp_1");
@@ -2039,6 +2103,7 @@ mod tests {
             &record(ResponseState::Triggered),
             "Platform",
             ChannelPostStage::Paged,
+            None,
             URL,
         );
         assert!(
@@ -2056,6 +2121,38 @@ mod tests {
             paged.body.contains(URL),
             "the room can read the whole thing"
         );
+        for (contact, title, body) in [
+            (
+                PageContact::Paged,
+                "[paged] ",
+                "Platform has been paged for ",
+            ),
+            (
+                PageContact::Emailed,
+                "[emailed] ",
+                "Platform has been emailed about ",
+            ),
+            (
+                PageContact::Notified,
+                "[notified] ",
+                "Platform has been notified about ",
+            ),
+            (
+                PageContact::NoSteps,
+                "[not notified] ",
+                "Not notified about ",
+            ),
+        ] {
+            let post = channel_post(
+                &record(ResponseState::Triggered),
+                "Platform",
+                ChannelPostStage::Paged,
+                Some(contact),
+                URL,
+            );
+            assert!(post.title.starts_with(title), "{}", post.title);
+            assert!(post.body.starts_with(body), "{}", post.body);
+        }
     }
 
     /// The record carries no rows or values, so the alert's detail is linked
@@ -2066,6 +2163,7 @@ mod tests {
             &record(ResponseState::Triggered),
             "Platform",
             ChannelPostStage::Paged,
+            None,
             URL,
         );
         assert_eq!(post.url, URL);
@@ -2079,7 +2177,7 @@ mod tests {
         let mut resolved = record(ResponseState::Resolved);
         resolved.cause = Some(ResolutionCause::ConfigChangeOrDeploy);
         resolved.cause_note = Some("rolled back deploy 4821".into());
-        let with = channel_post(&resolved, "Platform", ChannelPostStage::Resolved, URL);
+        let with = channel_post(&resolved, "Platform", ChannelPostStage::Resolved, None, URL);
         assert!(
             with.body.contains("Cause: config_change_or_deploy"),
             "{}",
@@ -2091,6 +2189,7 @@ mod tests {
             &record(ResponseState::Resolved),
             "Platform",
             ChannelPostStage::Resolved,
+            None,
             URL,
         );
         assert!(
@@ -2106,7 +2205,7 @@ mod tests {
     fn test_an_impacted_record_says_so_in_the_room() {
         let mut impacted = record(ResponseState::Triggered);
         impacted.responder_role = ResponderRole::Impacted;
-        let post = channel_post(&impacted, "Payments", ChannelPostStage::Paged, URL);
+        let post = channel_post(&impacted, "Payments", ChannelPostStage::Paged, None, URL);
         assert!(
             post.body.contains("impacted rather than the owner"),
             "{}",

@@ -1308,17 +1308,33 @@ async fn handle_oncall_escalation_triggers(
         return Ok(());
     }
 
+    let run = infra::table::oncall_responses::get(&trigger.org, &response_id)
+        .await?
+        .map(|r| r.current_run());
     // `None` so the engine builds a notifier per team, whose destinations can change per tick.
-    match oncall::escalation::tick(&trigger.org, &response_id, None, now_micros()).await? {
+    let next = oncall::escalation::tick(&trigger.org, &response_id, None, now_micros()).await?;
+    finish_oncall_tick(trigger, run, next).await
+}
+
+/// Writes or drops the timer of a tick that worked on `run`.
+#[cfg(feature = "enterprise")]
+async fn finish_oncall_tick(
+    trigger: db::scheduler::Trigger,
+    run: Option<i32>,
+    next: Option<i64>,
+) -> Result<(), anyhow::Error> {
+    let (org, response_id) = (trigger.org.clone(), trigger.module_key.clone());
+    // Re-read first: `tick` writes the retry budget to this row's `data`.
+    let mut row = db::scheduler::get(
+        &org,
+        db::scheduler::TriggerModule::OncallEscalation,
+        &response_id,
+    )
+    .await
+    .unwrap_or(trigger);
+    let data = row.data.clone();
+    match next {
         Some(next_run_at) => {
-            // Re-read first: `tick` writes the retry budget to this row's `data`.
-            let mut row = db::scheduler::get(
-                &trigger.org,
-                db::scheduler::TriggerModule::OncallEscalation,
-                &response_id,
-            )
-            .await
-            .unwrap_or(trigger);
             row.next_run_at = next_run_at;
             row.status = db::scheduler::TriggerStatus::Waiting;
             row.retries = 0;
@@ -1326,14 +1342,22 @@ async fn handle_oncall_escalation_triggers(
         }
         None => {
             db::scheduler::delete(
-                &trigger.org,
+                &org,
                 db::scheduler::TriggerModule::OncallEscalation,
                 &response_id,
             )
             .await?;
         }
     }
-    Ok(())
+    // A raise or a hand-off during the tick armed its new run before the write above replaced it.
+    o2_enterprise::enterprise::oncall::escalation::rearm_if_restarted(
+        &org,
+        &response_id,
+        run,
+        &data,
+        config::utils::time::now_micros(),
+    )
+    .await
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -10386,6 +10410,59 @@ mod tests {
         assert!(correlates_repeated_firing(true, true));
         assert!(!correlates_repeated_firing(false, true));
         assert!(!correlates_repeated_firing(true, false));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_page_raised_during_a_tick_rings_now_not_at_the_old_runs_next_step() {
+        use config::meta::{
+            alerts::priority::AlertPriority,
+            oncall::{ResponderRole, SubjectRef, SubjectType},
+        };
+        use infra::table::oncall_responses;
+
+        let _db = crate::alerts::rca_runs::tests::db().await;
+        let org = format!("raise_{}", now_micros());
+        let far = now_micros() + 3_600_000_000;
+        // (the old run's next step, raised while its tick ran)
+        for (n, (next, raised)) in [(Some(far), true), (None, true), (Some(far), false)]
+            .into_iter()
+            .enumerate()
+        {
+            let page = oncall_responses::open(
+                &org,
+                &SubjectRef::new(SubjectType::Incident, format!("inc-{n}"), 1),
+                Some("shop"),
+                3,
+                Some("checkout stopped"),
+                ResponderRole::Owner,
+                oncall_responses::Provenance::default(),
+            )
+            .await
+            .unwrap();
+            let module = || db::scheduler::TriggerModule::OncallEscalation;
+            db::scheduler::push(db::scheduler::Trigger {
+                org: org.clone(),
+                module: module(),
+                module_key: page.id.clone(),
+                next_run_at: page.opened_at,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let ticking = db::scheduler::get(&org, module(), &page.id).await.unwrap();
+            if raised {
+                oncall_responses::raise_severity(&org, &page.id, AlertPriority::P2, now_micros())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+            finish_oncall_tick(ticking, Some(page.current_run()), next)
+                .await
+                .unwrap();
+            let rings = db::scheduler::get(&org, module(), &page.id).await.unwrap();
+            assert_eq!(rings.next_run_at <= now_micros(), raised, "case {n}");
+        }
     }
 
     /// The cases drive the SIEM follow-up runs, so a repeat's new entity must come back.

@@ -207,10 +207,10 @@
       "actionDesc": "Viết thông báo và lên lịch"
     },
     "noAiToolsets": {
-      "title": "Chưa có bộ công cụ @:{'brand.autobot'} nào",
-      "description": "Bộ công cụ @:{'brand.autobot'} kết nối tổ chức của bạn với các khả năng AI bên ngoài.",
-      "action": "Bộ công cụ mới",
-      "actionDesc": "Thêm bộ công cụ @:{'brand.autobot'}"
+      "title": "Chưa có tích hợp @:{'brand.autobot'} nào",
+      "description": "Tích hợp @:{'brand.autobot'} kết nối tổ chức của bạn với các khả năng AI bên ngoài.",
+      "action": "Tích hợp mới",
+      "actionDesc": "Thêm một tích hợp @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "Chưa cấu hình nhà cung cấp LLM nào",
@@ -499,7 +499,7 @@
       "enrichmentTables": "bảng làm giàu",
       "cipherKeys": "khóa mã hóa",
       "announcementBanners": "biểu ngữ thông báo",
-      "aiToolsets": "bộ công cụ @:{'brand.autobot'}",
+      "aiToolsets": "Tích hợp @:{'brand.autobot'}",
       "llmProviders": "nhà cung cấp LLM",
       "sourceMaps": "bản đồ nguồn",
       "backfillJobs": "công việc bổ sung dữ liệu",
@@ -1199,7 +1199,7 @@
         "experiment": "thử nghiệm",
         "dashboard_settings": "bảng điều khiển",
         "cipher_key": "khóa mã hóa",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "Tích hợp @:{'brand.autobot'}",
         "announcement_banner": "biểu ngữ thông báo",
         "status_page": "trang trạng thái",
         "rum_named_event": "sự kiện có tên",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "Trò chuyện với @:{'brand.autobot'}, dùng AI hỗ trợ truy vấn và chạy phân tích sự cố.",
         "ai_chat_share": "Chia sẻ cuộc trò chuyện trong tổ chức và mở cuộc trò chuyện mà người khác đã chia sẻ. Chỉ quản trị viên cho đến khi được cấp quyền.",
-        "ai_memory": "Đọc bộ nhớ của tổ chức và các bộ công cụ mà @:{'brand.autobot'} sử dụng. Tạo sẽ đề xuất chỉnh sửa để phê duyệt; Cập nhật sẽ áp dụng chỉnh sửa và phê duyệt đề xuất.",
+        "ai_memory": "Đọc bộ nhớ của tổ chức và của các tích hợp mà @:{'brand.autobot'} sử dụng. Tạo đề xuất một chỉnh sửa để phê duyệt; Cập nhật áp dụng các chỉnh sửa và phê duyệt đề xuất.",
         "ai_toolsets": "Thêm và thay đổi các công cụ mà @:{'brand.autobot'} có thể dùng.",
         "autoobserve": "List và Get cho phép vai trò xem AutoObserve. Create cho phép vai trò phê duyệt, bỏ qua, hoàn tác và tạm dừng.",
         "llmObservability": "Truy vết, đánh giá và prompt cho các ứng dụng LLM của riêng bạn. Không phải {product}.",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Chia sẻ trò chuyện",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "Bộ công cụ",
+        "ai_toolsets": "Tích hợp",
         "mcp": "Truy cập MCP"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "Đang trực",
       "onCallState": "Trạng thái",
-      "onCallTeam": "Nhóm được gọi",
+      "onCallTeam": "Đội trực",
       "onCallPriority": "Mức ưu tiên",
-      "onCallOpened": "Đã gọi",
+      "onCallOpened": "Đã mở",
       "onCallUnanswered": "Chưa xác nhận",
       "onCallSnoozedUntil": "Tạm hoãn đến",
       "onCallResolved": "Đã đóng",
       "onCallLadderRun": "Lần chạy thang bậc",
-      "onCallAlsoPaged": "Cũng được gọi",
+      "onCallAlsoPaged": "Các đội trực khác",
       "onCallAckedBy": "Được xác nhận bởi",
       "openPage": "Mở thông báo trực",
       "activityTab": "Hoạt động",
@@ -13227,10 +13227,10 @@
         "contextUsed": "Ngữ cảnh đã dùng",
         "pastCauses": "{count} nguyên nhân trước đây | {count} nguyên nhân trước đây",
         "skills": "{count} kỹ năng | {count} kỹ năng",
-        "toolsets": "{count} bộ công cụ | {count} bộ công cụ",
+        "toolsets": "{count} tích hợp | {count} tích hợp",
         "contextPastCause": "Nguyên nhân trước đây",
         "contextSkill": "Kỹ năng",
-        "contextToolset": "Bộ công cụ @:{'brand.autobot'}",
+        "contextToolset": "Tích hợp @:{'brand.autobot'}",
         "leadsNotEvidence": "Manh mối, không phải bằng chứng",
         "working": "Đang xử lý. Các tin nhắn gửi bây giờ sẽ được đọc sau lượt này.",
         "resumableNote": "Lần chạy này đã dừng trước khi hoàn tất. Tiếp tục lượt chạy sẽ chạy tiếp từ bước hoàn tất cuối cùng.",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "Không có. Tác nhân không báo cáo thiếu sót nào.",
         "noBlindSpotsLive": "Hiện chưa có. Các thiếu sót sẽ xuất hiện ở đây khi chạy kiểm tra.",
         "fix": {
-          "connectToolset": "Kết nối Bộ công cụ @:{'brand.autobot'}",
+          "connectToolset": "Kết nối tích hợp @:{'brand.autobot'}",
           "ingestData": "Tiếp nhận dữ liệu",
           "openPipeline": "Mở pipeline",
           "samplingRules": "Quy tắc lấy mẫu",
@@ -19116,6 +19116,14 @@
     "success": "THÀNH CÔNG",
     "applyPendingFilters": "Áp dụng bộ lọc đang chờ và Tìm kiếm trace",
     "backToTraces": "Quay lại Trace",
+    "traceNotFoundState": {
+      "title": "Không tìm thấy trace",
+      "description": "Không tìm thấy span nào cho trace {traceId} trong stream và khoảng thời gian này."
+    },
+    "traceLoadErrorState": {
+      "title": "Không thể tải trace này",
+      "description": "Đã xảy ra lỗi khi tải trace {traceId}. Hãy thử lại sau giây lát."
+    },
     "loadingTrace": "Đang tải...",
     "traceId": "Trace ID",
     "copyTraceId": "Sao chép Trace ID",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Áp dụng & Tìm kiếm (khác)",
     "timestamp": "Dấu thời gian",
     "noErrorPresent": "Không có lỗi nào cho span này",
+    "noErrorMessageRecorded": "Không có thông báo lỗi nào được ghi cho span này",
     "noEventsPresent": "Không có sự kiện nào cho span này",
     "noLinksPresent": "Không có liên kết nào cho span này",
     "loadingTraceDag": "Đang tải DAG trace...",
     "exceptionsWithCount": "Ngoại lệ ({count})",
+    "errorEventsWithCount": "Sự kiện lỗi ({count})",
+    "eventLabel": "Sự kiện",
     "typeLabel": "Loại:",
     "messageLabel": "Tin nhắn:",
     "escapedLabel": "Đã thoát:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Bộ lọc đã thêm: {field} {operator} '{value}'",
       "timeline": "Dòng thời gian",
       "serviceMap": "Bản đồ dịch vụ",
-      "traceNotFound": "Không tìm thấy trace {traceId}",
+      "traceNotFound": "Không tìm thấy trace: {traceId}",
       "spanNotFound": "Không tìm thấy span {spanId} trong trace",
       "unknownOperation": "Thao tác không xác định",
       "unknownService": "Dịch vụ không xác định",
@@ -19766,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "Bộ công cụ @:{'brand.autobot'}",
+    "header": "Tích hợp @:{'brand.autobot'}",
     "name": "Tên",
     "nameRequired": "Tên là bắt buộc",
     "nameInvalid": "Dùng chữ thường, chữ số và một dấu gạch nối đơn, không đặt ở đầu hoặc cuối (ví dụ: search-prod)",
     "nameTooLong": "Tên không được vượt quá 64 ký tự",
     "kind": "Loại",
     "chooseTypeTitle": "Chọn loại",
-    "selectType": "Loại bộ công cụ",
+    "selectType": "Loại tích hợp",
     "configureStepTitle": "Cấu hình",
     "mcpUrl": "URL điểm cuối",
     "mcpUrlRequired": "URL điểm cuối là bắt buộc",
@@ -19809,7 +19820,7 @@
     "presetReviewHint": "Chọn các thay đổi để áp dụng. Thông tin xác thực không bao giờ bị thay đổi.",
     "presetApplySelected": "Áp dụng mục đã chọn",
     "presetDismiss": "Bỏ qua bản cập nhật",
-    "presetNothingChanged": "Không có nội dung nào trong bản cập nhật này khác với bộ công cụ này.",
+    "presetNothingChanged": "Không có gì trong bản cập nhật này khác với tích hợp này.",
     "presetReviewFailed": "Không thể áp dụng bản cập nhật preset.",
     "tools": "Công cụ",
     "refreshTools": "Làm mới công cụ",
@@ -19881,7 +19892,7 @@
       "oauthCode": "OAuth (đăng nhập bằng {vendor})",
       "oauthClientCredentials": "Thông tin xác thực client OAuth",
       "clientCredentialsHint": "Agent đăng nhập bằng client ID và secret này và tự gia hạn token của mình.",
-      "reconnectHint": "Khi nhà cung cấp từ chối refresh token đã lưu, bộ công cụ sẽ hiển thị \"Cần kết nối lại\" cho đến khi bạn kết nối lại."
+      "reconnectHint": "Khi nhà cung cấp từ chối refresh token đã lưu, tích hợp sẽ hiển thị \"Cần kết nối lại\" cho đến khi bạn kết nối lại."
     },
     "oauth": {
       "title": "Kết nối OAuth",
@@ -19904,29 +19915,29 @@
       "reconnectRequired": "Cần kết nối lại: nhà cung cấp đã từ chối kết nối đã lưu.",
       "appChanged": "Ứng dụng của bản cài đặt này đã thay đổi hoặc bị xóa. Hãy kết nối lại.",
       "regionNote": "Trạng thái kết nối được tính theo từng vùng. Kết nối và Ngắt kết nối chỉ áp dụng cho vùng này; hãy kết nối riêng từng vùng.",
-      "changeDisconnects": "Lưu một MCP URL, client ID, scope, authorize URL, token URL khác, hoặc chuyển đổi giữa ứng dụng dùng chung và ứng dụng của bạn, sẽ ngắt kết nối bộ công cụ này.",
-      "saveFirst": "Hãy lưu bộ công cụ, sau đó mở lại để kết nối.",
+      "changeDisconnects": "Lưu một MCP URL, client ID, scope, authorize URL hoặc token URL khác, hoặc chuyển giữa ứng dụng dùng chung và ứng dụng riêng của bạn, sẽ ngắt kết nối tích hợp này.",
+      "saveFirst": "Lưu tích hợp, sau đó mở lại để kết nối.",
       "saveChangesFirst": "Hãy lưu thay đổi trước khi kết nối.",
       "popupBlocked": "Trình duyệt của bạn đã chặn cửa sổ ủy quyền. Hãy cho phép cửa sổ bật lên cho trang này và thử lại.",
       "startFailed": "Không thể bắt đầu kết nối. Hãy kiểm tra URL ủy quyền, client ID và secret, sau đó thử lại.",
       "authorizationDenied": "Quyền truy cập chưa được cấp. Chọn Kết nối để thử lại.",
       "exchangeFailed": "Không thể hoàn tất ủy quyền. Vui lòng thử lại.",
-      "connectedToast": "Đã kết nối bộ công cụ",
-      "disconnectedToast": "Đã ngắt kết nối bộ công cụ trong vùng này",
-      "reloadFailed": "Thay đổi đã được thực hiện, nhưng không thể tải lại bộ công cụ. Hãy làm mới trang.",
-      "disconnectFailed": "Không thể ngắt kết nối bộ công cụ. Vui lòng thử lại.",
-      "callbackTitle": "Đang kết nối bộ công cụ",
+      "connectedToast": "Đã kết nối tích hợp",
+      "disconnectedToast": "Đã ngắt kết nối tích hợp trong khu vực này",
+      "reloadFailed": "Thay đổi đã được thực hiện nhưng không thể tải lại tích hợp. Hãy làm mới trang.",
+      "disconnectFailed": "Không thể ngắt kết nối tích hợp. Vui lòng thử lại.",
+      "callbackTitle": "Đang kết nối tích hợp",
       "callbackWorking": "Đang hoàn tất kết nối…",
       "callbackError": "Không thể hoàn tất kết nối này. Hãy đóng cửa sổ này và thử lại."
     },
     "sharedApps": {
       "tab": "Ứng dụng OAuth dùng chung",
-      "tabToolsets": "Bộ công cụ",
+      "tabToolsets": "Tích hợp",
       "description": "Đăng ký một ứng dụng OAuth cho mỗi nhà cung cấp cho toàn bộ hệ thống cài đặt. Sau đó, mỗi tổ chức kết nối không gian làm việc của riêng mình thông qua ứng dụng đó mà không cần đăng ký ứng dụng riêng. Token vẫn nằm trong từng tổ chức.",
       "redirectUri": "URI chuyển hướng của vùng này",
       "regionNote": "Đăng ký URL này làm URL chuyển hướng (callback) của từng ứng dụng nhà cung cấp. Mỗi vùng được cấu hình riêng: hãy lưu ứng dụng trong mọi vùng, với URL của vùng đó.",
       "allowOverride": "Cho phép tổ chức sử dụng ứng dụng riêng của họ",
-      "allowOverrideHint": "Khi tắt, một tổ chức không thể lưu bộ công cụ với ứng dụng riêng của mình cho bất kỳ nhà cung cấp nào được liệt kê ở đây tại địa chỉ mặc định của nhà cung cấp đó, ngay cả trước khi ứng dụng của nhà cung cấp đó được thiết lập. Địa chỉ tùy chỉnh vẫn có thể sử dụng ứng dụng riêng. Các bộ công cụ đã kết nối vẫn tiếp tục hoạt động.",
+      "allowOverrideHint": "Khi tắt, tổ chức không thể lưu một tích hợp với ứng dụng riêng của mình cho bất kỳ nhà cung cấp nào được liệt kê ở đây tại địa chỉ mặc định của họ, ngay cả trước khi ứng dụng của nhà cung cấp đó được thiết lập. Địa chỉ tùy chỉnh vẫn có thể dùng ứng dụng riêng của nó. Các tích hợp đã kết nối vẫn hoạt động.",
       "configured": "Đã cấu hình",
       "notConfigured": "Chưa cấu hình",
       "setUp": "Thiết lập",
@@ -19935,7 +19946,7 @@
       "saveFailed": "Không thể lưu ứng dụng. Vui lòng thử lại.",
       "changedSinceEdit": "Ứng dụng này đã thay đổi sau khi bạn mở nó. Hãy hủy và chỉnh sửa lại để tải các giá trị mới nhất.",
       "deleteTitle": "Xóa ứng dụng {name}?",
-      "deleteMessage": "Các bộ công cụ sử dụng ứng dụng này sẽ hiển thị trạng thái cần kết nối lại và không thực hiện lệnh gọi nào tới nhà cung cấp cho đến khi một ứng dụng được thiết lập lại và chúng kết nối lại.",
+      "deleteMessage": "Các tích hợp sử dụng ứng dụng này sẽ hiển thị cần kết nối lại và không gọi nhà cung cấp nào cho đến khi ứng dụng được thiết lập lại và chúng kết nối lại.",
       "deleted": "Đã xóa ứng dụng {name}",
       "deleteFailed": "Không thể xóa ứng dụng. Vui lòng thử lại.",
       "settingFailed": "Không thể thay đổi cài đặt. Vui lòng thử lại.",
@@ -19967,10 +19978,10 @@
     "authorizationWithOauth": "Xóa header Authorization; thông tin xác thực client sẽ tự đặt header này",
     "reenterSecretForUrl": "Nhập lại giá trị này: một số trường đầu vào liên quan đã bị thay đổi",
     "regionOnly": "Chỉ vùng này",
-    "regionOnlyHint": "Không sao chép bộ công cụ này sang vùng khác và không lấy thay đổi của vùng khác áp dụng vào đây",
+    "regionOnlyHint": "Không sao chép tích hợp này sang các khu vực khác hoặc đưa thay đổi từ các khu vực đó vào nó",
     "setupGuide": "Hướng dẫn thiết lập",
     "resync": "Đồng bộ lại cài đặt AI",
-    "resyncMessage": "Gửi lại bộ công cụ @:{'brand.autobot'} của tổ chức này và các mục đã xóa gần đây tới các vùng khác? Không có gì bị xóa nếu vùng khác vẫn còn.",
+    "resyncMessage": "Gửi lại các tích hợp @:{'brand.autobot'} của tổ chức này và các thao tác xóa gần đây tới các khu vực khác? Không có gì bị xóa nếu khu vực khác vẫn còn.",
     "resynced": "Đã gửi {count} bản cập nhật tới các vùng khác",
     "resyncFailed": "Không thể đồng bộ lại cài đặt AI",
     "skillContent": "Định nghĩa kỹ năng (Markdown)",
@@ -25708,7 +25719,7 @@
       "scoreConfigs": "Đánh giá trực tuyến — Cấu hình điểm",
       "actions": "Hành động",
       "llmProviders": "Nhà cung cấp LLM",
-      "aiToolsets": "Bộ công cụ @:{'brand.autobot'}",
+      "aiToolsets": "Tích hợp @:{'brand.autobot'}",
       "aiMemory": "Bộ nhớ @:{'brand.autobot'}",
       "orgManagement": "Quản lý tổ chức",
       "userManagement": "Quản lý người dùng",
@@ -27528,7 +27539,7 @@
     "dashboardTvPlaylist": "Danh sách phát TV",
     "loginCallback": "Callback đăng nhập",
     "slackOAuthCallback": "Đang kết nối Slack",
-    "aiToolsetOAuthCallback": "Đang kết nối bộ công cụ",
+    "aiToolsetOAuthCallback": "Đang kết nối tích hợp",
     "searchScheduler": "Trình lập lịch tìm kiếm",
     "traceDetails": "Chi tiết Trace",
     "sessionDetails": "Chi tiết phiên",
@@ -31264,7 +31275,7 @@
       "leads": {
         "coverage": "AutoObserve làm gì khi một dịch vụ không có cảnh báo cho tín hiệu cần theo dõi.",
         "alerts": "AutoObserve làm gì khi cài đặt của một cảnh báo khiến nó gây nhiễu hoặc im lặng.",
-        "investigation": "Ai được gọi trực khi một stream được theo dõi ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, và cách các sự cố được phân tích.",
+        "investigation": "Ai được thông báo khi một stream được theo dõi ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, và các sự cố được phân tích như thế nào.",
         "channels": "Nơi AutoObserve thông báo cho bạn những gì nó phát hiện."
       },
       "modes": {
@@ -31372,6 +31383,7 @@
         "opened": "Tôi đã mở một sự cố: {title}.",
         "paged": "Tôi đã gọi trực {team} về {title}.",
         "pagedOnCall": "Tôi đã gọi trực về {title}.",
+        "raised": "Tôi đã nâng sự cố lên mức {severity}: {title}. {what}",
         "dismissed": "{actor} đã bỏ qua đề xuất của tôi: {title}.",
         "accepted": "{actor} đã đánh dấu báo cáo của tôi về {title} là đúng như mong đợi.",
         "applied": "{actor} đã áp dụng thay đổi của tôi cho {title}.",
@@ -31379,7 +31391,9 @@
         "you": "Bạn",
         "reason": "Lý do: {reason}",
         "seeChange": "Xem thay đổi",
-        "openIssue": "Mở vấn đề"
+        "openIssue": "Mở vấn đề",
+        "emailed": "Tôi đã gửi email cho {team} về {title}.",
+        "notified": "Tôi đã thông báo cho {team} về {title}."
       },
       "showMore": "Hiển thị thêm {count} thay đổi | Hiển thị thêm {count} thay đổi",
       "whoUndone": "Được hoàn tác bởi {actor}",
@@ -31803,7 +31817,20 @@
         "unrouted": "Không ai được gọi trực",
         "failed": "Gọi trực thất bại",
         "pending": "Chưa xác nhận thông báo trực",
-        "budgeted": "Không gọi trực"
+        "budgeted": "Không gọi trực",
+        "paged": "Đã gọi trực",
+        "emailed": "Đã gửi email cho trực",
+        "notified": "Đã thông báo cho trực",
+        "covered": "Đã được thông báo",
+        "noSteps": "Chưa thông báo cho trực",
+        "raiseAcknowledged": "Đã tiếp nhận",
+        "raiseAcknowledgedLater": "Đã tiếp nhận",
+        "raiseSending": "Đang liên hệ",
+        "raiseSnoozed": "Đã tạm hoãn",
+        "raiseWaiting": "Chưa liên hệ ai",
+        "mayRise": "Nó chuyển thành P2 và thông báo cho {team} nếu 3 stream trở lên ngừng hoạt động trong vòng 30 phút.",
+        "raised": "Đã mở ở mức {from} lúc {opened}. Đã nâng lên lúc {raised}.",
+        "raisedByStreams": "Đã mở ở mức {from} lúc {opened}. Đã nâng lên lúc {raised}, khi AutoObserve phát hiện thêm các stream ngừng hoạt động."
       },
       "logs": {
         "title": "Xem các bản ghi của {stream} trong Nhật ký",
@@ -31870,7 +31897,19 @@
         "by": "bởi {user}",
         "now": "Bây giờ",
         "analyzedRuns": "Phân tích đã xong · {count} lần chạy | Phân tích đã xong · {count} lần chạy",
-        "runsFirstLast": "đầu tiên lúc {first}, cuối cùng lúc {last}"
+        "runsFirstLast": "đầu tiên lúc {first}, cuối cùng lúc {last}",
+        "raised": "Đã nâng từ {from} lên {to}",
+        "wasPaged": "{team} đã được gọi trực.",
+        "wasEmailed": "Đã gửi email cho {team}.",
+        "wasNotified": "Đã thông báo cho {team}.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Không có dữ liệu nào được gửi đến từ bất kỳ stream nào.",
+          "org_stopped": "Tất cả stream trong tổ chức này đã ngừng hoạt động.",
+          "streams_stopped": "{count} stream đã ngừng hoạt động trong vòng 30 phút. | {count} stream đã ngừng hoạt động trong vòng 30 phút.",
+          "alert_uses": "Một cảnh báo đang bật sử dụng stream này. | Một cảnh báo đang bật sử dụng một trong các stream này.",
+          "alert_unknown": "Không thể kiểm tra xem cảnh báo có sử dụng stream này không. | Không thể kiểm tra xem cảnh báo có sử dụng các stream này không."
+        }
       },
       "unfold": {
         "back": "Đang gửi dữ liệu trở lại",
@@ -32133,7 +32172,7 @@
       "what": {
         "coverage": "độ bao phủ",
         "suggestions": "gợi ý",
-        "incidents": "phát hiện đã gọi trực",
+        "incidents": "sự cố",
         "issues": "vấn đề",
         "history": "lịch sử"
       },
@@ -32175,12 +32214,12 @@
         "failedDesc": "Đã xảy ra lỗi khi tải. Hãy thử lại sau giây lát."
       },
       "incidents": {
-        "deniedTitle": "Bạn không có quyền xem các phát hiện đã gọi trực",
-        "deniedDesc": "Các phát hiện đã gọi trực mở sự cố, nên để xem chúng cần quyền liệt kê sự cố trong tổ chức này. Hãy yêu cầu quản trị viên tổ chức cấp quyền đó.",
-        "offDesc": "Các phát hiện đã gọi trực sẽ xuất hiện ở đây sau khi quản trị viên bật tính năng này cho triển khai này.",
-        "unavailableTitle": "Các phát hiện đã gọi trực tạm thời không khả dụng",
+        "deniedTitle": "Bạn không có quyền xem sự cố",
+        "deniedDesc": "Để xem chúng, bạn cần quyền liệt kê sự cố trong tổ chức này. Hãy yêu cầu quản trị viên tổ chức cấp quyền đó.",
+        "offDesc": "Sự cố của AutoObserve sẽ xuất hiện ở đây sau khi quản trị viên bật tính năng này cho bản triển khai này.",
+        "unavailableTitle": "Sự cố tạm thời không khả dụng",
         "unavailableDesc": "AutoObserve hiện không phản hồi. Tình trạng này thường hết trong một hoặc hai phút.",
-        "failedTitle": "Không thể tải các phát hiện đã gọi trực",
+        "failedTitle": "Không thể tải sự cố",
         "failedDesc": "Đã xảy ra lỗi khi tải chúng. Hãy thử lại sau giây lát."
       },
       "issues": {
@@ -32213,7 +32252,7 @@
       "loaded": "Đã tải lịch sử"
     },
     "incidents": {
-      "title": "Phát hiện đã gọi trực",
+      "title": "Sự cố",
       "pagingNote": "Tính năng gọi trực đang tắt đối với tổ chức này, nên AutoObserve không mở sự cố nào.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32245,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Chưa ai được gọi trực",
+        "title": "Không có sự cố nào được mở",
         "desc": "Khi một stream ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, sự cố và phân tích của nó sẽ hiển thị ở đây."
       },
       "emptyOff": {
         "title": "Gọi trực đang tắt",
         "desc": "AutoObserve ghi lại các phát hiện về stream cho tổ chức này nhưng không mở sự cố nào. Quản trị viên bật gọi trực."
       },
-      "loading": "Đang tải các phát hiện từ gọi trực…",
-      "loaded": "Đã tải các phát hiện từ gọi trực",
-      "subtitleWho": "Các phát hiện đã mở sự cố, ai đã được gọi trực và phân tích của sự cố.",
+      "loading": "Đang tải sự cố…",
+      "loaded": "Đã tải sự cố",
+      "subtitleWho": "Các phát hiện đã mở sự cố, ai đã được thông báo và phân tích của sự cố đó.",
       "routing": "Thiết lập định tuyến trực",
       "started": "Bắt đầu {when}",
-      "openedLater": "Sự cố được mở sau {gap}"
+      "openedLater": "Sự cố được mở sau {gap}",
+      "openCovering": "Mở sự cố còn lại"
     },
     "issues": {
       "searchPlaceholder": "Tìm sự việc đã xảy ra hoặc một stream",
@@ -32268,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Bắt đầu",
         "analysis": "Phân tích",
-        "page": "Ai đã được gọi trực"
+        "page": "Ai đã được thông báo"
       },
       "count": "Không có sự cố | {count} sự cố | {count} sự cố",
       "capNote": "Đang hiển thị {count} sự cố mới nhất. Thu hẹp phạm vi để xem các sự cố cũ hơn.",
@@ -32282,7 +32322,15 @@
         "unrouted": "Không ai được gọi trực",
         "failed": "Gọi trực thất bại",
         "pending": "Chưa được xác nhận",
-        "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày"
+        "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày",
+        "covered": "Đã được thông báo",
+        "noSteps": "Chưa thông báo: {team} không có bước {severity}",
+        "noStepsUnknown": "Chưa thông báo: không có bước trực",
+        "raiseAcknowledged": "Đã nâng lên {severity}: đã xác nhận",
+        "raiseAcknowledgedLater": "Đã nâng lên {severity}: đã xác nhận",
+        "raiseSending": "Đã nâng lên {severity}: đang liên hệ",
+        "raiseSnoozed": "Đã nâng lên {severity}: đã tạm hoãn",
+        "raiseWaiting": "Đã nâng lên {severity}: chưa liên hệ ai"
       },
       "today": "Hôm nay",
       "yesterday": "Hôm qua",
@@ -32326,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Gọi trực khi một stream ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh",
-      "description": "Thông báo trực được gửi đến đội trực sở hữu dịch vụ, nếu không thì đến đội mặc định của tổ chức. Sự giảm và tăng khối lượng của một stream hiển thị trên trang chủ AutoObserve dưới dạng các phát hiện và không bao giờ gọi trực.",
+      "label": "Thông báo cho đội trực khi một stream ngừng hoặc tỷ lệ lỗi của dịch vụ tăng mạnh",
+      "description": "Gọi điện (P1 hoặc P2) khi toàn bộ dữ liệu ngừng, một tổ chức im lặng, 3 stream trở lên ngừng trong vòng 30 phút, một cảnh báo sử dụng stream đã ngừng, hoặc lỗi của một dịch vụ tăng mạnh.",
+      "descriptionQuiet": "Một hoặc hai stream ngừng khác sẽ gửi email (P3). Các lần gọi trực P2 cho stream ngừng có giới hạn hàng ngày, và nhiều tổ chức cùng im lặng sẽ không gọi trực cho ai.",
+      "descriptionWho": "Chính sách trực của mỗi đội có thể thay đổi cách thức liên hệ với đội đó. Thông báo trực sẽ gửi đến đội trực sở hữu dịch vụ, nếu không thì đội mặc định của tổ chức. Sự sụt giảm và tăng lên về khối lượng của stream hiển thị trên trang chủ AutoObserve dưới dạng phát hiện và không bao giờ gọi trực.",
       "routing": "Định tuyến trực",
       "unavailable": "Tính năng gọi trực đã bị tắt cho bản triển khai này.",
       "denied": "{denied} {askAdmin}",
@@ -32484,8 +32534,8 @@
       "s1": "Tôi xem qua dữ liệu bạn đang gửi và tìm các dịch vụ trong đó. Một dịch vụ mới sẽ xuất hiện sau lần kiểm tra tiếp theo của tôi; bạn không cần thêm nó.",
       "s2Title": "Tôi học trạng thái bình thường",
       "s2": "Tôi học lượng dữ liệu mà mỗi stream thường gửi từ 14 ngày lịch sử của nó. Cho đến khi một stream có đủ lịch sử đó, tôi cho biết là vẫn đang học và không đánh giá nó.",
-      "s3Title": "Tôi chỉ gọi trực khi một stream ngừng hoạt động hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh",
-      "s3": "Khi một stream ngừng gửi dữ liệu hoặc tỷ lệ lỗi của một dịch vụ tăng mạnh, tôi mở một sự cố và, nếu tính năng gọi trực đang bật, gọi đội trực sở hữu dịch vụ. Sự giảm và tăng mạnh khối lượng của một stream hiển thị dưới dạng các phát hiện và không bao giờ gọi trực. Những vấn đề nhỏ hơn sẽ chờ bản tóm tắt hàng ngày.",
+      "s3Title": "Tôi chỉ thông báo cho đội trực khi một stream ngừng hoặc tỷ lệ lỗi của dịch vụ tăng mạnh",
+      "s3": "Khi một stream ngừng gửi dữ liệu hoặc tỷ lệ lỗi của dịch vụ tăng mạnh, tôi mở một sự cố và, nếu gọi trực đang bật, thông báo cho đội trực sở hữu dịch vụ. Theo mặc định, lỗi tăng mạnh hoặc nhiều stream ngừng sẽ gọi điện, còn một hoặc hai stream ngừng mà không cảnh báo nào sử dụng sẽ gửi email. Sự sụt giảm và tăng lên mạnh về khối lượng của stream hiển thị dưới dạng phát hiện và không bao giờ gọi trực. Những việc nhỏ hơn sẽ chờ bản tổng hợp hàng ngày.",
       "s4Title": "Tôi cho biết điều gì đã xảy ra",
       "s4": "Mỗi sự cố cho biết cái gì đã ngừng hoặc lỗi của dịch vụ nào đã tăng, và từ khi nào. Khi bật phân tích AI, sự cố cũng có nhận định tốt nhất về nguyên nhân.",
       "s5Title": "Bạn quyết định điều gì thay đổi",
@@ -35621,9 +35671,36 @@
           "unrouted": "Không ai được gọi trực: không có đội trực nào sở hữu dịch vụ này và tổ chức không có đội mặc định.",
           "failed": "Gọi trực thất bại: dịch vụ trực không chấp nhận thông báo trực. Mở sự cố để gọi trực ai đó theo cách thủ công.",
           "pending": "Đang gọi trực: dịch vụ trực chưa xác nhận thông báo trực.",
-          "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày. AutoObserve đã mở và phân tích vấn đề này mà không gọi trực cho ai."
+          "budgeted": "Không gọi trực: đã đạt giới hạn gọi trực hằng ngày. AutoObserve đã mở và phân tích vấn đề này mà không gọi trực cho ai.",
+          "emailed": "Đã gửi email cho {team}",
+          "notified": "Đã thông báo cho {team}",
+          "someTeam": "đội trực",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} đã được thông báo về những lần ngừng này.",
+          "noSteps": "Chưa thông báo: chính sách trực của {team} không có bước cho {severity}.",
+          "noStepsUnknown": "Chưa thông báo: chính sách trực không có bước cho mức độ nghiêm trọng này.",
+          "raise": {
+            "sentence": "Đã nâng lên {severity}. {what}",
+            "acknowledged": "{team} đã xác nhận trước đó, vì vậy không liên hệ lại ai.",
+            "acknowledgedLater": "{team} đã xác nhận sau khi nâng lên, trước khi thông báo trực được gửi đi.",
+            "sending": "Đang liên hệ {team}.",
+            "snoozedPaged": "{team} sẽ được gọi trực khi thời gian tạm hoãn kết thúc.",
+            "snoozedEmailed": "{team} sẽ được gửi email khi thời gian tạm hoãn kết thúc.",
+            "snoozedNotified": "{team} sẽ được thông báo khi thời gian tạm hoãn kết thúc.",
+            "waiting": "Chưa liên hệ ai ở mức {severity}."
+          },
+          "reason": {
+            "whole_deployment": "không có dữ liệu nào đến từ bất kỳ stream nào.",
+            "service_errors": "tỷ lệ lỗi đã tăng mạnh.",
+            "streams_stopped": "{count} stream đã ngừng trong vòng 30 phút. | {count} stream đã ngừng trong vòng 30 phút.",
+            "org_stopped": "mọi stream trong tổ chức này đã ngừng.",
+            "alert_uses": "một cảnh báo đang bật sử dụng stream này. | một cảnh báo đang bật sử dụng một trong những stream này.",
+            "alert_unknown": "không thể kiểm tra xem một cảnh báo có sử dụng stream này không. | không thể kiểm tra xem một cảnh báo có sử dụng những stream này không.",
+            "no_alert_uses": "một stream đã ngừng và không cảnh báo nào sử dụng nó. | {count} stream đã ngừng và không cảnh báo nào sử dụng chúng."
+          },
+          "someTeamStart": "Đội trực"
         },
-        "nextRouting": "Thiết lập định tuyến trực để sự cố tiếp theo gọi trực cho ai đó.",
+        "nextRouting": "Thiết lập định tuyến trực để sự cố tiếp theo thông báo cho ai đó.",
         "recoveredAt": "Đã trở lại lúc {time}.",
         "stream_silence": {
           "headline": "{count} stream đã ngừng gửi dữ liệu",
@@ -36832,13 +36909,13 @@
       "connectionsLabel": "Các MCP mà lần chạy này có thể dùng"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP là một bộ công cụ kết nối AutoResolve với một hệ thống, chẳng hạn như cụm hoặc dịch vụ lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
-      "docs": "Cách bộ công cụ hoạt động",
-      "addToolset": "Thêm bộ công cụ",
+      "whatIsMcp": "MCP là một tích hợp kết nối AutoResolve với một hệ thống, chẳng hạn như một cụm hoặc nền tảng lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
+      "docs": "Cách hoạt động của tích hợp",
+      "addToolset": "Thêm một tích hợp",
       "chooseOne": "Chọn ít nhất một MCP.",
       "upTo": "Tối đa {mcps}",
       "noneYouCanUse": "Không có MCP nào bạn có thể dùng. Hãy yêu cầu quản trị viên cấp quyền trong IAM › Vai trò.",
-      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › @:{'brand.autobot'} Toolsets trước."
+      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › @:{'brand.autobot'} Tích hợp trước."
     },
     "runs": {
       "regionNote": "Các lần chạy và AutoResolves đã lưu thuộc về khu vực nơi chúng được tạo.",
@@ -36933,7 +37010,7 @@
         "refusedReason": "Lý do kế hoạch cuối cùng bị từ chối: {reason}",
         "causeFound": "Nguyên nhân do tác nhân phát hiện: {cause}",
         "unreachableNext": "Tiếp theo:",
-        "checkToolsets": "Kiểm tra MCP trong Bộ công cụ @:{'brand.autobot'}",
+        "checkToolsets": "Kiểm tra MCP trong @:{'brand.autobot'} Tích hợp",
         "startNew": "Bắt đầu một lần chạy mới"
       },
       "timeline": {
@@ -37859,10 +37936,10 @@
       "plus": "Thêm vào tin nhắn",
       "connectors": {
         "on": "{count} đang bật",
-        "empty": "Không có bộ công cụ nào được bật cho tổ chức này.",
-        "failed": "Không thể tải bộ công cụ.",
-        "add": "Thêm bộ công cụ",
-        "noPermission": "Chỉ quản trị viên mới có thể thay đổi bộ công cụ.",
+        "empty": "Chưa bật tích hợp nào cho tổ chức này.",
+        "failed": "Không thể tải tích hợp.",
+        "add": "Thêm một tích hợp",
+        "noPermission": "Chỉ quản trị viên mới có thể thay đổi tích hợp.",
         "toggleFailed": "Không thể chuyển {name}. Hãy thử lại."
       },
       "inert": "Hãy chọn ở trên để tiếp tục",
@@ -39336,9 +39413,9 @@
       "copyForAgentBusy": "Hãy chờ câu trả lời hoàn tất"
     },
     "toolsets": {
-      "add": "Bộ công cụ mới",
+      "add": "Tích hợp mới",
       "clash": "Trùng tên",
-      "clashTip": "trùng tên bộ công cụ, hãy đổi tên bộ công cụ. Không thể cập nhật bộ nhớ @:{'brand.autobot'} từ agent cho đến khi được giải quyết",
+      "clashTip": "trùng tên tích hợp, hãy đổi tên tích hợp. Bộ nhớ @:{'brand.autobot'} không thể được cập nhật từ agent cho đến khi được giải quyết",
       "columns": {
         "actions": "Thao tác",
         "kind": "Loại",
@@ -39351,43 +39428,43 @@
       "deleteTitle": "Xóa {name}?",
       "deleted": "Đã xóa {name}",
       "empty": "Thêm máy chủ MCP hoặc skill mà @:{'brand.autobot'} có thể dùng.",
-      "emptyTitle": "Chưa có bộ công cụ nào",
+      "emptyTitle": "Chưa có tích hợp nào",
       "enableFailed": "Không thể cập nhật {name}.",
       "form": {
-        "added": "Đã thêm bộ công cụ",
+        "added": "Đã thêm tích hợp",
         "agentName": "@:{'brand.autobot'} gọi mục này là {agent}",
-        "back": "Quay lại bộ công cụ",
+        "back": "Quay lại tích hợp",
         "descriptionHelp": "Mô tả nó làm gì và khi nào nên dùng.",
         "descriptionLabel": "@:{'brand.autobot'} nên dùng công cụ này để làm gì",
-        "editTitle": "Chỉnh sửa bộ công cụ",
+        "editTitle": "Chỉnh sửa tích hợp",
         "enterAgain": "Nhập lại giá trị",
         "wholeNumber": "Nhập một số nguyên lớn hơn 0",
         "insertTemplate": "Chèn mẫu",
         "kindLocked": "Không thể thay đổi loại sau khi tạo.",
         "leaveName": "đổi thành {name} trong {org}",
-        "loadFailed": "Không thể tải bộ công cụ này.",
+        "loadFailed": "Không thể tải tích hợp này.",
         "maskValue": "*** là cách bí mật đã lưu được gửi đi. Nhập giá trị thực.",
         "mcpSection": "Máy chủ MCP",
-        "nameClash": "Một bộ công cụ khác đã đến @:{'brand.autobot'} dưới tên {agent}",
-        "renameWarning": "Đổi tên sẽ chuyển bộ nhớ @:{'brand.autobot'} của bộ công cụ này sang tên mới. Có thể cần cập nhật bộ nhớ, vì các tham chiếu đến tên cũ có thể bị hỏng.",
-        "newTitle": "Bộ công cụ mới",
+        "nameClash": "Một tích hợp khác đã truy cập @:{'brand.autobot'} với tên {agent}",
+        "renameWarning": "Việc đổi tên sẽ chuyển bộ nhớ @:{'brand.autobot'} của tích hợp này sang tên mới. Có thể cần cập nhật bộ nhớ, vì mọi tham chiếu đến tên cũ có thể bị hỏng.",
+        "newTitle": "Tích hợp mới",
         "reenterDestination": "Nhập lại mọi bí mật trước khi lưu URL đã thay đổi.",
         "reenterRefused": "Máy chủ đã bỏ các bí mật đã lưu cho thay đổi này. Hãy nhập lại mọi bí mật, rồi lưu.",
         "reenterSecret": "Không thể giữ các bí mật đã lưu cùng với một bí mật mới hoặc được thay thế. Hãy nhập lại mọi bí mật trước khi lưu.",
         "retypeNotice": "Phiên bản máy chủ này yêu cầu nhập lại mọi bí mật khi bạn lưu.",
-        "saveFailed": "Không thể lưu bộ công cụ.",
+        "saveFailed": "Không thể lưu tích hợp.",
         "skillTemplate": "## Khi nào sử dụng\n\n## Các bước\n\n## Ví dụ\n",
-        "updated": "Đã cập nhật bộ công cụ",
-        "viewTitle": "Xem bộ công cụ"
+        "updated": "Đã cập nhật tích hợp",
+        "viewTitle": "Xem tích hợp"
       },
-      "healthUnsupported": "Trạng thái, lần sử dụng gần nhất và việc bật/tắt theo từng bộ công cụ cần phiên bản máy chủ mới hơn.",
+      "healthUnsupported": "Trạng thái, lần sử dụng gần nhất và bật/tắt theo từng tích hợp cần phiên bản máy chủ mới hơn.",
       "kinds": {
         "generic": "Chung",
         "mcp": "Máy chủ MCP",
         "skill": "Kỹ năng"
       },
-      "loadFailed": "Không thể tải bộ công cụ.",
-      "search": "Tìm kiếm bộ công cụ",
+      "loadFailed": "Không thể tải các tích hợp.",
+      "search": "Tìm kiếm tích hợp",
       "secret": {
         "hide": "Ẩn giá trị",
         "keep": "Giữ hiện tại",
@@ -39420,7 +39497,7 @@
       "testPassed": "Kiểm tra thành công cho {name} trong {ms} ms",
       "testUnsupported": "kiểm tra cần phiên bản máy chủ mới hơn",
       "testing": "Đang kiểm tra",
-      "viewOnly": "Chỉ xem. Chỉnh sửa cần quyền Toolsets."
+      "viewOnly": "Chỉ xem. Việc chỉnh sửa cần quyền Tích hợp."
     },
     "transcript": {
       "answerName": "Câu trả lời của {agent} cho {prompt}",
@@ -39849,7 +39926,7 @@
     "colReason": "Lý do",
     "none": "—",
     "noMemories": "Chưa có bộ nhớ nào",
-    "noMemoriesHint": "Bộ nhớ của tổ chức và bộ nhớ của từng bộ công cụ MCP xuất hiện ở đây.",
+    "noMemoriesHint": "Bộ nhớ tổ chức và bộ nhớ của từng tích hợp MCP xuất hiện ở đây.",
     "noPendingHint": "Các thay đổi do AI đề xuất sẽ xuất hiện ở đây để xem xét.",
     "noHistory": "Chưa có lịch sử",
     "noHistoryHint": "Các thay đổi đã lưu và được đề xuất cho bộ nhớ này xuất hiện ở đây.",
@@ -39880,7 +39957,7 @@
       "auto": "AI lưu thay đổi ngay lập tức, không cần phê duyệt.",
       "off": "AI không thể thay đổi bộ nhớ này."
     },
-    "notesHint": "AI đọc bộ nhớ tổ chức và bộ nhớ của mọi bộ công cụ trong mỗi cuộc trò chuyện, kể cả khi nó không sử dụng bộ công cụ đó.",
+    "notesHint": "AI đọc bộ nhớ tổ chức và bộ nhớ của mọi tích hợp trong mỗi cuộc trò chuyện, ngay cả khi nó không sử dụng tích hợp đó.",
     "about": "Giới thiệu về bộ nhớ",
     "authorAgent": "Agent AI"
   },

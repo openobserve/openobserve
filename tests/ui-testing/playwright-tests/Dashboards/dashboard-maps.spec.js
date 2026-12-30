@@ -1,7 +1,18 @@
 const { test, expect, navigateToBase } = require("../utils/enhanced-baseFixtures.js");
-import { ingestionForMaps } from "./utils/dashIngestion.js";
+import {
+  ingestionForMaps,
+  ingestionForMapMetric,
+  MAP_UNKNOWN_REGIONS,
+} from "./utils/dashIngestion.js";
 
 import { waitForDashboardPage, deleteDashboard } from "./utils/dashCreation.js";
+import {
+  buildPromQLPanel,
+  discardAndCleanupTestDashboard,
+  reopenPanelConfig,
+  setupMapRegionsPanelWithConfig,
+  waitForPanelRenderSettled,
+} from "./utils/configPanelHelpers.js";
 
 import PageManager from "../../pages/page-manager";
 const testLogger = require('../utils/test-logger.js');
@@ -14,7 +25,14 @@ const generateDashboardName = () =>
 
 test.describe.configure({ mode: "parallel" });
 
+const UNMATCHED = "unmatched-regions";
+const PANEL = "Regions map";
+
 test.describe("dashboard maps testcases", () => {
+  let pm;
+  let dashboardName;
+  let stream;
+
   test.beforeEach(async ({ page }) => {
     testLogger.debug("Test setup - beforeEach hook executing");
     await navigateToBase(page);
@@ -31,6 +49,19 @@ test.describe("dashboard maps testcases", () => {
       `${process.env["ZO_BASE_URL"]}/web/dashboards?org_identifier=${process.env["ORGNAME"]}&folder=default`
     );
     await page.waitForLoadState("domcontentloaded");
+    pm = new PageManager(page);
+    dashboardName = null;
+    stream = { name: `e2e_maps_${generateDashboardName().toLowerCase()}`, type: "logs" };
+  });
+
+  test.afterEach(async ({ page }) => {
+    // The latitude/longitude test deletes its own dashboard and leaves the name unset.
+    if (!dashboardName) return;
+    try {
+      await discardAndCleanupTestDashboard(page, dashboardName);
+    } finally {
+      await pm.apiCleanup.deleteStream(stream.name, stream.type);
+    }
   });
 
   test("Should display the correct location when entering latitude and longitude values", async ({
@@ -80,5 +111,94 @@ test.describe("dashboard maps testcases", () => {
     // Delete Dashboard
     await pm.dashboardCreate.backToDashboardList();
     await deleteDashboard(page, randomDashboardName);
+  });
+
+  test("SQL map lists only the names that match no country, in the editor and on the saved dashboard, and drops the notice on another chart type", {
+    tag: ["@dashboard", "@dashboardMaps", "@P1", "@all"],
+  }, async ({ page }) => {
+    dashboardName = generateDashboardName();
+    await setupMapRegionsPanelWithConfig(page, pm, dashboardName, stream.name, PANEL);
+
+    await pm.dashboardNotices.expectNoticeText(UNMATCHED, "3 not on the map");
+    await pm.dashboardNotices.expectNoticeNames(UNMATCHED, MAP_UNKNOWN_REGIONS);
+    testLogger.info("Notice lists only the unknown names");
+
+    await pm.dashboardPanelActions.savePanel();
+    await pm.dashboardNotices.expectPanelNoticeText(PANEL, UNMATCHED, "3 not on the map");
+    testLogger.info("Notice is shown on the saved dashboard");
+
+    await reopenPanelConfig(page, pm);
+    await pm.dashboardNotices.expectNoticeText(UNMATCHED, "3 not on the map");
+    await pm.chartTypeSelector.selectChartType("bar");
+    await pm.dashboardNotices.expectNoNotice(UNMATCHED);
+  });
+
+  test("PromQL map zooms on scroll only while pan and zoom is on, reports the unlabeled series, and keeps pan and zoom off after save", {
+    tag: ["@dashboard", "@dashboardMaps", "@P1", "@all"],
+  }, async ({ page }) => {
+    dashboardName = generateDashboardName();
+    stream.type = "metrics";
+    const configs = pm.dashboardPanelConfigs;
+    await ingestionForMapMetric(page, stream.name);
+    await buildPromQLPanel(page, pm, dashboardName, {
+      chartType: "maps",
+      panelName: PANEL,
+      query: stream.name,
+      stream: stream.name,
+    });
+    await configs.openConfigPanel();
+    await configs.expectMapRoam(true);
+
+    await configs.setMapsNameLabel("country");
+    await pm.dashboardPanelActions.applyDashboardBtn();
+    expect(await waitForPanelRenderSettled(page, pm), "panel never finished loading").toBe(true);
+    await pm.chartTypeSelector.expectMapDrawn();
+    await pm.chartTypeSelector.expectMapZoomsOnScroll();
+
+    await configs.toggleMapRoam();
+    await pm.dashboardPanelActions.applyDashboardBtn();
+    expect(await waitForPanelRenderSettled(page, pm), "panel never finished loading").toBe(true);
+    await pm.chartTypeSelector.expectMapDrawn();
+    await pm.chartTypeSelector.expectMapIgnoresScroll();
+    testLogger.info("Scrolling zooms the map only while pan and zoom is on");
+
+    await pm.dashboardNotices.expectNoticeText(UNMATCHED, "1 not on the map");
+    await pm.dashboardNotices.expectNoticeDetails(UNMATCHED, ["Atlantis", "1 series has no country label"]);
+    testLogger.info("Notice reports the unknown name and the unlabeled series");
+
+    await pm.dashboardPanelActions.savePanel();
+    await reopenPanelConfig(page, pm);
+    await configs.expectMapRoam(false);
+  });
+
+  test("map is redrawn when the theme changes and looks the same again after switching back", {
+    tag: ["@dashboard", "@dashboardMaps", "@P2", "@all"],
+  }, async ({ page }) => {
+    dashboardName = generateDashboardName();
+    await setupMapRegionsPanelWithConfig(page, pm, dashboardName, stream.name, PANEL);
+    const before = await pm.chartTypeSelector.getSettledMapImage();
+
+    await pm.themePage.toggleThemeMode();
+    await pm.chartTypeSelector.expectMapRepainted(before);
+    await pm.chartTypeSelector.expectMapDrawn();
+    await pm.dashboardNotices.expectNoticeText(UNMATCHED, "3 not on the map");
+
+    await pm.themePage.toggleThemeMode();
+    await pm.chartTypeSelector.expectMapMatches(before);
+    testLogger.info("Country colours are kept across theme changes");
+  });
+
+  test("map is drawn after reloading a dashboard that has only maps", {
+    tag: ["@dashboard", "@dashboardMaps", "@P1", "@all"],
+  }, async ({ page }) => {
+    dashboardName = generateDashboardName();
+    await setupMapRegionsPanelWithConfig(page, pm, dashboardName, stream.name, PANEL);
+    await pm.dashboardPanelActions.savePanel();
+    await pm.chartTypeSelector.expectMapDrawn();
+
+    await page.reload();
+    await pm.dashboardNotices.expectPanelNoticeText(PANEL, UNMATCHED, "3 not on the map");
+    testLogger.info("Panel data is back after the reload");
+    await pm.chartTypeSelector.expectMapDrawn();
   });
 });

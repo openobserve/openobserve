@@ -321,7 +321,7 @@ def test_cli_approval_after_demotion(
     demoted_at = time.time()
     click(client, inst, team, "U0LEE", channel=CHANNEL, message_ts=post["response"]["ts"], thread_ts=ts,
           action=approve)
-    wait_until(lambda: [e for e in ephemerals(mock, "U0LEE") if "AI toolsets access" in e.get("text", "")],
+    wait_until(lambda: [e for e in ephemerals(mock, "U0LEE") if "Autobot integrations access" in e.get("text", "")],
                "the refusal after demotion", timeout=30)
     assert time.time() - demoted_at < 30
     assert confirms() == [], "the Viewer's approval never reached o2-ai"

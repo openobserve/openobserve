@@ -350,6 +350,85 @@ async fn quota_discovery_requires_list_and_organizations_update_in_meta() {
 
 #[cfg(feature = "enterprise")]
 #[tokio::test]
+async fn a_login_session_creates_orgs_only_with_the_grant_of_its_meta_membership() {
+    use o2_openfga::{
+        authorizer::test_support::{Reply, mock_openfga},
+        config::{OFGA, OFGA_STORE_ID},
+    };
+    use openobserve_core::session::{SessionKind, create_login_session};
+
+    const TEST: &str = "a_login_session_creates_orgs_only_with_the_grant_of_its_meta_membership";
+    if std::env::var_os(OPENFGA_CHILD).is_none() {
+        run_openfga_child(TEST, &[]);
+        return;
+    }
+
+    meta_store().await;
+    for org in [config::DEFAULT_ORG, config::META_ORG_ID] {
+        openobserve_core::organization::check_and_create_org_without_ofga(org)
+            .await
+            .unwrap();
+    }
+    let granted = "create-org-granted@example.com";
+    let denied = "create-org-denied@example.com";
+    for email in [granted, denied] {
+        seed_editor_with_meta_service_account(email).await;
+    }
+    let mock = mock_openfga(move |path, body| {
+        if path.ends_with("/check") {
+            let parsed: Value = serde_json::from_str(body).unwrap_or_default();
+            return Reply::allowed(
+                parsed["tuple_key"]
+                    == json!({
+                        "user": format!("user:{granted}"),
+                        "relation": "POST",
+                        "object": "org:_all__meta",
+                    }),
+            );
+        }
+        Reply::Json(200, "{}".to_string())
+    })
+    .await;
+    OFGA.set(mock.conf.clone()).unwrap();
+    OFGA_STORE_ID.insert("store_id".to_string(), "create-org-test".to_string());
+
+    let app = create_app_router(|_| Router::new());
+    for (email, status, created) in [
+        (granted, StatusCode::OK, true),
+        (denied, StatusCode::FORBIDDEN, false),
+    ] {
+        let now = now_micros();
+        let live = now + 3_600_000_000;
+        let session = create_login_session(SessionKind::Native, email, None, now, live)
+            .await
+            .unwrap();
+        let tokens = json!({"access_token": format!("session {session}"), "refresh_token": ""});
+        let cookie = BASE64_STANDARD.encode(tokens.to_string());
+        let name = email.split_once('@').unwrap().0.replace('-', "_");
+        let request = Request::post("/api/organizations")
+            .header(header::COOKIE, format!("auth_tokens={cookie}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "name": name }).to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let answer = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            answer,
+            status,
+            "{email}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let orgs = organizations::list(organizations::ListFilter::default())
+            .await
+            .unwrap();
+        let saved = orgs.iter().any(|org| org.org_name == name);
+        assert_eq!(saved, created, "{email}");
+    }
+}
+
+#[cfg(feature = "enterprise")]
+#[tokio::test]
 async fn quota_discovery_without_rbac_admits_only_meta_admins() {
     if std::env::var_os(OPENFGA_CHILD).is_none() {
         run_openfga_child(
@@ -486,6 +565,36 @@ fn seed_named_user(name: &str, org: &str, role: UserRole) -> String {
         },
     );
     user
+}
+
+/// An Editor of the default org whose newest membership is a service account in `_meta`.
+#[cfg(feature = "enterprise")]
+async fn seed_editor_with_meta_service_account(email: &str) {
+    db::user::add(&config::meta::user::DBUser {
+        email: email.to_string(),
+        password: openobserve_core::auth::get_hash(PASSWORD, SALT),
+        salt: SALT.to_string(),
+        first_name: String::new(),
+        last_name: String::new(),
+        is_external: false,
+        organizations: vec![config::meta::user::UserOrg {
+            role: UserRole::Editor,
+            name: config::DEFAULT_ORG.to_string(),
+            org_name: config::DEFAULT_ORG.to_string(),
+            token: format!("person-{email}"),
+            rum_token: None,
+        }],
+        password_ext: None,
+    })
+    .await
+    .unwrap();
+    let token = format!("service-{email}");
+    let service_account = UserRole::ServiceAccount;
+    db::org_users::add(config::META_ORG_ID, email, service_account, &token, None)
+        .await
+        .unwrap();
+    db::user::cache().await.unwrap();
+    db::org_users::cache().await.unwrap();
 }
 
 fn service_streams_request(

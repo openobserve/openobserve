@@ -207,10 +207,10 @@
       "actionDesc": "Write a notice and schedule it"
     },
     "noAiToolsets": {
-      "title": "No @:{'brand.autobot'} toolsets yet",
-      "description": "@:{'brand.autobot'} toolsets connect your organization to external AI capabilities.",
-      "action": "New toolset",
-      "actionDesc": "Add an @:{'brand.autobot'} toolset"
+      "title": "No @:{'brand.autobot'} integrations yet",
+      "description": "@:{'brand.autobot'} integrations connect your organization to external AI capabilities.",
+      "action": "New integration",
+      "actionDesc": "Add an @:{'brand.autobot'} integration"
     },
     "noLlmProviders": {
       "title": "No LLM providers configured",
@@ -499,7 +499,7 @@
       "enrichmentTables": "enrichment tables",
       "cipherKeys": "cipher keys",
       "announcementBanners": "announcement banners",
-      "aiToolsets": "@:{'brand.autobot'} toolsets",
+      "aiToolsets": "@:{'brand.autobot'} integrations",
       "llmProviders": "LLM providers",
       "sourceMaps": "source maps",
       "backfillJobs": "backfill jobs",
@@ -1199,7 +1199,7 @@
         "experiment": "experiment",
         "dashboard_settings": "dashboard",
         "cipher_key": "cipher key",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "@:{'brand.autobot'} integration",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "Share chats inside the organization and open chats others shared. Admin-only until granted.",
-        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
+        "ai_memory": "Read the organization's and integrations' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "autoobserve": "List and Get let a role see AutoObserve. Create lets it approve, dismiss, undo and pause.",
         "llmObservability": "Tracing, evaluation and prompts for your own LLM applications. Not {product}.",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Chat sharing",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "Toolsets",
+        "ai_toolsets": "Integrations",
         "mcp": "MCP access"
       }
     }
@@ -12820,14 +12820,14 @@
     "incidents": {
       "onCall": "On call",
       "onCallState": "State",
-      "onCallTeam": "Paged team",
+      "onCallTeam": "On-call team",
       "onCallPriority": "Priority",
-      "onCallOpened": "Paged",
+      "onCallOpened": "Opened",
       "onCallUnanswered": "Not acknowledged",
       "onCallSnoozedUntil": "Snoozed until",
       "onCallResolved": "Closed",
       "onCallLadderRun": "Ladder run",
-      "onCallAlsoPaged": "Also paged",
+      "onCallAlsoPaged": "Other on-call teams",
       "onCallAckedBy": "Acknowledged by",
       "openPage": "Open page",
       "activityTab": "Activity",
@@ -13225,10 +13225,10 @@
         "contextUsed": "Context used",
         "pastCauses": "{count} past cause | {count} past causes",
         "skills": "{count} skill | {count} skills",
-        "toolsets": "{count} toolset | {count} toolsets",
+        "toolsets": "{count} integration | {count} integrations",
         "contextPastCause": "Past cause",
         "contextSkill": "Skill",
-        "contextToolset": "@:{'brand.autobot'} Toolset",
+        "contextToolset": "@:{'brand.autobot'} Integration",
         "leadsNotEvidence": "Leads, not evidence",
         "working": "Working. Messages sent now are read after this turn.",
         "resumableNote": "This run stopped before it finished. Resume run continues from the last finished step.",
@@ -13534,7 +13534,7 @@
         "noBlindSpots": "None. The agent reported no gaps.",
         "noBlindSpotsLive": "None so far. Gaps appear here as checks run.",
         "fix": {
-          "connectToolset": "Connect @:{'brand.autobot'} Toolset",
+          "connectToolset": "Connect @:{'brand.autobot'} Integration",
           "ingestData": "Ingest data",
           "openPipeline": "Open pipeline",
           "samplingRules": "Sampling rules",
@@ -19775,14 +19775,14 @@
     }
   },
   "aiToolset": {
-    "header": "@:{'brand.autobot'} Toolsets",
+    "header": "@:{'brand.autobot'} Integrations",
     "name": "Name",
     "nameRequired": "Name is required",
     "nameInvalid": "Use lowercase letters, digits and single hyphens, not at the start or end (e.g. search-prod)",
     "nameTooLong": "Name must not exceed 64 characters",
     "kind": "Type",
     "chooseTypeTitle": "Choose type",
-    "selectType": "Toolset type",
+    "selectType": "Integration type",
     "configureStepTitle": "Configuration",
     "mcpUrl": "Endpoint URL",
     "mcpUrlRequired": "Endpoint URL is required",
@@ -19818,7 +19818,7 @@
     "presetReviewHint": "Choose the changes to apply. Credentials are never changed.",
     "presetApplySelected": "Apply selected",
     "presetDismiss": "Dismiss update",
-    "presetNothingChanged": "Nothing in this update differs from this toolset.",
+    "presetNothingChanged": "Nothing in this update differs from this integration.",
     "presetReviewFailed": "Couldn't apply the preset update.",
     "tools": "Tools",
     "refreshTools": "Refresh tools",
@@ -19890,7 +19890,7 @@
       "oauthCode": "OAuth (sign in with {vendor})",
       "oauthClientCredentials": "OAuth client credentials",
       "clientCredentialsHint": "The agent signs in with this client ID and secret and renews its token on its own.",
-      "reconnectHint": "When the vendor rejects the saved refresh token, the toolset shows \"Reconnect required\" until you connect again."
+      "reconnectHint": "When the vendor rejects the saved refresh token, the integration shows \"Reconnect required\" until you connect again."
     },
     "oauth": {
       "title": "OAuth connection",
@@ -19913,29 +19913,29 @@
       "reconnectRequired": "Reconnect required: the vendor rejected the saved connection.",
       "appChanged": "This installation's app changed or was removed. Connect again.",
       "regionNote": "Connection state is per region. Connect and Disconnect apply to this region only; connect each region on its own.",
-      "changeDisconnects": "Saving a different MCP URL, client ID, scope, authorize URL, token URL, or switching between the shared app and your own app, disconnects this toolset.",
-      "saveFirst": "Save the toolset, then open it again to connect.",
+      "changeDisconnects": "Saving a different MCP URL, client ID, scope, authorize URL, token URL, or switching between the shared app and your own app, disconnects this integration.",
+      "saveFirst": "Save the integration, then open it again to connect.",
       "saveChangesFirst": "Save your changes before connecting.",
       "popupBlocked": "Your browser blocked the authorization window. Allow popups for this site and try again.",
       "startFailed": "The connection could not be started. Check the authorize URL, client ID and secret, then try again.",
       "authorizationDenied": "Access was not granted. Choose Connect to try again.",
       "exchangeFailed": "The authorization could not be completed. Please try again.",
-      "connectedToast": "Toolset connected",
-      "disconnectedToast": "Toolset disconnected in this region",
-      "reloadFailed": "The change was made, but the toolset could not be reloaded. Refresh the page.",
-      "disconnectFailed": "The toolset could not be disconnected. Please try again.",
-      "callbackTitle": "Connecting toolset",
+      "connectedToast": "Integration connected",
+      "disconnectedToast": "Integration disconnected in this region",
+      "reloadFailed": "The change was made, but the integration could not be reloaded. Refresh the page.",
+      "disconnectFailed": "The integration could not be disconnected. Please try again.",
+      "callbackTitle": "Connecting integration",
       "callbackWorking": "Finishing the connection…",
       "callbackError": "This connection cannot be completed. Close this window and try again."
     },
     "sharedApps": {
       "tab": "Shared OAuth apps",
-      "tabToolsets": "Toolsets",
+      "tabToolsets": "Integrations",
       "description": "Register one OAuth app per vendor for the whole installation. Every organization then connects its own workspace through it, without registering an app of its own. Tokens stay in each organization.",
       "redirectUri": "Redirect URI of this region",
       "regionNote": "Register this URL as the redirect (callback) URL of each vendor app. Each region is configured on its own: save the app in every region, with that region's URL.",
       "allowOverride": "Allow orgs to use their own app",
-      "allowOverrideHint": "When off, an organization cannot save a toolset with its own app for any vendor listed here at its default address, even before that vendor's app is set up. A custom address may still use its own app. Connected toolsets keep working.",
+      "allowOverrideHint": "When off, an organization cannot save an integration with its own app for any vendor listed here at its default address, even before that vendor's app is set up. A custom address may still use its own app. Connected integrations keep working.",
       "configured": "Configured",
       "notConfigured": "Not configured",
       "setUp": "Set up",
@@ -19944,7 +19944,7 @@
       "saveFailed": "The app could not be saved. Please try again.",
       "changedSinceEdit": "This app was changed after you opened it. Cancel and edit it again to load the latest values.",
       "deleteTitle": "Delete the {name} app?",
-      "deleteMessage": "Toolsets that use this app show reconnect required and make no vendor calls until an app is set up again and they connect again.",
+      "deleteMessage": "Integrations that use this app show reconnect required and make no vendor calls until an app is set up again and they connect again.",
       "deleted": "{name} app deleted",
       "deleteFailed": "The app could not be deleted. Please try again.",
       "settingFailed": "The setting could not be changed. Please try again.",
@@ -19976,10 +19976,10 @@
     "authorizationWithOauth": "Remove the Authorization header; the client credentials set it",
     "reenterSecretForUrl": "Enter this again: several related inputs have been modified",
     "regionOnly": "This region only",
-    "regionOnlyHint": "Don't copy this toolset to other regions or take their changes to it",
+    "regionOnlyHint": "Don't copy this integration to other regions or take their changes to it",
     "setupGuide": "Setup guide",
     "resync": "Re-sync AI settings",
-    "resyncMessage": "Send this org's @:{'brand.autobot'} toolsets and recent deletes to the other regions again? Nothing is deleted that another region still has.",
+    "resyncMessage": "Send this org's @:{'brand.autobot'} integrations and recent deletes to the other regions again? Nothing is deleted that another region still has.",
     "resynced": "Sent {count} updates to the other regions",
     "resyncFailed": "Could not re-sync AI settings",
     "skillContent": "Skill definition (Markdown)",
@@ -25717,7 +25717,7 @@
       "scoreConfigs": "Online Evals — Score Configs",
       "actions": "Actions",
       "llmProviders": "LLM Providers",
-      "aiToolsets": "@:{'brand.autobot'} Toolsets",
+      "aiToolsets": "@:{'brand.autobot'} Integrations",
       "aiMemory": "@:{'brand.autobot'} Memory",
       "orgManagement": "Organization Management",
       "userManagement": "User Management",
@@ -27537,7 +27537,7 @@
     "dashboardTvPlaylist": "TV playlist",
     "loginCallback": "Login Callback",
     "slackOAuthCallback": "Connecting Slack",
-    "aiToolsetOAuthCallback": "Connecting toolset",
+    "aiToolsetOAuthCallback": "Connecting integration",
     "searchScheduler": "Search Scheduler",
     "traceDetails": "Trace Details",
     "sessionDetails": "Session Details",
@@ -31273,7 +31273,7 @@
       "leads": {
         "coverage": "What AutoObserve does when a service has no alert for a signal it should watch.",
         "alerts": "What AutoObserve does when an alert's settings make it noisy or silent.",
-        "investigation": "Who is paged when a watched stream stops or a service's error rate rises sharply, and how incidents are analyzed.",
+        "investigation": "Who is notified when a watched stream stops or a service's error rate rises sharply, and how incidents are analyzed.",
         "channels": "Where AutoObserve tells you what it found."
       },
       "modes": {
@@ -31381,6 +31381,7 @@
         "opened": "I opened an incident: {title}.",
         "paged": "I paged {team} about {title}.",
         "pagedOnCall": "I paged on-call about {title}.",
+        "raised": "I raised an incident to {severity}: {title}. {what}",
         "dismissed": "{actor} dismissed my suggestion: {title}.",
         "accepted": "{actor} marked my report on {title} as intended.",
         "applied": "{actor} applied my change to {title}.",
@@ -31388,7 +31389,9 @@
         "you": "You",
         "reason": "Reason: {reason}",
         "seeChange": "See the change",
-        "openIssue": "Open issue"
+        "openIssue": "Open issue",
+        "emailed": "I emailed {team} about {title}.",
+        "notified": "I notified {team} about {title}."
       },
       "showMore": "Show {count} more change | Show {count} more changes",
       "whoUndone": "Undone by {actor}",
@@ -31812,7 +31815,20 @@
         "unrouted": "Nobody was paged",
         "failed": "Paging failed",
         "pending": "Page not confirmed yet",
-        "budgeted": "Not paged"
+        "budgeted": "Not paged",
+        "paged": "On-call paged",
+        "emailed": "On-call emailed",
+        "notified": "On-call notified",
+        "covered": "Already notified",
+        "noSteps": "On-call not notified",
+        "raiseAcknowledged": "Already acknowledged",
+        "raiseAcknowledgedLater": "Acknowledged",
+        "raiseSending": "Contacting now",
+        "raiseSnoozed": "Snoozed",
+        "raiseWaiting": "Nobody contacted",
+        "mayRise": "It becomes P2 and notifies {team} if 3 or more streams stop within 30 minutes.",
+        "raised": "Opened as {from} at {opened}. Raised at {raised}.",
+        "raisedByStreams": "Opened as {from} at {opened}. Raised at {raised}, when AutoObserve found more stopped streams."
       },
       "logs": {
         "title": "See {stream}'s rows in Logs",
@@ -31879,7 +31895,19 @@
         "by": "by {user}",
         "now": "Now",
         "analyzedRuns": "Analysis finished · {count} run | Analysis finished · {count} runs",
-        "runsFirstLast": "first at {first}, last at {last}"
+        "runsFirstLast": "first at {first}, last at {last}",
+        "raised": "Raised from {from} to {to}",
+        "wasPaged": "{team} was paged.",
+        "wasEmailed": "{team} was emailed.",
+        "wasNotified": "{team} was notified.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "No data is arriving from any stream.",
+          "org_stopped": "Every stream in this organization stopped.",
+          "streams_stopped": "{count} stream stopped within 30 minutes. | {count} streams stopped within 30 minutes.",
+          "alert_uses": "An enabled alert uses this stream. | An enabled alert uses one of these streams.",
+          "alert_unknown": "Couldn't check whether an alert uses this stream. | Couldn't check whether an alert uses these streams."
+        }
       },
       "unfold": {
         "back": "Sending data again",
@@ -32142,7 +32170,7 @@
       "what": {
         "coverage": "coverage",
         "suggestions": "suggestions",
-        "incidents": "paged findings",
+        "incidents": "incidents",
         "issues": "issues",
         "history": "history"
       },
@@ -32184,12 +32212,12 @@
         "failedDesc": "Something went wrong while loading it. Try again in a moment."
       },
       "incidents": {
-        "deniedTitle": "You don't have permission to see paged findings",
-        "deniedDesc": "Paged findings open incidents, so seeing them needs permission to list incidents in this organization. Ask an organization admin for it.",
-        "offDesc": "Paged findings appear here after an administrator turns it on for this deployment.",
-        "unavailableTitle": "Paged findings are temporarily unavailable",
+        "deniedTitle": "You don't have permission to see incidents",
+        "deniedDesc": "Seeing them needs permission to list incidents in this organization. Ask an organization admin for it.",
+        "offDesc": "AutoObserve's incidents appear here after an administrator turns it on for this deployment.",
+        "unavailableTitle": "Incidents are temporarily unavailable",
         "unavailableDesc": "AutoObserve isn't answering right now. This usually clears within a minute or two.",
-        "failedTitle": "Couldn't load paged findings",
+        "failedTitle": "Couldn't load incidents",
         "failedDesc": "Something went wrong while loading them. Try again in a moment."
       },
       "issues": {
@@ -32222,7 +32250,7 @@
       "loaded": "History loaded"
     },
     "incidents": {
-      "title": "Paged findings",
+      "title": "Incidents",
       "pagingNote": "Paging is off for this organization, so AutoObserve opens no incidents.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32254,19 +32282,20 @@
         }
       },
       "empty": {
-        "title": "Nothing has paged anyone",
+        "title": "No incidents opened",
         "desc": "When a stream stops or a service's error rate rises sharply, its incident and analysis show here."
       },
       "emptyOff": {
         "title": "Paging is off",
         "desc": "AutoObserve records stream findings for this organization but opens no incidents. An administrator turns paging on."
       },
-      "loading": "Loading paged findings…",
-      "loaded": "Paged findings loaded",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
+      "loading": "Loading incidents…",
+      "loaded": "Incidents loaded",
+      "subtitleWho": "Findings that opened an incident, who was notified, and its analysis.",
       "routing": "Set up on-call routing",
       "started": "Started {when}",
-      "openedLater": "Incident opened {gap} later"
+      "openedLater": "Incident opened {gap} later",
+      "openCovering": "Open the other incident"
     },
     "issues": {
       "searchPlaceholder": "Search what happened or a stream",
@@ -32277,7 +32306,7 @@
         "stream": "Stream",
         "opened": "Started",
         "analysis": "Analysis",
-        "page": "Who was paged"
+        "page": "Who was notified"
       },
       "count": "No issues | {count} issue | {count} issues",
       "capNote": "Showing the newest {count} issues. Narrow the range to see older ones.",
@@ -32291,7 +32320,15 @@
         "unrouted": "Nobody paged",
         "failed": "Paging failed",
         "pending": "Not confirmed yet",
-        "budgeted": "Not paged: daily page limit reached"
+        "budgeted": "Not paged: daily page limit reached",
+        "covered": "Already notified",
+        "noSteps": "Not notified: {team} has no {severity} steps",
+        "noStepsUnknown": "Not notified: no on-call steps",
+        "raiseAcknowledged": "Raised to {severity}: already acknowledged",
+        "raiseAcknowledgedLater": "Raised to {severity}: acknowledged",
+        "raiseSending": "Raised to {severity}: contacting now",
+        "raiseSnoozed": "Raised to {severity}: snoozed",
+        "raiseWaiting": "Raised to {severity}: nobody contacted"
       },
       "today": "Today",
       "yesterday": "Yesterday",
@@ -32335,8 +32372,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops or a service's error rate rises sharply",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises in a stream's volume show on the AutoObserve home as findings and never page.",
+      "label": "Notify on-call when a stream stops or a service's error rate rises sharply",
+      "description": "Calls the phone (P1 or P2) when all data stops, one organization goes silent, 3 or more streams stop within 30 minutes, an alert uses a stopped stream, or a service's errors rise sharply.",
+      "descriptionQuiet": "One or two other stopped streams send email (P3). P2 pages for stopped streams have a daily limit, and several organizations going quiet together page nobody.",
+      "descriptionWho": "Each team's on-call policy can change how it is contacted. Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises in a stream's volume show on the AutoObserve home as findings and never page.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32493,8 +32532,8 @@
       "s1": "I look through the data you already send and find the services in it. A new service shows up after my next check; you don't need to add it.",
       "s2Title": "I learn what normal looks like",
       "s2": "I learn how much data each stream normally sends from 14 days of its history. Until a stream has that history, I say it is still learning and don't judge it.",
-      "s3Title": "I page only when a stream stops or a service's error rate rises sharply",
-      "s3": "When a stream stops sending data or a service's error rate rises sharply, I open an incident and, if paging is on, page the on-call team that owns the service. Sharp drops and rises in a stream's volume show as findings and never page. Smaller things wait for the daily digest.",
+      "s3Title": "I notify on-call only when a stream stops or a service's error rate rises sharply",
+      "s3": "When a stream stops sending data or a service's error rate rises sharply, I open an incident and, if paging is on, notify the on-call team that owns the service. By default a sharp rise in errors or several streams stopping calls the phone, and one or two stopped streams that no alert uses send email. Sharp drops and rises in a stream's volume show as findings and never page. Smaller things wait for the daily digest.",
       "s4Title": "I say what happened",
       "s4": "Every incident says what stopped or which service's errors rose, and since when. With AI analysis on, it also carries a best read on why.",
       "s5Title": "You decide what changes",
@@ -35630,9 +35669,36 @@
           "unrouted": "Nobody was paged: no on-call team owned this service and the org had no default team.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Paging on-call: the on-call service hasn't confirmed the page yet.",
-          "budgeted": "Not paged: the daily page limit was reached. AutoObserve opened and analysed this issue without paging anyone."
+          "budgeted": "Not paged: the daily page limit was reached. AutoObserve opened and analysed this issue without paging anyone.",
+          "emailed": "Emailed {team}",
+          "notified": "Notified {team}",
+          "someTeam": "the on-call team",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} was already notified about these stops.",
+          "noSteps": "Not notified: {team}'s on-call policy has no steps for {severity}.",
+          "noStepsUnknown": "Not notified: the on-call policy has no steps for this severity.",
+          "raise": {
+            "sentence": "Raised to {severity}. {what}",
+            "acknowledged": "{team} had already acknowledged, so nobody was contacted again.",
+            "acknowledgedLater": "{team} acknowledged after the raise, before its page went out.",
+            "sending": "Contacting {team} now.",
+            "snoozedPaged": "{team} will be paged when the snooze ends.",
+            "snoozedEmailed": "{team} will be emailed when the snooze ends.",
+            "snoozedNotified": "{team} will be notified when the snooze ends.",
+            "waiting": "Nobody has been contacted at {severity}."
+          },
+          "reason": {
+            "whole_deployment": "no data is arriving from any stream.",
+            "service_errors": "the error rate rose sharply.",
+            "streams_stopped": "{count} stream stopped within 30 minutes. | {count} streams stopped within 30 minutes.",
+            "org_stopped": "every stream in this organization stopped.",
+            "alert_uses": "an enabled alert uses this stream. | an enabled alert uses one of these streams.",
+            "alert_unknown": "couldn't check whether an alert uses this stream. | couldn't check whether an alert uses these streams.",
+            "no_alert_uses": "one stream stopped and no alert uses it. | {count} streams stopped and no alert uses them."
+          },
+          "someTeamStart": "The on-call team"
         },
-        "nextRouting": "Set up on-call routing so the next incident pages someone.",
+        "nextRouting": "Set up on-call routing so the next incident notifies someone.",
         "recoveredAt": "Back at {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",
@@ -36841,13 +36907,13 @@
       "connectionsLabel": "MCPs this run can use"
     },
     "connectionPicker": {
-      "whatIsMcp": "An MCP is a toolset that connects AutoResolve to a system, such as a cluster or a code host, so it can read it and make changes.",
-      "docs": "How toolsets work",
-      "addToolset": "Add a toolset",
+      "whatIsMcp": "An MCP is an integration that connects AutoResolve to a system, such as a cluster or a code host, so it can read it and make changes.",
+      "docs": "How integrations work",
+      "addToolset": "Add an integration",
       "chooseOne": "Choose at least one MCP.",
       "upTo": "Up to {mcps}",
       "noneYouCanUse": "No MCPs you can use. Ask an admin for access in IAM › Roles.",
-      "noneYet": "This organization has no MCPs yet. Add one in Settings › @:{'brand.autobot'} Toolsets first."
+      "noneYet": "This organization has no MCPs yet. Add one in Settings › @:{'brand.autobot'} Integrations first."
     },
     "runs": {
       "regionNote": "Runs and saved AutoResolves belong to the region where they were created.",
@@ -36942,7 +37008,7 @@
         "refusedReason": "Why the last plan was refused: {reason}",
         "causeFound": "Cause the agent found: {cause}",
         "unreachableNext": "Next:",
-        "checkToolsets": "Check the MCP in @:{'brand.autobot'} Toolsets",
+        "checkToolsets": "Check the MCP in @:{'brand.autobot'} Integrations",
         "startNew": "Start a new run"
       },
       "timeline": {
@@ -37868,10 +37934,10 @@
       "plus": "Add to message",
       "connectors": {
         "on": "{count} on",
-        "empty": "No toolsets are on for this organization.",
-        "failed": "Couldn't load toolsets.",
-        "add": "Add a toolset",
-        "noPermission": "Only an admin can change toolsets.",
+        "empty": "No integrations are on for this organization.",
+        "failed": "Couldn't load integrations.",
+        "add": "Add an integration",
+        "noPermission": "Only an admin can change integrations.",
         "toggleFailed": "Couldn't switch {name}. Try again."
       },
       "inert": "Decide above to continue",
@@ -39345,9 +39411,9 @@
       "copyForAgentBusy": "Wait for the answer to finish"
     },
     "toolsets": {
-      "add": "New toolset",
+      "add": "New integration",
       "clash": "Name collision",
-      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
+      "clashTip": "integration name collisions, rename integration. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "Actions",
         "kind": "Kind",
@@ -39360,43 +39426,43 @@
       "deleteTitle": "Delete {name}?",
       "deleted": "{name} deleted",
       "empty": "Add an MCP server or a skill @:{'brand.autobot'} can use.",
-      "emptyTitle": "No toolsets yet",
+      "emptyTitle": "No integrations yet",
       "enableFailed": "{name} could not be updated.",
       "form": {
-        "added": "Toolset added",
+        "added": "Integration added",
         "agentName": "@:{'brand.autobot'} calls this {agent}",
-        "back": "Back to toolsets",
+        "back": "Back to integrations",
         "descriptionHelp": "Say what it does and when to use it.",
         "descriptionLabel": "What @:{'brand.autobot'} should use this tool for",
-        "editTitle": "Edit toolset",
+        "editTitle": "Edit integration",
         "enterAgain": "Enter the value again",
         "wholeNumber": "Enter a whole number greater than 0",
         "insertTemplate": "Insert template",
         "kindLocked": "The kind can't change after creation.",
         "leaveName": "changes to {name} in {org}",
-        "loadFailed": "This toolset could not be loaded.",
+        "loadFailed": "This integration could not be loaded.",
         "maskValue": "*** is how a kept secret is sent. Enter the real value.",
         "mcpSection": "MCP server",
-        "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
-        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
-        "newTitle": "New toolset",
+        "nameClash": "Another integration already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this integration's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
+        "newTitle": "New integration",
         "reenterDestination": "Enter every secret again before saving a changed URL.",
         "reenterRefused": "The server dropped the stored secrets for this change. Enter every secret again, then save.",
         "reenterSecret": "The stored secrets can't be kept next to a new or replaced one. Enter every secret again before saving.",
         "retypeNotice": "This server version needs every secret entered again when you save.",
-        "saveFailed": "The toolset could not be saved.",
+        "saveFailed": "The integration could not be saved.",
         "skillTemplate": "## When to use\n\n## Steps\n\n## Examples\n",
-        "updated": "Toolset updated",
-        "viewTitle": "View toolset"
+        "updated": "Integration updated",
+        "viewTitle": "View integration"
       },
-      "healthUnsupported": "Status, last used and per-toolset enable need a newer server version.",
+      "healthUnsupported": "Status, last used and per-integration enable need a newer server version.",
       "kinds": {
         "generic": "Generic",
         "mcp": "MCP server",
         "skill": "Skill"
       },
-      "loadFailed": "Toolsets could not be loaded.",
-      "search": "Search toolsets",
+      "loadFailed": "Integrations could not be loaded.",
+      "search": "Search integrations",
       "secret": {
         "hide": "Hide value",
         "keep": "Keep current",
@@ -39429,7 +39495,7 @@
       "testPassed": "Test passed for {name} in {ms} ms",
       "testUnsupported": "testing needs a newer server version",
       "testing": "Testing",
-      "viewOnly": "View only. Editing needs the Toolsets permission."
+      "viewOnly": "View only. Editing needs the Integrations permission."
     },
     "transcript": {
       "answerName": "{agent}, answer to {prompt}",
@@ -39864,7 +39930,7 @@
     "colReason": "Reason",
     "none": "—",
     "noMemories": "No memories yet",
-    "noMemoriesHint": "Org memory and each MCP toolset's memory appear here.",
+    "noMemoriesHint": "Org memory and each MCP integration's memory appear here.",
     "noPendingHint": "Changes the AI proposes appear here for review.",
     "noHistory": "No history yet",
     "noHistoryHint": "Saved and proposed changes to this memory appear here.",
@@ -39895,7 +39961,7 @@
       "auto": "The AI saves changes straight away, with no approval.",
       "off": "The AI cannot change this memory."
     },
-    "notesHint": "The AI reads org memory and every toolset's memory in every chat, even when it doesn't use that toolset.",
+    "notesHint": "The AI reads org memory and every integration's memory in every chat, even when it doesn't use that integration.",
     "about": "About memory",
     "authorAgent": "AI agent"
   },
