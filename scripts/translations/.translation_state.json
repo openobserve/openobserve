@@ -35788,6 +35788,7 @@
       "emptyHint": "56304601925481e0",
       "hint": "c0916b3dbd390262",
       "includeReads": "aa37922790474f9a",
+      "loadError": "786bb1bb3efa1d79",
       "target": "1bcbf1dcad4ffe49",
       "title": "9d62609546480213",
       "verb": {
@@ -37327,6 +37328,7 @@
       "autoRefreshOn": "3562dd6935121845",
       "browseDetections": "fc8b573d9818e2f6",
       "caseAlerts": "c9501f662b8baf4e",
+      "casesError": "0b2612bef2670f8d",
       "casesUnsupported": "b79896914bedbc09",
       "detection": "e3818c7886164dae",
       "explore": "3b73900b8d29f963",
@@ -37351,6 +37353,7 @@
       "rulesCount": "4a612e3f108d55df",
       "rulesError": "c40fbc176e00c077",
       "sources": "26e2602ada9aff8d",
+      "sourcesError": "1b9b34d440877317",
       "sourcesHint": "b372966293f313a8",
       "stat": {
         "activeRules": "614fbfafe85cf1b3",

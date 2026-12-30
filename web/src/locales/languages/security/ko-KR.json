@@ -138,6 +138,8 @@
       "openCases": "미해결 케이스",
       "casesUnsupported": "이 배포에서는 케이스 관리를 사용할 수 없습니다",
       "noOpenCases": "미해결 케이스 없음",
+      "casesError": "열린 케이스를 불러올 수 없습니다.",
+      "sourcesError": "보안 소스를 불러올 수 없습니다.",
       "untitledCase": "제목 없는 케이스",
       "caseAlerts": "{n} 알림 | {n} 알림",
       "triage": "트리아지 대기열",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "변경 이력",
+      "loadError": "변경 로그를 불러올 수 없습니다.",
       "hint": "감사 기록이 보존되는 기간 동안 탐지, 소스, 케이스 및 보안 역할 부여를 변경한 사용자",
       "includeReads": "읽기 포함",
       "when": "일시",

@@ -138,6 +138,8 @@
       "openCases": "Openstaande zaken",
       "casesUnsupported": "Casebeheer is niet beschikbaar op deze implementatie",
       "noOpenCases": "Geen openstaande zaken",
+      "casesError": "Openstaande cases konden niet worden geladen.",
+      "sourcesError": "Beveiligingsbronnen konden niet worden geladen.",
       "untitledCase": "Naamloze zaak",
       "caseAlerts": "{n} alarm | {n} alarmen",
       "triage": "Triagewachtrij",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Wijzigingsoverzicht",
+      "loadError": "Het wijzigingenlogboek kon niet worden geladen.",
       "hint": "Wie detecties, bronnen, cases en Security-roltoekenningen heeft gewijzigd, zolang het auditlog wordt bewaard",
       "includeReads": "Leesacties meenemen",
       "when": "Wanneer",

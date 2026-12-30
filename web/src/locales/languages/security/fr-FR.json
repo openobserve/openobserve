@@ -138,6 +138,8 @@
       "openCases": "Cas ouverts",
       "casesUnsupported": "La gestion des cas n'est pas disponible sur ce déploiement",
       "noOpenCases": "Aucun cas ouvert",
+      "casesError": "Impossible de charger les dossiers ouverts.",
+      "sourcesError": "Impossible de charger les sources de sécurité.",
       "untitledCase": "Cas sans titre",
       "caseAlerts": "{n} alerte | {n} alertes",
       "triage": "File de triage",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Journal des modifications",
+      "loadError": "Impossible de charger le journal des modifications.",
       "hint": "Qui a modifié les détections, les sources, les cas et les attributions de rôles de sécurité, tant que la piste d'audit est conservée",
       "includeReads": "Inclure les lectures",
       "when": "Quand",

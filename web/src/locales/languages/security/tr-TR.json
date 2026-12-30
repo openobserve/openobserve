@@ -138,6 +138,8 @@
       "openCases": "Açık vakalar",
       "casesUnsupported": "Vaka yönetimi bu dağıtımda kullanılamıyor",
       "noOpenCases": "Açık vaka yok",
+      "casesError": "Açık vakalar yüklenemedi.",
+      "sourcesError": "Güvenlik kaynakları yüklenemedi.",
       "untitledCase": "Başlıksız vaka",
       "caseAlerts": "{n} uyarı | {n} uyarı",
       "triage": "Triyaj kuyruğu",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Değişiklik günlüğü",
+      "loadError": "Değişiklik günlüğü yüklenemedi.",
       "hint": "Denetim kaydı saklandığı sürece tespitleri, kaynakları, vakaları ve Güvenlik rolü atamalarını kimin değiştirdiğini gösterir",
       "includeReads": "Okumaları dahil et",
       "when": "Zaman",

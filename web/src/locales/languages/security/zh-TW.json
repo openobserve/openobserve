@@ -138,6 +138,8 @@
       "openCases": "未結案案件",
       "casesUnsupported": "此部署不支援案件管理",
       "noOpenCases": "沒有未結案案件",
+      "casesError": "無法載入未結案件。",
+      "sourcesError": "無法載入安全來源。",
       "untitledCase": "未命名案件",
       "caseAlerts": "{n} 則警示 | {n} 則警示",
       "triage": "分流佇列",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "變更日誌",
+      "loadError": "無法載入變更日誌。",
       "hint": "在稽核記錄保留期間內，誰變更了偵測、來源、案件與安全角色授權",
       "includeReads": "包含讀取操作",
       "when": "時間",

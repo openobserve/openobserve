@@ -138,6 +138,8 @@
       "openCases": "Offene Fälle",
       "casesUnsupported": "Die Fallverwaltung ist in dieser Bereitstellung nicht verfügbar.",
       "noOpenCases": "Keine offenen Fälle",
+      "casesError": "Offene Fälle konnten nicht geladen werden.",
+      "sourcesError": "Sicherheitsquellen konnten nicht geladen werden.",
       "untitledCase": "Unbenannter Fall",
       "caseAlerts": "{n} Alarm | {n} Alarme",
       "triage": "Triage-Warteschlange",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Änderungsprotokoll",
+      "loadError": "Das Änderungsprotokoll konnte nicht geladen werden.",
       "hint": "Wer Erkennungen, Quellen, Fälle und Zuweisungen von Sicherheitsrollen geändert hat, solange das Audit-Protokoll aufbewahrt wird",
       "includeReads": "Lesezugriffe einbeziehen",
       "when": "Wann",
