@@ -82,7 +82,7 @@ describe("pagedFindingCopy (W2)", () => {
       text: "Nobody was paged: no on-call team owned this service and the org had no default team.",
       routing: true,
     });
-    expect(c.next).toContain("Set up on-call routing so the next incident pages someone.");
+    expect(c.next).toContain("Set up on-call routing so the next incident notifies someone.");
   });
 
   it("failed is red with the one fixed reason", () => {
@@ -124,7 +124,7 @@ describe("pagedFindingCopy (W2)", () => {
     expect(c.headline).toBe("12 streams stopped sending data");
     expect(c.why).toBe("ingest_1, ingest_2, ingest_3, and 9 more have sent no data since 9:12 AM.");
     expect(c.next).toBe(
-      "One cause is likely, such as a shared collector. Set up on-call routing so the next incident pages someone.",
+      "One cause is likely, such as a shared collector. Set up on-call routing so the next incident notifies someone.",
     );
   });
 
