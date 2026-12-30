@@ -272,6 +272,19 @@ describe("AssistantHeaderButton gates", () => {
   });
 });
 
+describe("AssistantHeaderButton warm-up", () => {
+  it.each(["pointerenter", "focus"])(
+    "asks for the panel's code on %s, ahead of the click",
+    async (reach) => {
+      const { wrapper } = setup();
+      expect(wrapper.emitted("warmUp")).toBeUndefined();
+      await button(wrapper).trigger(reach);
+      expect(wrapper.emitted("warmUp")).toHaveLength(1);
+      wrapper.unmount();
+    },
+  );
+});
+
 describe("AssistantHeaderButton light", () => {
   it("is a plain idle button with no aria-expanded or aria-pressed", async () => {
     const { wrapper } = setup();

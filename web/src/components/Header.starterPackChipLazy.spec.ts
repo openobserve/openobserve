@@ -90,6 +90,9 @@ const render = (errorHandler = vi.fn()) =>
 
 enableAutoUnmount(afterEach);
 
+// Without it a warm-up waits only for the idle moment, which these tests control.
+Reflect.deleteProperty(globalThis, "PerformanceObserver");
+
 describe("Header starter-pack chip loading", () => {
   let load: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
@@ -117,6 +120,31 @@ describe("Header starter-pack chip loading", () => {
       expect(idle).toHaveBeenCalledTimes(1);
       expect(chipLoads.count).toBe(1);
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("waits for the page's own downloads, although the browser is idle, and not after an unmount", () => {
+    const idle = vi.fn();
+    vi.stubGlobal("requestIdleCallback", idle);
+    vi.stubGlobal(
+      "PerformanceObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      render().unmount();
+      vi.advanceTimersByTime(20_000);
+      expect(idle).not.toHaveBeenCalled();
+      render();
+      expect(idle).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(idle).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });
