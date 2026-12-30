@@ -52,6 +52,7 @@ vi.mock("vuex", async (importOriginal) => {
     useStore: () => ({
       state: {
         timezone: "UTC",
+        savedViewFlag: false,
         selectedOrganization: { identifier: "org-1" },
         // `?folder=` carries the folder ID; the header resolves it to a name
         // against this cached list.
@@ -67,7 +68,8 @@ vi.mock("@/utils/commons", () => ({
   getFoldersListByType: vi.fn(() => Promise.resolve([])),
 }));
 
-vi.mock("@/utils/date", () => ({
+vi.mock("@/utils/date", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   getConsumableRelativeTime: vi.fn((period: string) => {
     if (period === "15m") {
       return { startTime: 1_700_000_000_000_000, endTime: 1_700_000_900_000_000 };
@@ -91,6 +93,9 @@ vi.mock("@/composables/useSyntheticResults", async () => {
       kpiHasLoadedOnce: ref(false),
       histogramHasLoadedOnce: ref(false),
       runsHasLoadedOnce: ref(false),
+      kpiError: ref(null),
+      histogramError: ref(null),
+      runsError: ref(null),
       fetchAll: mockFetchAll,
       cancelAll: vi.fn(),
     }),
@@ -120,6 +125,7 @@ vi.mock("@/services/synthetics", async (importOriginal) => {
   });
 });
 
+import DateTime from "@/components/DateTime.vue";
 import MonitorResults from "./MonitorResults.vue";
 
 // ── Mount factory ──────────────────────────────────────────────────────────
@@ -672,6 +678,34 @@ describe("MonitorResults", () => {
         params: { id: "mon-1" },
         query: { org_identifier: "org-1" },
       });
+    });
+
+    it("shows the jumped range in the picker and searches it once per jump", async () => {
+      const refreshRuns = vi.fn();
+      wrapper = makeWrapper({
+        DateTime: false,
+        MonitorRuns: {
+          name: "RunsStub",
+          template: "<div />",
+          emits: ["jump-to-window"],
+          setup: (_: unknown, { expose }: any) => expose({ refresh: refreshRuns }),
+        },
+      });
+      await flushPromises();
+      const picker = () => wrapper.findComponent(DateTime);
+      const before = picker().text();
+      const start = Date.UTC(2026, 0, 5, 9, 0) * 1000;
+      const hour = 3_600_000_000;
+
+      for (const from of [start, start + 24 * hour]) {
+        refreshRuns.mockClear();
+        wrapper.findComponent({ name: "RunsStub" }).vm.$emit("jump-to-window", from, from + hour);
+        await flushPromises();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(refreshRuns.mock.calls).toEqual([[from, from + hour]]);
+        expect(picker().text()).not.toBe(before);
+        expect(picker().text()).toContain(from === start ? "2026/01/05" : "2026/01/06");
+      }
     });
 
     it("should handle refresh event from MonitorRuns", async () => {

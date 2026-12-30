@@ -40,10 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else
         class="charts-wrapper dashboard-strip relative flex h-auto min-h-[8.5rem] flex-col overflow-hidden py-0! md:h-40 md:flex-row"
       >
-        <div
-          class="min-w-0 md:h-auto md:flex-2 dark:hover:shadow-sm"
-          :class="sqlSpanSet ? 'h-auto' : 'h-40'"
-        >
+        <div class="min-w-0 md:flex-2 dark:hover:shadow-sm">
           <div
             v-if="sqlSpanSet"
             class="flex h-full min-w-0 flex-col gap-1 px-1 py-0.5 md:flex-row md:py-1"
