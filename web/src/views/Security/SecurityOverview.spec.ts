@@ -33,6 +33,9 @@ import {
 } from "./__fixtures__/securityFixtures";
 
 const sourceNames = ref<string[]>([]);
+const sourcesError = ref("");
+const sourcesLoading = ref(false);
+const refetchSources = vi.hoisted(() => vi.fn(async () => {}));
 const awsConfig = vi.hoisted(() => ({ isCloud: "false" }) as Record<string, string>);
 
 vi.mock("@/aws-exports", async (importOriginal) => {
@@ -54,7 +57,7 @@ vi.mock("@/services/stream", async (importOriginal) => {
   return automockService(await importOriginal<typeof import("@/services/stream")>());
 });
 vi.mock("@/composables/security/useSecuritySources", async () => {
-  const { computed, ref } = await import("vue");
+  const { computed } = await import("vue");
   const { sourceRow } = await import("./__fixtures__/securityFixtures");
   const docs: Record<string, number> = { aws_cloudtrail: 311, okta_auth: 243 };
   return {
@@ -64,9 +67,10 @@ vi.mock("@/composables/security/useSecuritySources", async () => {
         sourceNames,
         sources,
         rows: sources,
-        loading: ref(false),
+        loading: sourcesLoading,
+        error: sourcesError,
         load: vi.fn(),
-        refetch: vi.fn(async () => {}),
+        refetch: refetchSources,
       };
     },
   };
@@ -87,6 +91,8 @@ const mountView = async () => {
 beforeEach(() => {
   invalidateSiemDetections();
   sourceNames.value = ["aws_cloudtrail", "okta_auth"];
+  sourcesError.value = "";
+  sourcesLoading.value = false;
   vi.mocked(alertsService.listByFolderId).mockResolvedValue(alertListResponse() as never);
   vi.mocked(alertsService.getHistorySummary).mockResolvedValue(historySummaryResponse() as never);
   vi.mocked(alertsService.getHistory).mockResolvedValue(historyResponse() as never);
@@ -142,6 +148,117 @@ describe("SecurityOverview", () => {
     rejectCases({ status: 403, data: {} });
     const w = await mountView();
     expect(w.find('[data-test="security-overview-cases-access-lock"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-overview-cases"]').text()).toContain(
+      "Case management is not available",
+    );
+  });
+
+  it("opens the clicked case, not the case list", async () => {
+    const w = await mountView();
+    const push = vi.spyOn(router, "push");
+    await w.find('[data-test="security-overview-case-inc-svc-deploy"]').trigger("click");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: "/security/cases",
+        query: expect.objectContaining({ case: "inc-svc-deploy" }),
+      }),
+    );
+  });
+
+  it.each([["Enter"], [" "]])("opens the focused case on %j too", async (key) => {
+    const w = await mountView();
+    const push = vi.spyOn(router, "push");
+    await w.find('[data-test="security-overview-case-inc-svc-deploy"]').trigger("keydown", { key });
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: "/security/cases",
+        query: expect.objectContaining({ case: "inc-svc-deploy" }),
+      }),
+    );
+  });
+
+  it("says the cases failed to load instead of showing no open cases and a 0 tile, and retries", async () => {
+    rejectCases({ status: 500, data: {} });
+    const w = await mountView();
+    expect(w.find('[data-test="security-overview-cases-error"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-overview-cases"]').text()).not.toContain("No open cases");
+    expect(w.find('[data-test="security-overview-stat-cases"]').text()).toContain("—");
+    expect(w.find('[data-test="security-overview-stat-cases"]').text()).not.toMatch(/\b0\b/);
+    const calls = vi.mocked(incidentsService.list).mock.calls.length;
+    const releases: (() => void)[] = [];
+    vi.mocked(incidentsService.list).mockImplementation(
+      ((_o: string, status: string) =>
+        new Promise((resolve) => {
+          releases.push(() =>
+            resolve(
+              okResponse(
+                status === "open"
+                  ? { incidents: [incident()], total: 1 }
+                  : { incidents: [], total: 0 },
+              ),
+            ),
+          );
+        })) as never,
+    );
+    await w.find('[data-test="security-overview-cases-error-action"]').trigger("click");
+    await flushPromises();
+    expect(vi.mocked(incidentsService.list).mock.calls.length).toBeGreaterThan(calls);
+    expect(w.find('[data-test="security-overview-cases-error"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-overview-stat-cases"]').text()).not.toMatch(/\b0\b/);
+    releases.forEach((release) => release());
+    await flushPromises();
+    expect(w.find('[data-test="security-overview-cases-error"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-overview-case-inc-svc-deploy"]').exists()).toBe(true);
+  });
+
+  it("says the sources failed to load instead of showing the no-sources onboarding, and retries", async () => {
+    sourceNames.value = [];
+    sourcesError.value = "boom";
+    const w = await mountView();
+    expect(w.find('[data-test="security-overview-sources-error"]').exists()).toBe(true);
+    expect(w.text()).not.toContain("No security sources yet");
+    expect(w.find('[data-test="security-overview-stat-quiet"]').text()).not.toMatch(/\b0\b/);
+    expect(w.find('[data-test="security-overview-sources"]').text()).not.toContain("0 of 0");
+    refetchSources.mockClear();
+    await w.find('[data-test="security-overview-sources-error-action"]').trigger("click");
+    expect(refetchSources).toHaveBeenCalled();
+  });
+
+  it("keeps the sources error and its dash through a retry until the read succeeds", async () => {
+    sourceNames.value = [];
+    sourcesError.value = "boom";
+    const w = await mountView();
+    sourcesError.value = "";
+    sourcesLoading.value = true;
+    await flushPromises();
+    expect(w.find('[data-test="security-overview-sources-error"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-overview-stat-quiet"]').text()).not.toMatch(/\b0\b/);
+    sourcesLoading.value = false;
+    await flushPromises();
+    expect(w.find('[data-test="security-overview-sources-error"]').exists()).toBe(false);
+  });
+
+  it("ignores a second Retry click while the cases retry is still running", async () => {
+    rejectCases({ status: 500, data: {} });
+    const w = await mountView();
+    const calls = () => vi.mocked(incidentsService.list).mock.calls.length;
+    vi.mocked(incidentsService.list).mockImplementation((() => new Promise(() => {})) as never);
+    const before = calls();
+    const retry = w.find('[data-test="security-overview-cases-error-action"]');
+    await retry.trigger("click");
+    await retry.trigger("click");
+    await flushPromises();
+    expect(calls()).toBe(before + 2);
+  });
+
+  it("drops the cases error once a retry meets a 403 or 404 instead", async () => {
+    rejectCases({ status: 500, data: {} });
+    const w = await mountView();
+    expect(w.find('[data-test="security-overview-cases-error"]').exists()).toBe(true);
+    rejectCases({ status: 404, data: {} });
+    await w.find('[data-test="security-overview-cases-error-action"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="security-overview-cases-error"]').exists()).toBe(false);
     expect(w.find('[data-test="security-overview-cases"]').text()).toContain(
       "Case management is not available",
     );

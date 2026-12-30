@@ -37,13 +37,40 @@ const mountPanel = async () => {
   return wrapper;
 };
 
-beforeEach(() => vi.mocked(security.getAudit).mockReset());
+beforeEach(() => {
+  vi.mocked(security.getAudit).mockReset();
+});
 afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
 });
 
 describe("SecurityAuditPanel", () => {
+  it("says the change log failed to load instead of showing an empty log, and retries", async () => {
+    vi.mocked(security.getAudit).mockRejectedValue(
+      Object.assign(new Error("boom"), { response: { status: 500, data: {} } }),
+    );
+    const w = await mountPanel();
+    expect(w.find('[data-test="o2-table-error"]').exists()).toBe(true);
+    expect(w.text()).not.toContain("Nothing has changed");
+    expect(w.findComponent({ name: "SecurityPanel" }).props("count")).toBeNull();
+    const calls = vi.mocked(security.getAudit).mock.calls.length;
+    let release!: () => void;
+    vi.mocked(security.getAudit).mockImplementation(
+      (() =>
+        new Promise((resolve) => {
+          release = () => resolve(page({ events: [] }));
+        })) as never,
+    );
+    await w.find('[data-test="o2-table-error-retry-btn"]').trigger("click");
+    await flushPromises();
+    expect(w.findComponent({ name: "SecurityPanel" }).props("count")).toBeNull();
+    release();
+    await flushPromises();
+    expect(vi.mocked(security.getAudit).mock.calls.length).toBeGreaterThan(calls);
+    expect(w.find('[data-test="o2-table-error"]').exists()).toBe(false);
+  });
+
   it("lists who changed what", async () => {
     vi.mocked(security.getAudit).mockResolvedValue(
       page({

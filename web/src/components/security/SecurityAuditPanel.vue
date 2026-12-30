@@ -63,13 +63,21 @@ const columns = computed<OTableColumnDef<Row>[]>(() => [
 ]);
 
 const forbidden = computed(() => (query.error.value ? forbiddenState(query.error.value) : false));
+const loadError = computed(() => {
+  const err = query.error.value as {
+    response?: { data?: { message?: string } };
+    message?: string;
+  } | null;
+  if (!err || forbidden.value) return null;
+  return err.response?.data?.message || err.message || t("siem.audit.loadError");
+});
 </script>
 
 <template>
   <SecurityPanel
     :title="t('siem.audit.title')"
     :hint="t('siem.audit.hint')"
-    :count="total"
+    :count="page && !loadError ? total : null"
     icon="history"
     tone="neutral"
     class="h-96"
@@ -103,6 +111,7 @@ const forbidden = computed(() => (query.error.value ? forbiddenState(query.error
       row-key="id"
       :loading="query.isPending.value && !!org"
       :forbidden="forbidden"
+      :error="loadError"
       pagination="server"
       :current-page="pageNo"
       :page-size="PAGE_SIZE"
@@ -113,6 +122,7 @@ const forbidden = computed(() => (query.error.value ? forbiddenState(query.error
       :scroll-label="t('siem.audit.title')"
       class="min-h-0 flex-1"
       data-test="security-audit-table"
+      @retry="query.refetch()"
       @pagination-change="onPage"
     >
       <template #cell-timestamp="{ row }">
