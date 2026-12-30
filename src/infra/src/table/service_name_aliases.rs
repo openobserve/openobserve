@@ -605,6 +605,12 @@ fn lww(backend: DbBackend) -> String {
             col("updated_at"),
             sql.bytes(&col("writer_cluster")),
             format!("CASE WHEN {} IS NULL THEN 0 ELSE 1 END", col("deleted_at")),
+            // A retried window can find a conflict; it never outranks what an admin decided.
+            format!(
+                "CASE WHEN {} = 'manual' OR {status} = 'rejected' THEN 2 WHEN {status} = 'proposed' THEN 1 ELSE 0 END",
+                col("origin"),
+                status = col("status"),
+            ),
             sql.bytes(&col("canonical")),
         ])
     };
@@ -707,6 +713,70 @@ mod tests {
             assert!(upsert_learned(&conn, &new).await.unwrap());
             assert!(!upsert_learned(&conn, &old).await.unwrap());
             assert_eq!(list(&conn, "org").await.unwrap()[0].canonical, "new");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conflict_found_when_a_window_is_retried_replaces_the_active_alias() {
+        for conn in sqlite_and_postgres_for_test("alias_window_retry").await {
+            create_service_identity_tables_for_test(&conn)
+                .await
+                .unwrap();
+            // The late spans can also make another service the busiest one, whatever its name.
+            for (learned, busiest) in [(true, "svc-b"), (true, "svc-a"), (false, "svc-b")] {
+                let active = AliasRow {
+                    alias_key: format!("{learned}/{busiest}"),
+                    org_id: "org".into(),
+                    canonical: "svc-b".into(),
+                    origin: "learned".into(),
+                    status: "active".into(),
+                    updated_at: 300,
+                    writer_cluster: "a".into(),
+                    ..Default::default()
+                };
+                let proposed = AliasRow {
+                    canonical: busiest.into(),
+                    status: "proposed".into(),
+                    evidence: Some("svc-a, svc-b".into()),
+                    ..active.clone()
+                };
+                let write = |row: AliasRow| {
+                    let conn = &conn;
+                    async move {
+                        if learned {
+                            upsert_learned(conn, &row).await.unwrap()
+                        } else {
+                            upsert(conn, &row).await.unwrap()
+                        }
+                    }
+                };
+                assert!(write(active.clone()).await);
+                assert!(write(proposed.clone()).await);
+                assert!(!write(active.clone()).await);
+                let stored = get(&conn, "org", &active.alias_key).await.unwrap();
+                assert_eq!(stored.as_ref(), Some(&proposed));
+
+                for kept in [
+                    AliasRow {
+                        origin: "manual".into(),
+                        ..active.clone()
+                    },
+                    AliasRow {
+                        status: "rejected".into(),
+                        ..active.clone()
+                    },
+                    AliasRow {
+                        deleted_at: Some(300),
+                        ..active.clone()
+                    },
+                ] {
+                    delete_by_org(&conn, "org").await.unwrap();
+                    assert!(upsert(&conn, &kept).await.unwrap());
+                    assert!(!write(proposed.clone()).await);
+                    let stored = get(&conn, "org", &active.alias_key).await.unwrap();
+                    assert_eq!(stored.as_ref(), Some(&kept));
+                }
+            }
         }
     }
 
