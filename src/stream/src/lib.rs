@@ -267,6 +267,9 @@ pub async fn create_stream(
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
+    if let Err(e) = check_extended_retention(&stream.settings.extended_retention_days) {
+        return Ok(MetaHttpResponse::bad_request(e));
+    }
 
     // check if the stream already exists
     let schema = match infra::schema::get(org_id, stream_name, stream_type).await {
@@ -498,6 +501,9 @@ pub async fn update_stream_settings(
         ("flatten_level", new_settings.flatten_level),
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
+    }
+    if let Err(e) = check_extended_retention(&new_settings.extended_retention_days.add) {
+        return Ok(MetaHttpResponse::bad_request(e));
     }
     let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await else {
         return Ok(MetaHttpResponse::not_found("stream not found"));
@@ -1182,6 +1188,15 @@ fn negative_setting_message(values: [(&str, Option<i64>); 3]) -> Option<String> 
             .filter(|v| *v < 0)
             .map(|v| format!("{name} must not be negative, got {v}"))
     })
+}
+
+/// For the ranges a request sends only: on a save, one stored earlier would block every change.
+fn check_extended_retention(ranges: &[TimeRange]) -> Result<(), anyhow::Error> {
+    for range in ranges {
+        micros_to_datetime(range.start)?;
+        micros_to_datetime(range.end)?;
+    }
+    Ok(())
 }
 
 /// Applies the dynamic partition switch, then a level set by hand; refused while the switch is on.
