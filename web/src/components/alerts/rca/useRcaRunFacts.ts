@@ -20,7 +20,12 @@ import type { RcaRunError, RcaRunItem } from "@/services/incidents";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { timezoneAbbr } from "@/utils/formatters";
-import { formatRcaLocalClock, humanizeElapsed, userLocalPart } from "@/utils/incidents/rcaCell";
+import {
+  formatRcaDeadline,
+  formatRcaLocalClock,
+  humanizeElapsed,
+  userLocalPart,
+} from "@/utils/incidents/rcaCell";
 import {
   rcaNeedSubject,
   rcaUnblockingAnswer,
@@ -226,7 +231,7 @@ export function useRcaRunFacts(props: RcaAnalysisSource, threadView: RcaThreadVi
   const deadlineText = computed(() => {
     if (!waitingInput.value) return null;
     const deadline = props.steering?.open_question?.deadline_at ?? props.rca?.summary.deadline_at;
-    return deadline ? formatRcaLocalClock(deadline, timezone.value) : null;
+    return deadline ? formatRcaDeadline(deadline, timezone.value, now.value) : null;
   });
 
   /** "Unblocked by <author> at <time> <zone>" from the newest read answer, in local time. */

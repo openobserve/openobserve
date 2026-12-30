@@ -18,6 +18,7 @@ import i18n from "@/locales";
 import type { Incident, RcaSummary } from "@/services/incidents";
 import { rcaSummary } from "@/test/unit/fixtures/rcaThread";
 import type { TranslateFn } from "@/types/i18n";
+import { incidentTime } from "@/utils/incidents/incidentUnfold";
 import { emptyListText } from "./emptyListText";
 import { changeListState, defaultListState, type IncidentView } from "./incidentListState";
 import {
@@ -114,7 +115,10 @@ describe("how an incident was closed", () => {
     const by = (resolved_by: string | null, resolved_at?: number) =>
       resolvedText(t, { resolved_by, resolved_at }, "UTC", people);
 
-    expect(by("p@x.io", at)).toMatchObject({ primary: "2026-12-20 00:00", secondary: "by Priya" });
+    expect(by("p@x.io", at)).toMatchObject({
+      primary: incidentTime("UTC", at),
+      secondary: "by Priya",
+    });
     expect(by("me@x.io", at).secondary).toBe("by you");
     expect(by("system@openobserve.ai", at).secondary).toBe("Automatically");
     expect(by(null, at).secondary).toBe("Not recorded");
@@ -132,7 +136,7 @@ describe("how an incident was closed", () => {
 
     expect(lastCauseText(t, last, "UTC", people)).toEqual({
       primary: "Capacity or load",
-      secondary: "Priya · 2026-12-20 00:00",
+      secondary: `Priya · ${incidentTime("UTC", at)}`,
     });
     expect(lastCauseText(t, null, "UTC", people)).toEqual({
       primary: "No cause recorded",

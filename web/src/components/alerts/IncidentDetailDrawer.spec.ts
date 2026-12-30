@@ -1182,12 +1182,19 @@ describe("IncidentDetailDrawer.vue", () => {
     });
 
     it.each([
-      ["UTC", "2023-11-14 22:13", "2023-11-14 22:00", "UTC", "2023-11-14 23:13"],
-      ["America/New_York", "2023-11-14 17:13", "2023-11-14 17:00", "EST", "2023-11-14 18:13"],
+      ["UTC", "Nov 14, 2023, 22:13", "Nov 14, 2023, 22:00", "UTC", "Nov 14, 2023, 23:13"],
+      [
+        "America/New_York",
+        "Nov 14, 2023, 17:13",
+        "Nov 14, 2023, 17:00",
+        "EST",
+        "Nov 14, 2023, 18:13",
+      ],
     ])(
       "writes every time in the picked zone, %s, on Overview, Activity and Alert Triggers",
       async (zone, firstFiring, firstBucket, zoneName, mutedUntil) => {
-        const [hour] = firstFiring.split(" ")[1].split(":");
+        const clock = firstFiring.slice(-5);
+        const [hour] = clock.split(":");
         vi.mocked(incidentsService.getEvents).mockResolvedValue({
           data: { events: [{ timestamp: t0, type: "Acknowledged", data: { user_id: "sam" } }] },
         } as never);
@@ -1222,7 +1229,7 @@ describe("IncidentDetailDrawer.vue", () => {
         const acknowledged = wrapper
           .findAll('[data-test="incident-activity-row"]')
           .find((row) => row.text().includes("sam"));
-        expect(acknowledged?.get("time").text()).toBe(firstFiring.split(" ")[1]);
+        expect(acknowledged?.get("time").text()).toBe(clock);
         wrapper.vm.activeTab = "alertTriggers";
         await flushPromises();
         const cells = wrapper.findAllComponents(OTimeCell);
@@ -1257,13 +1264,13 @@ describe("IncidentDetailDrawer.vue", () => {
       const facts = ["step-first", "timeline"].map((key) =>
         overview().get(`[data-test="incident-overview-${key}"]`).text(),
       );
-      expect(facts.join(" ").split("2023-11-14 22:13").length - 1).toBe(1);
+      expect(facts.join(" ").split("Nov 14, 2023, 22:13").length - 1).toBe(1);
       expect(overview().findAll('[data-test="incident-overview-timeline"]')).toHaveLength(1);
       for (const key of ["step-first", "step-peak", "step-latest", "fact-active", "fact-updated"]) {
         expect(overview().findAll(`[data-test="incident-overview-${key}"]`)).toHaveLength(1);
       }
       expect(wrapper.get('[data-test="incident-overview-step-peak"]').text()).toContain(
-        "2023-11-14 22:30",
+        "Nov 14, 2023, 22:30",
       );
       const copy = wrapper.get('[data-test="incident-overview-copy-id"]');
       expect(copy.element.tagName).toBe("BUTTON");

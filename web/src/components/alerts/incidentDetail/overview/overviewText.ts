@@ -15,16 +15,15 @@
 
 import { raw, type I18nText } from "@/types/i18n";
 import { timezoneAbbr } from "@/utils/formatters";
-import { incidentTime } from "@/utils/incidents/incidentUnfold";
+import { incidentDay, incidentTime } from "@/utils/incidents/incidentUnfold";
 
 /** A zone's short name at a moment, since summer time changes it: "UTC", "EST". */
 export const zoneName = (zone: string, us: number): I18nText =>
   raw(timezoneAbbr(zone, new Date(us / 1000)));
 
-/** "2025-12-09 16:03 UTC" */
+/** "Dec 9, 16:03 UTC" */
 export const zonedTime = (zone: string, us: number): I18nText =>
   raw(`${incidentTime(zone, us)} ${zoneName(zone, us)}`);
 
-/** "2025-12-09" */
-export const dayOf = (zone: string, us: number): I18nText =>
-  raw(incidentTime(zone, us).slice(0, 10));
+/** "Dec 9" */
+export const dayOf = (zone: string, us: number): I18nText => raw(incidentDay(zone, us));

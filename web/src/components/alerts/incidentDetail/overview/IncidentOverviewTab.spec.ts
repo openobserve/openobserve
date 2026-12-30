@@ -152,7 +152,7 @@ describe("the facts", () => {
     expect(part("incident-fact-target").text()).toBe("Ledger");
     expect(part("incident-fact-firings").text()).toContain("2");
     expect(part("incident-fact-firings").text()).toContain("from 2 alerts");
-    expect(part("incident-overview-step-first").text()).toContain("2025-12-09 16:03 UTC");
+    expect(part("incident-overview-step-first").text()).toContain("Dec 9, 2025, 16:03 UTC");
     for (const name of ["target", "firings-link", "first-link"])
       await part(`incident-fact-${name}`).trigger("click");
     expect(wrapper.emitted("open-tab")?.map(([tab]) => tab)).toEqual([
@@ -180,7 +180,7 @@ describe("the facts", () => {
     const last_cause = { incident_id: "x", cause: "config_change_or_deploy", by: null, at: 1 };
     await show({ repeat: { count: 9, position: 4, since, last_cause } as never });
     expect(part("incident-fact-seen-link").text()).toBe("3 times");
-    expect(part("incident-fact-seen").text()).toContain("since 2025-12-08");
+    expect(part("incident-fact-seen").text()).toContain("since Dec 8, 2025");
     expect(linkTo("incident-fact-seen-link")).toMatchObject({ query: { view: "recurring" } });
     wrapper.unmount();
     await show({ repeat: { count: 1, position: 1, since, last_cause: null } });

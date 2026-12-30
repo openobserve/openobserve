@@ -13,14 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/locales";
 import { gt } from "@/types/i18n";
 import type { IncidentAlert } from "@/services/incidents";
 import {
   alertLiveState,
+  incidentDay,
   incidentFiringCounts,
   incidentLiveSummary,
+  incidentRangeEnd,
+  incidentTime,
   liveRowsOf,
   incidentLiveWords,
   maxOf,
@@ -39,6 +42,29 @@ const firing = (alertId: string, at: number, name = alertId): IncidentAlert => (
   alert_fired_at: at,
   correlation_reason: "service_discovery",
   created_at: at,
+});
+
+describe("incident times", () => {
+  beforeEach(() => void vi.useFakeTimers({ now: Date.UTC(2026, 11, 30) }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("leaves the year out until it is another one", () => {
+    expect(incidentTime("UTC", T0)).toBe("Nov 11, 15:15");
+    expect(incidentDay("UTC", T0)).toBe("Nov 11");
+    const lastYear = Date.UTC(2025, 11, 9, 16, 3) * 1000;
+    expect(incidentTime("UTC", lastYear)).toBe("Dec 9, 2025, 16:03");
+    expect(incidentDay("UTC", lastYear)).toBe("Dec 9, 2025");
+  });
+
+  it("takes the year of the viewer's zone", () => {
+    const newYear = Date.UTC(2025, 11, 31, 20) * 1000;
+    expect(incidentTime("Asia/Tokyo", newYear)).toBe("Jan 1, 05:00");
+  });
+
+  it("repeats the day at the end of a range only when it changed", () => {
+    expect(incidentRangeEnd("UTC", T0, min(60))).toBe("16:15");
+    expect(incidentRangeEnd("UTC", T0, min(24 * 60))).toBe("Nov 12, 15:15");
+  });
 });
 
 describe("incident alert helpers", () => {

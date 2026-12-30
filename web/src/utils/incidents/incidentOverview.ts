@@ -84,7 +84,7 @@ export const incidentMoment = (t: TranslateFn, zone: string, us: number, nowUs: 
     age: incidentAge(us, nowUs),
   });
 
-/** A stretch such as an analysis run: "2026-12-04 05:07 → 05:10 · 9 hours ago", aged from its end. */
+/** A stretch such as an analysis run: "Dec 4, 05:07 → 05:10 · 9h ago", aged from its end. */
 export const incidentSpan = (
   t: TranslateFn,
   zone: string,
@@ -97,7 +97,7 @@ export const incidentSpan = (
     age: incidentAge(toUs, nowUs),
   });
 
-/** A planned end such as a downtime's, which may lie ahead: "2026-11-17 18:00 · in 3 hours". */
+/** A planned end such as a downtime's, which may lie ahead: "Nov 17, 18:00 · in 3h". */
 export const incidentUntil = (t: TranslateFn, zone: string, us: number, nowUs: number) =>
   t("alerts.incidents.overview.moment", {
     time: incidentTime(zone, us),

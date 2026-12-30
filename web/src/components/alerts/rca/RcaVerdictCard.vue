@@ -522,7 +522,7 @@ const props = withDefaults(
     pausedStep?: string | null;
     /** The agent's open question. */
     pausedQuestion?: string | null;
-    /** Answer deadline of the paused run in local "HH:mm <zone>". */
+    /** Answer deadline of the paused run in local time, with its date once that is not today. */
     deadlineText?: string | null;
     /** A completed run unblocked by an answer. */
     unblocked?: RcaUnblockedLine | null;
