@@ -55,10 +55,10 @@ describe("AutoResolveConnectionPicker", () => {
     });
 
     expect(wrapper.find('[data-test="p-connections-what"]').text()).toContain(
-      "An MCP is a toolset that connects AutoResolve to a system",
+      "An MCP is an integration that connects AutoResolve to a system",
     );
     const add = wrapper.get('[data-test="p-connections-add-toolset"]');
-    expect(add.text()).toBe("Add a toolset");
+    expect(add.text()).toBe("Add an integration");
     expect(add.attributes("href")).toContain("toolsets");
     expect(add.attributes("href")).toContain("org_identifier=");
     expect(add.attributes("target")).toBe("_blank");

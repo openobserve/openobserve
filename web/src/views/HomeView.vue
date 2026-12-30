@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          a padded root insets the header and makes it read as a floating bar.
          Padding is reintroduced on the body wrapper below the header instead. -->
     <OPageLayout :title="t('menu.home')" icon="home" :tabs-below="tabOrder.length > 1" bleed>
+      <template v-if="memoryInHeader" #actions><AiMemoryPanel /></template>
       <!-- Top-level page header: module icon + "Home" title, with the home tabs
            rendered as a full-width strip below (tabsBelow). The header owns its
            own bottom divider when tabs are present; when only a single tab
@@ -954,6 +955,10 @@ export default defineComponent({
     const { lgUp } = useBreakpoint();
     // Below lg the hero draws no rail either, so the chat's own New Chat icon stands in for it.
     const threadRail = computed(() => lgUp.value && railGate(aiGate.value, aiReadsHistory.value));
+    // With no rail to pin it under, the start screen's memory entry sits in the page header; an open chat has its own.
+    const memoryInHeader = computed(
+      () => !lgUp.value && aiHome.value && threadId.value === null && railGate(aiGate.value),
+    );
     const threadView = ref<{ focusEntry(): void } | null>(null);
 
     // the first-data takeover replaces Overview and Usage only behind the empty-data flag; flag off is BASE Home
@@ -982,6 +987,7 @@ export default defineComponent({
       threadAskedOnHome,
       threadHandoff,
       threadRail,
+      memoryInHeader,
       threadView,
       HOME_RAIL_CLASS,
       aiHome,
@@ -1016,6 +1022,7 @@ export default defineComponent({
   components: {
     HomeNoDataContext,
     HomeThreadContext,
+    AiMemoryPanel: defineAsyncComponent(() => import("@/components/ai_memory/AiMemoryPanel.vue")),
     AssistantView: defineAsyncComponent(() => import("@/views/AssistantView.vue")),
     HomeChatsRail: defineAsyncComponent(() => import("@/views/home/HomeChatsRail.vue")),
     AssistantHomeTab: defineAsyncComponent(() => import("@/views/home/AssistantHomeTab.vue")),

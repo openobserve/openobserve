@@ -27,6 +27,7 @@ import { SEARCH_DEBOUNCE_MS } from "@/components/ai-assistant/history/useChatSea
 import type { AssistantHistory } from "@/composables/assistant";
 import type { LocalRecord } from "@/composables/assistant/historyDb";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
+import i18n from "@/locales";
 import assistant, { type ChatSummaryWire } from "@/services/assistant";
 import { raw } from "@/types/i18n";
 import { setOrgTimeZoneSource } from "@/utils/formatters";
@@ -42,6 +43,10 @@ vi.mock("@/composables/assistant", async (importOriginal) => ({
   useAssistantStore: () => fake.current!.store,
   useAssistantCapability: () => fake.current!.handle,
   useAssistantHistory: () => fake.current!.history,
+}));
+vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/enterpriseFeatures")>()),
+  aiToolsetsState: () => "enabled",
 }));
 vi.mock("@/services/ai_chat_share", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/ai_chat_share")>();
@@ -126,6 +131,20 @@ afterEach(() => {
 });
 
 describe("HomeChatsRail", () => {
+  it.each([
+    ["on the start screen", {}],
+    ["beside a chat", { thread: true }],
+    ["on the investigate page", { investigations: true }],
+  ])("pins memory under the chat list %s", async (_where, options) => {
+    const { wrapper } = await setup(options);
+    const list = wrapper.get('[data-test="assistant-history"]').element;
+    const entry = wrapper.get('[data-test="ai-memory-panel-entry"]');
+    expect(entry.element.previousElementSibling).toBe(list);
+    expect(entry.get('[data-test="ai-memory-panel-btn"]').text()).toBe(
+      i18n.global.t("aiMemory.header"),
+    );
+  });
+
   it("heads the shared chat list with Chats, search and New chat, groups the chats by day with each row's time, from one list read", async () => {
     const listChats = vi.spyOn(assistant, "listChats").mockResolvedValue({
       chats: [
