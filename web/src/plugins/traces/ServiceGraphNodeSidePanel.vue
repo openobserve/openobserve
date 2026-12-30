@@ -53,6 +53,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <ODropdown side="bottom" align="start">
           <template #trigger>
             <OButton
+              v-if="shortRelated"
+              variant="outline"
+              size="icon-sm"
+              icon-left="open-in-new"
+              :aria-label="t('traces.serviceGraphNodeSidePanel.viewRelated')"
+              data-test="service-graph-node-panel-view-related-btn"
+            />
+            <OButton
+              v-else
               variant="outline"
               size="sm"
               data-test="service-graph-node-panel-view-related-btn"
@@ -1543,6 +1552,8 @@ export default defineComponent({
         !mdUp.value ||
         (containerWidth.value > 0 && (containerWidth.value * panelWidthPct.value) / 100 < 600),
     );
+    // On a phone the incident map's panel gives this room to the service's name.
+    const shortRelated = computed(() => !mdUp.value && !props.tracesNavigable);
     const serviceDoor = computed(() => {
       const node = props.selectedNode ?? {};
       const id = node.id;
@@ -3748,6 +3759,7 @@ export default defineComponent({
       panelScopePending,
       serviceDoor,
       compactHeader,
+      shortRelated,
       dependencies,
       dependencyDoor,
       callers,

@@ -217,6 +217,7 @@
                 ref="legendRef"
                 data-test="service-graph-legend"
                 class="rounded-default border-border-default bg-surface-panel text-text-secondary pointer-events-none absolute start-3 bottom-3 z-10 flex flex-col gap-1 border px-2 py-1.5 text-xs"
+                :class="incidentOverlay ? 'max-md:end-16' : ''"
               >
                 <div class="flex items-center gap-1.5" data-test="sg-legend-inferred-dependency">
                   <span
@@ -226,16 +227,20 @@
                 </div>
                 <div
                   v-if="incidentOverlay"
-                  class="flex items-center gap-1.5"
+                  class="flex items-center gap-1.5 max-md:flex-wrap"
                   data-test="sg-legend-linked-incidents"
                 >
                   <span class="text-text-label font-semibold">{{
                     t("traces.serviceGraph.legendLinkedIncidents")
                   }}</span>
-                  <span class="border-incident-link w-5 flex-none border-t-2" />
-                  <span>{{ t("traces.serviceGraph.legendLikelyCause") }}</span>
-                  <span class="border-incident-link w-5 flex-none border-t-2 border-dashed" />
-                  <span>{{ t("traces.serviceGraph.legendPossiblyRelated") }}</span>
+                  <span class="flex items-center gap-1.5">
+                    <span class="border-incident-link w-5 flex-none border-t-2" />
+                    <span>{{ t("traces.serviceGraph.legendLikelyCause") }}</span>
+                  </span>
+                  <span class="flex items-center gap-1.5">
+                    <span class="border-incident-link w-5 flex-none border-t-2 border-dashed" />
+                    <span>{{ t("traces.serviceGraph.legendPossiblyRelated") }}</span>
+                  </span>
                 </div>
               </div>
 

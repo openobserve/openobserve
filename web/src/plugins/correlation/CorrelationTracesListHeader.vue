@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div class="border-card-glass-border bg-surface-panel border-b border-solid p-3">
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-3 max-md:flex-wrap">
       <OIcon name="hub" size="md" />
       <div class="flex flex-col">
         <span class="text-sm font-semibold">{{ t("correlation.dimensionBasedCorrelation") }}</span>
@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           t("correlation.tracesFromService", { service })
         }}</span>
       </div>
-      <div class="ms-auto flex items-center gap-2">
+      <div class="ms-auto flex items-center gap-2 max-md:ms-0 max-md:flex-wrap">
         <span
           v-if="versionOptions.length > 1"
           class="flex items-center gap-2"
@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :options="versionOptions"
             labelKey="label"
             valueKey="value"
+            :aria-label="t('serviceVersions.correlation.versionFilter')"
             class="dimension-dropdown min-w-30"
           />
         </span>

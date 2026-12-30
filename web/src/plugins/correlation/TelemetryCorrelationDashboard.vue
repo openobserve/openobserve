@@ -865,7 +865,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <template v-if="group.streams.length > 0">
                       <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched toggle button inside, which is a Tab stop -->
                       <div
-                        class="bg-section-header-bg border-border-default sticky top-0 z-10 flex cursor-pointer items-center justify-between border-b border-solid px-2 py-1.5"
+                        class="bg-section-header-bg border-border-default sticky top-0 z-10 flex cursor-pointer items-center justify-between gap-y-1 border-b border-solid px-2 py-1.5 @max-[16rem]/metric-sidebar:flex-wrap"
                         @click="toggleGroupCollapse(group.id)"
                       >
                         <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
