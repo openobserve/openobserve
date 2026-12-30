@@ -25,7 +25,7 @@ use crate::{
     meta::search::SearchEventType,
     stats::MemorySize,
     utils::{
-        json::{Map, Value},
+        json::{Map, Value, deserialize_value},
         rand::get_rand_num_within,
     },
 };
@@ -1086,6 +1086,7 @@ impl From<&str> for QueryType {
 pub struct Condition {
     pub column: String,
     pub operator: Operator,
+    #[serde(deserialize_with = "deserialize_value")]
     #[schema(value_type = Value)]
     pub value: Value,
     /// Legacy flag: honoured only by the V2 in-memory evaluators, never by the extended operators.
@@ -1241,6 +1242,7 @@ impl MemorySize for ConditionItem {
 pub struct ConditionItemCondition {
     pub column: String,
     pub operator: Operator,
+    #[serde(deserialize_with = "deserialize_value")]
     #[schema(value_type = Object)]
     pub value: Value,
     /// Legacy flag: honoured only by the V2 in-memory evaluators, never by the extended operators.

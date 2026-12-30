@@ -12820,14 +12820,14 @@
     "incidents": {
       "onCall": "On call",
       "onCallState": "State",
-      "onCallTeam": "Paged team",
+      "onCallTeam": "On-call team",
       "onCallPriority": "Priority",
-      "onCallOpened": "Paged",
+      "onCallOpened": "Opened",
       "onCallUnanswered": "Not acknowledged",
       "onCallSnoozedUntil": "Snoozed until",
       "onCallResolved": "Closed",
       "onCallLadderRun": "Ladder run",
-      "onCallAlsoPaged": "Also paged",
+      "onCallAlsoPaged": "Other on-call teams",
       "onCallAckedBy": "Acknowledged by",
       "openPage": "Open page",
       "activityTab": "Activity",
@@ -19177,7 +19177,7 @@
       "tokenTooltip": "Input: {input} · Output: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Unknown user",
-      "errorCount": "{n} error span | {n} error spans",
+      "failedCalls": "{n} failed call | {n} failed calls",
       "copySessionId": "Copy session ID",
       "sessionIdCopied": "Session ID copied",
       "columns": {
@@ -19240,7 +19240,7 @@
         "turns": "Turns",
         "duration": "Duration",
         "cost": "Cost",
-        "errors": "Errors",
+        "errors": "Failed turns",
         "tokens": "Tokens",
         "cacheImpact": "Cache impact"
       },
@@ -19252,6 +19252,7 @@
         "errorsLeadMany": "{errors} of {total} turns",
         "errorsLeadManyLoaded": "{errors} of {total} loaded turns",
         "filterErrors": "Filter errors",
+        "failedCallsIn": "{n} failed call in | {n} failed calls in",
         "resetFilters": "Reset filters",
         "errorsNone": "No errors · {total} turn | No errors · {total} turns",
         "errorsNoneLoaded": "No errors · {total} loaded turn | No errors · {total} loaded turns",
@@ -19275,7 +19276,11 @@
       "conversation": "Conversation",
       "turnLabel": "Turn",
       "statusOk": "Ok",
-      "statusError": "Error",
+      "statusError": "Failed",
+      "statusFailedCalls": "Has failed calls",
+      "turnFailedBy": "{name} failed: {error}",
+      "noErrorText": "No error text",
+      "moreFailedCalls": "+{n} more failed call | +{n} more failed calls",
       "noUserMessage": "No user message captured for this turn.",
       "spansFailed": "This turn's spans failed to load.",
       "turnLoadFailed": "Couldn't load this turn",
@@ -26256,7 +26261,7 @@
       },
       "sessionStatus": {
         "ok": "Ok",
-        "error": "Error"
+        "error": "Failed"
       },
       "crossLinkSource": {
         "stream": "Stream",
@@ -31268,7 +31273,7 @@
       "leads": {
         "coverage": "What AutoObserve does when a service has no alert for a signal it should watch.",
         "alerts": "What AutoObserve does when an alert's settings make it noisy or silent.",
-        "investigation": "Who is paged when a watched stream stops or a service's error rate rises sharply, and how incidents are analyzed.",
+        "investigation": "Who is notified when a watched stream stops or a service's error rate rises sharply, and how incidents are analyzed.",
         "channels": "Where AutoObserve tells you what it found."
       },
       "modes": {
@@ -31376,6 +31381,7 @@
         "opened": "I opened an incident: {title}.",
         "paged": "I paged {team} about {title}.",
         "pagedOnCall": "I paged on-call about {title}.",
+        "raised": "I raised an incident to {severity}: {title}. {what}",
         "dismissed": "{actor} dismissed my suggestion: {title}.",
         "accepted": "{actor} marked my report on {title} as intended.",
         "applied": "{actor} applied my change to {title}.",
@@ -31383,7 +31389,9 @@
         "you": "You",
         "reason": "Reason: {reason}",
         "seeChange": "See the change",
-        "openIssue": "Open issue"
+        "openIssue": "Open issue",
+        "emailed": "I emailed {team} about {title}.",
+        "notified": "I notified {team} about {title}."
       },
       "showMore": "Show {count} more change | Show {count} more changes",
       "whoUndone": "Undone by {actor}",
@@ -31807,7 +31815,20 @@
         "unrouted": "Nobody was paged",
         "failed": "Paging failed",
         "pending": "Page not confirmed yet",
-        "budgeted": "Not paged"
+        "budgeted": "Not paged",
+        "paged": "On-call paged",
+        "emailed": "On-call emailed",
+        "notified": "On-call notified",
+        "covered": "Already notified",
+        "noSteps": "On-call not notified",
+        "raiseAcknowledged": "Already acknowledged",
+        "raiseAcknowledgedLater": "Acknowledged",
+        "raiseSending": "Contacting now",
+        "raiseSnoozed": "Snoozed",
+        "raiseWaiting": "Nobody contacted",
+        "mayRise": "It becomes P2 and notifies {team} if 3 or more streams stop within 30 minutes.",
+        "raised": "Opened as {from} at {opened}. Raised at {raised}.",
+        "raisedByStreams": "Opened as {from} at {opened}. Raised at {raised}, when AutoObserve found more stopped streams."
       },
       "logs": {
         "title": "See {stream}'s rows in Logs",
@@ -31874,7 +31895,19 @@
         "by": "by {user}",
         "now": "Now",
         "analyzedRuns": "Analysis finished · {count} run | Analysis finished · {count} runs",
-        "runsFirstLast": "first at {first}, last at {last}"
+        "runsFirstLast": "first at {first}, last at {last}",
+        "raised": "Raised from {from} to {to}",
+        "wasPaged": "{team} was paged.",
+        "wasEmailed": "{team} was emailed.",
+        "wasNotified": "{team} was notified.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "No data is arriving from any stream.",
+          "org_stopped": "Every stream in this organization stopped.",
+          "streams_stopped": "{count} stream stopped within 30 minutes. | {count} streams stopped within 30 minutes.",
+          "alert_uses": "An enabled alert uses this stream. | An enabled alert uses one of these streams.",
+          "alert_unknown": "Couldn't check whether an alert uses this stream. | Couldn't check whether an alert uses these streams."
+        }
       },
       "unfold": {
         "back": "Sending data again",
@@ -32137,7 +32170,7 @@
       "what": {
         "coverage": "coverage",
         "suggestions": "suggestions",
-        "incidents": "paged findings",
+        "incidents": "incidents",
         "issues": "issues",
         "history": "history"
       },
@@ -32179,12 +32212,12 @@
         "failedDesc": "Something went wrong while loading it. Try again in a moment."
       },
       "incidents": {
-        "deniedTitle": "You don't have permission to see paged findings",
-        "deniedDesc": "Paged findings open incidents, so seeing them needs permission to list incidents in this organization. Ask an organization admin for it.",
-        "offDesc": "Paged findings appear here after an administrator turns it on for this deployment.",
-        "unavailableTitle": "Paged findings are temporarily unavailable",
+        "deniedTitle": "You don't have permission to see incidents",
+        "deniedDesc": "Seeing them needs permission to list incidents in this organization. Ask an organization admin for it.",
+        "offDesc": "AutoObserve's incidents appear here after an administrator turns it on for this deployment.",
+        "unavailableTitle": "Incidents are temporarily unavailable",
         "unavailableDesc": "AutoObserve isn't answering right now. This usually clears within a minute or two.",
-        "failedTitle": "Couldn't load paged findings",
+        "failedTitle": "Couldn't load incidents",
         "failedDesc": "Something went wrong while loading them. Try again in a moment."
       },
       "issues": {
@@ -32217,7 +32250,7 @@
       "loaded": "History loaded"
     },
     "incidents": {
-      "title": "Paged findings",
+      "title": "Incidents",
       "pagingNote": "Paging is off for this organization, so AutoObserve opens no incidents.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32249,19 +32282,20 @@
         }
       },
       "empty": {
-        "title": "Nothing has paged anyone",
+        "title": "No incidents opened",
         "desc": "When a stream stops or a service's error rate rises sharply, its incident and analysis show here."
       },
       "emptyOff": {
         "title": "Paging is off",
         "desc": "AutoObserve records stream findings for this organization but opens no incidents. An administrator turns paging on."
       },
-      "loading": "Loading paged findings…",
-      "loaded": "Paged findings loaded",
-      "subtitleWho": "Findings that opened an incident, who was paged, and its analysis.",
+      "loading": "Loading incidents…",
+      "loaded": "Incidents loaded",
+      "subtitleWho": "Findings that opened an incident, who was notified, and its analysis.",
       "routing": "Set up on-call routing",
       "started": "Started {when}",
-      "openedLater": "Incident opened {gap} later"
+      "openedLater": "Incident opened {gap} later",
+      "openCovering": "Open the other incident"
     },
     "issues": {
       "searchPlaceholder": "Search what happened or a stream",
@@ -32272,7 +32306,7 @@
         "stream": "Stream",
         "opened": "Started",
         "analysis": "Analysis",
-        "page": "Who was paged"
+        "page": "Who was notified"
       },
       "count": "No issues | {count} issue | {count} issues",
       "capNote": "Showing the newest {count} issues. Narrow the range to see older ones.",
@@ -32286,7 +32320,15 @@
         "unrouted": "Nobody paged",
         "failed": "Paging failed",
         "pending": "Not confirmed yet",
-        "budgeted": "Not paged: daily page limit reached"
+        "budgeted": "Not paged: daily page limit reached",
+        "covered": "Already notified",
+        "noSteps": "Not notified: {team} has no {severity} steps",
+        "noStepsUnknown": "Not notified: no on-call steps",
+        "raiseAcknowledged": "Raised to {severity}: already acknowledged",
+        "raiseAcknowledgedLater": "Raised to {severity}: acknowledged",
+        "raiseSending": "Raised to {severity}: contacting now",
+        "raiseSnoozed": "Raised to {severity}: snoozed",
+        "raiseWaiting": "Raised to {severity}: nobody contacted"
       },
       "today": "Today",
       "yesterday": "Yesterday",
@@ -32330,8 +32372,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Page on-call when a stream stops or a service's error rate rises sharply",
-      "description": "Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises in a stream's volume show on the AutoObserve home as findings and never page.",
+      "label": "Notify on-call when a stream stops or a service's error rate rises sharply",
+      "description": "Calls the phone (P1 or P2) when all data stops, one organization goes silent, 3 or more streams stop within 30 minutes, an alert uses a stopped stream, or a service's errors rise sharply.",
+      "descriptionQuiet": "One or two other stopped streams send email (P3). P2 pages for stopped streams have a daily limit, and several organizations going quiet together page nobody.",
+      "descriptionWho": "Each team's on-call policy can change how it is contacted. Pages go to the on-call team that owns the service, else the organization's default team. Drops and rises in a stream's volume show on the AutoObserve home as findings and never page.",
       "routing": "On-call routing",
       "unavailable": "Paging is turned off for this deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32488,8 +32532,8 @@
       "s1": "I look through the data you already send and find the services in it. A new service shows up after my next check; you don't need to add it.",
       "s2Title": "I learn what normal looks like",
       "s2": "I learn how much data each stream normally sends from 14 days of its history. Until a stream has that history, I say it is still learning and don't judge it.",
-      "s3Title": "I page only when a stream stops or a service's error rate rises sharply",
-      "s3": "When a stream stops sending data or a service's error rate rises sharply, I open an incident and, if paging is on, page the on-call team that owns the service. Sharp drops and rises in a stream's volume show as findings and never page. Smaller things wait for the daily digest.",
+      "s3Title": "I notify on-call only when a stream stops or a service's error rate rises sharply",
+      "s3": "When a stream stops sending data or a service's error rate rises sharply, I open an incident and, if paging is on, notify the on-call team that owns the service. By default a sharp rise in errors or several streams stopping calls the phone, and one or two stopped streams that no alert uses send email. Sharp drops and rises in a stream's volume show as findings and never page. Smaller things wait for the daily digest.",
       "s4Title": "I say what happened",
       "s4": "Every incident says what stopped or which service's errors rose, and since when. With AI analysis on, it also carries a best read on why.",
       "s5Title": "You decide what changes",
@@ -35625,9 +35669,36 @@
           "unrouted": "Nobody was paged: no on-call team owned this service and the org had no default team.",
           "failed": "Paging failed: the on-call service did not accept the page. Open the incident to page someone by hand.",
           "pending": "Paging on-call: the on-call service hasn't confirmed the page yet.",
-          "budgeted": "Not paged: the daily page limit was reached. AutoObserve opened and analysed this issue without paging anyone."
+          "budgeted": "Not paged: the daily page limit was reached. AutoObserve opened and analysed this issue without paging anyone.",
+          "emailed": "Emailed {team}",
+          "notified": "Notified {team}",
+          "someTeam": "the on-call team",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} was already notified about these stops.",
+          "noSteps": "Not notified: {team}'s on-call policy has no steps for {severity}.",
+          "noStepsUnknown": "Not notified: the on-call policy has no steps for this severity.",
+          "raise": {
+            "sentence": "Raised to {severity}. {what}",
+            "acknowledged": "{team} had already acknowledged, so nobody was contacted again.",
+            "acknowledgedLater": "{team} acknowledged after the raise, before its page went out.",
+            "sending": "Contacting {team} now.",
+            "snoozedPaged": "{team} will be paged when the snooze ends.",
+            "snoozedEmailed": "{team} will be emailed when the snooze ends.",
+            "snoozedNotified": "{team} will be notified when the snooze ends.",
+            "waiting": "Nobody has been contacted at {severity}."
+          },
+          "reason": {
+            "whole_deployment": "no data is arriving from any stream.",
+            "service_errors": "the error rate rose sharply.",
+            "streams_stopped": "{count} stream stopped within 30 minutes. | {count} streams stopped within 30 minutes.",
+            "org_stopped": "every stream in this organization stopped.",
+            "alert_uses": "an enabled alert uses this stream. | an enabled alert uses one of these streams.",
+            "alert_unknown": "couldn't check whether an alert uses this stream. | couldn't check whether an alert uses these streams.",
+            "no_alert_uses": "one stream stopped and no alert uses it. | {count} streams stopped and no alert uses them."
+          },
+          "someTeamStart": "The on-call team"
         },
-        "nextRouting": "Set up on-call routing so the next incident pages someone.",
+        "nextRouting": "Set up on-call routing so the next incident notifies someone.",
         "recoveredAt": "Back at {time}.",
         "stream_silence": {
           "headline": "{count} streams stopped sending data",

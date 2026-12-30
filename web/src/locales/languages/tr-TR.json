@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "Nöbet",
       "onCallState": "Durum",
-      "onCallTeam": "Çağrı yapılan ekip",
+      "onCallTeam": "Nöbet ekibi",
       "onCallPriority": "Öncelik",
-      "onCallOpened": "Çağrı yapıldı",
+      "onCallOpened": "Açıldı",
       "onCallUnanswered": "Onaylanmadı",
       "onCallSnoozedUntil": "Ertelendi",
       "onCallResolved": "Kapalı",
       "onCallLadderRun": "Eskalasyon çalıştırıldı",
-      "onCallAlsoPaged": "Ek olarak çağrı yapıldı",
+      "onCallAlsoPaged": "Diğer nöbet ekipleri",
       "onCallAckedBy": "Onaylayan",
       "openPage": "Çağrıyı aç",
       "activityTab": "Etkinlik",
@@ -19116,6 +19116,14 @@
     "success": "BAŞARI",
     "applyPendingFilters": "Bekleyen filtreleri uygula ve İzleri Ara",
     "backToTraces": "İzlere Geri Dön",
+    "traceNotFoundState": {
+      "title": "İz bulunamadı",
+      "description": "{traceId} izi için bu akışta ve zaman aralığında span bulunamadı."
+    },
+    "traceLoadErrorState": {
+      "title": "Bu iz yüklenemedi",
+      "description": "{traceId} izi yüklenirken bir sorun oluştu. Biraz sonra tekrar deneyin."
+    },
     "loadingTrace": "Yükleniyor...",
     "traceId": "İz Kimliği",
     "copyTraceId": "İz Kimliğini Kopyala",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Uygula ve Ara (eşit değildir)",
     "timestamp": "Zaman damgası",
     "noErrorPresent": "Bu Span için hata mevcut değil",
+    "noErrorMessageRecorded": "Bu span için hata mesajı kaydedilmedi",
     "noEventsPresent": "Bu Span için olay yok",
     "noLinksPresent": "Bu Span için bağlantı yok",
     "loadingTraceDag": "İz DAG'ı yükleniyor...",
     "exceptionsWithCount": "İstisnalar ({count})",
+    "errorEventsWithCount": "Hata olayları ({count})",
+    "eventLabel": "Olay",
     "typeLabel": "Türü:",
     "messageLabel": "Mesaj:",
     "escapedLabel": "Kaçıldı:",
@@ -19168,7 +19179,7 @@
       "tokenTooltip": "Giriş: {input} · Çıktı: {output} · Toplam: {total}",
       "durationNs": "ns",
       "unknownUser": "Bilinmeyen kullanıcı",
-      "errorCount": "{n} hatalı span | {n} hatalı span",
+      "failedCalls": "{n} başarısız çağrı | {n} başarısız çağrı",
       "copySessionId": "Oturum kimliğini kopyala",
       "sessionIdCopied": "Oturum kimliği kopyalandı",
       "columns": {
@@ -19231,7 +19242,7 @@
         "turns": "Dönüyor",
         "duration": "Süre",
         "cost": "Maliyet",
-        "errors": "Hatalar",
+        "errors": "Başarısız turlar",
         "tokens": "Token'lar",
         "cacheImpact": "Önbellek etkisi"
       },
@@ -19243,6 +19254,7 @@
         "errorsLeadMany": "{errors} / {total} tur",
         "errorsLeadManyLoaded": "{errors} / {total} yüklenen tur",
         "filterErrors": "Hataları filtrele",
+        "failedCallsIn": "{n} başarısız çağrı: | {n} başarısız çağrı:",
         "resetFilters": "Filtreleri sıfırla",
         "errorsNone": "Hata yok · {total} tur | Hata yok · {total} tur",
         "errorsNoneLoaded": "Hata yok · {total} yüklenen tur | Hata yok · {total} yüklenen tur",
@@ -19266,7 +19278,11 @@
       "conversation": "Konuşma",
       "turnLabel": "Döndür",
       "statusOk": "Tamam",
-      "statusError": "Hata",
+      "statusError": "Başarısız",
+      "statusFailedCalls": "Başarısız çağrı içeren",
+      "turnFailedBy": "{name} başarısız: {error}",
+      "noErrorText": "Hata metni yok",
+      "moreFailedCalls": "+{n} başarısız çağrı daha | +{n} başarısız çağrı daha",
       "noUserMessage": "Bu tur için kullanıcı mesajı alınmadı.",
       "spansFailed": "Bu turun span'ları yüklenemedi.",
       "turnLoadFailed": "Bu tur yüklenemedi",
@@ -19622,7 +19638,7 @@
       "filterAdded": "Filtre eklendi: {field} {operator} '{value}'",
       "timeline": "Zaman Çizelgesi",
       "serviceMap": "Hizmet Haritası",
-      "traceNotFound": "İz {traceId} bulunamadı",
+      "traceNotFound": "İz bulunamadı: {traceId}",
       "spanNotFound": "Span {spanId} iz içinde bulunamadı",
       "unknownOperation": "Bilinmeyen İşlem",
       "unknownService": "Bilinmeyen Hizmet",
@@ -26247,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "Tamam",
-        "error": "Hata"
+        "error": "Başarısız"
       },
       "crossLinkSource": {
         "stream": "Akış",
@@ -31259,7 +31275,7 @@
       "leads": {
         "coverage": "Bir hizmetin izlemesi gereken bir sinyal için uyarısı olmadığında AutoObserve'un ne yapacağı.",
         "alerts": "Bir uyarının ayarları onu gürültülü veya sessiz hale getirdiğinde AutoObserve'un ne yapacağı.",
-        "investigation": "İzlenen bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde kime çağrı gönderileceği ve vakaların nasıl analiz edileceği.",
+        "investigation": "İzlenen bir akış durduğunda veya bir hizmetin hata oranı keskin bir şekilde yükseldiğinde kimin bilgilendirileceği ve vakaların nasıl analiz edileceği.",
         "channels": "AutoObserve'un bulduklarını nerede bildireceği."
       },
       "modes": {
@@ -31367,6 +31383,7 @@
         "opened": "Bir vaka açtım: {title}.",
         "paged": "{team} ekibine {title} hakkında çağrı gönderdim.",
         "pagedOnCall": "Nöbetçiye {title} hakkında çağrı gönderdim.",
+        "raised": "Bir vakayı {severity} seviyesine yükselttim: {title}. {what}",
         "dismissed": "{actor} önerimi reddetti: {title}.",
         "accepted": "{actor}, {title} hakkındaki raporumu beklendiği gibi işaretledi.",
         "applied": "{actor}, {title} üzerindeki değişikliğimi uyguladı.",
@@ -31374,7 +31391,9 @@
         "you": "Siz",
         "reason": "Neden: {reason}",
         "seeChange": "Değişikliği gör",
-        "openIssue": "Sorunu aç"
+        "openIssue": "Sorunu aç",
+        "emailed": "{title} hakkında {team} ekibine e-posta gönderdim.",
+        "notified": "{team} ekibini {title} hakkında bilgilendirdim."
       },
       "showMore": "{count} değişiklik daha göster | {count} değişiklik daha göster",
       "whoUndone": "{actor} tarafından geri alındı",
@@ -31798,7 +31817,20 @@
         "unrouted": "Kimseye çağrı gönderilmedi",
         "failed": "Çağrı gönderme başarısız",
         "pending": "Çağrı henüz onaylanmadı",
-        "budgeted": "Çağrı gönderilmedi"
+        "budgeted": "Çağrı gönderilmedi",
+        "paged": "Nöbete çağrı gönderildi",
+        "emailed": "Nöbete e-posta gönderildi",
+        "notified": "Nöbet bilgilendirildi",
+        "covered": "Zaten bilgilendirildi",
+        "noSteps": "Nöbet bilgilendirilmedi",
+        "raiseAcknowledged": "Zaten üstlenildi",
+        "raiseAcknowledgedLater": "Üstlenildi",
+        "raiseSending": "Şimdi iletişime geçiliyor",
+        "raiseSnoozed": "Ertelendi",
+        "raiseWaiting": "Kimseyle iletişime geçilmedi",
+        "mayRise": "30 dakika içinde 3 veya daha fazla akış durursa P2 olur ve {team} ekibini bilgilendirir.",
+        "raised": "{opened} tarihinde {from} olarak açıldı. {raised} tarihinde yükseltildi.",
+        "raisedByStreams": "{opened} tarihinde {from} olarak açıldı. AutoObserve daha fazla durmuş akış bulduğunda {raised} tarihinde yükseltildi."
       },
       "logs": {
         "title": "{stream} akışının satırlarını Günlükler'de gör",
@@ -31865,7 +31897,19 @@
         "by": "{user} tarafından",
         "now": "Şimdi",
         "analyzedRuns": "Analiz tamamlandı · {count} çalıştırma | Analiz tamamlandı · {count} çalıştırma",
-        "runsFirstLast": "ilk: {first}, son: {last}"
+        "runsFirstLast": "ilk: {first}, son: {last}",
+        "raised": "{from} seviyesinden {to} seviyesine yükseltildi",
+        "wasPaged": "{team} ekibine çağrı gönderildi.",
+        "wasEmailed": "{team} ekibine e-posta gönderildi.",
+        "wasNotified": "{team} ekibi bilgilendirildi.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Hiçbir akıştan veri gelmiyor.",
+          "org_stopped": "Bu kuruluştaki her akış durdu.",
+          "streams_stopped": "30 dakika içinde {count} akış durdu. | 30 dakika içinde {count} akış durdu.",
+          "alert_uses": "Etkin bir uyarı bu akışı kullanıyor. | Etkin bir uyarı bu akışlardan birini kullanıyor.",
+          "alert_unknown": "Bir uyarının bu akışı kullanıp kullanmadığı kontrol edilemedi. | Bir uyarının bu akışları kullanıp kullanmadığı kontrol edilemedi."
+        }
       },
       "unfold": {
         "back": "Tekrar veri gönderiyor",
@@ -32128,7 +32172,7 @@
       "what": {
         "coverage": "kapsam",
         "suggestions": "öneriler",
-        "incidents": "çağrı gönderilen bulgular",
+        "incidents": "vakalar",
         "issues": "sorunlar",
         "history": "geçmiş"
       },
@@ -32170,12 +32214,12 @@
         "failedDesc": "Yüklenirken bir sorun oluştu. Birazdan tekrar deneyin."
       },
       "incidents": {
-        "deniedTitle": "Çağrı gönderen bulguları görme izniniz yok",
-        "deniedDesc": "Çağrı gönderen bulgular vaka açar; bu nedenle bunları görmek için bu kuruluştaki vakaları listeleme izni gerekir. Bunun için bir kuruluş yöneticisinden izin isteyin.",
-        "offDesc": "Çağrı gönderen bulgular, bir yönetici bu dağıtım için etkinleştirdikten sonra burada görünür.",
-        "unavailableTitle": "Çağrı gönderen bulgular geçici olarak kullanılamıyor",
+        "deniedTitle": "Vakaları görüntüleme izniniz yok",
+        "deniedDesc": "Bunları görmek için bu kuruluştaki vakaları listeleme izni gerekir. Bunun için bir kuruluş yöneticisine başvurun.",
+        "offDesc": "AutoObserve'un vakaları, bir yönetici bunu bu dağıtım için etkinleştirdikten sonra burada görünür.",
+        "unavailableTitle": "Vakalar geçici olarak kullanılamıyor",
         "unavailableDesc": "AutoObserve şu anda yanıt vermiyor. Bu genellikle bir iki dakika içinde düzelir.",
-        "failedTitle": "Çağrı gönderen bulgular yüklenemedi",
+        "failedTitle": "Vakalar yüklenemedi",
         "failedDesc": "Bunlar yüklenirken bir sorun oluştu. Birazdan tekrar deneyin."
       },
       "issues": {
@@ -32208,7 +32252,7 @@
       "loaded": "Geçmiş yüklendi"
     },
     "incidents": {
-      "title": "Çağrı gönderen bulgular",
+      "title": "Vakalar",
       "pagingNote": "Bu kuruluşta çağrı gönderme kapalı, bu nedenle AutoObserve vaka açmaz.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32240,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Henüz kimseye çağrı gönderilmedi",
+        "title": "Açılan vaka yok",
         "desc": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde, vakası ve analizi burada gösterilir."
       },
       "emptyOff": {
         "title": "Çağrı gönderme kapalı",
         "desc": "AutoObserve bu kuruluş için akış bulgularını kaydeder ancak vaka açmaz. Çağrı göndermeyi bir yönetici açar."
       },
-      "loading": "Çağrı gönderilen bulgular yükleniyor…",
-      "loaded": "Çağrı gönderilen bulgular yüklendi",
-      "subtitleWho": "Vaka açan bulgular, kime çağrı gönderildiği ve analizi.",
+      "loading": "Vakalar yükleniyor…",
+      "loaded": "Vakalar yüklendi",
+      "subtitleWho": "Vaka açan bulgular, kimin bilgilendirildiği ve vakanın analizi.",
       "routing": "Nöbet yönlendirmesini ayarla",
       "started": "{when} başladı",
-      "openedLater": "Vaka {gap} sonra açıldı"
+      "openedLater": "Vaka {gap} sonra açıldı",
+      "openCovering": "Diğer vakayı aç"
     },
     "issues": {
       "searchPlaceholder": "Ne olduğunu veya bir akışı arayın",
@@ -32263,7 +32308,7 @@
         "stream": "Akış",
         "opened": "Başladı",
         "analysis": "Analiz",
-        "page": "Kime çağrı gönderildi"
+        "page": "Kime bildirildi"
       },
       "count": "Sorun yok | {count} sorun | {count} sorun",
       "capNote": "En yeni {count} sorun gösteriliyor. Daha eskileri görmek için aralığı daraltın.",
@@ -32277,7 +32322,15 @@
         "unrouted": "Kimseye çağrı gönderilmedi",
         "failed": "Çağrı gönderme başarısız",
         "pending": "Henüz onaylanmadı",
-        "budgeted": "Çağrı gönderilmedi: günlük çağrı limitine ulaşıldı"
+        "budgeted": "Çağrı gönderilmedi: günlük çağrı limitine ulaşıldı",
+        "covered": "Zaten bildirildi",
+        "noSteps": "Bildirim yapılmadı: {team} için {severity} adımı yok",
+        "noStepsUnknown": "Bildirim yapılmadı: nöbet adımı yok",
+        "raiseAcknowledged": "{severity} seviyesine yükseltildi: zaten onaylandı",
+        "raiseAcknowledgedLater": "{severity} seviyesine yükseltildi: onaylandı",
+        "raiseSending": "{severity} seviyesine yükseltildi: şu anda iletişime geçiliyor",
+        "raiseSnoozed": "{severity} seviyesine yükseltildi: ertelendi",
+        "raiseWaiting": "{severity} seviyesine yükseltildi: kimseyle iletişime geçilmedi"
       },
       "today": "Bugün",
       "yesterday": "Dün",
@@ -32321,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde nöbete çağrı gönder",
-      "description": "Çağrılar, hizmetin sahibi olan nöbetçi ekibe, yoksa kuruluşun varsayılan ekibine gider. Bir akışın hacmindeki düşüşler ve artışlar AutoObserve ana sayfasında bulgu olarak gösterilir ve asla çağrı göndermez.",
+      "label": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde nöbetteki ekibi bilgilendir",
+      "description": "Tüm veriler durduğunda, bir kuruluş sessizleştiğinde, 30 dakika içinde 3 veya daha fazla akış durduğunda, bir uyarı durmuş bir akışı kullandığında veya bir hizmetin hataları keskin şekilde arttığında telefonu arar (P1 veya P2).",
+      "descriptionQuiet": "Diğer bir veya iki durmuş akış için e-posta gönderilir (P3). Durmuş akışlar için P2 çağrılarının günlük bir sınırı vardır ve birden fazla kuruluşun birlikte sessizleşmesi kimseye çağrı göndermez.",
+      "descriptionWho": "Her ekibin nöbet politikası, kendisiyle nasıl iletişime geçileceğini değiştirebilir. Çağrılar, hizmetin sahibi olan nöbetçi ekibe, yoksa kuruluşun varsayılan ekibine gider. Bir akışın hacmindeki düşüşler ve yükselişler AutoObserve ana sayfasında bulgu olarak gösterilir ve asla çağrı göndermez.",
       "routing": "Nöbet yönlendirmesi",
       "unavailable": "Bu dağıtımda çağrı gönderme kapalı.",
       "denied": "{denied} {askAdmin}",
@@ -32479,8 +32534,8 @@
       "s1": "Halihazırda gönderdiğiniz verilere göz atar ve içindeki hizmetleri bulurum. Yeni bir hizmet bir sonraki kontrolümden sonra görünür; eklemenize gerek yok.",
       "s2Title": "Normalin neye benzediğini öğrenirim",
       "s2": "Her akışın normalde ne kadar veri gönderdiğini, 14 günlük geçmişinden öğrenirim. Bir akış bu geçmişe sahip olana kadar onun hâlâ öğrendiğini söylerim ve onu değerlendirmem.",
-      "s3Title": "Yalnızca bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde çağrı gönderirim",
-      "s3": "Bir akış veri göndermeyi durdurduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde bir vaka açarım ve çağrı gönderme açıksa hizmetin sahibi olan nöbetçi ekibe çağrı gönderirim. Bir akışın hacmindeki keskin düşüşler ve artışlar bulgu olarak gösterilir ve asla çağrı göndermez. Daha küçük şeyler günlük özeti bekler.",
+      "s3Title": "Yalnızca bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde nöbetteki ekibi bilgilendiririm.",
+      "s3": "Bir akış veri göndermeyi kestiğinde veya bir hizmetin hata oranı keskin şekilde yükseldiğinde bir vaka açarım ve çağrı gönderme açıksa hizmetin sahibi olan nöbetçi ekibi bilgilendiririm. Varsayılan olarak hatalardaki keskin bir artış veya birkaç akışın durması telefonu arar; hiçbir uyarının kullanmadığı bir veya iki durmuş akış için ise e-posta gönderilir. Bir akışın hacmindeki keskin düşüşler ve yükselişler bulgu olarak gösterilir ve asla çağrı göndermez. Daha küçük şeyler günlük özeti bekler.",
       "s4Title": "Ne olduğunu söylerim",
       "s4": "Her vaka, neyin durduğunu veya hangi hizmetin hatalarının yükseldiğini ve bunun ne zamandan beri sürdüğünü belirtir. Yapay zeka analizi açıkken ayrıca nedenine dair en iyi değerlendirmeyi de içerir.",
       "s5Title": "Neyin değişeceğine siz karar verirsiniz",
@@ -35616,9 +35671,36 @@
           "unrouted": "Kimseye çağrı gönderilmedi: bu hizmetin sahibi olan bir nöbetçi ekip yoktu ve kuruluşun varsayılan ekibi yoktu.",
           "failed": "Çağrı gönderilemedi: nöbet hizmeti çağrıyı kabul etmedi. Birine elle çağrı göndermek için vakayı açın.",
           "pending": "Nöbete çağrı gönderiliyor: nöbet hizmeti çağrıyı henüz onaylamadı.",
-          "budgeted": "Çağrı gönderilmedi: günlük çağrı sınırına ulaşıldı. AutoObserve bu sorunu hiç kimseye çağrı göndermeden açtı ve analiz etti."
+          "budgeted": "Çağrı gönderilmedi: günlük çağrı sınırına ulaşıldı. AutoObserve bu sorunu hiç kimseye çağrı göndermeden açtı ve analiz etti.",
+          "emailed": "{team} ekibine e-posta gönderildi",
+          "notified": "{team} ekibi bilgilendirildi",
+          "someTeam": "nöbetçi ekip",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} ekibi bu durmalar hakkında zaten bilgilendirildi.",
+          "noSteps": "Bildirim yapılmadı: {team} ekibinin nöbet politikasında {severity} için adım yok.",
+          "noStepsUnknown": "Bildirim yapılmadı: nöbet politikasında bu önem derecesi için adım yok.",
+          "raise": {
+            "sentence": "{severity} seviyesine yükseltildi. {what}",
+            "acknowledged": "{team} ekibi zaten onaylamıştı, bu yüzden kimseyle tekrar iletişime geçilmedi.",
+            "acknowledgedLater": "{team} ekibi yükseltmenin ardından, çağrısı gönderilmeden önce onayladı.",
+            "sending": "Şu anda {team} ekibiyle iletişime geçiliyor.",
+            "snoozedPaged": "Erteleme sona erdiğinde {team} ekibine çağrı gönderilecek.",
+            "snoozedEmailed": "Erteleme sona erdiğinde {team} ekibine e-posta gönderilecek.",
+            "snoozedNotified": "Erteleme sona erdiğinde {team} ekibi bilgilendirilecek.",
+            "waiting": "{severity} seviyesinde kimseyle iletişime geçilmedi."
+          },
+          "reason": {
+            "whole_deployment": "hiçbir akıştan veri gelmiyor.",
+            "service_errors": "hata oranı keskin şekilde yükseldi.",
+            "streams_stopped": "30 dakika içinde {count} akış durdu. | 30 dakika içinde {count} akış durdu.",
+            "org_stopped": "bu kuruluştaki her akış durdu.",
+            "alert_uses": "etkin bir uyarı bu akışı kullanıyor. | etkin bir uyarı bu akışlardan birini kullanıyor.",
+            "alert_unknown": "bir uyarının bu akışı kullanıp kullanmadığı kontrol edilemedi. | bir uyarının bu akışları kullanıp kullanmadığı kontrol edilemedi.",
+            "no_alert_uses": "bir akış durdu ve hiçbir uyarı onu kullanmıyor. | {count} akış durdu ve hiçbir uyarı bunları kullanmıyor."
+          },
+          "someTeamStart": "Nöbetçi ekip"
         },
-        "nextRouting": "Nöbet yönlendirmesini ayarlayın; böylece sonraki vaka birine çağrı gönderir.",
+        "nextRouting": "Bir sonraki vaka birine bildirim göndersin diye nöbet yönlendirmesini ayarlayın.",
         "recoveredAt": "{time} itibarıyla geri döndü.",
         "stream_silence": {
           "headline": "{count} akış veri göndermeyi durdurdu",

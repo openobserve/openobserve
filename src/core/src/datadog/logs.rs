@@ -17,7 +17,10 @@
 
 use config::{
     TIMESTAMP_COL_NAME,
-    utils::time::{parse_f64_to_timestamp_micros, try_parse_i64_to_timestamp_micros},
+    utils::{
+        json::drop_zero_sign,
+        time::{parse_f64_to_timestamp_micros, try_parse_i64_to_timestamp_micros},
+    },
 };
 use serde_json::{Map, Value};
 
@@ -31,8 +34,9 @@ pub fn logs_to_records(body: &[u8]) -> Result<Vec<Value>, DatadogError> {
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(Vec::new());
     }
-    let value: Value =
+    let mut value: Value =
         serde_json::from_slice(body).map_err(|e| DatadogError::Decode(e.to_string()))?;
+    drop_zero_sign(&mut value);
     let items = match value {
         Value::Array(items) => items,
         Value::Object(map) if map.is_empty() => return Ok(Vec::new()),
@@ -100,7 +104,11 @@ fn expand_message(record: &mut Map<String, Value>) {
     if !message.trim_start().starts_with('{') {
         return;
     }
-    let Ok(Value::Object(inner)) = serde_json::from_str::<Value>(message) else {
+    let Ok(mut inner) = serde_json::from_str::<Value>(message) else {
+        return;
+    };
+    drop_zero_sign(&mut inner);
+    let Value::Object(inner) = inner else {
         return;
     };
     record.extend(inner);

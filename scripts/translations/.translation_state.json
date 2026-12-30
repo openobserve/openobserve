@@ -6447,14 +6447,14 @@
       "noServiceDimensions": "c350826c7f077571",
       "onCall": "5463f72fc4bb99a3",
       "onCallAckedBy": "53199860ec69846a",
-      "onCallAlsoPaged": "93c4dd485254fa43",
+      "onCallAlsoPaged": "fba40e7aafa69b50",
       "onCallLadderRun": "d49784c94d4d3fd0",
-      "onCallOpened": "9c62dbf67b37c6d2",
+      "onCallOpened": "b19fb8d1b395b333",
       "onCallPriority": "d60dbba079223254",
       "onCallResolved": "c21ead0614e7e1b7",
       "onCallSnoozedUntil": "85e29132f2a6f4a3",
       "onCallState": "a3b50c476732c740",
-      "onCallTeam": "2f61eec4c94c31f9",
+      "onCallTeam": "b250e6b0b87af388",
       "onCallUnanswered": "11fff92232735925",
       "openPage": "af0303342a01d272",
       "overview": {
@@ -10973,12 +10973,15 @@
         "change": "bbd4b6a86bc65b6a",
         "decision": "cfa6a08af3ed5871",
         "dismissed": "e00601b830e52d5e",
+        "emailed": "4d76f0fd541466f7",
         "filterEmpty": "8eb64fc4e2c6fd89",
         "incident": "a7b182f8c24ea564",
+        "notified": "2192a167a618ba04",
         "openIssue": "d1c642804ae0370e",
         "opened": "ca3b2fdc5325e019",
         "paged": "470c2ee5a4b5f976",
         "pagedOnCall": "b01863ec9f324053",
+        "raised": "805fa86e13e61044",
         "reason": "ae08e67fc5e93752",
         "seeChange": "2e983b2e3f6b7144",
         "undid": "9902b7514527a519",
@@ -11365,8 +11368,21 @@
       "openIncident": "1fc6226b6383f5ea",
       "page": {
         "budgeted": "6d24e1a26cc86767",
+        "covered": "202953f8ee180286",
+        "emailed": "4154a89567876376",
         "failed": "3c9b8735dffaa642",
+        "mayRise": "cfe6990dfd68c9af",
+        "noSteps": "68235bbd9029ef3e",
+        "notified": "579aaffb09bd4d14",
+        "paged": "7f3e878c5e38fa93",
         "pending": "01012a9eeaf41136",
+        "raiseAcknowledged": "5eec3e340f61f545",
+        "raiseAcknowledgedLater": "d87cdf8aa30447b1",
+        "raiseSending": "5fe59b7d11e1a33c",
+        "raiseSnoozed": "88096584e4a882be",
+        "raiseWaiting": "9eb1ea709cf6be84",
+        "raised": "601c5ec8ccabcca9",
+        "raisedByStreams": "b5ed96518c5287a0",
         "unrouted": "9f19d79ae0b78897"
       },
       "pageNote": "af659684b2cf1835",
@@ -11404,9 +11420,21 @@
         "detected": "bf3624a62d98d072",
         "now": "fe18013d93d22f4f",
         "opened": "377a1df588c45a94",
+        "raised": "22c5047feffeae43",
+        "raisedDetail": "25465a1dc9867a8b",
+        "raisedReason": {
+          "alert_unknown": "22bd390730ff6a05",
+          "alert_uses": "2ea4095217f671f1",
+          "org_stopped": "7a7aab63cdd658ab",
+          "streams_stopped": "09e646236373a3d9",
+          "whole_deployment": "4672e0aed67ea90a"
+        },
         "reopened": "53a4ae1c597af1a3",
         "resolved": "5be3c2c8354e1eb9",
-        "runsFirstLast": "1176c5ef52fa6331"
+        "runsFirstLast": "1176c5ef52fa6331",
+        "wasEmailed": "93d8dc3e2dfcb4fc",
+        "wasNotified": "6b77fea4914737ab",
+        "wasPaged": "f61136bc3e2bb61e"
       },
       "timelineMore": "14d2876bb918241d",
       "triggersCount": "5807ef25634d08ff",
@@ -11499,7 +11527,7 @@
         "alerts": "351aa731df3c6014",
         "channels": "b919c80944319d12",
         "coverage": "f5e2f5d3358c5ad7",
-        "investigation": "57b26c24059fdb41"
+        "investigation": "7726387777b7be23"
       },
       "modes": {
         "auto": "0286249762f7c943",
@@ -11639,8 +11667,8 @@
       "s1Title": "e6a7b0269c2eb302",
       "s2": "95e55b6b3ea352e8",
       "s2Title": "0b4dc6d3dccbcec3",
-      "s3": "299af58ae0e3b1c0",
-      "s3Title": "0baadd25ac41a84c",
+      "s3": "7c97d53b7681751d",
+      "s3Title": "f165f50fa3523387",
       "s4": "5e53eae034a82c4d",
       "s4Title": "662a5b6c1faca00e",
       "s5": "d992f4560d1b7e4d",
@@ -11845,7 +11873,7 @@
       },
       "empty": {
         "desc": "6e19761013864b1b",
-        "title": "f30f0a6d9a908fab"
+        "title": "82f21a2adc8c675d"
       },
       "emptyOff": {
         "desc": "257ea666b823b7ed",
@@ -11860,10 +11888,11 @@
         "stream_rise": "2c3a533743b8d598",
         "stream_silence": "0a032e2cb25ab209"
       },
-      "loaded": "9fe3c15902c53346",
-      "loading": "064cb18ad7abfe80",
+      "loaded": "89c23c37eda7ae77",
+      "loading": "40913657e6e30169",
       "more": "1117d291653b1e14",
       "newFindings": "55754c586a6023f1",
+      "openCovering": "75e149c018cd0115",
       "openIncident": "1fc6226b6383f5ea",
       "openedLater": "e8a2ac1d96cb964d",
       "pagingNote": "1f213d1e67f19e92",
@@ -11873,8 +11902,8 @@
       "sharedFor": "f299fcdff454d2ac",
       "showNew": "0df6f1cad36c49da",
       "started": "91b43357b363daa6",
-      "subtitleWho": "9953e572a5b3d51a",
-      "title": "cd9cff4541645451",
+      "subtitleWho": "707ee402ba6b5b2e",
+      "title": "bfe868931580fb3b",
       "viewAnalysis": "4d2cce3669c0870a"
     },
     "issues": {
@@ -11883,7 +11912,7 @@
         "analysis": "e70d8eb9050021ad",
         "incident": "483bd49023ae2bfb",
         "opened": "ecbc89cd37a03734",
-        "page": "571ab3c2f5237586",
+        "page": "3dbbaeede00551b4",
         "severity": "5e9f98120dbe5682",
         "status": "920e413c7d411b61",
         "stream": "1eec3071dd26e224"
@@ -11897,8 +11926,16 @@
       "missingFailed": "9087a24d068b22d1",
       "page": {
         "budgeted": "19bdc34503e17338",
+        "covered": "202953f8ee180286",
         "failed": "3c9b8735dffaa642",
+        "noSteps": "fdc435cee16b4e87",
+        "noStepsUnknown": "a849b1fe8b9f1221",
         "pending": "96584d78f43835f6",
+        "raiseAcknowledged": "160fe546d3983c91",
+        "raiseAcknowledgedLater": "5d11a4d54b6ef21f",
+        "raiseSending": "ac42f845135c9a89",
+        "raiseSnoozed": "4edb5c620219bda3",
+        "raiseWaiting": "dc0c4984efbf5f46",
         "unrouted": "65f64ee5973f6dd5"
       },
       "searchPlaceholder": "83ed222bb990c161",
@@ -11970,13 +12007,13 @@
         "unavailableTitle": "ff834e2955449add"
       },
       "incidents": {
-        "deniedDesc": "09268ca82f982d20",
-        "deniedTitle": "da055a76fcdf2690",
+        "deniedDesc": "67df568b352fccf0",
+        "deniedTitle": "f6dabf210b8e0b3b",
         "failedDesc": "e6131ee6832399fa",
-        "failedTitle": "d2bc64ef3b356d8d",
-        "offDesc": "94065ac54b93964a",
+        "failedTitle": "f443b5219e620eb7",
+        "offDesc": "c39dc05cbcdbbbcb",
         "unavailableDesc": "a1d2cc1bc9a4a6db",
-        "unavailableTitle": "60b404ebdd6e1341"
+        "unavailableTitle": "92ad9f8e03b22639"
       },
       "issues": {
         "deniedDesc": "079d7947145ec797",
@@ -12005,7 +12042,7 @@
       "what": {
         "coverage": "c3a3091b9d32267d",
         "history": "259aa8ef98a8b91d",
-        "incidents": "2d39d131443c75b9",
+        "incidents": "a6d1765ab64d82a7",
         "issues": "02e3fe5aad80ca85",
         "suggestions": "fc7f81681c5aa7c7"
       }
@@ -12014,10 +12051,12 @@
       "denied": "1fd155b254acfdbe",
       "deniedDesc": "b809782575b14ee3",
       "deniedTitle": "1567af924702e39b",
-      "description": "c87a90f2a9e833f0",
+      "description": "e57368b7cac64dff",
+      "descriptionQuiet": "a02060ffc334012f",
+      "descriptionWho": "242b512cde1668d5",
       "failedDesc": "df52cdaae7a35715",
       "failedTitle": "5c22523f8b4efcaf",
-      "label": "667470b487e22ec3",
+      "label": "e294a37a8b9f5418",
       "later": "78319efdb79ba98b",
       "loadFailed": "6b26c35f257d03da",
       "routing": "b98ca498acc40f67",
@@ -14576,7 +14615,7 @@
         "warning": "e981ddae45d8f4ca"
       },
       "sessionStatus": {
-        "error": "54a0e8c17ebb21a1",
+        "error": "031a8f0f659df890",
         "ok": "843ac01149cced78"
       },
       "setupCardMeta": {
@@ -24477,14 +24516,41 @@
         "why_weak": "60f15289994f6d74"
       },
       "paged": {
-        "nextRouting": "bdd487e988536149",
+        "nextRouting": "ea5ab2f286d5e673",
         "page": {
           "budgeted": "e2aae914991aebfc",
+          "covered": "019ac889dc5986f9",
+          "emailed": "17181063e2efb1e5",
           "failed": "80f7541a6b09634c",
+          "noSteps": "c197e587e013e5e2",
+          "noStepsUnknown": "8ccc0bec7efe11b0",
+          "notified": "f08b9bccce2588e3",
           "paged": "487cab6fe361042a",
           "pagedTeam": "b62cf18b1412eac2",
           "pending": "772c47893377d1f6",
-          "unrouted": "775dd51eebcf2c10"
+          "raise": {
+            "acknowledged": "48e53c19feaef669",
+            "acknowledgedLater": "471a7fcf7ccdd57b",
+            "sending": "d0a13043a5cca9ed",
+            "sentence": "7eca46bdf9bbef01",
+            "snoozedEmailed": "e1c7d6823163f576",
+            "snoozedNotified": "09e9ed96a2fcd518",
+            "snoozedPaged": "b4f6fc14624d75ba",
+            "waiting": "dbfe66f49efcec08"
+          },
+          "reason": {
+            "alert_unknown": "a2bf4323750cf79e",
+            "alert_uses": "29f915d0d56f6012",
+            "no_alert_uses": "3465dab9c2b1120b",
+            "org_stopped": "aefcea58085bf4cd",
+            "service_errors": "24f494983eefbc41",
+            "streams_stopped": "09e646236373a3d9",
+            "whole_deployment": "f4cf713e9066f904"
+          },
+          "someTeam": "c85a36ec3c386a26",
+          "someTeamStart": "1f0fce890b1b7da6",
+          "unrouted": "775dd51eebcf2c10",
+          "withReason": "04f7a4d3cc053423"
         },
         "recoveredAt": "38a8a8fd6b1965a0",
         "service_errors": {
@@ -42480,6 +42546,7 @@
     "drillDownShowSpans": "fe78df590c0a0a38",
     "errLabel": "af440ad05977eb32",
     "errorCount": "b772e3a232f430d0",
+    "errorEventsWithCount": "dce5f90b22c7e9f2",
     "errorSpans": "19c03e5b2f215135",
     "errorStrip": {
       "menuTitle": "2a3929b2c638caac",
@@ -42493,6 +42560,7 @@
     "eventClusterAriaLabel": "9ba986705f5fcd72",
     "eventClusterAriaLabelPlural": "4bfb9b7819b13ed5",
     "eventClusterTooltip": "70894bd5fc64132e",
+    "eventLabel": "4e1f49a9c8ae8a15",
     "eventMarkerTooltip": "0535eef47c7b4e95",
     "exceptionMarkerTooltip": "3a5255ea45c369ce",
     "exceptionsWithCount": "601d0d3d584fa458",
@@ -42640,6 +42708,7 @@
       "otlpDesc": "184966e5a5a8dcfb",
       "title": "34563d4df232a4bf"
     },
+    "noErrorMessageRecorded": "0d7d1b81de6b0303",
     "noErrorPresent": "98b3f196700543f5",
     "noEvents": {
       "descNoFilters": "d2a0ce0448dbabf3",
@@ -42977,7 +43046,7 @@
         "cacheImpact": "be0ed819d77b223c",
         "cost": "204a5eb2cd28bcfd",
         "duration": "4fc52a3c4c558b51",
-        "errors": "cb702378f31507ef",
+        "errors": "c4106bc609aaf442",
         "tokens": "a039dfb9628b53dd",
         "turns": "53cf0c9bbf40a04a"
       },
@@ -42996,6 +43065,7 @@
         "errorsNone": "c9e9fdabb94b2563",
         "errorsNoneLoaded": "24b836ee12901c8a",
         "estimatedWithoutCache": "60f7e1e886691d9a",
+        "failedCallsIn": "2cffaad9cfc48fcf",
         "filterErrors": "9b09f759bc7c6383",
         "grossCacheReadSavings": "9083c1e2a33eeed2",
         "latencyLead": "5585a6f0f51dee2f",
@@ -43007,7 +43077,9 @@
       },
       "loadOlderTurns": "74f84cf101f92db9",
       "loadOlderTurnsFailed": "f1c28c11e1c61bad",
+      "moreFailedCalls": "39b75f1fa1b6369c",
       "noAssistantMessage": "84437ba301553498",
+      "noErrorText": "50c04b186265a1bf",
       "noMessagesCaptured": "4b2c99d6179ea894",
       "noSpansFound": "f1d33dfbf6636147",
       "noTurnsMatch": "cdbb30b1ebff1aba",
@@ -43043,11 +43115,13 @@
         "llmCalls": "5f7864d17c245382",
         "toolCalls": "da5122dc0f97b158"
       },
-      "statusError": "54a0e8c17ebb21a1",
+      "statusError": "031a8f0f659df890",
+      "statusFailedCalls": "0891750504c92e46",
       "statusOk": "843ac01149cced78",
       "tokensArrow": "161660030aa6c9e3",
       "turn": "9b473845f684444f",
       "turnCount": "e6c9e0e6d811e026",
+      "turnFailedBy": "1eea1fba94ee3002",
       "turnLabel": "b823d5f9d1ce690c",
       "turnLoadFailed": "5b36c4299ca1944c",
       "turns": "6976a029d065bf7d",
@@ -43073,7 +43147,7 @@
       },
       "copySessionId": "a0901579bf376b95",
       "durationNs": "7bfba6e0021f1fd1",
-      "errorCount": "b4f82d0dcfdec99c",
+      "failedCalls": "18e1ac14d0e4495a",
       "failedToLoad": "da6efefb0490f53d",
       "noAgentsDescription": "9cc0fb42091c2bde",
       "noAgentsTitle": "3bb4046c02fdd82f",
@@ -43256,7 +43330,7 @@
       "spanNotFound": "3b19eb390860ae7a",
       "timeline": "9dcff98e275f0cb9",
       "traceIdCopied": "0ccb198be88d79c8",
-      "traceNotFound": "a975517058ef6c9c",
+      "traceNotFound": "de93c3ba8f55f629",
       "truncated": "bbd1154b6fc37b6a",
       "unknownOperation": "5a4ac8326c4f4d8b",
       "unknownService": "30dbef66f0d96ed5",
@@ -43321,6 +43395,14 @@
     "traceId": "c4cbbc62b68462a0",
     "traceLatencyCell": {
       "spansAcrossServices": "9992f5d180b7e240"
+    },
+    "traceLoadErrorState": {
+      "description": "b44cada30ccea1b7",
+      "title": "cec30594b852b2ec"
+    },
+    "traceNotFoundState": {
+      "description": "f8e4b04dd9739dd6",
+      "title": "0489e4a2ca0d8708"
     },
     "traceTree": {
       "childCount": "df64baeb63867653",
