@@ -31,7 +31,8 @@ enum LockerStore {
 }
 
 impl Locker {
-    /// Fails with [`Error::LockLost`] once the lock is released, taken over or expired.
+    /// Fails with [`Error::LockLost`] once the lock is released or lost, or its lease has expired.
+    /// It asks no server, so a takeover before the expiry shows only at the next renewal.
     pub fn check(&self) -> Result<()> {
         match &self.0 {
             LockerStore::Nats(locker) => locker.owned_revision().map(|_| ()),

@@ -691,6 +691,10 @@ impl Locker {
         let Ok(_turn) = tokio::time::timeout_at(deadline, queue.lock_owned()).await else {
             return Err(Error::Message(timed_out));
         };
+        // A turn that is ready when the timer fires wins, so it can come after the deadline.
+        if Instant::now() >= deadline {
+            return Err(Error::Message(timed_out));
+        }
         let subject = format!("$KV.{}locker.{}", cfg.nats.prefix, self.bucket_key);
         let mut writes = None;
         let mut purged = 0;
@@ -2204,6 +2208,23 @@ mod tests {
             assert_eq!(matches!(found, Err(Error::LockLost(_))), !owned, "{case}");
             assert_eq!(found.ok(), owned.then_some(7), "{case}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_turn_that_comes_after_the_deadline_starts_no_attempt() {
+        let mut lock = Locker::new("/late-turn");
+        let turn = local_queue(&lock.bucket_key).lock_owned().await;
+        let mut waiter = std::pin::pin!(lock.lock(1));
+        tokio::select! {
+            biased;
+            _ = &mut waiter => panic!("the turn is taken"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(turn);
+        tokio::time::advance(Duration::from_millis(1100)).await;
+        // An attempt would panic here, as the unit tests have no NATS.
+        let error = waiter.await.unwrap_err().to_string();
+        assert!(error.contains("acquire timeout in 1s"), "{error}");
     }
 
     #[tokio::test]
