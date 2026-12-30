@@ -607,7 +607,7 @@ pub(super) async fn prepare(
     // stored files can hold such series, and the hash-sorted scan reads each as one series too
     if label_conflicts > 0 {
         log::warn!(
-            "[trace_id: {}] [PromQL] metrics blocks: {label_conflicts} of {series} series have files that disagree on their labels; each is read as one series with the labels of its first file",
+            "[trace_id: {}] [PromQL] metrics blocks: {label_conflicts}/{series} series have conflicting labels, using the first file's",
             eval.trace_id,
         );
     }
