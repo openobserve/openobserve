@@ -46,7 +46,7 @@ use crate::{
     datafusion::request::FlightSearchRequest,
     file_match::match_file,
     grpc::{QueryParams, storage, wal},
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
     tantivy::aggregate::{IndexAggregate, prepare_aggregate},
 };
 
@@ -229,25 +229,17 @@ pub(super) async fn split_scan_files(
     if req.search_info.file_id_list.is_empty() {
         return Ok((PrecomputedAggregates::default(), None));
     }
-    let trace_id = query.trace_id.as_str();
-    let (mut scan_files, file_list_took) =
+    let trace_id = query.ctx.trace_id.as_str();
+    let start = std::time::Instant::now();
+    let mut scan_files =
         get_file_list_by_ids(query, settings, &file_ids_with_day(&req.search_info)).await?;
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] flight->search in: part_id: {}, get file_list by ids, files: {}, took: {file_list_took} ms",
-                req.query_identifier.partition,
-                scan_files.len()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("flight:do_get::search get file_list by ids".to_string())
-                .search_role("follower".to_string())
-                .duration(file_list_took)
-                .build()
-        )
+    inspect!(
+        query
+            .ctx
+            .step("flight:do_get::search get file_list by ids", start),
+        "part_id: {}, files: {}",
+        req.query_identifier.partition,
+        scan_files.len(),
     );
 
     let mut metadata_count_files = Vec::new();
@@ -274,22 +266,13 @@ pub(super) async fn split_scan_files(
         let index_files;
         (index_files, scan_files) =
             split_file_list_by_time_range(scan_files, index_updated_at, distinct_range);
-        log::info!(
-            "{}",
-            search_inspector_fields(
-                format!(
-                    "[trace_id {trace_id}] flight->search: handle tantivy optimize, tantivy files: {}, datafusion files: {}",
-                    index_files.len(),
-                    scan_files.len()
-                ),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id.to_string())
-                    .node_name(LOCAL_NODE.name.clone())
-                    .component("flight:do_get::search handle tantivy optimize".to_string())
-                    .search_role("follower".to_string())
-                    .duration(start.elapsed().as_millis() as usize)
-                    .build()
-            )
+        inspect!(
+            query
+                .ctx
+                .step("flight:do_get::search handle tantivy optimize", start),
+            "tantivy files: {}, datafusion files: {}",
+            index_files.len(),
+            scan_files.len(),
         );
         if !index_files.is_empty() {
             let start = std::time::Instant::now();
@@ -331,7 +314,7 @@ pub(super) async fn collect_table_providers(
     scan_files: Option<Vec<FileKey>>,
     scan_stats: &mut ScanStats,
 ) -> Result<Vec<Arc<dyn TableProvider>>, Error> {
-    let trace_id = query.trace_id.as_str();
+    let trace_id = query.ctx.trace_id.as_str();
     let file_stats_cache = ctx.runtime_env().cache_manager.get_file_statistic_cache();
     let mut tables = Vec::new();
 
@@ -351,21 +334,12 @@ pub(super) async fn collect_table_providers(
         .inspect_err(|e| {
             log::error!("[trace_id {trace_id}] flight->search: search storage parquet error: {e}")
         })?;
-        log::info!(
-            "{}",
-            search_inspector_fields(
-                format!(
-                    "[trace_id {trace_id}] flight->search: storage search completed, {} files",
-                    files.len()
-                ),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id.to_string())
-                    .node_name(LOCAL_NODE.name.clone())
-                    .component("flight:do_get::search storage search".to_string())
-                    .search_role("follower".to_string())
-                    .duration(start.elapsed().as_millis() as usize)
-                    .build()
-            )
+        inspect!(
+            query
+                .ctx
+                .step("flight:do_get::search storage search", start),
+            "files: {}",
+            files.len(),
         );
         tables.extend(tbls);
         scan_stats.add(&stats);
@@ -436,21 +410,19 @@ fn file_ids_with_day(search_info: &SearchInfo) -> Vec<FileId> {
         .collect()
 }
 
-#[tracing::instrument(skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
+#[tracing::instrument(skip_all, fields(org_id = query.ctx.org_id, stream_name = query.stream_name))]
 async fn get_file_list_by_ids(
     query: &QueryParams,
     settings: &StreamSearchSettings,
     ids: &[FileId],
-) -> Result<(Vec<FileKey>, usize), Error> {
-    let start = std::time::Instant::now();
+) -> Result<Vec<FileKey>, Error> {
     let time_range = Some(query.time_range);
     let partition_keys = settings
         .settings
         .as_ref()
         .map_or(&[][..], |settings| &settings.partition_keys);
     let file_list = crate::file_list::query_by_ids(
-        &query.trace_id,
-        &query.org_id,
+        &query.ctx,
         query.stream_type,
         &query.stream_name,
         time_range,
@@ -461,7 +433,7 @@ async fn get_file_list_by_ids(
     let mut files = Vec::with_capacity(file_list.len());
     for file in file_list {
         if match_file(
-            &query.org_id,
+            &query.ctx.org_id,
             query.stream_type,
             &query.stream_name,
             time_range,
@@ -476,7 +448,7 @@ async fn get_file_list_by_ids(
     }
     files.par_sort_unstable_by(|a, b| a.key.cmp(&b.key));
     files.dedup_by(|a, b| a.key == b.key);
-    Ok((files, start.elapsed().as_millis() as usize))
+    Ok(files)
 }
 
 fn split_metadata_count_files(

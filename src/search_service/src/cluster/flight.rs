@@ -57,7 +57,8 @@ use crate::{
         physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
         request::PartitionRequest,
     },
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
+    inspector::{SearchContext, SearchRole},
     sql::Sql,
     utils::ScanStatsVisitor,
 };
@@ -74,6 +75,7 @@ pub async fn search(
     mut req: PartitionRequest,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
+    let search_ctx = SearchContext::new(trace_id, &sql.org_id, SearchRole::Leader);
     let start = Instant::now();
     let timeout = req.timeout as u64;
     let deadline = start + Duration::from_secs(timeout);
@@ -92,24 +94,9 @@ pub async fn search(
     let file_id_list_num = file_id_list_vec.len();
     let file_id_list_records = file_id_list_vec.iter().map(|v| v.records).sum::<i64>();
     let file_id_list_took = start.elapsed().as_millis() as usize;
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] flight->search: get file_list time_range: {:?}, files: {}, records: {}, took: {} ms",
-                sql.time_range, file_id_list_num, file_id_list_records, file_id_list_took,
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("flight:leader get file id".to_string())
-                .search_role("leader".to_string())
-                .duration(file_id_list_took)
-                .desc(format!(
-                    "get files {file_id_list_num} ids, records {file_id_list_records}"
-                ))
-                .build()
-        )
+    inspect!(
+        search_ctx.step("flight:leader get file id", start),
+        "get files {file_id_list_num} ids, records {file_id_list_records}"
     );
 
     #[cfg(feature = "enterprise")]
@@ -154,27 +141,10 @@ pub async fn search(
         return Err(Error::Message("no querier node online".to_string()));
     }
 
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] flight->search: get nodes num: {}, querier num: {}",
-                nodes.len(),
-                querier_num,
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("flight:leader get nodes".to_string())
-                .search_role("leader".to_string())
-                .duration(nodes_start.elapsed().as_millis() as usize)
-                .desc(format!(
-                    "get nodes num: {}, querier num: {}",
-                    nodes.len(),
-                    querier_num
-                ))
-                .build()
-        )
+    inspect!(
+        search_ctx.step("flight:leader get nodes", nodes_start),
+        "get nodes num: {}, querier num: {querier_num}",
+        nodes.len(),
     );
 
     // 4. wait in the work group queue and for node slots
@@ -231,9 +201,8 @@ pub async fn search(
         stream_type = sql.stream_type.to_string(),
     );
 
-    let trace_id_move = trace_id.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        run_datafusion(trace_id_move, req, sql, nodes, partitioned_file_lists)
+        run_datafusion(&search_ctx, req, sql, nodes, partitioned_file_lists)
             .instrument(datafusion_span)
             .await
     });
@@ -287,13 +256,14 @@ pub async fn search(
 
 #[tracing::instrument(name = "service:search:cluster:flight:run_datafusion", skip_all)]
 pub async fn run_datafusion(
-    trace_id: String,
+    search_ctx: &SearchContext,
     req: PartitionRequest,
     sql: Arc<Sql>,
     nodes: Vec<Node>,
     partitioned_file_lists: HashMap<TableReference, Vec<Vec<FileId>>>,
 ) -> Result<SearchResult> {
     let cfg = get_config();
+    let trace_id = &search_ctx.trace_id;
 
     let ctx = SearchContextBuilder::new()
         .target_partitions(cfg.limit.cpu_num)
@@ -330,7 +300,7 @@ pub async fn run_datafusion(
         log::info!("[trace_id {trace_id}] leader physical plan");
         log::info!(
             "{}",
-            config::meta::plan::generate_plan_string(&trace_id, physical_plan.as_ref())
+            config::meta::plan::generate_plan_string(trace_id, physical_plan.as_ref())
         );
     }
 
@@ -344,19 +314,7 @@ pub async fn run_datafusion(
         log::error!("[trace_id {trace_id}] flight->search: datafusion collect error: {e}");
         Err(e.into())
     } else {
-        log::info!(
-            "{}",
-            search_inspector_fields(
-                format!("[trace_id {trace_id}] flight->search: datafusion collect done"),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id.to_string())
-                    .node_name(LOCAL_NODE.name.clone())
-                    .component("flight:run_datafusion collect done".to_string())
-                    .search_role("follower".to_string())
-                    .duration(datafusion_start.elapsed().as_millis() as usize)
-                    .build()
-            )
-        );
+        inspect!(search_ctx.step("flight:run_datafusion collect done", datafusion_start));
         visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
         ret.map(|batches| SearchResult {
             batches,

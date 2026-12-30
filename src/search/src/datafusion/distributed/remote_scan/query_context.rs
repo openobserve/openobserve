@@ -29,6 +29,7 @@ use crate::datafusion::distributed::analyze::profile::NodeProfileRecorder;
 #[derive(Debug)]
 pub struct QueryContext {
     pub trace_id: String,
+    pub org_id: String,
     pub node: Arc<dyn NodeInfo>,
     pub is_super: bool,
     pub is_querier: bool,
@@ -53,6 +54,7 @@ impl QueryContext {
             partial_err: Arc::new(Mutex::new(String::new())),
             peak_memory: Arc::new(AtomicUsize::new(0)),
             trace_id: String::new(),
+            org_id: String::new(),
             start: std::time::Instant::now(),
             num_rows: 0,
             req_id: 0,
@@ -64,6 +66,11 @@ impl QueryContext {
 
     pub fn with_trace_id(mut self, trace_id: &str) -> Self {
         self.trace_id = trace_id.to_string();
+        self
+    }
+
+    pub fn with_org_id(mut self, org_id: &str) -> Self {
+        self.org_id = org_id.to_string();
         self
     }
 

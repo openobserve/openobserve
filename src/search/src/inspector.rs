@@ -13,8 +13,75 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::time::Instant;
+
 use config::{cluster::LOCAL_NODE, get_config, meta::cluster::NodeInfo};
 use serde::{Deserialize, Serialize};
+
+/// Logs a [`SearchContext::step`], described by an optional format string, for the inspector.
+/// A macro so that the log line keeps the caller's module as its target.
+#[macro_export]
+macro_rules! inspect {
+    ($step:expr $(,)?) => {
+        log::info!("{}", $step.into_log_line())
+    };
+    ($step:expr, $($desc:tt)+) => {
+        $crate::inspect!($step.with_desc(format!($($desc)+)))
+    };
+}
+
+/// Which search a step belongs to and the part this node plays in it.
+/// Each node builds its own: the trace id gains a job id and the role changes on every hop.
+#[derive(Clone, Debug)]
+pub struct SearchContext {
+    pub trace_id: String,
+    pub org_id: String,
+    pub role: SearchRole,
+}
+
+impl SearchContext {
+    pub fn new(trace_id: impl Into<String>, org_id: impl Into<String>, role: SearchRole) -> Self {
+        Self {
+            trace_id: trace_id.into(),
+            org_id: org_id.into(),
+            role,
+        }
+    }
+
+    /// A step this node began at `start` and just finished; pass it to [`inspect!`].
+    pub fn step(&self, component: &str, start: Instant) -> SearchInspectorFields {
+        SearchInspectorFields {
+            trace_id: Some(self.trace_id.clone()),
+            org_id: Some(self.org_id.clone()),
+            node_name: Some(LOCAL_NODE.name.clone()),
+            region: Some(LOCAL_NODE.get_region()),
+            cluster: Some(LOCAL_NODE.get_cluster()),
+            search_role: Some(self.role.as_str().to_string()),
+            component: Some(component.to_string()),
+            duration: Some(start.elapsed().as_millis() as usize),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchRole {
+    /// Leads a search over several clusters.
+    Super,
+    /// Leads a search in one cluster.
+    Leader,
+    Follower,
+}
+
+impl SearchRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Super => "super",
+            Self::Leader => "leader",
+            Self::Follower => "follower",
+        }
+    }
+}
 
 #[cfg(feature = "enterprise")]
 #[derive(Debug, Serialize, Deserialize)]
@@ -82,128 +149,44 @@ pub struct SearchInspectorFields {
     pub events: Option<Vec<SearchInspectorFields>>,
 }
 
-#[cfg(feature = "enterprise")]
 impl SearchInspectorFields {
+    #[cfg(feature = "enterprise")]
     pub fn new() -> Self {
         Self::default()
     }
-}
 
-pub struct SearchInspectorFieldsBuilder {
-    fields: SearchInspectorFields,
-}
-
-impl Default for SearchInspectorFieldsBuilder {
-    fn default() -> Self {
-        Self::new()
+    pub fn with_desc(mut self, desc: String) -> Self {
+        self.desc = Some(desc);
+        self
     }
-}
 
-impl SearchInspectorFieldsBuilder {
-    pub fn new() -> Self {
-        Self {
-            fields: SearchInspectorFields {
-                region: Some(LOCAL_NODE.get_region()),
-                cluster: Some(LOCAL_NODE.get_cluster()),
-                ..Default::default()
-            },
+    /// The step as text, followed by its fields while the search inspector is on.
+    pub fn into_log_line(self) -> String {
+        if get_config().common.search_inspector_enabled {
+            self.text_with_fields()
+        } else {
+            self.text()
         }
     }
 
-    pub fn trace_id(mut self, trace_id: String) -> Self {
-        self.fields.trace_id = Some(trace_id);
-        self
+    fn text(&self) -> String {
+        let trace_id = self.trace_id.as_deref().unwrap_or_default();
+        let component = self.component.as_deref().unwrap_or_default();
+        let desc = self.desc.as_ref().map(|desc| format!(": {desc}"));
+        format!(
+            "[trace_id {trace_id}] {component}{}, took: {} ms",
+            desc.unwrap_or_default(),
+            self.duration.unwrap_or_default()
+        )
     }
 
-    pub fn org_id(mut self, org_id: String) -> Self {
-        self.fields.org_id = Some(org_id);
-        self
+    fn text_with_fields(&self) -> String {
+        let mut line = self.text();
+        if let Ok(fields) = serde_json::to_string(self) {
+            line.push_str(&format!(" #{fields}#"));
+        }
+        line
     }
-
-    pub fn node_name(mut self, value: String) -> Self {
-        self.fields.node_name = Some(value);
-        self
-    }
-
-    pub fn search_role(mut self, search_role: String) -> Self {
-        self.fields.search_role = Some(search_role);
-        self
-    }
-
-    pub fn duration(mut self, duration: usize) -> Self {
-        self.fields.duration = Some(duration);
-        self
-    }
-
-    pub fn component(mut self, component: String) -> Self {
-        self.fields.component = Some(component);
-        self
-    }
-
-    pub fn desc(mut self, value: String) -> Self {
-        self.fields.desc = Some(value);
-        self
-    }
-
-    pub fn sql(mut self, sql: String) -> Self {
-        self.fields.sql = Some(sql);
-        self
-    }
-
-    pub fn time_range(mut self, value: (String, String)) -> Self {
-        self.fields.time_range = Some(value);
-        self
-    }
-
-    pub fn scan_size(mut self, value: usize) -> Self {
-        self.fields.scan_size = Some(value);
-        self
-    }
-
-    pub fn scan_records(mut self, value: usize) -> Self {
-        self.fields.scan_records = Some(value);
-        self
-    }
-
-    pub fn data_records(mut self, value: usize) -> Self {
-        self.fields.data_records = Some(value);
-        self
-    }
-
-    pub fn region(mut self, value: String) -> Self {
-        self.fields.region = Some(value);
-        self
-    }
-
-    pub fn cluster(mut self, value: String) -> Self {
-        self.fields.cluster = Some(value);
-        self
-    }
-
-    pub fn build(self) -> SearchInspectorFields {
-        self.fields
-    }
-}
-
-pub fn search_inspector_fields(msg: String, kvs: SearchInspectorFields) -> String {
-    if !get_config().common.search_inspector_enabled {
-        return msg;
-    }
-
-    search_inspector_fields_inner(msg, kvs)
-}
-
-fn search_inspector_fields_inner(msg: String, kvs: SearchInspectorFields) -> String {
-    if msg.is_empty() {
-        return msg;
-    }
-
-    let mut result = msg;
-    if let Ok(str) = serde_json::to_string(&kvs) {
-        result.push_str(format!(" #{str}#").as_str());
-    }
-
-    result
 }
 
 #[cfg(feature = "enterprise")]
@@ -223,20 +206,48 @@ pub fn extract_search_inspector_fields(msg: &str) -> Option<SearchInspectorField
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_search_inspector_fields() {
-        let msg = "test message".to_string();
-        let fields = SearchInspectorFieldsBuilder::new()
-            .trace_id("abc123".to_string())
-            .duration(100)
-            .component("search".to_string())
-            .build();
+    fn step() -> SearchInspectorFields {
+        let ctx = SearchContext::new("abc123-7", "org1", SearchRole::Follower);
+        SearchInspectorFields {
+            duration: Some(12),
+            ..ctx.step("storage load files", Instant::now())
+        }
+    }
 
-        let result = search_inspector_fields_inner(msg.clone(), fields);
-        assert!(result.contains("test message"));
-        assert!(result.contains("\"trace_id\":\"abc123\""));
-        assert!(result.contains("\"duration\":100"));
-        assert!(result.contains("\"component\":\"search\""));
+    #[test]
+    fn a_step_names_its_search_and_this_node() {
+        let step = step();
+        assert_eq!(step.trace_id.as_deref(), Some("abc123-7"));
+        assert_eq!(step.org_id.as_deref(), Some("org1"));
+        assert_eq!(step.search_role.as_deref(), Some("follower"));
+        assert_eq!(step.node_name, Some(LOCAL_NODE.name.clone()));
+        assert_eq!(step.region, Some(LOCAL_NODE.get_region()));
+        assert_eq!(step.cluster, Some(LOCAL_NODE.get_cluster()));
+    }
+
+    #[test]
+    fn a_step_reads_as_text_with_or_without_a_description() {
+        assert_eq!(
+            step().text(),
+            "[trace_id abc123-7] storage load files, took: 12 ms"
+        );
+        assert_eq!(
+            step().with_desc("load files 3".to_string()).text(),
+            "[trace_id abc123-7] storage load files: load files 3, took: 12 ms"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn the_inspector_reads_back_the_fields_a_step_logs() {
+        let line = step()
+            .with_desc("load files 3".to_string())
+            .text_with_fields();
+        let fields = extract_search_inspector_fields(&line).unwrap();
+        assert_eq!(fields.org_id.as_deref(), Some("org1"));
+        assert_eq!(fields.component.as_deref(), Some("storage load files"));
+        assert_eq!(fields.desc.as_deref(), Some("load files 3"));
+        assert_eq!(fields.duration, Some(12));
     }
 
     #[cfg(feature = "enterprise")]
@@ -271,17 +282,6 @@ mod tests {
 
         assert_eq!(fields.duration, Some(200));
         assert_eq!(fields.component, Some("search".to_string()));
-    }
-
-    #[test]
-    fn test_search_inspector_fields_builder() {
-        let fields = SearchInspectorFieldsBuilder::new()
-            .duration(100)
-            .component("test".to_string())
-            .build();
-
-        assert_eq!(fields.duration, Some(100));
-        assert_eq!(fields.component, Some("test".to_string()));
     }
 
     #[test]
@@ -362,59 +362,5 @@ mod tests {
         assert!(obj.contains_key("region"));
         assert!(obj.contains_key("cluster"));
         assert!(obj.contains_key("events"));
-    }
-
-    #[test]
-    fn test_search_inspector_fields_inner_empty_msg() {
-        let fields = SearchInspectorFields::default();
-        let result = search_inspector_fields_inner("".to_string(), fields);
-        assert_eq!(result, "");
-    }
-
-    #[test]
-    fn test_search_inspector_fields_disabled_returns_msg() {
-        // Default config has search_inspector_enabled=false → returns msg unchanged
-        let msg = "original message".to_string();
-        let fields = SearchInspectorFields::default();
-        let result = search_inspector_fields(msg.clone(), fields);
-        // If disabled, result == msg; if enabled, result contains msg + json
-        assert!(result.contains("original message"));
-    }
-
-    #[test]
-    fn test_search_inspector_fields_builder_new_defaults() {
-        let builder = SearchInspectorFieldsBuilder::new();
-        let fields = builder.build();
-        // region and cluster are set from LOCAL_NODE
-        assert!(fields.trace_id.is_none());
-        assert!(fields.duration.is_none());
-    }
-
-    #[test]
-    fn test_search_inspector_fields_builder_all_setters() {
-        let fields = SearchInspectorFieldsBuilder::new()
-            .trace_id("tid".to_string())
-            .node_name("n1".to_string())
-            .search_role("follower".to_string())
-            .duration(10)
-            .component("comp".to_string())
-            .desc("d".to_string())
-            .sql("SELECT *".to_string())
-            .time_range(("a".to_string(), "b".to_string()))
-            .scan_size(512)
-            .scan_records(200)
-            .data_records(100)
-            .region("eu".to_string())
-            .cluster("cl2".to_string())
-            .build();
-        assert_eq!(fields.trace_id, Some("tid".to_string()));
-        assert_eq!(fields.node_name, Some("n1".to_string()));
-        assert_eq!(fields.search_role, Some("follower".to_string()));
-        assert_eq!(fields.duration, Some(10));
-        assert_eq!(fields.scan_size, Some(512));
-        assert_eq!(fields.scan_records, Some(200));
-        assert_eq!(fields.data_records, Some(100));
-        assert_eq!(fields.region, Some("eu".to_string()));
-        assert_eq!(fields.cluster, Some("cl2".to_string()));
     }
 }

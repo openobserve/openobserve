@@ -20,7 +20,6 @@ use std::{
 
 use async_recursion::async_recursion;
 use config::{
-    cluster::LOCAL_NODE,
     get_config,
     meta::{cluster::NodeInfo, plan::generate_plan_string, sql::TableReferenceExt},
     utils::json,
@@ -46,7 +45,8 @@ use crate::{
         physical_optimizer::context::{PhysicalOptimizerContext, RemoteScanContext},
         request::PartitionRequest,
     },
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
+    inspector::{SearchContext, SearchRole},
     sql::Sql,
     utils::ScanStatsVisitor,
 };
@@ -65,25 +65,15 @@ pub async fn search(
     req_clusters: Vec<String>,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
+    let search_ctx = SearchContext::new(trace_id, &sql.org_id, SearchRole::Super);
     log::info!("[trace_id {trace_id}] super cluster leader: start {sql}");
 
     let get_cluster_start = Instant::now();
     let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, req.role_group()).await?;
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] super get clusters: {}",
-                clusters.len()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("super get clusters".to_string())
-                .search_role("super".to_string())
-                .duration(get_cluster_start.elapsed().as_millis() as usize)
-                .build()
-        )
+    inspect!(
+        search_ctx.step("super get clusters", get_cluster_start),
+        "clusters: {}",
+        clusters.len(),
     );
 
     let gauge = QueryGauge::running(&sql.org_id);
@@ -116,9 +106,8 @@ pub async fn search(
         org_id = sql.org_id,
         stream_name = json::to_string(&streams).unwrap_or_default(),
     );
-    let task_trace_id = trace_id.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(
-        async move { run_datafusion(&task_trace_id, req, sql, clusters).await }.instrument(span),
+        async move { run_datafusion(&search_ctx, req, sql, clusters).await }.instrument(span),
     );
     tokio::pin!(query_task);
     let res = tokio::select! {
@@ -145,12 +134,13 @@ pub async fn search(
 }
 
 async fn run_datafusion(
-    trace_id: &str,
+    search_ctx: &SearchContext,
     req: PartitionRequest,
     sql: Arc<Sql>,
     clusters: Vec<Arc<dyn NodeInfo>>,
 ) -> Result<SearchResult> {
     let cfg = get_config();
+    let trace_id = &search_ctx.trace_id;
     let ctx = SearchContextBuilder::new()
         .target_partitions(cfg.limit.cpu_num)
         .add_context(PhysicalOptimizerContext::RemoteScan(RemoteScanContext {
@@ -182,19 +172,7 @@ async fn run_datafusion(
         log::error!("[trace_id {trace_id}] super cluster leader: datafusion collect error: {e}");
     })?;
 
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!("[trace_id {trace_id}] super cluster leader: datafusion collect done"),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("super:leader:run_datafusion collect done".to_string())
-                .search_role("super".to_string())
-                .duration(start.elapsed().as_millis() as usize)
-                .build()
-        )
-    );
+    inspect!(search_ctx.step("super:leader:run_datafusion collect done", start));
     visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;
     Ok(SearchResult {
         batches,

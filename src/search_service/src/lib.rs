@@ -45,7 +45,7 @@ pub mod work_group;
 
 use std::sync::LazyLock as Lazy;
 
-use ::search::{bloom_pruner, datafusion, index, inspector, sql, tantivy, utils};
+use ::search::{bloom_pruner, datafusion, index, inspect, inspector, sql, tantivy, utils};
 use config::meta::{
     cluster::RoleGroup,
     search::Response,

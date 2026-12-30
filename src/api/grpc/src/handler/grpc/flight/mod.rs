@@ -20,7 +20,7 @@ use arrow_flight::{
     HandshakeRequest, HandshakeResponse, PollInfo, PutResult, SchemaResult, Ticket,
     flight_service_server::FlightService,
 };
-use config::{cluster::LOCAL_NODE, meta::search::ScanStats};
+use config::meta::search::ScanStats;
 use datafusion::{
     common::{DataFusionError, Result},
     physical_plan::{ExecutionPlan, execute_stream_partitioned},
@@ -32,7 +32,8 @@ use futures_util::pin_mut;
 use prost::Message;
 use search::{
     datafusion::{distributed::analyze::profile, request::FlightSearchRequest},
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
+    inspector::{SearchContext, SearchRole},
 };
 use search_service::{admission::Admission, grpc::flight as grpcFlight};
 use tonic::{Request, Response, Status, Streaming};
@@ -103,6 +104,11 @@ impl FlightService for FlightServiceImpl {
             "{}-{}",
             req.query_identifier.trace_id, req.query_identifier.job_id
         );
+        let search_ctx = SearchContext::new(
+            trace_id.clone(),
+            req.query_identifier.org_id.clone(),
+            SearchRole::Follower,
+        );
         let session_guard = SessionGuard::new(trace_id.clone());
         let is_super_cluster = req.super_cluster_info.is_super_cluster;
         let timeout = req.search_info.timeout as u64;
@@ -111,29 +117,14 @@ impl FlightService for FlightServiceImpl {
         // Note: all async should in this place, otherwise it will break tracing
         // https://docs.rs/tracing/latest/tracing/span/struct.Span.html#in-asynchronous-code
         let req_move = req.clone();
-        let trace_id_move = trace_id.clone();
-        let result = async move { get_ctx_and_physical_plan(&trace_id_move, &req_move).await }
+        let ctx_move = search_ctx.clone();
+        let result = async move { get_ctx_and_physical_plan(&ctx_move, &req_move).await }
             .instrument(span.clone())
             .await;
 
         // runs after the instrumented future: without in_scope the event has no current span
         span.in_scope(|| {
-            log::info!(
-                "{}",
-                search_inspector_fields(
-                    format!(
-                        "[trace_id {trace_id}] flight->do_get: get_ctx_and_physical_plan took: {} ms",
-                        _start.elapsed().as_millis(),
-                    ),
-                    SearchInspectorFieldsBuilder::new()
-                        .trace_id(trace_id.to_string())
-                        .node_name(LOCAL_NODE.name.clone())
-                        .component("flight::do_get get_ctx_and_physical_plan".to_string())
-                        .search_role("follower".to_string())
-                        .duration(_start.elapsed().as_millis() as usize)
-                        .build()
-                )
-            );
+            inspect!(search_ctx.step("flight::do_get get_ctx_and_physical_plan", _start));
         });
 
         // prepare dataufion context
@@ -307,17 +298,18 @@ type PlanResult = (
 #[cfg(feature = "enterprise")]
 #[tracing::instrument(name = "service:search:grpc:flight::enter", skip_all)]
 async fn get_ctx_and_physical_plan(
-    trace_id: &str,
+    search_ctx: &SearchContext,
     req: &FlightSearchRequest,
 ) -> Result<PlanResult, infra::errors::Error> {
     if req.super_cluster_info.is_super_cluster {
         // registered only while the plan is built: that is where this node waits in its work group
-        let registration = SEARCH_SERVER.register_follower(&req.query_identifier.org_id, trace_id);
+        let registration =
+            SEARCH_SERVER.register_follower(&search_ctx.org_id, &search_ctx.trace_id);
         let (ctx, physical_plan, admission, scan_stats) =
             search_service::super_cluster::follower::search(registration.tracker(), req).await?;
         Ok((ctx, physical_plan, Some(admission), scan_stats))
     } else {
-        let (ctx, physical_plan, scan_stats) = grpcFlight::search(trace_id, req).await?;
+        let (ctx, physical_plan, scan_stats) = grpcFlight::search(search_ctx, req).await?;
         Ok((ctx, physical_plan, None, scan_stats))
     }
 }
@@ -325,10 +317,10 @@ async fn get_ctx_and_physical_plan(
 #[cfg(not(feature = "enterprise"))]
 #[tracing::instrument(name = "service:search:grpc:flight::enter", skip_all)]
 async fn get_ctx_and_physical_plan(
-    trace_id: &str,
+    search_ctx: &SearchContext,
     req: &FlightSearchRequest,
 ) -> Result<PlanResult, infra::errors::Error> {
-    let (ctx, physical_plan, scan_stats) = grpcFlight::search(trace_id, req).await?;
+    let (ctx, physical_plan, scan_stats) = grpcFlight::search(search_ctx, req).await?;
     Ok((ctx, physical_plan, None, scan_stats))
 }
 

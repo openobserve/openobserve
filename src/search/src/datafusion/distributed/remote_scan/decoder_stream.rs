@@ -31,7 +31,8 @@ use tonic::Streaming;
 
 use crate::{
     datafusion::distributed::remote_scan::query_context::{QueryContext, process_partial_err},
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
+    inspector::{SearchContext, SearchInspectorFields, SearchRole},
 };
 
 #[derive(Debug)]
@@ -199,53 +200,37 @@ impl Drop for FlightDecoderStream {
             .finish(&self.metrics, scan_stats);
         let QueryContext {
             trace_id,
+            org_id,
             node,
             is_super,
-            is_querier,
             start,
             num_rows,
             ..
         } = &self.query_context;
 
-        let search_role = if *is_super {
-            "leader".to_string()
+        let role = if *is_super {
+            SearchRole::Leader
         } else {
-            "follower".to_string()
+            SearchRole::Follower
         };
+        let remote = SearchContext::new(trace_id, org_id, role);
         let batches = self.metrics.batches_received.value();
         let bytes = self.metrics.bytes_received.value();
         let avg_ms = self.metrics.avg_batch_time_ms();
 
-        log::info!(
-            "{}",
-            search_inspector_fields(
-                format!(
-                    "[trace_id {trace_id}] flight->search: response node: {}, name: {}, is_super: {is_super}, is_querier: {is_querier}, files: {}, scan_size: {} mb, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms, took: {} ms",
-                    node.get_grpc_addr(),
-                    node.get_name(),
-                    scan_stats.files,
-                    scan_stats.original_size / 1024 / 1024,
-                    bytes_to_human_readable(bytes as f64),
-                    start.elapsed().as_millis(),
-                ),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id.to_string())
-                    .node_name(node.get_name())
-                    .region(node.get_region())
-                    .cluster(node.get_cluster())
-                    .component("remote scan streaming".to_string())
-                    .search_role(search_role)
-                    .duration(start.elapsed().as_millis() as usize)
-                    .desc(format!(
-                        "remote scan search files: {}, scan_size: {}, num_rows: {}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms",
-                        scan_stats.files,
-                        bytes_to_human_readable(scan_stats.original_size as f64),
-                        num_rows,
-                        bytes_to_human_readable(bytes as f64),
-                    ))
-                    .build(),
-            )
-        )
+        inspect!(
+            SearchInspectorFields {
+                node_name: Some(node.get_name()),
+                region: Some(node.get_region()),
+                cluster: Some(node.get_cluster()),
+                ..remote.step("remote scan streaming", *start)
+            },
+            "remote scan node: {}, files: {}, scan_size: {}, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms",
+            node.get_name(),
+            scan_stats.files,
+            bytes_to_human_readable(scan_stats.original_size as f64),
+            bytes_to_human_readable(bytes as f64),
+        );
     }
 }
 

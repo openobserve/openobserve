@@ -28,9 +28,7 @@ use arrow::{
     util::bit_util,
 };
 use config::{
-    INDEX_FIELD_NAME_FOR_ALL, TIMESTAMP_COL_NAME,
-    cluster::LOCAL_NODE,
-    get_config,
+    INDEX_FIELD_NAME_FOR_ALL, TIMESTAMP_COL_NAME, get_config,
     memory::{MemoryConsumer, memory_budget},
     meta::{
         inverted_index::IndexOptimizeMode,
@@ -64,7 +62,7 @@ use self::{
 use crate::{
     file_cache::{cache_files, calc_target_partitions},
     index::IndexCondition,
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
     types::QueryParams,
 };
 
@@ -79,7 +77,7 @@ pub async fn tantivy_search(
 ) -> Result<(usize, TantivyMultiResult), Error> {
     let start = std::time::Instant::now();
     let cfg = get_config();
-    let trace_id = &query.trace_id;
+    let trace_id = &query.ctx.trace_id;
 
     // Cache the corresponding Index files
     let mut scan_stats = ScanStats::new();
@@ -100,7 +98,7 @@ pub async fn tantivy_search(
         .collect_vec();
     scan_stats.querier_files = index_file_names.len() as i64;
     let (cache_type, cache_hits, cache_misses) = cache_files(
-        &query.trace_id,
+        &query.ctx.trace_id,
         &index_file_names
             .iter()
             .map(|(ttv_file, f)| (f.id, &f.account, ttv_file, f.meta.index_size, f.meta.max_ts))
@@ -112,10 +110,18 @@ pub async fn tantivy_search(
 
     // report cache hit and miss metrics
     metrics::QUERY_DISK_CACHE_HIT_COUNT
-        .with_label_values(&[query.org_id.as_str(), query.stream_type.as_str(), "index"])
+        .with_label_values(&[
+            query.ctx.org_id.as_str(),
+            query.stream_type.as_str(),
+            "index",
+        ])
         .inc_by(cache_hits);
     metrics::QUERY_DISK_CACHE_MISS_COUNT
-        .with_label_values(&[query.org_id.as_str(), query.stream_type.as_str(), "index"])
+        .with_label_values(&[
+            query.ctx.org_id.as_str(),
+            query.stream_type.as_str(),
+            "index",
+        ])
         .inc_by(cache_misses);
 
     let cached_ratio = (scan_stats.querier_memory_cached_files
@@ -125,42 +131,21 @@ pub async fn tantivy_search(
     let download_msg = if cache_type == file_data::CacheType::None {
         "".to_string()
     } else {
-        format!(" downloading others into {cache_type:?} in background,")
+        format!(", downloading others into {cache_type:?} in background")
     };
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] search->tantivy: stream {}/{}/{}, load tantivy index files {}, index size: {}, memory cached {}, disk cached {}, cached ratio {}%,{download_msg} took: {} ms",
-                query.org_id,
-                query.stream_type,
-                query.stream_name,
-                scan_stats.querier_files,
-                bytes_to_human_readable(scan_stats.compressed_size as f64),
-                scan_stats.querier_memory_cached_files,
-                scan_stats.querier_disk_cached_files,
-                (cached_ratio * 100.0) as usize,
-                start.elapsed().as_millis()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(query.trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("tantivy load files".to_string())
-                .search_role("follower".to_string())
-                .duration(start.elapsed().as_millis() as usize)
-                .desc(format!(
-                    "load tantivy index files {}, memory cached {}, disk cached {}",
-                    scan_stats.querier_files,
-                    scan_stats.querier_memory_cached_files,
-                    scan_stats.querier_disk_cached_files,
-                ))
-                .build()
-        )
+    inspect!(
+        query.ctx.step("tantivy load files", start),
+        "load tantivy index files {}, index size: {}, memory cached {}, disk cached {}, cached ratio {}%{download_msg}",
+        scan_stats.querier_files,
+        bytes_to_human_readable(scan_stats.compressed_size as f64),
+        scan_stats.querier_memory_cached_files,
+        scan_stats.querier_disk_cached_files,
+        (cached_ratio * 100.0) as usize,
     );
 
     if scan_stats.querier_files > 0 {
         QUERY_PARQUET_CACHE_RATIO_NODE
-            .with_label_values(&[&query.org_id, &StreamType::Index.to_string()])
+            .with_label_values(&[&query.ctx.org_id, &StreamType::Index.to_string()])
             .observe(cached_ratio);
     }
 
@@ -207,7 +192,7 @@ pub async fn tantivy_search(
         let mut tasks = Vec::new();
         let semaphore = Arc::new(Semaphore::new(target_partitions));
         for file in file_group {
-            let trace_id = query.trace_id.to_string();
+            let trace_id = query.ctx.trace_id.to_string();
             let index_condition_clone = index_condition.clone();
             let idx_optimize_rule_clone = idx_optimize_mode.clone();
             let semaphore_clone = semaphore.clone();
@@ -306,26 +291,10 @@ pub async fn tantivy_search(
     // get the result; for simple select finalizes the global top-n
     let tantivy_result = tantivy_result_builder.build(trace_id, &mut file_list_map);
 
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] search->tantivy: total hits for index_condition: {index_condition:?} found {tantivy_result}, file_num: {}, took: {} ms",
-                file_list_map.len(),
-                search_start.elapsed().as_millis()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(query.trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("tantivy search".to_string())
-                .search_role("follower".to_string())
-                .duration(search_start.elapsed().as_millis() as usize)
-                .desc(format!(
-                    "found {tantivy_result}, file_num: {}",
-                    file_list_map.len(),
-                ))
-                .build()
-        )
+    inspect!(
+        query.ctx.step("tantivy search", search_start),
+        "found {tantivy_result}, file_num: {}",
+        file_list_map.len(),
     );
 
     file_list.extend(file_list_map.into_values());
@@ -623,7 +592,10 @@ mod tests {
     use config::{TIMESTAMP_COL_NAME, meta::stream::FileMeta};
 
     use super::*;
-    use crate::index::{Condition, IndexCondition};
+    use crate::{
+        index::{Condition, IndexCondition},
+        inspector::{SearchContext, SearchRole},
+    };
 
     fn create_file_key(min_ts: i64, max_ts: i64) -> FileKey {
         FileKey {
@@ -641,8 +613,7 @@ mod tests {
     #[tokio::test]
     async fn test_tantivy_search_keeps_unindexed_files_not_exact() {
         let query = Arc::new(QueryParams {
-            trace_id: "test-index-exact".to_string(),
-            org_id: "org".to_string(),
+            ctx: SearchContext::new("test-index-exact", "org", SearchRole::Follower),
             stream: "logs".into(),
             stream_type: StreamType::Logs,
             stream_name: "logs".to_string(),

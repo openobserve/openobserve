@@ -18,7 +18,6 @@ use std::sync::Arc;
 use ::search::file_cache::{cache_files, calc_target_partitions};
 use arrow_schema::Schema;
 use config::{
-    cluster::LOCAL_NODE,
     get_config,
     meta::{
         inverted_index::IndexOptimizeMode,
@@ -38,15 +37,12 @@ use itertools::Itertools;
 use tracing::Instrument;
 
 use crate::{
-    bloom_pruner,
-    datafusion::sort_order::FileSortOrder,
-    index::IndexCondition,
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    tantivy::tantivy_search,
+    bloom_pruner, datafusion::sort_order::FileSortOrder, index::IndexCondition, inspect,
+    inspector::SearchContext, tantivy::tantivy_search,
 };
 
 /// search in remote object storage
-#[tracing::instrument(name = "service:search:grpc:storage", skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
+#[tracing::instrument(name = "service:search:grpc:storage", skip_all, fields(org_id = query.ctx.org_id, stream_name = query.stream_name))]
 #[allow(clippy::too_many_arguments)]
 pub async fn search(
     query: Arc<super::QueryParams>,
@@ -59,13 +55,15 @@ pub async fn search(
     idx_optimize_rule: Option<IndexOptimizeMode>,
 ) -> super::SearchTable {
     let super::QueryParams {
-        trace_id,
-        org_id,
+        ctx,
         stream_type,
         stream_name,
         work_group,
         ..
     } = query.as_ref();
+    let SearchContext {
+        trace_id, org_id, ..
+    } = ctx;
     let enter_span = tracing::span::Span::current();
     log::info!("[trace_id {trace_id}] search->storage: enter");
     let mut files = file_list.to_vec();
@@ -81,37 +79,24 @@ pub async fn search(
     let mut idx_took = 0;
     if index_condition.is_some() {
         // check bloom filter first
-        let (bloom_took, ok) = check_bloom_filter(
+        let start = std::time::Instant::now();
+        let bloom_checked = check_bloom_filter(
             query.clone(),
             &mut files,
             index_condition.clone(),
             bloom_indexed_fields,
         )
         .await?;
-        if ok {
-            log::info!(
-            "{}",
-            search_inspector_fields(
-                format!(
-                    "[trace_id {trace_id}] search->bloom: stream {org_id}/{stream_type}/{stream_name}, bloom filter reduced file_list num to {} in {bloom_took} ms",
-                    files.len(),
-                ),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id.to_string())
-                    .node_name(LOCAL_NODE.name.clone())
-                    .component("storage bloom filter reduced file_list num".to_string())
-                    .search_role("follower".to_string())
-                    .duration(idx_took)
-                    .desc(format!(
-                        "bloom filter reduced file_list from {original_files_len} to {} in {bloom_took} ms",
-                        files.len(),
-                    ))
-                    .build()
-                )
+        if bloom_checked {
+            inspect!(
+                ctx.step("storage bloom filter reduced file_list num", start),
+                "bloom filter reduced file_list from {original_files_len} to {}",
+                files.len(),
             );
         }
 
         // check tantivy index
+        let start = std::time::Instant::now();
         (idx_took, _) = tantivy_search(
             query.clone(),
             &mut files,
@@ -120,25 +105,10 @@ pub async fn search(
         )
         .await?;
 
-        log::info!(
-            "{}",
-            search_inspector_fields(
-                format!(
-                    "[trace_id {trace_id}] search->tantivy: stream {org_id}/{stream_type}/{stream_name}, inverted index reduced file_list num to {} in {idx_took} ms",
-                    files.len(),
-                ),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id.to_string())
-                    .node_name(LOCAL_NODE.name.clone())
-                    .component("storage inverted index reduced file_list num".to_string())
-                    .search_role("follower".to_string())
-                    .duration(idx_took)
-                    .desc(format!(
-                        "inverted index reduced file_list from {original_files_len} to {} in {idx_took} ms",
-                        files.len(),
-                    ))
-                    .build()
-            )
+        inspect!(
+            ctx.step("storage inverted index reduced file_list num", start),
+            "inverted index reduced file_list from {original_files_len} to {}",
+            files.len(),
         );
     }
 
@@ -166,7 +136,7 @@ pub async fn search(
     // load files to local cache
     let cache_start = std::time::Instant::now();
     let (cache_type, cache_hits, cache_misses) = cache_files(
-        &query.trace_id,
+        trace_id,
         &files
             .iter()
             .map(|f| {
@@ -202,35 +172,17 @@ pub async fn search(
     let download_msg = if cache_type == file_data::CacheType::None {
         "".to_string()
     } else {
-        format!(" downloading others into {cache_type:?} in background,")
+        format!(", downloading others into {cache_type:?} in background")
     };
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] search->storage: stream {org_id}/{stream_type}/{stream_name}, load files {}, memory cached {}, disk cached {}, cached ratio {}%,{download_msg} took: {} ms",
-                scan_stats.querier_files,
-                scan_stats.querier_memory_cached_files,
-                scan_stats.querier_disk_cached_files,
-                (cached_ratio * 100.0) as usize,
-                cache_start.elapsed().as_millis()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("storage load files".to_string())
-                .search_role("follower".to_string())
-                .duration(cache_start.elapsed().as_millis() as usize)
-                .desc(format!(
-                    "load files {}, memory cached {}, disk cached {}, scan_size {}, compressed_size {}",
-                    scan_stats.querier_files,
-                    scan_stats.querier_memory_cached_files,
-                    scan_stats.querier_disk_cached_files,
-                    bytes_to_human_readable(scan_stats.original_size as f64),
-                    bytes_to_human_readable(scan_stats.compressed_size as f64)
-                ))
-                .build()
-        )
+    inspect!(
+        ctx.step("storage load files", cache_start),
+        "load files {}, memory cached {}, disk cached {}, cached ratio {}%, scan_size {}, compressed_size {}{download_msg}",
+        scan_stats.querier_files,
+        scan_stats.querier_memory_cached_files,
+        scan_stats.querier_disk_cached_files,
+        (cached_ratio * 100.0) as usize,
+        bytes_to_human_readable(scan_stats.original_size as f64),
+        bytes_to_human_readable(scan_stats.compressed_size as f64),
     );
 
     if scan_stats.querier_files > 0 {
@@ -265,40 +217,25 @@ pub async fn search(
     )
     .await?;
 
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] search->storage: create tables took: {} ms",
-                start.elapsed().as_millis()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("storage create tables".to_string())
-                .search_role("follower".to_string())
-                .duration(start.elapsed().as_millis() as usize)
-                .build()
-        )
-    );
+    inspect!(ctx.step("storage create tables", start));
     Ok((tables, scan_stats, HashSet::new()))
 }
 
-/// Check bloom filter for the file list
+/// Drops the files the bloom filters rule out; false when there was nothing to check.
 #[tracing::instrument(name = "service:search:grpc:storage:check_bloom_filter", skip_all)]
 pub async fn check_bloom_filter(
     query: Arc<super::QueryParams>,
     file_list: &mut Vec<FileKey>,
     index_condition: Option<IndexCondition>,
     bloom_indexed_fields: Vec<String>,
-) -> Result<(usize, bool), Error> {
+) -> Result<bool, Error> {
     let cfg = get_config();
     if !cfg.common.bloom_filter_enabled
         || file_list.is_empty()
         || bloom_indexed_fields.is_empty()
         || index_condition.is_none()
     {
-        return Ok((0, false));
+        return Ok(false);
     }
 
     let start = std::time::Instant::now();
@@ -307,8 +244,8 @@ pub async fn check_bloom_filter(
     // IndexCondition itself; if none are decidable it returns the
     // input untouched (no `.bf` is touched).
     *file_list = bloom_pruner::prune(
-        &query.trace_id,
-        &query.org_id,
+        &query.ctx.trace_id,
+        &query.ctx.org_id,
         query.stream_type,
         &query.stream_name,
         file_list.to_vec(),
@@ -321,12 +258,12 @@ pub async fn check_bloom_filter(
     let elapsed = start.elapsed();
     let after_num = file_list.len();
     config::metrics::BLOOM_PRUNE_KEEP_RATIO
-        .with_label_values(&[query.org_id.as_str(), query.stream_type.as_str()])
+        .with_label_values(&[query.ctx.org_id.as_str(), query.stream_type.as_str()])
         .observe(after_num as f64 / before_num as f64);
 
     config::metrics::BLOOM_PRUNE_DURATION
-        .with_label_values(&[query.org_id.as_str(), query.stream_type.as_str()])
+        .with_label_values(&[query.ctx.org_id.as_str(), query.stream_type.as_str()])
         .observe(elapsed.as_secs_f64());
 
-    Ok((elapsed.as_millis() as usize, true))
+    Ok(true)
 }

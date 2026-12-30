@@ -392,6 +392,7 @@ async fn get_remote_batch(
 
     let query_context = QueryContext::new(node)
         .with_trace_id(&trace_id)
+        .with_org_id(&org_id)
         .with_is_super(is_super)
         .with_is_querier(is_querier)
         .with_scan_stats(scan_stats)

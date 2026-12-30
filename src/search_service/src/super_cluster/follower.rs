@@ -53,7 +53,8 @@ use crate::{
         physical_plan::{aggregate_topk_exec::AggregateTopkExec, empty_exec::NewEmptyExecVisitor},
         request::{FlightSearchRequest, PartitionRequest},
     },
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
+    inspector::{SearchContext, SearchRole},
 };
 
 /// in cluster search function only single stream take part in
@@ -73,6 +74,7 @@ pub async fn search(
     let cfg = config::get_config();
     let mut req: PartitionRequest = (*flight_request).clone().into();
     let trace_id = query_tracker.trace_id().to_string();
+    let search_ctx = SearchContext::new(trace_id.as_str(), &req.org_id, SearchRole::Leader);
 
     // create datafusion context, just used for decode plan, the params can use default
     let mut ctx = DataFusionContextBuilder::new()
@@ -121,22 +123,9 @@ pub async fn search(
     let file_id_list_num = file_id_list_vec.len();
 
     let file_id_list_took = start.elapsed().as_millis() as usize;
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] flight->follower_leader: get file_list time_range: {:?}, files: {}, took: {} ms",
-                req.time_range, file_id_list_num, file_id_list_took,
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("super:leader get file id".to_string())
-                .search_role("leader".to_string())
-                .duration(file_id_list_took)
-                .desc(format!("get files {file_id_list_num} ids"))
-                .build()
-        )
+    inspect!(
+        search_ctx.step("super:leader get file id", start),
+        "get files {file_id_list_num} ids"
     );
 
     let scan_stats = ScanStats {
@@ -171,27 +160,10 @@ pub async fn search(
         return Err(Error::Message("no querier node online".to_string()));
     }
 
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] flight->follower_leader: get nodes num: {}, querier num: {}",
-                nodes.len(),
-                querier_num,
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("super:leader get nodes".to_string())
-                .search_role("leader".to_string())
-                .duration(get_node_start.elapsed().as_millis() as usize)
-                .desc(format!(
-                    "get nodes num: {}, querier num: {}",
-                    nodes.len(),
-                    querier_num
-                ))
-                .build()
-        )
+    inspect!(
+        search_ctx.step("super:leader get nodes", get_node_start),
+        "get nodes num: {}, querier num: {querier_num}",
+        nodes.len(),
     );
 
     // wait in the work group queue

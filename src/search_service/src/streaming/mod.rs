@@ -26,11 +26,8 @@ pub mod sorting;
 
 use std::{sync::Arc, time::Instant};
 
-use config::{
-    cluster::LOCAL_NODE,
-    meta::search::{
-        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
-    },
+use config::meta::search::{
+    CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
 };
 use tokio::sync::mpsc;
 
@@ -45,10 +42,11 @@ use self::{
 };
 pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
-    cluster::{self, search_role},
+    cluster::{self, leader_role},
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode},
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
+    inspector::{SearchContext, SearchInspectorFields},
     partition::{self, PartitionPlan, PartitionSource},
     sql::Sql,
     usage::SearchUsage,
@@ -61,6 +59,7 @@ pub const EVENT_CHANNEL_SIZE: usize = 100;
 /// What one streaming search carries from partition to partition.
 struct PartitionedSearch<'a> {
     input: &'a SearchInput,
+    search_ctx: SearchContext,
     sql: Arc<Sql>,
     emit: Emitter,
     finish: ChunkFinish,
@@ -88,6 +87,7 @@ impl<'a> PartitionedSearch<'a> {
     ) -> Self {
         Self {
             input,
+            search_ctx: SearchContext::new(&input.trace_id, &input.org_id, leader_role()),
             emit,
             sql: resolved.sql,
             finish: resolved.chunk_finish,
@@ -168,20 +168,10 @@ impl<'a> PartitionedSearch<'a> {
             }
 
             if self.pagination.is_full() {
-                let req_size = self.pagination.req_size;
-                log::info!(
-                    "{}",
-                    search_inspector_fields(
-                        format!(
-                            "[SEARCH_STREAM trace_id {trace_id}] Reached requested result size: {req_size}, stopping search",
-                        ),
-                        SearchInspectorFieldsBuilder::new()
-                            .trace_id(trace_id.to_string())
-                            .node_name(LOCAL_NODE.name.clone())
-                            .component("stream_reached_size".to_string())
-                            .search_role(search_role())
-                            .build()
-                    )
+                inspect!(
+                    self.search_ctx.step("stream_reached_size", Instant::now()),
+                    "Reached requested result size: {}, stopping search",
+                    self.pagination.req_size,
                 );
                 break;
             }
@@ -361,30 +351,15 @@ pub async fn stream_search(
         return Err(run.emit.fail(e).await);
     }
 
-    let took_time = start.elapsed().as_millis();
-    let trace_id = &input.trace_id;
     let query = &input.req.query;
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[SEARCH_STREAM trace_id {trace_id}] search stream is done, took: {took_time} ms"
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .org_id(input.org_id.clone())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("stream_summary".to_string())
-                .search_role(search_role())
-                .sql(query.sql.clone())
-                .time_range((query.start_time.to_string(), query.end_time.to_string()))
-                .scan_size(run.scan_size)
-                .scan_records(run.scan_records)
-                .data_records(run.records)
-                .duration(took_time as usize)
-                .build()
-        )
-    );
+    inspect!(SearchInspectorFields {
+        sql: Some(query.sql.clone()),
+        time_range: Some((query.start_time.to_string(), query.end_time.to_string())),
+        scan_size: Some(run.scan_size),
+        scan_records: Some(run.scan_records),
+        data_records: Some(run.records),
+        ..run.search_ctx.step("stream_summary", start)
+    });
     run.emit.done().await;
     Ok(())
 }
