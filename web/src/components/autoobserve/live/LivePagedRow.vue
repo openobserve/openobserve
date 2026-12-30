@@ -98,7 +98,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="autoobserve2-paged-page"
       >
         <OIcon :name="PAGE_TONE[row.copy.page.tone].icon" size="xs" class="mt-1 shrink-0" />
-        <span>{{ row.copy.page.text }}</span>
+        <span class="min-w-0 wrap-anywhere">{{ row.copy.page.text }}</span>
       </p>
       <p
         v-if="row.copy.why"

@@ -25,7 +25,7 @@ use config::{
             rca_runs::{AutoRunOpts, RunSummaryFields, RunTrigger},
         },
         audit::audit_ctx,
-        oncall::{ResolutionCause, Response, SubjectType},
+        oncall::{PageContact, ResolutionCause, Response, ResponseEvent, SubjectType},
         stream::StreamType,
     },
     utils::time::now_micros,
@@ -42,9 +42,9 @@ use o2_enterprise::enterprise::{
         INTERVAL_SECS,
         api::{Deps, Page},
         context::{
-            self, COHORT_NAMES_SHOWN, CohortStreams, IssueContext, IssueIncident, IssueRef,
-            SpentPage, ViewerResolver, for_issues, issue_by_finding, issue_by_id, issue_for,
-            issues_by_finding, issues_for,
+            self, COHORT_NAMES_SHOWN, CohortStreams, CoveringPage, IssueContext, IssueIncident,
+            IssueRef, SpentPage, ViewerResolver, for_issues, issue_by_finding, issue_by_id,
+            issue_for, issues_by_finding, issues_for,
         },
         contract::ActionRequest,
         decisions::{Action, Change, DecisionView},
@@ -56,6 +56,7 @@ use o2_enterprise::enterprise::{
         paging_enabled_for,
         plugins::stream::{PageSubject, cohort_title, finding_id, page_subject},
         ports::{ActionRefused, InvestigationPort, Recovery, ResolveOutcome, SearchPort},
+        severity::{PageReason, PageRecord, Raise, RaiseState, StopFacts, page_records},
         stream_series,
         stream_silence::{
             BIT_US, PRESENCE_RETENTION_DAYS, StreamLedger, USAGE_LAG_US, WIDTHS_US, bit_floor,
@@ -72,8 +73,8 @@ use super::ports::SearchAdapter;
 use crate::alerts::incidents::{
     AutoStart, BudgetedPage, FINDING_KIND_DIMENSION, FINDING_STREAM_NAME_DIMENSION,
     FINDING_STREAM_TYPE_DIMENSION, FindingIncident, autoobserve_page_team, budgeted_pages,
-    finding_dimensions, heal_finding_firing, incidents_enabled, open_finding_incident,
-    resolve_finding_firing, start_automatic_rca,
+    finding_dimensions, heal_finding_firing, incident_page_url, incidents_enabled,
+    open_finding_incident, resolve_finding_firing, start_automatic_rca,
 };
 
 /// Prefixes every finding's trigger id, so it can never equal an alert's id in `alert_id`.
@@ -238,6 +239,29 @@ pub struct PageView {
     pub outcome: PageOutcome,
     pub team_id: Option<String>,
     pub team_name: Option<String>,
+    /// What was decided, omitted for one that opened before decisions were saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<PageReason>,
+    /// How many stopped streams the reason counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streams: Option<u32>,
+    /// How the team was contacted; set only when it paged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<PageContact>,
+    /// What raising the page did; set only when it was raised.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raise: Option<Raise>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covered_by: Option<CoveringIncident>,
+}
+
+/// The incident whose page already told the team about the same stops.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoveringIncident {
+    pub incident_id: String,
+    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +276,10 @@ pub enum PageOutcome {
     Pending,
     /// The org's page budget was spent, so it opened and was analysed but paged nobody.
     Budgeted,
+    /// Its team was already paged for the same stops by another incident.
+    Covered,
+    /// The team has it, but its policy contacts nobody at this severity.
+    NoSteps,
 }
 
 /// Kind and stream are null when the incident's group values cannot be read.
@@ -334,6 +362,11 @@ impl RespondedAs {
 struct PageReads<'a> {
     org: &'a str,
     records: HashMap<String, Response>,
+    decided: HashMap<String, PageRecord>,
+    /// The timelines of the raised pages, by record id.
+    timelines: HashMap<String, Vec<ResponseEvent>>,
+    /// The titles of the incidents whose pages cover others, by incident id.
+    covering: HashMap<String, String>,
     budgeted: HashMap<String, BudgetedPage>,
     spent: SpentReads,
     unrouted: HashSet<String>,
@@ -359,11 +392,30 @@ impl<'a> PageReads<'a> {
         let records =
             infra::table::oncall_responses::latest_for_sources(org, SubjectType::Incident, &ids)
                 .await?;
+        let decided = page_records(org, &ids).await?;
+        let raised: Vec<String> = records
+            .iter()
+            .filter(|(id, _)| decided.get(*id).is_some_and(|d| d.raised_at.is_some()))
+            .map(|(_, r)| r.id.clone())
+            .collect();
+        let timelines = infra::table::oncall_responses::list_timelines(&raised).await?;
+        let covering: Vec<String> = decided
+            .values()
+            .filter_map(|d| d.covered_by.clone())
+            .collect();
+        let covering = infra::table::alert_incidents::get_many_rw(org, &covering)
+            .await?
+            .into_iter()
+            .map(|(id, i)| (id, i.title.unwrap_or_default()))
+            .collect();
         let budgeted = budgeted_pages(org, &ids).await?;
         let spent = SpentReads::load(org, &budgeted).await?;
         Ok(Self {
             org,
             records,
+            decided,
+            timelines,
+            covering,
             budgeted,
             spent,
             unrouted,
@@ -453,6 +505,15 @@ pub fn finding_incident(s: &PageSubject, org: &str, records: &[ServiceRecord]) -
         streams,
         cohort: true,
         dims,
+        facts: StopFacts {
+            peers: s
+                .facts
+                .peers
+                .iter()
+                .map(|(id, at)| (format!("{SUBJECT_PREFIX}{id}"), *at))
+                .collect(),
+            ..s.facts.clone()
+        },
     }
 }
 
@@ -871,8 +932,11 @@ fn issue_incident(
     item: &AutoObserveIncident,
     page: &PageView,
     record: Option<&Response>,
+    decided: Option<PageRecord>,
     budget_spent_by: Option<SpentPage>,
 ) -> IssueIncident {
+    let cfg = config::get_config();
+    let (web_url, base_uri) = (&cfg.common.web_url, &cfg.common.base_uri);
     let members = &item.members;
     let cohort = (members.len() >= 2).then(|| CohortStreams {
         streams: u32::try_from(members.len()).unwrap_or(u32::MAX),
@@ -887,19 +951,29 @@ fn issue_incident(
         status: item.incident.status.clone(),
         paged: page.outcome == PageOutcome::Paged,
         page_failed: page.outcome == PageOutcome::Failed,
+        page_pending: page.outcome == PageOutcome::Pending,
         response_id: record.map(|r| r.id.clone()),
         team_name: page.team_name.clone(),
         acked_by: record.and_then(|r| r.acked_by.clone()),
         acked_at: record.and_then(|r| r.acked_at),
-        page_url: record.map(|r| {
-            let cfg = config::get_config();
-            page_url(&cfg.common.web_url, &cfg.common.base_uri, org, &r.id)
-        }),
+        page_url: record.map(|r| page_url(web_url, base_uri, org, &r.id)),
         cohort,
         budget_spent_by,
         paged_at: record
             .filter(|_| page.outcome == PageOutcome::Paged)
-            .map(|r| r.opened_at),
+            .and_then(|r| match page.raise {
+                Some(raise) => (raise.state == RaiseState::Sent).then_some(raise.at),
+                None => Some(r.opened_at),
+            }),
+        decided: decided.map(|d| PageRecord {
+            contact: page.contact.or(d.contact),
+            ..d
+        }),
+        raise: page.raise,
+        covered_by: page.covered_by.as_ref().map(|by| CoveringPage {
+            title: by.title.clone(),
+            incident_url: incident_page_url(web_url, base_uri, org, &by.incident_id),
+        }),
     }
 }
 
@@ -1049,7 +1123,8 @@ async fn page_of(
         Some(budgeted) => spent_page(reads.org, budgeted, &reads.spent).await?,
         None => None,
     };
-    let incident = issue_incident(reads.org, item, &page, record, spent);
+    let decided = reads.decided.get(&item.incident.id).cloned();
+    let incident = issue_incident(reads.org, item, &page, record, decided, spent);
     Ok((page, incident))
 }
 
@@ -1060,22 +1135,68 @@ async fn page_view(
     reads: &PageReads<'_>,
 ) -> anyhow::Result<PageView> {
     let (org, id) = (reads.org, &item.incident.id);
-    if let Some(team) = record.and_then(|r| r.team_id.clone()) {
-        let team_name = infra::table::oncall_teams::get_cached(org, &team)
+    let decided = reads.decided.get(id);
+    let mut view = PageView {
+        outcome: PageOutcome::Pending,
+        team_id: None,
+        team_name: None,
+        severity: decided.map(|d| d.severity.to_string()),
+        reason: decided.map(|d| d.reason),
+        streams: decided
+            .filter(|d| d.reason != PageReason::ServiceErrors)
+            .map(|d| d.streams),
+        contact: None,
+        raise: None,
+        covered_by: None,
+    };
+    let cover = decided.and_then(|d| d.covered_by.clone().zip(d.team_id.clone()));
+    let paged = record.and_then(|r| Some((r, r.team_id.clone()?)));
+    if let Some((incident_id, team)) = cover {
+        view.outcome = PageOutcome::Covered;
+        view.covered_by = Some(CoveringIncident {
+            title: reads
+                .covering
+                .get(&incident_id)
+                .cloned()
+                .unwrap_or_default(),
+            incident_id,
+        });
+        view.team_id = Some(team);
+    } else if let Some((record, team)) = paged {
+        let timeline = reads
+            .timelines
+            .get(&record.id)
+            .map_or(&[][..], Vec::as_slice);
+        let raise = decided.and_then(|d| d.raise_on(record, timeline, reads.now));
+        let contact = match raise {
+            // The policy was read before this page went out, so an un-acknowledged one rang anew.
+            Some((_, true)) => Some(PageContact::Paged),
+            _ => decided.and_then(|d| d.contact_for(&team)),
+        };
+        let raise = raise.map(|(raise, _)| raise);
+        let heard = [RaiseState::Sent, RaiseState::Acknowledged];
+        view.outcome = match contact {
+            Some(PageContact::NoSteps) if !raise.is_some_and(|r| heard.contains(&r.state)) => {
+                PageOutcome::NoSteps
+            }
+            _ => PageOutcome::Paged,
+        };
+        view.raise = raise.filter(|_| view.outcome == PageOutcome::Paged);
+        view.contact = contact.filter(|c| *c != PageContact::NoSteps);
+        view.team_id = Some(team);
+    }
+    if let Some(team) = &view.team_id {
+        view.team_name = infra::table::oncall_teams::get_cached(org, team)
             .await?
             .map(|t| t.name);
-        return Ok(PageView {
-            outcome: PageOutcome::Paged,
-            team_id: Some(team),
-            team_name,
-        });
+        return Ok(view);
     }
     // Paging ran when it opened, so a team added later never makes it pending or failed.
     let staffed = reads
         .staffed_since
         .is_some_and(|at| at <= item.incident.created_at);
     // A teamless record is how on-call keeps a page nobody owns: it woke no one.
-    let outcome = if budgeted {
+    view.outcome = if budgeted {
         PageOutcome::Budgeted
     } else if !staffed || record.is_some() || reads.unrouted.contains(id) {
         PageOutcome::Unrouted
@@ -1093,11 +1214,7 @@ async fn page_view(
     } else {
         PageOutcome::Failed
     };
-    Ok(PageView {
-        outcome,
-        team_id: None,
-        team_name: None,
-    })
+    Ok(view)
 }
 
 /// The page that used the budget; None once on-call no longer has its record.
@@ -1548,6 +1665,11 @@ mod tests {
         let peer = |n: &str| ("logs".to_string(), n.to_string());
         let s = PageSubject {
             cohort: vec![peer("cart"), peer("payments")],
+            facts: StopFacts {
+                org_watched: 4,
+                peers: vec![("far-stop".to_string(), 7)],
+                ..StopFacts::default()
+            },
             ..subject()
         };
         let f = finding_incident(&s, "demo-org", &records);
@@ -1570,6 +1692,12 @@ mod tests {
             page_title(decision_kinds::STREAM_SILENCE, "logs", "checkout")
         );
         assert_eq!(f.triggered_at, s.signal_at);
+        assert_eq!(f.facts.org_watched, 4);
+        assert_eq!(
+            f.facts.peers,
+            [("autoobserve:far-stop".to_string(), 7)],
+            "named as its own incident's link names it, so one stop never counts twice"
+        );
         assert_eq!(
             f.dimensions,
             finding_dimensions("stream_silence", "logs", "checkout", None)
