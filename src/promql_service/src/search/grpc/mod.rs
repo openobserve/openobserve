@@ -101,7 +101,7 @@ impl TableProvider for StorageProvider {
                 stream_name,
                 time_range,
                 matchers.clone(),
-                label_selector.clone(),
+                label_selector,
             )
             .await?
         } else {
@@ -115,11 +115,8 @@ impl TableProvider for StorageProvider {
             time_range,
             matchers,
             filters,
-            storage::SourcePreference {
-                // WAL rows are merged by materializing, which a streaming-only source cannot feed
-                streaming: streaming && wal_ctx.is_none(),
-                output_labels: &label_selector,
-            },
+            // WAL rows are merged by materializing, which a streaming-only source cannot feed
+            streaming && wal_ctx.is_none(),
         )
         .await?;
         Ok(scan_contexts(storage_ctx, wal_ctx, wal_warnings))
