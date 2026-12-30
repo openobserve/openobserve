@@ -26,9 +26,9 @@ use futures::future::try_join_all;
 use o2_enterprise::enterprise::alerts::incident_map::{
     flows::{FLOW_STREAM, FLOWS_MAX, Flows, parse_flows, q_flows},
     kube::{
-        NodeKey, PodKey, UNHEALTHY_POD_STREAMS, UNHEALTHY_PODS_MAX, UnhealthyNodes, UnhealthyPods,
-        WorkloadKey, WorkloadName, instant_rows, parse_unhealthy_nodes, parse_unhealthy_pods,
-        q_unhealthy_nodes, q_unhealthy_pods,
+        NODE_CONDITION_STREAM, NodeKey, PodKey, UNHEALTHY_NODES_MAX, UNHEALTHY_POD_STREAMS,
+        UNHEALTHY_PODS_MAX, UnhealthyNodes, UnhealthyPods, WorkloadKey, WorkloadName, instant_rows,
+        parse_unhealthy_nodes, parse_unhealthy_pods, q_unhealthy_nodes, q_unhealthy_pods,
     },
     kube_facts::{KubeFound, PodAsk},
     pods::{
@@ -160,7 +160,19 @@ async fn read_unhealthy_pods(scope: &ReadScope<'_>) -> Result<UnhealthyPods, Str
 }
 
 async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, String> {
-    let rows = instant(scope, &q_unhealthy_nodes(health_secs(scope))).await?;
+    gate(scope)?;
+    let has = within(columns_of(
+        scope.org,
+        NODE_CONDITION_STREAM,
+        StreamType::Metrics,
+    ))
+    .await
+    .map_err(|e| format!("kubernetes schemas: {e}"))?;
+    let Some(sql) = q_unhealthy_nodes(has) else {
+        return Ok(parse_unhealthy_nodes(&[]));
+    };
+    let query = (sql, health_secs(scope));
+    let rows = sql_rows(scope, query, UNHEALTHY_NODES_MAX + 1).await?;
     Ok(parse_unhealthy_nodes(&rows))
 }
 
@@ -504,9 +516,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_org_without_the_health_streams_has_no_unhealthy_pod_and_the_read_is_whole() {
+    async fn an_org_without_the_health_streams_has_nothing_unhealthy_and_both_reads_are_whole() {
         let mut cached = STREAM_SCHEMAS_LATEST.write().await;
-        for stream in UNHEALTHY_POD_STREAMS {
+        for stream in UNHEALTHY_POD_STREAMS.iter().chain(&[NODE_CONDITION_STREAM]) {
             let key = format!("no-kube/metrics/{stream}");
             insert_latest(&mut cached, key, SchemaCache::new(Schema::empty()));
         }
@@ -516,6 +528,8 @@ mod tests {
         scope.org = "no-kube";
         let found = read_unhealthy_pods(&scope).await.unwrap();
         assert!(found.pods.is_empty() && found.complete);
+        let found = read_unhealthy_nodes(&scope).await.unwrap();
+        assert!(found.nodes.is_empty() && found.complete);
     }
 
     #[tokio::test]
