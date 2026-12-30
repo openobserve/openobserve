@@ -267,6 +267,16 @@ describe("ThreadView with many turns", () => {
     });
   });
 
+  it("names each trace's first turn by its number in the session", () => {
+    const spans = [llm("t1", "a", 0), llm("t1", "b", 10), llm("t2", "c", 20)];
+    show(spans, { turnNumbers: new Map([["t2", 7]]) });
+    expect(wrapper.findAll(".thread-turn").map((turn) => turn.attributes("id"))).toEqual([
+      undefined,
+      undefined,
+      "pretty-turn-7",
+    ]);
+  });
+
   it("fills every turn before the browser prints", async () => {
     show(longThread());
     window.dispatchEvent(new Event("beforeprint"));

@@ -18,6 +18,7 @@ import { orgKey } from "@/composables/query/keys";
 /** Keys only, so another domain can drop this scope without importing this domain's transport (no import cycle). */
 export const genAiAgentKeys = {
   all: (org: string) => orgKey(org, "genAiAgents"),
+  mapping: (org: string) => orgKey(org, "genAiAgents", "mapping"),
   /** Callers pass an already-quantized range: a relative window re-anchors to `now` on every mount and would never hit. */
   agents: (org: string, start: number, end: number) =>
     orgKey(org, "genAiAgents", "list", `${start}-${end}`),

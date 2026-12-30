@@ -16,10 +16,19 @@
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import genAiAgentMappingService, {
   type GenAiAgentListResponse,
+  type GenAiAgentMappingConfig,
 } from "./gen-ai-agent-mapping.service";
 import { genAiAgentKeys } from "./gen-ai-agent-mapping.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { quantizeRange } from "@/composables/query/queryClient";
+
+/** The org's saved mapping. A save drops it through `genAiAgentKeys.all`. */
+export const genAiAgentMappingQuery = (org: string) =>
+  queryOptions({
+    queryKey: genAiAgentKeys.mapping(org),
+    queryFn: (): Promise<GenAiAgentMappingConfig> => genAiAgentMappingService.get(org),
+    staleTime: MEDIUM_STALE_TIME,
+  });
 
 /** Keyed on a quantized window: callers derive their range from `Date.now()`, so raw anchors would fork the entry on every visit and never hit. */
 export const genAiAgentsQuery = (org: string, startTime: number, endTime: number) => {

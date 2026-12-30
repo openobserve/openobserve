@@ -593,7 +593,7 @@ describe("ThreadView", () => {
       await viewBtn.trigger("click");
       const emitted = wrapper.emitted("span-selected");
       expect(emitted).toBeTruthy();
-      expect(emitted![0]).toEqual(["tool-xyz"]);
+      expect(emitted![0]).toEqual(["tool-xyz", "trace-001"]);
     });
 
     it("marks a failed call with a red name and an Error tag, then error type, arguments, result", () => {
@@ -800,7 +800,7 @@ describe("ThreadView", () => {
       await viewBtn.trigger("click");
       const emitted = wrapper.emitted("span-selected");
       expect(emitted).toBeTruthy();
-      expect(emitted![0]).toEqual(["llm-abc"]);
+      expect(emitted![0]).toEqual(["llm-abc", "trace-001"]);
     });
 
     it("should render the turn footer for each LLM turn", () => {

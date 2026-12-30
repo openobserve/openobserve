@@ -14,7 +14,15 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /** A search that ended partial or with a function or query error, raised where a caller asked for every row. */
-export class IncompleteSearchError extends Error {}
+export class IncompleteSearchError extends Error {
+  constructor(
+    message?: string,
+    /** The rows that did arrive, for callers that show them next to the failure. */
+    readonly rows: Record<string, unknown>[] = [],
+  ) {
+    super(message);
+  }
+}
 
 /** True when a search answer, one-shot or streamed, is partial or carries a function or query error. */
 export function searchFailed(body: Record<string, unknown> | undefined): boolean {
