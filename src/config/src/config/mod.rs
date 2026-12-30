@@ -2720,6 +2720,15 @@ pub struct Common {
     pub telemetry_url: String,
     #[env_config(name = "ZO_TELEMETRY_HEARTBEAT", default = 1800)] // seconds
     pub telemetry_heartbeat: i64,
+    #[env_config(name = "ZO_UPDATE_CHECK_ENABLED", default = true)]
+    pub update_check_enabled: bool,
+    #[env_config(
+        name = "ZO_UPDATE_CHECK_URL",
+        default = "https://api.github.com/repos/openobserve/openobserve/releases/latest"
+    )]
+    pub update_check_url: String,
+    #[env_config(name = "ZO_UPDATE_CHECK_INTERVAL_SECS", default = 86400)]
+    pub update_check_interval_secs: u64,
     #[env_config(name = "ZO_KEYEVENT_TELEMETRY_URL", default = "")]
     pub keyevent_telemetry_url: String,
     #[env_config(name = "ZO_PROMETHEUS_ENABLED", default = true)]

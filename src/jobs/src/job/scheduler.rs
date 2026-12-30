@@ -61,6 +61,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
     }
 
     tokio::task::spawn(run_schedule_jobs());
+    tokio::task::spawn(super::release_check::run());
     spawn_pausable_job!(
         "scheduler_watch_timeout",
         get_config().limit.scheduler_watch_interval,
