@@ -71,7 +71,6 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { getIntlLocale } from "@/locales";
 import type { IncidentAlert, IncidentWithAlerts } from "@/services/incidents";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { ackShortName } from "@/utils/alerts/ackState";
 import { SYSTEM_ACTOR } from "@/utils/downtimes/quickMute";
 import { incidentCluster } from "@/utils/incidents/incidentTarget";
 import {
@@ -81,6 +80,7 @@ import {
   unfoldDuration,
 } from "@/utils/incidents/incidentUnfold";
 import type { IncidentLiveView } from "../composables/useIncidentLive";
+import { usePersonName } from "../composables/usePersonName";
 
 interface Fact {
   id: string;
@@ -97,8 +97,7 @@ const props = defineProps<{
 const { t } = useI18nTyped();
 const store = useStore();
 
-const nameOf = (email: string) =>
-  email === store.state.userInfo?.email ? t("oncall.onCallYou") : raw(ackShortName(email));
+const nameOf = usePersonName();
 
 const openFacts = (): Fact[] => {
   const { incident, live } = props;
@@ -130,7 +129,7 @@ const resolvedText = (at: number): I18nText => {
   if (by === SYSTEM_ACTOR) return t("alerts.incidents.v8.header.resolvedAutomatically", { time });
   if (by === store.state.userInfo?.email)
     return t("alerts.incidents.v8.header.resolvedByYou", { time });
-  return t("alerts.incidents.v8.header.resolvedByPerson", { who: ackShortName(by), time });
+  return t("alerts.incidents.v8.header.resolvedByPerson", { who: nameOf(by), time });
 };
 
 const resolvedFacts = (): Fact[] => {

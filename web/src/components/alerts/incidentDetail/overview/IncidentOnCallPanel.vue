@@ -61,7 +61,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex min-w-0 flex-col items-start gap-1">
           <dt class="text-text-secondary text-xs">{{ t("alerts.incidents.onCallAckedBy") }}</dt>
           <dd class="max-w-full min-w-0">
-            <OUserCell v-if="response.acked_by" :value="response.acked_by" />
+            <OUserCell
+              v-if="response.acked_by"
+              :value="response.acked_by"
+              :name="nameOf(response.acked_by)"
+            />
             <span v-else class="text-status-warning-text text-sm">{{
               t("alerts.incidents.onCallUnanswered")
             }}</span>
@@ -143,6 +147,7 @@ import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { IncidentOnCallView } from "../composables/useIncidentOnCall";
 import OverviewCard from "./OverviewCard.vue";
@@ -151,6 +156,7 @@ import OverviewRetry from "./OverviewRetry.vue";
 const props = defineProps<{ onCall: IncidentOnCallView }>();
 
 const { t } = useI18nTyped();
+const { nameOf } = useOrgUserNames();
 const store = useStore();
 
 const response = computed(() => props.onCall.response);

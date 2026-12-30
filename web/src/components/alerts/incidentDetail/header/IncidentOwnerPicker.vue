@@ -23,9 +23,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         icon-left="person"
         icon-right="expand-more"
         :disabled="updating"
+        :aria-label="triggerLabel"
         data-test="incident-owner-btn"
       >
-        <span class="inline-block max-w-32 truncate align-bottom">{{ triggerLabel }}</span>
+        <span class="inline-block max-w-32 truncate align-bottom">{{ shortLabel }}</span>
         <OTooltip :content="ownerTooltip" />
       </OButton>
     </template>
@@ -134,9 +135,10 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { orgUsersQuery } from "@/services/users.queries";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { ackShortName } from "@/utils/alerts/ackState";
+import { usePersonName } from "../composables/usePersonName";
 import { findPeople, orgPeople } from "./ownerPeople";
 
 /** Fewer people than this are read faster than searched. */
@@ -158,6 +160,8 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 const me = computed<string>(() => store.state.userInfo?.email ?? "");
+const personName = usePersonName();
+const { isMobile } = useBreakpoint();
 
 const open = ref(false);
 const search = ref("");
@@ -179,9 +183,12 @@ const note = computed(() => {
 
 const triggerLabel = computed(() => {
   if (!props.owner) return t("alerts.incidents.v8.header.noOwner");
-  const owner = props.owner === me.value ? t("oncall.onCallYou") : raw(ackShortName(props.owner));
-  return t("alerts.incidents.v8.header.ownerIs", { owner });
+  return t("alerts.incidents.v8.header.ownerIs", { owner: personName(props.owner) });
 });
+/** A phone has no room for the word "Owner" beside the other buttons. */
+const shortLabel = computed(() =>
+  props.owner && isMobile.value ? personName(props.owner) : triggerLabel.value,
+);
 const ownerTooltip = computed(() =>
   props.owner && props.owner !== me.value
     ? raw(`${t("alerts.incidents.v8.header.changeOwner")} · ${props.owner}`)

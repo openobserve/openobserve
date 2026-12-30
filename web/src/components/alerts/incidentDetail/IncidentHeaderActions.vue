@@ -111,8 +111,8 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { IncidentResolution, IncidentWithAlerts } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
-import { ackShortName } from "@/utils/alerts/ackState";
 import { SYSTEM_ACTOR } from "@/utils/downtimes/quickMute";
+import { usePersonName } from "./composables/usePersonName";
 import { isSecurityCase, suggestedResolveCause } from "./header/incidentHeader";
 import IncidentMoreMenu from "./header/IncidentMoreMenu.vue";
 import IncidentOwnerPicker from "./header/IncidentOwnerPicker.vue";
@@ -153,6 +153,7 @@ const { t } = useI18nTyped();
 const store = useStore();
 const router = useRouter();
 const { isMobile, xl2Up } = useBreakpoint();
+const personName = usePersonName();
 
 const resolved = computed(() => props.incident.status === "resolved");
 const showThread = computed(
@@ -195,7 +196,7 @@ watch(resolved, (isResolved) => {
     variant: "info",
     message:
       by && by !== SYSTEM_ACTOR
-        ? t("alerts.incidents.v8.header.alreadyResolvedBy", { who: ackShortName(by) })
+        ? t("alerts.incidents.v8.header.alreadyResolvedBy", { who: personName(by) })
         : t("alerts.incidents.v8.header.alreadyResolved"),
   });
 });

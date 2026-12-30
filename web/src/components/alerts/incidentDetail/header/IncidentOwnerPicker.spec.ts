@@ -62,15 +62,21 @@ describe("IncidentOwnerPicker", () => {
     document.body.innerHTML = "";
   });
 
-  it("reads the people only when the menu opens", async () => {
-    vi.mocked(users.orgUsers).mockResolvedValue(axiosReply({ data: [] }));
+  it("reads the people once, for the owner's name and for the menu", async () => {
+    vi.mocked(users.orgUsers).mockResolvedValue(axiosReply({ data: [zoe] }));
     wrapper = mount(IncidentOwnerPicker, {
       props: { orgId: "default", owner: "", updating: false },
       global: { plugins: [i18n, store] },
     });
     await flushPromises();
-    expect(users.orgUsers).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain("No owner");
+    await wrapper.setProps({ owner: "zoe@example.com" });
+    expect(wrapper.text()).toContain("Owner: Zoe Lin");
+    await wrapper.setProps({ owner: "gone@example.com" });
+    expect(wrapper.text()).toContain("Owner: gone");
+    await wrapper.find('[data-test="incident-owner-btn"]').trigger("click");
+    await flushPromises();
+    expect(users.orgUsers).toHaveBeenCalledTimes(1);
   });
 
   it("offers the viewer first, then the others", async () => {
@@ -94,7 +100,7 @@ describe("IncidentOwnerPicker", () => {
 
   it("removes the owner, and writes nothing when the same person is picked again", async () => {
     await openPicker([zoe], "zoe@example.com");
-    expect(wrapper.text()).toContain("Owner: zoe");
+    expect(wrapper.text()).toContain("Owner: Zoe Lin");
     const person = byTest("incident-owner-person-zoe@example.com")!;
     expect(person.getAttribute("aria-checked")).toBe("true");
     person.click();
