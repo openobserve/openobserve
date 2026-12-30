@@ -72,16 +72,17 @@
 
       <!-- Data type -->
       <div class="mb-2.5">
-        <label
+        <div
           class="o-input-label text-compact text-input-label-text mb-1 flex items-center leading-tight font-medium"
         >
           {{ t("onlineEvals.scoreConfig.dataTypeLabel")
           }}<span v-if="mode === 'create'" class="select-none" aria-hidden="true">&nbsp;*</span>
-        </label>
+        </div>
         <!-- Radio cards reuse ORadio inside ORadioGroup. `dataType` is a bespoke
              card-grid discriminator (not an OForm* input) → bridged into the one
              form via setFieldValue and read back through formValues. -->
         <ORadioGroup
+          :label="t('onlineEvals.scoreConfig.dataTypeLabel')"
           :model-value="formValues.dataType"
           :disabled="mode === 'edit'"
           orientation="horizontal"
@@ -96,7 +97,7 @@
           <div
             v-for="type in DATA_TYPES"
             :key="type"
-            class="sc-dtype-radio rounded-default min-w-0 flex-1 border transition-[border-color,background] duration-120"
+            class="sc-dtype-radio rounded-default min-w-0 flex-1 border transition-[border-color,background] duration-120 max-md:basis-full"
             :class="[
               formValues.dataType === type
                 ? 'border-accent bg-card-bg-tint'
@@ -125,11 +126,11 @@
 
       <!-- Numeric range -->
       <div v-if="formValues.dataType === 'numeric'" class="mb-2.5">
-        <label
+        <div
           class="o-input-label text-compact text-input-label-text mb-1 flex items-center leading-tight font-medium"
         >
           {{ t("onlineEvals.scoreConfig.numericRangeLabel") }}
-        </label>
+        </div>
         <div class="flex items-center gap-2.5">
           <span class="text-text-secondary text-2xs">{{
             t("onlineEvals.scoreConfig.minLabel")
@@ -139,6 +140,7 @@
             type="number"
             size="sm"
             field-width="xs"
+            class="max-md:min-w-0 max-md:flex-1"
             data-test="score-config-min-input"
           />
           <span class="text-text-secondary text-2xs">{{
@@ -149,6 +151,7 @@
             type="number"
             size="sm"
             field-width="xs"
+            class="max-md:min-w-0 max-md:flex-1"
             data-test="score-config-max-input"
           />
         </div>
@@ -156,14 +159,16 @@
 
       <!-- Categories -->
       <div v-if="formValues.dataType === 'categorical'" class="mb-2.5">
-        <label
+        <div
+          :id="categoriesLabelId"
           class="o-input-label text-compact text-input-label-text mb-1 flex items-center leading-tight font-medium"
         >
           {{ t("onlineEvals.scoreConfig.categoriesLabel") }}
-        </label>
+        </div>
         <!-- Categories are a `string[]` OForm field — OFormTagInput binds it by
              name (read/write through the form; no manual setFieldValue bridge). -->
         <OFormTagInput
+          :aria-labelledby="categoriesLabelId"
           name="categories"
           :placeholder="t('onlineEvals.scoreConfig.addCategoryPlaceholder')"
           data-test="score-config-categories-input"
@@ -384,7 +389,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OFormTagInput from "@/lib/forms/TagInput/OFormTagInput.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -418,6 +423,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const categoriesLabelId = useId();
 const saveScoreConfig = useMutation(() => saveScoreConfigMutation(props.orgId));
 
 // Drawer open state — starts open (parent mounts this only when creating/editing

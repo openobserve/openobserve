@@ -18,7 +18,7 @@ const ENGINE_TIMEOUT_MS = 45 * 60 * 1000;
 const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
 // The engine files the fingerprint stands for: the commit names them only while they are exactly as committed. That includes the trusted
 // skill references sanitize copies into the review's tree, which the model reads.
-const ENGINE_PATHS = ["scripts/ai-review", "opencode.jsonc", "opencode.ci.jsonc", "AGENTS.md", ...CONTEXT_SOURCES.map(source => source.from)];
+const ENGINE_PATHS = ["scripts/ai-review", "opencode.jsonc", "opencode.ci.jsonc", "AGENTS.md", ".agents/rules", ...CONTEXT_SOURCES.map(source => source.from)];
 
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;

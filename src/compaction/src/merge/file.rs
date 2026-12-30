@@ -45,6 +45,15 @@ use search::{
 use tantivy_utils::index_builder::{TantivyIndexOptions, create_tantivy_index};
 use tokio::sync::Semaphore;
 
+// A rewrite must never move customer data to node storage, even for a mixed batch.
+fn required_merge_account(org_id: &str, inputs: &[FileKey]) -> Option<String> {
+    let account = storage::org_account(org_id);
+    inputs
+        .iter()
+        .any(|file| file.account == account)
+        .then_some(account)
+}
+
 /// Returns the new files and the files to retire: the merged inputs plus those whose blob is gone.
 pub async fn merge_files(
     thread_id: usize,
@@ -267,11 +276,15 @@ pub async fn merge_files(
             "merge_parquet_files error: produced no files"
         ));
     }
+    let required_account = required_merge_account(org_id, &merged_files);
     let mut new_files = Vec::with_capacity(outputs.len());
     for file in outputs {
         let id = ider::generate_file_name();
         let new_file_key = format!("{prefix}/{}", file.file_name(&id, file_format));
-        let account = storage::get_account(org_id, &new_file_key).unwrap_or_default();
+        let account = required_account
+            .clone()
+            .or_else(|| storage::get_account(org_id, &new_file_key))
+            .unwrap_or_default();
         let cache_locally = cfg.cache_latest_files.enabled
             && cfg.cache_latest_files.cache_parquet
             && cfg.cache_latest_files.download_from_node;
@@ -490,6 +503,30 @@ mod tests {
     use super::*;
 
     const PLANNED_SIZE: usize = 1024;
+
+    #[test]
+    fn customer_inputs_pin_all_merge_outputs_during_fallback() {
+        let org = "merge_byob";
+        let account = storage::org_account(org);
+        let file = |name: &str| {
+            FileKey::new(
+                0,
+                name.to_owned(),
+                "file.parquet".into(),
+                FileMeta::default(),
+                false,
+            )
+        };
+        assert_eq!(required_merge_account(org, &[file(""), file("node")]), None);
+        assert_eq!(
+            required_merge_account(org, &[file(&account)]),
+            Some(account.clone())
+        );
+        assert_eq!(
+            required_merge_account(org, &[file("node"), file(&account)]),
+            Some(account)
+        );
+    }
 
     async fn produced_indexed_output(format: FileFormat) -> MergedFile {
         produced_metrics_output(format, "block").await

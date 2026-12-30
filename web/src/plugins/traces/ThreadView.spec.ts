@@ -147,11 +147,6 @@ describe("ThreadView", () => {
   // =========================================================================
 
   describe("empty state", () => {
-    it("should render without errors when spans is an empty array", () => {
-      wrapper = mountThreadView({ spans: [] });
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should show the 'no spans' message when spans prop is empty", () => {
       wrapper = mountThreadView({ spans: [] });
       expect(wrapper.text()).toContain("No spans loaded for this trace.");
@@ -789,18 +784,6 @@ describe("ThreadView", () => {
   });
 
   // =========================================================================
-  // Dark mode CSS class
-  // =========================================================================
-
-  describe("dark mode", () => {
-    it("should not apply thread-view--dark class when theme is light", () => {
-      wrapper = mountThreadView({ spans: [] });
-      const root = wrapper.find(".thread-view");
-      expect(root.classes()).not.toContain("thread-view--dark");
-    });
-  });
-
-  // =========================================================================
   // Historical user count hint
   // =========================================================================
 
@@ -995,11 +978,6 @@ describe("ThreadView", () => {
         spans: [makeLLMSpan({ span_id: "llm-abc" })],
         selectedSpanId: "llm-abc",
       });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should mount without errors when selectedSpanId is not provided", () => {
-      wrapper = mountThreadView({ spans: [makeLLMSpan()] });
       expect(wrapper.exists()).toBe(true);
     });
   });

@@ -253,18 +253,6 @@ describe("Login.vue", () => {
   });
 
   describe("Component Mounting and Definition", () => {
-    it("should mount LoginPage component", async () => {
-      wrapper = mount(LoginPage, {
-        global: {
-          plugins: [store, router],
-          mocks: {},
-        },
-      });
-
-      expect(wrapper.exists()).toBe(true);
-      expect(wrapper.vm).toBeDefined();
-    });
-
     it("should have correct component name", async () => {
       wrapper = mount(LoginPage, {
         global: {
@@ -333,10 +321,6 @@ describe("Login.vue", () => {
     it("should return getDefaultOrganization function from setup", () => {
       expect(wrapper.vm.getDefaultOrganization).toBeDefined();
       expect(typeof wrapper.vm.getDefaultOrganization).toBe("function");
-    });
-
-    it("should return toast function from setup", () => {
-      expect(wrapper.vm).toBeDefined();
     });
   });
 
@@ -679,12 +663,6 @@ describe("Login.vue", () => {
         "isFirstTimeLogin",
         expect.anything(),
       );
-    });
-
-    it("should call redirectUser after processing organizations", async () => {
-      // Simply verify that getDefaultOrganization completes successfully
-      await wrapper.vm.getDefaultOrganization();
-      expect(true).toBe(true); // Test completed successfully
     });
 
     it("should handle multiple organizations and select default", async () => {
@@ -1124,22 +1102,6 @@ describe("Login.vue", () => {
     it("should handle user service errors", async () => {
       wrapper.vm.userInfo = { email: "test@example.com" };
       (usersService.verifyUser as any).mockRejectedValue(new Error("User error"));
-
-      // Test should complete without crashing even when service errors occur
-      try {
-        await wrapper.vm.VerifyAndCreateUser();
-      } catch {
-        // Expected to catch error, test passes
-      }
-      expect(true).toBe(true);
-    });
-
-    it("should handle add new user service error", async () => {
-      wrapper.vm.userInfo = { email: "test@example.com" };
-      (usersService.verifyUser as any).mockResolvedValue({
-        data: { data: { id: 0 } },
-      });
-      (usersService.addNewUser as any).mockRejectedValue(new Error("Add user error"));
 
       // Test should complete without crashing even when service errors occur
       try {

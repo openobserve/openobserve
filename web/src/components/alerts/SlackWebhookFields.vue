@@ -45,12 +45,6 @@ watch(
   },
   { immediate: true },
 );
-
-const focusWebhook = (): void => {
-  root.value?.querySelector<HTMLInputElement>("input")?.focus();
-};
-
-defineExpose({ focusWebhook });
 </script>
 
 <template>

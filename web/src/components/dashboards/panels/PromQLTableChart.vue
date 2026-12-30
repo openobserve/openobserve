@@ -233,10 +233,6 @@ export default defineComponent({
       return filtered;
     });
 
-    const pagination = ref({
-      rowsPerPage: 0, // 0 = show all rows (like SQL table)
-    });
-
     // Watch for data changes and set default legend only if not already set or legend options changed
     watch(
       () => props.data,
@@ -285,7 +281,6 @@ export default defineComponent({
       rowKeyFields,
       tableRows,
       filteredTableRows,
-      pagination,
       selectedLegend,
       legendOptions,
       showLegendFooter,

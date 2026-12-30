@@ -149,11 +149,6 @@ describe("HomeView.vue", () => {
   // ── Component Initialization ─────────────────────────────────────────────
 
   describe("Component Initialization", () => {
-    it("should render the component successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("PageHome");

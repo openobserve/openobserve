@@ -24,6 +24,7 @@ import type { TranslateFn } from "@/types/i18n";
 import { useTextHighlighter, scopeHighlightQuery } from "@/composables/useTextHighlighter";
 import { getThemeColors } from "@/utils/logs/keyValueParser";
 import { escapeHtml } from "@/utils/html";
+import { ANSI_FG_CLASSES, ESC, logLineBody, parseAnsi } from "@/utils/logs/ansi";
 import { ref, watch, onBeforeUnmount, getCurrentInstance } from "vue";
 import { useTheme } from "@/composables/useTheme";
 
@@ -84,6 +85,7 @@ export function useLogsHighlighter(t: TranslateFn) {
     queryString: string = "",
     chunkSize: number = 50,
     selectedStreamFtsKeys: string[] = [],
+    bodyAsLine: boolean = false,
   ): Promise<{ [key: string]: string }> {
     // Abort any previous processing before starting new one
     cleanup();
@@ -131,6 +133,18 @@ export function useLogsHighlighter(t: TranslateFn) {
           const cacheKey = `${columns[columnIndex].id}_${rowIndex}`;
 
           if (processedResults.value[cacheKey]) continue;
+
+          const body = bodyAsLine && columns[columnIndex].id === "source" ? logLineBody(hit) : null;
+          if (body !== null) {
+            batchUpdates[cacheKey] = colorizedJson({
+              data: body,
+              simpleMode: false,
+              showBraces: false,
+              showQuotes: false,
+              queryString: scopeHighlightQuery(queryString, "body"),
+            });
+            continue;
+          }
 
           // Process the hit data
           const processedHtml = colorizedJson({
@@ -353,11 +367,16 @@ export function useLogsHighlighter(t: TranslateFn) {
     if (estimatedSize > 50000) {
       const truncatedStr = truncateLargeContent(data, 50000);
       // After truncation, skip highlighting and use simple display
+      if (typeof data === "string" && data.includes(ESC)) return ansiHighlight(truncatedStr, "");
       return `<span class="log-string">${escapeHtml(truncatedStr)}</span>`;
     }
 
     // If skipping highlighting, use basic colorization without search highlighting
     const effectiveQueryString = skipHighlighting ? "" : queryString;
+
+    if (typeof data === "string" && data.includes(ESC)) {
+      return ansiHighlight(data, effectiveQueryString);
+    }
 
     // Simple mode: only highlighting, no semantic colorization
     if (simpleMode) {
@@ -418,7 +437,7 @@ export function useLogsHighlighter(t: TranslateFn) {
     // Handle complex objects with full JSON colorization
     //this is for objects and arrays if any
     try {
-      return colorizeObjectWithClasses(data, showBraces, showQuotes, effectiveQueryString);
+      return colorizeObjectWithClasses(data, showBraces, showQuotes, effectiveQueryString, true);
     } catch (error) {
       return escapeHtml(JSON.stringify(data));
     }
@@ -441,6 +460,22 @@ export function useLogsHighlighter(t: TranslateFn) {
         } else {
           return escapeHtml(part.text);
         }
+      })
+      .join("");
+  }
+
+  // Output goes to v-html: every segment's text must pass through simpleHighlight's escaping.
+  function ansiHighlight(text: string, queryString: string): string {
+    return parseAnsi(text)
+      .map((segment) => {
+        const classes = [
+          segment.fg === null ? "" : ANSI_FG_CLASSES[segment.fg],
+          segment.bold ? "font-bold" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const html = simpleHighlight(segment.text, queryString);
+        return classes ? `<span class="${classes}">${html}</span>` : html;
       })
       .join("");
   }
@@ -584,6 +619,7 @@ export function useLogsHighlighter(t: TranslateFn) {
     showBraces = true,
     showQuotes = false,
     queryString = "",
+    renderAnsi = false,
   ): string {
     const parts: string[] = [];
 
@@ -619,6 +655,9 @@ export function useLogsHighlighter(t: TranslateFn) {
       } else if (typeof value === "number") {
         const numType = String(value).length >= 13 ? "timestamp" : "number";
         parts.push(createStyledSpanWithClasses(String(value), numType, queryString, false));
+      } else if (renderAnsi && typeof value === "string" && value.includes(ESC)) {
+        const quote = showQuotes ? '<span class="log-string">"</span>' : "";
+        parts.push(`${quote}${ansiHighlight(value, queryString)}${quote}`);
       } else if (typeof value === "string") {
         // STRING VALUES: Detect semantic type and use appropriate class
         if (isLogLineWithMixedContent(value)) {
@@ -741,95 +780,8 @@ export function useLogsHighlighter(t: TranslateFn) {
     }
   }
 
-  /**
-   * Progressive rendering for very large logs in expanded/detail views
-   * Renders field-by-field to avoid UI freeze
-   * Returns a ref that updates incrementally
-   */
-  async function colorizeJsonProgressive(
-    data: any,
-    isDarkTheme: boolean,
-    showBraces: boolean = true,
-    showQuotes: boolean = false,
-    queryString: string = "",
-    onChunk?: (html: string) => void, // Callback for each chunk
-  ): Promise<string> {
-    if (data === null || data === undefined) {
-      return "";
-    }
-
-    // For non-objects, use regular colorization
-    if (typeof data !== "object") {
-      return colorizeJson(data, isDarkTheme, showBraces, showQuotes, queryString, false, true);
-    }
-
-    const currentColors = getThemeColors(isDarkTheme);
-    const keys = Object.keys(data);
-    let result = showBraces ? "{" : "";
-
-    // Process fields in chunks of 10 to avoid blocking
-    const chunkSize = 10;
-    for (let i = 0; i < keys.length; i += chunkSize) {
-      const chunkKeys = keys.slice(i, Math.min(i + chunkSize, keys.length));
-      let chunkHtml = "";
-
-      for (const key of chunkKeys) {
-        const value = data[key];
-
-        // Add key
-        chunkHtml += `<span style="color: ${currentColors.key}">${showQuotes ? '"' : ""}${escapeHtml(key)}${showQuotes ? '"' : ""}</span>: `;
-
-        // Add value (truncate individual fields if >100KB)
-        let processedValue = value;
-        if (typeof value === "string" && value.length > 100000) {
-          processedValue =
-            value.substring(0, 100000) + t("search.fieldTruncated", { size: value.length });
-        } else if (typeof value === "object" && value !== null) {
-          const valueStr = JSON.stringify(value);
-          if (valueStr.length > 100000) {
-            processedValue =
-              valueStr.substring(0, 100000) + t("search.fieldTruncated", { size: valueStr.length });
-          }
-        }
-
-        // Colorize the value (without highlighting for performance)
-        const colorizedValue = colorizeJson(
-          processedValue,
-          isDarkTheme,
-          showBraces,
-          showQuotes,
-          "",
-          false,
-          true,
-        );
-        chunkHtml += colorizedValue;
-
-        // Add comma if not last
-        if (key !== keys[keys.length - 1]) {
-          chunkHtml += ", ";
-        }
-      }
-
-      result += chunkHtml;
-
-      // Call callback with current result if provided
-      if (onChunk) {
-        onChunk(result + (showBraces ? "}" : ""));
-      }
-
-      // Yield to event loop every chunk
-      if (i + chunkSize < keys.length) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    }
-
-    result += showBraces ? "}" : "";
-    return result;
-  }
-
   return {
     colorizeJson,
-    colorizeJsonProgressive, // Progressive rendering function
     simpleHighlight,
     createStyledSpan,
     createStyledSpanWithClasses,

@@ -7,6 +7,7 @@ import { ingestBase } from '../../utils/ingest-url.js';
 // Fixed testLogger path - updated to use correct relative path
 const testLogger = require('../../utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, refreshCloudConfig } = require('../../utils/cloud-auth.js');
+const metricsIngestion = require('../../utils/metrics-ingestion.js');
 
 // Rows are stamped at ingest time, so re-post after 8 minutes to keep data inside a panel's default 15-minute range.
 const ingestedStreams = new Map();
@@ -430,6 +431,46 @@ export const ingestionForTrellisYAxis = async (page, streamName = TRELLIS_Y_AXIS
   }
   testLogger.info("Trellis Y-axis data ingested", { streamName, records: records.length });
   return await fetchResponse.json();
+};
+
+const MAP_REGION_ROWS = ["United States", "united states", "USA", "UK", "Ivory Coast", "BRAZIL"];
+// Country codes match only in upper case, so "in" is an ordinary word and not India.
+export const MAP_UNKNOWN_REGIONS = ["Atlantis", "in", "us-east-1"];
+
+/** Seeds one log row per country spelling, plus names that match no country. */
+export const ingestionForMapRegions = async (page, streamName) => {
+  const records = [...MAP_REGION_ROWS, ...MAP_UNKNOWN_REGIONS].map((country) => ({ country, hits: 1 }));
+  const fetchResponse = await postWithRetry(page, streamName, records, "Map regions ingestion");
+  if (!fetchResponse.ok) {
+    const body = await fetchResponse.text().catch(() => "");
+    throw new Error(`HTTP error! status: ${fetchResponse.status}, response: ${body.slice(0, 200)}`);
+  }
+  testLogger.info("Map regions ingested", { streamName, records: records.length });
+};
+
+/** Seeds a gauge with two known countries, one unknown name and one series without a country label. */
+export const ingestionForMapMetric = async (page, metricName) => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const records = [{ country: "USA" }, { country: "Brazil" }, { country: "Atlantis" }, {}].flatMap(
+    (labels, index) =>
+      [0, 30, 60].map((age) => ({
+        __name__: metricName,
+        __type__: "gauge",
+        host: `host-${index}`,
+        ...labels,
+        _timestamp: nowSec - age,
+        value: (index + 1) * 10,
+      })),
+  );
+  const fetchResponse = await postWithRetry(page, "ingest/metrics", records, "Map metric ingestion");
+  if (!fetchResponse.ok) {
+    const body = await fetchResponse.text().catch(() => "");
+    throw new Error(`HTTP error! status: ${fetchResponse.status}, response: ${body.slice(0, 200)}`);
+  }
+  if (!(await metricsIngestion.waitForMetricQueryable(metricName))) {
+    throw new Error(`Metric "${metricName}" was ingested but never became queryable`);
+  }
+  testLogger.info("Map metric ingested", { metricName, records: records.length });
 };
 
 // Export only the required functions

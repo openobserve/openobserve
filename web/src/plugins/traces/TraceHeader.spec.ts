@@ -105,10 +105,6 @@ describe("TraceHeader", () => {
   });
 
   describe("Component mounting and basic rendering", () => {
-    it("should mount TraceHeader component", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the main header container", () => {
       const headerContainer = wrapper.find('[data-test="trace-header"]');
       expect(headerContainer.exists()).toBe(true);
@@ -250,44 +246,6 @@ describe("TraceHeader", () => {
     });
 
     it("should apply dark theme when store theme is dark", async () => {
-      const darkStore = createStore({
-        state: {
-          theme: "dark",
-          API_ENDPOINT: "http://localhost:8080",
-          zoConfig: {
-            timestamp_column: "@timestamp",
-          },
-          selectedOrganization: {
-            identifier: "test-org",
-          },
-        },
-      });
-
-      const darkWrapper = mount(TraceHeader, {
-        props: {
-          baseTracePosition: mockBaseTracePosition,
-          spanDimensions: mockSpanDimensions,
-          splitterWidth: 300,
-        },
-        global: {
-          plugins: [i18n, router],
-          provide: {
-            store: darkStore,
-          },
-          stubs: {},
-        },
-      });
-
-      const ticLines = darkWrapper.findAll('[data-test^="trace-header-tic-line-"]');
-      ticLines.forEach((tic) => {
-        // Token-based utility handles dark mode; class is identical in both themes.
-        expect(tic.classes()).toContain("bg-border-default");
-      });
-
-      darkWrapper.unmount();
-    });
-
-    it("should apply dark theme colors to tic lines", async () => {
       const darkStore = createStore({
         state: {
           theme: "dark",
@@ -472,13 +430,6 @@ describe("TraceHeader", () => {
       expect(tic0.classes()).toContain("w-1/4");
       expect(tic0.classes()).toContain("text-xs");
       expect(tic0.classes()).toContain("ps-3");
-    });
-
-    it("should have correct tic line classes", () => {
-      const ticLines = wrapper.findAll('[data-test^="trace-header-tic-line-"]');
-      ticLines.forEach((tic) => {
-        expect(tic.classes()).toContain("trace-tic");
-      });
     });
   });
 

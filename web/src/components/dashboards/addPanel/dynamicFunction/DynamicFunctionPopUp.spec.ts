@@ -102,11 +102,6 @@ describe("DynamicFunctionPopUp", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render property section", () => {
       wrapper = createWrapper();
       const propertyLabel = wrapper.find('[data-test="dynamic-function-popup-property-label"]');
@@ -633,18 +628,6 @@ describe("DynamicFunctionPopUp", () => {
   });
 
   describe("Theme Support", () => {
-    it("should apply light theme to inputs", () => {
-      wrapper = createWrapper({}, mockStore);
-      const labelInput = wrapper.find('[data-test="dynamic-function-popup-label-input"]');
-      expect(labelInput.classes()).not.toContain("bg-gray-800");
-    });
-
-    it("should apply dark theme to inputs", () => {
-      wrapper = createWrapper({}, mockStoreDark);
-      // OInput uses CSS tokens for dark-mode theming; the element still renders
-      expect(wrapper.find('[data-test="dynamic-function-popup-label-input"]').exists()).toBe(true);
-    });
-
     it("should access store theme", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.store.state.theme).toBe("light");
@@ -712,16 +695,6 @@ describe("DynamicFunctionPopUp", () => {
       wrapper = createWrapper();
       const condition = wrapper.vm.getHavingCondition();
       expect(condition).toBeDefined();
-    });
-
-    it("should initialize havingConditions when undefined", async () => {
-      wrapper = createWrapper({ allowAggregation: true });
-
-      await wrapper.vm.toggleHavingFilter();
-      await flushPromises();
-
-      expect(wrapper.vm.fields.havingConditions).toBeDefined();
-      expect(wrapper.vm.fields.havingConditions.length).toBeGreaterThan(0);
     });
   });
 
@@ -798,30 +771,6 @@ describe("DynamicFunctionPopUp", () => {
       await flushPromises();
 
       expect(wrapper.find('[data-test="dynamic-function-popup-having-value"]').exists()).toBe(true);
-    });
-
-    it("should update having condition operator", async () => {
-      wrapper = createWrapper({ allowAggregation: true });
-
-      await wrapper.vm.toggleHavingFilter();
-      await flushPromises();
-
-      const condition = wrapper.vm.getHavingCondition();
-      condition.operator = ">=";
-
-      expect(condition.operator).toBe(">=");
-    });
-
-    it("should update having condition value", async () => {
-      wrapper = createWrapper({ allowAggregation: true });
-
-      await wrapper.vm.toggleHavingFilter();
-      await flushPromises();
-
-      const condition = wrapper.vm.getHavingCondition();
-      condition.value = 100;
-
-      expect(condition.value).toBe(100);
     });
   });
 

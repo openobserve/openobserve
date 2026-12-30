@@ -138,7 +138,7 @@ const iconSize: Record<NonNullable<ToggleGroupItemProps["size"]>, "xs" | "sm" | 
   -->
   <span
     v-else
-    :class="isDisabled ? 'cursor-not-allowed' : 'contents'"
+    :class="isDisabled ? 'shrink-0 cursor-not-allowed' : 'contents'"
     :tabindex="unavailable ? 0 : undefined"
     :role="unavailable ? 'button' : undefined"
     :aria-disabled="unavailable || undefined"
@@ -157,7 +157,7 @@ const iconSize: Record<NonNullable<ToggleGroupItemProps["size"]>, "xs" | "sm" | 
       :aria-hidden="unavailable || undefined"
       :class="[
         // Layout
-        'inline-flex items-center justify-center',
+        'inline-flex shrink-0 items-center justify-center',
         sizeClasses[props.size],
         // Base state - inactive (transparent on track)
         'bg-toggle-item-bg text-toggle-item-text font-medium whitespace-nowrap',

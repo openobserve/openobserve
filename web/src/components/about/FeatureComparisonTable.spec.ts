@@ -50,16 +50,6 @@ describe("FeatureComparisonTable", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = mount(FeatureComparisonTable, {
-      global: {
-        plugins: [i18n, store],
-      },
-    });
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render three edition cards", () => {
     const wrapper = mount(FeatureComparisonTable, {
       global: {

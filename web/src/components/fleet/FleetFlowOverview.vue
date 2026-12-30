@@ -16,11 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="rounded-surface border-border-default bg-surface-base grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)_16rem] overflow-hidden border max-lg:auto-rows-max max-lg:grid-cols-1 max-lg:overflow-y-auto"
+    class="rounded-surface border-border-default bg-surface-base grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)_16rem] overflow-hidden border max-lg:auto-rows-max max-lg:grid-cols-1 max-lg:overflow-y-auto @max-4xl/page:auto-rows-max @max-4xl/page:grid-cols-1 @max-4xl/page:overflow-y-auto"
     data-test="fleet-flow-overview"
   >
     <div
-      class="border-border-default min-h-0 border-e max-lg:h-64 max-lg:border-e-0 max-lg:border-b"
+      class="border-border-default min-h-0 border-e max-lg:h-64 max-lg:border-e-0 max-lg:border-b @max-4xl/page:h-64 @max-4xl/page:border-e-0 @max-4xl/page:border-b"
     >
       <FleetFlowList
         v-model="checkedFleets"
@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div
       class="flex min-h-0 flex-col"
-      :class="expanded ? 'max-lg:h-dvh' : ''"
+      :class="expanded ? 'max-lg:h-dvh @max-4xl/page:h-dvh' : ''"
       data-test="fleet-flow-overview-map"
     >
       <div v-if="!forbidden" class="flex shrink-0 flex-wrap items-center justify-end gap-2 p-3">
@@ -84,7 +84,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OBanner>
 
-      <div ref="canvasEl" class="relative min-h-0 flex-1 max-lg:min-h-112">
+      <div ref="canvasEl" class="relative min-h-0 flex-1 max-lg:min-h-112 @max-4xl/page:min-h-112">
         <div
           v-if="forbidden"
           class="absolute inset-0 grid place-items-center"
@@ -245,7 +245,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div
-      class="border-border-default min-h-0 border-s max-lg:h-64 max-lg:border-s-0 max-lg:border-t"
+      class="border-border-default min-h-0 border-s max-lg:h-64 max-lg:border-s-0 max-lg:border-t @max-4xl/page:h-64 @max-4xl/page:border-s-0 @max-4xl/page:border-t"
     >
       <FleetFlowList
         v-model="checkedDestinations"

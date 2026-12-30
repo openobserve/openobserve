@@ -150,6 +150,26 @@ describe("OnCallMobileRow", () => {
     expect(toast).toHaveBeenCalledWith({ variant, message });
   });
 
+  it.each([
+    [
+      "unavailable",
+      "Test not sent to Pixel 8: could not reach the push service. Try again in a few minutes. If it keeps failing, ask your OpenObserve admin.",
+    ],
+    [
+      "a_newer_status",
+      "Test not sent to Pixel 8: this server can't send pushes yet. Ask your OpenObserve admin.",
+    ],
+  ])("shows an error when a 200 answer says %s", async (relay_status, message) => {
+    service.testMyDevice.mockResolvedValueOnce(axiosReply({ test_id: "t", relay_status }));
+    const wrapper = await render([device()]);
+
+    await wrapper.find('[data-test="oncall-device-test-i_1"]').trigger("click");
+    await flushPromises();
+
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({ variant: "error", message });
+  });
+
   /// A6-R8: Remove asks in the row first, then removes and re-reads the list.
   it("removes a phone after an inline confirm", async () => {
     service.deleteMyDevice.mockResolvedValue(axiosReply({ deleted: true }));

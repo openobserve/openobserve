@@ -158,19 +158,8 @@ export const NAV_GROUPS: NavGroupDef[] = [
     parentLink: "/alerts",
     absorbs: ["alertList", "sloList", "incidentList", "downtimes", "onCallResponses"],
     children: [
-      // ── Alerts ──────────────────────────────────────────────────────────
-      // These four are the alerting cluster, and they carry a peer tab strip
-      // (AlertSectionTabs) on every one of their pages. Same ORDER and same
-      // LABEL in both — a rail that disagreed with the tabs would make the
-      // two feel like different places.
-      //
-      // Destinations and Templates moved out of Settings: they are alerting
-      // configuration, not deployment configuration. None of the three have a
-      // rail entry of their own, so they ride on Alerts being present —
-      // hiding `alertList` via custom_hide_menus takes its plumbing with it.
-      // "All Alerts", not "Alerts": it sits directly under an "Alerts" header,
-      // and a row repeating its own header names nothing. The peer tab uses the
-      // same string for the same reason — the page title above it says "Alerts".
+      // Alerting cluster: same order and labels as the peer tab strip (AlertSectionTabs) on these pages.
+      // Destinations, Templates and Library require `alertList`, so hiding Alerts hides them too.
       {
         titleKey: "alerts.allAlerts",
         icon: "shield-alert-outline",

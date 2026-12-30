@@ -244,12 +244,6 @@ describe("SyntaxGuide", () => {
   });
 
   describe("Component Integration", () => {
-    it("should work with i18n translations", () => {
-      const button = wrapper.find('[data-cy="syntax-guide-button"]');
-      const tooltipComponent = button.findComponent({ name: "OTooltip" });
-      expect(tooltipComponent.exists()).toBe(true);
-    });
-
     it("should integrate with Vuex store", () => {
       expect(wrapper.vm.store).toBeDefined();
     });

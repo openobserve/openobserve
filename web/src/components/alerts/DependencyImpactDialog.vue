@@ -117,6 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     search ? t("alert_dependencies.noMatches") : t("alert_dependencies.laneEmpty")
                   }}
                 </div>
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the click only scrolls to this destination's group; tabbing to the group's own buttons scrolls there too -->
                 <div
                   v-for="d in filteredDestinations"
                   :key="d.id"
@@ -125,6 +126,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :data-test="`dependency-impact-card-${d.name}`"
                   @mouseenter="hoveredDest = d.id"
                   @mouseleave="hoveredDest = null"
+                  @focusin="hoveredDest = d.id"
+                  @focusout="hoveredDest = null"
                   @click="scrollToGroup(d)"
                 >
                   <DependencyEntityRow
@@ -203,6 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <!-- Only the destination header drives the box highlight, so
                        hovering a single alert never lights up the whole box. -->
+                  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- scrolls to and highlights the group the pointer is already on; focusing its destination card highlights it from the keyboard -->
                   <div
                     class="text-text-secondary text-2xs mb-0.5 flex cursor-pointer items-center gap-1 px-1 font-medium"
                     @mouseenter="hoveredDest = g.dest.id"
@@ -220,6 +224,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :deleting="deletingIds.has(a.id)"
                     @mouseenter="hoveredAlert = a.id"
                     @mouseleave="hoveredAlert = null"
+                    @focusin="hoveredAlert = a.id"
+                    @focusout="hoveredAlert = null"
                     @open="openInNewTab"
                     @delete="requestDelete"
                   />

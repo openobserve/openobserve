@@ -74,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OText variant="mono">{{ row.field }}</OText>
       </template>
       <template #cell-evidence="{ row }">
-        <span class="line-clamp-2 whitespace-normal" data-o2-cell-clip>{{
+        <span class="line-clamp-2 min-w-40 whitespace-normal" data-o2-cell-clip>{{
           raw(row.evidence)
         }}</span>
       </template>

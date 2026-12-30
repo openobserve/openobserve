@@ -18,23 +18,25 @@
 mod aws_role_utils;
 mod checks;
 mod db;
+mod gcp_utils;
 mod utils;
 pub mod watch;
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
-pub use checks::{StorageProviderPolicy, enforce_checks};
+pub use checks::{StorageProviderPolicy, enforce_checks, validate_fields};
 use config::meta::secret_refs::mentions_secrets;
 pub use db::get_for_org;
 use infra::table::org_storage_providers::{
-    self, AwsCredentials, AwsRoleArn, AzureCredentials, GcpCredentials, OrgStorageProvider,
+    self, AwsCredentials, AwsRoleArn, AzureCredentials, GcpServiceAccount, OrgStorageProvider,
     ProviderType,
 };
 use o2_enterprise::enterprise::secret_refs::org_storage as refs;
 use object_store::ObjectStore;
-use utils::{get_aws, get_azure, get_gcp, get_with_refs, test_provider};
+use utils::{get_aws, get_azure, get_with_refs, test_provider};
 
 const BUILD_CONCURRENCY: usize = 16;
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(30);
 
 static INSTALLS: LazyLock<tokio::sync::Mutex<Installs>> = LazyLock::new(Default::default);
 
@@ -48,7 +50,8 @@ struct Installs {
     /// database, so an install from an earlier read yields to it.
     changes: HashMap<String, u64>,
     seq: u64,
-    /// Orgs using node storage, with the `updated_at` of the row whose build failed.
+    /// Orgs using node storage, with the `updated_at` of the row whose build or write probe
+    /// failed.
     unavailable: HashMap<String, i64>,
 }
 
@@ -94,9 +97,9 @@ pub(crate) async fn get_provider(
             let store = aws_role_utils::get_aws_from_role(org_id, creds).await?;
             Box::new(store)
         }
-        ProviderType::GcpCredentials => {
-            let creds: GcpCredentials = serde_json::from_str(data)?;
-            let store = get_gcp(creds)?;
+        ProviderType::GcpServiceAccount => {
+            let creds: GcpServiceAccount = serde_json::from_str(data)?;
+            let store = gcp_utils::get_gcp_from_service_account(org_id, creds).await?;
             Box::new(store)
         }
         ProviderType::AzureCredentials => {
@@ -194,8 +197,7 @@ pub async fn set_storage(
 
 pub async fn validate_provider(provider: &OrgStorageProvider) -> Result<(), anyhow::Error> {
     let provider = isolated_build(build(provider.clone())).await?;
-    test_provider(&provider).await?;
-    Ok(())
+    probe(provider).await?.1
 }
 
 /// `new` over the stored `existing` config; a blank or masked key keeps the stored one.
@@ -209,7 +211,7 @@ pub fn merge_configs(
 
 /// Change routing for new files only. Existing files still use their recorded account.
 pub async fn set_provider_validity(provider: &OrgStorageProvider, valid: bool) {
-    let installs = INSTALLS.lock().await;
+    let mut installs = INSTALLS.lock().await;
     let org = &provider.org_id;
     if installs.held.get(org) != Some(&provider.updated_at)
         || installs.unavailable.contains_key(org)
@@ -219,6 +221,9 @@ pub async fn set_provider_validity(provider: &OrgStorageProvider, valid: bool) {
     if valid && infra::storage::has_account(&infra::storage::org_account(org)) {
         org_storage_providers::update_cache(org, provider.clone());
     } else {
+        installs
+            .unavailable
+            .insert(org.clone(), provider.updated_at);
         org_storage_providers::use_node_storage(org);
     }
 }
@@ -254,30 +259,41 @@ async fn install_read(
     seen: Option<u64>,
     built: Result<Box<dyn ObjectStore>, anyhow::Error>,
 ) -> bool {
+    // Probe outside the lock. A read-only bucket can still serve existing files.
+    let checked = match built {
+        Ok(store) => probe(store).await,
+        Err(e) => Err(e),
+    };
     let mut installs = INSTALLS.lock().await;
     if !installs.unchanged(&row.org_id, seen) {
         return false;
     }
-    match built {
-        Ok(store) => {
+    let error = match checked {
+        Ok((store, Ok(()))) => {
             installs.installed(&row);
             infra::storage::add_account(&row.org_id, store).await;
             db::update_cached_entry(row).await;
+            return true;
         }
-        Err(e) => {
-            log::error!(
-                "[org_storage] org {}: provider build failed, using node storage: {e}",
-                row.org_id
-            );
-            installs.held.insert(row.org_id.clone(), row.updated_at);
-            installs
-                .unavailable
-                .insert(row.org_id.clone(), row.updated_at);
-            // Existing files and in-flight writes still carry the previous account.
-            org_storage_providers::use_node_storage(&row.org_id);
-            db::cache_config(row).await;
+        Ok((store, Err(e))) => {
+            if !infra::storage::has_account(&infra::storage::org_account(&row.org_id)) {
+                infra::storage::add_account(&row.org_id, store).await;
+            }
+            e
         }
-    }
+        Err(e) => e,
+    };
+    log::error!(
+        "[org_storage] org {}: provider unavailable, using node storage: {error}",
+        row.org_id
+    );
+    installs.held.insert(row.org_id.clone(), row.updated_at);
+    installs
+        .unavailable
+        .insert(row.org_id.clone(), row.updated_at);
+    // Existing files and in-flight writes still carry the previous account.
+    org_storage_providers::use_node_storage(&row.org_id);
+    db::cache_config(row).await;
     true
 }
 
@@ -398,6 +414,13 @@ where
                 continue;
             }
         };
+        let store = match probe(store).await {
+            Ok((store, Ok(()))) => store,
+            Ok((_, Err(e))) | Err(e) => {
+                log::warn!("[org_storage] org {org}: provider probe failed: {e}");
+                continue;
+            }
+        };
         let mut installs = INSTALLS.lock().await;
         if installs.unchanged(&org, seen) && installs.unavailable.get(&org) == Some(&failed_at) {
             install(row, store).await;
@@ -419,7 +442,27 @@ async fn read_primary(org_id: String) -> Result<Option<OrgStorageProvider>, infr
 async fn isolated_build(
     future: impl Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>> + Send + 'static,
 ) -> Result<Box<dyn ObjectStore>, anyhow::Error> {
-    tokio::spawn(future).await?
+    build_with_timeout(future, PROVIDER_TIMEOUT).await
+}
+
+async fn build_with_timeout(
+    future: impl Future<Output = anyhow::Result<Box<dyn ObjectStore>>> + Send + 'static,
+    timeout: Duration,
+) -> anyhow::Result<Box<dyn ObjectStore>> {
+    tokio::spawn(async move { tokio::time::timeout(timeout, future).await? }).await?
+}
+
+async fn probe(
+    store: Box<dyn ObjectStore>,
+) -> anyhow::Result<(Box<dyn ObjectStore>, anyhow::Result<()>)> {
+    Ok(tokio::spawn(async move {
+        let result = tokio::time::timeout(PROVIDER_TIMEOUT, test_provider(store.as_ref()))
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(std::convert::identity);
+        (store, result)
+    })
+    .await?)
 }
 
 async fn build(row: OrgStorageProvider) -> Result<Box<dyn ObjectStore>, anyhow::Error> {
@@ -520,16 +563,17 @@ mod tests {
 
     #[tokio::test]
     async fn failing_or_unreadable_credentials_use_node_storage_until_recovery() {
-        use infra::table::org_storage_providers::GcpCredentials;
-        let missing_key = serde_json::to_string(&GcpCredentials {
+        use infra::table::org_storage_providers::AzureCredentials;
+        let undecodable_key = serde_json::to_string(&AzureCredentials {
             bucket_name: "b".to_string(),
             server_url: String::new(),
-            access_key: "/nonexistent/o2/service-account.json".to_string(),
+            storage_account: "acct".to_string(),
+            secret_key: "not base64 !".to_string(),
         })
         .unwrap();
         let failing = OrgStorageProvider {
-            provider_type: ProviderType::GcpCredentials,
-            data: missing_key,
+            provider_type: ProviderType::AzureCredentials,
+            data: undecodable_key,
             ..row(&format!("osp_failing_{}", config::ider::ksuid()), 3)
         };
         let unreadable = row(&format!("osp_unreadable_{}", config::ider::ksuid()), 4);
@@ -591,9 +635,55 @@ mod tests {
 
         set_provider_validity(&row(&org, 5), true).await;
         assert_eq!(cached(&org), None);
-        set_provider_validity(&current, true).await;
+        assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&9));
+        let recovered = recover_with(
+            |o| recovery_row(&org, o, 9),
+            |_| ready(in_memory()),
+            |row, _| db::update_cached_entry(row),
+        )
+        .await;
+        assert!(recovered.contains(&org));
         assert_eq!(location(), original);
         assert_eq!(cached(&org), Some(9));
+    }
+
+    #[tokio::test]
+    async fn a_stalled_build_is_cancelled() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let result = build_with_timeout(
+            async move {
+                let _sender = tx;
+                std::future::pending().await
+            },
+            Duration::from_millis(1),
+        )
+        .await;
+        assert!(result.unwrap_err().is::<tokio::time::error::Elapsed>());
+        assert!(rx.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_built_client_must_pass_the_write_probe_before_startup_or_recovery() {
+        let org = format!("osp_probe_{}", config::ider::ksuid());
+        let failing = |row: OrgStorageProvider| {
+            ready(Ok(
+                Box::new(infra::storage::accounts::UnavailableStore::new(&row.org_id))
+                    as Box<dyn ObjectStore>,
+            ))
+        };
+        load_with(vec![row(&org, 3)], failing).await;
+        assert_eq!(cached(&org), None);
+        assert!(infra::storage::has_account(&infra::storage::org_account(
+            &org
+        )));
+        let recovered = recover_with(
+            |o| recovery_row(&org, o, 3),
+            failing,
+            |_, _| async { panic!("failed probe installed") },
+        )
+        .await;
+        assert!(!recovered.contains(&org));
+        assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&3));
     }
 
     #[tokio::test]

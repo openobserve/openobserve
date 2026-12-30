@@ -3058,6 +3058,14 @@ export class LogsPage {
         return await this.page.locator(this.queryEditor).click();
     }
 
+    // Pastes as a user would; setValue emits a programmatic write, which never reselects a WITH query's stream.
+    async pasteQueryEditor(query) {
+        await this.page.locator(this.queryEditor).locator('.view-lines').first().click();
+        await this.page.keyboard.press('ControlOrMeta+A');
+        await this.page.keyboard.insertText(query);
+        await expect.poll(() => this.getQueryEditorText()).toBe(query);
+    }
+
     async fillQueryEditor(query) {
         // Use Monaco API (more reliable) instead of DOM selectors
         const set = await this.page.evaluate(
@@ -15635,6 +15643,14 @@ export class LogsPage {
 
     async recentSearchesDropdownShowCount() {
         return this.page.evaluate(() => window.__e2eRecentsShows);
+    }
+
+    async closeOpenMenus() {
+        // One Escape closes one menu layer, so a hover-opened submenu needs a second.
+        await expect(async () => {
+            await this.page.keyboard.press('Escape');
+            await expect(this.page.locator('[role="menu"]')).toBeHidden({ timeout: 2000 });
+        }).toPass({ timeout: 30000 });
     }
 
 }

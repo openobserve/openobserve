@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- it only intercepts clicks of the controls inside, and a key press on them arrives as a click -->
   <div class="min-w-0" @click.capture="onCaptureClick">
     <LogoUploadCard
       :title="label"

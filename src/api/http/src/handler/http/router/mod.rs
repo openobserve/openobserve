@@ -2174,6 +2174,10 @@ fn autoobserve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoobserve/review", get(autoobserve::review::get_review))
         .route("/v2/{org_id}/autoobserve/review/{decision_kind}/{cohort_id}", put(autoobserve::review::put_verdict))
         .route("/v2/{org_id}/autoobserve/settings/paging", get(autoobserve::paging::get_paging_settings).put(autoobserve::paging::put_paging_settings))
+        // The mode is an org setting, so its routes sit under the org settings path.
+        .route("/{org_id}/settings/autoobserve", get(organization::autoobserve_mode::get_mode).put(organization::autoobserve_mode::put_mode))
+        .route("/{org_id}/settings/autoobserve/pause", post(organization::autoobserve_mode::pause))
+        .route("/{org_id}/settings/autoobserve/resume", post(organization::autoobserve_mode::resume))
 }
 
 #[cfg(feature = "enterprise")]
@@ -2603,6 +2607,8 @@ fn service_route_table() -> Router {
         .route("/{org_id}/alerts/destinations/{destination_name}", get(alerts::destinations::get_destination).put(alerts::destinations::update_destination).delete(alerts::destinations::delete_destination))
         .route("/{org_id}/alerts/destinations/test", post(alerts::destinations::test_destination))
         .route("/{org_id}/alerts/destinations/jira/setup", post(alerts::destinations::jira_setup))
+        .route("/{org_id}/alerts/destinations/{destination_name}/test", post(alerts::destinations::test_named_destination))
+        .route("/{org_id}/alerts/destinations/{destination_name}/jira/setup", post(alerts::destinations::named_jira_setup))
         .route("/{org_id}/alerts/destinations/{destination_name}/test_send", post(alerts::destinations::test_send))
         .route("/{org_id}/alerts/destinations/bulk", delete(alerts::destinations::delete_destination_bulk))
 
@@ -2626,8 +2632,11 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/intel/sweep", post(security::intel::sweep))
             .route("/{org_id}/security/intel/sightings", post(security::intel::sightings))
             .route("/{org_id}/security/intel/validate", post(security::intel::validate))
+            // List names and counts are Security data, so viewers need no enrichment-table grant
+            .route("/{org_id}/security/intel/lists", get(security::intel_inventory::list_intel_lists))
             // Indicator writes run on an ingester, under a per-list lock, from the stored rows
-            .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators))
+            // Reading a page is Security read, so viewers see indicators without the table grant
+            .route("/{org_id}/security/intel/lists/{table}/indicators", post(security::intel_lists::add_indicators).get(security::intel_inventory::list_intel_indicators))
             .route("/{org_id}/security/intel/lists/{table}/indicators/remove", post(security::intel_lists::remove_indicators))
             // Investigation reads (Security GET); every search runs with the caller's own permissions
             .route("/{org_id}/security/entities", post(security::investigate::list_entities))
@@ -3526,6 +3535,7 @@ fn security_case_routes() -> Router {
     Router::new()
         .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
         .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
+        .route("/{org_id}/security/cases/stats", get(security::cases::case_stats))
         .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
         .route("/{org_id}/security/cases/{case_id}/escalate", post(security::cases::escalate_case))
         // Queue work across every page: search is a read, bulk and merge are triage
@@ -4425,18 +4435,14 @@ fn local_routes() -> Router {
 
 /// Root-only node management routes, before the authentication layers `basic_routes` adds.
 fn node_routes() -> Router {
-    let node_routes = Router::new()
+    Router::new()
         .route("/status", get(status::cache_status))
         .route("/enable", put(status::enable_node))
+        .route("/drain_status", get(status::drain_status))
         .route("/flush", put(status::flush_node))
         .route("/reload", get(status::cache_reload))
         .route("/list", get(status::list_node))
-        .route("/metrics", get(status::node_metrics));
-
-    #[cfg(feature = "enterprise")]
-    let node_routes = node_routes.route("/drain_status", get(status::drain_status));
-
-    node_routes
+        .route("/metrics", get(status::node_metrics))
         .route("/consistent_hash", post(status::consistent_hash))
         .route("/refresh_nodes_list", get(status::refresh_nodes_list))
         .route("/refresh_user_sessions", get(status::refresh_user_sessions))
@@ -7599,6 +7605,53 @@ mod tests {
         assert!(post["responses"]["403"].is_object(), "{post}");
     }
 
+    #[test]
+    fn the_named_destination_tests_are_published_as_updates_with_their_403_and_404() {
+        let spec = serde_json::to_value(super::openapi::ApiDoc::openapi()).unwrap();
+        for (action, id) in [
+            ("test", "TestNamedDestination"),
+            ("jira/setup", "NamedJiraDestinationSetup"),
+        ] {
+            let path = format!("/api/{{org_id}}/alerts/destinations/{{destination_name}}/{action}");
+            let post = &spec["paths"][&path]["post"];
+            assert_eq!(post["operationId"], id, "{post}");
+            assert_eq!(post["x-o2-ratelimit"]["operation"], "update", "{post}");
+            assert_eq!(post["x-o2-mcp"]["enabled"], false, "{post}");
+            for status in ["403", "404"] {
+                assert!(post["responses"][status].is_object(), "{status} {post}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_destination_named_test_or_jira_never_shadows_the_literal_test_routes() {
+        const NAMED_TEST: &str = "/{org_id}/alerts/destinations/{destination_name}/test";
+        const NAMED_JIRA: &str = "/{org_id}/alerts/destinations/{destination_name}/jira/setup";
+
+        let app = service_route_table().route_layer(middleware::from_fn(
+            |request: Request<Body>, _next: Next| async move { matched_route(&request).unwrap() },
+        ));
+        for (path, route) in [
+            ("test", "/{org_id}/alerts/destinations/test"),
+            ("jira/setup", "/{org_id}/alerts/destinations/jira/setup"),
+            ("ops/test", NAMED_TEST),
+            ("test/test", NAMED_TEST),
+            ("jira/test", NAMED_TEST),
+            ("ops/jira/setup", NAMED_JIRA),
+            ("test/jira/setup", NAMED_JIRA),
+            ("jira/jira/setup", NAMED_JIRA),
+        ] {
+            let request = Request::post(format!("/acme/alerts/destinations/{path}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&body), route, "{path}");
+        }
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn experiment_lifecycle_actions_are_published_in_the_openapi_surface() {
@@ -8935,12 +8988,16 @@ mod tests {
         #[cfg(feature = "enterprise")]
         expected.extend([
             "GET /v2/{org_id}/autoobserve/decisions/preview",
+            "GET /{org_id}/settings/autoobserve",
             "POST /v2/{org_id}/autoobserve/decisions",
             "POST /v2/{org_id}/autoobserve/decisions/{decision_id}/undo",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/approve",
             "POST /v2/{org_id}/autoresolve/runs/{run_id}/decline",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/run",
             "POST /v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
+            "POST /{org_id}/settings/autoobserve/pause",
+            "POST /{org_id}/settings/autoobserve/resume",
+            "PUT /{org_id}/settings/autoobserve",
         ]);
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }

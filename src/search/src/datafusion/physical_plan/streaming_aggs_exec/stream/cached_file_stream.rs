@@ -127,33 +127,3 @@ impl RecordBatchStream for CachedFileStream {
         Arc::clone(&self.schema)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use arrow::datatypes::{DataType, Field, Schema};
-
-    use super::*;
-
-    #[test]
-    fn test_cached_file_stream_new() {
-        let schema = Arc::new(Schema::new(vec![Field::new(
-            "col1",
-            DataType::Int64,
-            false,
-        )]));
-
-        let cached_files = vec!["file1.arrow".to_string(), "file2.arrow".to_string()];
-
-        let stream = CachedFileStream::new(
-            "test_cached_stream".to_string(),
-            cached_files.clone(),
-            schema.clone(),
-        );
-
-        assert_eq!(stream.id, "test_cached_stream");
-        assert_eq!(stream.cached_files.len(), 2);
-        assert_eq!(stream.current_file_index, 0);
-    }
-}

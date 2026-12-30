@@ -9,13 +9,23 @@ const percentilesMock = vi.hoisted(() => ({
   cancelFetch: vi.fn(),
 }));
 
+const SHOWN = { p25: 1000, p50: 2000, p75: 3000, p95: 4000, p99: 5000, max: 6000 };
+const NONE = { p25: null, p50: null, p75: null, p95: null, p99: null, max: null };
+
+const state = vi.hoisted(() => ({
+  percentiles: null as unknown as { value: Record<string, number | null> },
+  isLoading: null as unknown as { value: boolean },
+  errMsg: null as unknown as { value: string },
+}));
+
 vi.mock("@/composables/useDurationPercentiles", async () => {
   const { ref } = await import("vue");
+  state.percentiles = ref({});
+  state.isLoading = ref(false);
+  state.errMsg = ref("");
   return {
     default: () => ({
-      percentiles: ref({ p25: 1000, p50: 2000, p75: 3000, p95: 4000, p99: 5000, max: 6000 }),
-      isLoading: ref(false),
-      errMsg: ref(""),
+      ...state,
       fetchPercentiles: percentilesMock.fetchPercentiles,
       cancelFetch: percentilesMock.cancelFetch,
     }),
@@ -23,6 +33,7 @@ vi.mock("@/composables/useDurationPercentiles", async () => {
 });
 
 import DurationPercentilesBody from "./DurationPercentilesBody.vue";
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
 const request = (overrides: Record<string, unknown> = {}) => ({
@@ -39,6 +50,9 @@ describe("DurationPercentilesBody", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    state.percentiles.value = { ...SHOWN };
+    state.isLoading.value = false;
+    state.errMsg.value = "";
   });
 
   afterEach(() => {
@@ -47,12 +61,10 @@ describe("DurationPercentilesBody", () => {
 
   it("fetches the percentiles for the request on mount", () => {
     wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
-    expect(percentilesMock.fetchPercentiles).toHaveBeenCalledWith({
-      streamName: "default",
-      startTime: 100,
-      endTime: 200,
-      whereClause: "",
-    });
+    expect(percentilesMock.fetchPercentiles).toHaveBeenCalledWith(
+      { streamName: "default", startTime: 100, endTime: 200, whereClause: "" },
+      expect.any(Function),
+    );
   });
 
   it("cancels and fetches again when only the time range changes", async () => {
@@ -64,6 +76,7 @@ describe("DurationPercentilesBody", () => {
     expect(percentilesMock.cancelFetch).toHaveBeenCalledTimes(1);
     expect(percentilesMock.fetchPercentiles).toHaveBeenCalledWith(
       expect.objectContaining({ startTime: 300, endTime: 400 }),
+      expect.any(Function),
     );
   });
 
@@ -100,5 +113,67 @@ describe("DurationPercentilesBody", () => {
     percentilesMock.cancelFetch.mockClear();
     wrapper.unmount();
     expect(percentilesMock.cancelFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks an identical request again when it is another attempt", async () => {
+    wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
+    percentilesMock.fetchPercentiles.mockClear();
+    await wrapper.setProps({ request: request({ attempt: 1 }) });
+    expect(percentilesMock.fetchPercentiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing again when the request goes back to the numbers shown", async () => {
+    wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
+    percentilesMock.fetchPercentiles.mock.calls[0][1]();
+    await wrapper.setProps({ request: request({ whereClause: "a = 1" }) });
+    percentilesMock.fetchPercentiles.mockClear();
+    percentilesMock.cancelFetch.mockClear();
+    state.errMsg.value = "boom";
+    await wrapper.setProps({ request: request() });
+    expect(percentilesMock.cancelFetch).toHaveBeenCalledTimes(1);
+    expect(percentilesMock.fetchPercentiles).not.toHaveBeenCalled();
+    expect(state.errMsg.value).toBe("");
+  });
+
+  it("reports when it starts loading and how that ended", async () => {
+    wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
+    state.isLoading.value = true;
+    await nextTick();
+    state.isLoading.value = false;
+    state.errMsg.value = "boom";
+    await nextTick();
+    expect(wrapper.emitted("load-state")).toEqual([
+      [{ isLoading: true, hasValues: true, errMsg: "" }],
+      [{ isLoading: false, hasValues: true, errMsg: "boom" }],
+    ]);
+  });
+
+  it("reports the first numbers it paints while it is still loading", async () => {
+    state.percentiles.value = { ...NONE };
+    state.isLoading.value = true;
+    wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
+    state.percentiles.value = { ...SHOWN };
+    await nextTick();
+    expect(wrapper.emitted("load-state")).toEqual([
+      [{ isLoading: true, hasValues: true, errMsg: "" }],
+    ]);
+  });
+
+  it("marks old numbers without a line of its own, with the spinner only while there are none", async () => {
+    wrapper = mount(DurationPercentilesBody, { props: { request: request() } });
+    const list = () => wrapper.find('[data-test="field-panel-duration-list"]');
+    const marked = () => list().findAll(".italic").length;
+    const fresh = wrapper.element.children.length;
+    expect(marked()).toBe(0);
+    for (const status of ["stale", "failed", "refreshing"] as const) {
+      state.isLoading.value = status === "refreshing";
+      await wrapper.setProps({ status });
+      expect(marked()).toBeGreaterThan(0);
+      expect(wrapper.element.children.length).toBe(fresh);
+    }
+    state.percentiles.value = { ...NONE };
+    await nextTick();
+    expect(list().exists()).toBe(false);
+    expect(wrapper.findComponent(OSpinner).exists()).toBe(true);
   });
 });

@@ -204,11 +204,13 @@ pub struct EvalJobStatusActionResponseBody {
     pub updated_at: i64,
 }
 
-/// Run state measured from `_evaluator` scorer spans; never changes the job's `status`.
+/// Run state measured from `_evaluator` scorer spans and the job's scheduler row; never changes
+/// the job's `status`.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EvalJobHealthBody {
-    /// `healthy`, `degraded`, `waiting_for_credentials` or `no_recent_runs`.
+    /// `healthy`, `degraded`, `waiting_for_credentials`, `no_recent_runs`, `catching_up` or
+    /// `scheduler_error`.
     #[schema(value_type = String)]
     pub state: EvalJobHealth,
     /// When `state` last changed, in microseconds.
@@ -225,6 +227,14 @@ pub struct EvalJobHealthBody {
     pub last_success_at: Option<i64>,
     /// Newest failed scorer run in the last 24 hours.
     pub last_error: Option<EvalJobLastErrorBody>,
+    /// Trace and session jobs: every target ready by this ingest time is decided, in microseconds.
+    pub cursor_at: Option<i64>,
+    /// Start of the latest ingest range the job skipped instead of scoring, in microseconds.
+    pub skipped_from: Option<i64>,
+    /// End of that skipped range, in microseconds.
+    pub skipped_to: Option<i64>,
+    /// Why the last scheduler run failed.
+    pub scheduler_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -252,6 +262,10 @@ impl From<EvalJobState> for EvalJobHealthBody {
                 message: error.message,
                 at: error.at,
             }),
+            cursor_at: value.scheduler.cursor_at,
+            skipped_from: value.scheduler.skipped_from,
+            skipped_to: value.scheduler.skipped_to,
+            scheduler_error: value.scheduler.scheduler_error,
         }
     }
 }
@@ -988,7 +1002,7 @@ mod tests {
 
     #[test]
     fn test_job_health_serializes_in_the_shape_the_ui_reads() {
-        use config::meta::eval_job_health::EvalJobLastError;
+        use config::meta::eval_job_health::{EvalJobLastError, EvalJobSchedulerFacts};
 
         let mut body = EvalJobResponseBody::from(sample_job());
         let unmeasured = serde_json::to_value(&body).unwrap();
@@ -998,7 +1012,7 @@ mod tests {
             EvalJobState {
                 job_id: "job-1".to_string(),
                 org_id: "org1".to_string(),
-                health: EvalJobHealth::WaitingForCredentials,
+                health: EvalJobHealth::CatchingUp,
                 since: 10,
                 evaluated_at: 20,
                 recent_runs: 3,
@@ -1010,13 +1024,19 @@ mod tests {
                     message: "401".to_string(),
                     at: 15,
                 }),
+                scheduler: EvalJobSchedulerFacts {
+                    cursor_at: Some(8),
+                    skipped_from: Some(1),
+                    skipped_to: Some(2),
+                    scheduler_error: None,
+                },
             }
             .into(),
         );
         assert_eq!(
             serde_json::to_value(&body).unwrap()["health"],
             serde_json::json!({
-                "state": "waiting_for_credentials",
+                "state": "catching_up",
                 "since": 10,
                 "evaluatedAt": 20,
                 "recentRuns": 3,
@@ -1024,6 +1044,10 @@ mod tests {
                 "scores24h": 1,
                 "lastSuccessAt": 5,
                 "lastError": {"kind": "provider_auth", "message": "401", "at": 15},
+                "cursorAt": 8,
+                "skippedFrom": 1,
+                "skippedTo": 2,
+                "schedulerError": null,
             })
         );
     }

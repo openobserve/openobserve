@@ -20,13 +20,15 @@ use config::meta::self_reporting::error::{ErrorData, ErrorSource, OrgStorageErro
 const CHECK_JOB_INTERVAL_MIN: u64 = 30;
 const RECOVER_INTERVAL_SECS: u64 = 60;
 
-pub async fn run() -> Result<(), anyhow::Error> {
+pub(super) async fn run<F>(load: impl Fn() -> F)
+where
+    F: Future<Output = Result<(), anyhow::Error>>,
+{
     log::info!("setting up org level storages");
-    load_until_done(load_providers, Duration::from_secs(RECOVER_INTERVAL_SECS)).await;
+    load_until_done(load, Duration::from_secs(RECOVER_INTERVAL_SECS)).await;
     tokio::task::spawn(test_storage_validity());
     tokio::task::spawn(recover_unavailable_storage());
     log::info!("successfully spawned storage config test job");
-    Ok(())
 }
 
 /// Retries the startup load, so a DB outage at boot does not leave the orgs' own storage unloaded.
@@ -44,7 +46,7 @@ where
     }
 }
 
-async fn load_providers() -> Result<(), anyhow::Error> {
+pub(super) async fn load_providers() -> Result<(), anyhow::Error> {
     // One read feeds the cache and the accounts, so a flapping decrypt cannot make them disagree.
     let rows = infra::table::org_storage_providers::list_all_rows().await?;
     openobserve_org_storage::load(rows).await?;
@@ -67,8 +69,7 @@ async fn test_storage_validity() {
         tokio::time::interval(tokio::time::Duration::from_mins(CHECK_JOB_INTERVAL_MIN));
 
     log::info!("starting storage test job");
-    // we skip the first tick, as on startup, we anyways validate the providers,
-    // so we can skip the first half hour anc continue from next
+    // Startup probes each client before enabling writes.
     interval.tick().await;
     loop {
         interval.tick().await;
@@ -122,6 +123,25 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[tokio::test]
+    async fn run_waits_for_the_initial_load() {
+        let release = tokio::sync::Notify::new();
+        let startup = run(|| async {
+            release.notified().await;
+            Ok(())
+        });
+        tokio::pin!(startup);
+        tokio::select! {
+            biased;
+            () = &mut startup => panic!("storage workers started before the load finished"),
+            () = std::future::ready(()) => {}
+        }
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(1), startup)
+            .await
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn a_failed_startup_load_is_retried_until_it_succeeds() {

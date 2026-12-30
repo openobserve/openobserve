@@ -115,7 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <span class="@max-[48rem]/downtime-toolbar:hidden">{{ option.label }}</span>
                     </OToggleGroupItem>
                   </OToggleGroup>
-                  <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+                  <div class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48">
                     <OInput
                       v-model="search"
                       :placeholder="
@@ -326,7 +326,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <template #cell-actions="{ row }">
                 <div class="flex items-center" :data-test="`downtime-list-${row.id}-actions`">
-                  <span class="inline-flex size-8 max-md:hidden">
+                  <span class="inline-flex size-8 items-center justify-center max-md:hidden">
                     <ExtendDowntimeMenu
                       v-if="isLive(row)"
                       compact
@@ -336,7 +336,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @until="openExtendUntil(row)"
                     />
                   </span>
-                  <span class="inline-flex size-8 max-md:hidden">
+                  <span class="inline-flex size-8 items-center justify-center max-md:hidden">
                     <OButton
                       v-if="row.status === 'scheduled'"
                       variant="ghost-destructive"
@@ -359,7 +359,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <OTooltip side="bottom" :content="t('alerts.downtimes.actions.endNow')" />
                     </OButton>
                   </span>
-                  <span class="inline-flex size-8 max-md:hidden">
+                  <span class="inline-flex size-8 items-center justify-center max-md:hidden">
                     <OButton
                       v-if="isEditable(row)"
                       variant="ghost"
@@ -371,7 +371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <OTooltip side="bottom" :content="t('alerts.downtimes.actions.edit')" />
                     </OButton>
                   </span>
-                  <span class="inline-flex size-8 max-md:hidden">
+                  <span class="inline-flex size-8 items-center justify-center max-md:hidden">
                     <OButton
                       variant="ghost"
                       size="icon-xs-sq"

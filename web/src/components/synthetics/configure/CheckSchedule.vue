@@ -15,10 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { BrowserCheck, BrowserCheckSchedule } from "@/types/synthetics";
 import { getCronIntervalDifferenceInSeconds } from "@/utils/queryUtils";
+import { cronSaveError } from "@/components/synthetics/CreateBrowserTest.schema";
 import { useTimezoneOptions } from "@/composables/useTimezoneOptions";
 import { browserTimezone, savedBrowserTimezone } from "@/utils/timezoneAliases";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -38,6 +39,7 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
 const { t } = useI18nTyped();
+const frequencyLabelId = useId();
 const prefill = useSyntheticPrefillView();
 const prefillView = computed(() => prefill?.value ?? null);
 
@@ -114,36 +116,35 @@ const frequencyPreset = computed<FrequencyPreset>({
 
 const cron = computed({
   get: () => props.check.schedule.cron ?? "",
-  set: (v: string) => updateSchedule({ cron: v }),
+  set: (v: string) => {
+    cronTouched.value = true;
+    updateSchedule({ cron: v });
+  },
 });
 
-const cronError = ref("");
+const cronTouched = ref(false);
 
+// Leaving Cron starts it over, so choosing it again is quiet.
 watch(
-  () => [props.check.schedule.cron, props.check.schedule.type] as const,
-  ([cronVal, type]) => {
-    if (type !== "cron") {
-      cronError.value = "";
-      return;
-    }
-    const trimmed = (cronVal ?? "").trim();
-    if (!trimmed) {
-      cronError.value = t("reports.validation.invalidCron");
-      return;
-    }
-    // Single-space split matches the 6-field check in CreateReport.schema.ts
-    if (trimmed.split(" ").length !== 6) {
-      cronError.value = t("reports.validation.cronSixFields");
-      return;
-    }
-    try {
-      getCronIntervalDifferenceInSeconds(trimmed);
-      cronError.value = "";
-    } catch {
-      cronError.value = t("reports.validation.invalidCron");
-    }
-  },
+  () => props.check.schedule.type,
+  () => (cronTouched.value = false),
 );
+
+// Quiet until the field is used or a save refused it; worked out here so it follows every edit.
+const cronError = computed(() => {
+  const { type, cron: expression } = props.check.schedule;
+  if (type !== "cron") return "";
+  if (!cronTouched.value && !props.validationErrors?.["schedule.cron"]) return "";
+  const saveError = cronSaveError(t, expression);
+  if (saveError) return saveError;
+  // Informs only: the server decides, and it reads some crons this parser refuses.
+  try {
+    getCronIntervalDifferenceInSeconds(expression ?? "");
+    return "";
+  } catch {
+    return t("reports.validation.invalidCron");
+  }
+});
 
 // The stored zone is an option under its own name, so a legacy `Asia/Calcutta` saves back unchanged.
 const {
@@ -225,10 +226,11 @@ const startTime = computed({
       <div class="flex flex-wrap items-end gap-8">
         <!-- Frequency -->
         <div>
-          <label class="text-text-body mb-1 block text-sm font-medium">
+          <span :id="frequencyLabelId" class="text-text-body mb-1 block text-sm font-medium">
             {{ t("synthetics.scheduleAlert.frequency") }}
-          </label>
+          </span>
           <OToggleGroup
+            :aria-labelledby="frequencyLabelId"
             v-model="frequencyPreset"
             type="single"
             data-test="synthetics-check-schedule-frequency-toggle"
@@ -298,6 +300,7 @@ const startTime = computed({
             :placeholder="raw('0 */5 * * * *')"
             class="w-83!"
             data-test="synthetics-check-schedule-cron-input"
+            @blur="cronTouched = true"
           />
           <p
             v-if="cronError"

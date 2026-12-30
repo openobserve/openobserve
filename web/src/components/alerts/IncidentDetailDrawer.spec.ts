@@ -2159,7 +2159,7 @@ describe("IncidentDetailDrawer.vue", () => {
       );
       const note = panel.find('[data-test="incident-finding-note"]');
       expect(note.text()).toBe(
-        "AutoObserve opened this incident from a stream finding, so there is no alert rule to show.",
+        "AutoObserve opened this incident from a finding, so there is no alert rule to show.",
       );
       expect(note.classes()).not.toContain("italic");
       expect(note.classes().some((c) => c.startsWith("text-status-error"))).toBe(false);
@@ -2178,7 +2178,7 @@ describe("IncidentDetailDrawer.vue", () => {
       const body = byTest("incident-trigger-details-body");
       expect(body.classes()).toEqual(["flex-1", "overflow-auto", "p-3"]);
       expect(body.text()).toBe(
-        "AutoObserve opened this incident from a stream finding. Its stream details are not available.",
+        "AutoObserve opened this incident from a finding. Its details are not available.",
       );
       const note = body.find('[data-test="incident-finding-note"]');
       expect(note.classes()).not.toContain("italic");
