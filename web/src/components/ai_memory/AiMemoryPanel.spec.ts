@@ -13,17 +13,23 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
-import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import AiMemoryPanel from "./AiMemoryPanel.vue";
 
-const mountPanel = () =>
+const chat = vi.hoisted(() => ({ value: { canChat: "yes" } }));
+vi.mock("@/composables/assistant", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/assistant")>()),
+  useAssistantCapability: () => chat,
+}));
+
+const mountPanel = (props: { row?: boolean } = {}) =>
   mount(AiMemoryPanel, {
+    props,
     global: {
       plugins: [i18n, store],
       provide: { store },
@@ -44,6 +50,7 @@ describe("AiMemoryPanel", () => {
   });
   afterEach(() => {
     config.isEnterprise = edition;
+    chat.value.canChat = "yes";
     store.state.zoConfig.features = features;
     delete store.state.zoConfig.is_org_admin;
   });
@@ -69,38 +76,52 @@ describe("AiMemoryPanel", () => {
     expect(mountPanel().find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
   });
 
-  it("opens on its own body, not on a control whose tooltip would take the first Escape (#37)", async () => {
+  it.each([{ row: false }, { row: true }])(
+    "opens on its own body and gives focus back to its button on Escape: %o (#37)",
+    async (props) => {
+      store.state.zoConfig.features = { ...features, ai_toolsets: "enabled" };
+      store.state.zoConfig.is_org_admin = true;
+      const wrapper = mount(AiMemoryPanel, {
+        props,
+        attachTo: document.body,
+        global: {
+          plugins: [i18n, store],
+          provide: { store },
+          stubs: { AiMemoryEditor: { template: '<div><slot name="actions" /></div>' } },
+        },
+      });
+      const button = wrapper.get<HTMLElement>('[data-test="ai-memory-panel-btn"]');
+      button.element.focus();
+      await button.trigger("click");
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The settings link comes first, and its tooltip would take the first Escape.
+      const body = document.querySelector<HTMLElement>('[data-test="ai-memory-panel"]')!;
+      expect(document.activeElement).toBe(body);
+      expect(document.querySelector('[data-test="ai-memory-panel-link"]')).not.toBeNull();
+      body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(document.querySelector('[data-test="ai-memory-panel"]')).toBeNull();
+      expect(document.activeElement).toBe(button.element);
+      wrapper.unmount();
+    },
+  );
+
+  it("names itself in the rail's row, and by its label alone in a header", () => {
     store.state.zoConfig.features = { ...features, ai_toolsets: "enabled" };
-    store.state.zoConfig.is_org_admin = true;
-    const anchor = document.createElement("div");
-    document.body.append(anchor);
-    const wrapper = mount(AiMemoryPanel, {
-      props: { anchor, open: true },
-      attachTo: document.body,
-      global: {
-        plugins: [i18n, store],
-        provide: { store },
-        stubs: { AiMemoryEditor: { template: '<div><slot name="actions" /></div>' } },
-      },
-    });
-    await flushPromises();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const body = document.querySelector<HTMLElement>('[data-test="ai-memory-panel"]')!;
-    expect(document.activeElement).toBe(body);
-    expect(document.querySelector('[data-test="ai-memory-panel-link"]')).not.toBeNull();
-    body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await flushPromises();
-    expect(wrapper.emitted("update:open")).toEqual([[false]]);
-    wrapper.unmount();
-    anchor.remove();
+    const name = i18n.global.t("aiMemory.header");
+    const button = '[data-test="ai-memory-panel-btn"]';
+    expect(mountPanel({ row: true }).get(button).text()).toBe(name);
+    const icon = mountPanel().get(button);
+    expect(icon.text()).toBe("");
+    expect(icon.attributes("aria-label")).toBe(name);
   });
 
-  it("hands its focus return to the host, which knows the control that opened it (#37)", () => {
+  it("leaves no empty row for a user who cannot chat", () => {
     store.state.zoConfig.features = { ...features, ai_toolsets: "enabled" };
-    const wrapper = mountPanel();
-    const event = new Event("focus", { cancelable: true });
-    wrapper.findComponent(OPopover).vm.$emit("close-auto-focus", event);
-    expect(wrapper.emitted("close-auto-focus")).toEqual([[event]]);
+    chat.value.canChat = "no";
+    expect(mountPanel({ row: true }).find("*").exists()).toBe(false);
   });
 
   it("renders nothing when the license locks or hides toolsets", () => {
