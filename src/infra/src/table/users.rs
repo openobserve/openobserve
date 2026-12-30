@@ -354,8 +354,8 @@ pub async fn update(
     .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
-/// [`update`], ending the sessions holding `session_token` in the same transaction, so the change
-/// never commits with them alive; returns the ended session ids.
+/// [`update`], ending the sessions holding `session_token`, the user's mobile sessions and their
+/// unspent pairing codes in the same transaction; returns the ended web session ids.
 pub async fn update_ending_sessions(
     user: &UserUpdate,
     session_token: &str,
@@ -374,6 +374,7 @@ pub async fn update_ending_sessions(
         get_orm_client_rw().await,
         stmt,
         held.as_deref(),
+        &user.email,
         session_token,
     )
     .await
@@ -818,6 +819,7 @@ async fn update_ending_on<C: TransactionTrait>(
     client: &C,
     stmt: sea_orm::UpdateMany<Entity>,
     held: Option<&str>,
+    email: &str,
     session_token: &str,
 ) -> Result<Vec<String>, sea_orm::DbErr> {
     let updated = async {
@@ -830,6 +832,10 @@ async fn update_ending_on<C: TransactionTrait>(
         }
         stmt.exec(&txn).await?;
         let ended = super::sessions::delete_by_access_token_on(&txn, session_token).await?;
+        let now = chrono::Utc::now().timestamp_micros();
+        // Codes first: a pick-up that commits meanwhile leaves a session the revoke then sees.
+        super::mobile_pairing_codes::burn_unspent_for_user_in(&txn, email, now).await?;
+        super::mobile_sessions::revoke_all_for_user_in(&txn, email, now).await?;
         if held.is_some() {
             sso_write_guard::run_revocation().await?;
         }
@@ -1260,7 +1266,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_password_change_or_removal_commits_only_with_its_session_revoke() {
-        use crate::table::entity::sessions;
+        use crate::table::entity::{mobile_pairing_codes, mobile_sessions, sessions};
         async fn run(
             db: &sea_orm::DatabaseConnection,
             removal: bool,
@@ -1271,7 +1277,7 @@ mod tests {
                 remove_ending_on(db, &[email.to_string()], true, None, Some(token), None).await
             } else {
                 let change = update_stmt(email, "", "", "new-hash", None, true, None);
-                update_ending_on(db, change, None, token).await
+                update_ending_on(db, change, None, email, token).await
             }
         }
         let token = "Native member@example.com";
@@ -1284,12 +1290,15 @@ mod tests {
         ] {
             let db = user_and_membership_db("member@example.com").await;
             let schema = Schema::new(db.get_database_backend());
-            db.execute(
-                db.get_database_backend()
-                    .build(&schema.create_table_from_entity(sessions::Entity)),
-            )
-            .await
-            .unwrap();
+            for table in [
+                schema.create_table_from_entity(sessions::Entity),
+                schema.create_table_from_entity(mobile_sessions::Entity),
+                schema.create_table_from_entity(mobile_pairing_codes::Entity),
+            ] {
+                db.execute(db.get_database_backend().build(&table))
+                    .await
+                    .unwrap();
+            }
             for id in ["s1", "s2"] {
                 sessions::ActiveModel {
                     session_id: Set(id.to_string()),
@@ -1339,6 +1348,88 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_a_password_change_ends_that_persons_app_sessions_or_neither_happens() {
+        use crate::table::entity::{mobile_pairing_codes, mobile_sessions, sessions};
+
+        let db = user_and_membership_db("Member@Example.com").await;
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for table in [
+            schema.create_table_from_entity(sessions::Entity),
+            schema.create_table_from_entity(mobile_sessions::Entity),
+            schema.create_table_from_entity(mobile_pairing_codes::Entity),
+        ] {
+            db.execute(backend.build(&table)).await.unwrap();
+        }
+        for (id, owner) in [
+            ("m1", "member@example.com"),
+            ("m2", "member@example.com"),
+            ("m3", "other@example.com"),
+        ] {
+            db.execute_unprepared(&format!(
+                "INSERT INTO mobile_sessions (id, user_email, install_id, device_name, platform, \
+                 device_public_key, access_hash, access_expires_at, refresh_hash, \
+                 refresh_expires_at, created_at) \
+                 VALUES ('{id}', '{owner}', '{id}', 'Pixel 8', 2, 'k', '{id}a', 9, '{id}r', 9, 0)"
+            ))
+            .await
+            .unwrap();
+            db.execute_unprepared(&format!(
+                "INSERT INTO mobile_pairing_codes (id, org_id, code_hash, user_email, created_at, \
+                 expires_at, approved_at) VALUES ('{id}', 'acme', '{id}', '{owner}', 0, {}, 1)",
+                i64::MAX
+            ))
+            .await
+            .unwrap();
+        }
+        let usable_codes = async || {
+            mobile_pairing_codes::Entity::find()
+                .filter(mobile_pairing_codes::Column::BurnedAt.is_null())
+                .count(&db)
+                .await
+                .unwrap()
+        };
+        let live = async || {
+            let mut ids: Vec<String> = mobile_sessions::Entity::find()
+                .filter(mobile_sessions::Column::RevokedAt.is_null())
+                .all(&db)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|session| session.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        let email = "Member@Example.com";
+        let change = || update_stmt(email, "", "", "new-hash", None, true, None);
+
+        db.execute_unprepared(
+            "CREATE TRIGGER write_fails BEFORE UPDATE ON mobile_sessions \
+             BEGIN SELECT RAISE(ABORT, 'injected'); END",
+        )
+        .await
+        .unwrap();
+        let failed = update_ending_on(&db, change(), None, email, "Native x").await;
+        assert!(failed.is_err());
+        let user = Entity::find().one(&db).await.unwrap().unwrap();
+        assert_eq!(user.password, "", "the old password stays");
+        assert_eq!(live().await, ["m1", "m2", "m3"]);
+        assert_eq!(usable_codes().await, 3);
+
+        db.execute_unprepared("DROP TRIGGER write_fails")
+            .await
+            .unwrap();
+        update_ending_on(&db, change(), None, email, "Native x")
+            .await
+            .unwrap();
+        let user = Entity::find().one(&db).await.unwrap().unwrap();
+        assert_eq!(user.password, "new-hash");
+        assert_eq!(live().await, ["m3"], "another person's phone stays");
+        assert_eq!(usable_codes().await, 1, "an approved code pairs no phone");
     }
 
     fn make_db_user(is_external: bool, role: UserRole) -> DBUser {

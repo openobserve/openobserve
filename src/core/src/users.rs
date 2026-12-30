@@ -2159,6 +2159,7 @@ mod tests {
         // A test that looked "dummy" up cached its row, which the clear above does not drop.
         infra::table::organizations::invalidate_cache(None).await;
         let _ = infra_db::create_table().await;
+        infra_table::migrate().await.unwrap();
         let _ = infra_table::create_user_tables().await;
         // Create organization - this should succeed now that we hold the lock
         organization::check_and_create_org_without_ofga("dummy")
