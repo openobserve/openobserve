@@ -393,7 +393,7 @@ describe("LivePaged", () => {
     await flushPromises();
     const error = failed.find(sel("error"));
     expect(error.attributes("role")).toBe("alert");
-    expect(error.text()).toContain("Couldn't load paged findings");
+    expect(error.text()).toContain("Couldn't load incidents");
     expect(failed.find(sel("empty")).exists()).toBe(false);
     expect(failed.find(sel("error-details")).exists()).toBe(true);
     api.mockResolvedValueOnce(page(pick(0)));
@@ -459,7 +459,7 @@ describe("LivePaged", () => {
     ]);
     const failed = w.find(sel("subtitle-slot")).find(sel("refresh-failed"));
     expect(failed.attributes("role")).toBe("alert");
-    expect(failed.text()).toMatch(/Refresh failed at .+ · showing paged findings from .+/);
+    expect(failed.text()).toMatch(/Refresh failed at .+ · showing incidents from .+/);
     expect(w.find(sel("subtitle-slot")).element).toBe(slot.element);
     expect(Array.from(body.element.parentElement!.children).indexOf(body.element)).toBe(before);
     expect(w.findAll('[role="alert"]')).toHaveLength(1);
@@ -550,9 +550,9 @@ describe("LivePaged", () => {
     expect(announce().text()).toBe("");
     expect(w.attributes("aria-busy")).toBe("true");
     await vi.advanceTimersByTimeAsync(400);
-    expect(announce().text()).toBe("Loading paged findings…");
+    expect(announce().text()).toBe("Loading incidents…");
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(announce().text()).toBe("Paged findings loaded");
+    expect(announce().text()).toBe("Incidents loaded");
     expect(w.attributes("aria-busy")).toBe("false");
   });
 

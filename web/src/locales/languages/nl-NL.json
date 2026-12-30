@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "Piket",
       "onCallState": "Status",
-      "onCallTeam": "Opgeroepen team",
+      "onCallTeam": "Piketteam",
       "onCallPriority": "Prioriteit",
-      "onCallOpened": "Opgeroepen",
+      "onCallOpened": "Geopend",
       "onCallUnanswered": "Niet bevestigd",
       "onCallSnoozedUntil": "Uitgesteld tot",
       "onCallResolved": "Gesloten",
       "onCallLadderRun": "Escalatiestap",
-      "onCallAlsoPaged": "Ook opgeroepen",
+      "onCallAlsoPaged": "Andere piketploegen",
       "onCallAckedBy": "Bevestigd door",
       "openPage": "Oproep openen",
       "activityTab": "Activiteit",
@@ -19116,6 +19116,14 @@
     "success": "SUCCES",
     "applyPendingFilters": "Pas de openstaande filters toe en zoek traces",
     "backToTraces": "Terug naar Traces",
+    "traceNotFoundState": {
+      "title": "Trace niet gevonden",
+      "description": "Er zijn geen spans gevonden voor trace {traceId} in deze stream en dit tijdsbereik."
+    },
+    "traceLoadErrorState": {
+      "title": "Kan deze trace niet laden",
+      "description": "Er is iets misgegaan bij het laden van trace {traceId}. Probeer het over een moment opnieuw."
+    },
     "loadingTrace": "Aan het laden...",
     "traceId": "Trace ID",
     "copyTraceId": "Kopieer Trace ID",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Toepassen en zoeken (niet gelijk aan)",
     "timestamp": "Tijdstempel",
     "noErrorPresent": "Geen fout aanwezig voor dit span",
+    "noErrorMessageRecorded": "Er is geen foutmelding vastgelegd voor deze span",
     "noEventsPresent": "Geen events voor dit span",
     "noLinksPresent": "Geen koppelingen voor dit span",
     "loadingTraceDag": "Trace-DAG laden...",
     "exceptionsWithCount": "Uitzonderingen ({count})",
+    "errorEventsWithCount": "Foutgebeurtenissen ({count})",
+    "eventLabel": "Gebeurtenis",
     "typeLabel": "Typ:",
     "messageLabel": "Bericht:",
     "escapedLabel": "Ontsnapt:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filter toegevoegd: {field} {operator} '{value}'",
       "timeline": "Tijdlijn",
       "serviceMap": "Servicekaart",
-      "traceNotFound": "Trace {traceId} niet gevonden",
+      "traceNotFound": "Trace niet gevonden: {traceId}",
       "spanNotFound": "Span {spanId} niet gevonden in trace",
       "unknownOperation": "Onbekende bewerking",
       "unknownService": "Onbekende service",
@@ -31264,7 +31275,7 @@
       "leads": {
         "coverage": "Wat AutoObserve doet wanneer een service geen alarm heeft voor een signaal dat deze zou moeten bewaken.",
         "alerts": "Wat AutoObserve doet wanneer de instellingen van een alarm het luidruchtig of juist stil maken.",
-        "investigation": "Wie een oproep krijgt wanneer een geobserveerde stream stopt of het foutpercentage van een service sterk stijgt, en hoe incidenten worden geanalyseerd.",
+        "investigation": "Wie wordt op de hoogte gebracht wanneer een bewaakte stream stopt of het foutpercentage van een service scherp stijgt, en hoe incidenten worden geanalyseerd.",
         "channels": "Waar AutoObserve je vertelt wat het heeft gevonden."
       },
       "modes": {
@@ -31372,6 +31383,7 @@
         "opened": "Ik heb een incident geopend: {title}.",
         "paged": "Ik heb {team} opgeroepen over {title}.",
         "pagedOnCall": "Ik heb piket opgeroepen over {title}.",
+        "raised": "Ik heb een incident verhoogd naar {severity}: {title}. {what}",
         "dismissed": "{actor} heeft mijn suggestie afgewezen: {title}.",
         "accepted": "{actor} heeft mijn rapport over {title} als bedoeld gemarkeerd.",
         "applied": "{actor} heeft mijn wijziging aan {title} toegepast.",
@@ -31379,7 +31391,9 @@
         "you": "Jij",
         "reason": "Reden: {reason}",
         "seeChange": "Bekijk de wijziging",
-        "openIssue": "Issue openen"
+        "openIssue": "Issue openen",
+        "emailed": "Ik heb {team} gemaild over {title}.",
+        "notified": "Ik heb {team} op de hoogte gebracht van {title}."
       },
       "showMore": "Toon nog {count} wijziging | Toon nog {count} wijzigingen",
       "whoUndone": "Ongedaan gemaakt door {actor}",
@@ -31803,7 +31817,20 @@
         "unrouted": "Er is niemand opgeroepen",
         "failed": "Oproepen mislukt",
         "pending": "Oproep nog niet bevestigd",
-        "budgeted": "Niet opgeroepen"
+        "budgeted": "Niet opgeroepen",
+        "paged": "Piket opgeroepen",
+        "emailed": "Piket gemaild",
+        "notified": "Piket op de hoogte gebracht",
+        "covered": "Al op de hoogte gebracht",
+        "noSteps": "Piket niet op de hoogte gebracht",
+        "raiseAcknowledged": "Al overgenomen",
+        "raiseAcknowledgedLater": "Overgenomen",
+        "raiseSending": "Wordt nu gecontacteerd",
+        "raiseSnoozed": "Gesnoozed",
+        "raiseWaiting": "Niemand gecontacteerd",
+        "mayRise": "Het wordt P2 en brengt {team} op de hoogte als 3 of meer streams binnen 30 minuten stoppen.",
+        "raised": "Geopend als {from} om {opened}. Verhoogd om {raised}.",
+        "raisedByStreams": "Geopend als {from} om {opened}. Verhoogd om {raised}, toen AutoObserve meer gestopte streams vond."
       },
       "logs": {
         "title": "Bekijk de rijen van {stream} in Logs",
@@ -31870,7 +31897,19 @@
         "by": "door {user}",
         "now": "Nu",
         "analyzedRuns": "Analyse voltooid · {count} uitvoering | Analyse voltooid · {count} uitvoeringen",
-        "runsFirstLast": "eerste om {first}, laatste om {last}"
+        "runsFirstLast": "eerste om {first}, laatste om {last}",
+        "raised": "Verhoogd van {from} naar {to}",
+        "wasPaged": "{team} is opgeroepen.",
+        "wasEmailed": "{team} is gemaild.",
+        "wasNotified": "{team} is op de hoogte gebracht.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Er komen geen gegevens binnen via een stream.",
+          "org_stopped": "Elke stream in deze organisatie is gestopt.",
+          "streams_stopped": "{count} stream is binnen 30 minuten gestopt. | {count} streams zijn binnen 30 minuten gestopt.",
+          "alert_uses": "Een ingeschakeld alarm gebruikt deze stream. | Een ingeschakeld alarm gebruikt een van deze streams.",
+          "alert_unknown": "Kon niet controleren of een alarm deze stream gebruikt. | Kon niet controleren of een alarm deze streams gebruikt."
+        }
       },
       "unfold": {
         "back": "Verzendt weer gegevens",
@@ -32133,7 +32172,7 @@
       "what": {
         "coverage": "dekking",
         "suggestions": "suggesties",
-        "incidents": "opgeroepen bevindingen",
+        "incidents": "incidenten",
         "issues": "problemen",
         "history": "geschiedenis"
       },
@@ -32175,12 +32214,12 @@
         "failedDesc": "Er is iets misgegaan tijdens het laden. Probeer het zo opnieuw."
       },
       "incidents": {
-        "deniedTitle": "Je hebt geen toestemming om opgeroepen bevindingen te bekijken",
-        "deniedDesc": "Opgeroepen bevindingen openen incidenten, dus om ze te bekijken heb je toestemming nodig om incidenten in deze organisatie op te sommen. Vraag een organisatiebeheerder om die toestemming.",
-        "offDesc": "Opgeroepen bevindingen verschijnen hier nadat een beheerder deze functie voor deze implementatie heeft ingeschakeld.",
-        "unavailableTitle": "Opgeroepen bevindingen zijn tijdelijk niet beschikbaar",
+        "deniedTitle": "Je hebt geen toestemming om incidenten te bekijken",
+        "deniedDesc": "Om ze te bekijken is toestemming nodig om incidenten in deze organisatie op te lijsten. Vraag daarvoor een organisatiebeheerder.",
+        "offDesc": "De incidenten van AutoObserve verschijnen hier nadat een beheerder het voor deze deployment heeft ingeschakeld.",
+        "unavailableTitle": "Incidenten zijn tijdelijk niet beschikbaar",
         "unavailableDesc": "AutoObserve reageert nu niet. Meestal is dit binnen een minuut of twee verholpen.",
-        "failedTitle": "Kan opgeroepen bevindingen niet laden",
+        "failedTitle": "Kan incidenten niet laden",
         "failedDesc": "Er is iets misgegaan tijdens het laden. Probeer het zo opnieuw."
       },
       "issues": {
@@ -32213,7 +32252,7 @@
       "loaded": "Geschiedenis geladen"
     },
     "incidents": {
-      "title": "Opgeroepen bevindingen",
+      "title": "Incidenten",
       "pagingNote": "Oproepen is uitgeschakeld voor deze organisatie, dus AutoObserve opent geen incidenten.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32245,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Er is nog niemand opgeroepen",
+        "title": "Geen incidenten geopend",
         "desc": "Wanneer een stream stopt of het foutpercentage van een service sterk stijgt, verschijnen het incident en de analyse hier."
       },
       "emptyOff": {
         "title": "Oproepen is uitgeschakeld",
         "desc": "AutoObserve registreert streambevindingen voor deze organisatie, maar opent geen incidenten. Een beheerder schakelt oproepen in."
       },
-      "loading": "Opgeroepen bevindingen laden…",
-      "loaded": "Opgeroepen bevindingen geladen",
-      "subtitleWho": "Bevindingen die een incident hebben geopend, wie is opgeroepen en de analyse ervan.",
+      "loading": "Incidenten laden…",
+      "loaded": "Incidenten geladen",
+      "subtitleWho": "Bevindingen die een incident hebben geopend, wie op de hoogte is gebracht en de analyse ervan.",
       "routing": "On-callroutering instellen",
       "started": "Gestart {when}",
-      "openedLater": "Incident {gap} later geopend"
+      "openedLater": "Incident {gap} later geopend",
+      "openCovering": "Het andere incident openen"
     },
     "issues": {
       "searchPlaceholder": "Zoek wat er is gebeurd of een stream",
@@ -32268,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Gestart",
         "analysis": "Analyse",
-        "page": "Wie is opgeroepen"
+        "page": "Wie is op de hoogte gebracht"
       },
       "count": "Geen problemen | {count} probleem | {count} problemen",
       "capNote": "De nieuwste {count} problemen worden getoond. Beperk het bereik om oudere te zien.",
@@ -32282,7 +32322,15 @@
         "unrouted": "Niemand opgeroepen",
         "failed": "Oproepen mislukt",
         "pending": "Nog niet bevestigd",
-        "budgeted": "Niet opgeroepen: dagelijkse oproeplimiet bereikt"
+        "budgeted": "Niet opgeroepen: dagelijkse oproeplimiet bereikt",
+        "covered": "Al op de hoogte gebracht",
+        "noSteps": "Niet op de hoogte gebracht: {team} heeft geen stappen voor {severity}",
+        "noStepsUnknown": "Niet op de hoogte gebracht: geen piketstappen",
+        "raiseAcknowledged": "Opgehoogd naar {severity}: al bevestigd",
+        "raiseAcknowledgedLater": "Opgehoogd naar {severity}: bevestigd",
+        "raiseSending": "Opgehoogd naar {severity}: nu contact opnemen",
+        "raiseSnoozed": "Opgehoogd naar {severity}: gesnoozed",
+        "raiseWaiting": "Opgehoogd naar {severity}: niemand gecontacteerd"
       },
       "today": "Vandaag",
       "yesterday": "Gisteren",
@@ -32326,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Piket oproepen wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
-      "description": "Oproepen gaan naar het piketteam dat eigenaar is van de service, anders naar het standaardteam van de organisatie. Dalingen en stijgingen in het volume van een stream verschijnen op de AutoObserve-home als bevindingen en geven nooit een oproep.",
+      "label": "Piket waarschuwen wanneer een stream stopt of de foutfrequentie van een service sterk stijgt",
+      "description": "Belt naar de telefoon (P1 of P2) wanneer alle gegevens stoppen, één organisatie stilvalt, 3 of meer streams binnen 30 minuten stoppen, een alarm een gestopte stream gebruikt, of de fouten van een service sterk stijgen.",
+      "descriptionQuiet": "Een of twee andere gestopte streams sturen e-mail (P3). P2-oproepen voor gestopte streams hebben een daglimiet, en meerdere organisaties die tegelijk stilvallen roepen niemand op.",
+      "descriptionWho": "Het piketbeleid van elk team kan bepalen hoe het wordt gecontacteerd. Oproepen gaan naar het piketteam dat de service bezit, anders naar het standaardteam van de organisatie. Dalingen en stijgingen in het volume van een stream verschijnen als bevindingen op de AutoObserve-home en roepen nooit op.",
       "routing": "On-callroutering",
       "unavailable": "Oproepen zijn uitgeschakeld voor deze deployment.",
       "denied": "{denied} {askAdmin}",
@@ -32484,8 +32534,8 @@
       "s1": "Ik doorzoek de gegevens die je al verstuurt en vind de services daarin. Een nieuwe service verschijnt na mijn volgende controle; je hoeft hem niet toe te voegen.",
       "s2Title": "Ik leer wat normaal is",
       "s2": "Ik leer uit 14 dagen geschiedenis hoeveel gegevens elke stream normaal verstuurt. Tot een stream die geschiedenis heeft, meld ik dat ik nog aan het leren ben en beoordeel ik hem niet.",
-      "s3Title": "Ik roep alleen op wanneer een stream stopt of het foutpercentage van een service sterk stijgt",
-      "s3": "Wanneer een stream stopt met het verzenden van gegevens of het foutpercentage van een service sterk stijgt, open ik een incident en, als oproepen is ingeschakeld, roep ik het piketteam op dat eigenaar is van de service. Sterke dalingen en stijgingen in het volume van een stream verschijnen als bevindingen en geven nooit een oproep. Kleinere zaken wachten op de dagelijkse samenvatting.",
+      "s3Title": "Ik waarschuw piket alleen wanneer een stream stopt of de foutfrequentie van een service sterk stijgt",
+      "s3": "Wanneer een stream stopt met het verzenden van gegevens of de foutfrequentie van een service sterk stijgt, open ik een incident en, als oproepen aan staan, waarschuw ik het piketteam dat de service bezit. Standaard belt een sterke stijging van fouten of het stoppen van meerdere streams de telefoon, en een of twee gestopte streams die geen enkel alarm gebruikt, sturen e-mail. Sterke dalingen en stijgingen in het volume van een stream verschijnen als bevindingen en roepen nooit op. Kleinere zaken wachten op de dagelijkse samenvatting.",
       "s4Title": "Ik vertel wat er gebeurde",
       "s4": "Elk incident vermeldt wat is gestopt of welke service meer fouten kreeg, en sinds wanneer. Met AI-analyse aan bevat het ook een beste inschatting van waarom.",
       "s5Title": "Jij beslist wat er verandert",
@@ -35621,9 +35671,36 @@
           "unrouted": "Niemand werd opgeroepen: geen enkel piketteam was eigenaar van deze service en de organisatie had geen standaardteam.",
           "failed": "Oproepen mislukt: de piketdienst heeft de oproep niet geaccepteerd. Open het incident om handmatig iemand op te roepen.",
           "pending": "Piket oproepen: de piketdienst heeft de oproep nog niet bevestigd.",
-          "budgeted": "Niet opgeroepen: de dagelijkse oproeplimiet is bereikt. AutoObserve heeft dit probleem geopend en geanalyseerd zonder iemand op te roepen."
+          "budgeted": "Niet opgeroepen: de dagelijkse oproeplimiet is bereikt. AutoObserve heeft dit probleem geopend en geanalyseerd zonder iemand op te roepen.",
+          "emailed": "E-mail gestuurd naar {team}",
+          "notified": "{team} op de hoogte gebracht",
+          "someTeam": "het piketteam",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} was al op de hoogte gebracht van deze stops.",
+          "noSteps": "Niet op de hoogte gebracht: het piketbeleid van {team} heeft geen stappen voor {severity}.",
+          "noStepsUnknown": "Niet op de hoogte gebracht: het piketbeleid heeft geen stappen voor deze ernst.",
+          "raise": {
+            "sentence": "Opgehoogd naar {severity}. {what}",
+            "acknowledged": "{team} had al bevestigd, dus niemand is opnieuw gecontacteerd.",
+            "acknowledgedLater": "{team} bevestigde na het ophogen, voordat de oproep werd verzonden.",
+            "sending": "Nu contact opnemen met {team}.",
+            "snoozedPaged": "{team} wordt opgeroepen wanneer de snooze eindigt.",
+            "snoozedEmailed": "{team} krijgt e-mail wanneer de snooze eindigt.",
+            "snoozedNotified": "{team} wordt op de hoogte gebracht wanneer de snooze eindigt.",
+            "waiting": "Niemand is gecontacteerd op niveau {severity}."
+          },
+          "reason": {
+            "whole_deployment": "er komen geen gegevens binnen uit een van de streams.",
+            "service_errors": "de foutfrequentie is sterk gestegen.",
+            "streams_stopped": "{count} stream is binnen 30 minuten gestopt. | {count} streams zijn binnen 30 minuten gestopt.",
+            "org_stopped": "elke stream in deze organisatie is gestopt.",
+            "alert_uses": "een ingeschakeld alarm gebruikt deze stream. | een ingeschakeld alarm gebruikt een van deze streams.",
+            "alert_unknown": "kon niet controleren of een alarm deze stream gebruikt. | kon niet controleren of een alarm een van deze streams gebruikt.",
+            "no_alert_uses": "één stream is gestopt en geen enkel alarm gebruikt hem. | {count} streams zijn gestopt en geen enkel alarm gebruikt ze."
+          },
+          "someTeamStart": "Het piketteam"
         },
-        "nextRouting": "Stel piketroutering in zodat het volgende incident iemand oproept.",
+        "nextRouting": "Stel piketroutering in zodat het volgende incident iemand op de hoogte brengt.",
         "recoveredAt": "Hersteld om {time}.",
         "stream_silence": {
           "headline": "{count} streams verzenden geen gegevens meer",
