@@ -144,6 +144,33 @@ export interface SourceListing {
   notices: { code: SourceNoticeCode; stream: string }[];
   /** False when the caller may read no logs stream; absent from servers that predate it. */
   streams_readable?: boolean;
+  /** Each Security source's expected cadence; absent from servers that predate it. */
+  silence?: Record<string, SilenceView>;
+}
+
+/** Where a source's expected cadence comes from. */
+export type CadenceMode = "learned" | "override" | "type_default";
+
+/** A source's expected cadence and whether it is silent past it. */
+export interface SilenceView {
+  mode: CadenceMode;
+  expected_gap_minutes: number;
+  /** Weekly hours a learned source sends in; null until it has learned. */
+  busy_hours: number | null;
+  /** Watched hours so far, out of a week. */
+  learned_hours: number;
+  last_data_us: number;
+  silent: boolean;
+  silent_since_us: number | null;
+  outage: boolean;
+  settle_minutes: number;
+}
+
+/** Where source-silence episodes are sent, and how long stats may lag ingest. */
+export interface SilenceSettings {
+  enabled: boolean;
+  destinations: string[];
+  settle_minutes: number;
 }
 
 export type AttachErrorCode =
@@ -188,6 +215,8 @@ export interface SecuritySetting {
   updated_by?: string;
   updated_at?: number;
   changes?: SecuritySettingChange[];
+  /** Longest gap before the source is silent; absent or null learns it. */
+  expected_gap_minutes?: number | null;
 }
 
 export type PlanAction = "create" | "reuse" | "extend" | "already_present";
@@ -305,6 +334,17 @@ const securitySources = {
     ),
   detach: (org: string, stream: string) =>
     http().post<DetachResult>(`/api/${org}/security/sources/${encodeURIComponent(stream)}/detach`),
+  /** Null hands the cadence back to learning. */
+  setCadence: (org: string, stream: string, minutes: number | null) =>
+    http().post<{ setting: SecuritySetting }>(
+      `/api/${org}/security/sources/${encodeURIComponent(stream)}/cadence`,
+      { expected_gap_minutes: minutes },
+    ),
+  silenceSettings: (org: string) =>
+    http().get<SilenceSettings>(`/api/${org}/security/sources/silence`),
+  /** Needs Security admin, like case settings. */
+  saveSilenceSettings: (org: string, settings: SilenceSettings) =>
+    http().put<SilenceSettings>(`/api/${org}/security/sources/silence`, settings),
 };
 
 /** The server's refusal of an attach or detach, when it sent one. */

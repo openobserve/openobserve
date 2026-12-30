@@ -1610,6 +1610,9 @@ pub struct SecuritySourceSetting {
     /// Newest last; set by the server.
     #[serde(default)]
     pub changes: Vec<SecuritySettingChange>,
+    /// Longest gap between events before the source counts as silent; `None` learns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_gap_minutes: Option<u32>,
 }
 
 impl MemorySize for SecuritySourceSetting {
@@ -2866,6 +2869,7 @@ mod tests {
                 by: "a@b.io".to_string(),
                 summary: "included: classifier -> excluded".to_string(),
             }],
+            expected_gap_minutes: Some(30),
         };
         let settings = StreamSettings {
             security: Some(security.clone()),

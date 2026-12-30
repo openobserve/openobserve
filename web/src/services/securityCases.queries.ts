@@ -23,8 +23,12 @@ import securityCases, {
   type CaseRef,
   type CaseSearchFilters,
   type CaseSearchParams,
+  type CaseHandoff,
   type CaseRow,
   type CaseSettings,
+  type QueueView,
+  type QueueViewRequest,
+  type SecurityTeam,
   type EscalateRequest,
   type PromoteEvent,
   type PromoteEventOptions,
@@ -59,6 +63,8 @@ export const securityCaseKeys = {
     orgKey(org, "security", "cases", "stats", window, detections),
   /** Every window's stats, the Detections page's 30-day verdicts included. */
   allStats: (org: string) => orgKey(org, "security", "cases", "stats"),
+  teams: (org: string) => orgKey(org, "security", "teams"),
+  views: (org: string) => orgKey(org, "security", "queue", "views"),
 };
 
 /** Most open cases offered per entity when opening a case from an event. */
@@ -242,5 +248,57 @@ export const escalateCaseMutation = (org: string) =>
   mutationOptions({
     mutationFn: async ({ caseId, body }: { caseId: string; body: EscalateRequest }) =>
       (await securityCases.escalate(org, caseId, body)).data,
+    meta: { invalidates: [securityCaseKeys.all(org), incidentKeys.all(org)], silentError: true },
+  });
+
+/** The org's Security teams, for the team filter, the handoff and their editor. */
+export const securityTeamsQuery = (org: string) =>
+  queryOptions({
+    queryKey: securityCaseKeys.teams(org),
+    queryFn: async (): Promise<SecurityTeam[]> =>
+      (await securityCases.listTeams(org)).data?.teams ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** The dialog shows the server's refusal itself, so the default error toast stays quiet. */
+export const saveSecurityTeamsMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (teams: SecurityTeam[]) =>
+      (await securityCases.updateTeams(org, teams)).data?.teams ?? [],
+    meta: { invalidates: [securityCaseKeys.teams(org)], silentError: true },
+  });
+
+/** Built-in views first, then the caller's own, then the ones others share. */
+export const queueViewsQuery = (org: string) =>
+  queryOptions({
+    queryKey: securityCaseKeys.views(org),
+    queryFn: async (): Promise<QueueView[]> =>
+      (await securityCases.listViews(org)).data?.views ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const saveQueueViewMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async ({ id, body }: { id?: string; body: QueueViewRequest }) =>
+      (id
+        ? await securityCases.updateView(org, id, body)
+        : await securityCases.createView(org, body)
+      ).data,
+    meta: { invalidates: [securityCaseKeys.views(org)], silentError: true },
+  });
+
+export const deleteQueueViewMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (id: string) => {
+      await securityCases.deleteView(org, id);
+    },
+    meta: { invalidates: [securityCaseKeys.views(org)], silentError: true },
+  });
+
+/** The dialog shows the server's refusal itself, so the default error toast stays quiet. */
+export const handoffCaseMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async ({ caseId, body }: { caseId: string; body: CaseHandoff }) =>
+      (await securityCases.handoff(org, caseId, body)).data,
     meta: { invalidates: [securityCaseKeys.all(org), incidentKeys.all(org)], silentError: true },
   });

@@ -1613,7 +1613,7 @@ describe("SecurityCases", () => {
       .findAllComponents({ name: "OSelect" })
       .find((s) => s.attributes("data-test") === "security-cases-filter-assignee");
     const values = (filter?.props("options") as any[]).map((o) => o.value);
-    expect(values).toEqual(["none", "dave@acme.io"]);
+    expect(values).toEqual(["me", "none", "dave@acme.io"]);
   });
 
   it("tells namesakes apart by email in the bulk assign menu", async () => {
@@ -1806,5 +1806,243 @@ describe("SecurityCases SOC metrics", () => {
     expect(vi.mocked(securityCases.stats).mock.calls.length).toBe(calls + 1);
     const detections = queryClient.getQueryState(securityCaseKeys.stats("default", "30d", true));
     expect(detections?.isInvalidated).toBe(true);
+  });
+});
+
+describe("SecurityCases SOC queue", () => {
+  const queueFilters = (over: Record<string, unknown> = {}) => ({
+    status: ["open"],
+    priority: [],
+    team: [],
+    sla: [],
+    assignee: null,
+    sort: "activity",
+    ...over,
+  });
+  const view = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    name: id,
+    owner: "example@gmail.com",
+    shared: false,
+    builtin: id.startsWith("builtin:"),
+    filters: queueFilters(),
+    ...over,
+  });
+  const bar = (w: VueWrapper) => w.findComponent({ name: "SecurityCaseQueueBar" });
+
+  beforeEach(() => {
+    vi.mocked(securityCases.listTeams).mockResolvedValue(okResponse({ teams: [] }) as never);
+    vi.mocked(securityCases.listViews).mockResolvedValue(okResponse({ views: [] }) as never);
+  });
+
+  it("asks for a handoff note before a bulk assign moves a case off another analyst", async () => {
+    vi.mocked(securityCases.bulkUpdate).mockResolvedValue(
+      okResponse({ updated: ["inc-svc-deploy", "inc-carol-mfa"], failed: [] }) as never,
+    );
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    await w.findComponent({ name: "SecurityCaseBulkBar" }).vm.$emit("assign", "lee@acme.io");
+    await settle();
+    expect(securityCases.bulkUpdate).not.toHaveBeenCalled();
+    const dialog = w.findComponent({ name: "SecurityCaseBulkHandoffDialog" });
+    expect(dialog.props("open")).toBe(true);
+    await expect(dialog.props("handOff")("Shift change")).resolves.toBe(true);
+    await settle();
+    expect(securityCases.bulkUpdate).toHaveBeenCalledWith("default", {
+      ids: ["inc-svc-deploy", "inc-carol-mfa"],
+      action: "assign",
+      assigned_to: "lee@acme.io",
+      reason: "Shift change",
+    });
+  });
+
+  it("drops a pending bulk handoff when its selection is cleared", async () => {
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    const bulkBar = w.findComponent({ name: "SecurityCaseBulkBar" });
+    await bulkBar.vm.$emit("assign", "lee@acme.io");
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseBulkHandoffDialog" }).props("open")).toBe(true);
+    await bulkBar.vm.$emit("clear");
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseBulkHandoffDialog" }).props("open")).toBe(false);
+  });
+
+  it("keeps a selection within what one bulk request carries, so a handoff covers all of it", async () => {
+    vi.mocked(securityCases.bulkUpdate).mockResolvedValue(
+      okResponse({ updated: [], failed: [] }) as never,
+    );
+    const w = await mountView();
+    w.findComponent({ name: "OTable" }).vm.$emit("update:selectedIds", ids(1002));
+    await settle();
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "warning", message: expect.stringContaining("1000") }),
+    );
+    await w.findComponent({ name: "SecurityCaseBulkBar" }).vm.$emit("assign", "lee@acme.io");
+    await settle();
+    const dialog = w.findComponent({ name: "SecurityCaseBulkHandoffDialog" });
+    expect(dialog.props("count")).toBe(1000);
+    await dialog.props("handOff")("Shift change");
+    await settle();
+    expect(vi.mocked(securityCases.bulkUpdate).mock.calls[0][1].ids).toHaveLength(1000);
+  });
+
+  it("assigns unowned cases in bulk without asking for a note", async () => {
+    vi.mocked(securityCases.searchCases).mockImplementation(listWithTotals([incident()]) as never);
+    vi.mocked(securityCases.bulkUpdate).mockResolvedValue(
+      okResponse({ updated: ["inc-svc-deploy"], failed: [] }) as never,
+    );
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    await w.findComponent({ name: "SecurityCaseBulkBar" }).vm.$emit("assign", "lee@acme.io");
+    await settle();
+    expect(securityCases.bulkUpdate).toHaveBeenCalledWith("default", {
+      ids: ["inc-svc-deploy"],
+      action: "assign",
+      assigned_to: "lee@acme.io",
+    });
+  });
+
+  it("keeps the chosen view as the one on screen when another view has the same filters", async () => {
+    vi.mocked(securityCases.listViews).mockResolvedValue(
+      okResponse({ views: [view("first"), view("second")] }) as never,
+    );
+    const w = await mountView();
+    bar(w).vm.$emit("apply", view("second"));
+    await settle();
+    expect(bar(w).props("activeId")).toBe("second");
+  });
+
+  it("forgets a picked view once its filters stop matching, so a shared match names none", async () => {
+    vi.mocked(securityCases.listViews).mockResolvedValue(
+      okResponse({ views: [view("first"), view("second")] }) as never,
+    );
+    const w = await mountView();
+    bar(w).vm.$emit("apply", view("second"));
+    await settle();
+    expect(bar(w).props("activeId")).toBe("second");
+    await router.push({ query: { org_identifier: "default", status: "resolved" } });
+    await settle();
+    await router.push({ query: { org_identifier: "default", status: "open" } });
+    await settle();
+    expect(bar(w).props("activeId") ?? null).toBeNull();
+  });
+
+  it("drops a deep link's search and entity text when a view is applied", async () => {
+    const mine = view("builtin:my_open", {
+      filters: queueFilters({ status: ["open", "acknowledged"], assignee: "me" }),
+    });
+    vi.mocked(securityCases.listViews).mockResolvedValue(okResponse({ views: [mine] }) as never);
+    const w = await mountView("/security/cases?q=oldphrase&entity=oldhost");
+    bar(w).vm.$emit("apply", mine);
+    await settle();
+    const query = router.currentRoute.value.query;
+    expect(query.assignee).toBe("me");
+    expect(query.q).toBeUndefined();
+    expect(query.entity).toBeUndefined();
+    expect(vi.mocked(securityCases.searchCases).mock.calls.at(-1)?.[1]).not.toHaveProperty("q");
+  });
+
+  it("keeps the team a handoff set on a case that is not on this page", async () => {
+    const offPage = incident({ id: "inc-off-page", assigned_to: "dana@acme.io" });
+    vi.mocked(incidentsService.get).mockResolvedValue(
+      okResponse({ ...offPage, alerts: [], triggers: [] }) as never,
+    );
+    vi.mocked(securityCases.handoff).mockResolvedValue(
+      okResponse({ ...offPage, team: "cloud", ack_moved: false }) as never,
+    );
+    const w = await mountView("/security/cases?case=inc-off-page");
+    const dialog = w.findComponent({ name: "SecurityCaseHandoffDialog" });
+    expect(dialog.props("current")).toEqual({ assigned_to: "dana@acme.io", team: null });
+    await expect(dialog.props("handOff")({ team: "cloud", note: "Cloud owns it" })).resolves.toBe(
+      true,
+    );
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseHandoffDialog" }).props("current")).toEqual({
+      assigned_to: "dana@acme.io",
+      team: "cloud",
+    });
+  });
+
+  it("shows a committed handoff's new owner when only its note failed", async () => {
+    const owned = incident({ id: "inc-owned", assigned_to: "alice@acme.io" });
+    vi.mocked(incidentsService.get).mockResolvedValue(
+      okResponse({ ...owned, alerts: [], triggers: [] }) as never,
+    );
+    vi.mocked(securityCases.handoff).mockImplementation((async () => {
+      vi.mocked(incidentsService.get).mockResolvedValue(
+        okResponse({ ...owned, assigned_to: "lee@acme.io", alerts: [], triggers: [] }) as never,
+      );
+      throw { response: { status: 500, data: { message: "its note was not saved" } } };
+    }) as never);
+    const w = await mountView("/security/cases?case=inc-owned");
+    const dialog = () => w.findComponent({ name: "SecurityCaseHandoffDialog" });
+    await expect(
+      dialog().props("handOff")({ assigned_to: "lee@acme.io", note: "Shift change" }),
+    ).resolves.toBe(false);
+    await settle();
+    expect(dialog().props("current")).toMatchObject({ assigned_to: "lee@acme.io" });
+  });
+
+  it("tells of a handoff on a quick return while the first visit's read is still out", async () => {
+    const key = "security.cases.handoffSeen.default.example@gmail.com";
+    localStorage.setItem(key, String(Date.now() - 10 * 60_000));
+    const handed = incident({
+      id: "inc-handed",
+      assigned_to: "example@gmail.com",
+      handed_off_at: (Date.now() - 5_000) * 1000,
+    });
+    let releaseFirst: (value: unknown) => void = () => {};
+    let mine = 0;
+    vi.mocked(securityCases.searchCases).mockImplementation((async (org: string, params: any) => {
+      if (params.assignee !== "me" || params.limit !== 100) return listWithTotals()(org, params);
+      mine += 1;
+      if (mine === 1) return new Promise((resolve) => (releaseFirst = resolve));
+      return okResponse({ incidents: [handed], total: 1, capped: false });
+    }) as never);
+    await mountView();
+    wrapper?.unmount();
+    wrapper = null;
+    await mountView();
+    releaseFirst(okResponse({ incidents: [], total: 0, capped: false }));
+    await settle();
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "info", message: "1 case was handed to you" }),
+    );
+  });
+
+  it("tells of a handoff the refreshed read finds, not what cached rows said", async () => {
+    const { queryClient } = await import("@/composables/query/queryClient");
+    const { securityCaseKeys } = await import("@/services/securityCases.queries");
+    const myParams = { assignee: "me", status: ["open", "acknowledged"], limit: 100 };
+    const seenAt = Date.now() - 10 * 60_000;
+    localStorage.setItem("security.cases.handoffSeen.default.example@gmail.com", String(seenAt));
+    queryClient.setQueryData(
+      securityCaseKeys.search("default", myParams as never),
+      { incidents: [], total: 0, capped: false },
+      { updatedAt: Date.now() - 5 * 60_000 },
+    );
+    const handed = incident({
+      id: "inc-handed",
+      assigned_to: "example@gmail.com",
+      handed_off_at: (Date.now() - 5_000) * 1000,
+    });
+    vi.mocked(securityCases.searchCases).mockImplementation((async (org: string, params: any) =>
+      params.assignee === "me" && params.limit === 100
+        ? okResponse({ incidents: [handed], total: 1, capped: false })
+        : listWithTotals()(org, params)) as never);
+    const before = Date.now();
+    await mountView();
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "info", message: "1 case was handed to you" }),
+    );
+    const stored = Number(
+      localStorage.getItem("security.cases.handoffSeen.default.example@gmail.com"),
+    );
+    expect(stored).toBeGreaterThan(seenAt);
+    expect(stored).toBeLessThanOrEqual(before + 1_000);
   });
 });

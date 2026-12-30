@@ -16,6 +16,7 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import SecurityKeyValues, { type KeyValueRow } from "./SecurityKeyValues.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { caseSettingsQuery, saveCaseSettingsMutation } from "@/services/securityCases.queries";
+import type { SlaTargets } from "@/services/securityCases";
 import {
   DEFAULT_AUTO_CLOSE_LOW_PRIORITY_DAYS,
   DEFAULT_QUIET_AFTER_HOURS,
@@ -30,7 +31,13 @@ import {
   MAX_OVERFLOW_CASES_PER_HOUR,
   MAX_PROMOTE_AFTER_EVALUATIONS,
   MAX_PROMOTE_AFTER_HOURS,
+  DEFAULT_SLA_TARGETS,
+  MAX_SLA_DUE_SOON_MINUTES,
+  MAX_SLA_MINUTES,
+  SLA_PRIORITIES,
   makeCaseSettingsSchema,
+  slaFields,
+  slaTargetsFrom,
   windowHours,
   windowMinutes,
   type CaseSettingsValues,
@@ -72,6 +79,7 @@ const defaults = computed<CaseSettingsValues | null>(() => {
         promote_after_hours: current.promote_after_hours ?? DEFAULT_PROMOTE_AFTER_HOURS,
         default_grouping: current.default_grouping ?? AUTOMATIC,
         group_window_hours: windowHours(current.group_window_minutes),
+        ...slaFields(current.sla_targets ?? DEFAULT_SLA_TARGETS),
       }
     : null;
 });
@@ -112,8 +120,20 @@ const readRows = computed<KeyValueRow[]>(() => {
       label: t("siem.cases.settings.promoteShort"),
       value: promoteText(Number(v.promote_after_evaluations), Number(v.promote_after_hours)),
     },
+    ...SLA_PRIORITIES.map((p) => ({
+      key: `sla_${p}`,
+      label: t("siem.queue.settings.targetOf", { priority: raw(p.toUpperCase()) }),
+      value: targetText(Number(v[`sla_${p}_ack`]), storedTargets.value[p].resolve_minutes),
+    })),
   ];
 });
+const storedTargets = computed(() => settings.data.value?.sla_targets ?? DEFAULT_SLA_TARGETS);
+// The stored minutes, not the form's whole hours, so a 15-minute resolve target never reads as 0 h.
+function targetText(ack: number, resolveMinutes: number) {
+  return resolveMinutes % 60
+    ? t("siem.queue.settings.targetValueMinutes", { ack, resolve: resolveMinutes })
+    : t("siem.queue.settings.targetValue", { ack, resolve: resolveMinutes / 60 });
+}
 // The stored minutes, not the form's whole hours, so a 15-minute window never reads as Off.
 function windowText(minutes: number) {
   if (!minutes) return t(key("readOnlyOff"));
@@ -138,6 +158,17 @@ const windowListeners = {
     windowEdited.value = true;
   },
 };
+const resolveTouched = new Set<string>();
+const resolveListeners = Object.fromEntries(
+  SLA_PRIORITIES.map((p) => [
+    p,
+    {
+      onChange: () => {
+        resolveTouched.add(`sla_${p}_resolve`);
+      },
+    },
+  ]),
+);
 
 watch(
   () => props.open,
@@ -150,6 +181,7 @@ const shown = ref<CaseSettingsValues | null>(null);
 // Every mount of the form starts from the stored window, so the edit bit lives as long as it.
 function onFormMounted() {
   windowEdited.value = false;
+  resolveTouched.clear();
   shown.value = defaults.value;
 }
 
@@ -165,17 +197,30 @@ const loadError = computed<I18nText | null>(() =>
     : null,
 );
 
+// An older server sends no targets; they are sent back only once one is edited.
+function slaTargetsToSave(
+  value: CaseSettingsValues,
+  before: CaseSettingsValues | null,
+  stored: SlaTargets | undefined,
+): { sla_targets?: SlaTargets } {
+  if (!before) return stored ? { sla_targets: stored } : {};
+  const targets = slaTargetsFrom(value, before, stored ?? DEFAULT_SLA_TARGETS, resolveTouched);
+  const edited = JSON.stringify(targets) !== JSON.stringify(stored ?? DEFAULT_SLA_TARGETS);
+  return stored || edited ? { sla_targets: targets } : {};
+}
+
 async function onSubmit(value: CaseSettingsValues) {
   const parsed = schema.parse(value);
   const current = settings.data.value;
   if (!current) return;
   saveError.value = null;
-  const { default_grouping, group_window_hours, ...fields } = parsed;
+  const { default_grouping, group_window_hours, ...rest } = parsed;
+  const fields = Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith("sla_")));
   const before = shown.value ?? defaults.value;
   // Only what was changed in the form overrides the server's latest values, which may be newer.
   const changed = Object.fromEntries(
     Object.entries(fields).filter(
-      ([k, v]) => Number(v) !== Number(before?.[k as keyof typeof fields]),
+      ([k, v]) => Number(v) !== Number(before?.[k as keyof CaseSettingsValues]),
     ),
   );
   const grouping =
@@ -194,6 +239,7 @@ async function onSubmit(value: CaseSettingsValues) {
         current.group_window_minutes,
         windowEdited.value,
       ),
+      ...slaTargetsToSave(parsed, before, current.sla_targets),
     });
   } catch (err) {
     saveError.value = serverMessage(err) || t("siem.cases.settings.saveFailed");
@@ -349,6 +395,48 @@ async function onSubmit(value: CaseSettingsValues) {
           <span class="text-input-hint text-xs leading-snug">{{
             t("siem.cases.settings.promoteHint")
           }}</span>
+        </div>
+        <div class="flex flex-col gap-3" data-test="security-case-settings-sla">
+          <span class="text-text-label text-sm font-medium">{{
+            t("siem.queue.settings.sla")
+          }}</span>
+          <span class="text-input-hint -mt-2 text-xs leading-snug">{{
+            t("siem.queue.settings.slaHint")
+          }}</span>
+          <div v-for="p in SLA_PRIORITIES" :key="p" class="grid grid-cols-2 gap-3">
+            <OFormInput
+              :name="`sla_${p}_ack`"
+              type="number"
+              :min="0"
+              :max="MAX_SLA_MINUTES"
+              :label="t('siem.queue.settings.ackOf', { priority: raw(p.toUpperCase()) })"
+              :suffix="t('siem.queue.settings.minutes')"
+              required
+              :data-test="`security-case-settings-sla-${p}-ack`"
+            />
+            <OFormInput
+              :name="`sla_${p}_resolve`"
+              type="number"
+              :min="0"
+              :max="MAX_SLA_MINUTES / 60"
+              :label="t('siem.queue.settings.resolveOf', { priority: raw(p.toUpperCase()) })"
+              :suffix="t('siem.cases.settings.hours')"
+              required
+              :listeners="resolveListeners[p]"
+              :data-test="`security-case-settings-sla-${p}-resolve`"
+            />
+          </div>
+          <OFormInput
+            name="sla_due_soon"
+            type="number"
+            :min="1"
+            :max="MAX_SLA_DUE_SOON_MINUTES"
+            :label="t('siem.queue.settings.dueSoon')"
+            :suffix="t('siem.queue.settings.minutes')"
+            :help-text="t('siem.queue.settings.dueSoonHint')"
+            required
+            data-test="security-case-settings-sla-due-soon"
+          />
         </div>
       </OForm>
     </div>

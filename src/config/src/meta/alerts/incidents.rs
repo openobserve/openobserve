@@ -981,6 +981,9 @@ pub struct SecurityCaseStats {
     /// By detection id; only when asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_detection: Option<BTreeMap<String, DetectionVerdicts>>,
+    /// Open cases past or near their response targets.
+    #[serde(default)]
+    pub sla: super::case_sla::SlaStats,
 }
 
 // ==================== INCIDENT EVENTS ====================
@@ -1169,6 +1172,20 @@ pub enum IncidentEventType {
         stream: String,
         /// The event's own time, in microseconds.
         event_at: i64,
+    },
+
+    /// A saved hunt's bookmarked event, added as evidence; its snapshot stays with the hunt.
+    #[serde(rename = "hunt_bookmark")]
+    HuntBookmark {
+        user_id: String,
+        hunt_id: String,
+        hunt_name: String,
+        bookmark_id: String,
+        stream: String,
+        /// The event's own time, in microseconds.
+        event_at: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
 
     /// A different detection joined the security case.
@@ -1401,6 +1418,7 @@ impl IncidentEventType {
         "Verdict",
         "AlertsAttached",
         "EventAttached",
+        "hunt_bookmark",
         "DetectionJoined",
         "RiskNotable",
         "Comment",
@@ -1466,6 +1484,7 @@ impl IncidentEventType {
             | Self::Verdict { user_id, .. }
             | Self::AlertsAttached { user_id, .. }
             | Self::EventAttached { user_id, .. }
+            | Self::HuntBookmark { user_id, .. }
             | Self::Comment { user_id, .. } => is_person(user_id),
             Self::Resolved {
                 user_id: Some(user_id),
@@ -1776,6 +1795,26 @@ impl IncidentEvent {
             user_id: user_id.into(),
             stream: stream.into(),
             event_at,
+        })
+    }
+
+    /// `hunt` is the hunt's id and name.
+    pub fn hunt_bookmark(
+        user_id: impl Into<String>,
+        hunt: (&str, &str),
+        bookmark_id: impl Into<String>,
+        stream: impl Into<String>,
+        event_at: i64,
+        note: Option<String>,
+    ) -> Self {
+        Self::now(IncidentEventType::HuntBookmark {
+            user_id: user_id.into(),
+            hunt_id: hunt.0.to_string(),
+            hunt_name: hunt.1.to_string(),
+            bookmark_id: bookmark_id.into(),
+            stream: stream.into(),
+            event_at,
+            note,
         })
     }
 
@@ -2528,6 +2567,15 @@ mod tests {
                 user_id: "u".into(),
                 stream: "s".into(),
                 event_at: 1,
+            },
+            IncidentEventType::HuntBookmark {
+                user_id: "u".into(),
+                hunt_id: "h".into(),
+                hunt_name: "n".into(),
+                bookmark_id: "b".into(),
+                stream: "s".into(),
+                event_at: 1,
+                note: None,
             },
             IncidentEventType::DetectionJoined {
                 alert_id: "a".into(),

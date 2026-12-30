@@ -42,6 +42,9 @@ import {
 } from "@/services/securitySources.queries";
 import useNarrowPage from "@/composables/useNarrowPage";
 import { ocsfClass } from "@/utils/security/ocsf";
+import SecuritySourceSilenceBadge from "@/components/security/sources/SecuritySourceSilenceBadge.vue";
+import SecuritySourceCadenceDialog from "@/components/security/sources/SecuritySourceCadenceDialog.vue";
+import SecuritySourceSilenceSettingsDialog from "@/components/security/sources/SecuritySourceSilenceSettingsDialog.vue";
 
 interface Row {
   name: string;
@@ -58,6 +61,8 @@ interface Row {
   pack: PackRef | null;
   /** Set when there is a pack to remove: the recorded one, or an unrecorded node on the pipeline. */
   detachPack: PackRef | null;
+  /** The stored cadence override in minutes; null while it is learned. */
+  gapMinutes: number | null;
 }
 
 const { t } = useI18nTyped();
@@ -155,6 +160,7 @@ const rows = computed<Row[]>(() =>
       included: row.reason !== null,
       pack: row.offered_pack,
       detachPack: row.detach_pack,
+      gapMinutes: row.setting?.expected_gap_minutes ?? null,
     };
   }),
 );
@@ -175,6 +181,13 @@ const columns = computed<OTableColumnDef<Row>[]>(() => [
     accessorKey: "label",
     size: narrowPage.value ? 120 : 200,
     minSize: 120,
+  },
+  {
+    id: "cadence",
+    header: t("siem.sources.silence.colCadence"),
+    accessorKey: "name",
+    size: narrowPage.value ? 160 : 220,
+    minSize: 140,
   },
   {
     id: "actions",
@@ -435,6 +448,15 @@ async function setIncluded(row: Row, included: boolean) {
   analytics.track("security_source_inclusion_changed", { included, view: "sources" });
 }
 
+/** One clock per listing, so every row's "silent for" reads the same moment. */
+const listedAt = ref(Date.now());
+watch(secSources.rows, () => {
+  listedAt.value = Date.now();
+});
+const cadenceStream = ref("");
+const cadenceRow = computed(() => rows.value.find((r) => r.name === cadenceStream.value));
+const silenceSettingsOpen = ref(false);
+
 watch(orgId, (id) => {
   if (id) void reload();
 });
@@ -449,6 +471,15 @@ onMounted(reload);
     icon="cloud-upload"
     data-test="security-sources"
   >
+    <template #actions>
+      <OButton
+        size="sm"
+        variant="outline"
+        data-test="security-sources-silence-settings"
+        @click="silenceSettingsOpen = true"
+        >{{ t("siem.sources.silence.settingsButton") }}</OButton
+      >
+    </template>
     <SecurityNotices :notices="notices" data-test="security-sources-notices" />
     <OTable
       :data="rows"
@@ -510,6 +541,22 @@ onMounted(reload);
           <OTooltip v-if="row.lastChange" :content="row.lastChange" />
         </span>
       </template>
+      <template #cell-cadence="{ row }">
+        <div v-if="row.included" class="flex min-w-0 items-center gap-2">
+          <SecuritySourceSilenceBadge
+            :view="secSources.silence.value[row.name]"
+            :now-ms="listedAt"
+          />
+          <OButton
+            v-if="canAuthor"
+            size="sm"
+            variant="ghost"
+            :data-test="`security-sources-cadence-${row.name}`"
+            @click="cadenceStream = row.name"
+            >{{ t("siem.sources.silence.edit") }}</OButton
+          >
+        </div>
+      </template>
       <template #cell-actions="{ row }">
         <div v-if="canAuthor || canAdmin" class="flex items-center justify-end gap-2">
           <OButton
@@ -566,6 +613,18 @@ onMounted(reload);
       </template>
     </OTable>
 
+    <SecuritySourceCadenceDialog
+      :open="!!cadenceRow"
+      :stream="cadenceStream"
+      :gap-minutes="cadenceRow?.gapMinutes"
+      :view="secSources.silence.value[cadenceStream]"
+      @update:open="(open: boolean) => !open && (cadenceStream = '')"
+    />
+    <SecuritySourceSilenceSettingsDialog
+      :open="silenceSettingsOpen"
+      :read-only="!canAdmin"
+      @update:open="silenceSettingsOpen = $event"
+    />
     <ODialog
       :open="previewOpen"
       size="md"

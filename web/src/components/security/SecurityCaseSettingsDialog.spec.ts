@@ -40,6 +40,7 @@ vi.mock("@/lib/overlay/Dialog/ODialog.vue", () => ({
 }));
 
 import SecurityCaseSettingsDialog from "./SecurityCaseSettingsDialog.vue";
+import { DEFAULT_SLA_TARGETS } from "./SecurityCaseSettingsDialog.schema";
 
 let wrapper: VueWrapper | null = null;
 
@@ -289,6 +290,25 @@ describe("SecurityCaseSettingsDialog", () => {
       ),
     );
     expect(w.emitted("update:open")).toBeUndefined();
+  });
+
+  it("reads a 15-minute resolve target as 15 min and saves a typed 0 over it", async () => {
+    const sla_targets = { ...DEFAULT_SLA_TARGETS, p1: { ack_minutes: 5, resolve_minutes: 15 } };
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ ...STORED, sla_targets }) as never,
+    );
+    const read = await mountDialog({ readOnly: true });
+    expect(read.find('[data-test="security-case-settings-read-only"]').text()).toContain(
+      "Acknowledge 5 min, resolve 15 min",
+    );
+    read.unmount();
+    const w = await mountDialog();
+    await input(w, "security-case-settings-sla-p1-resolve").setValue("0");
+    await submit(w);
+    await vi.waitFor(() => expect(securityCases.updateSettings).toHaveBeenCalled());
+    expect(vi.mocked(securityCases.updateSettings).mock.calls[0][1]).toMatchObject({
+      sla_targets: { p1: { ack_minutes: 5, resolve_minutes: 0 } },
+    });
   });
 
   it("explains a failed load instead of showing a blank form", async () => {

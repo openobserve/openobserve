@@ -42,6 +42,7 @@ const api = vi.hoisted(() => ({
 
 const rowsRef = shallowRef<unknown[]>([]);
 const noticesRef = ref<unknown[]>([]);
+const silenceRef = ref<Record<string, unknown>>({});
 
 vi.mock("@/composables/security/useSecurityAccess", async () => {
   const f = await import("./__fixtures__/securityFixtures");
@@ -56,6 +57,7 @@ vi.mock("@/composables/security/useSecuritySources", () => ({
   useSecuritySources: () => ({
     rows: rowsRef,
     notices: noticesRef,
+    silence: silenceRef,
     loading: ref(false),
     ...sources,
   }),
@@ -68,6 +70,12 @@ vi.mock("@/services/securitySources.queries", () => ({
   attachPlanMutation: () => ({ mutationFn: (stream: string) => api.plan(stream) }),
   detachPackMutation: () => ({ mutationFn: (stream: string) => api.detach(stream) }),
   setSourceTypeMutation: () => ({ mutationFn: (vars: unknown) => api.setType(vars) }),
+  setCadenceMutation: () => ({ mutationFn: async () => ({}) }),
+  saveSilenceSettingsMutation: () => ({ mutationFn: async () => ({}) }),
+  silenceSettingsQuery: (org: string) => ({
+    queryKey: ["silence-settings", org],
+    queryFn: async () => ({ enabled: true, destinations: [], settle_minutes: 15 }),
+  }),
   sourceTypesQuery: (org: string) => ({
     queryKey: ["source-types", org],
     queryFn: async () => [
@@ -195,6 +203,29 @@ describe("SecuritySources", () => {
     expect(rowOf(w, "linux_auth").text()).toContain("(60%)");
     expect(rowOf(w, "security_app_logs").text()).toContain("Excluded by alice@acme.io on");
     expect(sources.load).toHaveBeenCalledWith("default");
+  });
+
+  it("shows a silent source's badge and lets an author edit its cadence", async () => {
+    silenceRef.value = {
+      aws_cloudtrail: {
+        mode: "override",
+        expected_gap_minutes: 10,
+        busy_hours: null,
+        learned_hours: 0,
+        last_data_us: (Date.now() - 3 * 3_600_000) * 1000,
+        silent: true,
+        silent_since_us: null,
+        outage: false,
+        settle_minutes: 15,
+      },
+    };
+    const w = await mountView();
+    expect(rowOf(w, "aws_cloudtrail").find('[data-test="security-source-silent"]').text()).toBe(
+      "Silent · 3 hours",
+    );
+    expect(rowOf(w, "okta_auth").find('[data-test="security-source-silent"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-sources-cadence-aws_cloudtrail"]').exists()).toBe(true);
+    silenceRef.value = {};
   });
 
   it("shows the server's consistency notices", async () => {

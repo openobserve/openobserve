@@ -18,6 +18,8 @@ export const TIMESPAN_ATTRIBUTE = "siem_timespan_minutes";
 export const BACKFILL_ATTRIBUTE = "siem_backfill_minutes";
 /** The first run records what already matches as a baseline instead of opening cases. */
 export const LEARN_ATTRIBUTE = "siem_learn_first_run";
+/** The saved hunt a SQL detection was promoted from; such a detection has no Sigma rule. */
+export const HUNT_ATTRIBUTE = "hunt_id";
 
 export interface DetectionMeta {
   isSiem: boolean;
@@ -245,6 +247,60 @@ export function buildDetectionAlert(input: BuildDetectionInput): Record<string, 
       ...(learnFirstRun && backfillMinutes <= 0 ? { [LEARN_ATTRIBUTE]: "true" } : {}),
     },
   };
+}
+
+export interface BuildSqlDetectionInput {
+  /** The hunt's SQL, run as written over each look-back. */
+  sql: string;
+  stream: string;
+  /** The detection's title, which also names it. */
+  title: string;
+  huntId: string;
+  techniques?: string[];
+  destinations: string[];
+  period?: number;
+  frequency?: number;
+  silence?: number;
+  backfillMinutes?: number;
+}
+
+/** A SIEM detection from a hunt's SQL: marked like any detection, with no Sigma rule behind it. */
+export function buildSqlDetectionAlert(input: BuildSqlDetectionInput): Record<string, any> {
+  const rule: CatalogRule = {
+    key: input.title,
+    id: null,
+    title: input.title,
+    description: null,
+    status: null,
+    author: null,
+    date: null,
+    modified: null,
+    level: "medium",
+    tags: [],
+    techniques: input.techniques ?? [],
+    tactics: [],
+    falsepositives: [],
+    references: [],
+    logsource: {},
+    logsourceLabel: "",
+    correlation: false,
+    timespanMinutes: null,
+    yaml: "",
+    sources: [],
+  };
+  const alert = buildDetectionAlert({
+    rule,
+    where: "",
+    stream: input.stream,
+    destinations: input.destinations,
+    period: input.period,
+    frequency: input.frequency,
+    silence: input.silence,
+    backfillMinutes: input.backfillMinutes,
+    sql: input.sql,
+  });
+  alert.context_attributes[HUNT_ATTRIBUTE] = input.huntId;
+  return alert;
 }
 
 /** No time bound here: the scheduler applies the window from `trigger_condition.period`. */

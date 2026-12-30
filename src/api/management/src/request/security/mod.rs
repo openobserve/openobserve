@@ -22,6 +22,8 @@ pub mod content;
 #[cfg(feature = "enterprise")]
 pub mod detections;
 #[cfg(feature = "enterprise")]
+pub mod hunts;
+#[cfg(feature = "enterprise")]
 pub mod intel;
 #[cfg(feature = "enterprise")]
 pub mod intel_feeds;
@@ -33,6 +35,8 @@ pub mod intel_lists;
 pub mod intel_match;
 #[cfg(feature = "enterprise")]
 pub mod investigate;
+#[cfg(feature = "enterprise")]
+pub mod queue;
 #[cfg(feature = "enterprise")]
 pub mod risk;
 #[cfg(feature = "enterprise")]

@@ -2654,6 +2654,12 @@ fn service_route_table() -> Router {
             // SIEM Phase 1 item 1: entity risk; settings writes need Security admin (handler)
             .route("/{org_id}/security/risk/settings", get(security::risk::get_risk_settings).put(security::risk::update_risk_settings))
             .route("/{org_id}/security/risk/entities/{kind}/{value}", get(security::risk::get_entity_risk))
+            // SIEM Phase 1 item 4: saved hunts; edits need the owner or Security admin (handler)
+            .route("/{org_id}/security/hunts", get(security::hunts::list_hunts).post(security::hunts::create_hunt))
+            .route("/{org_id}/security/hunts/templates", get(security::hunts::list_hunt_templates))
+            .route("/{org_id}/security/hunts/{hunt_id}", get(security::hunts::get_hunt).put(security::hunts::update_hunt).delete(security::hunts::delete_hunt))
+            .route("/{org_id}/security/hunts/{hunt_id}/bookmarks", get(security::hunts::list_bookmarks).post(security::hunts::add_bookmark))
+            .route("/{org_id}/security/hunts/{hunt_id}/bookmarks/{bookmark_id}", delete(security::hunts::delete_bookmark))
             // Built-in OCSF packs: read-only, no org data
             .route("/{org_id}/security/ocsf/packs", get(security::list_ocsf_packs))
             // Security sources: the classifier, the source list and OCSF pack attach/detach
@@ -2667,6 +2673,9 @@ fn service_route_table() -> Router {
             .route("/{org_id}/security/sources/{stream_name}/source_type", post(security::sources::set_source_type))
             .route("/{org_id}/security/sources/{stream_name}/schema", get(security::sources::get_source_schema))
             .route("/{org_id}/security/sources/{stream_name}/columns", post(security::sources::add_columns))
+            // SIEM Phase 1 item 6: source-silence settings and a source's expected cadence
+            .route("/{org_id}/security/sources/silence", get(security::sources::get_silence_settings).put(security::sources::update_silence_settings))
+            .route("/{org_id}/security/sources/{stream_name}/cadence", post(security::sources::set_cadence))
             // Sigma catalog, compiler and ATT&CK coverage: reads, compile is POST only for the body
             .route("/{org_id}/security/sigma/catalog", get(security::sigma::get_catalog))
             .route("/{org_id}/security/sigma/compile", post(security::sigma::compile))
@@ -3555,6 +3564,11 @@ fn security_case_routes() -> Router {
         .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
         .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
         .route("/{org_id}/security/assignees", get(security::triage::list_assignees))
+        // SIEM Phase 1 item 5: SOC queue handoff, teams and saved views
+        .route("/{org_id}/security/cases/{case_id}/handoff", post(security::triage::hand_off_case))
+        .route("/{org_id}/security/teams", get(security::queue::list_teams).put(security::queue::update_teams))
+        .route("/{org_id}/security/queue/views", get(security::queue::list_views).post(security::queue::create_view))
+        .route("/{org_id}/security/queue/views/{view_id}", put(security::queue::update_view).delete(security::queue::delete_view))
         // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
         .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
         .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))

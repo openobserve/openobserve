@@ -296,6 +296,8 @@ pub enum TriggerDataType {
     TelemetryAdvisor,
     #[serde(rename = "eval_job")]
     EvalJob,
+    #[serde(rename = "security_hunt")]
+    SecurityHunt,
 }
 
 impl TriggerDataType {
@@ -2122,6 +2124,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&TriggerDataType::EvalJob).unwrap(),
             "\"eval_job\""
+        );
+        assert_eq!(
+            serde_json::to_string(&TriggerDataType::SecurityHunt).unwrap(),
+            "\"security_hunt\""
         );
         assert_eq!(
             serde_json::to_string(&TriggerDataType::CachedReport).unwrap(),

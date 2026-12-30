@@ -665,7 +665,9 @@ fn keep_alive_lifetime_secs(
         TriggerModule::Alert => ALERT_CLAIM_LIFETIME_SECS,
         TriggerModule::AutoObserve => autoobserve_claim_lifetime_secs(alert_timeout),
         TriggerModule::TelemetryAdvisor => super::telemetry_advisor::claim_lifetime_secs(),
+        TriggerModule::SourceSilence => super::source_silence::claim_lifetime_secs(),
         TriggerModule::ThreatIntelFeed => super::threat_intel_feed::claim_lifetime_secs(),
+        TriggerModule::SecurityHunt => super::security_hunt::claim_lifetime_secs(),
         _ => std::cmp::max(alert_timeout, report_timeout) * 3,
     }
 }
@@ -767,6 +769,12 @@ fn resolve_module_configs(
     if eval_job_lane_wanted() {
         configs.push(eval_job_module_config(base));
     }
+    if source_silence_lane_wanted() {
+        configs.push(source_silence_module_config(base));
+    }
+    if security_hunt_lane_wanted() {
+        configs.push(security_hunt_module_config(base));
+    }
     if super::threat_intel_feed::lane_wanted() {
         configs.push(threat_intel_feed_module_config(base));
     }
@@ -800,6 +808,12 @@ fn always_on_module_configs(
     }
     if eval_job_lane_wanted() {
         lanes.push(eval_job_module_config(base));
+    }
+    if source_silence_lane_wanted() {
+        lanes.push(source_silence_module_config(base));
+    }
+    if security_hunt_lane_wanted() {
+        lanes.push(security_hunt_module_config(base));
     }
     if super::threat_intel_feed::lane_wanted() {
         lanes.push(threat_intel_feed_module_config(base));
@@ -845,6 +859,26 @@ fn eval_job_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
     ModuleSchedulerConfig {
         module: TriggerModule::EvalJob,
         concurrency: std::cmp::max(1, config::get_config().limit.cpu_num as i64),
+        poll_interval_secs: base.poll_interval_secs,
+        lease_timeout_secs: None,
+    }
+}
+
+/// A check is a stats read per source, so a quarter of the CPUs serves every org in time.
+fn source_silence_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    ModuleSchedulerConfig {
+        module: TriggerModule::SourceSilence,
+        concurrency: std::cmp::max(1, config::get_config().limit.cpu_num as i64 / 4),
+        poll_interval_secs: base.poll_interval_secs,
+        lease_timeout_secs: None,
+    }
+}
+
+/// Each run is a handful of searches as the hunt owner, so a quarter of the CPUs is plenty.
+fn security_hunt_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    ModuleSchedulerConfig {
+        module: TriggerModule::SecurityHunt,
+        concurrency: std::cmp::max(1, config::get_config().limit.cpu_num as i64 / 4),
         poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
@@ -958,6 +992,16 @@ fn autoobserve_lane_wanted() -> bool {
 #[cfg(not(feature = "enterprise"))]
 fn autoobserve_lane_wanted() -> bool {
     false
+}
+
+/// Security ships with every enterprise build; each org's job decides whether it is on.
+fn source_silence_lane_wanted() -> bool {
+    cfg!(feature = "enterprise")
+}
+
+/// Hunts are saved only on enterprise builds, so only they have rows to pull.
+fn security_hunt_lane_wanted() -> bool {
+    cfg!(feature = "enterprise")
 }
 
 #[cfg(feature = "enterprise")]
@@ -1185,10 +1229,14 @@ mod tests {
             TriggerModule::AutoObserve,
             TriggerModule::TelemetryAdvisor,
             TriggerModule::EvalJob,
+            TriggerModule::SourceSilence,
+            TriggerModule::SecurityHunt,
             TriggerModule::ThreatIntelFeed,
         ];
         all.retain(|m| *m != TriggerModule::AutoObserve || autoobserve_lane_wanted());
         all.retain(|m| *m != TriggerModule::TelemetryAdvisor || telemetry_advisor_lane_wanted());
+        all.retain(|m| *m != TriggerModule::SourceSilence || source_silence_lane_wanted());
+        all.retain(|m| *m != TriggerModule::SecurityHunt || security_hunt_lane_wanted());
         let feeds_wanted = super::super::threat_intel_feed::lane_wanted();
         all.retain(|m| *m != TriggerModule::ThreatIntelFeed || feeds_wanted);
         all.retain(|m| *m != TriggerModule::EvalJob || eval_job_lane_wanted());
@@ -1545,6 +1593,12 @@ mod tests {
             if eval_job_lane_wanted() {
                 expected.push(TriggerModule::EvalJob);
             }
+            if source_silence_lane_wanted() {
+                expected.push(TriggerModule::SourceSilence);
+            }
+            if security_hunt_lane_wanted() {
+                expected.push(TriggerModule::SecurityHunt);
+            }
             if super::super::threat_intel_feed::lane_wanted() {
                 expected.push(TriggerModule::ThreatIntelFeed);
             }
@@ -1695,6 +1749,59 @@ mod tests {
             wanted
         );
         assert!(!has_lane(region_local_module_configs(&make_config())));
+    }
+
+    #[test]
+    fn test_the_source_silence_lane_is_its_own_and_never_region_local() {
+        let lane = source_silence_module_config(&make_config());
+        assert_eq!(lane.module, TriggerModule::SourceSilence);
+        assert!(lane.concurrency >= 1);
+        let wanted = source_silence_lane_wanted();
+        let has_lane = |lanes: Vec<ModuleSchedulerConfig>| {
+            lanes
+                .iter()
+                .any(|l| l.module == TriggerModule::SourceSilence)
+        };
+        let cfg = config::Config::default();
+        assert_eq!(
+            has_lane(always_on_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert_eq!(
+            has_lane(resolve_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert!(!has_lane(region_local_module_configs(&make_config())));
+    }
+
+    #[test]
+    fn test_the_security_hunt_lane_is_its_own_and_runs_only_in_the_elected_region() {
+        let lane = security_hunt_module_config(&make_config());
+        assert_eq!(lane.module, TriggerModule::SecurityHunt);
+        assert!(lane.concurrency >= 1);
+        let wanted = security_hunt_lane_wanted();
+        let has_lane = |lanes: Vec<ModuleSchedulerConfig>| {
+            lanes
+                .iter()
+                .any(|l| l.module == TriggerModule::SecurityHunt)
+        };
+        let cfg = config::Config::default();
+        assert_eq!(
+            has_lane(always_on_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert_eq!(
+            has_lane(resolve_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert!(
+            !has_lane(region_local_module_configs(&make_config())),
+            "a region outside the job election runs only AutoObserve's region-local lane"
+        );
+        assert_eq!(
+            keep_alive_lifetime_secs(&TriggerModule::SecurityHunt, 1, 1),
+            super::super::security_hunt::claim_lifetime_secs()
+        );
     }
 
     #[test]

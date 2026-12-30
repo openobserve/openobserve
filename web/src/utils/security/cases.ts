@@ -262,6 +262,22 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
         },
         actor: d.user_id,
       };
+    case "hunt_bookmark":
+      return {
+        ...base,
+        kind: "evidence",
+        icon: "bookmark-add",
+        key: "huntBookmark",
+        params: {
+          hunt: String(d.hunt_name ?? d.hunt_id ?? ""),
+          huntId: String(d.hunt_id ?? ""),
+          bookmarkId: String(d.bookmark_id ?? ""),
+          stream: String(d.stream ?? ""),
+          at: d.event_at ? securityTime(Number(d.event_at) / 1000) : "",
+        },
+        body: d.note ? String(d.note) : undefined,
+        actor: d.user_id,
+      };
     case "RiskNotable": {
       const risk = asNotable(d);
       return {

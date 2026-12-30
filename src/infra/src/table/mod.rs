@@ -134,6 +134,7 @@ pub mod search_queue;
 pub mod secret_ref_validations;
 pub mod security_entity_evaluations;
 pub mod security_entity_risk;
+pub mod security_hunts;
 pub mod security_intel_feeds;
 pub mod security_intel_indicators;
 pub mod service_identity_rules;

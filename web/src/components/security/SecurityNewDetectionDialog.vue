@@ -63,7 +63,7 @@ import securitySigma, {
   type SigmaCompileRequest,
 } from "@/services/securitySigma";
 import { sigmaCatalogQuery, sigmaCompileQuery } from "@/services/securitySigma.queries";
-import { buildDetectionAlert } from "@/utils/security/detection";
+import { buildDetectionAlert, buildSqlDetectionAlert } from "@/utils/security/detection";
 import { severityTagValue, toneLabelKey, toneOfSigmaLevel } from "@/utils/security/severity";
 import {
   BACKFILL_HOURS,
@@ -79,6 +79,11 @@ export interface NewDetectionPreset {
   sigmaId?: string;
   stream?: string;
   source?: string;
+  /** A hunt's SQL: the dialog opens in SQL mode and saves it as written. */
+  sql?: string;
+  huntId?: string;
+  title?: string;
+  techniques?: string[];
   /** A fork of an edited detection takes its own name, so both can live in one folder. */
   name?: string;
 }
@@ -134,7 +139,8 @@ tags:
   - attack.persistence
   - attack.t1098.001`;
 
-const mode = ref<"library" | "custom">("library");
+const mode = ref<"library" | "custom" | "sql">("library");
+const sqlText = ref("");
 const catalogFilter = ref("");
 const pickedRuleId = ref("");
 const customYaml = ref(STARTER_YAML);
@@ -200,6 +206,7 @@ const fieldsReady = computed(
 
 /** The server compiles the rule (a pasted one is parsed there too) for the picked stream. */
 const compileRequest = computed<SigmaCompileRequest | null>(() => {
+  if (mode.value === "sql") return null;
   const rule =
     mode.value === "library"
       ? pickedRuleId.value
@@ -331,6 +338,22 @@ const ocsfBridgeText = computed(() => {
 function buildDraft(
   timing: { period?: number; frequency?: number; silence?: number; backfillMinutes?: number } = {},
 ) {
+  if (mode.value === "sql") {
+    const preset = props.preset;
+    if (!sqlText.value.trim() || !pickedStream.value || !preset?.huntId) return null;
+    return buildSqlDetectionAlert({
+      sql: sqlText.value.trim(),
+      stream: pickedStream.value,
+      title: preset.title || preset.huntId,
+      huntId: preset.huntId,
+      techniques: preset.techniques,
+      destinations: pickedDestinations.value,
+      period: timing.period,
+      frequency: timing.frequency,
+      silence: timing.silence,
+      backfillMinutes: timing.backfillMinutes,
+    });
+  }
   const rule = draftRule.value;
   const compiled = draftCompiled.value;
   if (!rule || !compiled?.runnable || !pickedStream.value) return null;
@@ -486,6 +509,11 @@ watch(
       return;
     }
     const preset = props.preset;
+    if (mode.value === "sql") mode.value = "library";
+    if (preset?.sql) {
+      mode.value = "sql";
+      sqlText.value = preset.sql;
+    }
     if (preset?.sigmaId) {
       mode.value = "library";
       pickedRuleId.value = preset.sigmaId;
@@ -666,7 +694,7 @@ async function save(value: NewDetectionForm) {
       mode: mode.value,
       source_type: draftSource.value?.id ?? "unknown",
       mitre_techniques: draftRule.value?.techniques.length ?? 0,
-      from_preset: !!props.preset?.sigmaId,
+      from_preset: !!props.preset?.sigmaId || !!props.preset?.sql,
     });
     invalidateSiemDetections(org);
     toast({ variant: "success", message: t("siem.detections.created", { name: payload.name }) });
@@ -753,7 +781,7 @@ const destinationOptions = computed(() =>
   >
     <div class="flex flex-col gap-4">
       <OToggleGroup
-        v-if="!editing"
+        v-if="!editing && mode !== 'sql'"
         :model-value="mode"
         data-test="security-detections-new-mode"
         @update:model-value="(v: unknown) => (mode = v === 'custom' ? 'custom' : 'library')"
@@ -832,6 +860,23 @@ const destinationOptions = computed(() =>
             size="inline"
             icon="search-off"
             :title="t('siem.detections.libraryEmpty')"
+          />
+        </div>
+      </template>
+
+      <template v-else-if="mode === 'sql'">
+        <span class="text-text-secondary text-xs" data-test="security-detections-new-sql-hint">{{
+          t("siem.hunts.detection.sqlHint")
+        }}</span>
+        <div class="border-border-default rounded-default h-40 overflow-hidden border">
+          <CodeQueryEditor
+            editor-id="security-detections-sql-editor"
+            :query="sqlText"
+            :show-line-numbers="true"
+            :debounce-time="150"
+            class="h-full"
+            data-test="security-detections-new-sql"
+            @update:query="(q: string) => (sqlText = q)"
           />
         </div>
       </template>
@@ -1016,7 +1061,11 @@ const destinationOptions = computed(() =>
         <OCode v-else-if="draftCompiled.where" block>{{ draftCompiled.where }}</OCode>
       </div>
 
-      <div v-if="draftSql" class="flex flex-col gap-2" data-test="security-detections-new-preview">
+      <div
+        v-if="draftSql && mode !== 'sql'"
+        class="flex flex-col gap-2"
+        data-test="security-detections-new-preview"
+      >
         <div class="flex flex-wrap items-center gap-3">
           <OToggleGroup
             :model-value="previewRange"

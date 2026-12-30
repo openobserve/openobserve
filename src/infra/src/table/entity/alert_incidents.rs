@@ -64,6 +64,16 @@ pub struct Model {
     pub resolved_by: Option<String>,
     /// When a person first acted on the case; never cleared, so a reopen keeps it.
     pub triaged_at: Option<i64>,
+    /// When a person must first act on the case; cleared once one does.
+    pub sla_ack_due_at: Option<i64>,
+    /// When the case must be closed; cleared by the close.
+    pub sla_resolve_due_at: Option<i64>,
+    /// Case creation or the latest reopen; both SLA clocks run from it.
+    pub sla_started_at: Option<i64>,
+    /// Id of the Security team whose queue holds the case.
+    pub team: Option<String>,
+    /// When the case was last handed from one analyst to its current one.
+    pub handed_off_at: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -119,6 +129,11 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            sla_ack_due_at: None,
+            sla_resolve_due_at: None,
+            sla_started_at: None,
+            team: None,
+            handed_off_at: None,
         };
         assert_eq!(m.id, "inc-1");
         assert_eq!(m.status, "open");
@@ -165,6 +180,11 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            sla_ack_due_at: None,
+            sla_resolve_due_at: None,
+            sla_started_at: None,
+            team: None,
+            handed_off_at: None,
         };
         assert_eq!(m.acknowledged_by.as_deref(), Some("user@example.com"));
         assert_eq!(m.acknowledged_at, Some(1500));

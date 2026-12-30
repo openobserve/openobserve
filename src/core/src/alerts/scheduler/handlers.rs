@@ -1076,6 +1076,12 @@ async fn run_trigger(trace_id: &str, trigger: db::scheduler::Trigger) -> Result<
         db::scheduler::TriggerModule::ThreatIntelFeed => {
             super::threat_intel_feed::handle_triggers(trace_id, trigger).await
         }
+        db::scheduler::TriggerModule::SourceSilence => {
+            super::source_silence::handle_triggers(trace_id, trigger).await
+        }
+        db::scheduler::TriggerModule::SecurityHunt => {
+            super::security_hunt::handle_triggers(trace_id, trigger).await
+        }
     }
 }
 

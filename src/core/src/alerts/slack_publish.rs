@@ -655,6 +655,11 @@ pub fn firing_start(
     Some((*entry, None))
 }
 
+/// Sets the start the next stateless firing of an alert threads its Slack message under.
+pub fn pin_pending_start(alert_id: &str, at: i64) {
+    PENDING_STARTS.insert(alert_id.to_string(), at);
+}
+
 /// The start a send handed out for this alert's new single-row firing; consumed by the commit.
 pub fn take_pending_start(alert_id: &str, now: i64) -> Option<i64> {
     PENDING_STARTS

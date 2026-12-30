@@ -15,7 +15,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, LazyLock, Mutex},
 };
 
@@ -59,6 +59,7 @@ use o2_enterprise::enterprise::security::{
             classify_queue, judge_stream, manual_type_update, source_reason, unmatched_verdict,
             verdict_update,
         },
+        silence::{SilenceSettings, SilenceState, SilenceView, SourceInput},
     },
 };
 use openobserve_api_common::extractors::Headers;
@@ -195,6 +196,20 @@ pub struct SourcesResponse {
     pub listing: SourceListing,
     /// False when the caller may read no logs stream, so an empty list is a missing grant.
     pub streams_readable: bool,
+    /// Each Security source's expected cadence and whether it is silent past it.
+    pub silence: BTreeMap<String, SilenceView>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CadenceRequest {
+    /// Minutes between events before the source is silent; `None` learns the cadence.
+    #[serde(default)]
+    pub expected_gap_minutes: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CadenceResponse {
+    pub setting: SecuritySourceSetting,
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,11 +348,105 @@ pub async fn list_sources(
         Ok(pipelines) => pipelines,
         Err(unavailable) => return unavailable,
     };
+    let mut listing = build_listing(&org_id, &inputs, pipelines.as_deref(), now);
+    let silence = silence_views(&org_id, &inputs, now).await;
+    for row in &mut listing.streams {
+        if let Some(view) = silence.get(&row.name) {
+            row.health = health_by_cadence(row.health, view);
+        }
+    }
     Json(SourcesResponse {
-        listing: build_listing(&org_id, &inputs, pipelines.as_deref(), now),
+        listing,
         streams_readable,
+        silence,
     })
     .into_response()
+}
+
+/// Sets or clears the longest gap a source may go without data before it is silent.
+pub async fn set_cadence(
+    Path((org_id, stream_name)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(req): Json<CadenceRequest>,
+) -> Response {
+    let user_id = user_email.user_id;
+    if let Err(denied) = require(&org_id, &user_id, "POST").await {
+        return denied;
+    }
+    if let Err(denied) = super::guard_own_stream_read(&org_id, &user_id, &stream_name).await {
+        return denied;
+    }
+    let lock = stream_lock(&org_id, &stream_name);
+    let _guard = lock.lock().await;
+    let Some(settings) = infra::schema::get_settings(&org_id, &stream_name, StreamType::Logs).await
+    else {
+        return MetaHttpResponse::not_found("Stream not found");
+    };
+    let Some(current) = settings
+        .security
+        .clone()
+        .filter(|s| source_reason(Some(s)).is_some())
+    else {
+        return MetaHttpResponse::bad_request(NOT_A_SOURCE);
+    };
+    let setting = SecuritySourceSetting {
+        expected_gap_minutes: req.expected_gap_minutes,
+        ..current
+    };
+    match store_setting(&org_id, &user_id, &stream_name, setting).await {
+        Ok(setting) => Json(CadenceResponse { setting }).into_response(),
+        Err(resp) => resp,
+    }
+}
+
+pub async fn get_silence_settings(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(denied) = require(&org_id, &user_email.user_id, "GET").await {
+        return denied;
+    }
+    match db::organization::read_org_setting(&org_id, |s| s.security_source_silence.clone()).await {
+        Ok(settings) => MetaHttpResponse::json(settings),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
+}
+
+/// Admin-only, like case settings: it decides where every silence episode is sent.
+pub async fn update_silence_settings(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(settings): Json<SilenceSettings>,
+) -> Response {
+    if let Err(msg) = settings.validate() {
+        return MetaHttpResponse::bad_request(msg);
+    }
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Source silence settings need the Security admin permission",
+    ) {
+        return res;
+    }
+    o2_enterprise::enterprise::security::audit::mark();
+    let stored = settings.clone();
+    match db::organization::update_org_setting(&org_id, move |data| {
+        data.security_source_silence = stored;
+        true
+    })
+    .await
+    {
+        Ok(_) if settings.enabled => {
+            match openobserve_core::alerts::scheduler::source_silence::arm_everywhere(&org_id).await
+            {
+                Ok(()) => MetaHttpResponse::json(settings),
+                Err(e) => MetaHttpResponse::internal_error(format!(
+                    "The settings were saved but {e}; save them again"
+                )),
+            }
+        }
+        Ok(_) => MetaHttpResponse::json(settings),
+        Err(e) => MetaHttpResponse::internal_error(e),
+    }
 }
 
 pub async fn list_source_types(
@@ -611,6 +720,56 @@ fn activity_of(stream: &common::meta::stream::Stream) -> Activity {
     Activity {
         doc_num: stream.stats.doc_num,
         doc_time_max: stream.stats.doc_time_max,
+    }
+}
+
+/// The silence view of every listed source; an unreadable state reads as not yet learned.
+async fn silence_views(
+    org_id: &str,
+    inputs: &[StreamInput<'_>],
+    now: i64,
+) -> BTreeMap<String, SilenceView> {
+    use o2_enterprise::enterprise::security::sources::silence::{STATE_KEY, view};
+
+    // Already logged; the listing still shows what the stored state knows.
+    let _ = openobserve_core::alerts::scheduler::source_silence::ensure_trigger(org_id).await;
+    let settings =
+        db::organization::read_org_setting(org_id, |s| s.security_source_silence.clone())
+            .await
+            .unwrap_or_default();
+    let state = match infra::table::kv_store::get(org_id, STATE_KEY).await {
+        Ok(row) => row
+            .map(|r| SilenceState::from_bytes(&r.value))
+            .unwrap_or_default(),
+        Err(e) => {
+            log::warn!("[SECURITY] source silence state of org {org_id} unreadable: {e}");
+            SilenceState::default()
+        }
+    };
+    inputs
+        .iter()
+        .filter(|s| source_reason(s.setting).is_some())
+        .map(|s| {
+            let input = SourceInput {
+                stream: s.name,
+                setting: s.setting,
+                activity: s.activity,
+            };
+            (s.name.to_string(), view(&state, &input, now, &settings))
+        })
+        .collect()
+}
+
+/// A source with data is quiet exactly when it is silent past its own cadence, not after a day.
+fn health_by_cadence(
+    health: o2_enterprise::enterprise::security::sources::activity::SourceHealth,
+    view: &SilenceView,
+) -> o2_enterprise::enterprise::security::sources::activity::SourceHealth {
+    use o2_enterprise::enterprise::security::sources::activity::SourceHealth;
+    match health {
+        SourceHealth::Never => SourceHealth::Never,
+        _ if view.silent => SourceHealth::Quiet,
+        _ => SourceHealth::Live,
     }
 }
 
@@ -993,6 +1152,10 @@ async fn store_setting_as(
     }
     if let Some(change) = change {
         crate::request::stream::audit_security_change(org_id, stream_name, by, change).await;
+    }
+    if source_reason(stored.as_ref()).is_some() {
+        // Already logged, and the next Sources listing tries again.
+        let _ = openobserve_core::alerts::scheduler::source_silence::ensure_trigger(org_id).await;
     }
     Ok(stored.unwrap_or_default())
 }
@@ -1870,13 +2033,48 @@ mod tests {
     }
 
     #[test]
+    fn test_a_listed_source_is_quiet_exactly_when_it_is_silent_past_its_cadence() {
+        use o2_enterprise::enterprise::security::sources::{
+            activity::{Activity, SourceHealth},
+            silence::{SilenceSettings, SilenceState, SourceInput, view},
+        };
+        let now = 1_800_000_000_000_000;
+        let input = |doc_time_max| SourceInput {
+            stream: "s",
+            setting: None,
+            activity: Activity {
+                doc_num: 1,
+                doc_time_max,
+            },
+        };
+        let state = SilenceState::default();
+        let settings = SilenceSettings::default();
+        let fresh = view(&state, &input(now - 60_000_000), now, &settings);
+        let stale = view(&state, &input(now - 3 * 86_400_000_000), now, &settings);
+        assert_eq!(
+            health_by_cadence(SourceHealth::Quiet, &fresh),
+            SourceHealth::Live
+        );
+        assert_eq!(
+            health_by_cadence(SourceHealth::Live, &stale),
+            SourceHealth::Quiet
+        );
+        assert_eq!(
+            health_by_cadence(SourceHealth::Never, &stale),
+            SourceHealth::Never
+        );
+    }
+
+    #[test]
     fn test_sources_response_flattens_the_listing() {
         let body = serde_json::to_value(SourcesResponse {
             listing: SourceListing::default(),
             streams_readable: false,
+            silence: BTreeMap::new(),
         })
         .unwrap();
         assert_eq!(body["streams_readable"], false);
+        assert!(body["silence"].as_object().unwrap().is_empty());
         assert!(body["streams"].as_array().unwrap().is_empty());
         assert!(body.get("listing").is_none());
     }

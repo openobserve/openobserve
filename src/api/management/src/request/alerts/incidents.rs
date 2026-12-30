@@ -464,6 +464,17 @@ pub async fn update_incident(
             {
                 return MetaHttpResponse::bad_request("The assignee is not a member of this org");
             }
+            // The primary's row, since a lagging replica would wave a handoff through unnoted.
+            if is_case
+                && let Some(refused) = handoff_refusal(
+                    infra::table::alert_incidents::get_rw(&org_id, &incident_id)
+                        .await
+                        .map(|row| row.and_then(|case| case.assigned_to)),
+                    Some(assigned_to).filter(|a| !a.is_empty()),
+                )
+            {
+                return refused;
+            }
             match openobserve_core::alerts::incidents::update_assignee(
                 &org_id,
                 &incident_id,
@@ -1747,6 +1758,25 @@ async fn start_resumed_run(
     .await
 }
 
+/// Why a plain case assignment is refused: a handoff needs a note, and an unread owner may be one.
+#[cfg(feature = "enterprise")]
+fn handoff_refusal(
+    current: Result<Option<String>, infra::errors::Error>,
+    next: Option<&str>,
+) -> Option<Response> {
+    match current {
+        Ok(owner)
+            if o2_enterprise::enterprise::security::queue::hands_off(owner.as_deref(), next) =>
+        {
+            Some(MetaHttpResponse::bad_request(
+                "A handoff to another analyst needs a note: use the Security case handoff",
+            ))
+        }
+        Ok(_) => None,
+        Err(e) => Some(MetaHttpResponse::internal_error(e)),
+    }
+}
+
 /// The answer of a part route that could not build its part.
 #[cfg(feature = "enterprise")]
 fn part_error_response(error: &openobserve_core::alerts::rca_live::PartError) -> Response {
@@ -2262,6 +2292,23 @@ mod tests {
     use axum::http::HeaderMap;
 
     use super::*;
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_plain_assignment_of_an_owned_or_unreadable_case_is_refused() {
+        use axum::http::StatusCode;
+
+        let alice = || Ok(Some("alice@acme.io".to_string()));
+        let refused = handoff_refusal(alice(), Some("bob@acme.io"));
+        assert_eq!(refused.map(|r| r.status()), Some(StatusCode::BAD_REQUEST));
+        let failed = handoff_refusal(Err(infra::errors::Error::Message("down".into())), None);
+        assert_eq!(
+            failed.map(|r| r.status()),
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        assert!(handoff_refusal(alice(), None).is_none(), "unassigning");
+        assert!(handoff_refusal(Ok(None), Some("bob@acme.io")).is_none());
+    }
 
     #[test]
     fn test_default_limit() {
@@ -3669,6 +3716,11 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            sla_ack_due_at: None,
+            sla_resolve_due_at: None,
+            sla_started_at: None,
+            team: None,
+            handed_off_at: None,
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
             .exec(conn)

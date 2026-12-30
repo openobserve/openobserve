@@ -1532,6 +1532,9 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/alert_calibration: {e}"))?;
     delete_org_advisor(org_id).await?;
     delete_org_intel_feeds(org_id).await?;
+    infra::table::security_hunts::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/security_hunts: {e}"))?;
     infra::table::security_entity_risk::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/security_entity_risk: {e}"))?;

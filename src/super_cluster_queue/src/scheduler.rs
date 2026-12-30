@@ -248,6 +248,20 @@ async fn update(msg: Message) -> Result<()> {
                 trigger.module_key
             );
         }
+        // Each region ensures its own row; only the region holding the scheduler claim runs it.
+        TriggerModule::SourceSilence => {
+            log::debug!(
+                "[SUPER_CLUSTER:sync] source silence jobs are region-local: {}",
+                trigger.module_key
+            );
+        }
+        // Hunts are not replicated, so a peer region has no hunt to run the row against.
+        TriggerModule::SecurityHunt => {
+            log::debug!(
+                "[SUPER_CLUSTER:sync] saved hunt jobs are not replicated: {}",
+                trigger.module_key
+            );
+        }
         // Keyed on the response record. Pushing a timer for a record this
         // region has not synced yet would create a job that escalates
         // nothing; the handler drops such a job, but not creating it is

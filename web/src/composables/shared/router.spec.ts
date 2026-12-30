@@ -3139,6 +3139,7 @@ describe("useRoutes (router.ts)", () => {
     const SECURITY_ROUTES = [
       "securityOverview",
       "securityEvents",
+      "securityHunts",
       "securityDetections",
       "securityAlerts",
       "securityCases",

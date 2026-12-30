@@ -1632,6 +1632,12 @@ const useRoutes = () => {
               meta: { title: "Security Events" },
             },
             {
+              path: "security/hunts",
+              name: "securityHunts",
+              component: () => import("@/views/Security/SecurityHunts.vue"),
+              meta: { title: "Security Hunts" },
+            },
+            {
               path: "security/detections",
               name: "securityDetections",
               component: () => import("@/views/Security/SecurityDetections.vue"),

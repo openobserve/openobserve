@@ -128,6 +128,7 @@ export function useSecuritySources() {
     suggestions,
     notices: computed(() => query.data.value?.notices ?? []),
     streamsReadable: computed(() => query.data.value?.streams_readable !== false),
+    silence: computed(() => query.data.value?.silence ?? {}),
     loading,
     classifying,
     error,

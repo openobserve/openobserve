@@ -50,6 +50,7 @@ import {
   type CaseCloseForm,
 } from "@/components/security/SecurityCaseCloseDialog.schema";
 import SecurityCaseFiringEvidence from "@/components/security/SecurityCaseFiringEvidence.vue";
+import SecurityCaseHuntEvidence from "@/components/security/hunts/SecurityCaseHuntEvidence.vue";
 import SecurityCaseSettingsDialog from "@/components/security/SecurityCaseSettingsDialog.vue";
 import SecurityCaseEscalateDialog from "@/components/security/SecurityCaseEscalateDialog.vue";
 import LinkedRecordTag from "@/components/shared/LinkedRecordTag.vue";
@@ -60,6 +61,12 @@ import SecurityCaseBulkBar, {
   type BulkAssignee,
 } from "@/components/security/SecurityCaseBulkBar.vue";
 import SecurityCaseMergeDialog from "@/components/security/SecurityCaseMergeDialog.vue";
+import SecurityCaseSlaBadge from "@/components/security/SecurityCaseSlaBadge.vue";
+import SecurityCaseQueueBar from "@/components/security/SecurityCaseQueueBar.vue";
+import SecurityCaseHandoffDialog from "@/components/security/SecurityCaseHandoffDialog.vue";
+import SecurityCaseBulkHandoffDialog from "@/components/security/SecurityCaseBulkHandoffDialog.vue";
+import { handsOff } from "@/components/security/SecurityCaseHandoffDialog.schema";
+import SecurityTeamsDialog from "@/components/security/SecurityTeamsDialog.vue";
 import SecurityCaseSuppressDialog from "@/components/security/SecurityCaseSuppressDialog.vue";
 import type {
   CaseSuppressForm,
@@ -74,7 +81,13 @@ import securityCases, {
   type CaseAssignee,
   type CaseRow,
   type CaseSearchFilters,
+  type CaseHandoff,
   type DurationSummary,
+  type QueueFilters,
+  type QueueSort,
+  type QueueView,
+  type SecurityCaseStats,
+  type SlaState,
   type StatsWindow,
 } from "@/services/securityCases";
 import {
@@ -84,10 +97,23 @@ import {
   caseSearchQuery,
   caseSettingsQuery,
   caseStatsQuery,
+  deleteQueueViewMutation,
+  handoffCaseMutation,
   mergeCasesMutation,
+  queueViewsQuery,
+  saveQueueViewMutation,
   securityCaseKeys,
+  securityTeamsQuery,
   suppressFromCaseMutation,
 } from "@/services/securityCases.queries";
+import {
+  SLA_STATES,
+  activeView,
+  handedToSince,
+  sameFilters,
+  spanText,
+  teamLabel,
+} from "@/utils/security/caseQueue";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import incidentsService, { type IncidentWithAlerts } from "@/services/incidents";
@@ -213,6 +239,11 @@ function urlState(query: LocationQuery) {
       .filter((p): p is CasePriority => PRIORITIES.includes(p as CasePriority)),
     detection: one(query.detection).split(",").filter(Boolean),
     assignee: one(query.assignee) || null,
+    team: one(query.team).split(",").filter(Boolean),
+    sla: one(query.sla)
+      .split(",")
+      .filter((s): s is SlaState => SLA_STATES.includes(s as SlaState)),
+    sort: (one(query.sort) === "sla" ? "sla" : "activity") as QueueSort,
     entity: one(query.entity).trim(),
     q: one(query.q).trim(),
     case: one(query.case) || null,
@@ -226,6 +257,9 @@ const statusFilter = ref<StatusFilter>(initial.status);
 const priorityFilter = ref<CasePriority[]>(initial.priority);
 const detectionFilter = ref<string[]>(initial.detection);
 const assigneeFilter = ref<string | null>(initial.assignee);
+const teamFilter = ref<string[]>(initial.team);
+const slaFilter = ref<SlaState[]>(initial.sla);
+const sortOrder = ref<QueueSort>(initial.sort);
 const entityFilter = ref(initial.entity);
 const search = ref(initial.q);
 const selectedId = ref<string | null>(initial.case);
@@ -253,6 +287,9 @@ function syncUrl() {
   if (priorityFilter.value.length) query.priority = priorityFilter.value.join(",");
   if (detectionFilter.value.length) query.detection = detectionFilter.value.join(",");
   if (assigneeFilter.value) query.assignee = assigneeFilter.value;
+  if (teamFilter.value.length) query.team = teamFilter.value.join(",");
+  if (slaFilter.value.length) query.sla = slaFilter.value.join(",");
+  if (sortOrder.value !== "activity") query.sort = sortOrder.value;
   if (debouncedEntity.value) query.entity = debouncedEntity.value;
   if (debouncedSearch.value) query.q = debouncedSearch.value;
   if (responseFilter.value) query.response = responseFilter.value;
@@ -278,6 +315,9 @@ watch(
     priorityFilter,
     detectionFilter,
     assigneeFilter,
+    teamFilter,
+    slaFilter,
+    sortOrder,
     debouncedEntity,
     debouncedSearch,
     responseFilter,
@@ -309,6 +349,9 @@ function adoptUrl(resetTyping: boolean) {
     if (next.detection.join() !== detectionFilter.value.join())
       detectionFilter.value = next.detection;
     if (next.assignee !== assigneeFilter.value) assigneeFilter.value = next.assignee;
+    if (next.team.join() !== teamFilter.value.join()) teamFilter.value = next.team;
+    if (next.sla.join() !== slaFilter.value.join()) slaFilter.value = next.sla;
+    if (next.sort !== sortOrder.value) sortOrder.value = next.sort;
     if (next.response !== responseFilter.value) responseFilter.value = next.response;
     if (next.tab) tab.value = next.tab;
     if (resetTyping) {
@@ -350,6 +393,9 @@ const filters = computed<CaseSearchFilters>(() => ({
   ...(priorityFilter.value.length ? { priority: [...priorityFilter.value] } : {}),
   ...(detectionFilter.value.length ? { alert_id: [...detectionFilter.value] } : {}),
   ...(assigneeFilter.value ? { assignee: assigneeFilter.value } : {}),
+  ...(teamFilter.value.length ? { team: [...teamFilter.value] } : {}),
+  ...(slaFilter.value.length ? { sla: [...slaFilter.value] } : {}),
+  ...(sortOrder.value !== "activity" ? { sort: sortOrder.value } : {}),
   ...(debouncedEntity.value ? { entity: debouncedEntity.value } : {}),
   ...(debouncedSearch.value ? { q: debouncedSearch.value } : {}),
   ...(responseFilter.value ? { response: responseFilter.value } : {}),
@@ -419,6 +465,8 @@ watch(
 );
 const cases = computed<CaseRow[]>(() => {
   const rows = list.data.value?.incidents ?? [];
+  // A queue sorted by due time keeps the server's order; unread first would break it.
+  if (sortOrder.value === "sla") return rows;
   const rank = new Map(pageOrder.value.map((id, i) => [id, i]));
   return [...rows].sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
 });
@@ -589,7 +637,33 @@ function metricTile(key: "mtta" | "mttr", summary: DurationSummary | undefined):
 const metricStats = computed<StatItem[]>(() => [
   metricTile("mtta", caseStats.data.value?.mtta),
   metricTile("mttr", caseStats.data.value?.mttr),
+  slaTile(caseStats.data.value?.sla),
 ]);
+/** Open cases past a response target; the tooltip names each priority's next breach. */
+function slaTile(sla: SecurityCaseStats["sla"]): StatItem {
+  const next = Object.entries(sla?.by_severity ?? {})
+    .filter(([, p]) => p.next_breach_seconds !== null)
+    .map(([priority, p]) =>
+      t("siem.queue.stats.nextBreach", {
+        priority: raw(priority),
+        age: raw(spanText((p.next_breach_seconds ?? 0) / 60)),
+      }),
+    );
+  return {
+    key: "sla_breached",
+    label: t("siem.queue.stats.breached"),
+    value: sla ? sla.breached : "—",
+    sub: sla?.due_soon
+      ? t("siem.queue.stats.dueSoon", { n: sla.due_soon }, sla.due_soon)
+      : undefined,
+    subIcon: "info-outline",
+    subTooltip: raw([t("siem.queue.stats.breachedHint"), ...next].join(" ")),
+    icon: "timer",
+    tone: sla?.breached ? "error" : "neutral",
+    selectable: false,
+    dataTest: "security-cases-stat-sla",
+  };
+}
 // One more read for the tile's count, only where AutoResolve runs.
 const responseTotal = useQuery(() => ({
   ...caseSearchQuery(orgId.value, { ...tileFilters.value, response: NEEDS_APPROVAL, limit: 1 }),
@@ -639,6 +713,20 @@ const columns = computed<OTableColumnDef<CaseRow>[]>(() => [
   },
   { id: "status", header: t("siem.cases.column.status"), accessorKey: "status", size: 130 },
   {
+    id: "sla",
+    header: t("siem.queue.column.sla"),
+    accessorFn: (c) => c.sla?.due_at ?? null,
+    size: 150,
+    hideable: true,
+  },
+  {
+    id: "team",
+    header: t("siem.queue.column.team"),
+    accessorKey: "team",
+    size: 140,
+    hideable: true,
+  },
+  {
     id: "alert_count",
     header: t("siem.cases.column.alerts"),
     accessorKey: "alert_count",
@@ -678,6 +766,8 @@ const filtersActive = computed(
     priorityFilter.value.length > 0 ||
     detectionFilter.value.length > 0 ||
     !!assigneeFilter.value ||
+    teamFilter.value.length > 0 ||
+    slaFilter.value.length > 0 ||
     !!entityFilter.value.trim() ||
     !!search.value.trim() ||
     !!responseFilter.value,
@@ -688,6 +778,9 @@ function onEmptyAction(id?: string) {
     priorityFilter.value = [];
     detectionFilter.value = [];
     assigneeFilter.value = null;
+    teamFilter.value = [];
+    slaFilter.value = [];
+    sortOrder.value = "activity";
     entityFilter.value = "";
     search.value = "";
     responseFilter.value = null;
@@ -741,11 +834,12 @@ const assigneeFilterOptions = computed(() => {
   const owners = [
     ...new Set(
       [...cases.value.map((c) => c.assigned_to), assigneeFilter.value]
-        .filter((email): email is string => !!email && email !== "none")
+        .filter((email): email is string => !!email && email !== "none" && email !== "me")
         .sort(),
     ),
   ];
   return [
+    { label: t("siem.queue.filter.me"), value: "me" },
     { label: t("siem.cases.unassigned"), value: "none" },
     ...(canTriage.value ? assigneeList.value.map(assigneeOption) : owners.map((e) => optionOf(e))),
   ];
@@ -757,6 +851,8 @@ watch(cases, (rows) => rows.forEach((c) => seenCases.set(c.id, c)), { immediate:
 
 /** Selected case ids; a selection can span pages and survives paging, but not a filter change. */
 const selectedIds = ref<string[]>([]);
+/** The analyst a bulk assign waits on a handoff note for; it goes with the selection it was for. */
+const bulkHandoffTo = ref<string | null>(null);
 /** Set by "select all matching" and kept only while the selection is still exactly that set. */
 const matching = ref<{
   count: number;
@@ -773,8 +869,15 @@ const queryClient = useQueryClient();
 function clearSelection() {
   selectedIds.value = [];
   matching.value = null;
+  bulkHandoffTo.value = null;
 }
+// A bulk request carries at most MAX_BULK_IDS ids, so a larger selection would act on fewer.
 watch(selectedIds, (ids) => {
+  if (ids.length > MAX_BULK_IDS) {
+    selectedIds.value = ids.slice(0, MAX_BULK_IDS);
+    toast({ variant: "warning", message: t("siem.cases.selection.limit", { n: MAX_BULK_IDS }) });
+    return;
+  }
   if (matching.value && ids.length !== matching.value.count) matching.value = null;
 });
 
@@ -1016,7 +1119,31 @@ async function bulkClose(form: CaseCloseForm): Promise<boolean> {
   }
   return false;
 }
-const bulkAssign = (assignee: string) => void runBulk({ action: "assign", assigned_to: assignee });
+const bulkHandoffOpen = computed({
+  get: () => bulkHandoffTo.value !== null,
+  set: (open: boolean) => {
+    if (!open) bulkHandoffTo.value = null;
+  },
+});
+// A case from another page or "select all" has an owner this page never saw, so it may be a handoff.
+const bulkHandsOff = (assignee: string) =>
+  !!assignee &&
+  selectedIds.value.slice(0, MAX_BULK_IDS).some((id) => {
+    const c = seenCases.get(id);
+    return !c || handsOff(c.assigned_to, assignee);
+  });
+function bulkAssign(assignee: string) {
+  if (bulkHandsOff(assignee)) {
+    bulkHandoffTo.value = assignee;
+    return;
+  }
+  void runBulk({ action: "assign", assigned_to: assignee });
+}
+async function bulkHandOff(note: string): Promise<boolean> {
+  const to = bulkHandoffTo.value;
+  if (to === null) return false;
+  return runBulk({ action: "assign", assigned_to: to, reason: note });
+}
 const bulkPriority = (severity: CasePriority) => void runBulk({ action: "priority", severity });
 
 const mergeBlocked = computed(() =>
@@ -1805,6 +1932,11 @@ async function setAssignee(value: unknown) {
   const c = summary.value;
   const assignee = String(value ?? "");
   if (!c || assignee === (c.assigned_to ?? "")) return;
+  // A move from one analyst to another is a handoff, which records its note.
+  if (c.assigned_to && assignee) {
+    openHandoff(assignee);
+    return;
+  }
   updating.value = true;
   const id = c.id;
   try {
@@ -1823,6 +1955,180 @@ async function setAssignee(value: unknown) {
     updating.value = false;
   }
 }
+
+// SOC queue: teams, saved views and handoff.
+const teamsQuery = useQuery(() => ({
+  ...securityTeamsQuery(orgId.value),
+  enabled: !!orgId.value,
+}));
+const teamList = computed(() => teamsQuery.data.value ?? []);
+const teamOf = (id?: string | null) => teamLabel(teamList.value, id);
+const teamsOpen = ref(false);
+const viewsQuery = useQuery(() => ({
+  ...queueViewsQuery(orgId.value),
+  enabled: !!orgId.value,
+}));
+const views = computed(() => viewsQuery.data.value ?? []);
+const queueFilters = computed<QueueFilters>(() => ({
+  status: statusesOf(statusFilter.value) ?? [],
+  priority: [...priorityFilter.value],
+  team: [...teamFilter.value],
+  assignee: assigneeFilter.value,
+  sla: [...slaFilter.value],
+  sort: sortOrder.value,
+}));
+const pickedViewId = ref<string | null>(null);
+const currentView = computed(() => activeView(views.value, queueFilters.value, pickedViewId.value));
+// A pick holds only while its filters do, so filters matching two views later name neither.
+watch(queueFilters, (filters) => {
+  const picked = views.value.find((v) => v.id === pickedViewId.value);
+  if (picked && !sameFilters(picked.filters, filters)) pickedViewId.value = null;
+});
+watch(orgId, () => {
+  pickedViewId.value = null;
+});
+/** The page's status filter for a view's statuses: one status, the working queue, or all. */
+function statusOfView(statuses: CaseStatus[]): StatusFilter {
+  if (statuses.length === 1) return statuses[0];
+  const working =
+    statuses.length === WORKING_STATUSES.length &&
+    WORKING_STATUSES.every((s) => statuses.includes(s));
+  return working ? null : ALL_STATUSES;
+}
+function applyView(view: QueueView) {
+  const f = view.filters;
+  pickedViewId.value = view.id;
+  batched(() => {
+    statusFilter.value = statusOfView(f.status);
+    priorityFilter.value = [...f.priority];
+    assigneeFilter.value = f.assignee ?? null;
+    teamFilter.value = [...f.team];
+    slaFilter.value = [...f.sla];
+    sortOrder.value = f.sort ?? "activity";
+    detectionFilter.value = [];
+    responseFilter.value = null;
+    // A view names no search or entity, so text left from a deep link would hide its cases.
+    clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+    search.value = "";
+    entityFilter.value = "";
+    debouncedSearch.value = "";
+    debouncedEntity.value = "";
+  }, true);
+}
+const saveView = useMutation(() => saveQueueViewMutation(orgId.value));
+const viewError = ref<I18nText | null>(null);
+async function onSaveView(values: { name: string; shared: boolean }) {
+  viewError.value = null;
+  try {
+    await saveView.mutateAsync({ body: { ...values, filters: queueFilters.value } });
+  } catch (e: any) {
+    viewError.value = raw(e?.response?.data?.message) || t("siem.queue.views.saveFailed");
+    return false;
+  }
+  analytics.track("security_queue_view_saved", { shared: values.shared });
+  toast({ variant: "success", message: t("siem.queue.views.saved") });
+  return true;
+}
+const removeView = useMutation(() => deleteQueueViewMutation(orgId.value));
+async function onRemoveView(view: QueueView) {
+  try {
+    await removeView.mutateAsync(view.id);
+    toast({ variant: "success", message: t("siem.queue.views.deleted") });
+  } catch (e: any) {
+    toast({
+      variant: "error",
+      message: raw(e?.response?.data?.message) || t("siem.queue.views.deleteFailed"),
+    });
+  }
+}
+const handoffOpen = ref(false);
+const handoffPreset = ref<string | null>(null);
+const handoffError = ref<I18nText | null>(null);
+const handoff = useMutation(() => handoffCaseMutation(orgId.value));
+const handoffCurrent = computed(() => ({
+  assigned_to: summary.value?.assigned_to ?? null,
+  team: selectedId.value ? (seenCases.get(selectedId.value)?.team ?? null) : null,
+}));
+function openHandoff(preset: string | null = null) {
+  handoffPreset.value = preset;
+  handoffError.value = null;
+  handoffOpen.value = true;
+}
+async function onHandOff(body: CaseHandoff) {
+  const c = summary.value;
+  if (!c) return false;
+  handoffError.value = null;
+  try {
+    const res = await handoff.mutateAsync({ caseId: c.id, body });
+    // The incident read does not carry the team, so the reply is its only source off this page.
+    if (res)
+      seenCases.set(c.id, { ...(seenCases.get(c.id) ?? (c as CaseRow)), team: res.team ?? null });
+    analytics.track("security_case_handed_off", { team: body.team !== undefined });
+    toast({
+      variant: "success",
+      message: res?.ack_moved ? t("siem.queue.handoff.doneAck") : t("siem.queue.handoff.done"),
+    });
+  } catch (e: any) {
+    handoffError.value = raw(e?.response?.data?.message) || t("siem.queue.handoff.failed");
+    // A failed note follows a committed ownership change, so the owners shown are reread.
+    refetchCases();
+    if (stillOpen(c.id)) void loadDetail(c.id);
+    return false;
+  }
+  refetchCases();
+  if (stillOpen(c.id)) void loadDetail(c.id);
+  return true;
+}
+/** When this analyst last opened Cases, per browser, so a handoff since then is news. */
+const handoffSeenAt = ref(0);
+const handoffSeenKey = (org: string, user: string) => `security.cases.handoffSeen.${org}.${user}`;
+/** Bumped per visit, org or user; a read begun for an earlier one says nothing about this one. */
+let handoffVisit = 0;
+// A direct read, never the cache: a cached or shared in-flight read can predate this visit.
+async function noticeHandoffs(org: string, user: string) {
+  const visit = ++handoffVisit;
+  const startedAt = Date.now();
+  let incidents: CaseRow[];
+  try {
+    const res = await securityCases.searchCases(org, {
+      assignee: "me",
+      status: [...WORKING_STATUSES],
+      limit: 100,
+    });
+    incidents = res.data.incidents;
+  } catch {
+    return;
+  }
+  if (visit !== handoffVisit) return;
+  const n = handedToSince(incidents, user, handoffSeenAt.value);
+  const seen = Number(localStorage.getItem(handoffSeenKey(org, user)) ?? 0);
+  localStorage.setItem(handoffSeenKey(org, user), String(Math.max(seen, startedAt)));
+  const mine = views.value.find((v) => v.id === "builtin:my_open");
+  if (n > 0) {
+    toast({
+      variant: "info",
+      message: t("siem.queue.handoff.arrived", { n }, n),
+      ...(mine
+        ? { action: { label: t("siem.queue.handoff.showMine"), handler: () => applyView(mine) } }
+        : {}),
+    });
+  }
+}
+watch(
+  [orgId, userEmail],
+  ([org, user]) => {
+    handoffVisit++;
+    handoffSeenAt.value =
+      org && user ? Number(localStorage.getItem(handoffSeenKey(org, user)) ?? 0) : 0;
+    if (org && user) void noticeHandoffs(org, user);
+  },
+  { immediate: true },
+);
+const handedToMe = (c: CaseRow) =>
+  !!c.handed_off_at &&
+  (c.assigned_to ?? "").toLowerCase() === userEmail.value.toLowerCase() &&
+  c.handed_off_at / 1000 > handoffSeenAt.value;
 
 const priorityOptions = computed(() =>
   PRIORITIES.map((p) => ({
@@ -1991,6 +2297,7 @@ function viewRcaRun(runId: string) {
 
 onBeforeUnmount(() => {
   disposed = true;
+  handoffVisit++;
   clearTimeout(debounceTimer);
   stopRcaPoll();
 });
@@ -2060,6 +2367,15 @@ onMounted(() => {
     title-data-test="security-cases-title"
   >
     <template v-if="canTriage || canAdmin" #actions>
+      <OButton
+        v-if="canAdmin"
+        variant="outline"
+        size="sm"
+        icon-left="groups"
+        data-test="security-cases-teams"
+        @click="teamsOpen = true"
+        >{{ t("siem.queue.teams.open") }}</OButton
+      >
       <OButton
         v-if="canTriage"
         variant="outline"
@@ -2135,6 +2451,21 @@ onMounted(() => {
                 data-test="security-cases-search"
               />
             </div>
+            <SecurityCaseQueueBar
+              v-model:team="teamFilter"
+              v-model:sla="slaFilter"
+              v-model:sort="sortOrder"
+              :views="views"
+              :teams="teamList"
+              :active-id="currentView?.id ?? null"
+              :user="userEmail"
+              :can-save="canTriage"
+              :can-admin="canAdmin"
+              :save-view="onSaveView"
+              :save-error="viewError"
+              @apply="applyView"
+              @remove="onRemoveView"
+            />
             <div class="w-40 shrink-0 max-md:order-1 max-md:w-[calc(50%-0.25rem)]">
               <OSelect
                 :aria-label="t('siem.cases.filter.priority')"
@@ -2284,6 +2615,15 @@ onMounted(() => {
                   "
               /></OTag>
               <OTag
+                v-if="handedToMe(row)"
+                variant="primary-soft"
+                icon="person"
+                size="xs"
+                class="shrink-0"
+                :data-test="`security-cases-handed-${row.id}`"
+                >{{ t("siem.queue.handoff.handedToYou") }}</OTag
+              >
+              <OTag
                 v-if="row.historical"
                 variant="default-soft"
                 icon="history"
@@ -2367,6 +2707,18 @@ onMounted(() => {
               :data-test="`security-cases-row-state-${rowStateChips.get(row.id)}`"
             />
           </span>
+        </template>
+        <template #cell-sla="{ row }">
+          <SecurityCaseSlaBadge :sla="row.sla" :now="now" />
+        </template>
+        <template #cell-team="{ row }">
+          <span v-if="teamOf(row.team).name" class="text-text-heading truncate">{{
+            teamOf(row.team).name
+          }}</span>
+          <span v-else-if="teamOf(row.team).removed" class="text-text-secondary">{{
+            t("siem.queue.removedTeam")
+          }}</span>
+          <span v-else class="text-text-secondary">{{ raw("—") }}</span>
         </template>
         <template #cell-alert_count="{ row }">
           <span class="tabular-nums">{{ formatEventCount(row.alert_count) }}</span>
@@ -2827,6 +3179,7 @@ onMounted(() => {
       </template>
 
       <template #tab-timeline>
+        <SecurityCaseHuntEvidence :events="events" :org-id="orgId" />
         <div v-if="canTriage" class="flex flex-col gap-2">
           <OTextarea
             v-model="comment"
@@ -2963,6 +3316,15 @@ onMounted(() => {
             @update:model-value="setAssignee"
           />
         </div>
+        <OButton
+          v-if="canTriage && summary.status !== 'resolved'"
+          variant="outline"
+          size="sm-action"
+          icon-left="swap-horiz"
+          data-test="security-cases-drawer-handoff"
+          @click="openHandoff()"
+          >{{ t("siem.queue.handoff.open") }}</OButton
+        >
         <div class="flex-1" />
         <ODropdown side="top" align="end">
           <template #trigger>
@@ -3064,6 +3426,23 @@ onMounted(() => {
       v-if="canTriage || canAdmin"
       v-model:open="settingsOpen"
       :read-only="!canAdmin"
+    />
+    <SecurityTeamsDialog v-if="canAdmin" v-model:open="teamsOpen" :assignees="assigneeList" />
+    <SecurityCaseBulkHandoffDialog
+      v-if="canTriage"
+      v-model:open="bulkHandoffOpen"
+      :count="selectedIds.length"
+      :hand-off="bulkHandOff"
+    />
+    <SecurityCaseHandoffDialog
+      v-if="canTriage && summary"
+      v-model:open="handoffOpen"
+      :current="handoffCurrent"
+      :preset="handoffPreset"
+      :assignees="assigneeList"
+      :teams="teamList"
+      :hand-off="onHandOff"
+      :error="handoffError"
     />
     <SecurityCaseEscalateDialog
       v-if="canTriage && canEscalate && escalateOpen && summary"

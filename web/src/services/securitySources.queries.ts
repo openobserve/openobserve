@@ -23,6 +23,7 @@ import {
 import { queryClient } from "@/composables/query/queryClient";
 import securitySources, {
   type SecuritySetting,
+  type SilenceSettings,
   type SourceListing,
   type SourceMatch,
   type SourceType,
@@ -31,6 +32,7 @@ import securitySources, {
 export const securitySourceKeys = {
   list: (org: string) => orgKey(org, "security", "sources"),
   types: (org: string) => orgKey(org, "security", "sources", "types"),
+  silence: (org: string) => orgKey(org, "security", "sources", "silence"),
   match: (org: string, fields: string[], sample: Record<string, unknown> | null) =>
     orgKey(org, "security", "sources", "match", [...fields].sort().join(","), sample ?? null),
 };
@@ -150,5 +152,32 @@ export const setSourceTypeMutation = (org: string) =>
   mutationOptions({
     mutationFn: async (vars: { stream: string; sourceType: string }) =>
       (await securitySources.setSourceType(org, vars.stream, vars.sourceType)).data,
+    meta: { invalidates: [securitySourceKeys.list(org)], silentError: true },
+  });
+
+/** Where silence episodes go; read by any Security reader. */
+export const silenceSettingsQuery = (org: string) =>
+  queryOptions({
+    queryKey: securitySourceKeys.silence(org),
+    queryFn: async (): Promise<SilenceSettings> =>
+      (await securitySources.silenceSettings(org)).data,
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+export const saveSilenceSettingsMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (settings: SilenceSettings) =>
+      (await securitySources.saveSilenceSettings(org, settings)).data,
+    // The server stores the settings before it schedules the check, so a failure may have saved.
+    onError: (_error, _settings, _result, context) =>
+      context.client.invalidateQueries({ queryKey: securitySourceKeys.silence(org) }),
+    meta: { invalidates: [securitySourceKeys.silence(org)], silentError: true },
+  });
+
+/** A source's expected gap in minutes, or null to learn it; the editor shows a refusal itself. */
+export const setCadenceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (vars: { stream: string; minutes: number | null }) =>
+      (await securitySources.setCadence(org, vars.stream, vars.minutes)).data,
     meta: { invalidates: [securitySourceKeys.list(org)], silentError: true },
   });

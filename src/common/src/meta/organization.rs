@@ -686,6 +686,15 @@ pub struct OrganizationSetting {
     #[serde(default)]
     #[schema(value_type = o2_enterprise::enterprise::security::tuning::TuningSettings)]
     pub security_tuning: o2_enterprise::enterprise::security::tuning::SharedTuning,
+    /// Set through the Security teams and view routes; left out of the org settings response.
+    #[cfg(feature = "enterprise")]
+    #[serde(default)]
+    pub security_queue: o2_enterprise::enterprise::security::queue::QueueSettings,
+    /// Set through the Security source-silence route, which checks the Security grant.
+    #[cfg(feature = "enterprise")]
+    #[serde(default)]
+    pub security_source_silence:
+        o2_enterprise::enterprise::security::sources::silence::SilenceSettings,
     /// Set through the Security risk settings route; left out of the org settings response.
     #[cfg(feature = "enterprise")]
     #[serde(default)]
@@ -756,6 +765,10 @@ impl Default for OrganizationSetting {
             autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
+            #[cfg(feature = "enterprise")]
+            security_queue: Default::default(),
+            #[cfg(feature = "enterprise")]
+            security_source_silence: Default::default(),
             #[cfg(feature = "enterprise")]
             security_risk: Default::default(),
             #[cfg(feature = "enterprise")]
@@ -1812,6 +1825,10 @@ mod tests {
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
             #[cfg(feature = "enterprise")]
+            security_queue: Default::default(),
+            #[cfg(feature = "enterprise")]
+            security_source_silence: Default::default(),
+            #[cfg(feature = "enterprise")]
             security_risk: Default::default(),
             #[cfg(feature = "enterprise")]
             claim_parser_function: String::new(),
@@ -1864,6 +1881,10 @@ mod tests {
             autoobserve: Default::default(),
             #[cfg(feature = "enterprise")]
             security_tuning: Default::default(),
+            #[cfg(feature = "enterprise")]
+            security_queue: Default::default(),
+            #[cfg(feature = "enterprise")]
+            security_source_silence: Default::default(),
             #[cfg(feature = "enterprise")]
             security_risk: Default::default(),
             #[cfg(feature = "enterprise")]
