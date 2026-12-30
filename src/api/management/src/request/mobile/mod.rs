@@ -66,7 +66,7 @@ use o2_enterprise::enterprise::common::auditor::{
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::auth::mobile::MobileAuth;
 #[cfg(any(feature = "enterprise", test))]
-use openobserve_api_common::auth::validator::AuthError;
+use openobserve_api_common::auth::validator::{AuthError, app_session_refused};
 use serde::Serialize;
 
 #[cfg(any(feature = "enterprise", test))]
@@ -1285,6 +1285,9 @@ async fn refresh_with(
         if let Some(problem) = proof(&session) {
             return Ok(RefreshAnswer::Proof(problem));
         }
+        if app_session_refused(&session.user_email).await? {
+            return Ok(RefreshAnswer::InvalidGrant);
+        }
         let access_token = new_secret(ACCESS_PREFIX, TOKEN_BYTES);
         let refresh_token = new_secret(REFRESH_PREFIX, TOKEN_BYTES);
         let decision = refresh_decision(&session, &presented, now);
@@ -1384,6 +1387,11 @@ async fn admit_phone_call<T>(
         Ok(None) => return Err(coded(StatusCode::UNAUTHORIZED, "invalid_token")),
         Err(e) => return Err(internal_error("phone_call", &e)),
     };
+    match app_session_refused(&session.user_email).await {
+        Ok(false) => {}
+        Ok(true) => return Err(coded(StatusCode::UNAUTHORIZED, "invalid_token")),
+        Err(e) => return Err(internal_error("phone_call", &e)),
+    }
     let Some(body) = read_body(body).await else {
         return Err(coded(StatusCode::BAD_REQUEST, "invalid_request"));
     };
@@ -2599,6 +2607,130 @@ pub(crate) mod tests {
         assert_eq!(expired, RefreshAnswer::InvalidGrant, "idle expiry");
 
         assert_eq!(rows().await, stored);
+    }
+
+    /// Stores `email` as a member of `org`; `is_external` is an SSO person.
+    #[cfg(feature = "enterprise")]
+    async fn stored_member(org: &str, email: &str, is_external: bool) {
+        let user = config::meta::user::DBUser {
+            email: email.into(),
+            first_name: String::new(),
+            last_name: String::new(),
+            password: "hash".into(),
+            salt: "salt".into(),
+            organizations: Vec::new(),
+            is_external,
+            password_ext: None,
+        };
+        infra::table::users::add((&user).into()).await.unwrap();
+        let role = config::meta::user::UserRole::Admin;
+        infra::table::org_users::add(org, email, role, "token", None)
+            .await
+            .unwrap();
+    }
+
+    /// Whether a phone's route call, receipt or acknowledge, and refresh are served, in that order.
+    #[cfg(feature = "enterprise")]
+    async fn served(org: &str, tokens: &mut (String, String)) -> [bool; 3] {
+        let (access, refresh_token) = (tokens.0.as_str(), tokens.1.as_str());
+        let invalid = |status: StatusCode, body: String| {
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert_eq!(body, r#"{"error":"invalid_token"}"#);
+            false
+        };
+        let path = format!("{org}/oncall/my/devices");
+        let method = axum::http::Method::GET;
+        let route =
+            match openobserve_api_common::auth::mobile::validate_mobile(access, &path, "", &method)
+                .await
+            {
+                Ok(_) => true,
+                Err(AuthError::Unauthorized(body)) => invalid(StatusCode::UNAUTHORIZED, body),
+                Err(e) => panic!("another refusal: {e}"),
+            };
+        let body = br#"{"registration_id":"r_1","response_id":"p_1","event":"delivered","at":1}"#;
+        let phone = match admit_phone_call(
+            &phone_parts(Some(access)),
+            Body::from(&body[..]),
+            now(),
+            |_, _, _, _, _| None,
+            config::meta::oncall::parse_receipt_request,
+        )
+        .await
+        {
+            Ok(_) => true,
+            Err(refused) => {
+                let (status, body) = answer_of(refused).await;
+                invalid(status, body)
+            }
+        };
+        let refreshed = match refresh(refresh_token).await {
+            RefreshAnswer::Tokens(pair, _) => {
+                *tokens = (pair.access_token, pair.refresh_token);
+                true
+            }
+            RefreshAnswer::InvalidGrant => false,
+            RefreshAnswer::Proof(e) => panic!("another refusal: {e:?}"),
+        };
+        [route, phone, refreshed]
+    }
+
+    /// A phone is served exactly while the switches still let its person use the web.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_the_native_login_switches_end_a_phones_access_too() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_switches_{}", now());
+        let native = format!("native_{org}@o2.ai");
+        let sso = format!("sso_{org}@o2.ai");
+        let root = format!("Root_{org}@o2.ai");
+        let custom = config::meta::organization::OrganizationType::Custom;
+        infra::table::organizations::add(&org, &org, custom)
+            .await
+            .unwrap();
+        for (email, is_external) in [(&native, false), (&sso, true), (&root, false)] {
+            stored_member(&org, email, is_external).await;
+        }
+        common::infra::config::ORG_USERS.insert(
+            format!("{}/{}", config::DEFAULT_ORG, root.to_lowercase()),
+            infra::table::org_users::OrgUserRecord {
+                role: config::meta::user::UserRole::Root,
+                token: "root-token".into(),
+                rum_token: None,
+                org_id: config::DEFAULT_ORG.into(),
+                email: root.clone(),
+                created_at: 0,
+                allow_static_token: true,
+            },
+        );
+        let mut phones = Vec::new();
+        for email in [&native, &sso, &root] {
+            let issued = paired(&org, email, "i_1", "k1").await;
+            phones.push((email, (issued.access_token, issued.refresh_token)));
+        }
+        // (native login on, root only, who is served: native, SSO, root)
+        for (native_on, root_only, want) in [
+            (true, false, [true, true, true]),
+            (false, false, [false, true, false]),
+            (true, true, [false, true, true]),
+            (false, true, [false, true, false]),
+            (true, false, [true, true, true]),
+        ] {
+            // SAFETY: nextest runs each test alone in its process.
+            unsafe {
+                std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", native_on.to_string());
+                std::env::set_var("O2_DEX_ROOT_ONLY_LOGIN", root_only.to_string());
+            }
+            o2_dex::config::refresh_config().unwrap();
+            for ((email, tokens), want) in phones.iter_mut().zip(want) {
+                let case = format!("{email}: native login {native_on}, root only {root_only}");
+                assert_eq!(served(&org, tokens).await, [want; 3], "{case}");
+                let session = live_session(&tokens.0, now()).await.unwrap();
+                assert!(session.is_some(), "sign-out still finds it, {case}");
+            }
+        }
     }
 
     /// A2a-R7: each B1 verdict maps to its 401, and a missing header reads as `proof_invalid`.
