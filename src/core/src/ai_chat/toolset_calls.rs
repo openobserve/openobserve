@@ -41,6 +41,8 @@ const ABORTED_TEXT: &str = "Tool execution aborted";
 const INTERRUPTED_TEXT: &str = "Tool execution interrupted";
 /// What a failed call leaves as the toolset's `last_error`, the same as the live stream's.
 pub(crate) const CALL_FAILED: &str = "The last call through this integration failed";
+/// [CALL_FAILED] as saved before the rename; stored rows and older nodes still carry it.
+const LEGACY_CALL_FAILED: &str = "The last call through this toolset failed";
 /// o2-ai's `toolset_policy.refusal`, whole: each names the toolset, which no vendor is told.
 const REFUSALS: [&str; 4] = [
     "{tool} in {toolset} isn't allowed",
@@ -178,6 +180,11 @@ pub fn toolset_calls(events: &[DurableEvent], toolsets: &ToolsetNames) -> Vec<To
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// Whether a saved `last_error` is a failed call, not a failed connection.
+pub(crate) fn is_call_failed(error: &str) -> bool {
+    matches!(error, CALL_FAILED | LEGACY_CALL_FAILED)
 }
 
 fn call_of(part: &Map<String, Value>, toolsets: &ToolsetNames) -> Option<ToolsetCall> {
