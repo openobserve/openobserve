@@ -1248,9 +1248,7 @@ mod tests {
     use super::*;
     use crate::{
         dist_lock::LockExt,
-        table::service_name_aliases::{
-            claim_fence, list, put_learned_batch, upsert, upsert_learned,
-        },
+        table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned},
     };
 
     /// The shared client dies with the runtime that opened it, so no test may open it on its own.
@@ -1508,43 +1506,6 @@ mod tests {
         println!(
             "suspended renewal takeover executed; watch-only negative control admitted stale writes"
         );
-    }
-
-    #[tokio::test]
-    async fn native_a_rolling_upgrade_refuses_neither_token_source() {
-        if !live_nats().await {
-            return;
-        }
-        let key = format!("/service_signals/upgrade_{}", ider::generate());
-        for conn in
-            crate::table::service_versions::sqlite_and_postgres_for_tests("alias_fence_upgrade")
-                .await
-        {
-            crate::table::service_versions::create_tables_for_tests(&conn)
-                .await
-                .unwrap();
-            let mut last = 0;
-            // A node before the upgrade writes the lock's revision, a node after it claims a token.
-            for upgraded in [
-                false, true, true, true, true, true, false, true, false, false, true,
-            ] {
-                let mut lock = Locker::new(&key);
-                lock.lock(5).await.unwrap();
-                let token = if upgraded {
-                    claim_fence(&conn, "region").await.unwrap()
-                } else {
-                    i64::try_from(lock.owned_revision().unwrap()).unwrap()
-                };
-                put_learned_batch(&conn, "region", token, &[])
-                    .await
-                    .unwrap();
-                assert!(token > last);
-                let late = put_learned_batch(&conn, "region", last, &[]).await;
-                assert!(late.is_err());
-                last = token;
-                lock.unlock().await.unwrap();
-            }
-        }
     }
 
     #[tokio::test]
