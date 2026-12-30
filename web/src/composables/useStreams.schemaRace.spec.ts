@@ -164,4 +164,68 @@ describe("useStreams schema reads across an org switch or a list refetch", () =>
     expect(list[1].schema.map((f: any) => f.name)).toEqual(["service_name", "org-a_only"]);
     expect(stream.name).toBe("default");
   });
+
+  it("deduplicates concurrent in-flight schema fetches and allows retries after failure", async () => {
+    const service = vi.mocked(StreamService);
+    const pending = deferred<any>();
+    service.nameList.mockResolvedValue({
+      data: { list: [traceRow("default"), traceRow("retry")] },
+    } as any);
+    service.schema.mockReturnValueOnce(pending.promise as any);
+    const { getStream } = useStreams(t);
+
+    const r1 = getStream("default", "traces", true);
+    const r2 = getStream("default", "traces", true);
+    const r3 = getStream("default", "traces", true);
+    await flushPromises();
+    expect(service.schema).toHaveBeenCalledTimes(1);
+
+    pending.resolve(schemaOf("org-a", "default"));
+    const results = await Promise.all([r1, r2, r3]);
+    expect(results.every((s) => s.schema.length === 2)).toBe(true);
+
+    service.schema.mockRejectedValueOnce(new Error("boom") as any);
+    service.schema.mockResolvedValueOnce(schemaOf("org-a", "retry") as any);
+    await getStream("retry", "traces", true).catch(() => null);
+    const retried = await getStream("retry", "traces", true);
+    expect(retried.schema.length).toBe(2);
+    expect(service.schema).toHaveBeenCalledTimes(3);
+  });
+
+  it("normalizes and commits once across concurrent waiters, preserving removedSchemaFields", async () => {
+    const service = vi.mocked(StreamService);
+    const pending = deferred<any>();
+    const dispatchSpy = vi.spyOn(realStore, "dispatch");
+    service.nameList.mockResolvedValue({ data: { list: [traceRow("logs_s")] } } as any);
+    service.schema.mockReturnValueOnce(pending.promise as any);
+    const { getStream, prefetchStreamSchema } = useStreams(t);
+
+    const r1 = getStream("logs_s", "traces", true);
+    const r2 = getStream("logs_s", "traces", true);
+    const r3 = getStream("logs_s", "traces", true);
+    await flushPromises();
+    prefetchStreamSchema("logs_s", "traces");
+    expect(service.schema).toHaveBeenCalledTimes(1);
+    dispatchSpy.mockClear();
+
+    pending.resolve({
+      data: {
+        name: "logs_s",
+        stream_type: "traces",
+        schema: [
+          { name: "service_name", type: "Utf8" },
+          { name: "_all_values", type: "Utf8" },
+        ],
+      },
+    });
+    const [s1, s2, s3] = await Promise.all([r1, r2, r3]);
+    expect(s1.removedSchemaFields).toEqual([{ name: "_all_values", type: "Utf8" }]);
+    expect(s2.removedSchemaFields).toEqual([{ name: "_all_values", type: "Utf8" }]);
+    expect(s3.removedSchemaFields).toEqual([{ name: "_all_values", type: "Utf8" }]);
+    expect(realStore.state.streams.traces.list[0].removedSchemaFields).toEqual([
+      { name: "_all_values", type: "Utf8" },
+    ]);
+    const setCalls = dispatchSpy.mock.calls.filter(([action]) => action === "streams/setStreams");
+    expect(setCalls).toHaveLength(1);
+  });
 });

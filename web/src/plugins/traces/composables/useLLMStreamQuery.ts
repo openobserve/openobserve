@@ -20,7 +20,7 @@ import searchService from "@/services/search";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
 import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
-import { IncompleteSearchError, searchFailed } from "@/utils/searchComplete";
+import { IncompleteSearchError, failureReasons, searchFailed } from "@/utils/searchComplete";
 import type { StreamEnd } from "@/composables/useStreamingSearch";
 import type { TracesAnswer } from "@/utils/traces/tracesRunNotice";
 
@@ -64,6 +64,9 @@ export function isCancelledRequest(error: unknown): boolean {
   const name = (error as { name?: unknown } | null)?.name;
   return name === "CanceledError" || name === "AbortError";
 }
+
+/** Rows asked for when the SQL has no LIMIT. The server sends no notice when it cuts rows off at this size. */
+export const DEFAULT_QUERY_ROWS = 1000;
 
 /** SQL over the streaming search for the AI pages; `cancelAll` stops every query this instance started, in the query manager too with `cancelOnServer`. */
 export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
@@ -109,7 +112,7 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
 
   function querySize(sql: string): number {
     const limitMatch = sql.match(/\bLIMIT\s+(\d+)\b/i);
-    return limitMatch ? parseInt(limitMatch[1], 10) : 1000;
+    return limitMatch ? parseInt(limitMatch[1], 10) : DEFAULT_QUERY_ROWS;
   }
 
   /**
@@ -163,16 +166,45 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
      * (e.g. `_llm_scores`), `"metrics"` for metric streams, etc. */
     pageType: "traces" | "logs" | "metrics" = "traces",
     /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError` instead of resolving.
-     * `onAnswer`: receives each answer's results, for a caller that shows partial rows and their reason. */
-    opts: { rejectIncomplete?: boolean; onAnswer?: (results: TracesAnswer) => void } = {},
+     * `onAnswer`: receives each answer's results, for a caller that shows partial rows and their reason.
+     * `onIncomplete`: called with the server's reasons just before such an answer resolves with the rows it has.
+     * `signal`: cancels only this query. */
+    queryOpts: {
+      rejectIncomplete?: boolean;
+      onAnswer?: (results: TracesAnswer) => void;
+      onIncomplete?: (reasons: string[]) => void;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
+      if (queryOpts.signal?.aborted) {
+        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+        return;
+      }
       const traceId = generateTraceContext().traceId;
+      const orgId = store.state.selectedOrganization.identifier;
       activeTraceIds.add(traceId);
+      let settled = false;
       let incomplete = false;
+      const reasons = new Set<string>();
       let accumulated: any[] = [];
       const metadataHits: any[] = [];
       const step = createStreamingHits();
+
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        activeTraceIds.delete(traceId);
+        cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
+        if (opts.cancelOnServer) cancelQueriesOnServer(orgId, [traceId]);
+        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+      };
+      queryOpts.signal?.addEventListener("abort", onAbort, { once: true });
+      const cleanup = () => {
+        settled = true;
+        activeTraceIds.delete(traceId);
+        queryOpts.signal?.removeEventListener("abort", onAbort);
+      };
 
       // SQL's own LIMIT becomes `size` so the backend doesn't scan more rows than needed.
       const size = querySize(sql);
@@ -196,10 +228,11 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
           pageType,
           searchType: "ui",
           traceId,
-          org_id: store.state.selectedOrganization.identifier,
+          org_id: orgId,
         },
         {
           data: (_payload: any, response: any) => {
+            if (settled) return;
             // Hits arrive on `search_response_hits` events; the preceding
             // `search_response_metadata` event can carry the same hits again
             // (e.g. cached results). Accumulating from both duplicates every
@@ -207,8 +240,11 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             // Metadata hits are kept separately as a fallback for responses
             // that never emit a hits event.
             const hits: any[] = response.content?.results?.hits || [];
-            if (searchFailed(response.content?.results)) incomplete = true;
-            opts.onAnswer?.(response.content?.results ?? {});
+            if (searchFailed(response.content?.results)) {
+              incomplete = true;
+              failureReasons(response.content?.results).forEach((reason) => reasons.add(reason));
+            }
+            queryOpts.onAnswer?.(response.content?.results ?? {});
             const merge = step(response);
             if (hits.length === 0) return;
             if (response.type === "search_response_hits") {
@@ -218,14 +254,19 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             }
           },
           error: (_payload: any, response: any) => {
-            activeTraceIds.delete(traceId);
+            if (settled) return;
+            cleanup();
             reject(streamQueryError(response));
           },
           complete: (_payload: any, end?: StreamEnd) => {
-            activeTraceIds.delete(traceId);
-            if (opts.rejectIncomplete && (incomplete || end?.partial === true)) {
-              reject(new IncompleteSearchError("Incomplete stream search"));
-              return;
+            if (settled) return;
+            cleanup();
+            if (incomplete || end?.partial === true) {
+              if (queryOpts.rejectIncomplete) {
+                reject(new IncompleteSearchError("Incomplete stream search"));
+                return;
+              }
+              queryOpts.onIncomplete?.([...reasons]);
             }
             resolve(accumulated.length > 0 ? accumulated : metadataHits);
           },

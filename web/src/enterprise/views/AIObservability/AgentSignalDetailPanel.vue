@@ -189,7 +189,7 @@ import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuer
 import { errorMessage } from "@/services/alert_calibration";
 import useStreams from "@/composables/useStreams";
 import {
-  buildAgentClimbFilter,
+  costTracesSql,
   errorDetailExpr,
   failureErrorsSql,
   failureTracesSql,
@@ -418,44 +418,6 @@ const traceColumns = computed<OTableColumnDef[]>(() => {
   ];
 });
 
-// Depth of the parent-chain climb used to attribute a tool/error span to its
-// OWNING agent. MUST match the backend rollup (processor.rs AGENT_INHERIT_DEPTH
-// / sql.rs agent_coalesce): the agent name usually lives on an ANCESTOR span,
-// not on the tool/error span itself, so a span-local `gen_ai_agent_name = …`
-// filter matches NOTHING (this is why the drawer showed "no traces" while the
-// rollup — which climbs — counted 394 calls). We must climb the same way.
-const AGENT_INHERIT_DEPTH = 4;
-
-/** The nearest-ancestor-agent-or-service expression, resolving `c`'s owning
- *  agent by climbing `reference_parent_span_id` up to AGENT_INHERIT_DEPTH,
- *  falling back to service_name. Mirrors sql.rs::agent_coalesce. */
-const callerExpr = () => {
-  const parts = ["c.gen_ai_agent_name"];
-  for (let k = 1; k <= AGENT_INHERIT_DEPTH; k++) parts.push(`p${k}.gen_ai_agent_name`);
-  parts.push("c.service_name");
-  return `COALESCE(${parts.join(", ")})`;
-};
-
-/** The chained ancestor LEFT JOINs (p1 on c, p2 on p1, …), same trace. */
-const ancestorJoins = (stream: string) => {
-  const joins: string[] = [];
-  for (let k = 1; k <= AGENT_INHERIT_DEPTH; k++) {
-    const prev = k === 1 ? "c" : `p${k - 1}`;
-    joins.push(
-      `LEFT JOIN "${stream}" AS p${k} ON ${prev}.reference_parent_span_id = p${k}.span_id AND ${prev}.trace_id = p${k}.trace_id`,
-    );
-  }
-  return joins.join(" ");
-};
-
-/** Agent-scoping predicate on the CLIMBED agent (not the span-local column),
- *  further narrowed to the selected env/version variant when present. */
-const agentClimbFilter = (agent?: string) =>
-  buildAgentClimbFilter(callerExpr(), agent, {
-    env: props.agentEnv,
-    version: props.agentVersion,
-  });
-
 /**
  * Condense a raw error string into a scannable one-liner. Framework errors are
  * often a short prefix followed by a large JSON blob (with request_ids etc.) —
@@ -523,14 +485,14 @@ const fetchDetails = async () => {
   }
   loading.value = true;
   const s = props.sourceStream;
-  // Agent is resolved by climbing the parent chain — same as the rollup that
-  // produced these counts. A span-local `gen_ai_agent_name =` filter would
-  // match nothing because tool/error spans don't carry the agent name.
-  const joins = ancestorJoins(s);
   // Use the RAW agent value (null when the rollup couldn't resolve one) — never
   // the "(unknown agent)" display string, which is not a real column value and
   // would filter everything out. Null → no agent filter (show all of the class).
-  const af = agentClimbFilter(r.agentRaw ?? undefined);
+  const agent = {
+    name: r.agentRaw ?? undefined,
+    env: props.agentEnv,
+    version: props.agentVersion,
+  };
   try {
     let errors: typeof errorRows.value = [];
     let traces: typeof traceRows.value;
@@ -542,30 +504,26 @@ const fetchDetails = async () => {
       );
       // Not narrowed to this class: the class taxonomy lives server-side (failureErrorsSql).
       errors = detail
-        ? (await runQuery(failureErrorsSql(s, joins, af, detail))).map((h: any) => ({
+        ? (await runQuery(failureErrorsSql(s, agent, detail))).map((h: any) => ({
             message: raw(condenseError(h.message)),
             full: h.message,
             occurrences: h.occurrences,
             traces: h.traces,
           }))
         : [];
-      traces = (await runQuery(failureTracesSql(s, joins, af))).map((h: any) => ({
+      traces = (await runQuery(failureTracesSql(s, agent))).map((h: any) => ({
         trace_id: h.trace_id,
         spans: h.spans,
       }));
     } else if (r.signalType === "loop") {
       // Worst traces first — ranked by how many times the tool repeated.
-      traces = (await runQuery(loopTracesSql(s, joins, af, r.tool ?? ""))).map((h: any) => ({
+      traces = (await runQuery(loopTracesSql(s, agent, r.tool ?? ""))).map((h: any) => ({
         trace_id: h.trace_id,
         repeats: h.repeats,
       }));
     } else {
       // Cost outliers — the traces driving this agent's spend.
-      traces = (
-        await runQuery(
-          `SELECT c.trace_id AS trace_id, ROUND(SUM(c.gen_ai_usage_cost), 4) AS cost, SUM(c.gen_ai_usage_total_tokens) AS tokens FROM "${s}" AS c ${joins} WHERE ${af} AND c.gen_ai_usage_cost IS NOT NULL GROUP BY c.trace_id ORDER BY cost DESC LIMIT 50`,
-        )
-      ).map((h: any) => ({
+      traces = (await runQuery(costTracesSql(s, agent))).map((h: any) => ({
         trace_id: h.trace_id,
         cost: h.cost,
         tokens: h.tokens,

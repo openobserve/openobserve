@@ -42,7 +42,7 @@ vi.mock("vue-i18n", () => ({
 vi.mock("./LLMPanelCard.vue", () => ({
   default: {
     name: "LLMPanelCard",
-    props: ["subtitle"],
+    props: ["subtitle", "partialReasons"],
     template: `<div><span data-test="subtitle">{{ subtitle }}</span><slot name="actions" /><slot /></div>`,
   },
 }));
@@ -50,7 +50,7 @@ vi.mock("./LLMPanelCard.vue", () => ({
 vi.mock("@/lib/core/Table/OTable.vue", () => ({
   default: {
     name: "OTable",
-    props: ["data"],
+    props: ["data", "emptyMessage", "loading"],
     template: `<div><div v-for="row in data" :key="row.key" :data-test="'row-' + row.key">
       <slot name="cell-value" :row="row" /></div></div>`,
   },
@@ -59,6 +59,8 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LLMCostAttribution from "./LLMCostAttribution.vue";
+import type { InsightsView } from "./composables/useInsightsLoad";
+import { clearInsightsCaches } from "./llmInsightsCache";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 
 const hit = (v: string, cost: number) => ({ v, cost, tokens: cost * 100, traces: 1 });
@@ -86,9 +88,24 @@ function respond(rows: ReturnType<typeof hit>[], totals?: Totals) {
 const segment = (w: any, key: string) => w.find(`[data-test="o-segmented-bar-segment-${key}"]`);
 const dot = (w: any, key: string) => w.find(`[data-test="row-${key}"] [aria-hidden="true"]`);
 
-async function mountPanel() {
+/** What the page asks for, as LLMInsightsDashboard builds it. */
+const viewOf = (over: Partial<InsightsView> = {}): InsightsView => {
+  const view = {
+    key: "",
+    stream: "llm",
+    scope: "",
+    rawScope: "",
+    startTime: 1,
+    endTime: 2,
+    refreshKey: 0,
+    ...over,
+  };
+  return { cacheKey: `${view.scope}@${view.startTime}-${view.endTime}`, ...view };
+};
+
+async function mountPanel(view = viewOf(), pending = false) {
   const wrapper = mount(LLMCostAttribution, {
-    props: { stream: "llm", scope: "", startTime: 1, endTime: 2 },
+    props: { view, pending },
     global: {
       stubs: {
         OButton: { template: `<button v-bind="$attrs"><slot /></button>`, inheritAttrs: false },
@@ -101,6 +118,35 @@ async function mountPanel() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearInsightsCaches();
+});
+
+describe("LLMCostAttribution while the page decides its query", () => {
+  it("asks nothing for the old selection, a dimension change included, then once for the new one", async () => {
+    respond([hit("acme", 6)]);
+    const wrapper = await mountPanel(viewOf({ scope: "agent = 'old'" }), true);
+    expect(executeQuery).not.toHaveBeenCalled();
+    await wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "user");
+    await flushPromises();
+    expect(executeQuery).not.toHaveBeenCalled();
+
+    await wrapper.setProps({ view: viewOf({ scope: "agent = 'new'" }), pending: false });
+    await flushPromises();
+    expect(executeQuery).toHaveBeenCalledTimes(1);
+    expect(executeQuery.mock.calls[0][0]).toContain("agent = 'new'");
+    expect(executeQuery.mock.calls[0][0]).toContain("user_id");
+  });
+
+  it("asks nothing when Cancel ends the wait, and keeps the rows that were shown", async () => {
+    respond([hit("acme", 6)]);
+    const wrapper = await mountPanel();
+    await wrapper.setProps({ pending: true });
+    expect(wrapper.findComponent({ name: "OTable" }).props("loading")).toBe(true);
+    await wrapper.setProps({ pending: false });
+    await flushPromises();
+    expect(executeQuery).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-test="row-v:acme"]').exists()).toBe(true);
+  });
 });
 
 describe("LLMCostAttribution share bar", () => {
@@ -125,7 +171,7 @@ describe("LLMCostAttribution share bar", () => {
     const before = segment(wrapper, "v:acme").element.style.backgroundColor;
 
     respond([hit("initech", 9), hit("acme", 1)]);
-    await wrapper.setProps({ scope: "x = 1" });
+    await wrapper.setProps({ view: viewOf({ scope: "x = 1" }) });
     await flushPromises();
 
     expect(segment(wrapper, "v:acme").element.style.backgroundColor).toBe(before);
@@ -138,7 +184,7 @@ describe("LLMCostAttribution dimension switch", () => {
     const wrapper = await mountPanel();
     const late = Promise.withResolvers<unknown[]>();
     executeQuery.mockReturnValue(late.promise);
-    await wrapper.setProps({ scope: "x = 1" });
+    await wrapper.setProps({ view: viewOf({ scope: "x = 1" }) });
     // feature_name is not in the schema: the panel shows the setup hint and must stay empty.
     wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "feature");
     await flushPromises();
@@ -173,6 +219,23 @@ describe("LLMCostAttribution dimension switch", () => {
   });
 });
 
+describe("LLMCostAttribution row click", () => {
+  it("names the dimension and the view of the rows shown, and shows none of another dimension", async () => {
+    respond([hit("gpt-4o", 6)]);
+    const wrapper = await mountPanel();
+    executeQuery.mockReturnValue(new Promise(() => {}));
+    await wrapper.setProps({ view: viewOf({ startTime: 60_001, endTime: 60_002, refreshKey: 1 }) });
+    const table = wrapper.findComponent({ name: "OTable" });
+    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "user");
+    await flushPromises();
+    expect(table.props("data")).toEqual([]);
+    wrapper.findComponent(OToggleGroup).vm.$emit("update:modelValue", "model");
+    await flushPromises();
+    table.vm.$emit("row-click", (table.props("data") as unknown[])[0]);
+    expect(wrapper.emitted("filter")).toEqual([["model", "gpt-4o", { ...viewOf(), dim: "model" }]]);
+  });
+});
+
 describe("LLMCostAttribution dimensions", () => {
   // Every LLM call has a model, so the panel opens on a view that has data.
   it("lists Model first and opens on it", async () => {
@@ -186,6 +249,8 @@ describe("LLMCostAttribution dimensions", () => {
       "llm-cost-attribution-tab-feature",
     ]);
     expect(executeQuery.mock.calls[0][0]).toContain("gen_ai_response_model AS v");
+    expect(executeQuery.mock.calls[0][0]).not.toContain("UNION ALL");
+    expect(executeQuery.mock.calls[0][0].match(/FROM "llm"/g)).toHaveLength(1);
   });
 
   it("queries the user dimension per trace once its tab is picked", async () => {
@@ -234,5 +299,45 @@ describe("LLMCostAttribution dimensions", () => {
     const wrapper = await mountPanel();
     expect(wrapper.find('[data-test="llm-cost-attribution-unset"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="row-v:u_1"]').exists()).toBe(true);
+  });
+});
+
+describe("LLMCostAttribution partial answers", () => {
+  it("shows partial rows with their reason and does not cache them", async () => {
+    executeQuery.mockImplementationOnce(async (...args: any[]) => {
+      if (args[4]?.rejectIncomplete) throw new Error("incomplete");
+      args[4]?.onIncomplete?.(["clamped to 24h"]);
+      return result([hit("acme", 6)]);
+    });
+    const first = await mountPanel();
+    expect(first.find('[data-test="row-v:acme"]').exists()).toBe(true);
+    expect(first.findComponent({ name: "LLMPanelCard" }).props("partialReasons")).toEqual([
+      "clamped to 24h",
+    ]);
+    first.unmount();
+
+    respond([hit("acme", 6), hit("globex", 3)]);
+    const second = await mountPanel();
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+    expect(second.find('[data-test="row-v:globex"]').exists()).toBe(true);
+    expect(second.findComponent({ name: "LLMPanelCard" }).props("partialReasons")).toBeNull();
+  });
+
+  it.each([
+    ["no rows", []],
+    ["only spend without a value", [hit("", 6)]],
+  ])("does not claim an empty window on a partial answer with %s", async (_, rows) => {
+    executeQuery.mockImplementationOnce(async (...args: any[]) => {
+      args[4]?.onIncomplete?.(["clamped to 24h"]);
+      return result(rows);
+    });
+    const wrapper = await mountPanel();
+    expect(wrapper.findComponent({ name: "LLMPanelCard" }).props("partialReasons")).toEqual([
+      "clamped to 24h",
+    ]);
+    expect(wrapper.text()).not.toContain("llmAttribution.noneInWindow");
+    const table = wrapper.findComponent({ name: "OTable" });
+    expect(table.exists()).toBe(rows.length > 0);
+    if (rows.length) expect(table.props("data")).toMatchObject([{ kind: "none", cost: 6 }]);
   });
 });

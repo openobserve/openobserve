@@ -300,6 +300,56 @@ export function budgetSummarySql(b: BudgetDef): string {
   );
 }
 
+/** Budgets per shared read. It bounds neither the SQL's bytes nor the single reads that several failed groups start at once. */
+export const MAX_SHARED_BUDGETS = 25;
+
+/** Budgets grouped into reads: one stream and window share a scan, whole-trace apart from per-model spend. Per-key budgets stay alone. */
+export function budgetReads<T extends BudgetDef>(budgets: readonly T[]): T[][] {
+  const reads: T[][] = [];
+  const open = new Map<string, T[]>();
+  for (const b of budgets) {
+    const key = JSON.stringify([b.stream, b.period, b.scope === "model"]);
+    let read = isEach(b.scope) ? undefined : open.get(key);
+    if (!read || read.length === MAX_SHARED_BUDGETS) {
+      reads.push((read = []));
+      if (!isEach(b.scope)) open.set(key, read);
+    }
+    read.push(b);
+  }
+  return reads;
+}
+
+/** One row with `spent_<i>` per budget of a {@link budgetReads} group, as {@link budgetSql} sums it; 0 and not NULL, which the server leaves out. */
+export function sharedBudgetSql(budgets: readonly BudgetDef[]): string {
+  const [{ stream, scope }] = budgets;
+  const matches = budgets.map((b) => `${BUDGET_COLUMNS[b.scope]} = ${sqlLiteral(b.value)}`);
+  const any = matches.join(" OR ");
+  if (scope === "model") {
+    const sums = matches.map(
+      (m, i) =>
+        `COALESCE(${llmCallUsageSum(`CASE WHEN ${m} THEN gen_ai_usage_cost END`)}, 0) AS spent_${i}`,
+    );
+    return `SELECT ${sums.join(", ")} FROM "${stream}" WHERE ${any}`;
+  }
+  return (
+    `SELECT ${matches.map((_, i) => `COALESCE(SUM(CASE WHEN in_${i} THEN cost END), 0) AS spent_${i}`).join(", ")} FROM (` +
+    `SELECT trace_id, ${matches.map((m, i) => `BOOL_OR(${m}) AS in_${i}`).join(", ")}, ` +
+    `${traceUsageSum("gen_ai_usage_cost")} AS cost FROM "${stream}" ` +
+    `WHERE (gen_ai_usage_cost IS NOT NULL OR ${any}) AND trace_id IS NOT NULL GROUP BY trace_id)`
+  );
+}
+
+/** Each budget's row from a {@link sharedBudgetSql} answer; null unless it is one row with a number for every budget. */
+export function sharedBudgetRows(
+  budgets: readonly BudgetDef[],
+  hits: readonly unknown[],
+): BudgetRow[] | null {
+  if (hits.length !== 1 || hits[0] == null) return null;
+  const row = hits[0] as Record<string, unknown>;
+  const spends = budgets.map((_, i) => row[`spent_${i}`]);
+  return spends.every(Number.isFinite) ? spends.map((spent) => ({ spent })) : null;
+}
+
 /** One row of {@link budgetSql}, or for a per-key budget the row of {@link budgetSummarySql}. */
 export interface BudgetRow {
   spent?: unknown;

@@ -13,12 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   addSearchClause,
   equalsClause,
   loadTraceList,
+  MAX_INLINE_TRACE_IDS,
+  resolvedSearchFilterSql,
+  resolveSearchTraceIds,
   searchFilterSql,
+  searchTraceIdsSql,
   topTraceRows,
   traceCandidatesSql,
   traceListSql,
@@ -26,6 +30,7 @@ import {
   type TraceListSelection,
   whileCurrent,
 } from "./llmInsightsDrill";
+import { clearInsightsCaches } from "./llmInsightsCache";
 import { autoHistogramBucketMicros } from "./config/llmInsightsPanels";
 import { traceUsageSum } from "./llmAttribution";
 import { IncompleteSearchError } from "@/utils/searchComplete";
@@ -52,6 +57,135 @@ describe("insights search filter", () => {
 
   it("wraps a search with an OR so the clause narrows all of it", () => {
     expect(addSearchClause("a = 1 OR b = 2", "c = 3")).toBe("(a = 1 OR b = 2) and c = 3");
+  });
+});
+
+describe("insights search filter single-pass trace_id resolution", () => {
+  beforeEach(() => {
+    clearInsightsCaches();
+  });
+
+  it("builds a distinct trace_id lookup with limit + 1 to detect truncation", () => {
+    expect(searchTraceIdsSql("default", " gen_ai_response_model = 'gpt-4o' ")).toBe(
+      `SELECT DISTINCT trace_id FROM "default" WHERE trace_id IS NOT NULL ` +
+        `AND (gen_ai_response_model = 'gpt-4o') LIMIT ${MAX_INLINE_TRACE_IDS + 1}`,
+    );
+    expect(searchTraceIdsSql("default", "x = 1", 10)).toBe(
+      `SELECT DISTINCT trace_id FROM "default" WHERE trace_id IS NOT NULL AND (x = 1) LIMIT 11`,
+    );
+    expect(searchTraceIdsSql("default", "   ")).toBe("");
+  });
+
+  it("formats resolved trace IDs safely and escapes adversarial SQL-injection payloads", () => {
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: [] })).toBe("1=0");
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: ["t1", "t2"] })).toBe(
+      "trace_id IN ('t1','t2')",
+    );
+    const adversarial = resolvedSearchFilterSql("default", "x = 1", {
+      traceIds: ["' OR 1=1 --", "a\\' OR 1=1 --"],
+    });
+    expect(adversarial).toBe("trace_id IN (''' OR 1=1 --',('a\\' || ''' OR 1=1 --'))");
+    expect(adversarial).not.toContain("IN (' OR 1=1");
+  });
+
+  it("falls back to the subquery when trace IDs are null or exceed MAX_INLINE_TRACE_IDS", () => {
+    const expected = `trace_id IN (SELECT trace_id FROM "default" WHERE (x = 1))`;
+    expect(resolvedSearchFilterSql("default", "x = 1", null)).toBe(expected);
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: null })).toBe(expected);
+    const overCap = Array.from({ length: MAX_INLINE_TRACE_IDS + 1 }, (_, i) => `t${i}`);
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: overCap })).toBe(expected);
+  });
+
+  it("asks once for the same scope and window, and lists each trace once", async () => {
+    const run = vi.fn(async () => [{ trace_id: "t1" }, { trace_id: "t2" }, { trace_id: "t1" }]);
+    const base = { org: "o", stream: "default", startTime: 1, endTime: 2, search: "a = 1", run };
+    expect(await resolveSearchTraceIds(base)).toEqual({ traceIds: ["t1", "t2"] });
+    expect(await resolveSearchTraceIds(base)).toEqual({ traceIds: ["t1", "t2"] });
+    expect(run).toHaveBeenCalledTimes(1);
+    await resolveSearchTraceIds({ ...base, force: true });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to null when server returns more than MAX_INLINE_TRACE_IDS rows or errors", async () => {
+    const truncatedRows = Array.from({ length: MAX_INLINE_TRACE_IDS + 1 }, (_, i) => ({
+      trace_id: `t${i}`,
+    }));
+    const runTruncated = vi.fn(async () => truncatedRows);
+    const truncated = await resolveSearchTraceIds({
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "x = 1",
+      run: runTruncated,
+    });
+    expect(truncated).toEqual({ traceIds: null });
+
+    const runError = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const errored = await resolveSearchTraceIds({
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "y = 2",
+      run: runError,
+    });
+    expect(errored).toEqual({ traceIds: null });
+    // Errors are not cached so a subsequent retry can succeed.
+    const retry = await resolveSearchTraceIds({
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "y = 2",
+      run: vi.fn(async () => [{ trace_id: "recovered" }]),
+    });
+    expect(retry).toEqual({ traceIds: ["recovered"] });
+  });
+
+  it.each(["the caches were cleared", "it was aborted"])(
+    "keeps no answer that lands after %s",
+    async (when) => {
+      const late = Promise.withResolvers<Array<{ trace_id: string }>>();
+      const controller = new AbortController();
+      const base = { org: "o", stream: "default", startTime: 1, endTime: 2, search: "z = 1" };
+      const pending = resolveSearchTraceIds({
+        ...base,
+        signal: controller.signal,
+        run: () => late.promise,
+      });
+      if (when === "it was aborted") controller.abort();
+      else clearInsightsCaches();
+      late.resolve([{ trace_id: "stale" }]);
+      await pending;
+
+      const run = async () => [{ trace_id: "fresh" }];
+      expect(await resolveSearchTraceIds({ ...base, run })).toEqual({ traceIds: ["fresh"] });
+    },
+  );
+
+  it("rejects when it is aborted, instead of naming the unresolved filter", async () => {
+    const controller = new AbortController();
+    const pending = resolveSearchTraceIds({
+      ...{ org: "o", stream: "default", startTime: 1, endTime: 2, search: "y = 1" },
+      signal: controller.signal,
+      run: () =>
+        new Promise((_, reject) =>
+          controller.signal.addEventListener("abort", () => reject(new Error("gone"))),
+        ),
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow("gone");
+  });
+
+  it("keys cache on exact startTime and endTime rather than minute buckets", async () => {
+    const run = vi.fn(async () => [{ trace_id: "t1" }]);
+    const base = { org: "org-1", stream: "default", search: "m = 1", run };
+    await resolveSearchTraceIds({ ...base, startTime: 60_000_000, endTime: 120_000_000 });
+    await resolveSearchTraceIds({ ...base, startTime: 60_001_000, endTime: 120_001_000 });
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
 

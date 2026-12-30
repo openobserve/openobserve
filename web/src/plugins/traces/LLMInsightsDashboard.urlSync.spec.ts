@@ -25,19 +25,23 @@ vi.mock("vuex", async (importOriginal) => ({
   ...((await importOriginal()) as any),
   useStore: () => ({ state: { selectedOrganization: { identifier: "test-org" } } }),
 }));
-vi.mock("./composables/useLLMInsights", () => ({
+vi.mock("./composables/useLLMInsights", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./composables/useLLMInsights")>()),
   useLLMInsights: () => ({
     kpi: ref({}),
     sparklines: ref({}),
     loading: ref(false),
-    p95Loading: ref(false),
-    p95Unavailable: ref(false),
+    taskDurationLoading: ref(false),
+    view: ref(null),
+    taskDurationGap: ref(null),
+    partialReasons: ref(null),
     error: ref(null),
-    hasLoadedOnce: ref(false),
+    lastRunAt: ref(null),
     availableStreams: ref([]),
     streamsLoaded: ref(false),
     fetchAll: vi.fn(async () => {}),
     cancelAll: vi.fn(),
+    clear: vi.fn(),
   }),
 }));
 

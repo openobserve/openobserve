@@ -349,6 +349,8 @@ export interface UseAgentScopeReturn {
   agentsLoadFailed: ComputedRef<boolean>;
   /** Loads the agents for the window; `force` (a user refresh) bypasses the query cache. */
   loadAgents: (start?: number, end?: number, force?: boolean) => Promise<void>;
+  /** The running load may no longer write the list or the pickers; its shared request runs on. */
+  dropAgentsLoad: () => void;
   /** The single selection ref. All-Agents shape defaults to ALL_AGENTS_VALUE. */
   activeAgent: Ref<string>;
   agentSelectOptions: ComputedRef<SelectOption[]>;
@@ -709,7 +711,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // Every caller, including the one that started a request, resolves only once
   // the latest request for its key settles, so a forced refresh started
   // meanwhile lands before the caller decides anything from the list.
-  let inFlight: { key: string; promise: Promise<void> } | null = null;
+  let inFlight: { key: string; promise: Promise<void>; dropped?: boolean } | null = null;
   let requestSequence = 0;
   async function joinLatest(key: string): Promise<void> {
     for (let current = inFlight; current?.key === key; current = inFlight) {
@@ -731,13 +733,15 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     const bucket = quantizeRange(startTime, endTime);
     const key = `${org}::${bucket.start}-${bucket.end}`;
     const previous = inFlight?.key === key ? inFlight.promise : null;
-    if (!force && previous) return joinLatest(key);
+    if (!force && previous && !inFlight?.dropped) return joinLatest(key);
     const sequence = ++requestSequence;
     // Only the latest window/org request owns the visible list and load state.
     const superseded = () => sequence !== requestSequence || opts.orgId() !== org;
     const promise = (async () => {
       try {
         if (force && previous) await previous;
+        // A Cancel or a newer load came during the wait.
+        if (superseded()) return;
         const options = genAiAgentsQuery(org, startTime, endTime);
         if (force) {
           await queryClient.invalidateQueries({
@@ -745,6 +749,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
             exact: true,
             refetchType: "none",
           });
+          if (superseded()) return;
         }
         const res = await queryClient.fetchQuery(options);
         if (superseded()) return;
@@ -785,6 +790,11 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     return promise.then(() => joinLatest(key));
   }
 
+  function dropAgentsLoad() {
+    requestSequence++;
+    if (inFlight) inFlight.dropped = true;
+  }
+
   if (getCurrentInstance())
     provide(AGENT_SCOPE_CONTEXT, {
       agents,
@@ -801,6 +811,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     agentsError,
     agentsLoadFailed,
     loadAgents,
+    dropAgentsLoad,
     activeAgent,
     agentSelectOptions,
     streamSelectOptions,

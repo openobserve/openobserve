@@ -26,6 +26,7 @@ import { orgKey } from "@/composables/query/keys";
  * before using the data, so a mismatched restore is a miss, not wrong data.
  */
 export const panelKeys = {
+  folder: (org: string, folderId: string) => orgKey(org, "panels", folderId),
   dashboard: (org: string, folderId: string, dashboardId: string) =>
     orgKey(org, "panels", folderId, dashboardId),
   result: (org: string, folderId: string, dashboardId: string, panelId: string) =>

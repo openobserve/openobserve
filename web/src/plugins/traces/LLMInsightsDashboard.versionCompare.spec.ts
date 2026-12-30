@@ -45,7 +45,6 @@ const mockKpi = ref({
   errorCount: 0,
   totalTokens: 0,
   totalCost: 0,
-  p95DurationMicros: 0,
 });
 const mockSparklines = ref({
   cost: [],
@@ -53,28 +52,31 @@ const mockSparklines = ref({
   traces: [],
   p95Micros: [],
   errorRate: [],
+  ttftMicros: [],
 });
 const mockLoading = ref(false);
-const mockP95Loading = ref(false);
 const mockError = ref<string | null>(null);
-const mockHasLoadedOnce = ref(false);
 const mockAvailableStreams = ref<string[]>([]);
 const mockStreamsLoaded = ref(false);
 
-vi.mock("./composables/useLLMInsights", () => ({
+vi.mock("./composables/useLLMInsights", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./composables/useLLMInsights")>()),
   useLLMInsights: () => ({
     kpi: mockKpi,
     sparklines: mockSparklines,
     loading: mockLoading,
-    p95Loading: mockP95Loading,
-    p95Unavailable: ref(false),
+    taskDurationLoading: ref(false),
+    view: ref(null),
+    taskDurationGap: ref(null),
+    partialReasons: ref(null),
     error: mockError,
-    hasLoadedOnce: mockHasLoadedOnce,
+    lastRunAt: ref(null),
     availableStreams: mockAvailableStreams,
     streamsLoaded: mockStreamsLoaded,
     fetchAll: mockFetchAll,
     restore: vi.fn(),
     cancelAll: mockCancelAll,
+    clear: vi.fn(),
   }),
 }));
 
@@ -158,7 +160,7 @@ vi.mock("vuex", async (importOriginal) => {
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
-import { kpiCache } from "./llmInsightsCache";
+import { clearInsightsCaches } from "./llmInsightsCache";
 import analytics from "@/services/product_analytics";
 
 const AGENT_V15 = {
@@ -223,11 +225,9 @@ function mountDashboard(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  kpiCache.clear();
+  clearInsightsCaches();
   mockLoading.value = false;
-  mockP95Loading.value = false;
   mockError.value = null;
-  mockHasLoadedOnce.value = true;
   mockAvailableStreams.value = [];
   mockStreamsLoaded.value = false;
   localStorage.clear();
@@ -378,6 +378,7 @@ describe("LLMInsightsDashboard — compare mode surfaces", () => {
       traces: [1, 1, 1, 1],
       p95Micros: [100, 200, 300, 400],
       errorRate: [0, 0, 0, 0],
+      ttftMicros: [],
     };
     const wrapper = mountDashboard();
     await flushPromises();
@@ -413,8 +414,9 @@ describe("LLMInsightsDashboard — compare mode surfaces", () => {
     await flushPromises();
 
     expect(wrapper.find('[data-test="llm-insights-compare-view"]').exists()).toBe(false);
-    // Exit cancels both arms' queries, so a run in flight cannot write into the next compare.
-    expect(mockCancelAll).toHaveBeenCalledTimes(2);
+    // Exit cancels both arms' queries, so a run in flight cannot write into the next compare; the third
+    // is the page's own: it never loaded, so it loads now.
+    expect(mockCancelAll).toHaveBeenCalledTimes(3);
   });
 
   it("auto-exits compare mode when the agent name changes — no stale comparison lingers", async () => {
@@ -577,6 +579,7 @@ describe("LLMInsightsDashboard — filter mode change", () => {
       null,
       "",
       false,
+      expect.anything(),
     );
   });
 });
@@ -598,6 +601,7 @@ describe("LLMInsightsDashboard — per-variant KPI cache", () => {
       expect.objectContaining({ version: "1.4.0" }),
       "",
       false,
+      expect.anything(),
     );
   });
 });

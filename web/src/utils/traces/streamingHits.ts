@@ -27,7 +27,7 @@ export function createStreamingHits() {
     if (response?.type === "search_response_metadata") partitionOpen = true;
     if (response?.type !== "search_response_hits") return "keep";
     const batch = content?.results?.hits ?? content?.hits ?? [];
-    // An empty batch under streaming_aggs means no change, so the last answer stays.
+    // Held rows stay on an empty batch; a caller whose running answer can shrink to no rows clears them itself.
     if (!batch.length) return "keep";
     if (!streamingAggs || !partitionOpen) return "append";
     partitionOpen = false;
