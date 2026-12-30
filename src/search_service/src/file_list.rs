@@ -114,12 +114,7 @@ pub async fn query_by_ids(
         };
         let cached_ids: HashSet<_> = cached_files.iter().map(|file| file.id).collect();
         inspect!(
-            ctx.step("file_list get cached_ids", start)
-                .with_desc(format!(
-                    "get cached_ids: {}, left ids: {}",
-                    cached_ids.len(),
-                    ids.len() - cached_ids.len(),
-                )),
+            ctx.step("file_list get cached_ids", start),
             "[trace_id {trace_id}] file_list get cached_ids: {}, took: {} ms",
             cached_ids.len(),
             start.elapsed().as_millis(),
@@ -138,8 +133,7 @@ pub async fn query_by_ids(
     let start = std::time::Instant::now();
     let mut db_files = infra_file_list::query_by_ids(&ids, time_range).await?;
     inspect!(
-        ctx.step("file_list query from db", start)
-            .with_desc(format!("query from db: {}", db_files.len())),
+        ctx.step("file_list query from db", start),
         "[trace_id {trace_id}] file_list query from db: {}, took: {} ms",
         db_files.len(),
         start.elapsed().as_millis(),
@@ -182,8 +176,7 @@ pub async fn query_by_ids(
                 log::error!("[trace_id {trace_id}] file_list set cache failed for db files: {err}");
             }
             inspect!(
-                ctx.step("file_list set cached_ids", start)
-                    .with_desc(format!("set cached_ids: {}", cached_files.len())),
+                ctx.step("file_list set cached_ids", start),
                 "[trace_id {trace_id}] file_list set cached_ids: {}, took: {} ms",
                 cached_files.len(),
                 start.elapsed().as_millis(),

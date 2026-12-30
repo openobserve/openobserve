@@ -32,7 +32,6 @@ use config::{
             get_memtable_id_from_file_name, parse_time_range_from_filename, read_metadata_from_file,
         },
         record_batch_ext::concat_batches,
-        size::bytes_to_human_readable,
         time::{DAY_MICRO_SECS, HOUR_MICRO_SECS},
     },
 };
@@ -193,15 +192,7 @@ async fn search_parquet_files(
     };
 
     inspect!(
-        query
-            .ctx
-            .step("wal:parquet load", load_start)
-            .with_desc(format!(
-                "wal parquet search load files {}, scan_size {}, compressed_size {}",
-                files.len(),
-                bytes_to_human_readable(scan_stats.original_size as f64),
-                bytes_to_human_readable(scan_stats.compressed_size as f64),
-            )),
+        query.ctx.step("wal:parquet load", load_start),
         "[trace_id {trace_id}] wal->parquet->search: load files {}, scan_size {}, compressed_size {}",
         files.len(),
         scan_stats.original_size,
@@ -323,16 +314,7 @@ pub async fn search_memtable(
     }
 
     inspect!(
-        query
-            .ctx
-            .step("wal:memtable load", load_start)
-            .with_desc(format!(
-                "wal mem search load groups {}, files {}, scan_size {}, compressed_size {}",
-                batch_groups.len(),
-                scan_stats.files,
-                bytes_to_human_readable(scan_stats.original_size as f64),
-                bytes_to_human_readable(scan_stats.compressed_size as f64),
-            )),
+        query.ctx.step("wal:memtable load", load_start),
         "[trace_id {}] wal->mem->search: load groups {}, files {}, scan_size {}, compressed_size {}",
         query.ctx.trace_id,
         batch_groups.len(),
@@ -425,15 +407,7 @@ async fn search_pack_segments(
     .await?;
 
     inspect!(
-        query
-            .ctx
-            .step("wal:pack load", load_start)
-            .with_desc(format!(
-                "wal pack search load segments {}, scan_size {}, compressed_size {}",
-                scan_stats.files,
-                bytes_to_human_readable(scan_stats.original_size as f64),
-                bytes_to_human_readable(scan_stats.compressed_size as f64),
-            )),
+        query.ctx.step("wal:pack load", load_start),
         "[trace_id {}] wal->pack->search: load segments {}, scan_size {}, compressed_size {}",
         query.ctx.trace_id,
         scan_stats.files,

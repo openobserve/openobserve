@@ -166,11 +166,6 @@ impl SearchInspectorFields {
         Self::default()
     }
 
-    pub fn with_desc(mut self, desc: String) -> Self {
-        self.desc = Some(desc);
-        self
-    }
-
     /// The fields as the inspector reads them from a log line; empty while the inspector is off.
     pub fn log_suffix(&self) -> String {
         if get_config().common.search_inspector_enabled {
@@ -193,11 +188,22 @@ pub fn extract_search_inspector_fields(msg: &str) -> Option<SearchInspectorField
         && let Some(end) = msg[start..].find("}#")
     {
         let json_str = &msg[start + 2..start + end + 1];
-        if let Ok(fields) = serde_json::from_str::<SearchInspectorFields>(json_str) {
+        if let Ok(mut fields) = serde_json::from_str::<SearchInspectorFields>(json_str) {
+            // Nodes on an older version still send a description of their own.
+            fields
+                .desc
+                .get_or_insert_with(|| strip_trace_id(&msg[..start]).to_string());
             return Some(fields);
         }
     }
     None
+}
+
+#[cfg(feature = "enterprise")]
+fn strip_trace_id(line: &str) -> &str {
+    line.strip_prefix('[')
+        .and_then(|line| line.split_once("] "))
+        .map_or(line, |(_, text)| text)
 }
 
 #[cfg(test)]
@@ -253,13 +259,23 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn the_inspector_reads_back_the_fields_a_step_logs() {
-        let suffix = step().with_desc("load files 3".to_string()).json_suffix();
-        let line = format!("[trace_id abc123-7] load files 3, took: 12 ms{suffix}");
+        let line = format!(
+            "[trace_id abc123-7] load files [3], took: 12 ms{}",
+            step().json_suffix()
+        );
         let fields = extract_search_inspector_fields(&line).unwrap();
         assert_eq!(fields.org_id.as_deref(), Some("org1"));
         assert_eq!(fields.component.as_deref(), Some("storage load files"));
-        assert_eq!(fields.desc.as_deref(), Some("load files 3"));
+        assert_eq!(fields.desc.as_deref(), Some("load files [3], took: 12 ms"));
         assert_eq!(fields.duration, Some(12));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_description_sent_by_an_older_node_wins_over_the_log_text() {
+        let line = "[trace_id abc123] search->storage: load files 3 #{\"desc\":\"load files 3\"}#";
+        let fields = extract_search_inspector_fields(line).unwrap();
+        assert_eq!(fields.desc.as_deref(), Some("load files 3"));
     }
 
     #[cfg(feature = "enterprise")]

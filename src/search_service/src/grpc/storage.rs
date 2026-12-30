@@ -25,7 +25,6 @@ use config::{
         stream::FileKey,
     },
     metrics::{self, QUERY_PARQUET_CACHE_RATIO_NODE},
-    utils::size::bytes_to_human_readable,
 };
 use datafusion::execution::cache::cache_manager::FileStatisticsCache;
 use hashbrown::HashSet;
@@ -70,7 +69,6 @@ pub async fn search(
     if files.is_empty() {
         return Ok((vec![], ScanStats::default(), HashSet::new()));
     }
-    let original_files_len = files.len();
     log::info!(
         "[trace_id {trace_id}] search->storage: stream {org_id}/{stream_type}/{stream_name}, load file_list num {}",
         files.len(),
@@ -89,12 +87,11 @@ pub async fn search(
         .await?;
         if bloom_checked {
             let bloom_took = start.elapsed().as_millis();
-            inspect!(ctx.step("storage bloom filter reduced file_list num", start).with_desc(format!(
-    "bloom filter reduced file_list from {original_files_len} to {} in {bloom_took} ms",
-    files.len(),
-)),
-"[trace_id {trace_id}] search->bloom: stream {org_id}/{stream_type}/{stream_name}, bloom filter reduced file_list num to {} in {bloom_took} ms",
-files.len(),);
+            inspect!(
+                ctx.step("storage bloom filter reduced file_list num", start),
+                "[trace_id {trace_id}] search->bloom: stream {org_id}/{stream_type}/{stream_name}, bloom filter reduced file_list num to {} in {bloom_took} ms",
+                files.len(),
+            );
         }
 
         // check tantivy index
@@ -107,12 +104,11 @@ files.len(),);
         )
         .await?;
 
-        inspect!(ctx.step("storage inverted index reduced file_list num", start).with_desc(format!(
-    "inverted index reduced file_list from {original_files_len} to {} in {idx_took} ms",
-    files.len(),
-)),
-"[trace_id {trace_id}] search->tantivy: stream {org_id}/{stream_type}/{stream_name}, inverted index reduced file_list num to {} in {idx_took} ms",
-files.len(),);
+        inspect!(
+            ctx.step("storage inverted index reduced file_list num", start),
+            "[trace_id {trace_id}] search->tantivy: stream {org_id}/{stream_type}/{stream_name}, inverted index reduced file_list num to {} in {idx_took} ms",
+            files.len(),
+        );
     }
 
     let cfg = get_config();
@@ -178,15 +174,7 @@ files.len(),);
         format!(" downloading others into {cache_type:?} in background,")
     };
     inspect!(
-        ctx.step("storage load files", cache_start)
-            .with_desc(format!(
-                "load files {}, memory cached {}, disk cached {}, scan_size {}, compressed_size {}",
-                scan_stats.querier_files,
-                scan_stats.querier_memory_cached_files,
-                scan_stats.querier_disk_cached_files,
-                bytes_to_human_readable(scan_stats.original_size as f64),
-                bytes_to_human_readable(scan_stats.compressed_size as f64),
-            )),
+        ctx.step("storage load files", cache_start),
         "[trace_id {trace_id}] search->storage: stream {org_id}/{stream_type}/{stream_name}, load files {}, memory cached {}, disk cached {}, cached ratio {}%,{download_msg} took: {} ms",
         scan_stats.querier_files,
         scan_stats.querier_memory_cached_files,
