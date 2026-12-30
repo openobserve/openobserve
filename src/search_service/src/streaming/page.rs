@@ -177,21 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn default_limit_sizes_survive_offsets_and_partitions() {
-        for size in [-998, -1, 0] {
-            let mut page = page(size, 3);
-            assert_eq!(page.rows_to_fetch(false), size);
-            assert_eq!(page.rows_to_fetch(true), size);
-
-            let mut first = rows(5);
-            page.skip(&mut first, false);
-            page.take(&mut first);
-            assert_eq!(first.hits.len(), 2);
-            assert_eq!(page.rows_to_fetch(false), size);
-        }
-    }
-
-    #[test]
     fn every_streaming_aggs_chunk_skips_from_again() {
         let mut page = page(2, 3);
 

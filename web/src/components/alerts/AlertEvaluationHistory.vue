@@ -25,7 +25,11 @@
   view; "when did it change level?" is the transitions view.
 -->
 <template>
+  <div v-if="mode === 'inSecurity'" class="p-3" data-test="alerts-alertevaluationhistory-siem">
+    <SiemRunsNote :detection-id="alertId" />
+  </div>
   <OTable
+    v-else
     :data="rows"
     :columns="columns"
     row-key="rowKey"
@@ -169,16 +173,25 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSiemRuns } from "@/composables/alerts/useSiemRuns";
 import { conditionSummary } from "@/utils/alerts/runOutcome";
 import { historyStatusOf } from "@/utils/alerts/ackState";
 
 const props = withDefaults(
-  defineProps<{ alertId: string; isComposite?: boolean; isAnomaly?: boolean }>(),
-  { isComposite: false, isAnomaly: false },
+  defineProps<{
+    alertId: string;
+    isComposite?: boolean;
+    isAnomaly?: boolean;
+    /** A Security detection, whose runs are read from Security's run stream. */
+    isSiem?: boolean;
+  }>(),
+  { isComposite: false, isAnomaly: false, isSiem: false },
 );
 
 const { t } = useI18nTyped();
 const store = useStore();
+const { mode } = useSiemRuns(() => props.isSiem);
 
 const history = ref<any[]>([]);
 const loading = ref(false);
@@ -226,7 +239,7 @@ const refreshHistory = () => fetchHistory(true);
 
 const fetchHistory = async (force = false) => {
   const orgId = store.state.selectedOrganization?.identifier;
-  if (!orgId || !props.alertId) return;
+  if (!orgId || !props.alertId || mode.value === "inSecurity" || mode.value === "pending") return;
   loading.value = true;
   try {
     const endTime = Date.now() * 1000;
@@ -244,6 +257,7 @@ const fetchHistory = async (force = false) => {
     const opts = alertHistoryQuery(orgId, {
       // An anomaly id fails the endpoint's `alert_id` existence check outright.
       ...(props.isAnomaly ? { anomaly_id: props.alertId } : { alert_id: props.alertId }),
+      ...(mode.value === "siem" ? { siem: true } : {}),
       start_time: startTime,
       end_time: endTime,
       from: (currentPage.value - 1) * pageSize.value,
@@ -282,6 +296,10 @@ watch(
     fetchHistory();
   },
 );
+// Security access answers after mount, and only then is a detection's run stream known.
+watch(mode, (now, before) => {
+  if (before === "pending") fetchHistory();
+});
 
 onMounted(fetchHistory);
 

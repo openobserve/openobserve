@@ -59,6 +59,8 @@ const props = withDefaults(
     targetHint?: I18nText;
     /** Rows offered on `{{` in the target field; the protocol view passes nothing. */
     variableSuggestions?: VariableSuggestion[];
+    /** Every name the target may use; undefined shows no undefined-variable warning. */
+    knownVariables?: ReadonlySet<string>;
     /** Host-owned Variables panel state; undefined keeps the panel always open. */
     variablesPanelOpen?: boolean;
   }>(),
@@ -136,6 +138,7 @@ function handleUpdate(value: BrowserCheck) {
               :target-placeholder="targetPlaceholder"
               :target-hint="targetHint"
               :variable-suggestions="variableSuggestions"
+              :known-variables="knownVariables"
               data-test="synthetics-check-configure-details"
               @update:check="handleUpdate"
             />

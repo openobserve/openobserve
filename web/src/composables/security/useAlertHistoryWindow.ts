@@ -10,7 +10,7 @@ import { MAX_URL_ALERT_IDS } from "./useAlertHistorySummary";
 
 const PAGE = 1000;
 const DEFAULT_MAX_PAGES = 5;
-const TRIGGERS_STREAM = "triggers";
+const SIEM_RUNS_STREAM = "_o2_siem_triggers";
 
 export interface HistoryLoadOptions {
   /** Only this alert's evaluations (the API's alert_id filter). */
@@ -55,13 +55,12 @@ export async function fetchHistoryWindow(
       size: String(PAGE),
       sort_by: "timestamp",
       sort_order: "desc",
+      // SIEM detection runs live in their own stream; past the URL limit the server reads it whole.
+      siem: true,
       ...(options.alertId ? { alert_id: options.alertId } : {}),
-      // Past the URL limit the server resolves the SIEM set itself instead of taking ids.
       ...(options.alertIds && options.alertIds.length <= MAX_URL_ALERT_IDS
         ? { alert_ids: options.alertIds.join(",") }
-        : options.alertIds
-          ? { siem: true }
-          : {}),
+        : {}),
       ...(options.outcomes?.length ? { outcome: options.outcomes.join(",") } : {}),
     });
   const first = await page(0);
@@ -78,10 +77,10 @@ export async function fetchHistoryWindow(
   };
 }
 
-/** The triggers stream's own max_query_range in hours; 0 when unset or unreadable. */
-async function triggersMaxRangeHours(orgId: string): Promise<number> {
+/** The SIEM run stream's own max_query_range in hours; 0 when unset or unreadable. */
+async function runsMaxRangeHours(orgId: string): Promise<number> {
   try {
-    const res = await streamService.schema(orgId, TRIGGERS_STREAM, "logs");
+    const res = await streamService.schema(orgId, SIEM_RUNS_STREAM, "logs");
     const hours = Number(res.data?.settings?.max_query_range ?? 0);
     return Number.isFinite(hours) && hours > 0 ? hours : 0;
   } catch {
@@ -120,7 +119,7 @@ export function useAlertHistoryWindow() {
     try {
       const [result, rangeHours] = await Promise.all([
         fetchHistoryWindow(orgId, startMs, endMs, options),
-        triggersMaxRangeHours(orgId),
+        runsMaxRangeHours(orgId),
       ]);
       if (mine !== seq) return;
       rows.value = result.rows;

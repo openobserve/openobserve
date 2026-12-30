@@ -25,13 +25,16 @@
 import { defineComponent, ref, onMounted, watch, onUnmounted, nextTick } from "vue";
 import * as echarts from "echarts/core";
 import { MapChart } from "echarts/charts";
+import { ToolboxComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
 import worldMap from "@/assets/dashboard/maps/map.json";
 import { withChartFont } from "@/utils/fonts";
 import { chartColor } from "@/utils/chartTheme";
 import useTheme from "@/composables/useTheme";
 import { currentDevicePixelRatio, useChartPixelRatio } from "@/composables/useDevicePixelRatio";
 
-echarts.use([MapChart]);
+// A dashboard of only map panels loads no other renderer, so nothing else registers these.
+echarts.use([MapChart, TooltipComponent, VisualMapComponent, ToolboxComponent, CanvasRenderer]);
 // Registering once per app keeps panels and theme switches from re-parsing the GeoJSON.
 echarts.registerMap("world", worldMap as unknown as Parameters<typeof echarts.registerMap>[1]);
 

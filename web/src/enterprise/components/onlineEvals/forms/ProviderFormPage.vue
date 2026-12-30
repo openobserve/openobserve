@@ -219,12 +219,18 @@ import {
 } from "@/utils/llmProviderBaseUrls";
 import { availableModelsOf, defaultModelOf, providerTypeOf } from "../utils/evalEntity";
 import { showError, splitCsv } from "../utils/evalFormat";
-import { makeProviderFormSchema, type ProviderForm } from "./ProviderFormPage.schema";
+import {
+  makeProviderFormSchema,
+  PROVIDER_TYPES,
+  type ProviderForm,
+} from "./ProviderFormPage.schema";
 
 const props = defineProps<{
   orgId: string;
   mode: "create" | "edit";
   row: Provider | null;
+  /** The type a new provider starts on, when it was picked before the form opened. */
+  providerType?: string;
 }>();
 
 const emit = defineEmits<{
@@ -243,7 +249,7 @@ const providerFormSchema = makeProviderFormSchema(t);
 // DYNAMIC (edit-prefill) defaults seed the form once at mount: blank for create,
 // the existing record for edit (auth is write-only → apiKey always seeds blank).
 const form = useOForm<ProviderForm>({
-  defaultValues: initForm(props.row),
+  defaultValues: initForm(props.row, props.providerType),
   schema: providerFormSchema,
   onSubmit: save,
 });
@@ -252,15 +258,7 @@ const apiKeyRequired = computed(() =>
   ["openai", "deepseek", "anthropic", "systemone"].includes(formValues.value.providerType),
 );
 
-const providerTypeOptions = computed(() => [
-  { label: raw("OpenAI"), value: "openai" },
-  { label: raw("DeepSeek"), value: "deepseek" },
-  { label: raw("Anthropic"), value: "anthropic" },
-  { label: raw("Ollama"), value: "ollama" },
-  { label: raw("vLLM"), value: "vllm" },
-  { label: raw("OpenAI-compatible"), value: "openai_compatible" },
-  { label: raw("System One (TypeSafe Jev)"), value: "systemone" },
-]);
+const providerTypeOptions = computed(() => PROVIDER_TYPES);
 
 const endpointPlaceholder = computed(
   () =>
@@ -276,11 +274,13 @@ const endpointHelpText = computed(() => {
     : t("onlineEvals.provider.endpointHelpRequired");
 });
 
-function initForm(row: Provider | null): ProviderForm {
+function initForm(row: Provider | null, providerType?: string): ProviderForm {
   if (!row) {
     return {
       name: "",
-      providerType: "openai",
+      providerType: PROVIDER_TYPES.some((type) => type.value === providerType)
+        ? (providerType as string)
+        : "openai",
       endpoint: "",
       defaultModel: "",
       availableModels: "",

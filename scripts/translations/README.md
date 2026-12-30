@@ -76,7 +76,7 @@ source of truth for both the locale codes and the language names used in the pro
    entry chunk does not ship it; `SPLIT_NAMESPACES` in translator.py). The script reads
    each locale's files as one tree and writes `siem` back to `security/<locale>.json`
 2. **Translation**: New/changed keys are translated by DeepSeek, in batches, with
-   interpolation placeholders (`{count}`, `%s`, `@:linked.key`) and vue-i18n
+   interpolation placeholders (`{count}`, `%s`, `@:linked.key`, `@:{'linked.key'}`) and vue-i18n
    literal escapes (`{'{'}`, `{'@'}`) validated per string
 3. **Context**: every string is sent together with its i18n key path (so a bare
    "Open" under `alerts.incidents.statusOpen` translates as a status, not a verb)
@@ -516,7 +516,7 @@ ModuleNotFoundError: No module named 'openai'
   per-locale entry (zh-CN `event` → `事件`) pins one language's rendering. This
   only affects future translations; an already-translated key is re-sent only
   when its English source changes (edit the existing translation by hand, or
-  remove the key's hash from `.translation_state.json` to force a re-run)
+  set the key's hash in `.translation_state.json` to `""` to force a re-run)
 
 ### Build Has Old Translations
 
@@ -583,9 +583,11 @@ English source each translated value was derived from. On every run the script:
   the API, and English is never "translated" to English.
 - **Prunes** keys that were removed from `en-US.json`.
 - **Bootstraps** safely: a key that already has a translation but no recorded hash is
-  adopted as-is (no costly full re-translation, no overwriting manual fixes). This is
-  also what lets a partially-completed run heal: once its locale files merge, those
-  new keys are adopted rather than translated again.
+  adopted as-is (no costly full re-translation, no overwriting manual fixes).
+- **Retries** a failed string only where it failed: its hash is recorded with the failed
+  locales (`2893614dd00ac88a:de-DE,fr-FR`), and they drop off once it is translated. If you
+  fix one by hand, remove only that locale from the entry so the next run keeps your text;
+  drop the `:` too when no locale is left.
 
 State is only rewritten on a **full run** (every supported language), because a key's
 hash is recorded only when the translation is present in *every* locale. A subset run

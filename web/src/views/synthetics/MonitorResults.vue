@@ -43,7 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:model-value="onEnvScopeChange(String($event))"
       />
       <DateTime
-        :key="checkIdentity"
+        :key="`${checkIdentity}:${jumpCount}`"
         auto-apply
         menu-align="end"
         :default-type="timeState.valueType"
@@ -467,6 +467,9 @@ async function refresh() {
   }
 }
 
+// DateTime reads its default range only on mount, so each jump remounts it.
+const jumpCount = ref(0);
+
 function onJumpToWindow(startTime: number, endTime: number) {
   const shouldRefresh = checkTypeReady.value;
   timeState.value = {
@@ -476,6 +479,7 @@ function onJumpToWindow(startTime: number, endTime: number) {
     relativeTimePeriod: null,
   };
   timeRange.value = { startTime, endTime };
+  jumpCount.value++;
   writeToUrl();
   nextTick(() => {
     if (shouldRefresh) runsRef.value?.refresh?.(startTime, endTime);

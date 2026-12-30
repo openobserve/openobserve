@@ -24,6 +24,8 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import AllSuggestionsDrawer from "./AllSuggestionsDrawer.vue";
 import config from "@/aws-exports";
 import router from "@/test/unit/helpers/router";
+import { gt } from "@/types/i18n";
+import { toRequests } from "./liveAdapter";
 
 // The decision route answers 404 while its switch is off; this spec pins today's routes.
 vi.mock("@/services/autoobserveDecisions", async (importOriginal) => {
@@ -90,6 +92,26 @@ describe("AllSuggestionsDrawer (journey 3)", () => {
 
   afterEach(() => {
     store.commit("setSelectedOrganization", originalOrg);
+  });
+
+  it("counts usable services from the coverage header, as Home does", async () => {
+    const quality = { good: 3, active: 5, score: 0.6, mode: "partial", stale_since: null } as const;
+    const coverage = { view: "strict", pass_at: null, refreshed_at: null, classes: [], rows: [] };
+    vi.mocked(autoobserve.coverage).mockResolvedValue({ data: { ...coverage, quality } } as never);
+    const stored = {
+      ...suggestion("d"),
+      kind: "discovery_unusable",
+      evidence: { good: 1, active: 4 },
+    };
+    api.mockResolvedValue({
+      data: { suggestions: [stored], total: 1, limit: 25, offset: 0 },
+    } as never);
+    const wrapper = mountDrawer();
+    await flushPromises();
+    const [row] = rows(wrapper) as unknown as { headline: unknown }[];
+    const [home] = toRequests(gt, { locale: "en-US", timeZone: "UTC" }, [stored], 0, { quality });
+    expect(String(row.headline)).toBe(String(home.copy?.headline));
+    expect(String(row.headline)).toContain("3 of 5");
   });
 
   it("never shows the previous org's suggestions after an org switch", async () => {

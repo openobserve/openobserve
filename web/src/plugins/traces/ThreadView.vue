@@ -69,7 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >{{ t("traces.threadView.duration") }}</span
         >
         <span class="thread-chip__value text-text-body text-xs font-semibold">
-          {{ formatTimeWithSuffix(summary.totalDurationNs / 1000) }}
+          {{ formatTraceDuration(summary.totalDurationNs / 1000) }}
         </span>
       </OTag>
 
@@ -374,7 +374,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <OIcon name="timer" size="xs" />
                   <OTooltip :content="t('traces.threadView.duration')" />
-                  {{ formatTimeWithSuffix(Number(turn.span.duration)) }}
+                  {{ formatTraceDuration(Number(turn.span.duration)) }}
                 </span>
                 <span
                   class="thread-metric rounded-default bg-surface-subtle border-border-default text-text-secondary text-2xs inline-flex shrink-0 items-center gap-1 border px-2 py-[0.18rem] leading-none whitespace-nowrap"
@@ -505,7 +505,7 @@ import LLMCacheChip from "./LLMCacheChip.vue";
 import BehindThisStep from "./BehindThisStep.vue";
 import { REQUEST_TIMELINE_KEY, stepToExplain } from "./timeAttribution";
 import { renderMarkdown } from "./markdown";
-import { formatTimeWithSuffix } from "@/utils/zincutils";
+import { formatTraceDuration } from "@/utils/formatters";
 
 const { t } = useI18nTyped();
 const store = useStore();

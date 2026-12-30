@@ -27,10 +27,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :subtitle="t('alerts.subtitle')"
       tabs-below
     >
-      <!-- The header names the GROUP the four tabs form — "Alerts" — not the
-           page; the active tab says which sibling you are on. Same title,
-           subtitle and icon on all four (PipelineSectionTabs makes the same
-           trade). -->
+      <!-- The header names the group ("Alerts"), not the page: the active tab says which sibling
+           you are on, so title, subtitle and icon match on all five. -->
       <template #header-tabs>
         <AlertSectionTabs />
       </template>
@@ -1676,6 +1674,7 @@ import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
@@ -3723,6 +3722,12 @@ export default defineComponent({
         if (!props.row) {
           isUpdated.value = false;
           action = "Add Alert";
+          const requestedType = router.currentRoute.value.query.alert_type;
+          const keepRequested =
+            props.fromQuery &&
+            (requestedType === "scheduled" ||
+              requestedType === "realTime" ||
+              requestedType === "composite");
           await router.push({
             name: "alertList",
             query: {
@@ -3730,7 +3735,7 @@ export default defineComponent({
               action: "add",
               org_identifier: store.state.selectedOrganization.identifier,
               folder: activeFolderId.value,
-              alert_type: activeTab.value,
+              alert_type: keepRequested ? requestedType : activeTab.value,
             },
           });
         } else {
@@ -3762,6 +3767,11 @@ export default defineComponent({
         console.error("Navigation failed:", error);
       }
     };
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // The one handler for `?action=…` deep links (hard reload, bookmark, Back).
     // Named so tests can drive it without racing the router.
     const handleActionQuery = async (action: unknown) => {
@@ -3819,9 +3829,9 @@ export default defineComponent({
         }
       }
 
-      // Handle add action
-      if (action === "add") {
-        showAddUpdateFn({ row: undefined });
+      // A link cannot open the form its disabled New alert button refuses, and the list may not have read templates yet.
+      if (action === "add" && !noTemplatesKnown()) {
+        showAddUpdateFn({ row: undefined, fromQuery: true });
       }
 
       // Handle import action
@@ -3829,6 +3839,14 @@ export default defineComponent({
         showImportAlertDialog.value = true;
       }
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showAddAlertDialog.value || showImportAlertDialog.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
     let consumedAlertIntent = "";
     let consumingAlertIntent = false;
     watch(
@@ -5083,6 +5101,24 @@ export default defineComponent({
       selectedAlerts.value = [];
       allSelectedAlerts.value = false;
     });
+    // A tab picked from Command K arrives as a new `?tab=`; dropping it means the default.
+    watch(
+      () => router.currentRoute.value.query.tab,
+      (picked, previous) => {
+        // Another page's navigation must not make this list write its own tab into that URL.
+        if (router.currentRoute.value.name !== "alertList") return;
+        const tab = picked === undefined && previous !== undefined ? "all" : picked;
+        if (typeof tab !== "string" || tab === activeTab.value) return;
+        if (!alertTabs.value.some((candidate) => candidate.value === tab)) return;
+        if (
+          tab === "anomalyDetection" &&
+          !anomalyLicenseLocked.value &&
+          !isAnomalyDetectionEnabled.value
+        )
+          return;
+        void onAlertTabChange(tab);
+      },
+    );
     watch(activeTab, async (newVal) => {
       if (tagFilter.value.length) tagFilter.value = [];
       //here we are resetting the filterQuery when the activeTab is changed

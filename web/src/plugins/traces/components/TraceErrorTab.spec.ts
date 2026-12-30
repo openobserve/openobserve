@@ -47,6 +47,7 @@ function defaultTraceDetails(overrides: Record<string, unknown> = {}) {
   const merged = {
     hasSpanError: false,
     hasExceptionEvents: [] as any[],
+    errorEvents: [] as any[],
     spanStatusCode: null as string | null,
     spanGrpcStatusCode: null as string | null,
     spanErrorType: null as string | null,
@@ -61,6 +62,7 @@ function defaultTraceDetails(overrides: Record<string, unknown> = {}) {
   return {
     hasSpanError: ref(merged.hasSpanError),
     hasExceptionEvents: ref(merged.hasExceptionEvents),
+    errorEvents: ref(merged.errorEvents),
     spanStatusCode: ref(merged.spanStatusCode),
     spanGrpcStatusCode: ref(merged.spanGrpcStatusCode),
     spanErrorType: ref(merged.spanErrorType),
@@ -103,11 +105,12 @@ function mountTraceErrorTab(props: Record<string, unknown> = {}) {
               <div :data-test="'trace-event-detail-' + row._timestamp">
                 <slot name="cell-@timestamp" :row="row" />
                 <slot name="cell-type" :row="row" />
+                <slot name="cell-event" :row="row" />
               </div>
-              <div :data-test="'trace-details-sidebar-exceptions-table-expand-btn-' + idx" @click="$emit('update:expanded-ids', expandedIds.includes(String(idx)) ? [] : [String(idx)])">
+              <div :data-test="'trace-details-sidebar-exceptions-table-expand-btn-' + idx" @click="$emit('update:expanded-ids', expandedIds?.includes(String(idx)) ? [] : [String(idx)])">
                 <slot name="expand-button" :row="row" :index="idx" />
               </div>
-              <div v-if="expandedIds.includes(String(idx))" :data-test="'trace-details-sidebar-exceptions-table-expanded-row-' + idx">
+              <div v-if="expandedIds?.includes(String(idx))" :data-test="'trace-details-sidebar-exceptions-table-expanded-row-' + idx">
                 <slot name="expansion" :row="row" />
               </div>
             </template>
@@ -176,6 +179,50 @@ describe("TraceErrorTab", () => {
       expect(wrapper.find('[data-test="trace-details-sidebar-exceptions-table"]').exists()).toBe(
         false,
       );
+    });
+  });
+
+  describe("error-level events", () => {
+    const TABLE = '[data-test="trace-details-sidebar-error-events-table"]';
+    const NO_MESSAGE = '[data-test="trace-details-sidebar-error-no-message"]';
+    const errorEvents = [
+      { name: "Schema error: No field named user", level: "ERROR", _timestamp: 1 },
+      {
+        name: "handler failed",
+        "exception.type": "TypeError",
+        "exception.message": "boom",
+        _timestamp: 2,
+      },
+    ];
+
+    it("lists each event's text, so the cause shows without opening Events", () => {
+      mockUseTraceDetails.mockReturnValue(
+        defaultTraceDetails({ hasSpanError: true, errorBannerTitle: "Error", errorEvents }),
+      );
+      wrapper = mountTraceErrorTab();
+
+      expect(wrapper.find(TABLE).text()).toContain("Schema error: No field named user");
+      expect(wrapper.find(TABLE).text()).toContain("handler failed: TypeError: boom");
+      expect(wrapper.text()).toContain("Error events (2)");
+      expect(wrapper.find(NO_MESSAGE).exists()).toBe(false);
+    });
+
+    it("lists them on a span whose own status is not an error", () => {
+      mockUseTraceDetails.mockReturnValue(defaultTraceDetails({ errorEvents }));
+      wrapper = mountTraceErrorTab();
+
+      expect(wrapper.find(TABLE).exists()).toBe(true);
+      expect(wrapper.find('[data-test="trace-details-sidebar-no-error"]').exists()).toBe(false);
+    });
+
+    it("says no message was recorded when neither the span nor its events hold one", () => {
+      mockUseTraceDetails.mockReturnValue(
+        defaultTraceDetails({ hasSpanError: true, errorBannerTitle: "Error" }),
+      );
+      wrapper = mountTraceErrorTab();
+
+      expect(wrapper.find(NO_MESSAGE).text()).toBe("No error message was recorded for this span");
+      expect(wrapper.find(TABLE).exists()).toBe(false);
     });
   });
 

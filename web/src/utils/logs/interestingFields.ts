@@ -15,6 +15,8 @@
 
 // A VRL field exists only on the result hits, so quick mode selecting it fails the search (o2-enterprise#2859).
 
+import { columnName } from "@/components/common/fieldPanel/activeFilterValues";
+
 type StreamField = { name: string; isSchemaField?: boolean };
 
 // `!== false`, not `=== true`: a raw stream schema's entries carry no such property.
@@ -77,4 +79,42 @@ export const storedInterestingFields = (
     ...(store?.[`${org}_${stream}`] ?? []),
     ...[...defaults].filter((field) => !deselected.has(field)),
   ];
+};
+
+type ColumnExpr = { type?: string; column?: unknown };
+
+interface GroupedQuery {
+  columns?: unknown;
+  having?: unknown;
+  orderby?: unknown;
+  groupby?: { columns?: ColumnExpr[] | null } | null;
+}
+
+const isField = (expr: ColumnExpr | null | undefined, field: string): boolean =>
+  expr?.type === "column_ref" && columnName(expr.column) === field;
+
+const mentionsField = (node: unknown, field: string): boolean =>
+  !!node &&
+  typeof node === "object" &&
+  (isField(node as ColumnExpr, field) ||
+    Object.values(node).some((child) => mentionsField(child, field)));
+
+export const isFieldSelected = (
+  columns: { expr?: ColumnExpr; as?: unknown }[] | null | undefined,
+  field: string,
+): boolean => (columns ?? []).some((column) => !column.as && isField(column.expr, field));
+
+/** Adds a selected field to a GROUP BY the query already has; a query without one stays ungrouped. */
+export const addFieldToGroupBy = (query: GroupedQuery, expr: ColumnExpr, field: string): void => {
+  const columns = query.groupby?.columns;
+  if (columns?.length && !columns.some((column) => isField(column, field))) columns.push(expr);
+};
+
+/** Drops a deselected field from GROUP BY unless SELECT, HAVING or ORDER BY still needs it grouped. */
+export const removeFieldFromGroupBy = (query: GroupedQuery, field: string): void => {
+  const columns = query.groupby?.columns;
+  if (!columns?.length) return;
+  if (mentionsField([query.columns, query.having, query.orderby], field)) return;
+  const kept = columns.filter((column) => !isField(column, field));
+  query.groupby = kept.length ? { ...query.groupby, columns: kept } : null;
 };

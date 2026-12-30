@@ -907,6 +907,30 @@ describe("ChartRenderer", () => {
       expect(global.removeEventListener).toHaveBeenCalledWith("resize", expect.any(Function));
     });
 
+    it.each([
+      ["mounted", false],
+      ["activated", true],
+    ])(
+      "adds no window listener when unmounted while its %s hook waits",
+      async (_hook, keptAlive) => {
+        const chart = () =>
+          h(ChartRenderer, { data: mockChartData, renderType: "canvas", height: "100%" });
+        const quick = mount(
+          defineComponent({ render: () => (keptAlive ? h(KeepAlive, chart) : chart()) }),
+          {
+            global: {
+              plugins: [i18n],
+              provide: { store, hoveredSeriesState: mockHoveredSeriesState },
+            },
+          },
+        );
+        vi.mocked(global.addEventListener).mockClear();
+        quick.unmount();
+        await flushPromises();
+        expect(global.addEventListener).not.toHaveBeenCalledWith("resize", expect.any(Function));
+      },
+    );
+
     const mountInGrid = async (panelIds: string[]) => {
       const observers: { callback: (entries: any[]) => void; margin?: string; box?: Element }[] =
         [];

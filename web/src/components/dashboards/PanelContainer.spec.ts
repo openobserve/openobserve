@@ -676,6 +676,48 @@ describe("PanelContainer", () => {
       wrapper = null;
     });
 
+    it("flags a panel failed when one of its queries failed while the others drew", async () => {
+      const registry = {
+        register: vi.fn(),
+        unregister: vi.fn(),
+        report: vi.fn(),
+        outage: ref(false),
+      };
+      wrapper = createWrapper(
+        { kiosk: true },
+        {},
+        { [KIOSK_PANEL_HEALTH_KEY as symbol]: registry },
+      );
+      const id = defaultProps.data.id;
+      const diagnostics = (queryFailures: string[]) => ({
+        queries: [],
+        serverPartial: false,
+        partialReasons: [],
+        functionErrors: [],
+        queryFailures,
+      });
+
+      wrapper.vm.handlePanelDiagnosticsUpdate(
+        diagnostics(["invalid promql query", "invalid promql query"]),
+      );
+      await wrapper.vm.$nextTick();
+      const overlay = wrapper.find('[data-test="dashboard-panel-kiosk-error"]');
+      expect(overlay.exists()).toBe(true);
+      expect(overlay.text()).toContain("invalid promql query");
+      expect(
+        wrapper.find('[data-test="dashboard-panel-container"]').attributes("data-kiosk-failed"),
+      ).toBe("true");
+      expect(registry.report).toHaveBeenLastCalledWith(id, {
+        message: "invalid promql query",
+        partial: true,
+      });
+
+      wrapper.vm.handlePanelDiagnosticsUpdate(diagnostics([]));
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="dashboard-panel-kiosk-error"]').exists()).toBe(false);
+      expect(registry.report).toHaveBeenLastCalledWith(id, null);
+    });
+
     it("hides the routine warning icons so only a failure draws the eye", async () => {
       wrapper = createWrapper({ kiosk: true });
       await emitRendererError({ message: "boom", code: 500 });
@@ -2286,6 +2328,14 @@ describe("PanelContainer", () => {
         "Duplicate rows",
       );
       expect(wrapper.find('[data-test="panel-notice-chip-series-cap"]').exists()).toBe(false);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
+    it("keeps the hover controls out of a narrow bar while a query-failed chip shows", async () => {
+      wrapper = mountWithChips();
+      wrapper.vm.handlePanelDiagnosticsUpdate(diagnosticsWith({ queryFailures: ["boom"] }));
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-query-failed"]').exists()).toBe(true);
       expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
     });
 

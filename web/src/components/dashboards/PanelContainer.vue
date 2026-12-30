@@ -1272,6 +1272,7 @@ export default defineComponent({
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
+        !!panelDiagnostics.value?.queryFailures?.length ||
         (isPartialData.value && !isPanelLoading.value),
     );
     // A notice chip outranks the hover-only controls: on a narrow bar they stay out of the layout, hovered or not.
@@ -1624,9 +1625,18 @@ export default defineComponent({
         });
       }
     };
-    const kioskFailed = computed(() => !!props.kiosk && !!errorData.value);
-    const kioskErrorSummary = computed(() => raw(summarizePanelError(errorData.value)));
-    const kioskErrorFull = computed(() => raw(errorData.value));
+    const queryFailureText = computed(() =>
+      [...new Set(panelDiagnostics.value?.queryFailures ?? [])].join("\n"),
+    );
+    // The query-failed chip is hidden in kiosk, so a failed query beside drawn ones flags the panel.
+    const kioskError = computed(() => errorData.value || queryFailureText.value);
+    watch(queryFailureText, (message) => {
+      if (!props.data?.id || errorData.value) return;
+      kioskHealth?.report(props.data.id, message ? { message, partial: true } : null);
+    });
+    const kioskFailed = computed(() => !!props.kiosk && !!kioskError.value);
+    const kioskErrorSummary = computed(() => raw(summarizePanelError(kioskError.value)));
+    const kioskErrorFull = computed(() => raw(kioskError.value));
     const kioskStale = computed(() => !!props.kiosk && !!kioskHealth?.outage.value);
     const kioskSawLoading = ref(false);
     const kioskSettledTimeout = ref(false);

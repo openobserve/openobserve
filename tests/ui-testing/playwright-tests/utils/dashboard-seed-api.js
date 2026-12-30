@@ -133,6 +133,30 @@ function scopedVariablesDashboard(title, stream, panelId, panelTitle) {
   };
 }
 
+// A dashboard with one line panel, so an annotation source has a time-series panel to attach to.
+function lineChartDashboard(title, stream, panelId) {
+  return {
+    version: 8,
+    title,
+    description: '',
+    variables: { list: [], showDynamicFilters: false },
+    tabs: [{
+      tabId: 'default',
+      name: 'Default',
+      panels: [{
+        id: panelId,
+        type: 'line',
+        title: 'line panel',
+        description: '',
+        queryType: 'sql',
+        config: { show_legends: true },
+        queries: [histogramCountQuery(stream)],
+        layout: { x: 0, y: 0, w: 48, h: 12, i: 1 },
+      }],
+    }],
+  };
+}
+
 async function createDashboard(page, payload, folder = 'default') {
   const { status, body } = await dashboardApi(page, 'POST', `/api/${orgIdentifier()}/dashboards?folder=${folder}`, payload);
   if (status >= 400) throw new Error(`create dashboard ${status}: ${JSON.stringify(body)}`);
@@ -333,6 +357,7 @@ module.exports = {
   dashboardVariable,
   seedScopedVariablesDashboard,
   unknownStateTimelineDisplayDashboard,
+  lineChartDashboard,
   scopedVariablesDashboard,
   deleteDashboard,
   deleteLogStream,

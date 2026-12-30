@@ -381,6 +381,8 @@ export default defineComponent({
     // The options the watcher last drew, and whether only their graphic was merged since a full draw.
     let drawn: DrawnOptions | null = null;
     let graphicMerged = false;
+    // Work resumed after an await must not re-add what unmount already released.
+    let unmounted = false;
     const store = useStore();
     const { isDark } = useTheme();
 
@@ -1394,6 +1396,7 @@ export default defineComponent({
         await nextTick();
         await nextTick();
         await nextTick();
+        if (unmounted) return;
         const theme = isDark.value ? "dark" : "light";
         if (chartRef.value) {
           cleanupChart();
@@ -1422,6 +1425,7 @@ export default defineComponent({
       }
     });
     onUnmounted(() => {
+      unmounted = true;
       // Clean up event listeners
       window.removeEventListener("resize", windowResizeEventCallback);
 
@@ -1701,6 +1705,7 @@ export default defineComponent({
         await nextTick();
         await nextTick();
         await nextTick();
+        if (unmounted) return;
         createChart();
       } catch (e: any) {
         emit("error", {

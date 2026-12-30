@@ -517,21 +517,44 @@ pub async fn update_incident(
             .await
             {
                 Ok(incident) if status == IncidentStatus::Resolved => {
-                    if let Some((verdict, reason)) = verdict
-                        && let Err(e) = openobserve_core::incidents::append_event(
-                            &org_id,
-                            &incident_id,
-                            config::meta::alerts::incidents::IncidentEvent::verdict(
-                                &user_id, verdict, reason,
-                            ),
-                        )
-                        .await
-                    {
-                        log::error!(
-                            "[INCIDENTS] could not record the verdict of {incident_id}: {e}"
-                        );
+                    let lost = match (verdict, incident.resolved_at) {
+                        (Some((verdict, reason)), Some(at)) => {
+                            match infra::table::alert_incidents::record_verdict(
+                                &org_id,
+                                &incident_id,
+                                at,
+                                &user_id,
+                                verdict,
+                                &reason,
+                            )
+                            .await
+                            {
+                                Ok(true) => None,
+                                Ok(false) => Some(
+                                    "The case was reopened or closed again before its verdict \
+                                     was recorded"
+                                        .to_string(),
+                                ),
+                                Err(e) => {
+                                    log::error!(
+                                        "[INCIDENTS] could not record the verdict of {incident_id}: {e}"
+                                    );
+                                    Some(format!(
+                                        "The case closed but its verdict was not recorded; close \
+                                         it again to record it: {e}"
+                                    ))
+                                }
+                            }
+                        }
+                        _ => None,
+                    };
+                    // A close that lost its verdict may be stale; its retry ends the ack.
+                    match lost {
+                        Some(msg) => MetaHttpResponse::internal_error(msg),
+                        None => {
+                            end_ack_after_resolve(org_id, incident_id, &user_id, incident).await
+                        }
                     }
-                    end_ack_after_resolve(org_id, incident_id, &user_id, incident).await
                 }
                 Ok(incident) => MetaHttpResponse::json(incident),
                 Err(e) => {
@@ -658,6 +681,15 @@ pub struct UpdateSeverityResponse {
     #[serde(flatten)]
     pub incident: config::meta::alerts::incidents::Incident,
     pub analysis_in_flight: bool,
+}
+
+/// The timeline `get_incident_events` answers with.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IncidentEventsResponse {
+    pub events: Vec<config::meta::alerts::incidents::IncidentEvent>,
+    /// Set when a lost timeline was rebuilt from the incident's rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partial_reconstruction: Option<bool>,
 }
 
 /// Response for a started RCA analysis (202)
@@ -1872,6 +1904,28 @@ pub async fn get_incident_rca_live_stream(
 
 /// Get incident events timeline
 #[cfg(feature = "enterprise")]
+#[utoipa::path(
+    get,
+    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events",
+    context_path = "/api",
+    tag = "Alerts",
+    operation_id = "GetIncidentEvents",
+    summary = "Timeline of an incident",
+    description = "Every event of an incident or security case in order: firings, status and priority changes, assignments, comments, verdicts and analysis runs; `partial_reconstruction` is set when a lost timeline was rebuilt from the incident's rows",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("incident_id" = String, Path, description = "Incident or case id"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = IncidentEventsResponse),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+        (status = 500, description = "Internal Server Error", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "alerts", "description": "Timeline of an incident or Security case: firings, status, priority and assignee changes, comments and close verdicts, oldest first"}))
+    ),
+)]
 pub async fn get_incident_events(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -2212,6 +2266,16 @@ mod tests {
     #[test]
     fn test_default_limit() {
         assert_eq!(default_limit(), 50);
+    }
+
+    #[test]
+    fn the_timeline_schema_describes_the_timeline() {
+        let schema =
+            serde_json::to_value(<IncidentEventsResponse as utoipa::PartialSchema>::schema())
+                .unwrap();
+        let description = schema["description"].as_str().unwrap_or_default();
+        assert!(description.contains("timeline"), "{description}");
+        assert!(!description.contains("RCA"), "{description}");
     }
 
     #[test]
@@ -3602,6 +3666,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
             .exec(conn)
