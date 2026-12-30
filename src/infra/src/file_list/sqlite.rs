@@ -2719,8 +2719,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_query_ids_answers_at_the_i64_limits() {
-        crate::db_init().await.unwrap();
+        std::fs::create_dir_all(&get_config().common.data_db_dir).unwrap();
         let list = SqliteFileList::new();
+        list.create_table().await.unwrap();
         for range in [(i64::MIN, i64::MAX), (i64::MIN, i64::MIN), (1, i64::MAX)] {
             let ids = list.query_ids("i64_limits", StreamType::Logs, "s", range);
             assert!(ids.await.unwrap().is_empty(), "{range:?}");
