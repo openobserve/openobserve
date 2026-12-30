@@ -42,20 +42,6 @@ const DEPENDENCIES = [
   { name: EXPECTED_QUEUE, system: 'kafka', kind: 'queue' },
 ];
 
-async function pollForInferredNodes(pm, names) {
-  const deadline = Date.now() + TOPOLOGY_WAIT_MS;
-  let nodes = [];
-  while (Date.now() < deadline) {
-    const result = await pm.serviceGraphPage.getTopologyViaAPI();
-    const data = result.data?.nodes ? result.data : result.data?.data;
-    nodes = data?.nodes || [];
-    const present = new Set(nodes.map((n) => n.id || n.label));
-    if (names.every((n) => present.has(n))) return nodes;
-    await new Promise((resolve) => setTimeout(resolve, TOPOLOGY_POLL_MS));
-  }
-  return nodes;
-}
-
 test.describe('Service Graph — uninstrumented dependencies', { tag: '@enterprise' }, () => {
   test.describe.configure({ mode: 'serial' });
 
@@ -99,7 +85,7 @@ test.describe('Service Graph — uninstrumented dependencies', { tag: '@enterpri
   }, async () => {
     test.setTimeout(TOPOLOGY_WAIT_MS + 120000);
 
-    const nodes = await pollForInferredNodes(pm, EXPECTED_DATASTORES);
+    const nodes = await pm.serviceGraphPage.pollTopologyNodes(EXPECTED_DATASTORES, { timeout: TOPOLOGY_WAIT_MS, interval: TOPOLOGY_POLL_MS });
     const byId = new Map(nodes.map((n) => [n.id || n.label, n]));
     testLogger.info('Topology nodes', { count: nodes.length });
 
@@ -117,7 +103,7 @@ test.describe('Service Graph — uninstrumented dependencies', { tag: '@enterpri
   }, async () => {
     test.setTimeout(TOPOLOGY_WAIT_MS + 120000);
 
-    const nodes = await pollForInferredNodes(pm, [EXPECTED_QUEUE]);
+    const nodes = await pm.serviceGraphPage.pollTopologyNodes([EXPECTED_QUEUE], { timeout: TOPOLOGY_WAIT_MS, interval: TOPOLOGY_POLL_MS });
     const node = nodes.find((n) => (n.id || n.label) === EXPECTED_QUEUE);
 
     expect(node, `'${EXPECTED_QUEUE}' is reached only by a PRODUCER span`).toBeDefined();
@@ -129,7 +115,7 @@ test.describe('Service Graph — uninstrumented dependencies', { tag: '@enterpri
   }, async () => {
     test.setTimeout(TOPOLOGY_WAIT_MS + 120000);
 
-    await pollForInferredNodes(pm, EXPECTED_DATASTORES);
+    await pm.serviceGraphPage.pollTopologyNodes(EXPECTED_DATASTORES, { timeout: TOPOLOGY_WAIT_MS, interval: TOPOLOGY_POLL_MS });
     const result = await pm.serviceGraphPage.getTopologyViaAPI();
     const data = result.data?.nodes ? result.data : result.data?.data;
     const edges = data?.edges || [];
