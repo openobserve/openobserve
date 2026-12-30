@@ -1732,9 +1732,9 @@ describe("IncidentRCAAnalysis", () => {
       expect(byTest(wrapper, "rca-paused-title").text()).toBe(
         "Paused after “Map the checkout dependencies”",
       );
-      // RCA_T0 + 30 min in the store's UTC zone.
+      // RCA_T0 + 30 min in the store's UTC zone, on a day that is not today.
       expect(byTest(wrapper, "rca-paused-deadline").text()).toBe(
-        "The agent waits until 09:23 UTC for an answer, then closes the run as Blocked.",
+        "The agent waits until Oct 9, 09:23 UTC for an answer, then closes the run as Blocked.",
       );
       expect(byTest(wrapper, "rca-thread-question-status").text()).toBe("Waiting for an answer");
       expect(byTest(wrapper, "rca-steer-composer").exists()).toBe(true);
