@@ -598,6 +598,57 @@ describe("TracesMetricsDashboard", () => {
       await flushPromises();
       expect(getHeatmapSql(wrapper)).not.toContain("reference_parent_span_id");
     });
+    // The WHERE the Errors panel sends, without the GROUP BY that follows it.
+    const errorsWhere = () =>
+      /FROM\s+"default"\s+WHERE\s+([\s\S]*?)\s+GROUP BY/i.exec(
+        getPanelQuery(wrapper, "Errors"),
+      )?.[1];
+
+    describe("Errors panel filter", () => {
+      const OR_FILTER = "a = 1 or b = 2";
+      const ROOT = "(reference_parent_span_id IS NULL OR reference_parent_span_id = '')";
+      const ENTRY = `(CAST(span_kind AS VARCHAR) IN ('2','5') OR ${ROOT})`;
+
+      afterEach(() => {
+        mockSearchObj.meta.scope = "all";
+        mockSearchObj.data.stream.hasParentColumn = false;
+      });
+
+      it.each([
+        ["all", OR_FILTER, `span_status = 'ERROR' AND (${OR_FILTER})`],
+        ["root", OR_FILTER, `span_status = 'ERROR' AND ((${OR_FILTER}) AND ${ROOT})`],
+        ["entrypoint", OR_FILTER, `span_status = 'ERROR' AND ((${OR_FILTER}) AND ${ENTRY})`],
+        ["all", "", "span_status = 'ERROR'"],
+      ])(
+        "applies the filter once, bracketed, with scope %s over %j",
+        async (scope, text, where) => {
+          mockSearchObj.meta.scope = scope;
+          mockSearchObj.data.stream.hasParentColumn = true;
+          mockSearchObj.data.editorValue = text;
+          await wrapper.vm.loadDashboard();
+          await flushPromises();
+          expect(errorsWhere()).toBe(where);
+        },
+      );
+
+      it("keeps an OR filter inside the selected duration range on every chart", async () => {
+        mockMetricsRangeFilters.set("panel-dur", {
+          panelTitle: "Duration",
+          start: 100,
+          end: 500,
+          timeStart: null,
+          timeEnd: null,
+        });
+        mockSearchObj.data.editorValue = OR_FILTER;
+        await wrapper.vm.loadDashboard();
+        await flushPromises();
+        const terms = `(duration >= 100 and duration < 500) AND (${OR_FILTER})`;
+        expect(errorsWhere()).toBe(`span_status = 'ERROR' AND ${terms}`);
+        expect(getPanelQuery(wrapper, "Rate")).toContain(`WHERE ${terms}`);
+        expect(getHeatmapSql(wrapper)).toContain(`WHERE ${terms} GROUP BY`);
+      });
+    });
+
     describe("with a scope", () => {
       const ROOT = "(reference_parent_span_id IS NULL OR reference_parent_span_id = '')";
 
@@ -625,6 +676,7 @@ describe("TracesMetricsDashboard", () => {
         await wrapper.vm.loadDashboard();
         await flushPromises();
         expect(getPanelQuery(wrapper, "Rate")).toContain(`WHERE ${ROOT}`);
+        expect(errorsWhere()).toBe(`span_status = 'ERROR' AND (${ROOT})`);
       });
 
       it("adds no scope in the Traces view or in SQL mode", async () => {

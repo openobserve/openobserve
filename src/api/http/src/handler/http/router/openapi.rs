@@ -770,6 +770,7 @@ struct SearchDashboardPaths;
     openobserve_api_management::request::alerts::destinations::update_destination,
     openobserve_api_management::request::alerts::destinations::delete_destination,
     openobserve_api_management::request::alerts::destinations::jira_setup,
+    openobserve_api_management::request::alerts::destinations::named_jira_setup,
     kv::get,
     kv::set,
     kv::delete,
@@ -1011,6 +1012,7 @@ struct SyntheticsRumPaths;
     openobserve_api_management::request::alerts::destinations::delete_destination_bulk,
     openobserve_api_management::request::alerts::destinations::list_prebuilt_destinations,
     openobserve_api_management::request::alerts::destinations::test_destination,
+    openobserve_api_management::request::alerts::destinations::test_named_destination,
     openobserve_api_management::request::alerts::destinations::test_send,
     openobserve_api_management::request::alerts::external_events::ingest_events,
     openobserve_api_management::request::alerts::external_events::ingest_events_url_token,
@@ -1153,6 +1155,27 @@ struct EnterpriseExperimentApiDoc;
 #[derive(OpenApi)]
 #[openapi(paths(openobserve_api_management::request::security::list_ocsf_packs,))]
 struct EnterpriseSecurityPaths;
+
+// Only the MCP registry reads these; #17967 keeps them out of the public spec.
+#[cfg(feature = "enterprise")]
+#[derive(OpenApi)]
+#[openapi(paths(
+    openobserve_api_management::request::alerts::incidents::get_incident_events,
+    openobserve_api_management::request::security::audit::list_security_audit,
+    openobserve_api_management::request::security::cases::case_stats,
+    openobserve_api_management::request::security::intel::sweep,
+    openobserve_api_management::request::security::intel_inventory::list_intel_lists,
+    openobserve_api_management::request::security::intel_inventory::list_intel_indicators,
+    openobserve_api_management::request::security::investigate::list_entities,
+    openobserve_api_management::request::security::investigate::get_entity_graph,
+    openobserve_api_management::request::security::investigate::get_entity_detail,
+    openobserve_api_management::request::security::investigate::score_users,
+    openobserve_api_management::request::security::investigate::search_events,
+    openobserve_api_management::request::security::sigma::get_mitre_coverage,
+    openobserve_api_management::request::security::sources::list_sources,
+    openobserve_api_management::request::security::triage::search_cases,
+))]
+struct EnterpriseSecurityMcpPaths;
 
 #[cfg(feature = "enterprise")]
 #[derive(OpenApi)]
@@ -1598,6 +1621,18 @@ impl Modify for SecurityAddon {
             )),
         );
     }
+}
+
+/// The spec the MCP tool registry is built from: the public spec plus the MCP-only operations.
+pub fn mcp_spec() -> utoipa::openapi::OpenApi {
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
+    let mut openapi = ApiDoc::openapi();
+    #[cfg(feature = "enterprise")]
+    {
+        overlay_doc(&mut openapi, part::<EnterpriseSecurityMcpPaths>());
+        opt_out_of_mcp(&mut openapi);
+    }
+    openapi
 }
 
 #[cfg(feature = "enterprise")]

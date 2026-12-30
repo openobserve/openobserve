@@ -465,7 +465,11 @@
                 </OToggleGroup>
               </OContent>
               <div class="min-h-0 flex-1">
-                <AlertEvaluationHistory v-if="historyView === 'evaluations'" :alert-id="alertId" />
+                <AlertEvaluationHistory
+                  v-if="historyView === 'evaluations'"
+                  :alert-id="alertId"
+                  :is-siem="isSiemAlert"
+                />
                 <AlertGroupHistory
                   v-else
                   :transitions="transitions"
@@ -557,6 +561,7 @@ import { useLicenseLock } from "@/composables/useFeatureLock";
 import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import alertsService from "@/services/alerts";
 import { alertAcksQuery, alertsListQuery } from "@/services/alerts.queries";
+import { detectionMetaOf } from "@/utils/security/detection";
 import { anomalyConfigQuery } from "@/services/anomaly_detection.queries";
 import type { ActiveDowntime } from "@/services/downtimes";
 import { useDowntimesEnabled } from "@/composables/downtimes/useDowntimesEnabled";
@@ -659,6 +664,7 @@ const isMultiAlert = computed(() => {
 const isCompositeAlert = computed(() => alert.value?.alert_type === "composite");
 // The GET falls back to the flat anomaly config row and stamps this on it.
 const isAnomalyAlert = computed(() => alert.value?.alert_type === "anomaly_detection");
+const isSiemAlert = computed(() => detectionMetaOf(alert.value).isSiem);
 // Only a web address is a safe link; anything stored before validation existed stays in Configuration.
 const runbookUrl = computed(() => {
   const url = String(alert.value?.runbook_url ?? "").trim();

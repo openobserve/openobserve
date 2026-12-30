@@ -763,6 +763,9 @@ fn resolve_module_configs(
     if telemetry_advisor_lane_wanted() {
         configs.push(telemetry_advisor_module_config(base));
     }
+    if eval_job_lane_wanted() {
+        configs.push(eval_job_module_config(base));
+    }
     configs
 }
 
@@ -790,6 +793,9 @@ fn always_on_module_configs(
     }
     if telemetry_advisor_lane_wanted() {
         lanes.push(telemetry_advisor_module_config(base));
+    }
+    if eval_job_lane_wanted() {
+        lanes.push(eval_job_module_config(base));
     }
     lanes
 }
@@ -822,6 +828,16 @@ fn telemetry_advisor_module_config(base: &SchedulerConfig) -> ModuleSchedulerCon
     ModuleSchedulerConfig {
         module: TriggerModule::TelemetryAdvisor,
         concurrency: advisor_concurrency(cpu_num) as i64,
+        poll_interval_secs: base.poll_interval_secs,
+        lease_timeout_secs: None,
+    }
+}
+
+/// Eval runs mostly wait on searches, so the lane gets a worker per CPU.
+fn eval_job_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    ModuleSchedulerConfig {
+        module: TriggerModule::EvalJob,
+        concurrency: std::cmp::max(1, config::get_config().limit.cpu_num as i64),
         poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
@@ -934,6 +950,18 @@ fn telemetry_advisor_lane_wanted() -> bool {
 
 #[cfg(not(feature = "enterprise"))]
 fn telemetry_advisor_lane_wanted() -> bool {
+    false
+}
+
+#[cfg(feature = "enterprise")]
+fn eval_job_lane_wanted() -> bool {
+    o2_enterprise::enterprise::common::config::get_config()
+        .llm_eval_config
+        .enabled
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn eval_job_lane_wanted() -> bool {
     false
 }
 
@@ -1139,9 +1167,11 @@ mod tests {
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
             TriggerModule::TelemetryAdvisor,
+            TriggerModule::EvalJob,
         ];
         all.retain(|m| *m != TriggerModule::AutoObserve || autoobserve_lane_wanted());
         all.retain(|m| *m != TriggerModule::TelemetryAdvisor || telemetry_advisor_lane_wanted());
+        all.retain(|m| *m != TriggerModule::EvalJob || eval_job_lane_wanted());
         assert_eq!(configs.len(), all.len());
         let modules: std::collections::HashSet<_> =
             configs.iter().map(|c| c.module.clone()).collect();
@@ -1491,6 +1521,9 @@ mod tests {
             }
             if telemetry_advisor_lane_wanted() {
                 expected.push(TriggerModule::TelemetryAdvisor);
+            }
+            if eval_job_lane_wanted() {
+                expected.push(TriggerModule::EvalJob);
             }
             assert_eq!(
                 modules, expected,

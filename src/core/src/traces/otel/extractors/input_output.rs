@@ -28,7 +28,6 @@ use crate::{
     },
 };
 
-const MAX_INDEX: usize = 100;
 const TRACELOOP_PROMPT_PREFIX: &str = "gen_ai.prompt";
 const TRACELOOP_COMPLETION_PREFIX: &str = "gen_ai.completion";
 
@@ -526,8 +525,7 @@ fn is_traceloop_nested_key(key: &str, prefix: &str) -> bool {
     let Some(rest) = rest.strip_prefix('.') else {
         return false;
     };
-    let index = rest.split('.').next().unwrap_or_default();
-    !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+    is_message_index(rest.split('.').next().unwrap_or_default())
 }
 
 /// Converts nested key paths (e.g., "gen_ai.prompt.0.role") to nested objects/arrays
@@ -541,145 +539,86 @@ fn convert_key_path_to_nested_object(
         return value.clone();
     }
 
-    // Collect all keys with this prefix
-    let prefix_dot = format!("{}.", prefix);
-    let keys: Vec<String> = input
-        .keys()
-        .filter(|k| k.starts_with(&prefix_dot))
-        .map(|k| k.strip_prefix(&prefix_dot).unwrap().to_string())
+    let prefix_dot = format!("{prefix}.");
+    let mut entries: Vec<(&str, &json::Value)> = input
+        .iter()
+        .filter_map(|(key, value)| Some((key.strip_prefix(&prefix_dot)?, value)))
         .collect();
 
-    if keys.is_empty() {
-        return json::Value::Null;
+    // numbered messages make an array, which has no place for named siblings
+    let is_numbered = |path: &str| is_message_index(path.split('.').next().unwrap_or_default());
+    if entries.iter().any(|(path, _)| is_numbered(path)) {
+        entries.retain(|(path, _)| is_numbered(path));
     }
+    build_nested_value(entries)
+}
 
-    // Check if we should use an array (keys start with digits like "0.role", "1.content")
-    let use_array = keys.iter().any(|k| {
-        k.split('.')
-            .next()
-            .and_then(|part| part.parse::<usize>().ok())
-            .is_some()
+fn is_message_index(segment: &str) -> bool {
+    !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Names sort before indices, and indices by value, so siblings of one index stay together.
+fn segment_order(segment: &str) -> (usize, &str) {
+    if is_message_index(segment) {
+        (segment.len(), segment)
+    } else {
+        (0, segment)
+    }
+}
+
+/// Arrays grow by one per index present, so a huge index cannot size an allocation.
+fn build_nested_value(mut entries: Vec<(&str, &json::Value)>) -> json::Value {
+    entries.sort_unstable_by(|(a, _), (b, _)| {
+        let (a, b) = (a.split('.'), b.split('.'));
+        a.map(segment_order).cmp(b.map(segment_order))
     });
 
-    if use_array {
-        build_array_from_keys(&keys, input, prefix)
-    } else {
-        build_object_from_keys(&keys, input, prefix)
+    let mut root = json::Value::Null;
+    let mut previous = "";
+    for (path, value) in entries {
+        if let Some(slot) = nested_slot(&mut root, path, previous) {
+            *slot = value.clone();
+        }
+        previous = path;
     }
+    root
 }
 
-fn build_array_from_keys(
-    keys: &[String],
-    input: &HashMap<String, json::Value>,
-    prefix: &str,
-) -> json::Value {
-    let mut max_index = 0;
-
-    // Find max index
-    for key in keys {
-        if let Some(first_part) = key.split('.').next()
-            && let Ok(index) = first_part.parse::<usize>()
-        {
-            max_index = max_index.max(index);
-        }
-    }
-    max_index = std::cmp::min(max_index, MAX_INDEX);
-
-    // Initialize array with empty objects
-    let mut array: Vec<json::Value> = Vec::new();
-    for _ in 0..=max_index {
-        array.push(json::json!({}));
-    }
-
-    // Populate array
-    for key in keys {
-        let parts: Vec<&str> = key.split('.').collect();
-        if let Ok(index) = parts[0].parse::<usize>() {
-            if index >= array.len() {
-                continue;
-            }
-
-            let full_key = format!("{}.{}", prefix, key);
-            if let Some(value) = input.get(&full_key) {
-                if parts.len() == 2 {
-                    // Simple case: 0.field -> array[0].field
-                    if let json::Value::Object(ref mut obj) = array[index] {
-                        obj.insert(parts[1].to_string(), value.clone());
-                    }
-                } else {
-                    // Nested case: 0.message.content -> array[0].message.content
-                    set_nested_value(&mut array[index], &parts[1..], value.clone());
-                }
-            }
-        }
-    }
-
-    json::Value::Array(array)
-}
-
-fn build_object_from_keys(
-    keys: &[String],
-    input: &HashMap<String, json::Value>,
-    prefix: &str,
-) -> json::Value {
-    let mut result = json::json!({});
-
-    for key in keys {
-        let full_key = format!("{}.{}", prefix, key);
-        if let Some(value) = input.get(&full_key) {
-            let parts: Vec<&str> = key.split('.').collect();
-            if parts.len() == 1 {
-                if let json::Value::Object(ref mut obj) = result {
-                    obj.insert(key.clone(), value.clone());
-                }
-            } else {
-                set_nested_value(&mut result, &parts, value.clone());
-            }
-        }
-    }
-
-    result
-}
-
-fn set_nested_value(target: &mut json::Value, path: &[&str], value: json::Value) {
-    if path.is_empty() {
-        return;
-    }
-
-    if path.len() == 1 {
-        if let json::Value::Object(obj) = target {
-            obj.insert(path[0].to_string(), value);
-        }
-        return;
-    }
-
-    if let json::Value::Object(obj) = target {
-        let key = path[0];
-        let next_key = path.get(1).unwrap_or(&"");
-
-        // Check if next level should be array or object
-        let next_is_array = next_key.parse::<usize>().is_ok();
-
-        let nested = obj.entry(key.to_string()).or_insert_with(|| {
-            if next_is_array {
+/// `previous` is the path placed just before: an index it shares is the array's last item.
+fn nested_slot<'a>(
+    root: &'a mut json::Value,
+    path: &str,
+    previous: &str,
+) -> Option<&'a mut json::Value> {
+    let mut slot = root;
+    let mut previous = previous.split('.');
+    let mut same_branch = true;
+    let mut is_array_item = false;
+    for segment in path.split('.') {
+        same_branch &= previous.next() == Some(segment);
+        let is_index = is_message_index(segment);
+        // the fields of `0.role` replace a bare `0`, while a named value is kept
+        let is_container = slot.is_object() || slot.is_array();
+        if slot.is_null() || (is_array_item && !is_container) {
+            *slot = if is_index {
                 json::json!([])
             } else {
                 json::json!({})
+            };
+        }
+        is_array_item = slot.is_array();
+        slot = match slot {
+            json::Value::Object(fields) => fields.entry(segment).or_insert(json::Value::Null),
+            json::Value::Array(items) if is_index => {
+                if !same_branch {
+                    items.push(json::Value::Null);
+                }
+                items.last_mut()?
             }
-        });
-
-        set_nested_value(nested, &path[1..], value);
-    } else if let json::Value::Array(arr) = target
-        && let Ok(mut index) = path[0].parse::<usize>()
-    {
-        index = std::cmp::min(index, MAX_INDEX);
-        while arr.len() <= index {
-            arr.push(json::json!({}));
-        }
-        if index < arr.len() {
-            set_nested_value(&mut arr[index], &path[1..], value);
-        }
+            _ => return None,
+        };
     }
+    Some(slot)
 }
 
 #[cfg(test)]
@@ -1025,52 +964,53 @@ mod tests {
         assert!(result.is_null());
     }
 
-    // --- set_nested_value edge cases ---
-
     #[test]
-    fn test_set_nested_value_empty_path_is_noop() {
-        let mut target = json::json!({"existing": "value"});
-        set_nested_value(&mut target, &[], json::json!("ignored"));
-        assert_eq!(target["existing"], "value");
+    fn test_build_array_keeps_every_index_in_numeric_order() {
+        let numbered = |prefix: &str, count: usize| -> Vec<(String, json::Value)> {
+            (0..count)
+                .flat_map(|i| {
+                    [("id", i), ("args", i + 1)]
+                        .map(|(key, value)| (format!("{prefix}{i}.{key}"), json::json!(value)))
+                })
+                .collect()
+        };
+        let built = |count: usize| -> Vec<json::Value> {
+            (0..count)
+                .map(|i| json::json!({"id": i, "args": i + 1}))
+                .collect()
+        };
+        let entry = |key: &str, value: &str| (key.to_string(), json::json!(value));
+
+        let mut messages = numbered("", 500);
+        messages.push(entry("4000000000.id", "last"));
+        let mut built_messages = built(500);
+        built_messages.push(json::json!({"id": "last"}));
+        for (attributes, expected) in [
+            (messages, json::Value::Array(built_messages)),
+            (
+                numbered("0.tool_calls.", 150),
+                json::json!([{"tool_calls": built(150)}]),
+            ),
+            (
+                vec![entry("0", "bare"), entry("0.role", "user"), entry("n", "1")],
+                json::json!([{"role": "user"}]),
+            ),
+            (
+                vec![entry("0.message", "bare"), entry("0.message.role", "user")],
+                json::json!([{"message": "bare"}]),
+            ),
+            (
+                vec![entry("0.calls.0.id", "a"), entry("0.calls.n", "1")],
+                json::json!([{"calls": {"0": {"id": "a"}, "n": "1"}}]),
+            ),
+        ] {
+            let input = attributes
+                .into_iter()
+                .map(|(key, value)| (format!("msg.{key}"), value))
+                .collect();
+            assert_eq!(convert_key_path_to_nested_object(&input, "msg"), expected);
+        }
     }
-
-    #[test]
-    fn test_set_nested_value_single_key() {
-        let mut target = json::json!({});
-        set_nested_value(&mut target, &["name"], json::json!("Alice"));
-        assert_eq!(target["name"], "Alice");
-    }
-
-    #[test]
-    fn test_set_nested_value_two_levels() {
-        let mut target = json::json!({});
-        set_nested_value(&mut target, &["user", "name"], json::json!("Bob"));
-        assert_eq!(target["user"]["name"], "Bob");
-    }
-
-    #[test]
-    fn test_set_nested_value_into_array_index() {
-        let mut target = json::json!([{}, {}]);
-        set_nested_value(&mut target, &["1", "key"], json::json!("val"));
-        assert_eq!(target[1]["key"], "val");
-    }
-
-    // --- build_array_from_keys: MAX_INDEX cap ---
-
-    #[test]
-    fn test_build_array_capped_at_max_index() {
-        // MAX_INDEX = 100, so an index of 200 should be ignored (>= array len)
-        let mut input = HashMap::new();
-        input.insert("msg.0.role".to_string(), json::json!("user"));
-        input.insert("msg.200.role".to_string(), json::json!("overflow"));
-        let result = convert_key_path_to_nested_object(&input, "msg");
-        assert!(result.is_array());
-        let arr = result.as_array().unwrap();
-        // The cap means index 200 won't be inserted (array len = MAX_INDEX + 1 = 101)
-        assert!(arr.len() <= MAX_INDEX + 1);
-    }
-
-    // --- build_object_from_keys: single-level key ---
 
     #[test]
     fn test_build_object_single_level_key() {

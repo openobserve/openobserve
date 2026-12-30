@@ -15,6 +15,7 @@ all POST /api/v2/{org_id}/incidents/integrations/{integration_id}/rotate | the h
 all GET /api/v2/{org_id}/incidents/integrations/{integration_id}/senders | the handler answers serde_json::json!({senders}) built in place
 ent POST /api/{org_id}/ai/feedback | the AI agent client returns its reply as a serde_json::Value
 all POST /api/{org_id}/alerts/destinations/jira/setup | core jira::setup returns a serde_json::Value
+all POST /api/{org_id}/alerts/destinations/{destination_name}/jira/setup | core jira::setup returns a serde_json::Value
 all GET /api/{org_id}/alerts/slo-eligible | the handler answers serde_json::json!({list}) built in place
 all GET /api/{org_id}/announcements | enterprise answers o2-enterprise AnnouncementsResponse, OSS an empty json!({banners, now}); one annotation serves both builds
 all GET /api/{org_id}/announcements/config | the stored banner document is returned as the serde_json::Value it was saved as

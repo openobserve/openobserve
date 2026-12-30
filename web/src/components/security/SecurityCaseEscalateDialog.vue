@@ -30,13 +30,20 @@ import {
   type EscalateValues,
 } from "./SecurityCaseEscalateDialog.schema";
 
-const props = defineProps<{
-  open: boolean;
-  caseId: string;
-  title: string;
-  /** P1 to P4; the new incident's default severity. */
-  priority: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    caseId: string;
+    title: string;
+    /** P1 to P4; the new incident's default severity. */
+    priority: string;
+    /** Incidents create, which "open a new incident" needs. */
+    canOpenNew?: boolean;
+    /** Incidents update, which "link an existing incident" needs. */
+    canLink?: boolean;
+  }>(),
+  { canOpenNew: true, canLink: true },
+);
 const emit = defineEmits<{
   "update:open": [open: boolean];
   escalated: [result: EscalateResult];
@@ -49,7 +56,7 @@ const FORM_ID = "security-case-escalate-form";
 const schema = makeEscalateSchema(t);
 // A case priority outside P1 to P4 should not page anyone at P1, so it falls back to P3.
 const defaults = (): EscalateValues => ({
-  mode: ESCALATE_NEW,
+  mode: props.canOpenNew ? ESCALATE_NEW : ESCALATE_LINK,
   incident: "",
   title: props.title,
   severity: (ESCALATE_SEVERITIES as readonly string[]).includes(props.priority)
@@ -63,7 +70,7 @@ const severityOptions = ESCALATE_SEVERITIES.map((p) => ({
 
 const targets = useQuery(() => ({
   ...escalationTargetsQuery(org.value),
-  enabled: props.open && !!org.value,
+  enabled: props.open && props.canLink && !!org.value,
 }));
 const targetList = computed(() => targets.data.value ?? []);
 const targetOptions = computed(() =>
@@ -98,9 +105,24 @@ watch(
   },
 );
 const mode = form.useStore((s: any) => String(s.values.mode ?? ESCALATE_NEW));
+const granted = (m: string) => (m === ESCALATE_NEW ? props.canOpenNew : props.canLink);
+// The parent keeps the dialog mounted when grants change, so the chosen mode can lose its grant.
+watch(
+  () => [props.canOpenNew, props.canLink],
+  () => {
+    const next = props.canOpenNew ? ESCALATE_NEW : ESCALATE_LINK;
+    if (granted(mode.value) || !granted(next)) return;
+    form.setFieldValue("mode", next);
+    form.setFieldValue("incident", "");
+  },
+);
 
 async function onSubmit(value: EscalateValues) {
   const parsed = schema.parse(value);
+  if (!granted(parsed.mode)) {
+    failure.value = t("siem.cases.escalate.forbidden");
+    return;
+  }
   failure.value = null;
   try {
     const result = await escalate.mutateAsync({ caseId: props.caseId, body: escalateBody(parsed) });
@@ -151,7 +173,12 @@ async function onSubmit(value: EscalateValues) {
         class="flex flex-col gap-2"
         data-test="security-case-escalate-mode"
       >
-        <ORadio :value="ESCALATE_NEW" variant="card" data-test="security-case-escalate-new">
+        <ORadio
+          v-if="canOpenNew"
+          :value="ESCALATE_NEW"
+          variant="card"
+          data-test="security-case-escalate-new"
+        >
           <template #label>
             <span class="flex flex-col gap-1">
               <span>{{ t("siem.cases.escalate.newOption") }}</span>
@@ -162,6 +189,7 @@ async function onSubmit(value: EscalateValues) {
           </template>
         </ORadio>
         <ORadio
+          v-if="canLink"
           :value="ESCALATE_LINK"
           variant="card"
           :disabled="!targetList.length"

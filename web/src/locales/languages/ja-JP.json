@@ -260,7 +260,7 @@
       "title": "バケットが設定されていません",
       "description": "この組織のデータは、他の組織やグローバルデフォルトとは無関係に、専用のバケットにルーティングします。",
       "action": "ストレージの設定",
-      "actionDesc": "S3、GCS、または Azure バケットを接続する"
+      "actionDesc": "S3、Azure、または Google Cloud Storage バケットを接続"
     },
     "noPhoneProvider": {
       "title": "電話プロバイダーが接続されていません",
@@ -9632,6 +9632,7 @@
     },
     "dashboards": {
       "failedToLoadFolder": "選択したフォルダのダッシュボードの読み込みに失敗しました。",
+      "folderNotFound": "このフォルダが見つかりませんでした。デフォルトのフォルダを表示しています。",
       "pleaseWait": "お待ちください...",
       "copySuffix": "{title} - コピー",
       "duplicatedSuccessfully": "ダッシュボードが正常に複製されました。",
@@ -10019,6 +10020,9 @@
       "functionErrorChip": "関数エラー",
       "functionErrorTitle": "VRL 関数が失敗しました",
       "functionErrorBody": "関数が失敗した行は変換されずに表示されます。",
+      "queryFailedChip": "{count} 件のクエリが失敗 | {count} 件のクエリが失敗",
+      "queryFailedTitle": "一部のクエリが失敗しました",
+      "queryFailedBody": "グラフには結果を返したクエリのみが表示されます。",
       "returnLinksChip": "{count} 件の戻りリンク | {count} 件の戻りリンク",
       "returnLinksTitle": "ループは戻りノードとして表示",
       "returnLinksBody": "{count} 件のリンクが前のノードに戻るため、そのノードの ↩ コピーで終わります。 | {count} 件のリンクが前のノードに戻るため、それぞれのノードの ↩ コピーで終わります。",
@@ -14591,8 +14595,8 @@
           "sourceLabel": "AutoObserve による {service} への提案"
         },
         "assistant": {
-          "label": "AI で作成",
-          "toast": "AI が“{sourceLabel}”から下書きを作成しました。保存するまで内容は保存されません。"
+          "label": "@:{'brand.autobot'} で作成",
+          "toast": "@:{'brand.autobot'} が“{sourceLabel}”から下書きを作成しました。保存するまで内容は保存されません。"
         }
       },
       "warnings": {
@@ -15496,7 +15500,9 @@
     },
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
-      "open": "セキュリティで編集"
+      "open": "セキュリティで編集",
+      "runsInSecurity": "Security 検出の実行は Security にあります。",
+      "openRuns": "Security で開く"
     },
     "form": {
       "warning": {
@@ -16499,6 +16505,9 @@
     "statReady": "利用可能",
     "statNeedsData": "未取り込み",
     "statAll": "すべて",
+    "statAllDescription": "他のフィルターに一致するすべてのアラート。",
+    "statReadyDescription": "これらのアラートがクエリするストリームは、すでにここに存在します。",
+    "statNeedsDataDescription": "これらのアラートは、まだ送信されていないストリームをクエリします。",
     "notIngestedHint": "この組織は {stream} を受信していないため、このアラートは発火しません。それでも追加すると、データが到着した時点で動作を開始します。",
     "alertCount": "{count}件のアラート | {count}件のアラート",
     "noCollectorTitle": "ここに一致するデータはまだありません",
@@ -16798,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "外部アラートソース",
-    "subtitle": "Grafana、Prometheus Alertmanager、またはWebhookを呼び出せる任意のツールからアラートを送信できます。アラートはここに表示され、インシデントに自動的に相関付けられます。",
     "acceptsAnyFormat": "任意のWebhook形式を受け入れます",
     "revealToken": "完全なURLを表示",
     "hideToken": "完全なURLを非表示",
@@ -16838,13 +16846,13 @@
     "incidentDestinationHintOncall": "このソースのアラートがインシデントを作成または参加したときに、On-Call の呼び出しに加えて通知が送信される場所。空のままにすると組織のデフォルトを使用します。",
     "noDestinationSet": "インシデント宛先が設定されていません",
     "oncallOnly": "On-Call のみ",
-    "setupStep1Title": "1. ウェブフックを作成",
+    "setupStep1Title": "Webhookを作成",
     "setupStep1Body": "Grafana、Alertmanager、またはJSONをPOSTできる任意のツールで、ウェブフックの連絡先/レシーバーを作成します。",
     "setupRemainingStepsHint": "このソースを保存してURLとトークンを取得し、そのウェブフック設定に貼り付けます。",
-    "setupStep2Title": "2. URLとトークンを貼り付け",
+    "setupStep2Title": "URLとトークンを貼り付け",
     "setupStep2Body": "このソースが作成されると下に表示されます。それをツールのウェブフック設定にコピーします。",
     "curlLabel": "またはcurlでテストアラートを送信:",
-    "setupStep3Title": "3. テストアラートを送信",
+    "setupStep3Title": "テストアラートを送信",
     "setupStep3Body": "エンドツーエンドの配線を確認します。下のステータスは自動的に更新されます。",
     "waitingForEvent": "最初のイベントを待っています…",
     "connectedFormat": "接続済み — 検出された形式: {format}",
@@ -17084,15 +17092,17 @@
     "appliesImmediately": "新しいデータに直ちに適用",
     "usesOrgCredentials": "組織を対象とした認証情報を使用する",
     "updateStorage": "ストレージを更新",
-    "active": "アクティブ",
+    "active": "有効",
     "bucketName": "バケット名",
-    "region": "領域",
+    "region": "リージョン",
     "serverUrl": "サーバー URL",
     "accessKey": "アクセスキー",
     "secretKey": "シークレットキー",
-    "roleArn": "ロールアン",
-    "createdAt": "作成日",
-    "updatedAt": "更新日",
+    "roleArn": "ロール ARN",
+    "projectId": "プロジェクト ID",
+    "serviceAccountEmail": "サービスアカウントのメールアドレス",
+    "createdAt": "作成日時",
+    "updatedAt": "更新日時",
     "featureOwnDataTitle": "データをエンドツーエンドで管理",
     "featureOwnDataDesc": "取り込んだデータを自分のバケットに直接保存し、誰がアクセスできるかを完全に制御できます。",
     "featureSecureTitle": "安全で規制に準拠",
@@ -17106,12 +17116,17 @@
     "regionRequired": "地域が必要です",
     "roleARNRequired": "ロール ARN が必要です",
     "externalIdRequired": "外部 ID が必要です",
+    "projectIdRequired": "プロジェクト ID は必須です",
+    "serviceAccountEmailRequired": "サービスアカウントのメールアドレスは必須です",
+    "serviceAccountEmailInvalid": "有効なサービスアカウントのメールアドレスを入力してください",
     "back": "戻る",
     "continue": "続行",
     "save": "保存",
     "update": "更新",
     "awsStsCloudInfo": "これは AWS STS を使用してロールを引き受けます。AWS コンソールで、このロールの信頼されたエンティティとして {product} の AWS アカウントを追加してください。アカウントの詳細や設定のサポートについては、{product} チームにお問い合わせください。",
-    "awsStsSelfHostedInfo": "これは AWS sts を使用してロールを引き受け、操作を実行します。インストール環境で、このロールにアクセスできる AWS 認証情報が設定されていることを確認してください。"
+    "awsStsSelfHostedInfo": "これは AWS sts を使用してロールを引き受け、操作を実行します。インストール環境で、このロールにアクセスできる AWS 認証情報が設定されていることを確認してください。",
+    "gcpSaCloudInfo": "これはお使いのサービスアカウントを偽装します。GCP コンソールで、このサービスアカウントに対して {product} サービスアカウントに Service Account Token Creator ロールを付与してください。アカウントの詳細や設定方法については {product} チームにお問い合わせください。",
+    "gcpSaSelfHostedInfo": "これはお使いのサービスアカウントを偽装します。インストールがメタデータサーバーにアクセスできる GKE 上で実行されていること、およびそのサービスアカウントがこのサービスアカウントに対して Service Account Token Creator ロールを持っていることを確認してください。"
   },
   "metrics": {
     "add": "追加",
@@ -17869,7 +17884,8 @@
       "subtitle": "組織別ストレージ設定",
       "awsCredentials": "AWS認証情報",
       "azureCredentials": "Azure認証情報",
-      "awsRoleArn": "AWSロールARN"
+      "awsRoleArn": "AWSロールARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "データ保持のデフォルト",
@@ -18113,10 +18129,12 @@
       "storageAccountNameLabel": "ストレージアカウント名",
       "roleArnLabel": "ロールARN",
       "externalIdLabel": "外部ID",
+      "projectIdLabel": "プロジェクト ID",
+      "serviceAccountEmailLabel": "サービスアカウントのメールアドレス",
       "pleaseWaitMessage": "お待ちください...",
       "credentialsUpdatedSuccess": "認証情報が正常に更新されました",
       "storageConfigCreatedSuccess": "ストレージ設定が正常に作成されました",
-      "saveStorageConfigError": "ストレージ設定の保存に失敗しました",
+      "saveStorageConfigError": "ストレージ設定を保存できませんでした",
       "loadStorageConfigError": "既存のストレージ設定の読み込みに失敗しました"
     },
     "serviceIdentitySetup": {
@@ -19058,7 +19076,6 @@
     "openInTraces": "トレースで開く",
     "noLogsAvailableForService": "このサービスで利用できるログはありません",
     "noCorrelatedLogsFound": "このスパンに関連するログは見つかりませんでした",
-    "noLogStreamForTrace": "このトレースのログを含むログストリームはありません。",
     "openLogsTab": "ログタブを開く",
     "findingLogsForTrace": "このトレースのログを検索中…",
     "noData": {
@@ -19151,7 +19168,7 @@
       "tokenTooltip": "入力:{input} · 出力:{output} · 合計:{total}",
       "durationNs": "ns",
       "unknownUser": "不明なユーザー",
-      "errorCount": "{n} 件のエラースパン | {n} 件のエラースパン",
+      "failedCalls": "{n} 件の失敗した呼び出し | {n} 件の失敗した呼び出し",
       "copySessionId": "セッション ID をコピー",
       "sessionIdCopied": "セッション ID をコピーしました",
       "columns": {
@@ -19214,7 +19231,7 @@
         "turns": "ターン",
         "duration": "所要時間",
         "cost": "費用",
-        "errors": "エラー",
+        "errors": "失敗したターン",
         "tokens": "トークン",
         "cacheImpact": "キャッシュ効果"
       },
@@ -19226,6 +19243,7 @@
         "errorsLeadMany": "{total} ターン中 {errors} 件",
         "errorsLeadManyLoaded": "読み込み済み {total} ターン中 {errors} 件",
         "filterErrors": "エラーでフィルター",
+        "failedCallsIn": "失敗した呼び出し {n} 件: | 失敗した呼び出し {n} 件:",
         "resetFilters": "フィルターをリセット",
         "errorsNone": "エラーなし · {total} ターン | エラーなし · {total} ターン",
         "errorsNoneLoaded": "エラーなし · 読み込み済み {total} ターン | エラーなし · 読み込み済み {total} ターン",
@@ -19249,7 +19267,11 @@
       "conversation": "会話",
       "turnLabel": "ターン",
       "statusOk": "オーケー",
-      "statusError": "エラー",
+      "statusError": "失敗",
+      "statusFailedCalls": "失敗した呼び出しあり",
+      "turnFailedBy": "{name} が失敗: {error}",
+      "noErrorText": "エラーテキストなし",
+      "moreFailedCalls": "ほか {n} 件の失敗した呼び出し | ほか {n} 件の失敗した呼び出し",
       "noUserMessage": "このターンのユーザーメッセージはキャプチャされませんでした。",
       "spansFailed": "このターンのスパンを読み込めませんでした。",
       "turnLoadFailed": "このターンを読み込めませんでした",
@@ -21502,7 +21524,10 @@
           "dimensionNotCounted": "カウント対象外",
           "dimensionNotCountedHint": "このスコアラーには、スコア設定に比較ポリシーがないため、値は報告されますが、改善または悪化として判定されることはなく、結果に影響を与えることはできません。カウント対象にするには、方向としきい値を指定してください。",
           "dimensionNoneCompared": "比較対象なし",
-          "dimensionNoneComparedHint": "両側で測定された行はありません。片方の実験でのみ実行された行には、移動元となるものがないため、どの方向にもカウントされません。"
+          "dimensionNoneComparedHint": "両側で測定された行はありません。片方の実験でのみ実行された行には、移動元となるものがないため、どの方向にもカウントされません。",
+          "noHealthyThreshold": "これらのスコアには健全しきい値がないため、どの行も悪化・改善を判定できません。",
+          "noHealthyThresholdDescription": "しきい値は、それを含むスコア設定バージョンで記録されたスコアにのみ適用されます。設定後、そのスコア設定を使う各スコアラーを開き、「最新バージョンを使用」を選んで保存してから、実験を再実行してください。",
+          "noHealthyThresholdAction": "健全しきい値を設定"
         },
         "rowDrawer": {
           "fallbackTitle": "比較の行",
@@ -21700,7 +21725,7 @@
         "title": "トップエラー",
         "empty": "この期間にエラーはありません",
         "loadFailed": "エラーを読み込めませんでした",
-        "noMessage": "エラーメッセージなし",
+        "failedSpan": "{span} が失敗しました（エラーテキストなし）",
         "columns": {
           "message": "エラー",
           "where": "発生箇所",
@@ -22786,6 +22811,8 @@
       "authConfigured": "設定済み",
       "rangeLabel": "範囲:",
       "healthyLabel": "健全性:",
+      "scoreConfigVersionOutdated": "このスコアラーはスコア設定のバージョン {current} を記録しています。最新はバージョン {latest} です。",
+      "useLatestScoreConfigVersion": "最新バージョンを使用",
       "typeLabel": "型:",
       "promptVariablesLabel": "このプロンプト内の変数：",
       "identitySection": "アイデンティティ",
@@ -22982,6 +23009,11 @@
         "degraded": "劣化しました",
         "waitingForCredentials": "認証情報を待機中",
         "noRecentRuns": "最近の実行なし",
+        "catchingUp": "追いつき中",
+        "catchingUpDetail": "追いつき中、{time} までスコアリング済み",
+        "scoredUpTo": "{time} までスコアリング済み",
+        "schedulerError": "スケジューラエラー",
+        "skipped": "{from} から {to} までに取り込まれたデータをスキップしました",
         "lastScored": "最終スコアリング {time}",
         "summary": "過去 15 分間に {runs} 回の実行のうち {errors} 回が失敗しました",
         "since": "{time}にこの状態になりました",
@@ -23807,7 +23839,7 @@
     "environments": {
       "newButton": "新規環境",
       "capReached": "チェックは最大 {cap} 個の環境を対象にできます。",
-      "cardEmpty": "環境はまだありません。合成モニタリング → 変数 で作成してください。",
+      "cardEmpty": "環境がまだありません。合成モニタリング → 環境と変数 で作成してください。",
       "cardLocked": "アクセス権を持つユーザーによって選択されています。変更はできません。チェックはその環境で実行され続けます。",
       "cardTitle": "環境",
       "checksCount": "未使用 | {count} チェック | {count} チェック",
@@ -24018,7 +24050,7 @@
       "hostTarget": "ホスト",
       "hostTargetPlaceholder": "example.com または example.com:8443",
       "name": "名前",
-      "namePlaceholder": "マイブラウザチェック",
+      "namePlaceholder": "マイチェック",
       "removeTag": "タグ {tag} を削除",
       "startingUrl": "開始URL",
       "startingUrlNotOpened": "開かれていません — 最初のステップがナビゲートします。",
@@ -24026,6 +24058,7 @@
       "tagPlaceholder": "タグを追加してEnterキーを押す",
       "tags": "タグ",
       "title": "チェックの詳細",
+      "unboundVariables": "{names} はこのチェック、その環境、またはグローバルで定義されていないため、実行時はそのまま使用されます。 | {names} はこのチェック、その環境、またはグローバルで定義されていないため、実行時はそのまま使用されます。",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24792,6 +24825,8 @@
       "lastRun": "ラストラン",
       "location": "ロケーション",
       "monitors": "モニター",
+      "noResultsYet": "結果はまだありません",
+      "noResultsYetDesc": "このチェックには保存された結果がありません。結果は実行が完了した後にここに表示されます。",
       "noRunsInWindow": "この時間範囲に実行はありません",
       "noRunsInWindowDesc": "選択された時間範囲に実行記録はありません。チェックは以前実行されています。最終実行にジャンプしてください。",
       "noRunsYet": "まだ実行がありません",
@@ -25140,6 +25175,13 @@
     "validation": {
       "locationsRequired": "少なくとも1つのロケーションを選択してください",
       "nameRequired": "名前は必須です",
+      "nameTooLong": "名前が長すぎます。短い名前を使用してください",
+      "targetUrlRequired": "URL は必須です",
+      "hostRequired": "ホストは必須です",
+      "hostInvalid": "プロトコルやスペースを含めず、ホストまたは host:port を入力してください",
+      "wholeNumberMin": "{min} 以上の整数を入力してください",
+      "portInvalid": "1 から {max} までのポートを入力してください",
+      "usernameRequired": "ユーザー名は必須です",
       "startUrlHostMismatch": "このテストは {host} を開きますが、ステップは {other} へナビゲートします。",
       "stepIdReserved": "このステップ ID は実行の開始 URL 用に予約されています",
       "locatorRequired": "このステップが操作する要素を認識できるように、ロケーターを少なくとも1つ追加してください",
@@ -25372,6 +25414,11 @@
       "deleting": "更新を削除中...",
       "deleted": "更新を削除しました",
       "deleteFailed": "更新の削除に失敗しました",
+      "resolve": "解決",
+      "resolveTitle": "この更新を解決しますか？",
+      "resolveBody": "{name} の更新はアクティブでなくなり、解決済みとして表示されます。",
+      "resolved": "更新を解決しました",
+      "resolveFailed": "更新の解決に失敗しました",
       "affects": "影響を受ける",
       "allComponents": "すべてのコンポーネント",
       "componentsUnavailable": "このページに表示されなくなったコンポーネント",
@@ -26205,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "エラー"
+        "error": "失敗"
       },
       "crossLinkSource": {
         "stream": "ストリーム",
@@ -26814,6 +26861,9 @@
     "newAlert": "新しいアラート",
     "overRolling": "ローリング {window} にわたる",
     "searchPlaceholder": "SLOまたはタグを検索、例: team:payments",
+    "searchAllFoldersPlaceholder": "すべてのフォルダでSLOまたはタグを検索",
+    "searchThisFolder": "このフォルダ",
+    "searchAllFolders": "すべてのフォルダ",
     "loadFailed": "SLOを読み込めませんでした",
     "requestFailed": "リクエストに失敗しました ({code})",
     "saveFailed": "SLOを保存できませんでした",
@@ -30542,6 +30592,11 @@
     "deviceTestDisabled": "{device} は現在呼び出しを受信できないため、テストは送信されませんでした",
     "deviceTestPushOff": "このデプロイではモバイルアプリの呼び出しが無効になっているため、テストは送信されませんでした",
     "deviceTestFailed": "{device} にテストを送信できませんでした",
+    "deviceTestUnavailable": "{device} にテストを送信できませんでした：プッシュサービスに到達できませんでした。数分後にもう一度お試しください。失敗が続く場合は、OpenObserve 管理者にお問い合わせください。",
+    "deviceTestLicenseExpired": "{device} にテストを送信できませんでした：このサーバーのモバイルプッシュのライセンスが期限切れです。OpenObserve 管理者にお問い合わせください。",
+    "deviceTestRateLimited": "{device} にテストを送信できませんでした：テスト呼び出しが多すぎます。1分待ってから、もう一度送信してください。",
+    "deviceTestTokenInvalid": "テストを送信できませんでした：プッシュサービスが {device} を拒否しました。そのデバイスで OpenObserve アプリを閉じて開き直し、もう一度テストを送信してください。",
+    "deviceTestNotSent": "{device} にテストを送信できませんでした：このサーバーはまだプッシュを送信できません。OpenObserve 管理者にお問い合わせください。",
     "deviceRemove": "削除",
     "deviceRemoveAsk": "{device} を削除しますか？呼び出しを受け取れなくなります。",
     "deviceRemoved": "{device} を削除しました",
@@ -36558,19 +36613,19 @@
       "failedReason": "テストできませんでした: {reason}"
     },
     "shell": {
-      "aiDescription": "説明すると、保存前に確認できます",
-      "createWithAi": "AI で作成",
+      "aiDescription": "自分の言葉で説明してから、内容を確認してください",
+      "createWithAi": "@:{'brand.autobot'} で作成",
       "aiPrompt": "次のときに発火するアラートを作成",
-      "dialogTitle": "新しいアラートを開始",
-      "libraryDescription": "データに合った既製のアラート",
-      "formName": "フォーム",
-      "formDescription": "ステップごとに作成",
+      "dialogTitle": "新規アラート",
+      "libraryDescription": "既製のアラートを選択",
+      "formName": "ゼロから作成",
+      "formDescription": "データと条件を自分で選択",
       "anotherWay": "別の方法で開始",
       "resume": "再開",
       "draftWaiting": "保存されていない新しいアラートがあります。",
       "draftWaitingSince": "{date} から未保存の新しいアラートがあります。",
       "addSelected": "アラートを {count} 件追加 | アラートを {count} 件追加",
-      "library": "ライブラリ"
+      "library": "ライブラリから作成"
     },
     "library": {
       "detailApply": "フォームに適用",

@@ -25,7 +25,7 @@ import remoteTasksService, {
 import { experimentKeys, remoteTaskKeys } from "./llm-experiments.querykeys";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 
-/** Shared by six surfaces, all reading one entry. */
+/** Rows with their run summary: for surfaces that render a run's status, progress, scores or cost. */
 export const experimentsListQuery = (org: string, datasetId?: string) =>
   queryOptions({
     queryKey: experimentKeys.list(org, datasetId),
@@ -36,6 +36,14 @@ export const experimentsListQuery = (org: string, datasetId?: string) =>
         ...(datasetId ? { datasetId } : {}),
         signal,
       }),
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** Rows alone, so the server skips its per-run summary searches: for readers of names, datasets, tasks and scorer pins. */
+export const experimentsBareListQuery = (org: string) =>
+  queryOptions({
+    queryKey: experimentKeys.bareList(org),
+    queryFn: (): Promise<LlmExperiment[]> => llmExperimentsService.list(org),
     staleTime: MEDIUM_STALE_TIME,
   });
 

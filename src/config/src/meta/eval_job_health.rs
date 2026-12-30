@@ -18,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 
 /// How an online eval job is running, as of the last health pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvalJobHealth {
     Healthy,
@@ -28,7 +28,12 @@ pub enum EvalJobHealth {
     /// The newest scorer outcome is a `provider_auth` error.
     WaitingForCredentials,
     /// No scorer ran in the 24-hour lookback.
+    #[default]
     NoRecentRuns,
+    /// The active job's cursor is more than one run's span behind the safe end of ingest time.
+    CatchingUp,
+    /// The active job's last scheduler run failed; outranks every other state.
+    SchedulerError,
 }
 
 impl EvalJobHealth {
@@ -39,6 +44,8 @@ impl EvalJobHealth {
             Self::Degraded => 1,
             Self::WaitingForCredentials => 2,
             Self::NoRecentRuns => 3,
+            Self::CatchingUp => 4,
+            Self::SchedulerError => 5,
         }
     }
 
@@ -48,6 +55,8 @@ impl EvalJobHealth {
             1 => Some(Self::Degraded),
             2 => Some(Self::WaitingForCredentials),
             3 => Some(Self::NoRecentRuns),
+            4 => Some(Self::CatchingUp),
+            5 => Some(Self::SchedulerError),
             _ => None,
         }
     }
@@ -63,8 +72,20 @@ pub struct EvalJobLastError {
     pub at: i64,
 }
 
+/// What a job's scheduler row said when it was measured; all `None` for a job without one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EvalJobSchedulerFacts {
+    /// Every target ready at or before this ingest time is decided, in microseconds.
+    pub cursor_at: Option<i64>,
+    /// The latest ingest range the job skipped instead of scoring, in microseconds.
+    pub skipped_from: Option<i64>,
+    pub skipped_to: Option<i64>,
+    /// Why the last scheduler run failed; cleared by the next run that succeeds.
+    pub scheduler_error: Option<String>,
+}
+
 /// What one health pass measured for one job.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvalJobHealthObservation {
     pub health: EvalJobHealth,
     /// Scorer runs in the recent window.
@@ -76,20 +97,7 @@ pub struct EvalJobHealthObservation {
     /// `_timestamp` of the newest successful scorer span, in microseconds.
     pub last_success_at: Option<i64>,
     pub last_error: Option<EvalJobLastError>,
-}
-
-impl EvalJobHealthObservation {
-    /// A job the pass found no scorer spans for.
-    pub fn no_runs() -> Self {
-        Self {
-            health: EvalJobHealth::NoRecentRuns,
-            recent_runs: 0,
-            recent_errors: 0,
-            scores_24h: 0,
-            last_success_at: None,
-            last_error: None,
-        }
-    }
+    pub scheduler: EvalJobSchedulerFacts,
 }
 
 /// Current health of one job. No row means the job was never measured.
@@ -107,6 +115,7 @@ pub struct EvalJobState {
     pub scores_24h: u64,
     pub last_success_at: Option<i64>,
     pub last_error: Option<EvalJobLastError>,
+    pub scheduler: EvalJobSchedulerFacts,
 }
 
 /// An append-only health change, written to `eval_job_state_transitions`.
@@ -162,6 +171,7 @@ pub fn apply_health(
             scores_24h: observation.scores_24h,
             last_success_at: observation.last_success_at,
             last_error: observation.last_error,
+            scheduler: observation.scheduler,
         },
         transition,
     }
@@ -175,7 +185,7 @@ mod tests {
         EvalJobHealthObservation {
             health,
             recent_runs,
-            ..EvalJobHealthObservation::no_runs()
+            ..EvalJobHealthObservation::default()
         }
     }
 
@@ -256,10 +266,18 @@ mod tests {
             (EvalJobHealth::Degraded, 1),
             (EvalJobHealth::WaitingForCredentials, 2),
             (EvalJobHealth::NoRecentRuns, 3),
+            (EvalJobHealth::CatchingUp, 4),
+            (EvalJobHealth::SchedulerError, 5),
         ] {
             assert_eq!(health.to_i32(), id);
             assert_eq!(EvalJobHealth::from_i32(id), Some(health));
         }
-        assert_eq!(EvalJobHealth::from_i32(4), None);
+        assert_eq!(EvalJobHealth::from_i32(6), None);
+        for (health, wire) in [
+            (EvalJobHealth::CatchingUp, "catching_up"),
+            (EvalJobHealth::SchedulerError, "scheduler_error"),
+        ] {
+            assert_eq!(serde_json::to_value(health).unwrap(), wire);
+        }
     }
 }

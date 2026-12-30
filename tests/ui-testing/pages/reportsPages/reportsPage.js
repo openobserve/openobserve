@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
 import { confirmDraftSignOut } from '../generalPages/draftSignOut.js';
 import {
   dateTimeButtonLocator, relative30SecondsButtonLocator, absoluteTabLocator,
@@ -585,6 +586,46 @@ export class ReportsPage {
     // and assert table contents via toContainText — no hasText filters.
     await this.reportListTable.waitFor({ state: 'visible', timeout: 15000 });
     await expect(this.reportListTable).toContainText('Report Updated', { timeout: 15000 });
+  }
+
+  /** Opens a saved report's edit URL with the call that loads it held; resolves once that call is parked. */
+  async openEditHoldingLoad(reportName) {
+    const org = process.env["ORGNAME"];
+    const hold = await holdGet(this.page, new RegExp(`/api/${org}/reports/${encodeURIComponent(reportName)}(\\?.*)?$`));
+    await this.page.goto(`/web/reports/create?org_identifier=${org}&name=${encodeURIComponent(reportName)}&folder=default`);
+    await hold.requested;
+    return hold;
+  }
+
+  get editFormSection() {
+    return this.page.locator('[data-test="add-report-section"]');
+  }
+
+  async expectEditFormLocked() {
+    await expect(this.editFormSection).toHaveAttribute('inert', '');
+    await expect(this.editFormSection).toHaveAttribute('aria-busy', 'true');
+    await expect(this.saveButton).toHaveAttribute('aria-busy', 'true');
+  }
+
+  async expectEditFormUnlocked() {
+    await expect(this.editFormSection).not.toHaveAttribute('inert');
+    await expect(this.editFormSection).not.toHaveAttribute('aria-busy');
+    await expect(this.saveButton).not.toHaveAttribute('aria-busy');
+  }
+
+  async expectNameLoaded(reportName) {
+    await expect(this.reportNameInputField).toHaveValue(reportName);
+  }
+
+  async setDescriptionAndSave(text) {
+    await this.descriptionInputField.fill(text);
+    await expect(this.descriptionInputField).toHaveValue(text);
+    const updated = this.page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && /\/api\/(?:v2\/)?[^/]+\/reports\/[^/]+(?:\?.*)?$/.test(r.url()),
+      { timeout: 30000 },
+    );
+    await this.saveButton.click();
+    return updated;
   }
 
   // async logedOut() {

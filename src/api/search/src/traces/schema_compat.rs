@@ -172,6 +172,8 @@ pub(super) struct ValidatedLlmSchema {
     pub(super) has_cost_status: bool,
     /// New schema with `gen_ai_operation_name`, so usage totals sum only LLM-call spans.
     pub(super) has_operation_name: bool,
+    /// `reference_parent_span_id` exists, so a trace's root span is known.
+    pub(super) has_ref_parent_id: bool,
 }
 
 impl ValidatedLlmSchema {
@@ -236,6 +238,7 @@ impl ValidatedLlmSchema {
             has_cost_net_cache_impact: false,
             has_cost_status: false,
             has_operation_name: false,
+            has_ref_parent_id: false,
         }
     }
 }
@@ -322,6 +325,7 @@ pub(super) fn validate_llm_schema(
                 .field_with_name(config::meta::model_pricing::COST_STATUS_COLUMN)
                 .is_ok(),
         has_operation_name: has_operation_name(schema),
+        has_ref_parent_id: schema.field_with_name("reference_parent_span_id").is_ok(),
     })
 }
 

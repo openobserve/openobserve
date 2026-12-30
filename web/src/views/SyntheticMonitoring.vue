@@ -569,6 +569,7 @@ import { statusFromRunClass } from "@/utils/synthetics/runClass";
 import {
   syntheticsCreateRoute,
   syntheticsEditRoute,
+  syntheticsNavContextFromRoute,
   syntheticsResultsRoute,
   statusPageEditRoute,
 } from "@/utils/synthetics/routes";
@@ -1328,7 +1329,16 @@ async function refreshPageHealth(pageId: string) {
 }
 
 const openStatusPageEdit = (page: StatusPageListItem) => {
-  router.push(statusPageEditRoute({ orgIdentifier: orgIdentifier.value }, page.id));
+  router.push(
+    statusPageEditRoute(
+      {
+        orgIdentifier: orgIdentifier.value,
+        // The active folder is empty until the folder list loads.
+        folderId: activeFolderId.value || syntheticsNavContextFromRoute(route).folderId,
+      },
+      page.id,
+    ),
+  );
 };
 
 const onStatusPageCreated = async (page: StatusPageListItem) => {

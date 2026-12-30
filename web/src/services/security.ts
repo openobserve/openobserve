@@ -21,6 +21,10 @@ export interface SecurityAccess {
   triage: boolean;
   author: boolean;
   admin: boolean;
+  /** Incidents create, which escalating into a new incident needs; servers before it omit it. */
+  open_incident?: boolean;
+  /** Incidents update, which linking a case to an existing incident needs. */
+  link_incident?: boolean;
 }
 
 /** One change to the org's Security configuration, read from the audit trail. */
@@ -33,6 +37,10 @@ export interface SecurityAuditEvent {
   status_code: number;
   category: "detection" | "case" | "source" | "access" | "security";
   body: string;
+  /** The row's recorded action; null on a call that changed nothing and on older rows. */
+  action?: string | null;
+  /** The Change log verb the server read from the row's action and status. */
+  verb?: string;
 }
 
 export interface SecurityAuditPage {
@@ -51,7 +59,14 @@ export interface SecurityAuditParams {
   includeReads: boolean;
 }
 
-const LEGACY_OPEN_ACCESS: SecurityAccess = { read: true, triage: true, author: true, admin: true };
+const LEGACY_OPEN_ACCESS: SecurityAccess = {
+  read: true,
+  triage: true,
+  author: true,
+  admin: true,
+  open_incident: true,
+  link_incident: true,
+};
 
 const security = {
   getAccess: (org: string) =>

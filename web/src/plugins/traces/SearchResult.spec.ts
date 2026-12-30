@@ -407,6 +407,7 @@ describe("SearchResult", () => {
       delete (mockSearchObj.meta as any).groupBy;
       delete (mockSearchObj.data.stream as any).hasParentColumn;
       delete (mockSearchObj.data.stream as any).selectedStreamFields;
+      delete (mockSearchObj.data.stream as any).fieldsInAll;
       (mockSearchObj.data as any).groupsRequest = null;
     });
 
@@ -441,6 +442,16 @@ describe("SearchResult", () => {
         modelValue: "_o2_ingest_ts",
         fields: ["service_name", "trace_id", "start_time"],
       });
+    });
+
+    it("offers no field stored only in the _all column to group by", async () => {
+      (mockSearchObj.data.stream as any).selectedStreamFields = [
+        { name: "service_name" },
+        { name: "folder_type" },
+      ];
+      (mockSearchObj.data.stream as any).fieldsInAll = { folder_type: "Utf8" };
+      await remount();
+      expect(groupBy().props("fields")).toEqual(["service_name"]);
     });
 
     it("are hidden in SQL mode and in the Traces view", async () => {

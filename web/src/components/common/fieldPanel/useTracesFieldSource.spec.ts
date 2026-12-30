@@ -6,7 +6,6 @@ import { defineComponent, h, nextTick, reactive } from "vue";
 import { createStore } from "vuex";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import appStore from "@/stores";
 
 const awsConfig = vi.hoisted(() => ({ isEnterprise: "false", isCloud: "false" }));
 vi.mock("@/aws-exports", () => ({ default: awsConfig }));
@@ -183,6 +182,7 @@ interface SearchObj {
       addToFilter: string;
       removeFilterField: string;
       userDefinedSchema: string[];
+      fieldsInAll: Record<string, string>;
       hasParentColumn: boolean;
       sqlFieldFilter: { field: string; values: string[]; exclude: boolean } | null;
       sqlFieldConditions: Record<string, { text: string; values: string[]; exclude: boolean }>;
@@ -219,6 +219,7 @@ const makeSearchObj = (): SearchObj =>
         addToFilter: "",
         removeFilterField: "",
         userDefinedSchema: [],
+        fieldsInAll: {},
         hasParentColumn: false,
         sqlFieldFilter: null,
         sqlFieldConditions: {},
@@ -1346,21 +1347,15 @@ describe("useTracesFieldSource", () => {
     });
 
     it("quotes a field name that is an SQL word or not a plain name", () => {
-      const keywords = appStore.state.zoConfig.sql_reserved_keywords;
-      appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: ["ORDER"] };
-      try {
-        harness = mountSource();
-        harness.source.addValueFilters("order", ["o2"], []);
-        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"='o2'`);
-        harness.source.addValueFilters("9abc", [MISSING_VALUE_KEY], ["c"]);
-        expect(harness.searchObj.data.stream.addToFilter).toBe(
-          `(("9abc" is null or "9abc" = '') and ("9abc"!='c' or "9abc" is null))`,
-        );
-        harness.source.addFilter("order=''");
-        expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"=''`);
-      } finally {
-        appStore.state.zoConfig = { ...appStore.state.zoConfig, sql_reserved_keywords: keywords };
-      }
+      harness = mountSource();
+      harness.source.addValueFilters("order", ["o2"], []);
+      expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"='o2'`);
+      harness.source.addValueFilters("9abc", [MISSING_VALUE_KEY], ["c"]);
+      expect(harness.searchObj.data.stream.addToFilter).toBe(
+        `(("9abc" is null or "9abc" = '') and ("9abc"!='c' or "9abc" is null))`,
+      );
+      harness.source.addFilter("order=''");
+      expect(harness.searchObj.data.stream.addToFilter).toBe(`"order"=''`);
     });
 
     it("asks the page to drop a field's conditions when every value is unchecked", () => {
@@ -1565,6 +1560,16 @@ describe("useTracesFieldSource", () => {
       expect(offered("_o2_ingest_ts")).toBe(false);
       expect(offered("trace_id")).toBe(true);
       expect(offered("start_time")).toBe(true);
+    });
+
+    it("is not offered on a field stored only in the _all column", () => {
+      harness = mountSource();
+      harness.searchObj.meta.searchMode = "spans";
+      harness.searchObj.data.stream.fieldsInAll = { zebra: "Utf8" };
+      const offered = (name: string) =>
+        harness.source.groupByOffered?.(fieldByName(harness.source, name));
+      expect(offered("zebra")).toBe(false);
+      expect(offered("service_name")).toBe(true);
     });
 
     it("asks the page to group by a field, but not by the one already grouped", () => {
