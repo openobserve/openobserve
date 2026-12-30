@@ -28,6 +28,11 @@ export function clearInsightsCaches(): void {
   for (const clear of cacheClearers) clear();
 }
 
+/** Matching trace IDs for a search filter, or null when truncated to use subquery fallback. */
+export interface ResolvedSearchTraceIds {
+  traceIds: string[] | null;
+}
+
 /** One KPI-strip result with the view it was asked for. */
 export interface KpiSnapshot extends ShownInsights {
   view: InsightsView;
@@ -132,3 +137,4 @@ export const topErrorsCache = createSelectionCache<CachedAnswer<TopErrorsAnswer>
 export const panelTableCache = createSelectionCache<CachedAnswer<any[]>>();
 export const costAttributionCache = createSelectionCache<CachedAnswer<AttributionAnswer>>();
 export const releaseVersionsCache = createSelectionCache<GenAiAgentListItem[]>();
+export const searchTraceIdsCache = createSelectionCache<ResolvedSearchTraceIds>();

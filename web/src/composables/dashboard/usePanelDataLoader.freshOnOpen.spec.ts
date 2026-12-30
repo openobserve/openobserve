@@ -23,6 +23,7 @@ import {
   DASHBOARD_FRESH_ON_OPEN,
   type DashboardFreshOnOpen,
 } from "./dashboardFreshOnOpen";
+import { PANEL_CACHE_WHOLE_ONLY } from "./panelCacheWholeOnly";
 import { isEffectivePanelTimeRelative } from "@/utils/dashboard/panelTimeUtils";
 import {
   isSkippedByPanelRefresh,
@@ -157,6 +158,7 @@ const mountPanel = ({
   variables = [],
   injected = undefined,
   withAnnotations = false,
+  wholeOnly = false,
 }: {
   visit?: DashboardFreshOnOpen | null;
   panel?: any;
@@ -165,6 +167,7 @@ const mountPanel = ({
   variables?: any[];
   injected?: any;
   withAnnotations?: boolean;
+  wholeOnly?: boolean;
 } = {}) => {
   let loader: any;
   const selectedTimeObj = ref(time);
@@ -199,6 +202,7 @@ const mountPanel = ({
   const Host = defineComponent({
     setup() {
       if (visit) provide(DASHBOARD_FRESH_ON_OPEN, visit);
+      if (wholeOnly) provide(PANEL_CACHE_WHOLE_ONLY, true);
       return () => h(Panel);
     },
   });
@@ -265,6 +269,49 @@ describe("usePanelDataLoader: fresh on open", () => {
   afterEach(() => {
     mounted.splice(0).forEach((wrapper) => wrapper.unmount());
     vi.useRealTimers();
+  });
+
+  describe("an answer the server itself marks as partial", () => {
+    const clamp = "Query exceeded: reached max query range limit";
+    const answer = async (results: Record<string, unknown>) => {
+      const { payload, handlers } = fakes.streams.at(-1)!;
+      handlers.data(payload, { type: "search_response_metadata", content: { results } });
+      const rows = { hits: hits(10) };
+      handlers.data(payload, { type: "search_response_hits", content: { results: rows } });
+      handlers.data(payload, { type: "end" });
+      handlers.complete(payload, { type: "end" });
+      await settle();
+    };
+
+    it.each([[[]], [[clamp]]])(
+      "is restored on a dashboard with its notices, and asked for again where only whole answers count: %j",
+      async (function_error) => {
+        const first = mountPanel();
+        await settle();
+        await answer({ is_partial: true, function_error });
+        expect(fakes.cache.size).toBe(1);
+        first.wrapper.unmount();
+        const restored = mountPanel();
+        await settle();
+        expect(fakes.streams).toHaveLength(1);
+        expect(restored.loader.resultMetaData.value[0][0].is_partial).toBe(true);
+
+        // The entry of the dashboard is still there: only whole answers count on restore too.
+        const { wrapper, loader } = mountPanel({ wholeOnly: true });
+        await settle();
+        expect(fakes.streams).toHaveLength(2);
+        fakes.cache.clear();
+        await answer({ is_partial: true, function_error });
+        expect(loader.data.value).toEqual([hits(10)]);
+        expect(fakes.cache.size).toBe(0);
+        wrapper.unmount();
+        mountPanel({ wholeOnly: true });
+        await settle();
+        expect(fakes.streams).toHaveLength(3);
+        await answer({ is_partial: false });
+        expect(fakes.cache.size).toBe(1);
+      },
+    );
   });
 
   describe("gating", () => {
@@ -798,6 +845,20 @@ describe("usePanelDataLoader: fresh on open", () => {
       const { value, cacheTimeRange } = fakes.cache.get("panel-1");
       expect([value.data, value.annotations]).toEqual([[hits(42)], [{ annotation_id: "a1" }]]);
       expect(cacheTimeRange.end_time).toBe(NOW);
+    });
+
+    it("and a restore that is cancelled while it reads the cache puts nothing on the panel", async () => {
+      await seedCache(10);
+      const entry = fakes.cache.get("panel-1");
+      let land: (cached: unknown) => void = () => {};
+      vi.spyOn(fakes.cache, "get").mockReturnValueOnce(new Promise((resolve) => (land = resolve)));
+      const { loader } = mountPanel({ visit: createVisit(AUTO_RUN_OFF) });
+      await settle();
+      window.dispatchEvent(new Event("cancelQuery"));
+      land(entry);
+      await settle();
+      expect(loader.data.value).toEqual([]);
+      expect(fakes.streams).toHaveLength(0);
     });
 
     it("when the executor drops an aborted run before it streams", async () => {

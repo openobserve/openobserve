@@ -56,10 +56,12 @@ export const traceUsageSum = (column: string) =>
 
 const traceUsage = `${traceUsageSum(COST)} AS cost, ${traceUsageSum(TOKENS)} AS tokens`;
 
-/** The stream's optional columns the usage queries depend on. */
+/** The stream's optional columns and fallback flags the usage queries depend on. */
 export interface UsageColumns {
   /** Ingest marks unpriced calls (`unpricedTokensSum`). */
   hasCostStatus?: boolean;
+  /** True only when the window contains agent-span-only usage needing the UNION ALL branch. */
+  includeAgentOnly?: boolean;
 }
 
 /** Unpriced-token total so a cost reads as a lower bound, not a free $0. */
@@ -106,8 +108,19 @@ export function costByDimensionSql(
   );
 }
 
-/** Grouped per (trace, model) since one trace can call several models; agent-only usage lands in the '' row. */
+/** Flat single-pass model rollup by default; appends the agent-only UNION ALL branch only when needed. */
 export function costByModelSql(stream: string, scope: string, cols: UsageColumns): string {
+  if (!cols.includeAgentOnly) {
+    return attributionSql(
+      `SELECT ${MODEL_SERIES_SQL} AS v, ` +
+        `COALESCE(${llmCallUsageSum(COST)}, 0) AS cost, ` +
+        `COALESCE(${llmCallUsageSum(TOKENS)}, 0) AS tokens, ` +
+        `COUNT(DISTINCT trace_id) AS traces, ` +
+        `${unpricedTokensSum(!!cols.hasCostStatus)} AS unpriced ` +
+        `FROM ${quoteStream(stream)} WHERE ${MODEL_SERIES_SQL} IS NOT NULL${andScope(scope)} ` +
+        `GROUP BY ${MODEL_SERIES_SQL}`,
+    );
+  }
   return attributionSql(
     `SELECT v, SUM(cost) AS cost, SUM(tokens) AS tokens, COUNT(DISTINCT trace_id) AS traces, ` +
       `SUM(unpriced) AS unpriced FROM (` +

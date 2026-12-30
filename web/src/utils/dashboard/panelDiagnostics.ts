@@ -146,6 +146,11 @@ export const summarizeQueryDiagnostics = (
   };
 };
 
+/** Whether the server marked any part of a result as partial, also where another notice, such as a range clamp, says why. */
+export const isMarkedPartial = (resultMetaData: unknown): boolean =>
+  Array.isArray(resultMetaData) &&
+  resultMetaData.flatMap(toPartitions).some((partition) => partition.is_partial === true);
+
 export const summarizePanelDiagnostics = (options: {
   resultMetaData: unknown;
   data?: unknown;

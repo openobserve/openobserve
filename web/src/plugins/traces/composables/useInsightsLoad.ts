@@ -25,9 +25,13 @@ export interface InsightsView {
   stream: string;
   /** Bare scope predicate (agent + filters); "" for the whole stream. */
   scope: string;
+  /** `scope` with the page filter as a subquery, not as the trace ids it matched in this window. */
+  rawScope: string;
   startTime: number;
   endTime: number;
   refreshKey: number;
+  /** Set for the usage panels: whether only agent spans carry some of the window's usage. */
+  includeAgentOnly?: boolean;
 }
 
 /** Keeps the object of an unchanged view, so handing it down again reloads nothing. */
