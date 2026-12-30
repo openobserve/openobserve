@@ -33,6 +33,7 @@ import type { AiAlertKind } from "@/utils/alerts/prefill/fromAi";
 import { LLM_ERRORS_COLOR, LLM_TRACES_COLOR } from "@/utils/dashboard/colorPalette";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { TRACE_ERRORED_SQL } from "@/plugins/traces/llmTraceOutcome";
+import { spanErrorTextSql } from "@/plugins/traces/utils/traceErrorSummary";
 
 export type LLMPanelType =
   | "stacked-area"
@@ -86,7 +87,7 @@ export interface LLMPanelDef {
   /** Optional row cap for horizontal-bar panels (top N). */
   limit?: number;
   /**
-   * A trace matches when any span has the `seriesSql` value; `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket.
+   * A trace matches when any span has the `seriesSql` value (or the drill's own, when it depends on the stream); `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket.
    * `llmSpans`: the panel reads LLM spans only, so the list matches, dates and fails a trace by its LLM spans.
    */
   drill?: { seriesSql?: string; errored?: true; byTraceStart?: true; llmSpans?: true };
@@ -97,8 +98,24 @@ export interface LLMPanelDef {
 /** The series expressions a drill can select on, shared with the panels. */
 export const MODEL_SERIES_SQL = "gen_ai_response_model";
 const TOOL_SERIES_SQL = "gen_ai_tool_name";
-/** The failing span's status message; a span with none groups under "". */
-export const ERROR_MESSAGE_SQL = "COALESCE(status_message, '')";
+
+export interface ErrorMessageSql {
+  /** A failed span's error text, else its span name; NULL on a span that did not fail. */
+  message: string;
+  /** 1 when the failed span has error text, 0 when `message` is its span name. */
+  described: string;
+}
+
+/** Top errors' message: the span's error text (`spanErrorTextSql`, from the given text columns), else its span name. */
+export function errorMessageSql(textColumns: ReadonlySet<string>): ErrorMessageSql {
+  const text = spanErrorTextSql(textColumns);
+  // The guard keeps the JSON and regex reads to failed spans wherever a drill filters on the expression.
+  const message = text ? `COALESCE(${text}, operation_name)` : "operation_name";
+  return {
+    message: `CASE WHEN span_status = 'ERROR' THEN ${message} END`,
+    described: text ? `CASE WHEN ${text} IS NULL THEN 0 ELSE 1 END` : "0",
+  };
+}
 
 // Time-range pruning is handled by the search engine via the start_time /
 // end_time fields on the request payload — no need to repeat it in WHERE.
@@ -258,20 +275,22 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     titleKey: "aiObservability.panels.topErrors.title",
     type: "error-table",
     layout: { colSpan: 1 },
-    drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true, llmSpans: true },
+    // The message expression depends on the stream's columns, so the table supplies the drill's seriesSql.
+    drill: { errored: true, llmSpans: true },
     query: {
       // An errored child span of an agent trace carries the agent attributes, so it is an LLM span.
       // Ties break on recency, then message, so equal counts keep their order between loads.
       sql: `
         SELECT
-          ${ERROR_MESSAGE_SQL} as message,
+          {{errorMessage}} as message,
+          MAX({{errorDescribed}}) as described,
           MIN(operation_name) as operation,
           approx_distinct(operation_name) as operations,
           approx_distinct(trace_id) as traces,
           MAX(_timestamp) as last_seen
         FROM {{stream}}
         WHERE span_status = 'ERROR' AND ${LLM_SPAN_FILTER}
-        GROUP BY ${ERROR_MESSAGE_SQL}
+        GROUP BY {{errorMessage}}
         ORDER BY traces DESC, last_seen DESC, message
         LIMIT 10
       `,
@@ -389,9 +408,12 @@ export function renderPanelSql(
     agentFilter?: string;
     /** Translated name of the series for usage with no model ({{unattributed}}). */
     unattributedLabel?: string;
+    /** Fills {{errorMessage}} and {{errorDescribed}}; without it a failure is named by its span. */
+    errorMessage?: ErrorMessageSql;
   },
 ): string {
   const marked = sql.includes("{{scope}}");
+  const error = ctx.errorMessage ?? errorMessageSql(new Set());
   const rendered = sql
     .replace(/\{\{stream\}\}/g, () => quoteStream(ctx.stream))
     .replace(/\{\{startTime\}\}/g, String(ctx.startTime))
@@ -402,7 +424,9 @@ export function renderPanelSql(
     .replace(
       /\{\{unattributed\}\}/g,
       () => `'${(ctx.unattributedLabel ?? "Unattributed").replace(/'/g, "''")}'`,
-    );
+    )
+    .replace(/\{\{errorMessage\}\}/g, () => error.message)
+    .replace(/\{\{errorDescribed\}\}/g, () => error.described);
 
   if (!ctx.agentFilter || marked) return compactSql(rendered);
 

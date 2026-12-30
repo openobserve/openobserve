@@ -592,6 +592,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                               >
                                 {{ secondaryLine(trace) }}
                               </OTruncatedText>
+                              <FailedCallsList
+                                v-if="failuresByTrace[trace.traceId]?.calls.length"
+                                class="mt-0.5"
+                                :calls="failuresByTrace[trace.traceId].calls"
+                                :total="trace.failedCalls"
+                                :max="2"
+                                :data-test="`session-turn-failed-calls-${trace.traceId}`"
+                              />
                             </div>
                             <div class="flex min-w-0 flex-col gap-[0.2rem]">
                               <span
@@ -737,6 +745,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                      "Show calls" thread used by the Pretty view (ThreadView) -->
                               <ThreadToolCalls
                                 :tool-calls="toolCallsForTurn(trace.traceId)"
+                                :error-texts="errorTextBySpan"
                                 collapsed
                                 @span-selected="onSpanSelected"
                               />
@@ -1251,6 +1260,10 @@ import SessionRibbon from "./SessionRibbon.vue";
 import ThreadView from "./ThreadView.vue";
 import ThreadToolCalls from "./ThreadToolCalls.vue";
 import LLMCacheChip from "./LLMCacheChip.vue";
+import FailedCallsList, { type NamedFailedCall } from "./FailedCallsList.vue";
+import useStreams from "@/composables/useStreams";
+import { textColumns } from "./utils/traceErrorSummary";
+import { byTrace, failedCallName, turnFailures, type FailedSpan } from "./utils/turnFailures";
 import config from "@/aws-exports";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
@@ -1277,7 +1290,8 @@ const route = useRoute();
 const router = useRouter();
 const store = useStore();
 
-const { fetchSession, fetchSessionSpans, cancelAll } = useSessions();
+const { fetchSession, fetchSessionSpans, fetchTurnFailedSpans, cancelAll } = useSessions();
+const { getStream } = useStreams(t);
 const detail = ref<SessionDetail | null>(null);
 const traces = ref<SessionTraceRow[]>([]);
 const loading = ref(false);
@@ -1397,6 +1411,10 @@ const sessionStats = computed(() => {
     .map((x) => x.n);
   const errors = errorTurnNums.length;
   const errRate = rows.length ? Math.round((errors / rows.length) * 100) : 0;
+  const failedCallTurnNums = rows
+    .map((tr, i) => ({ tr, n: turnNumber(i) }))
+    .filter((x) => x.tr.failedCalls > 0)
+    .map((x) => x.n);
 
   const lats = rows.map((tr) => tr.durationNanos);
   const avgLat = lats.length ? lats.reduce((a, b) => a + b, 0) / lats.length : 0;
@@ -1425,6 +1443,7 @@ const sessionStats = computed(() => {
     errors,
     errRate,
     errorTurnNums,
+    failedCallTurnNums,
     avgLat,
     slowestLat,
     slowestTurn,
@@ -1554,11 +1573,15 @@ const kpiCards = computed<
       // Red only when the majority of turns failed (> 50% error rate); below
       // that the tile stays neutral so the colour means "this session broke".
       variant: s.errRate > 50 ? "danger" : undefined,
-      // Errors are counted over the loaded turns only.
+      // Errors are counted over the loaded turns only; a failed call fails no turn.
       subLead: !s.errors
-        ? partial
-          ? t("traces.sessionDetail.kpiSub.errorsNoneLoaded", { total: loaded }, loaded)
-          : t("traces.sessionDetail.kpiSub.errorsNone", { total: loaded }, loaded)
+        ? d.failedCalls
+          ? s.failedCallTurnNums.length <= 3
+            ? t("traces.sessionDetail.kpiSub.failedCallsIn", { n: d.failedCalls }, d.failedCalls)
+            : t("traces.sessionsList.failedCalls", { n: d.failedCalls }, d.failedCalls)
+          : partial
+            ? t("traces.sessionDetail.kpiSub.errorsNoneLoaded", { total: loaded }, loaded)
+            : t("traces.sessionDetail.kpiSub.errorsNone", { total: loaded }, loaded)
         : s.errors > 3
           ? partial
             ? t("traces.sessionDetail.kpiSub.errorsLeadManyLoaded", {
@@ -1578,7 +1601,9 @@ const kpiCards = computed<
                 errors: s.errors,
                 total: loaded,
               }),
-      subTurns: s.errors > 3 ? [] : s.errorTurnNums.map((n) => ({ n, label: raw(String(n)) })),
+      subTurns: (s.errors ? s.errorTurnNums : s.failedCallTurnNums)
+        .filter((_, i, turns) => turns.length <= 3)
+        .map((n) => ({ n, label: raw(String(n)) })),
       filterErrors: s.errors > 3,
       subTail: "",
     },
@@ -1694,7 +1719,7 @@ const cacheByTrace = computed<Record<string, TurnCacheUse>>(() => {
 
 // ── Conversation: filters, sort, expand. All client-side over `traces`. ──
 const searchText = ref("");
-const statusFilter = ref<"all" | "ok" | "error">("all");
+const statusFilter = ref<"all" | "ok" | "error" | "failed_calls">("all");
 const modelFilter = ref<string>("all");
 
 // Sort state is shared between the toolbar Sort dropdown and the clickable
@@ -1735,6 +1760,7 @@ const statusOptions = computed(() => [
   { label: t("traces.sessionDetail.filters.all"), value: "all" },
   { label: t("traces.sessionDetail.statusOk"), value: "ok" },
   { label: t("traces.sessionDetail.statusError"), value: "error" },
+  { label: t("traces.sessionDetail.statusFailedCalls"), value: "failed_calls" },
 ]);
 const modelOptions = computed(() => {
   const models = new Set<string>();
@@ -1784,7 +1810,9 @@ const turnDetailsByTrace = computed<Record<string, TurnDetail & { harnessHidden?
 const filteredTraces = computed(() => {
   const q = searchText.value.trim().toLowerCase();
   let rows = traces.value.filter((tr) => {
-    if (statusFilter.value !== "all" && tr.status !== statusFilter.value) return false;
+    if (statusFilter.value === "failed_calls") {
+      if (!tr.failedCalls) return false;
+    } else if (statusFilter.value !== "all" && tr.status !== statusFilter.value) return false;
     if (modelFilter.value !== "all" && !tr.models.includes(modelFilter.value)) return false;
     if (q) {
       const hay = [tr.traceId, tr.model || "", tr.turnUserMessage || ""].join(" ").toLowerCase();
@@ -2016,6 +2044,83 @@ async function loadSessionSpans() {
   }
 }
 
+// Failed spans of the turns that failed or have failed calls, read once per turn.
+const failedSpans = ref<FailedSpan[]>([]);
+const failedSpansRequested = new Set<string>();
+let streamColumns: { stream: string; columns: Promise<Set<string>> } | null = null;
+function streamTextColumns(stream: string): Promise<Set<string>> {
+  if (streamColumns?.stream !== stream) {
+    const columns = getStream(stream, "traces", true)
+      .then((schema: { schema?: { name: string; type?: string }[] } | null) =>
+        textColumns(schema?.schema ?? []),
+      )
+      .catch((e) => {
+        // A failed read is not kept, so the next load reads the schema and the error text again.
+        if (streamColumns?.columns === columns) streamColumns = null;
+        throw e;
+      });
+    streamColumns = { stream, columns };
+  }
+  return streamColumns.columns;
+}
+
+async function loadFailedSpans() {
+  const turns = traces.value.filter(
+    (tr) => (tr.status === "error" || tr.failedCalls > 0) && !failedSpansRequested.has(tr.traceId),
+  );
+  if (!turns.length) return;
+  const pending = turns.map((tr) => tr.traceId);
+  for (const id of pending) failedSpansRequested.add(id);
+  const gen = spanGen;
+  try {
+    const columns = await streamTextColumns(streamName.value);
+    const rows = await fetchTurnFailedSpans(
+      streamName.value,
+      turns,
+      sessionEvaluationRange.value.startTime,
+      sessionEvaluationRange.value.endTime,
+      columns,
+    );
+    if (gen !== spanGen) return;
+    const replaced = new Set(pending);
+    failedSpans.value = [...failedSpans.value.filter((s) => !replaced.has(s.traceId)), ...rows];
+  } catch (e: any) {
+    if (gen !== spanGen) return;
+    // The turns keep their counts; the next load reads their failed calls again.
+    console.error("Session failed spans fetch error:", e?.raw ?? e);
+    for (const id of pending) failedSpansRequested.delete(id);
+  }
+}
+
+// A Claude Code tool fails on a child span that names no tool; its parent span does.
+const toolNameBySpan = computed(() => {
+  const out = new Map<string, string>();
+  for (const s of sessionSpans.value) {
+    if (s.gen_ai_tool_name) out.set(String(s.span_id), String(s.gen_ai_tool_name));
+  }
+  return out;
+});
+
+/** Each loaded turn's failure and failed calls, by trace id. */
+const failuresByTrace = computed(() => {
+  const named = (s: FailedSpan): NamedFailedCall => ({
+    spanId: s.spanId,
+    errorText: s.errorText,
+    name: failedCallName(s, (id) => toolNameBySpan.value.get(id) ?? ""),
+  });
+  const lastCallFailed = new Map(traces.value.map((tr) => [tr.traceId, tr.lastCallFailed]));
+  const out: Record<string, { failure: NamedFailedCall | null; calls: NamedFailedCall[] }> = {};
+  for (const [traceId, spans] of byTrace(failedSpans.value)) {
+    const { failure, calls } = turnFailures(spans, lastCallFailed.get(traceId) ?? false);
+    out[traceId] = { failure: failure && named(failure), calls: calls.map(named) };
+  }
+  return out;
+});
+
+const errorTextBySpan = computed(
+  () => new Map(failedSpans.value.filter((s) => s.errorText).map((s) => [s.spanId, s.errorText])),
+);
+
 // The details API pages newest first, so the next page goes before the loaded turns.
 const hasOlderTurns = ref(false);
 const loadingOlderTurns = ref(false);
@@ -2037,6 +2142,7 @@ async function loadOlderTurns() {
     traces.value = result.traces;
     hasOlderTurns.value = result.hasOlder;
     loadSessionSpans();
+    loadFailedSpans();
   } catch (e: any) {
     if (gen !== loadGen || isCancelledRequest(e)) return;
     console.error("Older session turns fetch error:", e?.message, e?.raw ?? e);
@@ -2214,6 +2320,12 @@ function ratio(v: number, max: number): number {
 // otherwise the error label / model / a hint to expand.
 function secondaryLine(trace: SessionTraceRow): string {
   const td = turnDetailsByTrace.value[trace.traceId];
+  const failure = trace.status === "error" ? failuresByTrace.value[trace.traceId]?.failure : null;
+  if (failure) {
+    return failure.errorText
+      ? t("traces.sessionDetail.turnFailedBy", { name: failure.name, error: failure.errorText })
+      : t("aiObservability.panels.topErrors.failedSpan", { span: failure.name });
+  }
   if (td?.assistantMessage?.content) return trunc(td.assistantMessage.content, 90);
   if (trace.status === "error") return t("traces.sessionDetail.statusError");
   return trace.model || t("traces.sessionDetail.expandToView");
@@ -2259,10 +2371,12 @@ async function load() {
     spanLoads.value = 0;
     spansRequested.clear();
     spansFailed.value = new Set();
+    failedSpansRequested.clear();
     // Fetch the session spans in the background — powers the rail's Tool
     // Hotspots and makes the Pretty view instant. Not awaited (the page is
     // usable from `traces` alone).
     loadSessionSpans();
+    loadFailedSpans();
   } catch (e: any) {
     if (gen !== loadGen) return;
     error.value = e?.message || t("traces.sessionDetails.failedToLoadSession");
@@ -2290,6 +2404,10 @@ function cancel() {
   const loaded = new Set(sessionSpans.value.map((span) => span.trace_id));
   for (const traceId of [...spansRequested]) {
     if (!loaded.has(traceId)) spansRequested.delete(traceId);
+  }
+  const failedLoaded = new Set(failedSpans.value.map((span) => span.traceId));
+  for (const traceId of [...failedSpansRequested]) {
+    if (!failedLoaded.has(traceId)) failedSpansRequested.delete(traceId);
   }
 }
 

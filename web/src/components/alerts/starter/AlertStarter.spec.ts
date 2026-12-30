@@ -106,7 +106,7 @@ describe("AlertStarter", () => {
     },
     { name: "hidden by the edition", enterprise: "false", zo: {}, ai: "hidden" },
     { name: "off in the org", enterprise: "true", zo: { ai_enabled: false }, ai: "hidden" },
-  ])("opens a menu of ways to start, nothing picked, with Create with AI $name", async (c) => {
+  ])("opens a menu of ways to start, nothing picked, with the assistant row $name", async (c) => {
     edition.isEnterprise = c.enterprise;
     const w = await openStarter(c.zo);
     const rows = [...document.body.querySelectorAll("[data-test=create-starter-choices] > *")];
@@ -165,7 +165,7 @@ describe("AlertStarter", () => {
   it.each([
     { name: "opens", result: { ok: true }, lockedPanel: 0 },
     { name: "is refused by", result: { ok: false, reason: "no_permission" }, lockedPanel: 1 },
-  ])("Create with AI closes the menu and $name the assistant panel", async (c) => {
+  ])("the assistant row closes the menu and $name the assistant panel", async (c) => {
     openAssistant.mockResolvedValue(c.result);
     const w = await openStarter();
     await pick("create-starter-pane-ai");

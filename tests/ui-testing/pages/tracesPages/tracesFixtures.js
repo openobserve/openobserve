@@ -62,6 +62,10 @@ export function otlpSpan({
   return span;
 }
 
+/** One 50ms root span of its own trace, starting `agoMs` before `nowNs`. */
+export const plainRootSpan = (name, nowNs, agoMs) =>
+  otlpSpan({ traceId: hexId(16), name, nowNs, agoMs, durationNs: 50000000 });
+
 /** Posts `{ serviceName: spans[] }` to `stream` and waits until search returns all of them. */
 export async function ingestSpansAndWait(request, stream, spansByService) {
   const resourceSpans = Object.entries(spansByService).map(

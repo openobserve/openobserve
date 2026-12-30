@@ -7033,6 +7033,7 @@ dependencies = [
  "parquet",
  "promql-parser",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "tempfile",
@@ -8588,6 +8589,7 @@ dependencies = [
  "o2_enterprise",
  "object_store",
  "reqwest 0.13.4",
+ "serde",
  "serde_json",
  "tokio",
 ]

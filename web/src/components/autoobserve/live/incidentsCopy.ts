@@ -547,25 +547,22 @@ export const analysisLink = (org: string, id: string): IncidentRoute => ({
   query: { org_identifier: org, tab: "incidentAnalysis" },
 });
 
-// An older server sends no run end, so the client notes when it first saw the run ended.
-const runEndSeenMs = new Map<string, number>();
-
 const awaitsStep = (item: AutoObserveIncidentItem, nowMs: number): boolean => {
   const run = item.investigation;
   const view = item.context?.next_step;
   if (!run.run_id || run.state !== "completed" || !view) return false;
   // A ready step from an earlier run still waits for this run's step.
   if (view.step.run_id === run.run_id) return false;
+  // A run an older server stored without its end ended long ago, so it owes no step now.
   const ended = run.summary?.ended_at;
-  if (typeof ended === "number") return nowMs - ended / 1000 < CONTEXT_GRACE_MS;
-  const seen = runEndSeenMs.get(run.run_id) ?? nowMs;
-  runEndSeenMs.set(run.run_id, seen);
-  return nowMs - seen < CONTEXT_GRACE_MS;
+  return typeof ended === "number" && nowMs - ended / 1000 < CONTEXT_GRACE_MS;
 };
 
-/** True while the item's analysis runs or its context still owes a write: the first ask, the recheck or a step. */
+/** True while the item's analysis runs or its context still owes a write: the first ask, the recheck or a step.
+ * A resolved incident is owed only the step of a run that just ended. */
 export const itemPolls = (item: AutoObserveIncidentItem, nowMs: number): boolean => {
   if (isLiveRca(item.investigation)) return true;
+  if (item.incident.status === "resolved") return awaitsStep(item, nowMs);
   const cx = item.context;
   if (!cx) return false;
   const recheck = cx.recheck_at;

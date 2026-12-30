@@ -304,7 +304,7 @@ pub(super) async fn evaluate(
     org: &str,
     ring: &Ring,
     due: Option<&BTreeSet<String>>,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<()> {
     let conn = infra::db::get_orm_client_rw().await;
     let region = config::get_cluster_name();
@@ -365,7 +365,6 @@ pub(super) async fn evaluate(
     let items: Vec<Work> = work.into_values().collect();
     let judged = judge_many(org, ring, &items, None).await?;
     for (item, judged) in items.iter().zip(judged) {
-        ownership.check().await?;
         if let Some(key) = &item.0.verdict_key
             && let Some(current) = table::get(conn, org, key).await?
             && current.last_evaluated_at >= ring.end
@@ -380,7 +379,7 @@ pub(super) async fn evaluate(
 pub(super) async fn emit_pending(
     org: &str,
     ring: &Ring,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<()> {
     use infra::table::entity::{
         service_version_deploys as deploys, service_version_verdicts as verdicts,
@@ -421,7 +420,7 @@ pub(super) async fn emit(
     ring: &Ring,
     mut row: serde_json::Value,
     event: &str,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<()> {
     let deploy = row["deploy_key"]
         .as_str()
@@ -453,7 +452,7 @@ pub(super) async fn emit(
         .map_or(serde_json::Value::Null, |previous| {
             previous["verdict"].clone()
         });
-    super::aggregator::write(org, vec![row.clone()], ownership).await?;
+    super::aggregator::write(org, vec![row.clone()]).await?;
     super::deploys::remember_event(org, ring.end, &row);
     Ok(())
 }
@@ -734,7 +733,7 @@ async fn conclude(
     ring: &Ring,
     item: &Work,
     judged: Judged,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<()> {
     // A loop, not recursion: a self-containing future cannot be proved Send for the jobs runner.
     let mut judged = judged;
@@ -750,7 +749,7 @@ async fn conclude_once(
     ring: &Ring,
     item: &Work,
     judged: Judged,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<Option<Judged>> {
     let (transition, stored, overflow) = (&item.0, item.1.as_ref(), item.2);
     let conn = infra::db::get_orm_client_rw().await;
@@ -1010,11 +1009,10 @@ async fn persist(
     row: Model,
     metrics: Vec<MetricRow>,
     eviction: Option<(Model, Vec<MetricRow>)>,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<()> {
     let conn = infra::db::get_orm_client_rw().await;
     let key = row.verdict_key.clone();
-    ownership.check().await?;
     let evicted_key = eviction.as_ref().map(|(row, _)| row.verdict_key.clone());
     table::put_admitted_fenced(conn, ownership.generation, row, metrics, eviction).await?;
     if let Some(evicted_key) = evicted_key {
@@ -1644,7 +1642,7 @@ async fn emit_changes(
     org: &str,
     ring: &Ring,
     row: &Model,
-    ownership: &Ownership<'_>,
+    ownership: &Ownership,
 ) -> anyhow::Result<()> {
     let previous = ring
         .events

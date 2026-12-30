@@ -79,6 +79,7 @@ import {
   type StepChipKind,
 } from "./types";
 import { SETUP_STEPS_HOST } from "./stepsHost";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { useStreamDetect, prefersReducedMotion } from "./useStreamDetect";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 
@@ -181,6 +182,19 @@ const selectHosting = (id: unknown) => {
   applyDefaultMachine();
   emit("hosting-change", hosting.value);
 };
+// A pick made while the card is open follows the URL; the page already holds it, so nothing is emitted back.
+watchPaletteOption(
+  router,
+  () => route?.query ?? {},
+  "hosting",
+  (id) => {
+    const next = hostings.value.find((hs) => hs.id === id)?.id;
+    if (!next || next === hosting.value) return;
+    hosting.value = next;
+    applyDefaultMachine();
+  },
+  { immediate: true, routeName: () => route?.name },
+);
 const inHosting = (section: { hostings?: string[] }) =>
   !hostings.value.length || !section.hostings || section.hostings.includes(hosting.value ?? "");
 const hostingLabel = (hs: RichCardHosting): I18nText =>
@@ -1121,6 +1135,7 @@ function fireConfetti() {
                   :filename="displayCode(step)?.filename"
                   :code="subStream(displayCode(step)?.raw, activeVariant(step)) || ''"
                   :code-masked="subStream(displayCode(step)?.masked, activeVariant(step))"
+                  inset
                   :data-test="displayCode(step)?.dataTest ?? SETUP_CODE_BLOCK"
                   :reveal-tooltip="t('ingestion.setupCard.revealToken')"
                   :hide-tooltip="t('ingestion.setupCard.hideToken')"
@@ -1236,6 +1251,7 @@ function fireConfetti() {
                   <OCodeBlock
                     :lang="extras.fixLang || 'python'"
                     :code="extras.fixSnippet || ''"
+                    inset
                     data-test="ai-fix-code"
                   />
                   <div class="fixbox-actions">
@@ -1305,6 +1321,7 @@ function fireConfetti() {
               :filename="advancedSection.code.filename"
               :code="subStream(advancedSection.code.raw) || ''"
               :code-masked="subStream(advancedSection.code.masked)"
+              inset
               data-test="ai-advanced-code"
               :reveal-tooltip="t('ingestion.setupCard.revealToken')"
               :hide-tooltip="t('ingestion.setupCard.hideToken')"
@@ -1376,6 +1393,7 @@ function fireConfetti() {
             <OCodeBlock
               :lang="uninstallSection.code.lang"
               :code="subStream(uninstallSection.code.raw) || ''"
+              inset
               data-test="ai-uninstall-code"
             />
           </div>
@@ -1666,8 +1684,8 @@ function fireConfetti() {
   padding: 0.25rem 1rem 1rem;
 }
 
-.step-content-pad :deep(code),
-.step-desc :deep(code) {
+.step-content-pad :deep(:not(pre) > code),
+.step-desc :deep(:not(pre) > code) {
   font-size: var(--text-xs);
   background: var(--track);
   color: var(--text-1);
@@ -1747,7 +1765,7 @@ function fireConfetti() {
   padding: 0 1rem 1rem;
 }
 
-.acc-body :deep(code) {
+.acc-body :deep(:not(pre) > code) {
   font-size: var(--text-2xs);
   background: var(--track);
   color: var(--text-1);

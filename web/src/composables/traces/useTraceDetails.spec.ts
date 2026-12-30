@@ -720,6 +720,35 @@ describe("useTraceDetails", () => {
       expect(result.errorBannerMessage.value).toBe("exception text");
     });
 
+    it.each([undefined, "", "  "])(
+      "falls back to status_message when exception.message is %j",
+      (message) => {
+        const span = computed(() => ({
+          events: JSON.stringify([
+            { name: "exception", "exception.type": "TypeError", "exception.message": message },
+          ]),
+          status_message: "status text",
+        }));
+        expect(useTraceDetails(span).errorBannerMessage.value).toBe("status text");
+      },
+    );
+
+    it("takes the first message any of the exceptions holds", () => {
+      const span = computed(() => ({
+        events: JSON.stringify([
+          { name: "exception", "exception.type": "TypeError" },
+          { name: "exception", "exception.message": "boom" },
+        ]),
+        status_message: "status text",
+      }));
+      expect(useTraceDetails(span).errorBannerMessage.value).toBe("boom");
+    });
+
+    it("falls back to the gRPC message when status_message is blank", () => {
+      const span = computed(() => ({ status_message: "  ", grpc_error_message: "deadline" }));
+      expect(useTraceDetails(span).errorBannerMessage.value).toBe("deadline");
+    });
+
     it("should prefer status_message over grpc_error_message when no exception events", () => {
       const span = computed(() => ({
         status_message: "status text",
@@ -727,6 +756,40 @@ describe("useTraceDetails", () => {
       }));
       const result = useTraceDetails(span);
       expect(result.errorBannerMessage.value).toBe("status text");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // errorEvents
+  // ---------------------------------------------------------------------------
+  describe("errorEvents", () => {
+    const eventsOf = (events: unknown) =>
+      useTraceDetails(computed(() => ({ events: JSON.stringify(events) }))).errorEvents.value;
+
+    it("keeps the events the timeline marks as errors, without the listed exceptions", () => {
+      const names = eventsOf([
+        { name: "query planned", level: "INFO" },
+        { name: "No field named user", level: "ERROR" },
+        { name: "disk full", severity_text: "fatal" },
+        { name: "handler failed", "exception.message": "boom" },
+        { name: "exception", "exception.type": "TypeError" },
+        null,
+      ]).map((event: any) => event.name);
+      expect(names).toEqual(["No field named user", "disk full", "handler failed"]);
+    });
+
+    it("leaves out an error event with nothing to read, and keeps one with only an exception type", () => {
+      const events = eventsOf([
+        { level: "ERROR" },
+        { name: " ", level: "ERROR" },
+        { name: "", "exception.type": "TypeError" },
+      ]);
+      expect(events.map((event: any) => event["exception.type"])).toEqual(["TypeError"]);
+    });
+
+    it("is empty when the events payload is not a list", () => {
+      expect(eventsOf({ name: "x", level: "ERROR" })).toEqual([]);
+      expect(eventsOf(null)).toEqual([]);
     });
   });
 

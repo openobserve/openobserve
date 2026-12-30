@@ -56,7 +56,7 @@ const OToggleGroupItemStub = {
 
 const OInputStub = {
   props: ["modelValue", "label", "type", "placeholder", "min"],
-  emits: ["update:modelValue"],
+  emits: ["update:modelValue", "blur"],
   methods: {
     handleInput(e: Event) {
       this.$emit("update:modelValue", (e.target as HTMLInputElement).value);
@@ -64,7 +64,7 @@ const OInputStub = {
   },
   template: `<div :data-test="$attrs['data-test']">
     <label>{{ label }}</label>
-    <input :type="type || 'text'" :value="modelValue" :placeholder="placeholder" :min="min" @input="handleInput" />
+    <input :type="type || 'text'" :value="modelValue" :placeholder="placeholder" :min="min" @input="handleInput" @blur="$emit('blur')" />
   </div>`,
 };
 
@@ -139,9 +139,12 @@ function makeCheck(overrides: Partial<BrowserCheck> = {}): BrowserCheck {
   return { ...mockMonitorBrowser, ...overrides };
 }
 
-function mountSchedule(check: BrowserCheck = mockMonitorBrowser) {
+function mountSchedule(
+  check: BrowserCheck = mockMonitorBrowser,
+  validationErrors?: Record<string, string>,
+) {
   return mount(CheckSchedule, {
-    props: { check },
+    props: { check, validationErrors },
     global: { stubs: STUBS },
   });
 }
@@ -310,6 +313,61 @@ describe("CheckSchedule", () => {
       const emitted = wrapper.emitted("update:check");
       expect(emitted).toBeTruthy();
       expect(emitted![0][0].schedule.cron).toBe("0 * * * *");
+    });
+  });
+
+  describe("cron error", () => {
+    const ERROR = '[data-test="synthetics-check-schedule-cron-error"]';
+    const FIELD = '[data-test="synthetics-check-schedule-cron-input"] input';
+    const cronCheck = (cron: string) =>
+      makeCheck({ schedule: { type: "cron", cron, isCustomFrequency: false } });
+
+    it("stays quiet when Cron is chosen, until the field is left", async () => {
+      wrapper = mountSchedule();
+      await wrapper.setProps({ check: cronCheck("") });
+      expect(wrapper.find(ERROR).exists()).toBe(false);
+
+      await wrapper.find(FIELD).trigger("blur");
+      expect(wrapper.find(ERROR).text()).toBe("reports.validation.invalidCron");
+    });
+
+    it("follows the text once the user types", async () => {
+      wrapper = mountSchedule(cronCheck(""));
+      await wrapper.find(FIELD).setValue("bad");
+      await wrapper.setProps({ check: cronCheck("bad") });
+      expect(wrapper.find(ERROR).text()).toBe("reports.validation.cronSixFields");
+
+      await wrapper.setProps({ check: cronCheck("0 */5 * * * *") });
+      expect(wrapper.find(ERROR).exists()).toBe(false);
+    });
+
+    it("shows one message after a submit, and none once the cron is valid", async () => {
+      const validationErrors = { "schedule.cron": "reports.validation.invalidCron" };
+      wrapper = mountSchedule(cronCheck(""), validationErrors);
+      expect(wrapper.text().split("reports.validation.invalidCron")).toHaveLength(2);
+
+      await wrapper.setProps({ check: cronCheck("@daily"), validationErrors });
+      expect(wrapper.find(ERROR).exists()).toBe(false);
+    });
+
+    it.each([
+      ["0 99 * * * *", true],
+      ["@daily", false],
+      ["@dialy", true],
+      ["0 0 0 1 1 * *", false],
+      ["0 99 * * * * *", true],
+    ])("checks %s as the server would read it", (cron, shown) => {
+      wrapper = mountSchedule(cronCheck(cron), { "schedule.cron": "refused" });
+      expect(wrapper.find(ERROR).exists()).toBe(shown);
+      if (shown) expect(wrapper.find(ERROR).text()).toBe("reports.validation.invalidCron");
+    });
+
+    it("is quiet again after the user leaves Cron and comes back", async () => {
+      wrapper = mountSchedule(cronCheck(""));
+      await wrapper.find(FIELD).trigger("blur");
+      await wrapper.setProps({ check: makeCheck() });
+      await wrapper.setProps({ check: cronCheck("") });
+      expect(wrapper.find(ERROR).exists()).toBe(false);
     });
   });
 

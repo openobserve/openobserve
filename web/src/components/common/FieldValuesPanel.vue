@@ -32,42 +32,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div
-      v-if="info && !showMultiSelect"
-      class="pe-page-edge flex justify-end py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)]"
+      v-if="showMultiSelect || info"
+      class="pe-page-edge flex items-center justify-between py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)]"
+      :class="showMultiSelect ? 'filter-mode-bar border-card-glass-border border-b' : ''"
+      :data-test="showMultiSelect ? 'field-values-panel-filter-mode-bar' : undefined"
     >
-      <OIcon
-        name="info-outline"
-        size="xs"
-        class="text-text-secondary"
-        :data-test="info.testId"
-        :aria-label="info.text"
-        role="img"
-      >
-        <OTooltip :content="info.text" />
-      </OIcon>
-    </div>
-
-    <div
-      v-if="showMultiSelect"
-      class="filter-mode-bar border-card-glass-border pe-page-edge flex items-center justify-between border-b py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)]"
-      data-test="field-values-panel-filter-mode-bar"
-    >
-      <div class="flex items-center gap-1">
+      <div class="flex min-w-0 flex-1 items-center gap-1">
         <span
-          v-if="selectedValues.length > 0"
-          class="selection-count text-3xs text-accent font-medium"
+          v-if="showMultiSelect && selectedValues.length > 0"
+          class="selection-count text-3xs text-accent shrink-0 font-medium"
           data-test="field-values-panel-selection-count"
         >
           {{ selectedValues.length }} {{ t("search.selectedLabel") }}
         </span>
-        <span v-else class="selection-hint text-3xs text-text-secondary">{{
-          t("search.selectToFilter")
-        }}</span>
+        <span
+          v-if="showMultiSelect && !selectedValues.length"
+          class="selection-hint text-3xs text-text-secondary"
+          >{{ t("search.selectToFilter") }}</span
+        >
         <OIcon
           v-if="info"
           name="info-outline"
           size="xs"
           class="text-text-secondary"
+          :class="showMultiSelect ? '' : 'ms-auto'"
           :data-test="info.testId"
           :aria-label="info.text"
           role="img"
@@ -75,7 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip :content="info.text" />
         </OIcon>
         <OButton
-          v-if="selectedValues.length > 0"
+          v-if="showMultiSelect && selectedValues.length > 0"
           variant="ghost"
           size="icon"
           :aria-label="t('search.clearSelection')"
@@ -88,6 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
       <div
+        v-if="showMultiSelect"
         class="filter-mode-toggle border-card-glass-border rounded-default flex overflow-hidden border [&_button:focus-visible]:-outline-offset-2!"
         data-test="field-values-panel-filter-mode-toggle"
       >
@@ -126,8 +115,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       ref="valuesListRef"
       class="max-h-64 overflow-y-auto transition-opacity"
-      :class="refreshing ? 'opacity-60' : ''"
-      :aria-busy="refreshing || undefined"
+      :class="refreshing && !status ? 'opacity-60' : ''"
+      :aria-busy="refreshing || status === 'refreshing' || undefined"
       data-test="field-values-panel-scroll"
       @scroll.passive="resumeAutoLoad"
     >
@@ -212,6 +201,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="value.count !== null"
               :title="String(value.count)"
               class="w-12 shrink-0 text-right tabular-nums"
+              :class="status ? 'text-text-secondary italic' : ''"
               data-test="field-values-panel-value-count"
               >{{ formatLargeNumber(value.count) }}</span
             >
@@ -239,7 +229,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        v-if="fieldValues?.errMsg && displayValues.length && !loadMoreBusy"
+        v-if="fieldValues?.errMsg && displayValues.length && !loadMoreBusy && status !== 'failed'"
         class="text-status-error-text pe-page-edge flex items-center justify-between gap-2 py-1 ps-[calc(var(--spacing-page-edge)+0.375rem)] text-xs"
         role="alert"
         data-test="field-values-panel-load-error"
@@ -285,6 +275,7 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { valueKeyLabel } from "@/components/common/fieldPanel/valueFilterExpression";
+import type { FieldValuesStatus } from "@/components/common/fieldPanel/fieldPanel.types";
 
 type FilterMode = "include" | "exclude";
 
@@ -309,6 +300,10 @@ interface Props {
   info?: { text: I18nText; testId?: string } | null;
   /** Bumped when the page refused a pick and left its query alone, so the ticks are read from the query again. */
   refusedPicks?: number;
+  /** The counts are from an earlier run, being recounted, or failed to recount; the header row holds the refresh. */
+  status?: FieldValuesStatus | null;
+  /** The text the source filters these values by; a list drawn again starts from it. */
+  searchTerm?: string;
 }
 
 const { t } = useI18nTyped();
@@ -369,7 +364,7 @@ watch(
   },
 );
 
-const valueSearchTerm = ref("");
+const valueSearchTerm = ref(props.searchTerm ?? "");
 const cachedValues = ref<{ key: string; count: number; label?: I18nText }[]>([]);
 
 // Cache original values whenever they arrive with no active search term.
@@ -389,13 +384,13 @@ watch(
 // synthesise the selected values as items so the user can see and deselect them
 // instead of seeing a contradictory "N selected / No values found" state.
 const displayValues = computed(() => {
+  const apiValues = props.fieldValues?.values || [];
+  if (apiValues.length > 0) return apiValues;
+
   if (props.fieldValues?.isLoading && valueSearchTerm.value && cachedValues.value.length) {
     const term = valueSearchTerm.value.toLowerCase();
     return cachedValues.value.filter((v) => String(v.key).toLowerCase().includes(term));
   }
-
-  const apiValues = props.fieldValues?.values || [];
-  if (apiValues.length > 0) return apiValues;
 
   // No API values — fall back to synthetic entries for each selected value so
   // they remain visible and removable (count: null signals no data available).
@@ -418,7 +413,10 @@ const refreshing = computed(() => !!props.fieldValues?.isLoading && displayValue
 
 // Show search box whenever there are values to search.
 const showValueSearch = computed(
-  () => cachedValues.value.length > 0 || (props.fieldValues?.values?.length ?? 0) > 0,
+  () =>
+    !!valueSearchTerm.value ||
+    cachedValues.value.length > 0 ||
+    (props.fieldValues?.values?.length ?? 0) > 0,
 );
 
 // Internal keys start with NUL (the missing value is NUL + "null"), which a test-id selector cannot carry.
@@ -465,14 +463,14 @@ const clearSelection = () => {
 };
 
 const valuesListRef = ref<HTMLElement | null>(null);
-// Set once a search was sent, so clearing a term that never left the input sends nothing.
-let searchSent = false;
+// The text the list is filtered by, so clearing one that never left the input sends nothing.
+let sentTerm = props.searchTerm ?? "";
 let scrollBeforeSearch: number | null = null;
 let scrollToRestore: number | null = null;
 
 const emitSearch = useDebounceFn((term: string) => {
-  if (!term || term !== valueSearchTerm.value) return;
-  searchSent = true;
+  if (!term || term !== valueSearchTerm.value || term === sentTerm) return;
+  sentTerm = term;
   emit("search-field-values", props.fieldName, term);
 }, 300);
 
@@ -486,11 +484,21 @@ watch(valueSearchTerm, (term, previous) => {
   const restoreTo = scrollBeforeSearch;
   scrollBeforeSearch = null;
   // A term cleared before it was sent never changed the list, so there is no scroll to put back.
-  if (!searchSent) return;
+  if (!sentTerm) return;
   scrollToRestore = restoreTo;
-  searchSent = false;
+  sentTerm = "";
   emit("search-field-values", props.fieldName, "");
 });
+
+// The source can go back to an earlier text, as when a run stops a refresh.
+watch(
+  () => props.searchTerm,
+  (term) => {
+    if (term === undefined || term === sentTerm) return;
+    sentTerm = term;
+    valueSearchTerm.value = term;
+  },
+);
 
 watch(
   () => props.fieldValues?.values,

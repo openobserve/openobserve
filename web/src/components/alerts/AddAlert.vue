@@ -1077,6 +1077,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :expected-every-minutes="recentChecksExpectedEvery"
                 :saved-at="recentChecksSince"
                 :is-real-time="formData.is_real_time === 'true'"
+                :is-siem="!!siemDetectionId"
               />
             </div>
           </Teleport>
@@ -2248,10 +2249,21 @@ export default defineComponent({
         // A failed read keeps the old version; Save then offers the conflict reload.
       }
     };
+    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
+    const siemDetectionId = computed(() => {
+      const attrs = props.modelValue?.context_attributes;
+      const marker = Array.isArray(attrs)
+        ? attrs.find((a: { key?: string }) => a?.key === "siem")?.value
+        : attrs?.siem;
+      return props.isUpdated && String(marker) === "true"
+        ? String(props.modelValue?.id ?? props.modelValue?.alert_id ?? "")
+        : "";
+    });
     const editHeader = useAlertEditHeader({
       alertId: () => (isEditingAlert.value ? editAlertId.value : ""),
       name: () => String(unsaved.baseline.value?.name ?? alertForm.formData.value?.name ?? ""),
       folderId: () => editFolderId.value,
+      isSiem: () => !!siemDetectionId.value,
       onEnabledSaving,
       onEnabledSaved,
     });
@@ -2755,16 +2767,6 @@ export default defineComponent({
       void showNameError();
     };
 
-    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
-    const siemDetectionId = computed(() => {
-      const attrs = props.modelValue?.context_attributes;
-      const marker = Array.isArray(attrs)
-        ? attrs.find((a: { key?: string }) => a?.key === "siem")?.value
-        : attrs?.siem;
-      return props.isUpdated && String(marker) === "true"
-        ? String(props.modelValue?.id ?? props.modelValue?.alert_id ?? "")
-        : "";
-    });
     const openInSecurity = () =>
       alertForm.router.push({
         path: "/security/detections",

@@ -365,6 +365,7 @@ describe("AppAnalytics shell", () => {
     expect(wrapper!.find('[data-test="rum-analytics-no-data"]').exists()).toBe(true);
     expect(wrapper!.find('[data-test="rum-empty-web-card"]').exists()).toBe(true);
     expect(wrapper!.find('[data-test="child-view"]').exists()).toBe(false);
+    expect(wrapper!.findAll("h1")).toHaveLength(1);
     await wrapper!.find('[data-test="rum-empty-web-card"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.name).toBe("frontendMonitoring");

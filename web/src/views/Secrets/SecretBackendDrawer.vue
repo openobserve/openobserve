@@ -256,7 +256,7 @@ import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.type
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
-import type { SecretBackend } from "@/services/secrets";
+import type { BackendProvider, SecretBackend } from "@/services/secrets";
 import {
   createBackendMutation,
   testBackendMutation,
@@ -294,6 +294,8 @@ const props = defineProps<{
   open: boolean;
   /** The backend to edit; null adds one. The drawer is mounted fresh per open. */
   backend: SecretBackend | null;
+  /** The provider a new vault starts on, when it was picked before the drawer opened. */
+  startProvider?: BackendProvider;
 }>();
 
 const emit = defineEmits<{
@@ -316,7 +318,10 @@ const testResult = ref<(ProviderRefusal & { ok: boolean }) | null>(null);
 const testing = computed(() => test.isPending.value);
 
 const form = useOForm<BackendForm>({
-  defaultValues: backendDefaults(props.backend ?? undefined),
+  defaultValues: {
+    ...backendDefaults(props.backend ?? undefined),
+    ...(!props.backend && props.startProvider ? { provider: props.startProvider } : {}),
+  },
   schema: makeBackendSchema(t, {
     backend: props.backend ?? undefined,
     credentialState: () => credentialState.value,

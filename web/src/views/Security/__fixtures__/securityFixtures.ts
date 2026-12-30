@@ -21,12 +21,25 @@ export const ATTACKER_IP = "185.220.101.47";
 export const C2_IP = "45.137.21.9";
 
 /** Shared, mutable grants that the `useSecurityAccess` mock reads on every call. */
-export const accessGrants = { triage: true, author: true, admin: true };
+export const accessGrants = {
+  triage: true,
+  author: true,
+  admin: true,
+  openIncident: true,
+  linkIncident: true,
+};
 
 export const grantAll = () => {
   accessGrants.triage = true;
   accessGrants.author = true;
   accessGrants.admin = true;
+  incidentGrants(true, true);
+};
+
+/** Incidents create and update, which decide the Escalate choices. */
+export const incidentGrants = (open: boolean, link: boolean) => {
+  accessGrants.openIncident = open;
+  accessGrants.linkIncident = link;
 };
 
 export const readOnly = () => {
@@ -56,6 +69,8 @@ export const mockSecurityAccess = () => ({
   canTriage: computed(() => accessGrants.triage),
   canAuthor: computed(() => accessGrants.author),
   canAdmin: computed(() => accessGrants.admin),
+  canOpenIncident: computed(() => accessGrants.triage && accessGrants.openIncident),
+  canLinkIncident: computed(() => accessGrants.triage && accessGrants.linkIncident),
   licenseLocked: computed(() => false),
 });
 

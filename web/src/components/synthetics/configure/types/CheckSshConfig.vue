@@ -16,14 +16,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import type { ProtocolCheck, SshCheckConfig } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import SecretValueInput from "@/components/secrets/SecretValueInput.vue";
 
-const props = defineProps<{ check: ProtocolCheck }>();
+const props = defineProps<{ check: ProtocolCheck; validationErrors?: Record<string, string> }>();
 const emit = defineEmits<{ "update:check": [value: ProtocolCheck] }>();
 
 const { t } = useI18nTyped();
@@ -36,7 +36,7 @@ function update(patch: Partial<SshCheckConfig>) {
 
 const port = computed({
   get: () => cfg.value.port,
-  set: (v: number) => update({ port: Number(v) || 22 }),
+  set: (v: number | string) => update({ port: v === "" ? 22 : Number(v) }),
 });
 const username = computed({
   get: () => cfg.value.username,
@@ -66,12 +66,14 @@ const timeoutMs = computed({
       </h3>
     </div>
     <div class="flex flex-col gap-4 px-3 py-2">
-      <div class="flex items-end gap-2">
+      <div class="flex items-start gap-2">
         <OInput
           v-model.number="port"
           type="number"
           :label="t('synthetics.protocolConfig.port')"
           width="xs"
+          :error="!!validationErrors?.['ssh.port']"
+          :error-message="raw(validationErrors?.['ssh.port'])"
           data-test="synthetics-check-ssh-port-input"
         />
         <OInput
@@ -79,6 +81,8 @@ const timeoutMs = computed({
           type="number"
           :label="t('synthetics.protocolConfig.timeoutMs')"
           width="sm"
+          :error="!!validationErrors?.['ssh.timeout_ms']"
+          :error-message="raw(validationErrors?.['ssh.timeout_ms'])"
           data-test="synthetics-check-ssh-timeout-input"
         />
       </div>
@@ -87,6 +91,8 @@ const timeoutMs = computed({
         required
         :label="t('synthetics.protocolConfig.ssh.username')"
         width="md"
+        :error="!!validationErrors?.['ssh.username']"
+        :error-message="raw(validationErrors?.['ssh.username'])"
         data-test="synthetics-check-ssh-username-input"
       />
       <div>
