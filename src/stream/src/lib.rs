@@ -17,7 +17,7 @@ use std::{collections::HashSet, future::Future, io::Error};
 
 use arrow_schema::{DataType, Field, Schema};
 use axum::{http, response::Response as HttpResponse};
-use chrono::{DateTime, Timelike, Utc};
+use chrono::{TimeZone, Timelike, Utc};
 use common::meta::{
     authz::Authz,
     http::HttpResponse as MetaHttpResponse,
@@ -1115,11 +1115,16 @@ pub async fn delete_stream_data_by_time_range(
     // we need check the date is hour or day, user can't delete data with minute and second
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let needs_whole_days = delete_needs_whole_days(stream_type, settings.as_deref(), &time_range);
-    // from_timestamp_micros rejects values outside the readable range instead of overflowing.
-    let start_time = DateTime::from_timestamp_micros(time_range.start)
-        .ok_or_else(|| infra::errors::Error::Message("Start time is out of range".to_string()))?;
-    let end_time = DateTime::from_timestamp_micros(time_range.end)
-        .ok_or_else(|| infra::errors::Error::Message("End time is out of range".to_string()))?;
+    let to_utc = |micros: i64| {
+        micros
+            .checked_mul(1000)
+            .map(|nanos| Utc.timestamp_nanos(nanos))
+            .ok_or_else(|| {
+                infra::errors::Error::Message("Start or end time is out of range".to_string())
+            })
+    };
+    let start_time = to_utc(time_range.start)?;
+    let end_time = to_utc(time_range.end)?;
     let (start_time, end_time) = if needs_whole_days {
         if start_time.hour() != 0 || start_time.minute() != 0 || start_time.second() != 0 {
             return Err(infra::errors::Error::Message(
@@ -2222,18 +2227,18 @@ mod tests {
 
     #[tokio::test]
     async fn test_delete_stream_data_by_time_range_rejects_out_of_range_time() {
-        let err = delete_stream_data_by_time_range(
-            "customer_org",
-            StreamType::Logs,
-            "some_stream",
-            TimeRange {
-                start: i64::MIN,
-                end: i64::MIN,
-            },
-        )
-        .await
-        .expect_err("out-of-range times must be rejected, not panic");
-        assert!(err.to_string().contains("out of range"));
+        // the second value is 2026-12-01 sent in nanoseconds
+        for time in [i64::MIN, 1_796_083_200_000_000_000] {
+            let err = delete_stream_data_by_time_range(
+                "customer_org",
+                StreamType::Logs,
+                "some_stream",
+                TimeRange::new(time, time),
+            )
+            .await
+            .expect_err("out-of-range times must be rejected");
+            assert!(err.to_string().contains("out of range"), "{time}: {err}");
+        }
     }
 
     async fn create_settings_test_stream(name: &str, fields: &[&str]) {

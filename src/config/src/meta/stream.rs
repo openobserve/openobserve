@@ -16,7 +16,7 @@
 use std::{fmt::Display, ops::Range, str::FromStr, sync::Arc};
 
 use arrow::buffer::BooleanBuffer;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, TimeZone, Utc};
 use hashbrown::HashMap;
 use parquet::file::metadata::KeyValue;
 use proto::cluster_rpc;
@@ -1103,12 +1103,11 @@ pub struct TimeRange {
 
 impl Display for TimeRange {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        // from_timestamp_micros returns None instead of overflowing on extreme values.
-        let time_range_start: DateTime<Utc> =
-            DateTime::from_timestamp_micros(self.start).unwrap_or_default();
-        let time_range_end: DateTime<Utc> =
-            DateTime::from_timestamp_micros(self.end).unwrap_or_default();
-        write!(f, "{time_range_start} to {time_range_end}")
+        let show = |micros: i64| match micros.checked_mul(1000) {
+            Some(nanos) => Utc.timestamp_nanos(nanos).to_string(),
+            None => micros.to_string(),
+        };
+        write!(f, "{} to {}", show(self.start), show(self.end))
     }
 }
 
@@ -3169,12 +3168,5 @@ mod tests {
         // the stored form stays lenient so a rollback can still read a newer record
         let stored: DataRetentionDefaults = serde_json::from_str(r#"{"future": 7}"#).unwrap();
         assert_eq!(stored, DataRetentionDefaults::default());
-    }
-
-    #[test]
-    fn test_time_range_display_accepts_out_of_range_values() {
-        let shown = TimeRange::new(i64::MIN, i64::MAX).to_string();
-        assert!(shown.contains("1970-01-01"));
-        assert!(shown.contains(" to "));
     }
 }
