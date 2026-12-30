@@ -694,6 +694,14 @@ pub async fn remote_write(
             has_uds,
         )
         .await?;
+        ingest::rehash_text_columns(
+            json_data
+                .iter_mut()
+                .filter(|(_, _, known_hash)| known_hash.is_none())
+                .map(|(record, ..)| record),
+            &metric_schema_map[&stream_name],
+            PENDING_REHASH_EXCLUDED,
+        );
 
         let alerts =
             stream_alerts_map.get(&cache_stream_key(org_id, StreamType::Metrics, &stream_name));
@@ -878,6 +886,8 @@ const WRITE_ENDPOINT: &str = "/prometheus/api/v1/write";
 
 // fallback hash exclusions: an exemplar row hashes as its series, whatever its `exemplars` holds
 const PENDING_HASH_EXCLUDED: &[&str] = &[VALUE_LABEL, EXEMPLARS_LABEL];
+// a rehashed row already holds the first hash, which is no label
+const PENDING_REHASH_EXCLUDED: &[&str] = &[VALUE_LABEL, EXEMPLARS_LABEL, HASH_LABEL];
 
 fn normalize_series_time_range(start: i64, end: i64) -> (i64, i64) {
     let end = if end <= 0 { now_micros() } else { end };

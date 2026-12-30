@@ -23,7 +23,7 @@ use config::{
     get_config,
     meta::{
         alerts::alert,
-        promql::VALUE_LABEL,
+        promql::{HASH_LABEL, VALUE_LABEL},
         self_reporting::{
             error::{ErrorData, ErrorSource, PipelineError},
             usage::{RequestStats, UsageType},
@@ -358,6 +358,34 @@ pub(super) async fn resolve_batch_schema<T>(
         .with_metadata(HashMap::new());
     let schema_key = schema.hash_key();
     Ok((Arc::new(schema), schema_key))
+}
+
+/// Rehashes the records holding a number or boolean that `schema` stores as text.
+/// A number in a numeric column is no PromQL label and can change per sample, so it stays unhashed.
+pub(super) fn rehash_text_columns<'a>(
+    records: impl IntoIterator<Item = &'a mut json::Map<String, json::Value>>,
+    schema: &SchemaCache,
+    excluded: &[&str],
+) {
+    let stored_as_text = |key: &str, value: &json::Value| {
+        (value.is_number() || value.is_boolean())
+            && schema
+                .field_with_name(key)
+                .is_some_and(|field| field.data_type() == &DataType::Utf8)
+    };
+    for record in records {
+        if !record.iter().any(|(key, value)| stored_as_text(key, value)) {
+            continue;
+        }
+        let mut labels = record.clone();
+        for (key, value) in labels.iter_mut() {
+            if stored_as_text(key, value) {
+                *value = json::Value::String(value.to_string());
+            }
+        }
+        let hash = super::signature_without_labels(&labels, excluded);
+        record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
+    }
 }
 
 /// Buffers one stream's records into write partitions, running its realtime alerts on each first.
@@ -758,14 +786,14 @@ mod tests {
                 Pipeline, PipelineKind,
                 components::{Edge, FunctionParams, Node, NodeData, PipelineSource},
             },
-            promql::{HASH_LABEL, NAME_LABEL, VALUE_LABEL},
+            promql::{METRICS_HASH_EXCLUDED_LABELS, NAME_LABEL},
             stream::StreamParams,
         },
     };
     use datafusion::arrow::datatypes::Field;
 
     use super::*;
-    use crate::ingestion::get_write_partition_key;
+    use crate::{ingestion::get_write_partition_key, metrics::signature_without_labels};
 
     /// Each destination's rows as (value, side) pairs.
     type ValueSides<T> = HashMap<String, Vec<(i64, T)>>;
@@ -1268,5 +1296,42 @@ mod tests {
                 error_source: ErrorSource::Pipeline(expected),
             }
         );
+    }
+
+    #[test]
+    fn test_rehash_reads_a_number_as_a_label_only_in_a_text_column() {
+        let schema = SchemaCache::new(Schema::new(vec![
+            Field::new("code", DataType::Utf8, true),
+            Field::new("cached", DataType::Utf8, true),
+            Field::new("elapsed", DataType::Float64, true),
+        ]));
+        let hash = |record: json::Value| {
+            let mut record = into_record(record);
+            let hash = signature_without_labels(&record, METRICS_HASH_EXCLUDED_LABELS);
+            record.insert(HASH_LABEL.to_string(), hash.into());
+            rehash_text_columns([&mut record], &schema, METRICS_HASH_EXCLUDED_LABELS);
+            record[HASH_LABEL].as_u64().unwrap()
+        };
+        let text = hash(json::json!({"code": "200", "cached": "true", "elapsed": 1.5}));
+        for (record, same_series) in [
+            (
+                json::json!({"code": 200, "cached": true, "elapsed": 1.5}),
+                true,
+            ),
+            (
+                json::json!({"code": 200, "cached": true, "elapsed": 2.5}),
+                true,
+            ),
+            (
+                json::json!({"code": 500, "cached": true, "elapsed": 1.5}),
+                false,
+            ),
+            (
+                json::json!({"code": 200, "cached": false, "elapsed": 1.5}),
+                false,
+            ),
+        ] {
+            assert_eq!(hash(record.clone()) == text, same_series, "{record}");
+        }
     }
 }

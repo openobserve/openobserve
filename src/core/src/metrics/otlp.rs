@@ -661,6 +661,11 @@ pub async fn handle_otlp_request(
             has_uds,
         )
         .await?;
+        ingest::rehash_text_columns(
+            json_data.iter_mut().map(|(record, _)| record),
+            &metric_schema_map[&local_metric_name],
+            METRICS_HASH_EXCLUDED_LABELS,
+        );
 
         let alerts = stream_alerts_map.get(&cache_stream_key(
             org_id,
