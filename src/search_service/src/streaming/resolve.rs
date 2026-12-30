@@ -26,6 +26,7 @@ use config::{
 
 use super::apply_range_warning;
 use crate::{
+    cluster::leader_timeout,
     input::{SearchInput, SearchMode, check_window},
     query_range::apply_range_limit,
     raw_streams::resolve_input,
@@ -49,6 +50,9 @@ impl ResolvedSearch {
     /// Resolves `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         check_window((input.req.query.start_time, input.req.query.end_time))?;
+        // Refused here because the plan clears a refreshed cache and cached rows skip the leader.
+        let default_timeout = get_config().limit.query_timeout as i64;
+        input.req.timeout = leader_timeout(input.req.timeout, default_timeout)?;
 
         // The histogram interval follows the window, so the max query range cuts it first; SQL
         // that does not parse skips the cut and fails in `resolve_sql`.
@@ -175,6 +179,15 @@ mod tests {
             assert_eq!(err.http_status(), 400);
             assert!(err.to_string().contains("out of range"), "{err}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_timeout_out_of_range_is_refused_before_the_cache_is_used() {
+        let req = Request::new("SELECT * FROM logs", 1, 2).with_timeout(1 << 32);
+        let mut input = SearchInput::new("t", "org", StreamType::Logs, req);
+        let err = ResolvedSearch::resolve(&mut input).await.err().unwrap();
+        assert_eq!(err.http_status(), 400);
+        assert!(err.to_string().contains("timeout"), "{err}");
     }
 
     #[test]

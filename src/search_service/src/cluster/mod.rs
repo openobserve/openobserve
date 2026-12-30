@@ -123,8 +123,8 @@ impl ClusterScope {
     }
 }
 
-/// The seconds a leader search may run: the requested ones, or the default when none are. [pure]
-fn leader_timeout(requested: i64, default: i64) -> Result<i64, Error> {
+/// The seconds a leader search may run: the requested ones, or the default when none are.
+pub(crate) fn leader_timeout(requested: i64, default: i64) -> Result<i64, Error> {
     match requested {
         ..=0 => Ok(default),
         1..=MAX_TIMEOUT_SECS => Ok(requested),

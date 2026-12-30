@@ -669,21 +669,20 @@ pub fn check_times(
             .map(drop)
             .map_err(|e| DryRunError::InvalidSchedule(e.to_string()))
     };
-    let period = alert.trigger_condition.period.checked_mul(MINUTE_MICROS);
-    if !period.is_some_and(|period| micros_to_datetime(period).is_ok()) {
+    let period = alert.trigger_condition.period;
+    if period.checked_mul(MINUTE_MICROS).is_none() {
         return Err(DryRunError::InvalidSchedule(
             "period is out of range".to_string(),
         ));
     }
     let window = window_minutes(alert) * MINUTE_MICROS;
-    let given = match schedule {
-        Schedule::Times(times) => times.clone(),
-        Schedule::Range { start, end, .. } => start.iter().chain(end).copied().collect(),
-    };
-    given.into_iter().try_for_each(check_time)?;
     let mut times = match schedule {
-        Schedule::Times(times) => times.clone(),
+        Schedule::Times(times) => {
+            times.iter().copied().try_for_each(check_time)?;
+            times.clone()
+        }
         Schedule::Range { start, end, step } => {
+            start.iter().chain(end).copied().try_for_each(check_time)?;
             let end = end.unwrap_or(now);
             let start = start.unwrap_or(end - DAY_MICROS);
             if start > end {
@@ -701,7 +700,7 @@ pub fn check_times(
         times.drain(..times.len() - MAX_CHECKS);
     }
     if let Some(first) = times.first() {
-        check_time(first - window)?;
+        check_time(first.saturating_sub(window))?;
     }
     Ok((times, truncated))
 }
@@ -1963,16 +1962,20 @@ mod tests {
         }
         refused(&Alert::default(), &range(Some(i64::MIN), None));
 
+        let limit = i64::MAX / 1000;
         let mut long = Alert::default();
         long.trigger_condition.period = i64::MIN;
         refused(&long, &Schedule::Times(vec![T0]));
-        long.trigger_condition.period = i64::MAX;
-        refused(&long, &Schedule::Times(vec![T0]));
+        for period in [i64::MAX, i64::MAX / MINUTE_MICROS] {
+            long.trigger_condition.period = period;
+            for time in [T0, -limit] {
+                refused(&long, &Schedule::Times(vec![time]));
+            }
+        }
         long.is_real_time = true;
         refused(&as_scheduled(&long), &Schedule::Times(vec![T0]));
 
         // The furthest times accepted can be evaluated.
-        let limit = i64::MAX / 1000;
         let schedule = Schedule::Times(vec![MIN - limit, limit]);
         let (times, _) = check_times(&Alert::default(), &schedule, T0).unwrap();
         let results = times.into_iter().map(|t| (t, count(0, 1.0))).collect();

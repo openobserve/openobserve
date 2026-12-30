@@ -998,9 +998,10 @@ fn day_partitions((time_start, time_end): (i64, i64), by_day: bool) -> Vec<(i64,
     let mut partitions = Vec::new();
     let mut start = time_start;
     while start < time_end {
-        let end = end_of_the_day(start).min(time_end);
+        // The lookup excludes the end, so a day ends where the next one starts.
+        let end = end_of_the_day(start).saturating_add(1).min(time_end);
         partitions.push((start, end));
-        start = end.saturating_add(1);
+        start = end;
     }
     partitions
 }
@@ -1690,7 +1691,7 @@ mod tests {
         let days = DAY_MICRO_SECS;
         assert_eq!(
             day_partitions((DAY + 5, DAY + days + 7), true),
-            [(DAY + 5, DAY + days - 1), (DAY + days, DAY + days + 7)]
+            [(DAY + 5, DAY + days), (DAY + days, DAY + days + 7)]
         );
         for (range, by_day, count) in [
             ((DAY + 5, DAY + days + 7), false, 1),
@@ -1703,7 +1704,7 @@ mod tests {
             let parts = day_partitions(range, by_day);
             assert_eq!(parts.len(), count, "{range:?}");
             assert_eq!((parts[0].0, parts[count - 1].1), range);
-            assert!(parts.windows(2).all(|w| w[0].1 + 1 == w[1].0), "{range:?}");
+            assert!(parts.windows(2).all(|w| w[0].1 == w[1].0), "{range:?}");
         }
     }
 
