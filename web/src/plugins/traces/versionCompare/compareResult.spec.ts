@@ -13,7 +13,6 @@ const kpi = (traceCount: number, errorCount: number, totalCost: number) => ({
   errorCount,
   totalTokens: traceCount * 100,
   totalCost,
-  p95DurationMicros: 0,
 });
 const disjointWin = {
   mode: "sinceRollout" as const,

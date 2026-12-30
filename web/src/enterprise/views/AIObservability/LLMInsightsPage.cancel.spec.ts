@@ -36,6 +36,7 @@ const KINDS = {
   filterCheck: /LIMIT 1$/,
   watch: /AS (msg|sessions)/,
   filterTraces: /^SELECT DISTINCT trace_id/,
+  taskDuration: /as trace_p50/,
   strip: /as request_count/,
   counts: /^SELECT approx_distinct\(trace_id\) as trace_count/,
   agentUsage: /as agent_tokens/,
@@ -51,6 +52,8 @@ const net = vi.hoisted(() => ({
   round: 0,
   hold: new Set<string>(),
   fail: "",
+  /** Whether the counts find agent runs; without them the task duration has a query of its own. */
+  runs: true,
   /** The kinds whose answers have no rows. */
   empty: [] as string[],
   /** The kind whose first rows land at once while the end of its answer waits. */
@@ -122,6 +125,8 @@ vi.mock("@/composables/useStreamingSearch", () => ({
             trace_id: `t-${asked.filter}`,
             llm_tokens: n,
             p95_duration: n * 1000,
+            ...{ ttft_p50: n / 1000, ttft_p95: n / 100, trace_p50: n * 1000, trace_p95: n * 9000 },
+            ...(net.runs ? { run_p50: n * 1000, run_p95: n * 9000 } : {}),
             message: String(n),
             described: 1,
             operation: "chat",
@@ -138,9 +143,11 @@ vi.mock("@/composables/useStreamingSearch", () => ({
           },
         };
         const hits = net.empty.includes(kind) ? [] : [hit];
-        const results = { hits, ...(isPartial(asked) ? { is_partial: true } : {}) };
+        // Counts cut short cannot say that there is no agent run, so the traces would not be asked.
+        const isCut = isPartial(asked) && (net.runs || kind !== "counts");
+        const results = { hits, ...(isCut ? { is_partial: true } : {}) };
         // The server marks the answer in its metadata, which comes before the rows.
-        if (isPartial(asked)) {
+        if (isCut) {
           const marked = {
             type: "search_response_metadata",
             content: { results: { is_partial: true } },
@@ -232,7 +239,11 @@ vi.mock("@/composables/useStreams", () => ({
       getStreams: async () => ({ list: [{ name: "default", stats: STATS }] }),
       getStream: () =>
         new Promise((resolve) => {
-          const fields = ["gen_ai_response_model", "tenant_id", "trace_id", "status_message"];
+          const fields = [
+            ...["gen_ai_response_model", "tenant_id", "trace_id", "status_message"],
+            ...["gen_ai_response_time_to_first_chunk", "gen_ai_root_agent_name"],
+            "gen_ai_agent_name",
+          ];
           const land = () => resolve({ schema: fields.map((name) => ({ name, type: "Utf8" })) });
           deliver(kind, { ...NOBODY, round: net.round }, land, land);
         }),
@@ -371,15 +382,28 @@ const inChart = (id: string) => () => {
   return n && { n: Number(n), open: () => chart.vm.$emit("chart-click", {}) };
 };
 const tile = (id: string) => page.find(`[data-test="llm-insights-kpi-${id}"]`);
+const inTile = (id: string) => {
+  const value = tile(id).exists() && tile(id).find('[data-test="llm-insights-kpi-value"]');
+  const [n] = (value && value.exists() && /\d+/.exec(value.text())) || [];
+  return n === undefined ? undefined : Number(n);
+};
 
 /** What each region of the page shows: the number of its answer, and the click that drills into it. */
 const REGIONS: Record<string, () => { n: number; open: () => unknown } | undefined> = {
   strip: () => {
     if (!tile("traces").exists() || page.find('[data-test="llm-insights-not-run"]').exists())
       return undefined;
-    const [n, tokens] = ["traces", "tokens"].map((id) => Number(/\d+/.exec(tile(id).text())?.[0]));
-    expect(tokens).toBe(n);
+    const [n, tokens, ttft] = ["traces", "tokens", "ttft"].map(inTile) as number[];
+    expect([tokens, ttft]).toEqual([n, n]);
+    // Never the duration of another load beside these totals.
+    expect([n, undefined]).toContain(inTile("task-duration"));
     return { n, open: () => tile("traces").trigger("click") };
+  },
+  taskDuration: () => {
+    const n = inTile("task-duration");
+    if (n === undefined || page.find('[data-test="llm-insights-not-run"]').exists())
+      return undefined;
+    return { n, open: () => tile("task-duration").trigger("click") };
   },
   topErrors: inTable(LLMTopErrorsTable, "message"),
   failingTools: inTable(LLMFailingToolsTable, "tool"),
@@ -389,6 +413,8 @@ const REGIONS: Record<string, () => { n: number; open: () => unknown } | undefin
   costTrend: inChart("cost-trend"),
 };
 const CHARTS = ["chart", "costTrend"];
+// Tiles of the strip: one warning speaks for both.
+const TILES = ["strip", "taskDuration"];
 // Ask for themselves, once for each load.
 const PANELS = ["attribution", "failingTools", "topErrors"];
 
@@ -399,6 +425,7 @@ const waitsForUsage = () => {
 };
 /** What each region should show: the answer to its last request, unless Cancel stopped that or it no longer fits. */
 function expected(region: string): Asked | undefined {
+  if (region === "taskDuration" && net.runs) return expected("strip");
   const landed = net.landed[region] ?? [];
   if (region !== "strip") {
     const last = landed.at(-1);
@@ -443,9 +470,11 @@ async function checkRegion(region: string, asked: Asked | undefined) {
 
 async function checkPage(want: Record<string, Asked | undefined>) {
   for (const region of Object.keys(REGIONS)) await checkRegion(region, want[region]);
+  if (want.strip && !want.taskDuration && !isLoading())
+    expect(tile("task-duration").text()).toContain("taskDurationNotLoaded");
   // A chip for each region that shows a partial answer, and no other.
   const warned = Object.entries(want).filter(
-    ([region, a]) => !CHARTS.includes(region) && a && isPartial(a),
+    ([region, a]) => ![...CHARTS, "taskDuration"].includes(region) && a && isPartial(a),
   );
   const chips = page
     .findAll('[data-test="llm-partial-chip"]')
@@ -454,8 +483,10 @@ async function checkPage(want: Record<string, Asked | undefined>) {
 }
 
 /** The answer behind the number a region shows. */
-const answerOf = (region: string, n?: number) =>
-  n === undefined ? undefined : net.landed[region]?.find((asked) => asked.n === Math.abs(n));
+const answerOf = (region: string, n?: number) => {
+  const answers = TILES.includes(region) ? net.asked : net.landed[region];
+  return n === undefined ? undefined : answers?.find((asked) => asked.n === Math.abs(n));
+};
 /** What the Release watch card compares: a request of its own per version, over the first day of each. */
 const watched = () => {
   const card = page.findComponent(ReleaseWatchCard);
@@ -470,7 +501,7 @@ function checkFits() {
   for (const [region, read] of Object.entries(REGIONS)) {
     const n = read()?.n;
     if (n === undefined) continue;
-    const asked = region === "strip" ? net.asked.find((a) => a.n === n) : answerOf(region, n);
+    const asked = answerOf(region, n);
     expect([region, asked, isPicked(asked)]).toEqual([region, asked, true]);
   }
   // The table keeps the rows of its last load on screen while the next one runs.
@@ -705,6 +736,12 @@ describe("LLMInsightsPage — Cancel", () => {
     queryClient.clear();
     await open();
   }
+  /** Opens a stream without agent runs, whose traces are timed after its totals. */
+  async function openWithoutRuns() {
+    net.runs = false;
+    await reopen();
+    expect(net.sent.taskDuration).toHaveLength(1);
+  }
   beforeEach(async () => {
     config.isEnterprise = "true";
     vi.useFakeTimers();
@@ -715,7 +752,7 @@ describe("LLMInsightsPage — Cancel", () => {
     useAiDateRange().state.value = { ...DEFAULT_AI_DATE_STATE, relativeTimePeriod: "1h" };
     picked = { agent: "alpha", filter: "", hour: null };
     Object.assign(net, { asked: [], requests: [], round: 0, held: [], sent: {}, landed: {} });
-    Object.assign(net, { fail: "", split: "", cut: "", empty: [], dims: [] });
+    Object.assign(net, { fail: "", split: "", cut: "", empty: [], dims: [], runs: true });
     net.stopped.clear();
     state.zoConfig = {};
     net.hold.clear();
@@ -742,6 +779,7 @@ describe("LLMInsightsPage — Cancel", () => {
   it.each(CASES)(
     "after %s and a refresh, Cancel drops a late %s answer (%s)",
     async (change, request, order) => {
+      if (request === "taskDuration") await openWithoutRuns();
       if (order === "held") net.hold.add(request);
       await CHANGES[change]();
       if (order === "landed") expect(isLoading()).toBe(false);
@@ -809,6 +847,7 @@ describe("LLMInsightsPage — Cancel", () => {
   it.each(TRIP_CASES)(
     "from one %s to a second and on to %s, Cancel shows nothing of another view (%s held)",
     async (kind, last, request) => {
+      if (request === "taskDuration") await openWithoutRuns();
       net.hold.add(request);
       await TRIPS[kind].B();
       checkFits();
@@ -826,10 +865,7 @@ describe("LLMInsightsPage — Cancel", () => {
       if (isCancelled) expect(net.requests).toEqual(sent);
       expect(isLoading()).toBe(false);
       checkFits();
-      const shown = everyRegion((region) => {
-        const n = REGIONS[region]()?.n;
-        return region === "strip" ? net.asked.find((a) => a.n === n) : answerOf(region, n);
-      });
+      const shown = everyRegion((region) => answerOf(region, REGIONS[region]()?.n));
       await checkPage(shown);
       const cancelled = page.find('[data-test="llm-insights-cancelled"]').exists();
       expect(cancelled).toBe(!shown.strip);
@@ -919,6 +955,7 @@ describe("LLMInsightsPage — Cancel", () => {
   it.each(Object.keys(KINDS).filter((kind) => !kind.startsWith("filter")))(
     "leaves nothing pending when the %s query fails, and recovers on the next refresh",
     async (kind) => {
+      if (kind === "taskDuration") await openWithoutRuns();
       net.fail = kind;
       await refresh();
       expect(isLoading()).toBe(false);

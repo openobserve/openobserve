@@ -45,7 +45,6 @@ const mockKpi = ref({
   errorCount: 0,
   totalTokens: 0,
   totalCost: 0,
-  p95DurationMicros: 0,
 });
 const mockSparklines = ref({
   cost: [],
@@ -53,21 +52,22 @@ const mockSparklines = ref({
   traces: [],
   p95Micros: [],
   errorRate: [],
+  ttftMicros: [],
 });
 const mockLoading = ref(false);
-const mockP95Loading = ref(false);
 const mockError = ref<string | null>(null);
 const mockAvailableStreams = ref<string[]>([]);
 const mockStreamsLoaded = ref(false);
 
-vi.mock("./composables/useLLMInsights", () => ({
+vi.mock("./composables/useLLMInsights", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./composables/useLLMInsights")>()),
   useLLMInsights: () => ({
     kpi: mockKpi,
     sparklines: mockSparklines,
     loading: mockLoading,
-    p95Loading: mockP95Loading,
+    taskDurationLoading: ref(false),
     view: ref(null),
-    p95Unavailable: ref(false),
+    taskDurationGap: ref(null),
     partialReasons: ref(null),
     error: mockError,
     lastRunAt: ref(null),
@@ -227,7 +227,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearInsightsCaches();
   mockLoading.value = false;
-  mockP95Loading.value = false;
   mockError.value = null;
   mockAvailableStreams.value = [];
   mockStreamsLoaded.value = false;
@@ -379,6 +378,7 @@ describe("LLMInsightsDashboard — compare mode surfaces", () => {
       traces: [1, 1, 1, 1],
       p95Micros: [100, 200, 300, 400],
       errorRate: [0, 0, 0, 0],
+      ttftMicros: [],
     };
     const wrapper = mountDashboard();
     await flushPromises();
