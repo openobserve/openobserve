@@ -57,6 +57,9 @@ const freshWarm = async () => {
   return (await import("./useWarmSharedPanelCode")).warmSharedPanelCode;
 };
 
+// Without it a warm-up waits only for the idle moment, which these tests control.
+Reflect.deleteProperty(globalThis, "PerformanceObserver");
+
 describe("warmSharedPanelCode", () => {
   let idle: ((...a: any[]) => void) | undefined;
   const ric = vi.fn((cb: any) => {
@@ -93,6 +96,21 @@ describe("warmSharedPanelCode", () => {
     expect([...fetched].sort()).toEqual([...OTHERS].sort());
     // Metrics cards need the echarts chart renderer at once after a click from Home.
     expect(loads.echarts).toBe(1);
+  });
+
+  it("waits for the page's own downloads, although the browser is idle", async () => {
+    vi.stubGlobal(
+      "PerformanceObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.useFakeTimers();
+    (await freshWarm())();
+    expect(ric).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(ric).toHaveBeenCalledTimes(1);
   });
 
   it("runs once per app session", async () => {

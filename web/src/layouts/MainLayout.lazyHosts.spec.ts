@@ -19,6 +19,7 @@ import { defineComponent, h, reactive } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
+import { closeLockedPanel, openLockedPanel } from "@/components/ai-assistant/shell/shellHelpers";
 import { setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 import type { AssistantRuntime } from "@/composables/assistant/runtime";
 
@@ -35,15 +36,22 @@ const StubDiv = defineComponent({ setup: () => () => h("div") });
 const tagged = (test: string) =>
   defineComponent({ setup: () => () => h("div", { "data-test": test }) });
 
+const headerStub = defineComponent({
+  name: "AppHeader",
+  emits: ["warmUpAssistant"],
+  setup: () => () => h("div"),
+});
+
 const fakeShell = reactive({
   placement: { kind: "hidden" },
-  windows: [] as unknown[],
+  windows: [] as { sid: string; state: "open" | "minimised" }[],
+  trayOrder: [] as string[],
 });
 const fakeRuntime = {
   store: {
     state: { shell: fakeShell },
     anyContainerVisible: () =>
-      fakeShell.placement.kind !== "hidden" || fakeShell.windows.length > 0,
+      fakeShell.placement.kind !== "hidden" || fakeShell.windows.some((w) => w.state === "open"),
   },
 } as unknown as AssistantRuntime;
 
@@ -63,7 +71,7 @@ const mountAt = async (path: string) => {
     global: {
       plugins: [store, i18n, router],
       stubs: {
-        AppHeader: StubDiv,
+        AppHeader: headerStub,
         ONavbar: StubDiv,
         AssistantSidebarHost: tagged("assistant-sidebar-host"),
         AssistantWindowLayer: tagged("assistant-window-layer"),
@@ -89,6 +97,9 @@ const mountAt = async (path: string) => {
 const hostShown = () => !!wrapper?.find('[data-test="assistant-sidebar-host"]').exists();
 const layerShown = () => !!wrapper?.find('[data-test="assistant-window-layer"]').exists();
 
+// Without it a warm-up waits only for the idle moment, which these tests control.
+Reflect.deleteProperty(globalThis, "PerformanceObserver");
+
 describe("MainLayout — assistant hosts wait for idle", () => {
   beforeEach(() => {
     idle = null;
@@ -98,6 +109,8 @@ describe("MainLayout — assistant hosts wait for idle", () => {
     };
     fakeShell.placement = { kind: "hidden" };
     fakeShell.windows = [];
+    fakeShell.trayOrder = [];
+    closeLockedPanel();
   });
 
   afterEach(() => {
@@ -116,6 +129,26 @@ describe("MainLayout — assistant hosts wait for idle", () => {
     await flushPromises();
     expect(hostShown()).toBe(true);
     expect(layerShown()).toBe(true);
+  });
+
+  it("waits for the page's own downloads, although the browser is idle", async () => {
+    vi.stubGlobal(
+      "PerformanceObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      await mountAt("/logs");
+      expect(idle).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(idle).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("falls back to a timer when the browser has no idle callback", async () => {
@@ -144,7 +177,7 @@ describe("MainLayout — assistant hosts wait for idle", () => {
 
   it("mounts at once when the runtime is built after the layout and has a chat open", async () => {
     await mountAt("/logs");
-    fakeShell.windows = [{ sid: "s1" }];
+    fakeShell.windows = [{ sid: "s1", state: "open" }];
     setRuntimeHandle(fakeRuntime);
     await flushPromises();
     expect(layerShown()).toBe(true);
@@ -169,6 +202,54 @@ describe("MainLayout — assistant hosts wait for idle", () => {
     await router.push("/logs?assistant=explain&object=alert&ref=a1");
     await flushPromises();
     expect(hostShown()).toBe(true);
+  });
+
+  it("mounts at once when a door opens the locked panel, which says why the user cannot chat", async () => {
+    setRuntimeHandle(fakeRuntime);
+    await mountAt("/logs");
+    expect(hostShown()).toBe(false);
+    openLockedPanel(null);
+    await flushPromises();
+    expect(hostShown()).toBe(true);
+  });
+
+  it("mounts at once after a reload that restores only minimised chats", async () => {
+    fakeShell.windows = [{ sid: "s1", state: "minimised" }];
+    fakeShell.trayOrder = ["s1"];
+    setRuntimeHandle(fakeRuntime);
+    await mountAt("/logs");
+    expect(layerShown()).toBe(true);
+  });
+
+  it("mounts ahead of the click when the user reaches for the header button", async () => {
+    const { layout } = await mountAt("/logs");
+    expect(hostShown()).toBe(false);
+    layout.findComponent(headerStub).vm.$emit("warmUpAssistant");
+    await flushPromises();
+    expect(hostShown()).toBe(true);
+  });
+
+  it("starts no warm-up after the layout is gone", async () => {
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "PerformanceObserver",
+      class {
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      await mountAt("/logs");
+      wrapper!.unmount();
+      wrapper = undefined;
+      expect(disconnect).toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(idle).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps the hosts mounted after the assistant closes", async () => {

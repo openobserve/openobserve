@@ -43,6 +43,7 @@ import { raw } from "@/types/i18n";
 import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
 import { captureInviteProof } from "@/utils/inviteProof";
+import { whenPageQuiet } from "@/utils/whenPageQuiet";
 import { loadAICardContent } from "@/components/ingestion/ai/content";
 
 installFetchLicenseReceiver();
@@ -281,13 +282,13 @@ Promise.allSettled([loadLocaleMessages(activeLocale)]).finally(() => {
   app.mount("#app");
   warmLocaleSections();
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
-  const startReo = () => {
-    void reoInit();
-    // Folder pickers and detections share the card logos and js-yaml; fetch them now, not on the first click.
-    loadAICardContent().catch(() => {});
-  };
+  const startReo = () => void reoInit();
   if (/\/cb\/?$/.test(window.location.pathname)) startReo();
   else if (typeof requestIdleCallback !== "undefined")
     requestIdleCallback(startReo, { timeout: 5000 });
   else setTimeout(startReo, 0);
+  // Folder pickers and detections share the card logos and js-yaml; fetch them early, not on the first click.
+  whenPageQuiet(() => {
+    loadAICardContent().catch(() => {});
+  });
 });
