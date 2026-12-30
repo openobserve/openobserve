@@ -437,7 +437,21 @@ pub async fn handle_otlp_request(
                         || stored_as_counter(metric, metric_schema_map.get(&stream_name)))
                         && described_streams.insert(stream_name.clone())
                     {
-                        store_metadata(org_id, &stream_name, prom_meta.clone()).await;
+                        log::info!(
+                            "Metadata for stream {org_id}/metrics/{stream_name} needs to be updated"
+                        );
+                        if let Err(e) = ::schema::update_stream_metadata(
+                            org_id,
+                            &stream_name,
+                            StreamType::Metrics,
+                            prom_meta.clone(),
+                        )
+                        .await
+                        {
+                            log::error!(
+                                "Failed to set metadata for metric: {org_id}/{stream_name} with error: {e}"
+                            );
+                        }
                     }
                 }
 
@@ -900,15 +914,6 @@ async fn load_stream_lookups(
         need_all_values,
     )
     .await;
-}
-
-async fn store_metadata(org_id: &str, stream_name: &str, metadata: HashMap<String, String>) {
-    log::info!("Metadata for stream {org_id}/metrics/{stream_name} needs to be updated");
-    if let Err(e) =
-        ::schema::update_stream_metadata(org_id, stream_name, StreamType::Metrics, metadata).await
-    {
-        log::error!("Failed to set metadata for metric: {org_id}/{stream_name} with error: {e}");
-    }
 }
 
 /// Whether a sum that can go down is still stored as a counter and needs its type corrected.

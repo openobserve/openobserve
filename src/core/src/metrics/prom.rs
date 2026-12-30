@@ -210,25 +210,52 @@ pub async fn remote_write(
             continue;
         }
         let metric_type: MetricType = item.r#type().into();
-        let mut metadata = Metadata {
-            metric_family_name: item.metric_family_name.clone(),
+        let is_family = metric_type.is_family();
+        let metadata = Metadata {
+            // a member stream is matched to its family by name, so both carry the stream spelling
+            metric_family_name: if is_family {
+                metric_name.clone()
+            } else {
+                item.metric_family_name.clone()
+            },
             metric_type,
             help: item.help.clone(),
             unit: item.unit.clone(),
         };
-        if metric_type.is_family() {
-            // a member stream is matched to its family by name, so both carry the stream spelling
-            metadata.metric_family_name = metric_name.clone();
-            for stream_name in undescribed_streams(org_id, &metric_name).await {
-                store_metadata(org_id, &stream_name, &metadata).await;
-            }
-            continue;
-        }
-        let schema = infra::schema::get(org_id, &metric_name, StreamType::Metrics)
+        let streams = if is_family {
+            family_streams(&metric_name).to_vec()
+        } else {
+            vec![metric_name]
+        };
+        for stream_name in streams {
+            // from the cache: a family lacks some streams for good, and each miss would read the DB
+            let schema = infra::schema::get_stream_schema_from_cache(
+                org_id,
+                &stream_name,
+                StreamType::Metrics,
+            )
             .await
-            .unwrap_or_else(|_| Schema::empty());
-        if !schema.metadata().contains_key(METADATA_LABEL) {
-            store_metadata(org_id, &metric_name, &metadata).await;
+            .unwrap_or_else(Schema::empty);
+            let has_no_rows = schema.fields().is_empty();
+            if schema.metadata().contains_key(METADATA_LABEL) || (is_family && has_no_rows) {
+                continue;
+            }
+            let mut extra_metadata: HashMap<String, String> = HashMap::new();
+            extra_metadata.insert(
+                METADATA_LABEL.to_string(),
+                json::to_string(&metadata).unwrap(),
+            );
+            log::info!("Metadata for stream {org_id}/metrics/{stream_name} needs to be updated");
+            if let Err(e) = ::schema::update_stream_metadata(
+                org_id,
+                &stream_name,
+                StreamType::Metrics,
+                extra_metadata,
+            )
+            .await
+            {
+                log::error!("Error updating metadata for stream: {org_id}/{stream_name}, err: {e}");
+            }
         }
     }
 
@@ -831,7 +858,7 @@ pub async fn get_metadata(
 /// The streams whose stored metadata describes `metric`, its own first; `metric` when none does.
 pub async fn metadata_streams(org_id: &str, metric: &str) -> Vec<String> {
     let mut streams = vec![];
-    for stream in std::iter::once(metric.to_string()).chain(member_streams(metric)) {
+    for stream in family_streams(metric) {
         let schema =
             infra::schema::get_stream_schema_from_cache(org_id, &stream, StreamType::Metrics).await;
         let metadata = schema.and_then(|schema| super::get_prom_metadata_from_schema(&schema));
@@ -863,51 +890,19 @@ fn metadata_by_metric(
         metrics.entry(metric).or_insert(metadata);
     }
     // a member described before its family was is listed under the family only
-    let members: Vec<String> = metrics
+    let members: HashSet<String> = metrics
         .iter()
         .filter(|(_, metadata)| metadata.metric_type.is_family())
-        .flat_map(|(metric, _)| member_streams(metric))
+        .flat_map(|(metric, _)| family_streams(metric).into_iter().skip(1))
         .collect();
-    for member in members {
-        metrics.remove(&member);
-    }
+    metrics.retain(|metric, _| !members.contains(metric));
     metrics
 }
 
-fn member_streams(metric: &str) -> impl Iterator<Item = String> + '_ {
-    CLASSIC_HISTOGRAM_SUFFIXES
-        .iter()
-        .map(move |suffix| format!("{metric}{suffix}"))
-}
-
-/// The streams of a histogram or summary that hold rows and carry no metadata yet.
-async fn undescribed_streams(org_id: &str, metric: &str) -> Vec<String> {
-    let mut streams = vec![];
-    for stream in std::iter::once(metric.to_string()).chain(member_streams(metric)) {
-        // from the cache: a family lacks some of these for good, and each miss would read the store
-        let schema =
-            infra::schema::get_stream_schema_from_cache(org_id, &stream, StreamType::Metrics).await;
-        if schema.is_some_and(|schema| {
-            !schema.fields().is_empty() && !schema.metadata().contains_key(METADATA_LABEL)
-        }) {
-            streams.push(stream);
-        }
-    }
-    streams
-}
-
-async fn store_metadata(org_id: &str, stream_name: &str, metadata: &Metadata) {
-    let extra_metadata = HashMap::from([(
-        METADATA_LABEL.to_string(),
-        json::to_string(metadata).unwrap(),
-    )]);
-    log::info!("Metadata for stream {org_id}/metrics/{stream_name} needs to be updated");
-    if let Err(e) =
-        ::schema::update_stream_metadata(org_id, stream_name, StreamType::Metrics, extra_metadata)
-            .await
-    {
-        log::error!("Error updating metadata for stream: {org_id}/{stream_name}, err: {e}");
-    }
+/// The streams a histogram or summary may have: its plain name, then the suffixed ones.
+fn family_streams(metric: &str) -> [String; 4] {
+    let [bucket, count, sum] = CLASSIC_HISTOGRAM_SUFFIXES;
+    ["", bucket, count, sum].map(|suffix| format!("{metric}{suffix}"))
 }
 
 /// Default lookback when `start` is omitted, for series and non-`__name__` label values.
@@ -2023,27 +2018,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_undescribed_streams_are_members_with_rows_and_no_metadata() {
-        let org = "undescribed_streams_org";
-        let summary = Some(stored_metadata(MetricType::Summary, "latency"));
-        cache_streams(
-            org,
-            [
-                ("latency", stored_schema(None, true)),
-                ("latency_bucket", stored_schema(None, false)),
-                ("latency_count", stored_schema(None, true)),
-                ("latency_sum", stored_schema(summary, true)),
-            ],
-        )
-        .await;
-        assert_eq!(
-            undescribed_streams(org, "latency").await,
-            ["latency", "latency_count"]
-        );
-        assert!(undescribed_streams(org, "absent").await.is_empty());
-    }
-
-    #[tokio::test]
     async fn test_label_values_leave_out_a_histograms_plain_name() {
         let org = "names_without_plain_histogram_org";
         let family = |t| Some(stored_metadata(t, "latency"));
@@ -2132,7 +2106,14 @@ mod tests {
             series("latency_count", None),
         ];
         write(rows, vec![]).await.unwrap();
-        write(vec![], metadata).await.unwrap();
+        write(vec![], metadata.clone()).await.unwrap();
+        // the schema watcher, which does this on a server, does not run here
+        for name in ["latency_bucket", "latency_count"] {
+            ::schema::refresh_local_stream_cache(org_id, name, StreamType::Metrics).await;
+        }
+        let mut changed = metadata;
+        changed[0].unit = "s".to_string();
+        write(vec![], changed).await.unwrap();
         assert!(!exists("latency").await);
         assert!(!exists("latency_sum").await);
         for name in ["latency_bucket", "latency_count"] {

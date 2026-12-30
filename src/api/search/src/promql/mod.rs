@@ -789,7 +789,13 @@ pub async fn metadata(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     let grants = match &req.metric {
-        Some(metric) => metadata_grants(&org_id, &_user_email.user_id, metric).await,
+        Some(metric) => {
+            let streams = metrics::prom::metadata_streams(&org_id, metric).await;
+            first_readable(streams, async |stream| {
+                check_metric_permissions(&org_id, &_user_email.user_id, [stream]).await
+            })
+            .await
+        }
         None => metric_grants(&org_id, &_user_email.user_id).await,
     };
     #[cfg(feature = "enterprise")]
@@ -1652,21 +1658,8 @@ async fn metric_grants(org_id: &str, user_id: &str) -> Result<MetricGrants, Resp
     }
 }
 
-/// Grants for the first stream describing `metric` that the user may read: a histogram's metadata
-/// is on its suffixed streams, so a grant on any of them is enough.
-#[cfg(feature = "enterprise")]
-async fn metadata_grants(
-    org_id: &str,
-    user_id: &str,
-    metric: &str,
-) -> Result<MetricGrants, Response> {
-    let streams = metrics::prom::metadata_streams(org_id, metric).await;
-    first_readable(streams, async |stream| {
-        check_metric_permissions(org_id, user_id, [stream]).await
-    })
-    .await
-}
-
+/// Grants for the first of `streams` that `check` allows: a histogram's metadata is on each of its
+/// suffixed streams, so a grant on any of them is enough.
 #[cfg(feature = "enterprise")]
 async fn first_readable(
     streams: Vec<String>,
@@ -2101,7 +2094,6 @@ mod tests {
             "async fn labels(",
             "pub async fn label_values(",
             "pub async fn metadata(",
-            "async fn metadata_grants(",
         ] {
             let start = text
                 .find(signature)
@@ -2109,9 +2101,7 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("check_metric_permissions(")
-                    || body.contains("= metadata_grants(")
-                    || body.contains("=> metadata_grants("),
+                body.contains("check_metric_permissions("),
                 "{signature} must check every metric it reads"
             );
             assert!(
