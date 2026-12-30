@@ -27,6 +27,9 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
 /// `kv_store::list` puts it in a LIKE pattern unescaped, so it must not contain `_` or `%`.
 pub const USER_KEY_PREFIX: &str = "user/";
 
+/// What the prefix leaves a caller of the 256 characters of the `key` column.
+const MAX_USER_KEY_CHARS: usize = 256 - USER_KEY_PREFIX.len();
+
 /// GetValue
 
 #[utoipa::path(
@@ -89,11 +92,12 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
-        ("key" = String, Path, description = "Key name"),
+        ("key" = String, Path, description = "Key name, at most 251 characters"),
       ),
     request_body(content = String, description = "Value of the key", content_type = "text/plain"),
     responses(
         (status = 200, description = "Success", content_type = "text/plain", body = String),
+        (status = 400, description = "Key is too long", content_type = "application/json", body = Object),
         (status = 500, description = "Failure", content_type = "text/plain", body = String),
     ),
     extensions(
@@ -103,6 +107,11 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
 )]
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
     let key = key.trim();
+    if key.chars().count() > MAX_USER_KEY_CHARS {
+        return MetaHttpResponse::bad_request(format!(
+            "The key is longer than {MAX_USER_KEY_CHARS} characters"
+        ));
+    }
     match kv::set(&org_id, &stored_key(key), body).await {
         Ok(_) => (
             StatusCode::OK,
@@ -384,5 +393,19 @@ mod tests {
         assert_eq!(send("GET", &uri, "").await.0, StatusCode::NOT_FOUND);
         assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::OK);
         assert_eq!(kv_store::list(&org, "").await.unwrap(), ["user/settings"]);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_does_not_fit_the_column_with_its_prefix_is_a_bad_request() {
+        let org = setup().await;
+        // Two bytes each, since the column counts characters.
+        let uri = |chars: usize| format!("/{org}/kv/{}", "%C3%A9".repeat(chars));
+        assert_eq!(
+            send("POST", &uri(252), "v").await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(kv_store::list(&org, "").await.unwrap().is_empty());
+        assert_eq!(send("POST", &uri(251), "v").await.0, StatusCode::OK);
+        assert_eq!(listed(&org, "").await, ["\u{e9}".repeat(251)]);
     }
 }
