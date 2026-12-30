@@ -14741,7 +14741,12 @@
         "weeklySentence": "Semanalmente em {days} · {time} durante {duration} · {zone}",
         "fromNoEnd": "{schedule}, a partir de {start} sem data de fim",
         "fromUntil": "{schedule}, de {start} até {until}",
-        "onceFor": "Uma vez, {duration}"
+        "onceFor": "Uma vez, {duration}",
+        "onceRange": "{start} a {end}",
+        "onceZone": "Uma vez · {zone}",
+        "timeFor": "{time} durante {duration}",
+        "dailyZone": "Diário · {zone}",
+        "weeklyZone": "Semanalmente em {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Remover este alerta também remove o limite de grupo. Use Silenciar todos os grupos para confirmar.",
@@ -14851,7 +14856,7 @@
         "cancel": "Cancelar janela de manutenção",
         "delete": "Eliminar",
         "more": "Mais ações",
-        "muteForHour": "Silenciar agora durante 1 h",
+        "muteForHour": "Nova janela de manutenção de 1 h",
         "extend": "Prolongar"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "verificações de sintéticos",
           "slos": "SLOs"
         },
+        "namedItems": "limitado a {names}",
+        "onlyGroups": "apenas com estes grupos de alertas: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "E",
+        "conditionOr": "OU",
         "whenOnce": "Uma vez, de {start} até {end} {zone}",
         "whenDaily": "Todos os dias às {time} {zone}, durante {duration}",
         "whenWeekly": "Semanalmente em {days} às {time} {zone}, durante {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Teria notificado",
         "noSuppressed": "Ainda nada foi suprimido",
         "muteHourName": "{name} · silenciar 1 h",
+        "newHourTitle": "Criar uma janela de manutenção de 1 h?",
+        "newHourMessage": "Será criada uma nova janela de manutenção \"{name}\". {effect} Não envia notificações próprias nem mostra banner.",
+        "newHourStops": "Durante 1 hora a partir do momento em que confirmar, {targets} deixam de notificar.",
+        "newHourMore": "{names} +{count} mais",
+        "newHourConfirm": "Criar janela de manutenção",
         "notFoundTitle": "Janela de manutenção não encontrada",
         "notFoundDescription": "Pode ter sido eliminada, ou a ligação aponta para outra organização.",
         "backToList": "Voltar às janelas de manutenção"
@@ -19116,6 +19131,14 @@
     "success": "SUCESSO",
     "applyPendingFilters": "Aplicar filtros pendentes e pesquisar traces",
     "backToTraces": "Voltar para Traces",
+    "traceNotFoundState": {
+      "title": "Trace não encontrado",
+      "description": "Não foram encontrados spans para o trace {traceId} neste stream e intervalo de tempo."
+    },
+    "traceLoadErrorState": {
+      "title": "Não foi possível carregar este trace",
+      "description": "Ocorreu um erro ao carregar o trace {traceId}. Tente novamente daqui a pouco."
+    },
     "loadingTrace": "A carregar...",
     "traceId": "ID do trace",
     "copyTraceId": "Copiar ID do trace",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Aplicar e pesquisar (não igual)",
     "timestamp": "Carimbo de data/hora",
     "noErrorPresent": "Nenhum erro presente para este span",
+    "noErrorMessageRecorded": "Não foi registada nenhuma mensagem de erro para este span",
     "noEventsPresent": "Nenhum evento para este span",
     "noLinksPresent": "Nenhum link para este span",
     "loadingTraceDag": "A carregar DAG do trace...",
     "exceptionsWithCount": "Exceções ({count})",
+    "errorEventsWithCount": "Eventos de erro ({count})",
+    "eventLabel": "Evento",
     "typeLabel": "Tipo:",
     "messageLabel": "Mensagem:",
     "escapedLabel": "Escapou:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Filtro adicionado: {field} {operator} '{value}'",
       "timeline": "Cronologia",
       "serviceMap": "Mapa de Serviços",
-      "traceNotFound": "Trace {traceId} não encontrado",
+      "traceNotFound": "Trace não encontrado: {traceId}",
       "spanNotFound": "Span {spanId} não encontrado no trace",
       "unknownOperation": "Operação Desconhecida",
       "unknownService": "Serviço Desconhecido",

@@ -14739,7 +14739,12 @@
         "weeklySentence": "ทุกสัปดาห์ในวัน {days} · {time} เป็นเวลา {duration} · {zone}",
         "fromNoEnd": "{schedule} ตั้งแต่ {start} โดยไม่มีวันสิ้นสุด",
         "fromUntil": "{schedule} ตั้งแต่ {start} จนถึง {until}",
-        "onceFor": "ครั้งเดียว, {duration}"
+        "onceFor": "ครั้งเดียว, {duration}",
+        "onceRange": "{start} ถึง {end}",
+        "onceZone": "ครั้งเดียว · {zone}",
+        "timeFor": "{time} เป็นเวลา {duration}",
+        "dailyZone": "รายวัน · {zone}",
+        "weeklyZone": "รายสัปดาห์ใน {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "การนำการแจ้งเตือนนี้ออกจะนำขีดจำกัดกลุ่มออกไปด้วย ใช้ตัวเลือกปิดเสียงแจ้งเตือนทุกกลุ่มเพื่อยืนยัน",
@@ -14849,7 +14854,7 @@
         "cancel": "ยกเลิกช่วงเวลาปิดปรับปรุง",
         "delete": "ลบ",
         "more": "การดำเนินการเพิ่มเติม",
-        "muteForHour": "ปิดเสียงแจ้งเตือนตอนนี้ 1 ชม.",
+        "muteForHour": "ช่วงเวลาปิดปรับปรุงใหม่ 1 ชม.",
         "extend": "ขยายเวลา"
       },
       "confirmCancel": {
@@ -14928,6 +14933,11 @@
           "synthetics": "การตรวจสอบสังเคราะห์",
           "slos": "SLO"
         },
+        "namedItems": "จำกัดเฉพาะ {names}",
+        "onlyGroups": "เฉพาะกลุ่มการแจ้งเตือนเหล่านี้เท่านั้น: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "และ",
+        "conditionOr": "หรือ",
         "whenOnce": "ครั้งเดียว ตั้งแต่ {start} ถึง {end} {zone}",
         "whenDaily": "ทุกวันเวลา {time} {zone} เป็นเวลา {duration}",
         "whenWeekly": "ทุก {days} เวลา {time} {zone} เป็นเวลา {duration}",
@@ -15085,6 +15095,11 @@
         "wouldHaveNotified": "หากไม่ปิดเสียงจะแจ้งเตือน",
         "noSuppressed": "ยังไม่มีสิ่งใดถูกระงับ",
         "muteHourName": "{name} · ปิดเสียง 1 ชม",
+        "newHourTitle": "สร้างช่วงเวลาปิดปรับปรุง 1 ชม. หรือไม่?",
+        "newHourMessage": "จะมีการสร้างช่วงเวลาปิดปรับปรุงใหม่ \"{name}\" {effect} โดยไม่มีการส่งการแจ้งเตือนของตัวเองและไม่แสดงแบนเนอร์",
+        "newHourStops": "เป็นเวลา 1 ชั่วโมงนับจากเมื่อคุณยืนยัน {targets} จะหยุดการแจ้งเตือน",
+        "newHourMore": "{names} +อีก {count} รายการ",
+        "newHourConfirm": "สร้างช่วงเวลาปิดปรับปรุง",
         "notFoundTitle": "ไม่พบช่วงเวลาปิดปรับปรุง",
         "notFoundDescription": "อาจถูกลบไปแล้ว หรือลิงก์ชี้ไปยังองค์กรอื่น",
         "backToList": "กลับไปยังช่วงเวลาปิดปรับปรุง"
@@ -19114,6 +19129,14 @@
     "success": "สำเร็จ",
     "applyPendingFilters": "นำตัวกรองที่รอดำเนินการไปใช้แล้วค้นหาเทรซ",
     "backToTraces": "กลับไปที่เทรซ",
+    "traceNotFoundState": {
+      "title": "ไม่พบเทรซ",
+      "description": "ไม่พบสแปนสำหรับเทรซ {traceId} ในสตรีมและช่วงเวลานี้"
+    },
+    "traceLoadErrorState": {
+      "title": "ไม่สามารถโหลดเทรซนี้ได้",
+      "description": "เกิดข้อผิดพลาดขณะโหลดเทรซ {traceId} โปรดลองอีกครั้งในอีกสักครู่"
+    },
     "loadingTrace": "กำลังโหลด...",
     "traceId": "Trace ID",
     "copyTraceId": "คัดลอก Trace ID",
@@ -19145,10 +19168,13 @@
     "applyAndSearchNotEquals": "นำไปใช้และค้นหา (ไม่เท่ากับ)",
     "timestamp": "การประทับเวลา",
     "noErrorPresent": "สแปนนี้ไม่มีข้อผิดพลาด",
+    "noErrorMessageRecorded": "ไม่มีการบันทึกข้อความข้อผิดพลาดสำหรับสแปนนี้",
     "noEventsPresent": "สแปนนี้ไม่มีเหตุการณ์",
     "noLinksPresent": "สแปนนี้ไม่มีลิงก์",
     "loadingTraceDag": "กำลังโหลด DAG ของเทรซ...",
     "exceptionsWithCount": "ข้อยกเว้น ({count})",
+    "errorEventsWithCount": "เหตุการณ์ข้อผิดพลาด ({count})",
+    "eventLabel": "เหตุการณ์",
     "typeLabel": "ประเภท:",
     "messageLabel": "ข้อความ:",
     "escapedLabel": "Escaped:",
@@ -19625,7 +19651,7 @@
       "filterAdded": "เพิ่มตัวกรองแล้ว: {field} {operator} '{value}'",
       "timeline": "ไทม์ไลน์",
       "serviceMap": "แผนที่บริการ",
-      "traceNotFound": "ไม่พบเทรซ {traceId}",
+      "traceNotFound": "ไม่พบเทรซ: {traceId}",
       "spanNotFound": "ไม่พบสแปน {spanId} ในเทรซ",
       "unknownOperation": "การดำเนินการที่ไม่ทราบ",
       "unknownService": "บริการที่ไม่ทราบ",

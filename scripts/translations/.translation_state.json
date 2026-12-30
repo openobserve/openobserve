@@ -5118,7 +5118,7 @@
         "extend": "496a37e3a10b9755",
         "more": "f8d46c2570e70736",
         "moveToFolder": "91d631e150a39784",
-        "muteForHour": "991443d657e1425d"
+        "muteForHour": "7cfe8aa647d89759"
       },
       "allFolders": "226fd0e51f770b0b",
       "allFoldersTooltip": "26ab27ec8eb6fb82",
@@ -5224,6 +5224,11 @@
         },
         "matchedByHeader": "7693857969438ccf",
         "muteHourName": "56f878e77cdc8ed3",
+        "newHourConfirm": "0742a7b3d840a052",
+        "newHourMessage": "bea7454a14345545",
+        "newHourMore": "d335281d1f63658d",
+        "newHourStops": "805363577085ce4d",
+        "newHourTitle": "bab4237cc631eed9",
         "nextWindow": "a34f4badd0f164ae",
         "noSuppressed": "e1167a0d116e7a81",
         "noTarget": "4b33d955f9a8e928",
@@ -5519,11 +5524,16 @@
       },
       "schedule": {
         "dailySentence": "66de77c309efe205",
+        "dailyZone": "2cb8930f907e8a6c",
         "fromNoEnd": "3c66035ce1832c87",
         "fromUntil": "72722a4a51229dac",
         "onceFor": "dd99f786e3ea4ae0",
+        "onceRange": "c72e51fdcb01a621",
         "onceSentence": "afe78d183505636c",
+        "onceZone": "1ad7f2154dd1dac2",
+        "timeFor": "b7a09ca491691261",
         "weeklySentence": "c5129b953bb604b5",
+        "weeklyZone": "45c8a6f1e0178fba",
         "windowRange": "4c9994e9d20628f5"
       },
       "scheduleForm": {
@@ -5550,8 +5560,12 @@
       "search": "89a4c6d4ab30589d",
       "searchAcross": "169fb6354f56e3b4",
       "sentence": {
+        "alertGroups": "c9bf9dd035d74489",
+        "conditionAnd": "bd972cc4f15d8c17",
+        "conditionOr": "829e5b28af38ab33",
         "inFolders": "a1d8cf47d80193bb",
         "named": "9819249ddc9d3ecc",
+        "namedItems": "166b2f69b32f2581",
         "nothingMuted": "2fa492fd21fcafd5",
         "nouns": {
           "alerts": "deb3e366c077c228",
@@ -5559,6 +5573,7 @@
           "slos": "46da04c2507b963f",
           "synthetics": "c8996fb03050baee"
         },
+        "onlyGroups": "73550587974bcf94",
         "sloAsGood": "b7bc23b67e9a7e31",
         "sloExcluded": "532e94dfac498031",
         "sloUnchanged": "24e0f5b51dc1d32c",
@@ -42480,6 +42495,7 @@
     "drillDownShowSpans": "fe78df590c0a0a38",
     "errLabel": "af440ad05977eb32",
     "errorCount": "b772e3a232f430d0",
+    "errorEventsWithCount": "dce5f90b22c7e9f2",
     "errorSpans": "19c03e5b2f215135",
     "errorStrip": {
       "menuTitle": "2a3929b2c638caac",
@@ -42493,6 +42509,7 @@
     "eventClusterAriaLabel": "9ba986705f5fcd72",
     "eventClusterAriaLabelPlural": "4bfb9b7819b13ed5",
     "eventClusterTooltip": "70894bd5fc64132e",
+    "eventLabel": "4e1f49a9c8ae8a15",
     "eventMarkerTooltip": "0535eef47c7b4e95",
     "exceptionMarkerTooltip": "3a5255ea45c369ce",
     "exceptionsWithCount": "601d0d3d584fa458",
@@ -42640,6 +42657,7 @@
       "otlpDesc": "184966e5a5a8dcfb",
       "title": "34563d4df232a4bf"
     },
+    "noErrorMessageRecorded": "0d7d1b81de6b0303",
     "noErrorPresent": "98b3f196700543f5",
     "noEvents": {
       "descNoFilters": "d2a0ce0448dbabf3",
@@ -43261,7 +43279,7 @@
       "spanNotFound": "3b19eb390860ae7a",
       "timeline": "9dcff98e275f0cb9",
       "traceIdCopied": "0ccb198be88d79c8",
-      "traceNotFound": "a975517058ef6c9c",
+      "traceNotFound": "de93c3ba8f55f629",
       "truncated": "bbd1154b6fc37b6a",
       "unknownOperation": "5a4ac8326c4f4d8b",
       "unknownService": "30dbef66f0d96ed5",
@@ -43326,6 +43344,14 @@
     "traceId": "c4cbbc62b68462a0",
     "traceLatencyCell": {
       "spansAcrossServices": "9992f5d180b7e240"
+    },
+    "traceLoadErrorState": {
+      "description": "b44cada30ccea1b7",
+      "title": "cec30594b852b2ec"
+    },
+    "traceNotFoundState": {
+      "description": "f8e4b04dd9739dd6",
+      "title": "0489e4a2ca0d8708"
     },
     "traceTree": {
       "childCount": "df64baeb63867653",

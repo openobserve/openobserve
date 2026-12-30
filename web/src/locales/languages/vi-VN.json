@@ -14741,7 +14741,12 @@
         "weeklySentence": "Hàng tuần vào {days} · {time} trong {duration} · {zone}",
         "fromNoEnd": "{schedule}, từ {start}, không có ngày kết thúc",
         "fromUntil": "{schedule}, từ {start} đến {until}",
-        "onceFor": "Một lần, {duration}"
+        "onceFor": "Một lần, {duration}",
+        "onceRange": "{start} đến {end}",
+        "onceZone": "Một lần · {zone}",
+        "timeFor": "{time} trong {duration}",
+        "dailyZone": "Hàng ngày · {zone}",
+        "weeklyZone": "Hàng tuần vào {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Xóa cảnh báo này cũng xóa giới hạn nhóm. Dùng Tắt tiếng tất cả nhóm để xác nhận.",
@@ -14851,7 +14856,7 @@
         "cancel": "Hủy thời gian bảo trì",
         "delete": "Xóa",
         "more": "Thêm hành động",
-        "muteForHour": "Tắt tiếng ngay trong 1 giờ",
+        "muteForHour": "Thời gian bảo trì 1 giờ mới",
         "extend": "Gia hạn"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "kiểm tra synthetics",
           "slos": "SLO"
         },
+        "namedItems": "giới hạn ở {names}",
+        "onlyGroups": "chỉ với các nhóm cảnh báo này: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "VÀ",
+        "conditionOr": "HOẶC",
         "whenOnce": "Một lần, từ {start} đến {end} {zone}",
         "whenDaily": "Hàng ngày lúc {time} {zone}, trong {duration}",
         "whenWeekly": "Mỗi {days} lúc {time} {zone}, trong {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Lẽ ra đã thông báo",
         "noSuppressed": "Chưa có gì bị tạm chặn",
         "muteHourName": "{name} · tắt thông báo 1 giờ",
+        "newHourTitle": "Tạo thời gian bảo trì 1 giờ?",
+        "newHourMessage": "Một thời gian bảo trì mới \"{name}\" sẽ được tạo. {effect} Nó không gửi thông báo nào của riêng mình và không hiển thị banner.",
+        "newHourStops": "Trong 1 giờ kể từ khi bạn xác nhận, {targets} sẽ ngừng gửi thông báo.",
+        "newHourMore": "{names} +{count} mục khác",
+        "newHourConfirm": "Tạo thời gian bảo trì",
         "notFoundTitle": "Không tìm thấy thời gian bảo trì",
         "notFoundDescription": "Có thể nó đã bị xóa, hoặc liên kết trỏ đến một tổ chức khác.",
         "backToList": "Quay lại danh sách thời gian bảo trì"
@@ -19116,6 +19131,14 @@
     "success": "THÀNH CÔNG",
     "applyPendingFilters": "Áp dụng bộ lọc đang chờ và Tìm kiếm trace",
     "backToTraces": "Quay lại Trace",
+    "traceNotFoundState": {
+      "title": "Không tìm thấy trace",
+      "description": "Không tìm thấy span nào cho trace {traceId} trong stream và khoảng thời gian này."
+    },
+    "traceLoadErrorState": {
+      "title": "Không thể tải trace này",
+      "description": "Đã xảy ra lỗi khi tải trace {traceId}. Hãy thử lại sau giây lát."
+    },
     "loadingTrace": "Đang tải...",
     "traceId": "Trace ID",
     "copyTraceId": "Sao chép Trace ID",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Áp dụng & Tìm kiếm (khác)",
     "timestamp": "Dấu thời gian",
     "noErrorPresent": "Không có lỗi nào cho span này",
+    "noErrorMessageRecorded": "Không có thông báo lỗi nào được ghi lại cho span này",
     "noEventsPresent": "Không có sự kiện nào cho span này",
     "noLinksPresent": "Không có liên kết nào cho span này",
     "loadingTraceDag": "Đang tải DAG trace...",
     "exceptionsWithCount": "Ngoại lệ ({count})",
+    "errorEventsWithCount": "Sự kiện lỗi ({count})",
+    "eventLabel": "Sự kiện",
     "typeLabel": "Loại:",
     "messageLabel": "Tin nhắn:",
     "escapedLabel": "Đã thoát:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Bộ lọc đã thêm: {field} {operator} '{value}'",
       "timeline": "Dòng thời gian",
       "serviceMap": "Bản đồ dịch vụ",
-      "traceNotFound": "Không tìm thấy trace {traceId}",
+      "traceNotFound": "Không tìm thấy trace: {traceId}",
       "spanNotFound": "Không tìm thấy span {spanId} trong trace",
       "unknownOperation": "Thao tác không xác định",
       "unknownService": "Dịch vụ không xác định",

@@ -14741,7 +14741,12 @@
         "weeklySentence": "每周 {days} · {time} 持续 {duration} · {zone}",
         "fromNoEnd": "{schedule}，自 {start} 起，无结束日期",
         "fromUntil": "{schedule}，自 {start} 至 {until}",
-        "onceFor": "一次，{duration}"
+        "onceFor": "一次，{duration}",
+        "onceRange": "从 {start} 到 {end}",
+        "onceZone": "单次 · {zone}",
+        "timeFor": "{time}，持续 {duration}",
+        "dailyZone": "每天 · {zone}",
+        "weeklyZone": "每周 {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "移除此告警也会移除分组限制。请使用“静默所有分组”确认。",
@@ -14851,7 +14856,7 @@
         "cancel": "取消停机时间",
         "delete": "删除",
         "more": "更多操作",
-        "muteForHour": "立即静音 1 小时",
+        "muteForHour": "新建 1 小时静默期",
         "extend": "延长"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "合成监控检查",
           "slos": "SLO"
         },
+        "namedItems": "仅限于 {names}",
+        "onlyGroups": "仅限这些告警组：{groups}",
+        "alertGroups": "{alert}（{groups}）",
+        "conditionAnd": "且",
+        "conditionOr": "或",
         "whenOnce": "单次，从 {start} 到 {end} {zone}",
         "whenDaily": "每天 {time} {zone}，持续 {duration}",
         "whenWeekly": "每{days} {time} {zone}，持续 {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "本应通知",
         "noSuppressed": "尚未抑制任何内容",
         "muteHourName": "{name} · 静音 1 小时",
+        "newHourTitle": "创建 1 小时静默期？",
+        "newHourMessage": "将创建新的静默期 \"{name}\"。{effect} 它不会自行发送通知，也不会显示横幅。",
+        "newHourStops": "从您确认起 1 小时内，{targets} 将停止通知。",
+        "newHourMore": "{names} +{count} 更多",
+        "newHourConfirm": "创建静默期",
         "notFoundTitle": "未找到停机时段",
         "notFoundDescription": "它可能已被删除，或链接指向其他组织。",
         "backToList": "返回停机时段"
@@ -19116,6 +19131,14 @@
     "success": "成功",
     "applyPendingFilters": "应用待处理过滤器并搜索追踪",
     "backToTraces": "返回追踪",
+    "traceNotFoundState": {
+      "title": "未找到追踪",
+      "description": "在此数据流和时间范围内未找到追踪 {traceId} 的 Span。"
+    },
+    "traceLoadErrorState": {
+      "title": "无法加载此追踪",
+      "description": "加载追踪 {traceId} 时出错。请稍后重试。"
+    },
     "loadingTrace": "加载中...",
     "traceId": "追踪编号",
     "copyTraceId": "复制追踪 ID",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "应用并搜索（不等于）",
     "timestamp": "时间戳",
     "noErrorPresent": "此 Span 无错误",
+    "noErrorMessageRecorded": "未记录此 Span 的错误消息",
     "noEventsPresent": "此 Span 没有事件",
     "noLinksPresent": "此 Span 没有链接",
     "loadingTraceDag": "正在加载追踪 DAG...",
     "exceptionsWithCount": "异常 ({count})",
+    "errorEventsWithCount": "错误事件（{count}）",
+    "eventLabel": "事件",
     "typeLabel": "类型：",
     "messageLabel": "消息：",
     "escapedLabel": "已转义：",
@@ -19627,7 +19653,7 @@
       "filterAdded": "已添加筛选：{field} {operator} '{value}'",
       "timeline": "时间轴",
       "serviceMap": "服务图",
-      "traceNotFound": "未找到追踪 {traceId}",
+      "traceNotFound": "未找到追踪：{traceId}",
       "spanNotFound": "在追踪中未找到 Span {spanId}",
       "unknownOperation": "未知操作",
       "unknownService": "未知服务",

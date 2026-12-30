@@ -14741,7 +14741,12 @@
         "weeklySentence": "Semanal los {days} · {time} durante {duration} · {zone}",
         "fromNoEnd": "{schedule}, desde el {start} sin fecha de fin",
         "fromUntil": "{schedule}, desde el {start} hasta el {until}",
-        "onceFor": "Una vez, {duration}"
+        "onceFor": "Una vez, {duration}",
+        "onceRange": "{start} a {end}",
+        "onceZone": "Una vez · {zone}",
+        "timeFor": "{time} durante {duration}",
+        "dailyZone": "Diario · {zone}",
+        "weeklyZone": "Semanal los {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Quitar esta alerta también elimina el límite de grupo. Usa Silenciar todos los grupos para confirmar.",
@@ -14851,7 +14856,7 @@
         "cancel": "Cancelar el periodo de mantenimiento",
         "delete": "Eliminar",
         "more": "Más acciones",
-        "muteForHour": "Silenciar ahora durante 1 h",
+        "muteForHour": "Nuevo periodo de mantenimiento de 1 h",
         "extend": "Ampliar"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "comprobaciones de Sintéticos",
           "slos": "SLOs"
         },
+        "namedItems": "limitado a {names}",
+        "onlyGroups": "solo con estos grupos de alertas: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "Y",
+        "conditionOr": "O",
         "whenOnce": "Una vez, desde {start} hasta {end} {zone}",
         "whenDaily": "Todos los días a las {time} {zone}, durante {duration}",
         "whenWeekly": "Cada {days} a las {time} {zone}, durante {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Habría notificado",
         "noSuppressed": "Aún no se ha suprimido nada",
         "muteHourName": "{name} · silenciar 1 h",
+        "newHourTitle": "¿Crear un periodo de mantenimiento de 1 h?",
+        "newHourMessage": "Se creará un nuevo periodo de mantenimiento \"{name}\". {effect} No envía notificaciones propias ni muestra ningún banner.",
+        "newHourStops": "Durante 1 hora desde que confirmes, {targets} dejarán de notificar.",
+        "newHourMore": "{names} +{count} más",
+        "newHourConfirm": "Crear periodo de mantenimiento",
         "notFoundTitle": "No se encontró el periodo de mantenimiento",
         "notFoundDescription": "Puede que se haya eliminado o que el enlace apunte a otra organización.",
         "backToList": "Volver a los periodos de mantenimiento"
@@ -19116,6 +19131,14 @@
     "success": "ÉXITO",
     "applyPendingFilters": "Aplicar los filtros pendientes y buscar trazas",
     "backToTraces": "Volver a Trazas",
+    "traceNotFoundState": {
+      "title": "Traza no encontrada",
+      "description": "No se encontraron spans para la traza {traceId} en este stream y rango de tiempo."
+    },
+    "traceLoadErrorState": {
+      "title": "No se pudo cargar esta traza",
+      "description": "Algo salió mal al cargar la traza {traceId}. Inténtalo de nuevo en un momento."
+    },
     "loadingTrace": "Cargando...",
     "traceId": "ID de traza",
     "copyTraceId": "Copiar ID de traza",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Aplicar y buscar (distinto de)",
     "timestamp": "Marca de tiempo",
     "noErrorPresent": "No hay errores en este span.",
+    "noErrorMessageRecorded": "No se registró ningún mensaje de error para este span",
     "noEventsPresent": "No hay eventos en este span.",
     "noLinksPresent": "No hay enlaces en este span.",
     "loadingTraceDag": "Cargando DAG de la traza...",
     "exceptionsWithCount": "Excepciones ({count})",
+    "errorEventsWithCount": "Eventos de error ({count})",
+    "eventLabel": "Evento",
     "typeLabel": "Tipo:",
     "messageLabel": "Mensaje:",
     "escapedLabel": "Se escapó:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Filtro agregado: {field} {operator} '{value}'",
       "timeline": "Línea de tiempo",
       "serviceMap": "Mapa de servicios",
-      "traceNotFound": "Traza {traceId} no encontrada",
+      "traceNotFound": "Traza no encontrada: {traceId}",
       "spanNotFound": "Span {spanId} no encontrado en la traza",
       "unknownOperation": "Operación desconocida",
       "unknownService": "Servicio desconocido",

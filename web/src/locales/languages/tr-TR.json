@@ -14741,7 +14741,12 @@
         "weeklySentence": "Haftalık {days} · {time}, {duration} boyunca · {zone}",
         "fromNoEnd": "{schedule}, {start} tarihinden itibaren, bitiş tarihi yok",
         "fromUntil": "{schedule}, {start} ile {until} arasında",
-        "onceFor": "Bir kez, {duration}"
+        "onceFor": "Bir kez, {duration}",
+        "onceRange": "{start} ile {end} arası",
+        "onceZone": "Bir kez · {zone}",
+        "timeFor": "{time}, {duration} boyunca",
+        "dailyZone": "Günlük · {zone}",
+        "weeklyZone": "Haftalık, {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Bu uyarıyı kaldırmak grup sınırını da kaldırır. Onaylamak için Tüm grupları sessize al seçeneğini kullanın.",
@@ -14851,7 +14856,7 @@
         "cancel": "Bakım penceresini iptal et",
         "delete": "Sil",
         "more": "Diğer işlemler",
-        "muteForHour": "Şimdi 1 saat sessize al",
+        "muteForHour": "Yeni 1 sa bakım penceresi",
         "extend": "Uzat"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "sentetik kontrolleri",
           "slos": "SLO'lar"
         },
+        "namedItems": "{names} ile sınırlı",
+        "onlyGroups": "yalnızca şu uyarı gruplarıyla: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "VE",
+        "conditionOr": "VEYA",
         "whenOnce": "Bir kez, {start} ile {end} arasında {zone}",
         "whenDaily": "Her gün {time} {zone}, {duration} boyunca",
         "whenWeekly": "Her {days} {time} {zone}, {duration} boyunca",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Bildirim gönderilirdi",
         "noSuppressed": "Henüz hiçbir şey bastırılmadı",
         "muteHourName": "{name} · 1 sa sustur",
+        "newHourTitle": "1 sa bakım penceresi oluşturulsun mu?",
+        "newHourMessage": "Yeni bir bakım penceresi \"{name}\" oluşturulacak. {effect} Kendi bildirimlerini göndermez ve herhangi bir banner göstermez.",
+        "newHourStops": "Onayladığınız andan itibaren 1 saat boyunca {targets} bildirim göndermeyi durdurur.",
+        "newHourMore": "{names} +{count} daha",
+        "newHourConfirm": "Bakım penceresi oluştur",
         "notFoundTitle": "Bakım penceresi bulunamadı",
         "notFoundDescription": "Silinmiş olabilir veya bağlantı başka bir kuruluşu gösteriyor olabilir.",
         "backToList": "Bakım pencerelerine dön"
@@ -19116,6 +19131,14 @@
     "success": "BAŞARI",
     "applyPendingFilters": "Bekleyen filtreleri uygula ve İzleri Ara",
     "backToTraces": "İzlere Geri Dön",
+    "traceNotFoundState": {
+      "title": "İz bulunamadı",
+      "description": "Bu akışta ve zaman aralığında {traceId} izi için span bulunamadı."
+    },
+    "traceLoadErrorState": {
+      "title": "Bu iz yüklenemedi",
+      "description": "{traceId} izi yüklenirken bir sorun oluştu. Biraz sonra tekrar deneyin."
+    },
     "loadingTrace": "Yükleniyor...",
     "traceId": "İz Kimliği",
     "copyTraceId": "İz Kimliğini Kopyala",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Uygula ve Ara (eşit değildir)",
     "timestamp": "Zaman damgası",
     "noErrorPresent": "Bu Span için hata mevcut değil",
+    "noErrorMessageRecorded": "Bu span için hata mesajı kaydedilmedi",
     "noEventsPresent": "Bu Span için olay yok",
     "noLinksPresent": "Bu Span için bağlantı yok",
     "loadingTraceDag": "İz DAG'ı yükleniyor...",
     "exceptionsWithCount": "İstisnalar ({count})",
+    "errorEventsWithCount": "Hata olayları ({count})",
+    "eventLabel": "Olay",
     "typeLabel": "Türü:",
     "messageLabel": "Mesaj:",
     "escapedLabel": "Kaçıldı:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Filtre eklendi: {field} {operator} '{value}'",
       "timeline": "Zaman Çizelgesi",
       "serviceMap": "Hizmet Haritası",
-      "traceNotFound": "İz {traceId} bulunamadı",
+      "traceNotFound": "İz bulunamadı: {traceId}",
       "spanNotFound": "Span {spanId} iz içinde bulunamadı",
       "unknownOperation": "Bilinmeyen İşlem",
       "unknownService": "Bilinmeyen Hizmet",

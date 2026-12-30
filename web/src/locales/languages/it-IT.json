@@ -14741,7 +14741,12 @@
         "weeklySentence": "Settimanale il {days} · {time} per {duration} · {zone}",
         "fromNoEnd": "{schedule}, dal {start} senza data di fine",
         "fromUntil": "{schedule}, dal {start} al {until}",
-        "onceFor": "Una volta, {duration}"
+        "onceFor": "Una volta, {duration}",
+        "onceRange": "Da {start} a {end}",
+        "onceZone": "Una volta · {zone}",
+        "timeFor": "{time} per {duration}",
+        "dailyZone": "Ogni giorno · {zone}",
+        "weeklyZone": "Ogni settimana: {days} · {zone}"
       },
       "validation": {
         "groupLimitLost": "Rimuovere questo avviso rimuove anche il limite di gruppo. Usa Silenzia tutti i gruppi per confermare.",
@@ -14851,7 +14856,7 @@
         "cancel": "Annulla downtime",
         "delete": "Elimina",
         "more": "Altre azioni",
-        "muteForHour": "Silenzia ora per 1 h",
+        "muteForHour": "Nuovo downtime di 1 h",
         "extend": "Estendi"
       },
       "confirmCancel": {
@@ -14930,6 +14935,11 @@
           "synthetics": "controlli di Synthetics",
           "slos": "SLO"
         },
+        "namedItems": "limitato a {names}",
+        "onlyGroups": "solo con questi gruppi di avvisi: {groups}",
+        "alertGroups": "{alert} ({groups})",
+        "conditionAnd": "E",
+        "conditionOr": "O",
         "whenOnce": "Una volta, da {start} a {end} {zone}",
         "whenDaily": "Ogni giorno alle {time} {zone}, per {duration}",
         "whenWeekly": "Ogni {days} alle {time} {zone}, per {duration}",
@@ -15087,6 +15097,11 @@
         "wouldHaveNotified": "Avrebbe notificato",
         "noSuppressed": "Non è ancora stato soppresso nulla",
         "muteHourName": "{name} · silenzia 1 h",
+        "newHourTitle": "Creare un downtime di 1 h?",
+        "newHourMessage": "Verrà creato un nuovo downtime \"{name}\". {effect} Non invia notifiche proprie e non mostra alcun banner.",
+        "newHourStops": "Per 1 ora dal momento della conferma, le notifiche relative a {targets} vengono interrotte.",
+        "newHourMore": "{names} +{count} in più",
+        "newHourConfirm": "Crea downtime",
         "notFoundTitle": "Downtime non trovato",
         "notFoundDescription": "Potrebbe essere stato eliminato, oppure il link punta a un'altra organizzazione.",
         "backToList": "Torna ai downtime"
@@ -19116,6 +19131,14 @@
     "success": "SUCCESSO",
     "applyPendingFilters": "Applica i filtri in sospeso e cerca tracce",
     "backToTraces": "Torna alle tracce",
+    "traceNotFoundState": {
+      "title": "Traccia non trovata",
+      "description": "Nessuno span trovato per la traccia {traceId} in questo stream e in questo intervallo di tempo."
+    },
+    "traceLoadErrorState": {
+      "title": "Impossibile caricare questa traccia",
+      "description": "Si è verificato un errore durante il caricamento della traccia {traceId}. Riprova tra poco."
+    },
     "loadingTrace": "Caricamento...",
     "traceId": "ID traccia",
     "copyTraceId": "Copia ID traccia",
@@ -19147,10 +19170,13 @@
     "applyAndSearchNotEquals": "Applica e cerca (diverso)",
     "timestamp": "Timestamp",
     "noErrorPresent": "Nessun errore presente per questo span",
+    "noErrorMessageRecorded": "Nessun messaggio di errore registrato per questo span",
     "noEventsPresent": "Nessun evento per questo span",
     "noLinksPresent": "Nessun link per questo span",
     "loadingTraceDag": "Caricamento del DAG della traccia...",
     "exceptionsWithCount": "Eccezioni ({count})",
+    "errorEventsWithCount": "Eventi di errore ({count})",
+    "eventLabel": "Evento",
     "typeLabel": "Tipo:",
     "messageLabel": "Messaggio:",
     "escapedLabel": "Fuggito:",
@@ -19627,7 +19653,7 @@
       "filterAdded": "Filtro aggiunto: {field} {operator} '{value}'",
       "timeline": "Timeline",
       "serviceMap": "Mappa dei servizi",
-      "traceNotFound": "Traccia {traceId} non trovata",
+      "traceNotFound": "Traccia non trovata: {traceId}",
       "spanNotFound": "Span {spanId} non trovato nella traccia",
       "unknownOperation": "Operazione sconosciuta",
       "unknownService": "Servizio sconosciuto",
