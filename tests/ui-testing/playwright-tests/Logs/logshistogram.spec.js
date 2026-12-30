@@ -29,6 +29,8 @@ test.describe("Logs Histogram testcases", () => {
     await page.waitForLoadState('domcontentloaded', { timeout: 30000 }).catch(() => {});
 
     await pm.logsPage.selectStream("e2e_automate");
+    // The pick starts an auto-run search that can outlast the refresh button's idle wait on slow envs.
+    await pm.logsPage.waitForPickedStreamSettled("e2e_automate", 90000);
 
     // With Auto Run on (cloud default), a toggle, query edit or time pick starts a search that a later refresh click cancels.
     await pm.logsPage.disableAutoRun();
