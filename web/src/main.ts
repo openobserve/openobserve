@@ -13,8 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { ASSISTANT_WAIT_MS, whenPageSettled } from "@/utils/whenPageSettled";
 import { configQuery, isFullConfigLoaded } from "@/services/config.queries";
-import { createApp } from "vue";
+import { createApp, nextTick, watch } from "vue";
 import { VueQueryPlugin } from "@tanstack/vue-query";
 import store from "./stores";
 import App from "./App.vue";
@@ -44,6 +45,10 @@ import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
 import { captureInviteProof } from "@/utils/inviteProof";
 import { loadAICardContent } from "@/components/ingestion/ai/content";
+import { startLayoutReads } from "@/layouts/startReads";
+import { fullConfigLoad } from "@/composables/useFullConfigLoad";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { assistantWasOpen, runtimeHandle } from "@/composables/assistant/runtimeHandle";
 
 installFetchLicenseReceiver();
 // Before the router, whose sign-in redirect saves the current URL.
@@ -66,6 +71,23 @@ document
 
 const app = createApp(App);
 const router = createRouter(store);
+
+const isEnterpriseOrCloud = config.isEnterprise === "true" || config.isCloud === "true";
+// Home's AI tab and a panel left open before a reload draw nothing without the assistant, so it starts with the page.
+let needsAssistantNow = false;
+
+// The first navigation that passed the auth guard into the signed-in layout; its chunk is still to download.
+const stopFirstNavigation = router.beforeEach((to) => {
+  stopFirstNavigation();
+  const email = (store.state.userInfo as { email?: string })?.email;
+  if (!store.state.loggedIn || !email || to.meta.public || to.matched[0]?.path !== "/") return;
+  needsAssistantNow = isEnterpriseOrCloud && (to.name === "home" || assistantWasOpen());
+  const org = to.query.org_identifier;
+  const start = () => startLayoutReads(email, typeof org === "string" ? org : undefined);
+  // A 401 is a token refresh or a sign-out by the bootstrap config's SSO flag, so these builds wait for it.
+  if (isEnterpriseOrCloud) bootstrapConfig.then(start, () => {});
+  else start();
+});
 
 app.use(i18n);
 
@@ -118,28 +140,31 @@ const getConfig = async () => {
     if (res.data.commit_hash) {
       buildVersionChecker.setInitialVersion(res.data.commit_hash);
     }
-    startAssistantOffPublicShare(res.data.commit_hash?.slice(0, 12) ?? "unknown");
+    startAssistantWhenNeeded(res.data.commit_hash?.slice(0, 12) ?? "unknown");
   });
 };
 
-const PUBLIC_SHARE_PATH = /(?:^|\/)ai\/public\//;
-
-let assistantStarted = false;
-
-// A public shared page never loads the runtime; leaving it for the app starts it then.
-function startAssistantOffPublicShare(uiVersion: string) {
+// The login page and a public shared page never load the runtime.
+function startAssistantWhenNeeded(uiVersion: string) {
+  let started = false;
   const start = () => {
-    if (assistantStarted) return;
-    assistantStarted = true;
+    if (started) return;
+    started = true;
     // A failed chunk load leaves the assistant off; the rest of the app is unaffected.
     initAssistant(uiVersion).catch((err) => console.error("Assistant runtime failed to load", err));
   };
-  if (!PUBLIC_SHARE_PATH.test(window.location.pathname)) return start();
-  const stop = router.afterEach((to) => {
-    if (PUBLIC_SHARE_PATH.test(to.path)) return;
-    stop();
-    start();
-  });
+  if (needsAssistantNow) return start();
+  // Whatever opens the assistant first builds its runtime, which needs its context at once.
+  watch(runtimeHandle(), (runtime) => runtime && start(), { immediate: true, flush: "sync" });
+  // Its gate answers nothing before the signed-in layout has read the full config.
+  watch(
+    () => !!(fullConfigLoad.loadedOrg || fullConfigLoad.failedOrg),
+    (settled) => {
+      if (!settled) return;
+      whenPageSettled(start, ASSISTANT_WAIT_MS);
+    },
+    { immediate: true },
+  );
 }
 
 // Dynamic imports keep the assistant runtime out of the entry chunk.
@@ -182,7 +207,7 @@ async function initAssistant(uiVersion: string) {
   setAssistantTelemetryContext(assistantStore.telemetryContext(uiVersion));
 }
 
-getConfig();
+const bootstrapConfig = getConfig();
 
 // ===== Smart Stale Build Detection (Industry Standard) =====
 // Detects stale build errors (new deployment, old chunks deleted) and prompts user to refresh
@@ -279,13 +304,21 @@ window.addEventListener("vite:preloadError", async (event) => {
 // bundled en-us messages (no console noise) and the app still mounts.
 Promise.allSettled([loadLocaleMessages(activeLocale)]).finally(() => {
   app.mount("#app");
+  // The first route decides what replaces the index.html outline: the layout, or a page without one.
+  void router
+    .isReady()
+    .catch(() => {})
+    .then(() => nextTick())
+    .then(() => document.getElementById("o2-boot")?.remove());
   warmLocaleSections();
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
   const startReo = () => {
     void reoInit();
-    // Folder pickers and detections share the card logos and js-yaml; fetch them now, not on the first click.
-    loadAICardContent().catch(() => {});
   };
+  // Folder pickers and detections share the card logos and js-yaml; fetch them before the first click.
+  whenPageSettled(() => {
+    loadAICardContent().catch(() => {});
+  });
   if (/\/cb\/?$/.test(window.location.pathname)) startReo();
   else if (typeof requestIdleCallback !== "undefined")
     requestIdleCallback(startReo, { timeout: 5000 });

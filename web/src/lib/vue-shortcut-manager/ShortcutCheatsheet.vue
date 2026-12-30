@@ -220,7 +220,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, effectScope, ref, shallowRef, watch, onUnmounted } from "vue";
+import { computed, ref, watch, onUnmounted } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -233,7 +233,7 @@ import { SHORTCUT_REGISTRY, SHORTCUT_MODULES, platformDisplay } from "./shortcut
 import type { ShortcutEntry, ShortcutCapabilities } from "./shortcutRegistry";
 import { isMacOS } from "@/utils/keyboardShortcuts";
 import config from "@/aws-exports";
-import { useAssistantName } from "@/composables/assistant/pure";
+import { runtimeHandle, useAssistantName } from "@/composables/assistant/pure";
 
 const props = withDefaults(
   defineProps<{
@@ -252,16 +252,7 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 const store = useStore();
-// Loaded on demand, so the cheatsheet does not pull in the assistant runtime eagerly.
-const assistantCanChat = shallowRef<(() => boolean) | null>(null);
-// A child of this component's scope, so the reader built after the import stops on unmount.
-const assistantScope = effectScope();
-void import("@/composables/assistant").then(({ useAssistantCapability }) => {
-  if (!assistantScope.active) return;
-  const capability = assistantScope.run(() => useAssistantCapability());
-  if (capability) assistantCanChat.value = () => capability.assistantCanChat.value;
-});
-onUnmounted(() => assistantScope.stop());
+const assistantRuntime = runtimeHandle();
 
 // Edition + `/config` flags that decide which feature pages the build can reach.
 const capabilities = computed<ShortcutCapabilities>(() => ({
@@ -277,7 +268,7 @@ const capabilities = computed<ShortcutCapabilities>(() => ({
   aiEnabled: Boolean(store.state.zoConfig?.ai_enabled),
   downtimesEnabled: store.state.zoConfig?.downtimes_enabled === true,
   cipherKeysEnabled: store.state.zoConfig?.cipher_keys_enabled === true,
-  assistantCanChat: assistantCanChat.value?.() ?? false,
+  assistantCanChat: assistantRuntime.value?.capability.assistantCanChat.value ?? false,
 }));
 
 const open = computed({

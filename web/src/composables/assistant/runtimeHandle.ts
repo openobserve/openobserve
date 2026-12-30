@@ -29,6 +29,20 @@ export function runtimeHandle(): ShallowRef<AssistantRuntime | null> {
   return current;
 }
 
+/** True when this tab left a side panel or chat window open, which a reload puts back; read without loading prefs.ts. */
+export function assistantWasOpen(): boolean {
+  try {
+    return Object.entries(window.sessionStorage).some(
+      ([key, value]) =>
+        (key.startsWith("o2.assistant.placement:") &&
+          JSON.parse(value).placement.kind !== "hidden") ||
+        (key.startsWith("o2.assistant.windows:") && value !== "[]"),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Called by `runtime.ts` when it builds or drops the runtime. */
 export function setRuntimeHandle(runtime: AssistantRuntime | null): void {
   current.value = runtime;

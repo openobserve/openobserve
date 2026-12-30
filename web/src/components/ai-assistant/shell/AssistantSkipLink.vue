@@ -45,12 +45,7 @@ export function skipTarget(doc: Document = document): HTMLElement | null {
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 
-import {
-  useAssistantName,
-  useAssistantPlacement,
-  useAssistantStore,
-} from "@/composables/assistant";
-import { isFullThreadRoute } from "@/composables/assistant/pure";
+import { isFullThreadRoute, runtimeHandle, useAssistantName } from "@/composables/assistant/pure";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped } from "@/types/i18n";
 
@@ -58,14 +53,14 @@ import { useLockedPanel } from "./shellHelpers";
 
 const { t } = useI18nTyped();
 const { product } = useAssistantName();
-const placement = useAssistantPlacement(useAssistantStore());
+const runtime = runtimeHandle();
 const lockedPanel = useLockedPanel();
 const route = useRoute();
 
 const visible = computed(
   () =>
     !isFullThreadRoute(route) &&
-    (placement.placement.value.kind === "sidebar" || !!lockedPanel.value),
+    (runtime.value?.store.state.shell.placement.kind === "sidebar" || !!lockedPanel.value),
 );
 
 function skip(): void {

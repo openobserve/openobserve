@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import { defineConfig, loadEnv, transformWithEsbuild } from "vite";
 
 import { assistantBundlePlugin } from "./scripts/assistantBundlePlugin";
+import { bootPreloadPlugin } from "./scripts/bootPreloadPlugin";
 
 // Runs `node <scriptPath>` as a child process and resolves when it finishes.
 // We use spawn (not execFileSync/execFile) for two reasons:
@@ -46,6 +47,7 @@ import fs from "fs-extra";
 import { visualizer } from "rollup-plugin-visualizer";
 import "dotenv/config";
 import { entryReportPlugin } from "./scripts/entryReportPlugin";
+import { frameChunks } from "./scripts/frameChunks";
 import { localeSplitPlugin } from "./scripts/localeSplitPlugin";
 
 import istanbul from "vite-plugin-istanbul";
@@ -250,6 +252,7 @@ export default defineConfig(({ mode }) => {
       enterpriseResolverPlugin,
       // The public shared page must load without the assistant runtime; any build fails if it can.
       !isTesting && assistantBundlePlugin(),
+      bootPreloadPlugin(),
       // Register the content fetcher for dev + builds, but NOT under vitest
       // (tests mock the content/manifest and must stay offline/deterministic).
       // `false` entries are dropped by the `.filter(Boolean)` at the end.
@@ -298,6 +301,8 @@ export default defineConfig(({ mode }) => {
           }),
         ],
         output: {
+          // Otherwise a group also swallows every ungrouped module it imports, such as Vue itself.
+          onlyExplicitManualChunks: true,
           manualChunks: (() => {
             const byPackage: Record<string, string[]> = {
               "o2cs-o2-rum": ["@openobserve/browser-logs", "@openobserve/browser-rum"],
@@ -321,7 +326,9 @@ export default defineConfig(({ mode }) => {
               "o2cs-node-polyfills": ["buffer", "process", "base64-js", "ieee754"],
             };
 
-            return (id: string) => {
+            const frameChunkOf = frameChunks();
+
+            return (id: string, api: Parameters<typeof frameChunkOf>[1]) => {
               // Monaco is one chunk, and has to be.
               //
               // `loadMonaco()` imports editor.api before editor.all.js because
@@ -351,7 +358,7 @@ export default defineConfig(({ mode }) => {
                   return chunk;
                 }
               }
-              return undefined;
+              return frameChunkOf(id, api);
             };
           })(),
           chunkFileNames: ({ name }) => {

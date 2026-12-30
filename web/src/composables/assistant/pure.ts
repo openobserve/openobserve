@@ -138,6 +138,7 @@ export {
 } from "./useAssistantPanelWidth";
 export { useAssistantLeaveGuard, type LeaveGuard } from "./lifecycleQuestions";
 export {
+  assistantWasOpen,
   hostOrgName,
   markSignedIn,
   runtimeHandle,

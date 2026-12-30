@@ -13,26 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, effectScope, onScopeDispose, shallowRef, type ComputedRef } from "vue";
+import { computed, type ComputedRef } from "vue";
 import { useStore } from "vuex";
 
+import { runtimeHandle } from "@/composables/assistant/pure";
 import { menuState } from "@/utils/featureGate";
 
 /** Whether the user can start an assistant chat by the header button's rule: license and gate. */
 export function useAutobotAvailable(): ComputedRef<boolean> {
   const store = useStore();
-  const canChat = shallowRef<(() => boolean) | null>(null);
-  const scope = effectScope();
-  onScopeDispose(() => scope.stop());
-  // Loaded on demand, so a caller's chunk does not carry the assistant runtime.
-  void import("@/composables/assistant").then(
-    ({ useAssistantCapability }) => {
-      if (!scope.active) return;
-      const capability = scope.run(() => useAssistantCapability());
-      if (capability) canChat.value = () => capability.assistantCanChat.value;
-    },
-    () => undefined,
-  );
+  const runtime = runtimeHandle();
   return computed(
     () =>
       menuState(
@@ -40,6 +30,6 @@ export function useAutobotAvailable(): ComputedRef<boolean> {
         "ai_assistant",
         Boolean(store.state.zoConfig?.ai_enabled),
       ) === "enabled" &&
-      (canChat.value?.() ?? false),
+      (runtime.value?.capability.assistantCanChat.value ?? false),
   );
 }

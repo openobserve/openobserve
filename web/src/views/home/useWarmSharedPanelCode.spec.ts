@@ -16,6 +16,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Every other module that the warm-up fetches; a missing one makes a menu click wait again.
+vi.mock("@/utils/whenPageSettled", () => ({
+  ASSISTANT_WAIT_MS: 0,
+  whenPageSettled: (task: () => void) =>
+    typeof window.requestIdleCallback === "function"
+      ? window.requestIdleCallback(task)
+      : setTimeout(task, 1500),
+}));
 const OTHERS = [
   "@/components/AutoRefreshInterval.vue",
   "@/components/DateTimePickerDashboard.vue",
@@ -85,7 +92,7 @@ describe("warmSharedPanelCode", () => {
     await vi.dynamicImportSettled();
     expect(loads.psr).toBe(0);
     expect(loads.echarts).toBe(0);
-    expect(ric).toHaveBeenCalledWith(expect.any(Function), { timeout: 3000 });
+    expect(ric).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
     idle!();
     await vi.dynamicImportSettled();
     expect(loads.psr).toBe(1);

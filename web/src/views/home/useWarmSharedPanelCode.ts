@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { whenPageSettled } from "@/utils/whenPageSettled";
+
 let warmed = false;
 
 const loadSharedPanelCode = () =>
@@ -35,17 +37,12 @@ const loadSharedPanelCode = () =>
     import("@/plugins/traces/ServiceGraphNodeSidePanel.vue"),
   ]);
 
-// Home no longer loads the panel code other pages share, so fetch it when idle and a menu click does not wait for it.
+// Home no longer loads the panel code other pages share, so fetch it once the page has loaded, and a menu click does not wait for it.
 export function warmSharedPanelCode() {
   if (warmed) return;
   warmed = true;
   if (navigator.connection?.saveData) return;
-  const run = () => {
+  whenPageSettled(() => {
     loadSharedPanelCode().catch(() => {});
-  };
-  if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(run, { timeout: 3000 });
-  } else {
-    setTimeout(run, 1500);
-  }
+  });
 }

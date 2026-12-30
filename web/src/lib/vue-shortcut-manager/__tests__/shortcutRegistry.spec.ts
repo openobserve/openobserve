@@ -1,7 +1,9 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { computed, onScopeDispose } from "vue";
+import { ref } from "vue";
 
+import type { AssistantRuntime } from "@/composables/assistant/runtime";
+import { setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
@@ -16,14 +18,15 @@ import {
 } from "../shortcutRegistry";
 import enUS from "@/locales/languages/en-US.json";
 
-const { capabilityDisposed } = vi.hoisted(() => ({ capabilityDisposed: vi.fn() }));
+const { runtimeLoaded } = vi.hoisted(() => ({ runtimeLoaded: vi.fn() }));
 
-vi.mock("@/composables/assistant", () => ({
-  useAssistantCapability: () => {
-    onScopeDispose(capabilityDisposed);
-    return { assistantCanChat: computed(() => true) };
-  },
-}));
+vi.mock("@/composables/assistant", () => {
+  runtimeLoaded();
+  return {};
+});
+
+const buildRuntime = () =>
+  setRuntimeHandle({ capability: { assistantCanChat: ref(true) } } as unknown as AssistantRuntime);
 
 const OSS: ShortcutCapabilities = {
   isEnterprise: false,
@@ -457,10 +460,11 @@ describe("getShortcutDisplay (K1)", () => {
 
 describe("cheatsheet with the assistant", () => {
   afterEach(() => {
+    setRuntimeHandle(null);
     document.body.innerHTML = "";
   });
 
-  it("names the product through {product} and stops its capability reader on unmount", async () => {
+  it("names the product through {product} once the runtime exists, without loading it", async () => {
     store.state.zoConfig = { ...store.state.zoConfig, ai_enabled: true };
     const wrapper = mount(ShortcutCheatsheet, {
       props: { open: true },
@@ -468,17 +472,18 @@ describe("cheatsheet with the assistant", () => {
       global: { plugins: [store, i18n] },
     });
     await flushPromises();
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain(`Open ${enUS.brand.autobot}`),
-    );
+    expect(document.body.textContent).not.toContain(`Open ${enUS.brand.autobot}`);
+    expect(runtimeLoaded).not.toHaveBeenCalled();
+    buildRuntime();
+    await flushPromises();
+    expect(document.body.textContent).toContain(`Open ${enUS.brand.autobot}`);
     expect(document.body.textContent).toContain(`${enUS.brand.autobot} composer`);
     expect(document.body.textContent).not.toContain("{product}");
-    expect(capabilityDisposed).not.toHaveBeenCalled();
     wrapper.unmount();
-    expect(capabilityDisposed).toHaveBeenCalledTimes(1);
   });
 
   it("renders the Threads bar chord as modifiers plus a period, not a sequence", async () => {
+    buildRuntime();
     store.state.zoConfig = { ...store.state.zoConfig, ai_enabled: true };
     const wrapper = mount(ShortcutCheatsheet, {
       props: { open: true },
