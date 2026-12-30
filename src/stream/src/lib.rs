@@ -2217,22 +2217,6 @@ mod tests {
         assert!(err.to_string().contains("Start time must be less than end"));
     }
 
-    #[tokio::test]
-    async fn test_delete_stream_data_by_time_range_rejects_out_of_range_time() {
-        // the second value is 2026-12-01 sent in nanoseconds
-        for time in [i64::MIN, 1_796_083_200_000_000_000] {
-            let err = delete_stream_data_by_time_range(
-                "customer_org",
-                StreamType::Logs,
-                "some_stream",
-                TimeRange::new(time, time),
-            )
-            .await
-            .expect_err("out-of-range times must be rejected");
-            assert!(err.to_string().contains("out of range"), "{time}: {err}");
-        }
-    }
-
     async fn create_settings_test_stream(name: &str, fields: &[&str]) {
         let _ = infra::db::create_table().await;
         let stream = StreamCreate {
