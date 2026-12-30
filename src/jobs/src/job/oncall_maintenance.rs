@@ -20,7 +20,7 @@ use config::{
     utils::time::now_micros,
 };
 
-/// A lost timer is not urgent, and a pass over a healthy org costs two queries.
+/// A lost timer or an unsent page can wait a minute.
 const INTERVAL_SECS: u64 = 60;
 
 /// The walk reads every schedule in the deployment, against a seven-day horizon.
@@ -163,6 +163,14 @@ async fn sweep() -> Result<(), anyhow::Error> {
                 "[ONCALL_MAINTENANCE] reconcile failed for {}: {e}",
                 org.identifier
             ),
+        }
+        if let Err(e) =
+            openobserve_core::alerts::incidents::finish_owed_pages(&org.identifier).await
+        {
+            log::warn!(
+                "[ONCALL_MAINTENANCE] pages owed in {} were not sent: {e}",
+                org.identifier
+            );
         }
     }
 

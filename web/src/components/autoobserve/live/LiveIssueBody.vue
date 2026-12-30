@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :cause-note="causeNote"
       :band="band"
       :band-reason="bandReason"
+      :page-note="pageNote"
       :timeline="timeline"
       :events-failed="eventsQuery.isError.value"
       :now-ms="now"
@@ -305,6 +306,7 @@ import {
   issueEndUs,
   issueNext,
   issueStreams,
+  issuePageNote,
   issueTimeline,
   issueUnfoldCards,
   unfoldCardStream,
@@ -413,6 +415,7 @@ const causeNote = computed<I18nText | null>(() => {
 });
 
 const timeline = computed(() => issueTimeline(t, zone.value, props.item, events.value));
+const pageNote = computed(() => issuePageNote(t, zone.value, props.item, events.value));
 
 const cards = computed(() =>
   issueUnfoldCards(

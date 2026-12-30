@@ -93,6 +93,35 @@ export default class DashboardNotices {
   }
 
   // ---------------------------------------------------------------------------
+  // Assertions
+  // ---------------------------------------------------------------------------
+
+  async expectNoticeText(id, text) {
+    await expect(this.noticeChip(id)).toHaveText(text, { timeout: 20000 });
+  }
+
+  async expectNoNotice(id) {
+    await expect(this.noticeChip(id)).toHaveCount(0);
+  }
+
+  /** Opens the notice tooltip and checks its detail lines, in order. */
+  async expectNoticeDetails(id, lines) {
+    await this.openNoticeTooltip(id);
+    await expect(this.noticeDetail(id)).toHaveText(lines);
+  }
+
+  /** Checks a comma-separated notice list; the query has no ORDER BY, so the order is not fixed. */
+  async expectNoticeNames(id, names) {
+    await this.openNoticeTooltip(id);
+    const text = await this.noticeDetail(id).innerText();
+    expect(text.split(",").map((name) => name.trim()).sort()).toEqual([...names].sort());
+  }
+
+  async expectPanelNoticeText(title, id, text) {
+    await expect(this.panelNoticeChip(title, id)).toHaveText(text, { timeout: 30000 });
+  }
+
+  // ---------------------------------------------------------------------------
   // Interactions
   // ---------------------------------------------------------------------------
 
