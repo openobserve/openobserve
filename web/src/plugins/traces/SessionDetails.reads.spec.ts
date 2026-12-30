@@ -525,7 +525,12 @@ describe("what the page shows matches the stored spans", () => {
     const wrapper = await open("same");
     await showPretty(wrapper);
     wrapper.findComponent({ name: "ThreadView" }).vm.$emit("span-selected", "same-id", "second");
-    expect(push.mock.calls.map(([to]) => to.query.trace_id)).toEqual(["second"]);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AiTraceDrawer" }).props("trace")).toMatchObject({
+      traceId: "second",
+      spanId: "same-id",
+    });
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("keeps the last reply, and the search match on it, of a turn that outgrew its row", async () => {

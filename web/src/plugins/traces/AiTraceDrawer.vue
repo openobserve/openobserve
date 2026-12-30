@@ -5,7 +5,7 @@ it under the terms of the GNU Affero General Public License as published by
 the Free Software Foundation, either version 3 of the License, or
 (at your option) any later version.
 
-This program is distributed in the hope that it will be useful
+This program is distributed in the hope that it will be useful,
 but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU Affero General Public License for more details.
@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ODrawer
     :open="open"
     side="right"
-    :width="70"
+    :width="drawerWidth"
     bleed
     :title="title"
     data-test="ai-trace-drawer"
@@ -59,6 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="flex h-full min-h-0 flex-col">
       <TraceDetails
         v-if="current"
+        :key="`${current.stream}:${retryKey}`"
         ref="traceRef"
         mode="embedded"
         :trace-id-prop="current.traceId"
@@ -90,18 +91,94 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, useId } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+} from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import useBreakpoint from "@/composables/useBreakpoint";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import type { AiDrawerTrace } from "./AiTraceDrawer.types";
 
+const retryKey = ref(0);
+
+const DrawerLoadingState = defineComponent({
+  name: "AiTraceDrawerLoading",
+  setup() {
+    return () =>
+      h(
+        "div",
+        {
+          class: "flex h-full flex-col gap-3 p-4",
+          "data-test": "ai-trace-drawer-loading",
+        },
+        [
+          h(OSkeleton, { type: "rect", animation: "wave", class: "rounded-default h-8 w-56" }),
+          h(
+            "div",
+            { class: "flex flex-col gap-2" },
+            Array.from({ length: 8 }, (_, idx) =>
+              h(OSkeleton, {
+                key: idx,
+                type: "rect",
+                animation: "wave",
+                class: "rounded-default h-7 w-full",
+              }),
+            ),
+          ),
+        ],
+      );
+  },
+});
+
+const DrawerErrorState = defineComponent({
+  name: "AiTraceDrawerError",
+  setup() {
+    const { t: translate } = useI18nTyped();
+    return () =>
+      h(
+        "div",
+        {
+          class: "flex h-full items-center justify-center p-6",
+          "data-test": "ai-trace-drawer-error",
+        },
+        [
+          h(OEmptyState, {
+            size: "block",
+            illustration: "broken-panel",
+            variant: "error",
+            title: translate("traces.sessionDetail.failedToLoad"),
+            actionLabel: translate("traces.sessionDetail.retry"),
+            actionIcon: "refresh",
+            actionId: "retry",
+            onAction: () => {
+              retryKey.value++;
+            },
+          }),
+        ],
+      );
+  },
+});
+
 // Loaded on first open: the trace view is heavy, and most visits open no trace.
-const TraceDetails = defineAsyncComponent(() => import("./TraceDetails.vue"));
+const TraceDetails = defineAsyncComponent({
+  loader: () => import("./TraceDetails.vue"),
+  loadingComponent: DrawerLoadingState,
+  errorComponent: DrawerErrorState,
+  delay: 0,
+});
 
 const props = defineProps<{
   open: boolean;
@@ -116,7 +193,8 @@ const view = defineModel<"trace" | "evaluator">("view", { default: "trace" });
 const { t } = useI18nTyped();
 const traceRef = ref<{ handleExpandToFullView: () => void } | null>(null);
 const hasEvaluator = computed(() => Boolean(props.evaluator && props.trace));
-const { isMobile } = useBreakpoint();
+const { isMobile, isTablet } = useBreakpoint();
+const drawerWidth = computed(() => (isMobile?.value ? 100 : isTablet?.value ? 85 : 70));
 // Below 80rem the drawer is too narrow for labelled actions beside the title and the view toggle.
 const WIDE_QUERY = "(min-width: 80rem)";
 const wideMedia = typeof window !== "undefined" ? window.matchMedia?.(WIDE_QUERY) : undefined;

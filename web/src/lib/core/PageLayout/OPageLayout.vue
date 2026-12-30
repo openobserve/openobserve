@@ -358,6 +358,7 @@ const hasHeader = computed(
     !!slots.title ||
     !!slots.subtitle ||
     !!slots.actions ||
+    !!slots["actions-overflow"] ||
     !!slots["header-tabs"],
 );
 

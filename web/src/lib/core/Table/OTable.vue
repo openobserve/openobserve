@@ -1647,6 +1647,11 @@ defineExpose({
       scrollContainerRef.value.scrollTop = 0;
     }
   },
+  getScrollTop: () => (props.scrollEl ?? scrollContainerRef.value)?.scrollTop ?? 0,
+  setScrollTop: (top: number) => {
+    const el = props.scrollEl ?? scrollContainerRef.value;
+    if (el) el.scrollTop = Math.max(0, top);
+  },
   getRows: () => {
     // Windowed model only holds the visible slice; the full dataset lives in tableData.
     if (rowModelWindowed.value) return [...tableData.value];
