@@ -19168,7 +19168,7 @@
       "tokenTooltip": "Entrée : {input} · Sortie : {output} · Total : {total}",
       "durationNs": "ns",
       "unknownUser": "Utilisateur inconnu",
-      "errorCount": "{n} span en erreur | {n} spans en erreur",
+      "failedCalls": "{n} appel en échec | {n} appels en échec",
       "copySessionId": "Copier l'ID de session",
       "sessionIdCopied": "ID de session copié",
       "columns": {
@@ -19231,7 +19231,7 @@
         "turns": "Tours",
         "duration": "Durée",
         "cost": "Coût",
-        "errors": "Erreurs",
+        "errors": "Tours échoués",
         "tokens": "Jetons",
         "cacheImpact": "Impact du cache"
       },
@@ -19243,6 +19243,7 @@
         "errorsLeadMany": "{errors} sur {total} tours",
         "errorsLeadManyLoaded": "{errors} sur {total} tours chargés",
         "filterErrors": "Filtrer les erreurs",
+        "failedCallsIn": "{n} appel en échec dans | {n} appels en échec dans",
         "resetFilters": "Réinitialiser les filtres",
         "errorsNone": "Aucune erreur · {total} tour | Aucune erreur · {total} tours",
         "errorsNoneLoaded": "Aucune erreur · {total} tour chargé | Aucune erreur · {total} tours chargés",
@@ -19266,7 +19267,11 @@
       "conversation": "Conversation",
       "turnLabel": "Tour",
       "statusOk": "OK",
-      "statusError": "Erreur",
+      "statusError": "Échec",
+      "statusFailedCalls": "Avec appels en échec",
+      "turnFailedBy": "{name} a échoué : {error}",
+      "noErrorText": "Aucun texte d'erreur",
+      "moreFailedCalls": "+{n} autre appel en échec | +{n} autres appels en échec",
       "noUserMessage": "Aucun message utilisateur n'a été enregistré pour ce tour.",
       "spansFailed": "Les spans de ce tour n'ont pas pu être chargés.",
       "turnLoadFailed": "Impossible de charger ce tour",
@@ -26247,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Erreur"
+        "error": "Échec"
       },
       "crossLinkSource": {
         "stream": "Flux",

@@ -9,6 +9,8 @@
 const mockFetchSession = vi.fn();
 const mockFetchTurnDetail = vi.fn();
 const mockFetchSessionSpans = vi.fn();
+const mockFetchTurnFailedSpans = vi.fn();
+const mockGetStream = vi.fn();
 const mockCancelAll = vi.fn();
 const mockMappingGet = vi.fn();
 const mockStripHarness = vi.fn();
@@ -45,6 +47,7 @@ vi.mock("./composables/useSessions", () => ({
     fetchSession: mockFetchSession,
     fetchTurnDetail: mockFetchTurnDetail,
     fetchSessionSpans: mockFetchSessionSpans,
+    fetchTurnFailedSpans: mockFetchTurnFailedSpans,
     cancelAll: mockCancelAll,
   })),
   PartialSpansError: class PartialSpansError extends Error {
@@ -55,6 +58,12 @@ vi.mock("./composables/useSessions", () => ({
       super("partial");
     }
   },
+}));
+
+vi.mock("@/composables/useStreams", () => ({
+  default: vi.fn(() => ({
+    getStream: mockGetStream,
+  })),
 }));
 
 vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
@@ -181,7 +190,7 @@ function makeDetail(overrides: Record<string, any> = {}) {
     estimatedCostWithoutCache: 0,
     cacheReadSavings: 0,
     netCacheImpact: 0,
-    errorCount: 0,
+    failedCalls: 0,
     status: "ok" as const,
     ...overrides,
   };
@@ -204,7 +213,9 @@ function makeTrace(overrides: Record<string, any> = {}) {
     estimatedCostWithoutCache: 0,
     cacheReadSavings: 0,
     netCacheImpact: 0,
-    errorCount: 0,
+    errorSpans: 0,
+    failedCalls: 0,
+    lastCallFailed: false,
     status: "ok" as const,
     model: "gpt-4",
     models: [] as string[],
@@ -309,6 +320,8 @@ beforeEach(() => {
     model: "gpt-4",
   });
   mockFetchSessionSpans.mockResolvedValue([makeSpan()]);
+  mockFetchTurnFailedSpans.mockResolvedValue([]);
+  mockGetStream.mockResolvedValue({ schema: [{ name: "status_message", type: "Utf8" }] });
   mockMappingGet.mockRejectedValue(new Error("not enterprise"));
 });
 
@@ -1002,7 +1015,7 @@ describe("SessionDetails — turn rows", () => {
   it("turn row uses critical surface tint for error traces", async () => {
     mockFetchSession.mockResolvedValue({
       detail: makeDetail(),
-      traces: [makeTrace({ traceId: "err-trace", status: "error", errorCount: 1 })],
+      traces: [makeTrace({ traceId: "err-trace", status: "error" })],
     });
 
     const wrapper = await mountComponent();
@@ -1024,7 +1037,7 @@ describe("SessionDetails — turn rows", () => {
   it("status badge in turn header uses critical class for error traces", async () => {
     mockFetchSession.mockResolvedValue({
       detail: makeDetail(),
-      traces: [makeTrace({ status: "error", errorCount: 1 })],
+      traces: [makeTrace({ status: "error" })],
     });
 
     const wrapper = await mountComponent();
@@ -1471,5 +1484,130 @@ describe("SessionDetails — Annotate by edition", () => {
     await flushPromises();
     await flushPromises();
     expect(wrapper.find('[data-test="session-detail-annotate-btn"]').exists()).toBe(true);
+  });
+});
+
+describe("SessionDetails — failed calls", () => {
+  const failed = (spanId: string, extra: Record<string, unknown> = {}) => ({
+    traceId: "trace-xyz",
+    spanId,
+    parentSpanId: "root",
+    isRoot: false,
+    toolName: "",
+    operationName: spanId,
+    operation: "execute_tool",
+    errorText: "",
+    endTime: 0,
+    ...extra,
+  });
+
+  it("lists an answered turn's failed calls in its row, naming a tool-less child by its tool", async () => {
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ failedCalls: 3 }),
+      traces: [makeTrace({ failedCalls: 3, errorSpans: 3 }), makeTrace({ traceId: "clean" })],
+    });
+    mockFetchSessionSpans.mockResolvedValue([
+      makeSpan({
+        span_id: "cc-tool",
+        gen_ai_operation_name: "execute_tool",
+        gen_ai_tool_name: "Bash",
+      }),
+    ]);
+    mockFetchTurnFailedSpans.mockResolvedValue([
+      failed("bash-1", {
+        toolName: "bash",
+        errorText: "Tests  1 failed | 37 passed (38) · exit 1",
+      }),
+      failed("exec", { parentSpanId: "cc-tool", operation: "", errorText: "ENOENT: no such file" }),
+      failed("read-1", { toolName: "read" }),
+    ]);
+
+    const wrapper = await mountComponent();
+
+    // Only turns that failed or have failed calls are read.
+    expect(
+      mockFetchTurnFailedSpans.mock.calls[0][1].map((tr: { traceId: string }) => tr.traceId),
+    ).toEqual(["trace-xyz"]);
+    const row = wrapper.find(turnRowSelector());
+    expect(row.classes()).toContain("bg-surface-base");
+    const strip = wrapper.get('[data-test="session-turn-failed-calls-trace-xyz"]');
+    const lines = strip.findAll("li").map((li) => li.findAll("span").map((c) => c.text()));
+    expect(lines).toEqual([
+      ["", "bash", "Tests  1 failed | 37 passed (38) · exit 1"],
+      ["", "Bash", "ENOENT: no such file"],
+      [],
+    ]);
+    expect(strip.get('[data-test="failed-calls-more"]').text()).toBe(
+      'traces.sessionDetail.moreFailedCalls{"n":1}',
+    );
+  });
+
+  it("says why a failed turn failed and keeps its other failed calls in the strip", async () => {
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ failedCalls: 1, status: "error" }),
+      traces: [makeTrace({ status: "error", lastCallFailed: true, failedCalls: 1, errorSpans: 2 })],
+    });
+    mockFetchTurnFailedSpans.mockResolvedValue([
+      failed("grep", { toolName: "grep", errorText: "No such file or directory", endTime: 10 }),
+      failed("chat", {
+        operation: "chat",
+        operationName: "chat claude-opus-5-5",
+        errorText: "529 Overloaded",
+        endTime: 20,
+      }),
+    ]);
+
+    const wrapper = await mountComponent();
+
+    const header = wrapper.get(turnHeaderSelector());
+    expect(header.text()).toContain(
+      'traces.sessionDetail.turnFailedBy{"name":"chat claude-opus-5-5","error":"529 Overloaded"}',
+    );
+    const strip = wrapper.get('[data-test="session-turn-failed-calls-trace-xyz"]');
+    expect(strip.findAll("li").map((li) => li.findAll("span").map((c) => c.text()))).toEqual([
+      ["", "grep", "No such file or directory"],
+    ]);
+  });
+
+  it("filters the conversation to turns with failed calls", async () => {
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ failedCalls: 1 }),
+      traces: [
+        makeTrace({ traceId: "with-calls", failedCalls: 1 }),
+        makeTrace({ traceId: "clean" }),
+      ],
+    });
+    const wrapper = await mountComponent();
+    const select = wrapper
+      .findAllComponents(".o-select")
+      .find((c) => c.props("label") === "traces.sessionDetail.filters.status")!;
+    expect(select.props("options")).toContainEqual({
+      label: "traces.sessionDetail.statusFailedCalls",
+      value: "failed_calls",
+    });
+    select.vm.$emit("update:modelValue", "failed_calls");
+    await flushPromises();
+    expect(wrapper.find(turnRowSelector("with-calls")).exists()).toBe(true);
+    expect(wrapper.find(turnRowSelector("clean")).exists()).toBe(false);
+  });
+});
+
+describe("SessionDetails — failed calls after a failed schema read", () => {
+  it("reads the schema again on the next load instead of keeping the failure", async () => {
+    mockFetchSession.mockResolvedValue({
+      detail: makeDetail({ failedCalls: 1 }),
+      traces: [makeTrace({ failedCalls: 1 })],
+    });
+    mockGetStream.mockRejectedValueOnce(new Error("schema 503"));
+    const wrapper = await mountComponent();
+    expect(mockFetchTurnFailedSpans).not.toHaveBeenCalled();
+
+    await wrapper.get('[data-test="session-detail-refresh-btn"]').trigger("click");
+    await flushPromises();
+    await flushPromises();
+
+    expect(mockGetStream).toHaveBeenCalledTimes(2);
+    const columns = mockFetchTurnFailedSpans.mock.calls[0][4] as Set<string>;
+    expect([...columns]).toEqual(["status_message"]);
   });
 });

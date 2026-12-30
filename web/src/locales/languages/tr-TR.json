@@ -19168,7 +19168,7 @@
       "tokenTooltip": "Giriş: {input} · Çıktı: {output} · Toplam: {total}",
       "durationNs": "ns",
       "unknownUser": "Bilinmeyen kullanıcı",
-      "errorCount": "{n} hatalı span | {n} hatalı span",
+      "failedCalls": "{n} başarısız çağrı | {n} başarısız çağrı",
       "copySessionId": "Oturum kimliğini kopyala",
       "sessionIdCopied": "Oturum kimliği kopyalandı",
       "columns": {
@@ -19231,7 +19231,7 @@
         "turns": "Dönüyor",
         "duration": "Süre",
         "cost": "Maliyet",
-        "errors": "Hatalar",
+        "errors": "Başarısız turlar",
         "tokens": "Token'lar",
         "cacheImpact": "Önbellek etkisi"
       },
@@ -19243,6 +19243,7 @@
         "errorsLeadMany": "{errors} / {total} tur",
         "errorsLeadManyLoaded": "{errors} / {total} yüklenen tur",
         "filterErrors": "Hataları filtrele",
+        "failedCallsIn": "{n} başarısız çağrı: | {n} başarısız çağrı:",
         "resetFilters": "Filtreleri sıfırla",
         "errorsNone": "Hata yok · {total} tur | Hata yok · {total} tur",
         "errorsNoneLoaded": "Hata yok · {total} yüklenen tur | Hata yok · {total} yüklenen tur",
@@ -19266,7 +19267,11 @@
       "conversation": "Konuşma",
       "turnLabel": "Döndür",
       "statusOk": "Tamam",
-      "statusError": "Hata",
+      "statusError": "Başarısız",
+      "statusFailedCalls": "Başarısız çağrı içeren",
+      "turnFailedBy": "{name} başarısız: {error}",
+      "noErrorText": "Hata metni yok",
+      "moreFailedCalls": "+{n} başarısız çağrı daha | +{n} başarısız çağrı daha",
       "noUserMessage": "Bu tur için kullanıcı mesajı alınmadı.",
       "spansFailed": "Bu turun span'ları yüklenemedi.",
       "turnLoadFailed": "Bu tur yüklenemedi",
@@ -26247,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "Tamam",
-        "error": "Hata"
+        "error": "Başarısız"
       },
       "crossLinkSource": {
         "stream": "Akış",

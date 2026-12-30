@@ -19168,7 +19168,7 @@
       "tokenTooltip": "输入：{input} · 输出：{output} · 总计：{total}",
       "durationNs": "ns",
       "unknownUser": "未知用户",
-      "errorCount": "{n} 个错误 span | {n} 个错误 span",
+      "failedCalls": "{n} 个失败的调用 | {n} 个失败的调用",
       "copySessionId": "复制会话 ID",
       "sessionIdCopied": "已复制会话 ID",
       "columns": {
@@ -19231,7 +19231,7 @@
         "turns": "回合",
         "duration": "持续时间",
         "cost": "成本",
-        "errors": "错误",
+        "errors": "失败轮次",
         "tokens": "Token",
         "cacheImpact": "缓存影响"
       },
@@ -19243,6 +19243,7 @@
         "errorsLeadMany": "{errors}/{total} 轮次",
         "errorsLeadManyLoaded": "{errors}/{total} 已加载轮次",
         "filterErrors": "筛选错误",
+        "failedCallsIn": "{n} 个失败的调用，位于 | {n} 个失败的调用，位于",
         "resetFilters": "重置过滤器",
         "errorsNone": "无错误 · {total} 轮次 | 无错误 · {total} 轮次",
         "errorsNoneLoaded": "无错误 · {total} 个已加载轮次 | 无错误 · {total} 个已加载轮次",
@@ -19266,7 +19267,11 @@
       "conversation": "对话",
       "turnLabel": "回合",
       "statusOk": "正常",
-      "statusError": "错误",
+      "statusError": "失败",
+      "statusFailedCalls": "有失败的调用",
+      "turnFailedBy": "{name} 失败：{error}",
+      "noErrorText": "无错误文本",
+      "moreFailedCalls": "另有 {n} 个失败的调用 | 另有 {n} 个失败的调用",
       "noUserMessage": "本回合未捕获任何用户消息。",
       "spansFailed": "此轮次的 Span 加载失败。",
       "turnLoadFailed": "无法加载此轮次",
@@ -26247,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "正常",
-        "error": "错误"
+        "error": "失败"
       },
       "crossLinkSource": {
         "stream": "数据流",
