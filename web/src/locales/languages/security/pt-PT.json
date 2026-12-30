@@ -469,6 +469,7 @@
       "eyebrow": "Caso",
       "refresh": "Atualizar",
       "loadError": "Não foi possível carregar os casos",
+      "statusCountsFailed": "Não foi possível carregar algumas contagens de estado.",
       "openError": "Não foi possível abrir o caso",
       "hiddenAlerts": "{n} disparo de alertas não de segurança neste caso está oculto | {n} disparos de alertas não de segurança neste caso estão ocultos",
       "noSecurityAlerts": "Este caso foi aberto por alertas que não são deteções de segurança, pelo que não são apresentados aqui",
@@ -922,7 +923,8 @@
         "mttaHint": "Tempo desde a abertura de um caso até à primeira ação de uma pessoa: um reconhecimento, uma atribuição, um comentário ou um fecho. Mediana dos últimos 7 dias.",
         "mttrHint": "Tempo desde a abertura de um caso até ao seu fecho. Mediana dos últimos 7 dias.",
         "detail": "p90 {p90}, média {mean}, em {n} caso. | p90 {p90}, média {mean}, em {n} casos.",
-        "excluded": "Os casos retroativos, fundidos e fechados automaticamente ficam de fora."
+        "excluded": "Os casos retroativos, fundidos e fechados automaticamente ficam de fora.",
+        "loadFailed": "Não foi possível carregar o MTTA e o MTTR."
       }
     },
     "mitrePage": {

@@ -19116,6 +19116,14 @@
     "success": "成功",
     "applyPendingFilters": "应用待处理过滤器并搜索追踪",
     "backToTraces": "返回追踪",
+    "traceNotFoundState": {
+      "title": "未找到追踪",
+      "description": "在此数据流和时间范围内未找到追踪 {traceId} 的 Span。"
+    },
+    "traceLoadErrorState": {
+      "title": "无法加载此追踪",
+      "description": "加载追踪 {traceId} 时出现问题。请稍后重试。"
+    },
     "loadingTrace": "加载中...",
     "traceId": "追踪编号",
     "copyTraceId": "复制追踪 ID",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "应用并搜索（不等于）",
     "timestamp": "时间戳",
     "noErrorPresent": "此 Span 无错误",
+    "noErrorMessageRecorded": "此 Span 未记录错误消息",
     "noEventsPresent": "此 Span 没有事件",
     "noLinksPresent": "此 Span 没有链接",
     "loadingTraceDag": "正在加载追踪 DAG...",
     "exceptionsWithCount": "异常 ({count})",
+    "errorEventsWithCount": "错误事件（{count}）",
+    "eventLabel": "事件",
     "typeLabel": "类型：",
     "messageLabel": "消息：",
     "escapedLabel": "已转义：",
@@ -19627,7 +19638,7 @@
       "filterAdded": "已添加筛选：{field} {operator} '{value}'",
       "timeline": "时间轴",
       "serviceMap": "服务图",
-      "traceNotFound": "未找到追踪 {traceId}",
+      "traceNotFound": "未找到追踪：{traceId}",
       "spanNotFound": "在追踪中未找到 Span {spanId}",
       "unknownOperation": "未知操作",
       "unknownService": "未知服务",

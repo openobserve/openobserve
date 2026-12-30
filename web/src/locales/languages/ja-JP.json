@@ -19116,6 +19116,14 @@
     "success": "成功",
     "applyPendingFilters": "保留中のフィルターを適用してトレースを検索",
     "backToTraces": "トレースに戻る",
+    "traceNotFoundState": {
+      "title": "トレースが見つかりません",
+      "description": "このストリームと時間範囲にトレース {traceId} のスパンは見つかりませんでした。"
+    },
+    "traceLoadErrorState": {
+      "title": "このトレースを読み込めませんでした",
+      "description": "トレース {traceId} の読み込み中にエラーが発生しました。しばらくしてからもう一度お試しください。"
+    },
     "loadingTrace": "読み込み中...",
     "traceId": "トレースID",
     "copyTraceId": "トレースIDをコピー",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "適用して検索 (等しくない)",
     "timestamp": "タイムスタンプ",
     "noErrorPresent": "このスパンにはエラーがありません",
+    "noErrorMessageRecorded": "このスパンに記録されたエラーメッセージはありません",
     "noEventsPresent": "このスパンにはイベントがありません",
     "noLinksPresent": "このスパンにはリンクがありません",
     "loadingTraceDag": "トレースDAGを読み込んでいます...",
     "exceptionsWithCount": "例外 ({count})",
+    "errorEventsWithCount": "エラーイベント ({count})",
+    "eventLabel": "イベント",
     "typeLabel": "タイプ:",
     "messageLabel": "メッセージ:",
     "escapedLabel": "エスケープ:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "フィルター追加: {field} {operator} '{value}'",
       "timeline": "タイムライン",
       "serviceMap": "サービスマップ",
-      "traceNotFound": "トレース {traceId} が見つかりません",
+      "traceNotFound": "トレースが見つかりません: {traceId}",
       "spanNotFound": "トレース内にスパン {spanId} が見つかりません",
       "unknownOperation": "不明な操作",
       "unknownService": "不明なサービス",

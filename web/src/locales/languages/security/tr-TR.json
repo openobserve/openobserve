@@ -469,6 +469,7 @@
       "eyebrow": "Vaka",
       "refresh": "Yenile",
       "loadError": "Vakalar yüklenemedi",
+      "statusCountsFailed": "Bazı durum sayıları yüklenemedi.",
       "openError": "Vaka açılamadı",
       "hiddenAlerts": "{n} güvenlik dışı uyarı tetiklenmesi bu vakada gizleniyor | {n} güvenlik dışı uyarı tetiklenmesi bu vakada gizleniyor",
       "noSecurityAlerts": "Bu vaka güvenlik tespiti olmayan uyarılarla açıldı, bu yüzden burada gösterilmiyorlar",
@@ -922,7 +923,8 @@
         "mttaHint": "Bir vakanın açılmasından bir kişinin ilk işlemine kadar geçen süre: onaylama, atama, yorum veya kapatma. Son 7 günün medyanı.",
         "mttrHint": "Bir vakanın açılmasından kapatılmasına kadar geçen süre. Son 7 günün medyanı.",
         "detail": "p90 {p90}, ortalama {mean}, {n} vaka üzerinden. | p90 {p90}, ortalama {mean}, {n} vaka üzerinden.",
-        "excluded": "Geriye dönük oluşturulan, birleştirilen ve otomatik kapatılan vakalar hariç tutulur."
+        "excluded": "Geriye dönük oluşturulan, birleştirilen ve otomatik kapatılan vakalar hariç tutulur.",
+        "loadFailed": "MTTA ve MTTR yüklenemedi."
       }
     },
     "mitrePage": {

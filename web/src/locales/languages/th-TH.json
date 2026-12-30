@@ -19114,6 +19114,14 @@
     "success": "สำเร็จ",
     "applyPendingFilters": "นำตัวกรองที่รอดำเนินการไปใช้แล้วค้นหาเทรซ",
     "backToTraces": "กลับไปที่เทรซ",
+    "traceNotFoundState": {
+      "title": "ไม่พบเทรซ",
+      "description": "ไม่พบสแปนสำหรับเทรซ {traceId} ในสตรีมและช่วงเวลานี้"
+    },
+    "traceLoadErrorState": {
+      "title": "ไม่สามารถโหลดเทรซนี้",
+      "description": "เกิดข้อผิดพลาดขณะโหลดเทรซ {traceId} โปรดลองอีกครั้งในอีกสักครู่"
+    },
     "loadingTrace": "กำลังโหลด...",
     "traceId": "Trace ID",
     "copyTraceId": "คัดลอก Trace ID",
@@ -19145,10 +19153,13 @@
     "applyAndSearchNotEquals": "นำไปใช้และค้นหา (ไม่เท่ากับ)",
     "timestamp": "การประทับเวลา",
     "noErrorPresent": "สแปนนี้ไม่มีข้อผิดพลาด",
+    "noErrorMessageRecorded": "ไม่มีการบันทึกข้อความข้อผิดพลาดสำหรับสแปนนี้",
     "noEventsPresent": "สแปนนี้ไม่มีเหตุการณ์",
     "noLinksPresent": "สแปนนี้ไม่มีลิงก์",
     "loadingTraceDag": "กำลังโหลด DAG ของเทรซ...",
     "exceptionsWithCount": "ข้อยกเว้น ({count})",
+    "errorEventsWithCount": "เหตุการณ์ข้อผิดพลาด ({count})",
+    "eventLabel": "เหตุการณ์",
     "typeLabel": "ประเภท:",
     "messageLabel": "ข้อความ:",
     "escapedLabel": "Escaped:",
@@ -19625,7 +19636,7 @@
       "filterAdded": "เพิ่มตัวกรองแล้ว: {field} {operator} '{value}'",
       "timeline": "ไทม์ไลน์",
       "serviceMap": "แผนที่บริการ",
-      "traceNotFound": "ไม่พบเทรซ {traceId}",
+      "traceNotFound": "ไม่พบเทรซ: {traceId}",
       "spanNotFound": "ไม่พบสแปน {spanId} ในเทรซ",
       "unknownOperation": "การดำเนินการที่ไม่ทราบ",
       "unknownService": "บริการที่ไม่ทราบ",

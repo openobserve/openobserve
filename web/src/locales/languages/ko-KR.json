@@ -19116,6 +19116,14 @@
     "success": "성공",
     "applyPendingFilters": "보류 중인 필터를 적용하고 트레이스 검색",
     "backToTraces": "트레이스로 돌아가기",
+    "traceNotFoundState": {
+      "title": "트레이스를 찾을 수 없습니다",
+      "description": "이 스트림 및 시간 범위에서 트레이스 {traceId}에 대한 스팬을 찾을 수 없습니다."
+    },
+    "traceLoadErrorState": {
+      "title": "이 트레이스를 불러올 수 없습니다",
+      "description": "트레이스 {traceId}을(를) 불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도하세요."
+    },
     "loadingTrace": "로드 중...",
     "traceId": "트레이스 ID",
     "copyTraceId": "트레이스 ID 복사",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "적용 및 검색 (같지 않음)",
     "timestamp": "타임스탬프",
     "noErrorPresent": "이 스팬에 오류가 없습니다.",
+    "noErrorMessageRecorded": "이 스팬에 기록된 오류 메시지가 없습니다",
     "noEventsPresent": "이 스팬에 이벤트가 없습니다.",
     "noLinksPresent": "이 스팬에 링크가 없습니다.",
     "loadingTraceDag": "트레이스 DAG 로드 중...",
     "exceptionsWithCount": "예외 ({count})",
+    "errorEventsWithCount": "오류 이벤트 ({count})",
+    "eventLabel": "이벤트",
     "typeLabel": "유형:",
     "messageLabel": "메시지:",
     "escapedLabel": "이스케이프됨:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "필터 추가됨: {field} {operator} '{value}'",
       "timeline": "타임라인",
       "serviceMap": "서비스 맵",
-      "traceNotFound": "트레이스 {traceId}을(를) 찾을 수 없습니다",
+      "traceNotFound": "트레이스를 찾을 수 없습니다: {traceId}",
       "spanNotFound": "트레이스에서 스팬 {spanId}을(를) 찾을 수 없습니다",
       "unknownOperation": "알 수 없는 작업",
       "unknownService": "알 수 없는 서비스",

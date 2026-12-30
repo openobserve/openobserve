@@ -360,6 +360,43 @@ describe("OStatStrip filter chips (selectable)", () => {
     expect(chip(w, "Slow").find('[data-test="o-stat-card-dot"]').exists()).toBe(true);
   });
 
+  it("keeps the tone colour on a dash that stands for a failed read, but dims an empty one", () => {
+    const dash = (failed: boolean) =>
+      mount(OStatStrip, {
+        props: {
+          selectable: true,
+          items: [
+            {
+              key: "n",
+              label: raw("New"),
+              value: "—",
+              tone: "error" as const,
+              icon: "inbox" as const,
+              failed,
+            },
+          ],
+        },
+      });
+    const glyph = (w: ReturnType<typeof dash>) =>
+      chip(w, "New").get('[data-test="o-stat-card-glyph"]').classes();
+    expect(glyph(dash(true))).toContain("text-icon-chip-error-text");
+    expect(badge(dash(true), "New")).toContain("bg-badge-error-soft-bg");
+    expect(glyph(dash(false))).toContain("text-text-muted");
+  });
+
+  it("keeps the tone colour on a failed dash in a plain card too", () => {
+    const value = (failed: boolean) =>
+      mount(OStatStrip, {
+        props: {
+          items: [{ key: "m", label: raw("MTTA"), value: "—", tone: "error" as const, failed }],
+        },
+      })
+        .get(".tabular-nums")
+        .classes();
+    expect(value(false)).toContain("text-text-muted");
+    expect(value(true)).not.toContain("text-text-muted");
+  });
+
   it("tones the count badge only for non-zero problems, and follows the accent when selected", () => {
     const w = mountChips();
     expect(badge(w, "Failed")).toEqual(

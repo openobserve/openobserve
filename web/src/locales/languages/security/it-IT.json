@@ -469,6 +469,7 @@
       "eyebrow": "Caso",
       "refresh": "Aggiorna",
       "loadError": "Impossibile caricare i casi",
+      "statusCountsFailed": "Alcuni conteggi di stato non sono stati caricati.",
       "openError": "Impossibile aprire il caso",
       "hiddenAlerts": "{n} attivazione da avvisi non di sicurezza in questo caso è nascosta | {n} attivazioni da avvisi non di sicurezza in questo caso sono nascoste",
       "noSecurityAlerts": "Questo caso è stato aperto da avvisi che non sono rilevamenti di sicurezza, quindi non sono mostrati qui",
@@ -922,7 +923,8 @@
         "mttaHint": "Tempo dall'apertura di un caso alla prima azione di una persona: presa in carico, assegnazione, commento o chiusura. Mediana degli ultimi 7 giorni.",
         "mttrHint": "Tempo dall'apertura di un caso alla sua chiusura. Mediana degli ultimi 7 giorni.",
         "detail": "p90 {p90}, media {mean}, su {n} caso. | p90 {p90}, media {mean}, su {n} casi.",
-        "excluded": "Sono esclusi i casi retroattivi, uniti e chiusi automaticamente."
+        "excluded": "Sono esclusi i casi retroattivi, uniti e chiusi automaticamente.",
+        "loadFailed": "Impossibile caricare MTTA e MTTR."
       }
     },
     "mitrePage": {

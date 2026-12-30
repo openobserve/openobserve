@@ -469,6 +469,7 @@
       "eyebrow": "Casus",
       "refresh": "Vernieuwen",
       "loadError": "Kon casussen niet laden",
+      "statusCountsFailed": "Sommige statusaantallen konden niet worden geladen.",
       "openError": "Kon de casus niet openen",
       "hiddenAlerts": "{n} afgegaan niet-beveiligingsalarm in deze casus is verborgen | {n} afgegane niet-beveiligingsalarmen in deze casus zijn verborgen",
       "noSecurityAlerts": "Deze casus is geopend door alarmen die geen beveiligingsdetecties zijn, dus ze worden hier niet getoond",
@@ -922,7 +923,8 @@
         "mttaHint": "Tijd van het openen van een case tot de eerste actie van een persoon: een bevestiging, toewijzing, opmerking of sluiting. Mediaan over de laatste 7 dagen.",
         "mttrHint": "Tijd van het openen van een case tot het sluiten ervan. Mediaan over de laatste 7 dagen.",
         "detail": "p90 {p90}, gemiddelde {mean}, over {n} case. | p90 {p90}, gemiddelde {mean}, over {n} cases.",
-        "excluded": "Achteraf aangemaakte, samengevoegde en automatisch gesloten cases tellen niet mee."
+        "excluded": "Achteraf aangemaakte, samengevoegde en automatisch gesloten cases tellen niet mee.",
+        "loadFailed": "MTTA en MTTR konden niet worden geladen."
       }
     },
     "mitrePage": {

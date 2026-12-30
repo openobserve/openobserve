@@ -469,6 +469,7 @@
       "eyebrow": "案件",
       "refresh": "重新整理",
       "loadError": "無法載入案件",
+      "statusCountsFailed": "部分狀態計數無法載入。",
       "openError": "無法開啟案件",
       "hiddenAlerts": "此案件中有 {n} 個來自非安全警示的觸發中警示已隱藏 | 此案件中有 {n} 個來自非安全警示的觸發中警示已隱藏",
       "noSecurityAlerts": "此案件是由非安全偵測的警示所開啟，因此未顯示於此",
@@ -922,7 +923,8 @@
         "mttaHint": "從案例建立到有人首次處理（確認、指派、留言或關閉）的時間。過去 7 天的中位數。",
         "mttrHint": "從案例建立到關閉的時間。過去 7 天的中位數。",
         "detail": "p90 {p90}，平均 {mean}，共 {n} 個案例。 | p90 {p90}，平均 {mean}，共 {n} 個案例。",
-        "excluded": "不包含回溯建立、已合併和自動關閉的案例。"
+        "excluded": "不包含回溯建立、已合併和自動關閉的案例。",
+        "loadFailed": "MTTA 與 MTTR 無法載入。"
       }
     },
     "mitrePage": {

@@ -19116,6 +19116,14 @@
     "success": "النجاح",
     "applyPendingFilters": "تطبيق الفلاتر المعلقة وتتبع البحث",
     "backToTraces": "العودة إلى التتبع",
+    "traceNotFoundState": {
+      "title": "لم يتم العثور على التتبع",
+      "description": "لم يتم العثور على امتدادات للتتبع {traceId} في هذا التدفق وهذا النطاق الزمني."
+    },
+    "traceLoadErrorState": {
+      "title": "تعذر تحميل هذا التتبع",
+      "description": "حدث خطأ أثناء تحميل التتبع {traceId}. حاول مرة أخرى بعد قليل."
+    },
     "loadingTrace": "جار التحميل...",
     "traceId": "معرف التتبع",
     "copyTraceId": "نسخ معرف التتبع",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "تطبيق والبحث (لا يساوي)",
     "timestamp": "الطابع الزمني",
     "noErrorPresent": "لا يوجد خطأ لهذا الامتداد",
+    "noErrorMessageRecorded": "لم يتم تسجيل رسالة خطأ لهذا الامتداد",
     "noEventsPresent": "لا توجد أحداث لهذا الامتداد",
     "noLinksPresent": "لا توجد روابط لهذا الامتداد",
     "loadingTraceDag": "جار تحميل تتبع داج...",
     "exceptionsWithCount": "الاستثناءات ({count})",
+    "errorEventsWithCount": "أحداث الأخطاء ({count})",
+    "eventLabel": "الحدث",
     "typeLabel": "النوع:",
     "messageLabel": "الرسالة:",
     "escapedLabel": "الهروب:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "تمت إضافة الفلتر: {field} {operator} '{value}'",
       "timeline": "الجدول الزمني",
       "serviceMap": "خريطة الخدمة",
-      "traceNotFound": "تتبع {traceId} لم يعثر عليه",
+      "traceNotFound": "لم يتم العثور على التتبع: {traceId}",
       "spanNotFound": "الامتداد {spanId} غير موجود في التتبع",
       "unknownOperation": "عملية غير معروفة",
       "unknownService": "خدمة غير معروفة",

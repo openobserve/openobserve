@@ -19116,6 +19116,14 @@
     "success": "SUKCES",
     "applyPendingFilters": "Zastosuj oczekujące filtry i wyszukaj trace",
     "backToTraces": "Wróć do Trace",
+    "traceNotFoundState": {
+      "title": "Nie znaleziono trace'a",
+      "description": "Nie znaleziono żadnych spanów dla trace'a {traceId} w tym strumieniu i zakresie czasu."
+    },
+    "traceLoadErrorState": {
+      "title": "Nie udało się załadować tego trace'a",
+      "description": "Coś poszło nie tak podczas ładowania trace'a {traceId}. Spróbuj ponownie za chwilę."
+    },
     "loadingTrace": "Ładowanie...",
     "traceId": "ID trace",
     "copyTraceId": "Kopiuj ID trace",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Zastosuj i wyszukaj (nie równa się)",
     "timestamp": "Znacznik czasu",
     "noErrorPresent": "Brak błędu dla tego spanu",
+    "noErrorMessageRecorded": "Dla tego spanu nie zapisano komunikatu o błędzie",
     "noEventsPresent": "Brak zdarzeń dla tego spanu",
     "noLinksPresent": "Brak linków dla tego spanu",
     "loadingTraceDag": "Ładowanie DAG trace...",
     "exceptionsWithCount": "Wyjatki ({count})",
+    "errorEventsWithCount": "Zdarzenia błędów ({count})",
+    "eventLabel": "Zdarzenie",
     "typeLabel": "Typ:",
     "messageLabel": "Wiadomość:",
     "escapedLabel": "Ucieczka:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Dodano filtr: {field} {operator} '{value}'",
       "timeline": "Oś czasu",
       "serviceMap": "Mapa usług",
-      "traceNotFound": "Nie znaleziono trace {traceId}",
+      "traceNotFound": "Nie znaleziono trace'a: {traceId}",
       "spanNotFound": "Nie znaleziono spanu {spanId} w trace",
       "unknownOperation": "Nieznana operacja",
       "unknownService": "Nieznana usługa",

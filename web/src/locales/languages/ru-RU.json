@@ -19116,6 +19116,14 @@
     "success": "УСПЕХ",
     "applyPendingFilters": "Применить ожидающие фильтры и выполнить поиск трейсов",
     "backToTraces": "Назад к трейсам",
+    "traceNotFoundState": {
+      "title": "Трейс не найден",
+      "description": "Для трейса {traceId} в этом потоке и диапазоне времени не найдено ни одного спана."
+    },
+    "traceLoadErrorState": {
+      "title": "Не удалось загрузить трейс",
+      "description": "При загрузке трейса {traceId} произошла ошибка. Повторите попытку через некоторое время."
+    },
     "loadingTrace": "Загрузка...",
     "traceId": "ID трейса",
     "copyTraceId": "Копировать ID трейса",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Применить и искать (не равно)",
     "timestamp": "Временная метка",
     "noErrorPresent": "Для этого спана ошибок нет",
+    "noErrorMessageRecorded": "Для этого спана не записано сообщение об ошибке",
     "noEventsPresent": "Для этого спана нет событий",
     "noLinksPresent": "Для этого спана нет ссылок",
     "loadingTraceDag": "Загрузка DAG трейса...",
     "exceptionsWithCount": "Исключения ({count})",
+    "errorEventsWithCount": "События ошибок ({count})",
+    "eventLabel": "Событие",
     "typeLabel": "Тип:",
     "messageLabel": "Сообщение:",
     "escapedLabel": "Экранировано:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Фильтр добавлен: {field} {operator} '{value}'",
       "timeline": "Временная шкала",
       "serviceMap": "Карта сервисов",
-      "traceNotFound": "Трейс {traceId} не найден",
+      "traceNotFound": "Трейс не найден: {traceId}",
       "spanNotFound": "Спан {spanId} не найден в трейсе",
       "unknownOperation": "Неизвестная операция",
       "unknownService": "Неизвестный сервис",

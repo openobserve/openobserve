@@ -19116,6 +19116,14 @@
     "success": "BAŞARI",
     "applyPendingFilters": "Bekleyen filtreleri uygula ve İzleri Ara",
     "backToTraces": "İzlere Geri Dön",
+    "traceNotFoundState": {
+      "title": "İz bulunamadı",
+      "description": "Bu akışta ve zaman aralığında {traceId} izi için span bulunamadı."
+    },
+    "traceLoadErrorState": {
+      "title": "Bu iz yüklenemedi",
+      "description": "{traceId} izi yüklenirken bir sorun oluştu. Biraz sonra tekrar deneyin."
+    },
     "loadingTrace": "Yükleniyor...",
     "traceId": "İz Kimliği",
     "copyTraceId": "İz Kimliğini Kopyala",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Uygula ve Ara (eşit değildir)",
     "timestamp": "Zaman damgası",
     "noErrorPresent": "Bu Span için hata mevcut değil",
+    "noErrorMessageRecorded": "Bu span için hata mesajı kaydedilmedi",
     "noEventsPresent": "Bu Span için olay yok",
     "noLinksPresent": "Bu Span için bağlantı yok",
     "loadingTraceDag": "İz DAG'ı yükleniyor...",
     "exceptionsWithCount": "İstisnalar ({count})",
+    "errorEventsWithCount": "Hata olayları ({count})",
+    "eventLabel": "Olay",
     "typeLabel": "Türü:",
     "messageLabel": "Mesaj:",
     "escapedLabel": "Kaçıldı:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filtre eklendi: {field} {operator} '{value}'",
       "timeline": "Zaman Çizelgesi",
       "serviceMap": "Hizmet Haritası",
-      "traceNotFound": "İz {traceId} bulunamadı",
+      "traceNotFound": "İz bulunamadı: {traceId}",
       "spanNotFound": "Span {spanId} iz içinde bulunamadı",
       "unknownOperation": "Bilinmeyen İşlem",
       "unknownService": "Bilinmeyen Hizmet",

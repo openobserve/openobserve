@@ -19116,6 +19116,14 @@
     "success": "SUCCÈS",
     "applyPendingFilters": "Appliquer les filtres en attente et rechercher des traces",
     "backToTraces": "Retour aux traces",
+    "traceNotFoundState": {
+      "title": "Trace introuvable",
+      "description": "Aucun span trouvé pour la trace {traceId} dans ce flux et cette plage temporelle."
+    },
+    "traceLoadErrorState": {
+      "title": "Impossible de charger cette trace",
+      "description": "Une erreur s'est produite lors du chargement de la trace {traceId}. Réessayez dans un instant."
+    },
     "loadingTrace": "Chargement...",
     "traceId": "ID de trace",
     "copyTraceId": "Copier l'ID de trace",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Appliquer et rechercher (différent de)",
     "timestamp": "Horodatage",
     "noErrorPresent": "Aucune erreur présente pour ce span",
+    "noErrorMessageRecorded": "Aucun message d'erreur n'a été enregistré pour ce span",
     "noEventsPresent": "Aucun événement pour ce span",
     "noLinksPresent": "Aucun lien pour ce span",
     "loadingTraceDag": "Chargement du DAG de la trace...",
     "exceptionsWithCount": "Exceptions ({count})",
+    "errorEventsWithCount": "Événements d'erreur ({count})",
+    "eventLabel": "Événement",
     "typeLabel": "Type :",
     "messageLabel": "Message :",
     "escapedLabel": "Propagée hors du span :",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filtre ajouté : {field} {operator} '{value}'",
       "timeline": "Chronologie",
       "serviceMap": "Carte des services",
-      "traceNotFound": "Trace {traceId} introuvable",
+      "traceNotFound": "Trace introuvable : {traceId}",
       "spanNotFound": "Span {spanId} introuvable dans la trace",
       "unknownOperation": "Opération inconnue",
       "unknownService": "Service inconnu",

@@ -19116,6 +19116,14 @@
     "success": "ÉXITO",
     "applyPendingFilters": "Aplicar los filtros pendientes y buscar trazas",
     "backToTraces": "Volver a Trazas",
+    "traceNotFoundState": {
+      "title": "Traza no encontrada",
+      "description": "No se encontraron spans para la traza {traceId} en este stream y rango de tiempo."
+    },
+    "traceLoadErrorState": {
+      "title": "No se pudo cargar esta traza",
+      "description": "Algo salió mal al cargar la traza {traceId}. Inténtalo de nuevo en un momento."
+    },
     "loadingTrace": "Cargando...",
     "traceId": "ID de traza",
     "copyTraceId": "Copiar ID de traza",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Aplicar y buscar (distinto de)",
     "timestamp": "Marca de tiempo",
     "noErrorPresent": "No hay errores en este span.",
+    "noErrorMessageRecorded": "No se registró ningún mensaje de error para este span",
     "noEventsPresent": "No hay eventos en este span.",
     "noLinksPresent": "No hay enlaces en este span.",
     "loadingTraceDag": "Cargando DAG de la traza...",
     "exceptionsWithCount": "Excepciones ({count})",
+    "errorEventsWithCount": "Eventos de error ({count})",
+    "eventLabel": "Evento",
     "typeLabel": "Tipo:",
     "messageLabel": "Mensaje:",
     "escapedLabel": "Se escapó:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filtro agregado: {field} {operator} '{value}'",
       "timeline": "Línea de tiempo",
       "serviceMap": "Mapa de servicios",
-      "traceNotFound": "Traza {traceId} no encontrada",
+      "traceNotFound": "Traza no encontrada: {traceId}",
       "spanNotFound": "Span {spanId} no encontrado en la traza",
       "unknownOperation": "Operación desconocida",
       "unknownService": "Servicio desconocido",

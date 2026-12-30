@@ -43,6 +43,8 @@ export interface StatItem {
   label: I18nText;
   /** The number / text shown large. */
   value: string | number;
+  /** The value could not be read: the tile keeps its tone instead of dimming like an empty one. */
+  failed?: boolean;
   /**
    * Short qualifier beside the label, saying what the value IS when the label
    * alone is ambiguous (e.g. "wait time" under a generic "Database time").

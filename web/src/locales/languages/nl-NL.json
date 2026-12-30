@@ -19116,6 +19116,14 @@
     "success": "SUCCES",
     "applyPendingFilters": "Pas de openstaande filters toe en zoek traces",
     "backToTraces": "Terug naar Traces",
+    "traceNotFoundState": {
+      "title": "Trace niet gevonden",
+      "description": "Er zijn geen spans gevonden voor trace {traceId} in deze stream en dit tijdsbereik."
+    },
+    "traceLoadErrorState": {
+      "title": "Kon deze trace niet laden",
+      "description": "Er ging iets mis bij het laden van trace {traceId}. Probeer het zo opnieuw."
+    },
     "loadingTrace": "Aan het laden...",
     "traceId": "Trace ID",
     "copyTraceId": "Kopieer Trace ID",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Toepassen en zoeken (niet gelijk aan)",
     "timestamp": "Tijdstempel",
     "noErrorPresent": "Geen fout aanwezig voor dit span",
+    "noErrorMessageRecorded": "Er is geen foutmelding vastgelegd voor deze span",
     "noEventsPresent": "Geen events voor dit span",
     "noLinksPresent": "Geen koppelingen voor dit span",
     "loadingTraceDag": "Trace-DAG laden...",
     "exceptionsWithCount": "Uitzonderingen ({count})",
+    "errorEventsWithCount": "Foutgebeurtenissen ({count})",
+    "eventLabel": "Gebeurtenis",
     "typeLabel": "Typ:",
     "messageLabel": "Bericht:",
     "escapedLabel": "Ontsnapt:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "Filter toegevoegd: {field} {operator} '{value}'",
       "timeline": "Tijdlijn",
       "serviceMap": "Servicekaart",
-      "traceNotFound": "Trace {traceId} niet gevonden",
+      "traceNotFound": "Trace niet gevonden: {traceId}",
       "spanNotFound": "Span {spanId} niet gevonden in trace",
       "unknownOperation": "Onbekende bewerking",
       "unknownService": "Onbekende service",
