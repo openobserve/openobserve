@@ -1,4 +1,4 @@
-"""Time-ordered row searches served from cached time cells return what the uncached search does (#17655)."""
+"""Cached time cells, charts and PromQL ranges return what an uncached search does, late rows included (#17655, #18737)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ STREAM = "rows_cache_cells"
 MINUTE = 60_000_000
 HOUR = 60 * MINUTE
 ROWS = 240
+VIEWED, UNVIEWED = "late_viewed", "late_unviewed"
 
 
 def _free_port() -> int:
@@ -60,6 +61,16 @@ class _Server:
             [str(BINARY)], cwd=self.data_dir, env=env, stdout=self.log, stderr=subprocess.STDOUT
         )
         wait_until(self._healthy, timeout=STARTUP_TIMEOUT, interval=1, msg=f"server did not start: {self.log_tail()}")
+
+    def restart_with_cacheable_past(self) -> None:
+        """The caches keep only what is older than the ingest window: rows seeded under a wide one are read under 1 h."""
+        self.stop()
+        self.start(
+            ZO_INGEST_ALLOWED_UPTO="1",
+            ZO_MAX_FILE_RETENTION_TIME="10",
+            ZO_FILE_PUSH_INTERVAL="2",
+            ZO_AGGS_MIN_NUM_PARTITIONS_SECS="0",
+        )
 
     def _healthy(self) -> bool:
         assert self.proc is not None
@@ -150,3 +161,51 @@ def test_rows_from_cached_cells_equal_the_uncached_rows(server: _Server):
         fresh, _ = _rows(server, shifted, size, False)
         assert fresh, f"size {size} shift {shift}: the uncached search found nothing"
         assert cached == fresh, f"size {size} shift {shift}: cached {cached[:10]}... != uncached {fresh[:10]}..."
+
+
+def _send(server: _Server, host: str, start: int, end: int) -> None:
+    """One log row and one gauge sample a minute, the same in both streams."""
+    for name in (VIEWED, UNVIEWED):
+        rows = [{"_timestamp": t, "host": host} for t in range(start, end, MINUTE)]
+        labels = {"__name__": f"{name}_up", "__type__": "gauge", "host": host, "value": 1}
+        samples = [{**labels, "_timestamp": t // 1_000_000} for t in range(start, end, MINUTE)]
+        for path, body in ((f"{name}/_json", rows), ("ingest/metrics/_json", samples)):
+            resp = server.post(path, json=body)
+            assert resp.status_code == 200, resp.text
+            assert sum(s["successful"] for s in resp.json()["status"]) == len(body), resp.text
+
+
+def _chart_and_promql(server: _Server, name: str, start: int, end: int) -> tuple[int, int]:
+    """(rows an hourly chart counts, samples a PromQL range counts) up to `end`."""
+    # Over two days, so even this small query goes through the aggregation cache.
+    sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{name}\" GROUP BY ts ORDER BY ts"
+    body = {"query": {"sql": sql, "start_time": end - 7 * 24 * HOUR, "end_time": end, "from": 0, "size": -1}}
+    resp = server.post("_search_stream", params={"type": "logs", "search_type": "dashboards"}, json=body)
+    assert resp.status_code == 200, resp.text
+    buckets = {h["ts"]: h["c"] for e, d in read_sse_frames(resp) if e == "search_response_hits" for h in d["hits"]}
+
+    query = {"query": f"sum(count_over_time({name}_up[1m]))", "step": 60}
+    query |= {"start": start // 1_000_000, "end": end // 1_000_000}
+    url = f"{server.base}/api/default/prometheus/api/v1/query_range"
+    resp = requests.get(url, params=query, auth=server.auth, timeout=60)
+    assert resp.status_code == 200, resp.text
+    samples = sum(int(v) for series in resp.json()["data"]["result"] for _, v in series["values"])
+    return sum(buckets.values()), samples
+
+
+def test_late_rows_reach_a_chart_and_a_promql_range_already_viewed(server: _Server):
+    """openobserve#18737: both caches kept windows that ingestion could still add rows to."""
+    server.start(ZO_INGEST_ALLOWED_UPTO="5")
+    now = int(time.time()) * 1_000_000 // MINUTE * MINUTE
+    start, offline = now - 285 * MINUTE, now - 240 * MINUTE
+    _send(server, "web-1", start, now)
+    _send(server, "web-2", start, offline)
+    before = _chart_and_promql(server, VIEWED, start, now)
+    assert min(before) > 0, f"the first view found nothing: {before}"
+
+    _send(server, "web-2", offline, now)
+
+    # The unviewed stream has nothing cached, so its first read is the right answer.
+    fresh = _chart_and_promql(server, UNVIEWED, start, now)
+    assert fresh[0] == 2 * 285, fresh
+    assert _chart_and_promql(server, VIEWED, start, now) == fresh

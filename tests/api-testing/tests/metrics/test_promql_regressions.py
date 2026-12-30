@@ -15,6 +15,7 @@ import pytest
 from support.client import OpenObserveClient
 from support.factories import unique_name
 from support.wait import wait_until
+from tests.regression.test_rows_cache_time_cells import _Server, server  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -101,10 +102,12 @@ def _range_query(
     return body["data"]["result"]
 
 
-def _wait_for_samples(client: OpenObserveClient, selector: str, count: int, org: str | None = None) -> None:
+def _wait_for_samples(
+    client: OpenObserveClient, selector: str, count: int, org: str | None = None, at: int | None = None
+) -> None:
     # Ingestion acknowledges before samples are searchable.
     def seen() -> float:
-        _, body = _promql(client, "query", {"query": f"sum(count_over_time({selector}[30m]))"}, org)
+        _, body = _promql(client, "query", {"query": f"sum(count_over_time({selector}[30m]))", "time": at}, org)
         result = (body.get("data") or {}).get("result") or []
         return float(result[0]["value"][1]) if result else 0
 
@@ -286,12 +289,15 @@ def test_negating_a_missing_metric_returns_empty_result_15002(client):
     assert result == []
 
 
-def test_same_range_query_in_two_orgs_never_shares_cached_result_15186(client, created):
+def test_same_range_query_in_two_orgs_never_shares_cached_result_15186(server: _Server):  # noqa: F811
     """the same range query in two orgs never returns the other org's cached result (#15186)."""
+    server.start(ZO_INGEST_ALLOWED_UPTO="48")
+    client = OpenObserveClient(base_url=server.base)
+    created: list[tuple[str, str]] = []
     metric = _metric_name("cache_org")
     other_org = _create_org_through_ingestion(client, created)
-    # Ends 8 minutes ago so the whole range is older than the 5-minute cache delay.
-    end = _anchor(8)
+    # Ends 90 minutes ago so the whole range is older than the 1 h ingest window.
+    end = _anchor(90)
     start = end - 12 * STEP
 
     def points(v: int) -> list[tuple[int, int]]:
@@ -299,8 +305,9 @@ def test_same_range_query_in_two_orgs_never_shares_cached_result_15186(client, c
 
     _ingest(client, _series(metric, {"job": "e2e"}, points(11)), created)
     _ingest(client, _series(metric, {"job": "e2e"}, points(22)), created, other_org)
-    _wait_for_samples(client, metric, 18)
-    _wait_for_samples(client, metric, 18, other_org)
+    server.restart_with_cacheable_past()
+    _wait_for_samples(client, metric, 18, at=end + STEP)
+    _wait_for_samples(client, metric, 18, other_org, at=end + STEP)
     window = {"start": start, "end": end}
 
     own = _range_query(client, metric, **window)
@@ -318,15 +325,19 @@ def test_same_range_query_in_two_orgs_never_shares_cached_result_15186(client, c
     assert _values_of(_range_query(client, metric, **window)) == ["11"] * 13
 
 
-def test_repeated_and_shifted_cached_range_equal_uncached_result_15186(client, created):
+def test_repeated_and_shifted_cached_range_equal_uncached_result_15186(server: _Server):  # noqa: F811
     """a repeated and a shifted range query served from the cache equal the uncached result (#15186)."""
+    server.start(ZO_INGEST_ALLOWED_UPTO="48")
+    client = OpenObserveClient(base_url=server.base)
+    created: list[tuple[str, str]] = []
     metric = _metric_name("cache_reuse")
     # A dedicated org, so its cache counters move only for this test's queries.
     org = _create_org_through_ingestion(client, created)
-    base = _anchor(18)
+    base = _anchor(100)
     points = [(base + k * STEP + HALF, 100 + k) for k in range(-6, 13)]
     _ingest(client, _series(metric, {"job": "e2e"}, points), created, org)
-    _wait_for_samples(client, metric, len(points), org)
+    server.restart_with_cacheable_past()
+    _wait_for_samples(client, metric, len(points), org, at=base + 13 * STEP)
     first = {"start": base, "end": base + 8 * STEP, "org": org}
     shifted = {"start": base + 4 * STEP, "end": base + 12 * STEP, "org": org}
 

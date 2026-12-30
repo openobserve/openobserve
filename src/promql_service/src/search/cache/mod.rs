@@ -24,7 +24,7 @@ use config::{
     meta::promql::value::{RangeValue, Value},
     utils::{
         hash::key_sum64,
-        time::{HourFormat, get_ymdh_from_micros, now_micros, second_micros},
+        time::{HourFormat, get_ymdh_from_micros, now_micros},
     },
 };
 use hashbrown::{HashMap, HashSet};
@@ -303,9 +303,8 @@ async fn set_at(
     update: bool,
     now: i64,
 ) -> Result<()> {
-    // check time range, if over ZO_MAX_FILE_RETENTION_TIME, return
-    let cfg = get_config();
-    let max_ts = now - second_micros(cfg.limit.cache_delay_secs);
+    // Ingestion takes samples this far in the past, and a cached step must not miss them.
+    let max_ts = now - search_service::cache::settle_micros();
     let new_end = if end > max_ts { max_ts } else { end };
     if range_values.is_empty() || start >= max_ts || new_end <= start + step {
         // all of the data in retention time, no need to store
@@ -752,7 +751,10 @@ fn remove_result_paths(paths: &[String]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::promql::value::{Label, Labels, Sample};
+    use config::{
+        meta::promql::value::{Label, Labels, Sample},
+        utils::time::second_micros,
+    };
     use promql::adjust_start_end;
 
     use super::*;
@@ -1053,7 +1055,7 @@ mod tests {
         // The cut lands on the third sample from the end, and set keeps only those before it.
         let n = expected_value.samples.len();
         let cut = expected_value.samples[n - 3].timestamp;
-        let now = cut + second_micros(get_config().limit.cache_delay_secs);
+        let now = cut + search_service::cache::settle_micros();
         let set_result = set_at(
             trace_id,
             org,
@@ -1089,7 +1091,7 @@ mod tests {
         let org = "default";
         let trace_id = "test_trace2";
         let query = "test_query2";
-        let end = now_micros();
+        let end = now_micros() - search_service::cache::settle_micros();
         let start = end - second_micros(3600);
         let step = second_micros(15);
         let (start, end) = adjust_start_end(start, end, step);
@@ -1197,7 +1199,7 @@ mod tests {
         let org = "test_org_stats";
         let trace_id = "test_trace_stats";
         let query = "test_query_stats";
-        let end = now_micros();
+        let end = now_micros() - search_service::cache::settle_micros();
         let start = end - second_micros(3600);
         let step = second_micros(15);
         let (start, end) = adjust_start_end(start, end, step);

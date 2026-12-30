@@ -8,6 +8,7 @@ from typing import Any
 from support.client import OpenObserveClient
 from support.sse import read_sse_frames
 from support.wait import wait_until
+from tests.regression.test_rows_cache_time_cells import _Server, server  # noqa: F401
 
 HOUR = 3_600_000_000
 MINUTE = 60_000_000
@@ -62,12 +63,15 @@ def _assert_counts(name: str, frames: list, alias: str) -> None:
     assert {h[alias] for h in final} == {60 // len(GROUPS)}, f"{name}: {final}"
 
 
-def test_multi_stream_histogram_reads_the_aggregation_cache(client: OpenObserveClient, temp_stream_name: str):
+def test_multi_stream_histogram_reads_the_aggregation_cache(server: _Server, temp_stream_name: str):  # noqa: F811
     """openobserve#17721: every sub-query forced use_cache=false, so the cache was written and never read back."""
+    server.start(ZO_INGEST_ALLOWED_UPTO="48")
+    client = OpenObserveClient(base_url=server.base)
     base = (int(time.time()) * 1_000_000 - 27 * HOUR) // (2 * HOUR) * (2 * HOUR)
     rows = [{"_timestamp": base + k * MINUTE, "grp": GROUPS[k % len(GROUPS)]} for k in range(HOURS * 60)]
     resp = client.post(f"{temp_stream_name}/_json", json=rows)
     assert resp.status_code == 200, resp.text
+    server.restart_with_cacheable_past()
     # The planner sizes aggregation partitions from parquet bytes only, so rows still in the memtable get one partition.
     flush = client.put("node/flush", prefix="")
     assert flush.status_code == 200, f"node/flush: {flush.status_code} {flush.text}"

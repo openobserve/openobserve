@@ -8,6 +8,7 @@ from typing import Any
 from support.client import OpenObserveClient
 from support.sse import read_sse_frames
 from support.wait import wait_until
+from tests.regression.test_rows_cache_time_cells import _Server, server  # noqa: F401
 
 HOUR = 3_600_000_000
 MINUTE = 60_000_000
@@ -65,14 +66,18 @@ def _sliced(frames: list) -> bool:
 
 
 def test_cte_having_aggregation_uses_the_cache_and_matches_the_plain_search(
-    client: OpenObserveClient, temp_stream_name: str
+    server: _Server,  # noqa: F811
+    temp_stream_name: str,
 ):
     """openobserve#17436: this shape was refused by the old SQL gate; admitted now, its HAVING must see merged counts."""
+    server.start(ZO_INGEST_ALLOWED_UPTO="48")
+    client = OpenObserveClient(base_url=server.base)
     day_start = _yesterday_start_us()
     rows = _rows(day_start)
     resp = client.post(f"{temp_stream_name}/_json", json=rows)
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"][0]["successful"] == len(rows), resp.text
+    server.restart_with_cacheable_past()
     # The planner sizes aggregation partitions from parquet bytes only, so rows still in the memtable get one partition.
     flush = client.put("node/flush", prefix="")
     assert flush.status_code == 200, f"node/flush: {flush.status_code} {flush.text}"

@@ -28,10 +28,7 @@ use ::search::datafusion::{
 use config::{
     TIMESTAMP_COL_NAME, ider,
     meta::search::{self, CardinalityLevel, Interval, generate_aggregation_search_interval},
-    utils::{
-        sql::is_explain_query,
-        time::{now_micros, second_micros},
-    },
+    utils::{sql::is_explain_query, time::now_micros},
 };
 use infra::errors::Error;
 
@@ -228,7 +225,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     let cached_files = cache_files.len();
 
     // A window still taking late data must not be cached for other queries.
-    let settled_before = now_micros() - second_micros(config::get_config().limit.cache_delay_secs);
+    let settled_before = now_micros() - crate::cache::settle_micros();
     let slices = plan_slices(
         cache_files,
         [req.query.start_time, req.query.end_time],
@@ -304,12 +301,13 @@ fn is_fibonacci(n: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::{search::RawStreams, stream::StreamType};
+    use config::meta::{search::RawStreams, sql::OrderBy, stream::StreamType};
     use datafusion::common::TableReference;
 
     use super::*;
     use crate::{
-        datafusion::physical_plan::streaming_aggs_exec::state::WindowFile, partition::PartitionPlan,
+        datafusion::physical_plan::streaming_aggs_exec::state::WindowFile,
+        partition::{PartitionPlan, sql_context::PartitionMode},
     };
 
     #[test]
@@ -354,9 +352,8 @@ mod tests {
         assert!(!run.slice(0).slice_only);
     }
 
-    #[test]
-    fn a_streaming_search_must_match_its_partition_redaction() {
-        let sql = Sql {
+    fn count_sql() -> Sql {
+        Sql {
             sql: "SELECT count(*) FROM app".to_string(),
             is_complex: false,
             org_id: "org".to_string(),
@@ -374,7 +371,45 @@ mod tests {
             histogram_offset: None,
             sorted_by_time: true,
             raw_streams: RawStreams::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_window_ingestion_can_still_add_rows_to_is_not_cached() {
+        let hour = Interval::OneHour.get_interval_microseconds();
+        let now = now_micros();
+        let mut req = search::Request::default();
+        req.query.start_time = now - 7 * 24 * hour;
+        req.query.end_time = now;
+        let input = SearchInput::new("t", "org", StreamType::Logs, req);
+        let fields = vec![TIMESTAMP_COL_NAME.to_string()];
+        let ctx = PartitionSqlContext {
+            sql: Arc::new(Sql {
+                histogram_interval: Some(3600),
+                histogram_offset: Some(0),
+                ..count_sql()
+            }),
+            mode: PartitionMode::AggCache(fields.clone()),
+            sql_order_by: OrderBy::Desc,
         };
+        let run = prepare_streaming_aggregate("t", &input, &ctx, &fields)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let newest_cached = run
+            .slices
+            .iter()
+            .filter(|(_, source)| matches!(source, SliceSource::Run(WindowFile::Persistent { .. })))
+            .map(|([_, end], _)| *end)
+            .max()
+            .unwrap();
+        assert!(newest_cached <= now_micros() - crate::cache::settle_micros());
+    }
+
+    #[test]
+    fn a_streaming_search_must_match_its_partition_redaction() {
+        let sql = count_sql();
         let check = |state: Option<&StreamingAggsState>| check_streaming_redaction(&sql, state);
         let with_digest =
             |digest| StreamingAggsState::new("sdr".into(), String::new(), digest, false);

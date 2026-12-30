@@ -16,22 +16,27 @@ import pytest
 from support.client import OpenObserveClient
 from support.sse import read_sse_frames
 from support.wait import wait_until
+from tests.regression.test_rows_cache_time_cells import _Server, server  # noqa: F401
 
 HOUR = 3_600_000_000
 MINUTE = 60_000_000
 
 
-def _seed(client: OpenObserveClient, stream: str, stamps: list[int]) -> None:
-    """Ingest one row per stamp and wait until every row is searchable."""
+def _seed(server: _Server, stream: str, stamps: list[int]) -> OpenObserveClient:  # noqa: F811
+    """Ingest one row per stamp and wait until every row is searchable, on a server that caches the hours they fill."""
+    server.start(ZO_INGEST_ALLOWED_UPTO="48")
+    client = OpenObserveClient(base_url=server.base)
     resp = client.post(f"{stream}/_json", json=[{"_timestamp": ts, "i": i} for i, ts in enumerate(stamps)])
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"][0]["successful"] == len(stamps), resp.text
+    server.restart_with_cacheable_past()
 
     def all_visible() -> bool:
         hits, _ = _search(client, f'SELECT count(*) AS c FROM "{stream}"', min(stamps), max(stamps) + 1, False)
         return bool(hits) and hits[0]["c"] == len(stamps)
 
     wait_until(all_visible, timeout=60, interval=1, msg=f"{stream} never showed {len(stamps)} rows")
+    return client
 
 
 def _search(
@@ -107,12 +112,15 @@ def _sorted(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ids=["histogram-argument", "request-timezone"],
 )
 def test_cached_non_utc_day_histogram_keeps_local_bucket_edges(
-    client: OpenObserveClient, temp_stream_name: str, histogram_tz: str | None, request_tz: str | None
+    server: _Server,  # noqa: F811
+    temp_stream_name: str,
+    histogram_tz: str | None,
+    request_tz: str | None,
 ):
     """#16539 / #16641: a cached non-UTC '1 day' histogram keeps zone-aligned buckets."""
     now = int(time.time()) * 1_000_000
     stamps = [now - 40 * HOUR + k * 30 * MINUTE for k in range(80)]
-    _seed(client, temp_stream_name, stamps)
+    client = _seed(server, temp_stream_name, stamps)
     tz_arg = f", {histogram_tz}" if histogram_tz else ""
     sql = f"SELECT histogram(_timestamp, '1 day'{tz_arg}) AS ts, count(*) AS c FROM \"{temp_stream_name}\" GROUP BY ts"
     extra = {"timezone": request_tz} if request_tz else {}
@@ -133,11 +141,11 @@ def test_cached_non_utc_day_histogram_keeps_local_bucket_edges(
     assert _sorted(cached) == _sorted(uncached), f"the cache changed the buckets: cached={cached} uncached={uncached}"
 
 
-def test_cached_histogram_reuses_only_whole_buckets_inside_the_range(client: OpenObserveClient, temp_stream_name: str):
+def test_cached_histogram_reuses_only_whole_buckets_inside_the_range(server: _Server, temp_stream_name: str):  # noqa: F811
     """#16644: a range ending mid-bucket reused the cached whole-bucket count for its last bucket."""
     top = int(time.time()) // 3600 * HOUR
     stamps = [top - 6 * HOUR + k * 10 * MINUTE for k in range(24)]
-    _seed(client, temp_stream_name, stamps)
+    client = _seed(server, temp_stream_name, stamps)
     sql = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{temp_stream_name}\" GROUP BY ts ORDER BY ts DESC"
 
     full = (top - 6 * HOUR, top - 2 * HOUR)
@@ -154,11 +162,11 @@ def test_cached_histogram_reuses_only_whole_buckets_inside_the_range(client: Ope
     assert _search(client, sql, *clipped, False)[0] == expected
 
 
-def test_cached_ascending_limit_query_returns_the_earlier_prefix(client: OpenObserveClient, temp_stream_name: str):
+def test_cached_ascending_limit_query_returns_the_earlier_prefix(server: _Server, temp_stream_name: str):  # noqa: F811
     """#16651: an earlier start on a cached ORDER BY _timestamp ASC LIMIT query kept the cached first rows."""
     top = int(time.time()) // 3600 * HOUR
     stamps = [top - 3 * HOUR + k * MINUTE for k in range(120)]
-    _seed(client, temp_stream_name, stamps)
+    client = _seed(server, temp_stream_name, stamps)
     sql = f'SELECT _timestamp FROM "{temp_stream_name}" ORDER BY _timestamp ASC LIMIT 5'
 
     later = (top - 2 * HOUR, top - HOUR)
@@ -172,12 +180,12 @@ def test_cached_ascending_limit_query_returns_the_earlier_prefix(client: OpenObs
     assert [h["_timestamp"] for h in _search(client, sql, *earlier, False)[0]] == expected
 
 
-def test_ranked_histogram_with_cache_equals_the_uncached_result(client: OpenObserveClient, temp_stream_name: str):
+def test_ranked_histogram_with_cache_equals_the_uncached_result(server: _Server, temp_stream_name: str):  # noqa: F811
     """#16650: a top-3 histogram ranked by count merged a cached narrower range into a wrong top 3."""
     top = int(time.time()) // 3600 * HOUR
     per_hour = {10: 9, 9: 8, 8: 7, 7: 1, 6: 2, 5: 6, 4: 3, 3: 5, 2: 4}
     stamps = [top - h * HOUR + k * MINUTE for h, n in per_hour.items() for k in range(n)]
-    _seed(client, temp_stream_name, stamps)
+    client = _seed(server, temp_stream_name, stamps)
     ranked = f"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM \"{temp_stream_name}\" GROUP BY ts ORDER BY c DESC LIMIT 3"
 
     narrow = (top - 6 * HOUR, top - HOUR)

@@ -8,6 +8,7 @@ from typing import Any
 from support.client import OpenObserveClient
 from support.sse import read_sse_frames
 from support.wait import wait_until
+from tests.regression.test_rows_cache_time_cells import _Server, server  # noqa: F401
 
 HOUR = 3_600_000_000
 MINUTE = 60_000_000
@@ -33,8 +34,10 @@ def _stream_hits(client: OpenObserveClient, sql: str, start: int, end: int) -> l
     return (hits[-1] if hits else []) if aggs else [h for page in hits for h in page]
 
 
-def test_streaming_agg_cache_files_of_two_sizes_do_not_double_count(client: OpenObserveClient, temp_stream_name: str):
+def test_streaming_agg_cache_files_of_two_sizes_do_not_double_count(server: _Server, temp_stream_name: str):  # noqa: F811
     """#16950: cached 2-hour and 30-minute aggregation files that overlap were both read, double-counting the overlap."""
+    server.start(ZO_INGEST_ALLOWED_UPTO="48")
+    client = OpenObserveClient(base_url=server.base)
     day = 24 * HOUR
     base = (int(time.time()) * 1_000_000 - 27 * HOUR) // (2 * HOUR) * (2 * HOUR)
     groups = ["a", "b", "c"]
@@ -42,6 +45,7 @@ def test_streaming_agg_cache_files_of_two_sizes_do_not_double_count(client: Open
     resp = client.post(f"{temp_stream_name}/_json", json=rows)
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"][0]["successful"] == len(rows), resp.text
+    server.restart_with_cacheable_past()
     # The planner sizes aggregation partitions from parquet bytes only, so rows still in the memtable get one partition.
     flush = client.put("node/flush", prefix="")
     assert flush.status_code == 200, f"node/flush: {flush.status_code} {flush.text}"
