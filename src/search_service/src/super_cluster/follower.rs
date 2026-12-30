@@ -54,7 +54,7 @@ use crate::{
         request::{FlightSearchRequest, PartitionRequest},
     },
     inspect,
-    inspector::{InspectContext, SearchRole},
+    inspector::InspectContext,
 };
 
 /// in cluster search function only single stream take part in
@@ -66,6 +66,7 @@ use crate::{
 // 6. execute physical plan to get stream
 #[tracing::instrument(name = "service:search:grpc:flight:follower:search", skip_all)]
 pub async fn search(
+    inspect_ctx: &InspectContext,
     query_tracker: &QueryTracker,
     flight_request: &FlightSearchRequest,
 ) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, Admission, ScanStats)> {
@@ -74,7 +75,6 @@ pub async fn search(
     let cfg = config::get_config();
     let mut req: PartitionRequest = (*flight_request).clone().into();
     let trace_id = query_tracker.trace_id().to_string();
-    let inspect_ctx = InspectContext::new(trace_id.as_str(), &req.org_id, SearchRole::Leader);
 
     // create datafusion context, just used for decode plan, the params can use default
     let mut ctx = DataFusionContextBuilder::new()

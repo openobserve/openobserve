@@ -33,7 +33,7 @@ use prost::Message;
 use search::{
     datafusion::{distributed::analyze::profile, request::FlightSearchRequest},
     inspect,
-    inspector::{InspectContext, SearchRole},
+    inspector::InspectContext,
 };
 use search_service::{admission::Admission, grpc::flight as grpcFlight};
 use tonic::{Request, Response, Status, Streaming};
@@ -100,15 +100,8 @@ impl FlightService for FlightServiceImpl {
             parent_cx,
             &req.query_identifier.trace_id,
         );
-        let trace_id = format!(
-            "{}-{}",
-            req.query_identifier.trace_id, req.query_identifier.job_id
-        );
-        let inspect_ctx = InspectContext::new(
-            trace_id.clone(),
-            req.query_identifier.org_id.clone(),
-            SearchRole::Follower,
-        );
+        let inspect_ctx = InspectContext::from_request(&req);
+        let trace_id = inspect_ctx.trace_id.clone();
         let session_guard = SessionGuard::new(trace_id.clone());
         let is_super_cluster = req.super_cluster_info.is_super_cluster;
         let timeout = req.search_info.timeout as u64;
@@ -306,7 +299,12 @@ async fn get_ctx_and_physical_plan(
         let registration =
             SEARCH_SERVER.register_follower(&inspect_ctx.org_id, &inspect_ctx.trace_id);
         let (ctx, physical_plan, admission, scan_stats) =
-            search_service::super_cluster::follower::search(registration.tracker(), req).await?;
+            search_service::super_cluster::follower::search(
+                inspect_ctx,
+                registration.tracker(),
+                req,
+            )
+            .await?;
         Ok((ctx, physical_plan, Some(admission), scan_stats))
     } else {
         let (ctx, physical_plan, scan_stats) = grpcFlight::search(inspect_ctx, req).await?;

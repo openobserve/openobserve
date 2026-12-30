@@ -55,7 +55,7 @@ use crate::{
         },
         physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
     },
-    inspector::{InspectContext, SearchRole},
+    inspector::InspectContext,
 };
 
 /// Execution plan for empty relation with produce_one_row=false
@@ -346,6 +346,7 @@ async fn get_remote_batch(
     request.set_partition(partition);
     request.search_info.timeout = timeout as i64;
     request.query_identifier.enrich_mode = enrich_mode;
+    let inspect_ctx = InspectContext::from_request(&request);
 
     log::info!(
         "[trace_id {trace_id}] flight->search: request node: {grpc_addr}, name: {node_name}, query_type: {}, is_super: {is_super}, is_querier: {is_querier}, timeout: {timeout}, files: {}",
@@ -393,12 +394,6 @@ async fn get_remote_batch(
         "[trace_id {trace_id}] flight->search: prepare to response node: {grpc_addr}, name: {node_name}, is_super: {is_super}, is_querier: {is_querier}",
     );
 
-    let remote_role = if is_super {
-        SearchRole::Leader
-    } else {
-        SearchRole::Follower
-    };
-    let inspect_ctx = InspectContext::new(trace_id.as_str(), org_id.as_str(), remote_role);
     let query_context = QueryContext::new(inspect_ctx, node)
         .with_is_super(is_super)
         .with_is_querier(is_querier)

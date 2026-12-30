@@ -18,6 +18,8 @@ use std::time::Instant;
 use config::{cluster::LOCAL_NODE, get_config, meta::cluster::NodeInfo};
 use serde::{Deserialize, Serialize};
 
+use crate::datafusion::request::FlightSearchRequest;
+
 /// Logs a [`InspectContext::step`], described by an optional format string, for the inspector.
 /// A macro so that the log line keeps the caller's module as its target.
 #[macro_export]
@@ -46,6 +48,18 @@ impl InspectContext {
             org_id: org_id.into(),
             role,
         }
+    }
+
+    /// The part played by the node that receives `req`.
+    pub fn from_request(req: &FlightSearchRequest) -> Self {
+        let id = &req.query_identifier;
+        // The super leader calls the leader of each cluster, and that leader calls its followers.
+        let role = if req.super_cluster_info.is_super_cluster {
+            SearchRole::Leader
+        } else {
+            SearchRole::Follower
+        };
+        Self::new(format!("{}-{}", id.trace_id, id.job_id), &id.org_id, role)
     }
 
     /// A step this node began at `start` and just finished; pass it to [`inspect!`].
@@ -204,6 +218,8 @@ pub fn extract_search_inspector_fields(msg: &str) -> Option<SearchInspectorField
 
 #[cfg(test)]
 mod tests {
+    use proto::cluster_rpc::{IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
+
     use super::*;
 
     fn step() -> SearchInspectorFields {
@@ -211,6 +227,31 @@ mod tests {
         SearchInspectorFields {
             duration: Some(12),
             ..ctx.step("storage load files", Instant::now())
+        }
+    }
+
+    #[test]
+    fn a_node_leads_its_cluster_only_for_a_super_cluster_request() {
+        for (is_super_cluster, role) in [(true, SearchRole::Leader), (false, SearchRole::Follower)]
+        {
+            let ctx = InspectContext::from_request(&FlightSearchRequest {
+                query_identifier: QueryIdentifier {
+                    trace_id: "abc123".to_string(),
+                    org_id: "org1".to_string(),
+                    job_id: "7".to_string(),
+                    ..Default::default()
+                },
+                search_info: SearchInfo::default(),
+                index_info: IndexInfo::default(),
+                super_cluster_info: SuperClusterInfo {
+                    is_super_cluster,
+                    ..Default::default()
+                },
+                raw_streams: vec![],
+            });
+            assert_eq!(ctx.role, role);
+            assert_eq!(ctx.trace_id, "abc123-7");
+            assert_eq!(ctx.org_id, "org1");
         }
     }
 
