@@ -109,6 +109,21 @@ describe("TraceLanes", () => {
     expect(findRelatedTelemetry).not.toHaveBeenCalled();
   });
 
+  it("aborts pod queries on reload and unmount", async () => {
+    findRelatedTelemetry.mockResolvedValue(null);
+    metricsQueryRange.mockReturnValue(new Promise(() => {}));
+    metricsQuery.mockReturnValue(new Promise(() => {}));
+    const wrapper = mountLanes(spans({ k8s_pod_name: "api-0" }));
+    const first = metricsQueryRange.mock.calls[0][0].signal;
+    expect(metricsQuery.mock.calls[0][0].signal).toBe(first);
+    await wrapper.setProps({ streamName: "next" });
+    expect(first.aborted).toBe(true);
+    const next = metricsQueryRange.mock.calls[1][0].signal;
+    expect(next.aborted).toBe(false);
+    wrapper.unmount();
+    expect(next.aborted).toBe(true);
+  });
+
   it("says so in one row when nothing correlates", async () => {
     findRelatedTelemetry.mockResolvedValue(null);
     const wrapper = mountLanes();

@@ -132,7 +132,7 @@ describe("AnnotateDrawer", () => {
   it("loads score configs when mounted already open", async () => {
     const wrapper = await mountDrawer();
 
-    expect(mockListConfigs).toHaveBeenCalledWith("test-org");
+    expect(mockListConfigs).toHaveBeenCalledWith("test-org", { latestOnly: true });
     expect(wrapper.find(".o-select").attributes("data-count")).toBe("2");
   });
 

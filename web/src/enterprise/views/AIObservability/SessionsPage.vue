@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :date-state="dateState"
     :last-run-at="sessionsLastRunAt"
     :is-loading="isLoading"
+    :cancellable="true"
     @date-change="onDateChange"
     @refresh="refresh"
     @cancel="cancel"
@@ -31,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :stream-name="streamName"
       :start-time="timeRange.startTime"
       :end-time="timeRange.endTime"
+      :range-key="rangeKey"
       :detail-route-name="detailRouteName"
       class="min-h-0 flex-1"
     />
@@ -38,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick } from "vue";
+import { computed, ref, nextTick } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
 import SessionsList from "@/plugins/traces/SessionsList.vue";
@@ -59,8 +61,11 @@ const {
   applyRelative,
   onDateChange: onDateStateChange,
   writeToUrl,
+  selectionKey,
   DEFAULT_RELATIVE,
 } = useAiDateController();
+
+const rangeKey = computed(() => selectionKey());
 
 const streamName = ref("");
 const sessionsRef = ref<any>(null);

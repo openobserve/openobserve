@@ -66,7 +66,8 @@ type TraceRecord = {
   requestData: any;
 };
 
-const traceMap = ref<Record<string, TraceRecord>>({});
+// Plain holder: no template/watcher tracks traceMap, and callers mutate entries in place.
+const traceMap: { value: Record<string, TraceRecord> } = { value: {} };
 const activeStreamId = ref<string | null>(null);
 const streamConnections = ref<Record<string, ReadableStreamDefaultReader<Uint8Array>>>({});
 const abortControllers = ref<Record<string, AbortController>>({});

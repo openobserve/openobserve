@@ -15,9 +15,10 @@
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 import { resetPendingNavigationForTests } from "@/utils/pendingNavigation";
 import TraceDetails from "@/plugins/traces/TraceDetails.vue";
+import { TRACE_SERVICE_DETECTION_KEY } from "@/utils/traces/useSpanServiceDetection";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -27,18 +28,36 @@ const mocks = vi.hoisted(() => ({
   fetchRum: vi.fn(),
   formatRum: vi.fn(),
   notifyError: vi.fn(),
-  loadKeyFields: vi.fn(async () => ({})),
+  scrollToIndex: vi.fn(),
+  loadKeyFields: vi.fn(async (): Promise<unknown> => ({})),
 }));
+
+vi.mock("@tanstack/vue-virtual", async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, any>;
+  return {
+    ...actual,
+    useVirtualizer: (options: unknown) => {
+      const virtualizer = actual.useVirtualizer(options);
+      virtualizer.value.scrollToIndex = mocks.scrollToIndex;
+      return virtualizer;
+    },
+  };
+});
 
 vi.mock("@/services/search", async (importOriginal) => {
   const actual = (await importOriginal()) as { default: Record<string, unknown> };
   return { default: { ...actual.default, get_trace_details: mocks.getTraceDetails } };
 });
 
+const browserDataWait = vi.hoisted(() => ({ ms: 50 }));
 vi.mock("@/composables/rum/useRumSpanBuilder", async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return {
     ...actual,
+    get BROWSER_DATA_WAIT_MS() {
+      return browserDataWait.ms;
+    },
+    BROWSER_DATA_LIMIT_MS: 400,
     default: () => ({
       fetchRumEventsForTrace: mocks.fetchRum,
       formatRumEventsAsSpans: mocks.formatRum,
@@ -51,6 +70,24 @@ vi.mock("@/composables/useNotifications", () => ({
 }));
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
+
+const narrow = vi.hoisted(() => ({ value: false }));
+vi.mock("@/composables/useBreakpoint", async () => {
+  const { computed } = await import("vue");
+  return {
+    default: () => {
+      const wide = computed(() => !narrow.value);
+      return {
+        isMobile: computed(() => narrow.value),
+        isTablet: computed(() => false),
+        isDesktop: wide,
+        mdUp: wide,
+        lgUp: wide,
+        xl2Up: wide,
+      };
+    },
+  };
+});
 
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
@@ -114,7 +151,12 @@ const STUBS = {
   "trace-tree": {
     template: '<div data-test="trace-tree" />',
     props: ["collapseMapping", "spans", "baseTracePosition", "spanDimensions", "spanMap"],
-    methods: { nextMatch: vi.fn(), prevMatch: vi.fn(), cancelScroll: vi.fn() },
+    methods: {
+      nextMatch: vi.fn(),
+      prevMatch: vi.fn(),
+      cancelScroll: vi.fn(),
+      scrollToSpan: vi.fn(),
+    },
   },
   "trace-header": { template: "<div />", props: ["baseTracePosition", "splitterWidth"] },
   "trace-details-sidebar": { template: "<div />", props: ["span"] },
@@ -122,6 +164,8 @@ const STUBS = {
 
 const TRUNCATED = '[data-test="trace-details-truncated-banner"]';
 const PARTIAL = '[data-test="trace-details-partial-banner"]';
+const BROWSER_LOADING = '[data-test="trace-details-browser-data-loading"]';
+const BROWSER_SHOW = '[data-test="trace-details-browser-data-show"]';
 const LOAD_MORE = '[data-test="trace-details-load-more-btn"]';
 
 // A ref, so a route change reaches computeds that read the current route, as navigation would.
@@ -147,11 +191,14 @@ const spanIds = (wrapper: any) => wrapper.vm.spanList.map((s: any) => s.span_id)
 describe("TraceDetails - keyset paging", () => {
   let wrapper: any;
 
-  async function mountDetails() {
+  async function mountDetails(
+    props: Record<string, unknown> = { traceId: "trace-a" },
+    stubs: Record<string, unknown> = STUBS,
+  ) {
     wrapper = mount(TraceDetails, {
       attachTo: "#app",
-      props: { traceId: "trace-a" },
-      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+      props,
+      global: { plugins: [i18n, router], provide: { store }, stubs },
     });
     await flushPromises();
     await vi.waitFor(() => expect(wrapper.vm.spanList.length).toBeGreaterThan(0));
@@ -301,6 +348,23 @@ describe("TraceDetails - keyset paging", () => {
     expect(spanIds(wrapper)).toEqual(["b1", "b2"]);
     expect(wrapper.vm.selectedSpanId).toBe("b2");
     expect(wrapper.vm.searchObj.data.traceDetails.showSpanDetails).toBe(true);
+  });
+
+  it("keeps the service detection config when the trace changes while it loads", async () => {
+    const keyFields = deferred<unknown>();
+    mocks.loadKeyFields.mockReturnValueOnce(keyFields.promise);
+    mocks.getTraceDetails.mockImplementation((args: any) =>
+      Promise.resolve(page([span(args.trace_id === "trace-a" ? "r" : "b1", "", 0)], false)),
+    );
+    await mountDetails();
+    setRoute("trace-b");
+    await flushPromises();
+    expect(spanIds(wrapper)).toEqual(["b1"]);
+
+    const detection = { server_kinds: ["2"], rules: [] };
+    keyFields.resolve({ traces: { service_detection: detection } });
+    await flushPromises();
+    expect(wrapper.vm.$.provides[TRACE_SERVICE_DETECTION_KEY].value).toEqual(detection);
   });
 
   it("does not reload when only the route's span_id changes", async () => {
@@ -567,6 +631,391 @@ describe("TraceDetails - keyset paging", () => {
       expect(mocks.notifyError).toHaveBeenCalledWith("Span gone not found in trace");
     });
 
+    it("keeps a linked browser span in the address while its data loads, then opens it", async () => {
+      const replace = followReplace();
+      const rum = deferred<unknown>();
+      mocks.fetchRum.mockReturnValueOnce(rum.promise);
+      mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+      mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 10)], false));
+      setRoute("trace-a", "browser");
+      await mountOnRoute();
+      expect(spanIds(wrapper)).toEqual(["a"]);
+      expect(urlSpan()).toBe("browser");
+
+      rum.resolve({});
+      await flushPromises();
+      expect(wrapper.vm.isSidebarOpen).toBe(true);
+      expect(wrapper.vm.selectedSpanId).toBe("browser");
+      expect(urlSpan()).toBe("browser");
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["opens", "browser", [span("browser", "", 0, "Frontend")]],
+      ["reports once", "gone", []],
+    ])(
+      "%s a linked span that the last page left to the browser data",
+      async (_outcome, linked, found) => {
+        followReplace();
+        const rum = deferred<unknown>();
+        mocks.fetchRum.mockReturnValueOnce(rum.promise);
+        mocks.formatRum.mockReturnValueOnce(found);
+        mocks.getTraceDetails
+          .mockResolvedValueOnce(page([span("r", "", 0)], true))
+          .mockResolvedValueOnce(page([span("a", "browser", 10)], false));
+        setRoute("trace-a", linked);
+        await mountOnRoute();
+        await wrapper.find(LOAD_MORE).trigger("click");
+        await vi.waitFor(() => expect(wrapper.find(BROWSER_LOADING).exists()).toBe(true));
+        expect(spanIds(wrapper)).toEqual(["a", "r"]);
+        expect(urlSpan()).toBe(linked);
+        expect(mocks.notifyError).not.toHaveBeenCalled();
+
+        rum.resolve({});
+        await flushPromises();
+        expect(wrapper.vm.selectedSpanId || undefined).toBe(found[0]?.span_id);
+        expect(urlSpan()).toBe(found[0]?.span_id);
+        expect(mocks.notifyError).toHaveBeenCalledTimes(found.length ? 0 : 1);
+      },
+    );
+
+    it("shows waiting browser data when a link to the same trace names one of its spans", async () => {
+      followReplace();
+      const rum = deferred<unknown>();
+      mocks.fetchRum.mockReturnValueOnce(rum.promise);
+      mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+      mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 10)], false));
+      setRoute("trace-a", "a");
+      await mountOnRoute();
+      rum.resolve({});
+      await flushPromises();
+      expect(spanIds(wrapper)).toEqual(["a"]);
+
+      goTo({ span_id: "browser" });
+      await flushPromises();
+      expect(wrapper.vm.selectedSpanId).toBe("browser");
+      expect(urlSpan()).toBe("browser");
+    });
+
+    // One span id waits for its data: the newest link sets it, a selection, a close or another trace drops it.
+    // Only that span may open by itself, and the end of the load reports exactly that one when it is missing.
+    describe("the span a link waits for, in every order of events", () => {
+      /** `page` is the later page landing, asked for first when it is not loading; `refused` is a Load more that fails. */
+      type Step = "link" | "page" | "refused" | "rum" | "select" | "close";
+      /** `x` is the span of the first address, `y` the span of the link followed later. */
+      type Case = {
+        first?: "a" | "x";
+        onPage?: string[];
+        inRum?: string[];
+        rumFails?: boolean;
+        /** Whether the trace has a later page, and whether the reader has asked for it. */
+        later?: "loading" | "not asked for";
+        steps: Step[];
+      };
+      type State = { open?: string; address?: string; errors: string[] };
+
+      /** The rule itself, without a page: the state after every step. */
+      const expected = ({ first, onPage = [], inRum = [], rumFails, later, steps }: Case) => {
+        const loaded = new Set(["a", "b"]);
+        let rumPending = true;
+        let hasMore = Boolean(later);
+        const errors: string[] = [];
+        let open: string | undefined;
+        let waiting: string | undefined;
+        const settle = () => {
+          if (!waiting) return;
+          if (loaded.has(waiting)) [open, waiting] = [waiting, undefined];
+          else if (!rumPending && !hasMore) {
+            errors.push(`Span ${waiting} not found in trace`);
+            waiting = undefined;
+          }
+        };
+        const act: Record<Step, () => void> = {
+          link: () => {
+            // A link that nothing can bring any more is written back without a message.
+            waiting = loaded.has("y") || rumPending || hasMore ? "y" : undefined;
+            settle();
+          },
+          page: () => {
+            onPage.forEach((id) => loaded.add(id));
+            hasMore = false;
+            settle();
+          },
+          // The reader can ask again, so the wait goes on.
+          refused: () => {},
+          rum: () => {
+            if (!rumFails) inRum.forEach((id) => loaded.add(id));
+            rumPending = false;
+            settle();
+          },
+          select: () => ([open, waiting] = ["b", undefined]),
+          close: () => ([open, waiting] = [undefined, undefined]),
+        };
+        waiting = first;
+        settle();
+        const state = (): State => ({ open, address: waiting ?? open, errors: [...errors] });
+        return [state(), ...steps.map((step) => (act[step](), state()))];
+      };
+
+      /** The page itself: the state after every step. */
+      const observed = async ({ first, onPage = [], inRum = [], rumFails, later, steps }: Case) => {
+        followReplace();
+        mocks.notifyError.mockClear();
+        let settleRum!: () => void;
+        mocks.fetchRum.mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              settleRum = () => (rumFails ? reject(new Error("refused")) : resolve({}));
+            }),
+        );
+        if (!rumFails && inRum.length)
+          mocks.formatRum.mockReturnValueOnce(inRum.map((id) => span(id, "", 0, "Frontend")));
+        let laterPage = deferred<any>();
+        mocks.getTraceDetails
+          .mockResolvedValueOnce(page([span("a", "root", 10), span("b", "a", 20)], !!later))
+          .mockImplementation(() => laterPage.promise);
+        setRoute("trace-a", first);
+        // Not mountOnRoute, which polls too slowly for this many mounts.
+        wrapper = mount(TraceDetails, {
+          attachTo: "#app",
+          props: { traceId: "trace-a" },
+          global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+        });
+        await vi.waitFor(() => expect(wrapper.vm.spanList.length).toBeGreaterThan(0), {
+          interval: 1,
+        });
+        resetPendingNavigationForTests();
+        if (later === "loading") wrapper.vm.loadMoreSpans();
+        const act: Record<Step, () => void> = {
+          link: () => goTo({ span_id: "y" }),
+          page: () => {
+            wrapper.vm.loadMoreSpans();
+            const hits = onPage.map((id) => span(id, "a", 30));
+            laterPage.resolve(page(hits, false));
+          },
+          refused: () => {
+            laterPage.resolve(Promise.reject(new Error("refused")));
+            wrapper.vm.loadMoreSpans();
+          },
+          rum: () => settleRum(),
+          select: () => wrapper.vm.updateSelectedSpan("b"),
+          close: () => wrapper.vm.closeSidebar(),
+        };
+        const state = (): State => ({
+          open: wrapper.vm.isSidebarOpen ? wrapper.vm.selectedSpanId : undefined,
+          address: urlSpan(),
+          errors: mocks.notifyError.mock.calls
+            .map(([message]) => message)
+            .filter((message) => message.includes("not found")),
+        });
+        await flushPromises();
+        const states = [state()];
+        for (const step of steps) {
+          act[step]();
+          await flushPromises();
+          if (step === "refused") laterPage = deferred();
+          states.push(state());
+        }
+        wrapper.unmount();
+        for (const mock of [mocks.fetchRum, mocks.formatRum, mocks.getTraceDetails])
+          mock.mockReset();
+        mocks.fetchRum.mockResolvedValue({});
+        mocks.formatRum.mockReturnValue([]);
+        return states;
+      };
+
+      const orders = <T>(items: T[]): T[][] =>
+        items.length < 2
+          ? [items]
+          : items.flatMap((item, i) =>
+              orders(items.filter((_, other) => other !== i)).map((rest) => [item, ...rest]),
+            );
+
+      const later = "not asked for";
+      const answers: [string, Step[], Omit<Case, "first" | "steps">][] = [
+        ["both in the browser data", ["rum"], { inRum: ["x", "y"] }],
+        ["only the first in the browser data", ["rum"], { inRum: ["x"] }],
+        ["only the newest in the browser data", ["rum"], { inRum: ["y"] }],
+        ["neither", ["rum"], {}],
+        ["browser data that fails", ["rum"], { inRum: ["x", "y"], rumFails: true }],
+        [
+          "the first on a later page",
+          ["page", "rum"],
+          { later: "loading", onPage: ["x"], inRum: ["y"] },
+        ],
+        [
+          "the newest on a later page",
+          ["page", "rum"],
+          { later: "loading", onPage: ["y"], inRum: ["x"] },
+        ],
+        ["only the first, on a later page", ["page", "rum"], { later: "loading", onPage: ["x"] }],
+        ["neither, with a later page", ["page", "rum"], { later: "loading" }],
+        ["neither, with a later page not asked for", ["rum"], { later }],
+        ["the newest on a later page asked for", ["page", "rum"], { later, onPage: ["y"] }],
+        ["only the first, on a later page asked for", ["page", "rum"], { later, onPage: ["x"] }],
+        ["neither, with a later page asked for", ["page", "rum"], { later }],
+        ["a later page asked for twice", ["refused", "page", "rum"], { later, onPage: ["y"] }],
+      ];
+
+      /** Each action adds many orders, so with a later page it runs only where one first link needs it. */
+      const actionsFor = (
+        first: Case["first"],
+        arrivals: Step[],
+        onPage?: string[],
+        inRum?: string[],
+      ) => {
+        const actions: Step[][] = first ? [[], ["select"], ["close"]] : [[]];
+        if (arrivals.length === 1) return actions;
+        if (!first || !onPage || (!inRum && onPage[0] !== "y") || arrivals.length > 2) return [[]];
+        return first === "x" ? [[], ["select"]] : [[], ["close"]];
+      };
+
+      beforeEach(() => {
+        browserDataWait.ms = 0;
+        vi.spyOn(console, "error").mockImplementation(() => {});
+      });
+      afterEach(() => {
+        browserDataWait.ms = 50;
+      });
+
+      it.each(answers)("%s", { timeout: 60_000 }, async (_name, arrivals, answer) => {
+        const wrong: unknown[] = [];
+        for (const first of ["a", "x", undefined] as const)
+          for (const action of actionsFor(first, arrivals, answer.onPage, answer.inRum))
+            for (const steps of orders<Step>(["link", ...arrivals, ...action])) {
+              const example = { first, ...answer, steps };
+              const [want, got] = [expected(example), await observed(example)];
+              if (JSON.stringify(want) !== JSON.stringify(got))
+                wrong.push({ first, steps: steps.join(" "), want, got });
+            }
+        expect(wrong).toEqual([]);
+      });
+
+      // Written out by hand, so a mistake in the rule above cannot hide one in the page.
+      const missing = (id: string) => [`Span ${id} not found in trace`];
+      it.each<[string, Case, State]>([
+        [
+          "reports the newest link when only the span linked before arrives",
+          { first: "x", inRum: ["x"], steps: ["link", "rum"] },
+          { errors: missing("y") },
+        ],
+        [
+          "reports the newest link when neither span arrives",
+          { first: "x", steps: ["link", "rum"] },
+          { errors: missing("y") },
+        ],
+        [
+          "keeps the open span when the linked one is missing",
+          { first: "a", steps: ["link", "rum"] },
+          { open: "a", address: "a", errors: missing("y") },
+        ],
+        [
+          "opens a span of a later page the reader asks for after the browser data ended",
+          { first: "a", later, onPage: ["y"], steps: ["link", "rum", "page"] },
+          { open: "y", address: "y", errors: [] },
+        ],
+        [
+          "reports the linked span once the last page does not hold it",
+          { first: "a", later, steps: ["link", "rum", "page"] },
+          { open: "a", address: "a", errors: missing("y") },
+        ],
+        [
+          "keeps the link while a later page is not asked for, also after one failed",
+          { first: "a", later, steps: ["link", "rum", "refused"] },
+          { open: "a", address: "y", errors: [] },
+        ],
+        [
+          "stays closed when the linked span arrives after a close",
+          { first: "a", inRum: ["y"], steps: ["link", "close", "rum"] },
+          { errors: [] },
+        ],
+        [
+          "opens a link followed after a close",
+          { first: "a", inRum: ["y"], steps: ["close", "link", "rum"] },
+          { open: "y", address: "y", errors: [] },
+        ],
+      ])("%s", async (_name, example, want) => {
+        expect((await observed(example)).at(-1)).toEqual(want);
+      });
+
+      it("opens the span when its data lands while a later page waits to be drawn", async () => {
+        followReplace();
+        const rum = deferred<unknown>();
+        mocks.fetchRum.mockReturnValueOnce(rum.promise);
+        mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+        mocks.getTraceDetails
+          .mockResolvedValueOnce(page([span("r", "", 0)], true))
+          .mockResolvedValueOnce(page([span("a", "browser", 10)], false));
+        setRoute("trace-a", "r");
+        await mountOnRoute();
+        wrapper.vm.loadMoreSpans();
+        await vi.waitFor(() => expect(mocks.fetchRum).toHaveBeenCalled());
+        goTo({ span_id: "browser" });
+        await nextTick();
+        rum.resolve({});
+        await flushPromises();
+        expect([wrapper.vm.selectedSpanId, urlSpan()]).toEqual(["browser", "browser"]);
+      });
+
+      it("drops the wait with the trace it belongs to", async () => {
+        followReplace();
+        const rum = deferred<unknown>();
+        mocks.fetchRum.mockReturnValueOnce(rum.promise);
+        mocks.getTraceDetails
+          .mockResolvedValueOnce(page([span("a", "root", 10)], false))
+          .mockResolvedValueOnce(page([span("c", "", 10)], false));
+        setRoute("trace-a", "y");
+        await mountOnRoute();
+        goTo({ trace_id: "trace-b", span_id: undefined });
+        await flushPromises();
+        rum.resolve({});
+        await flushPromises();
+        expect(spanIds(wrapper)).toEqual(["c"]);
+        expect([wrapper.vm.isSidebarOpen, urlSpan()]).toEqual([false, undefined]);
+        expect(mocks.notifyError).not.toHaveBeenCalled();
+      });
+
+      it("reports nothing once the page is left", async () => {
+        followReplace();
+        const rum = deferred<unknown>();
+        mocks.fetchRum.mockReturnValueOnce(rum.promise);
+        mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "root", 10)], false));
+        setRoute("trace-a", "y");
+        await mountOnRoute();
+        wrapper.unmount();
+        rum.resolve({});
+        await flushPromises();
+        expect(mocks.notifyError).not.toHaveBeenCalled();
+      });
+
+      it("reports the span when the browser data never answers", async () => {
+        followReplace();
+        mocks.fetchRum.mockReturnValueOnce(new Promise(() => {}));
+        mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "root", 10)], false));
+        setRoute("trace-a", "y");
+        await mountOnRoute();
+        expect(urlSpan()).toBe("y");
+        await vi.waitFor(() => expect(mocks.notifyError).toHaveBeenCalled());
+        await flushPromises();
+        expect(mocks.notifyError.mock.calls).toEqual([["Span y not found in trace"]]);
+        expect(urlSpan()).toBeUndefined();
+      });
+
+      it("writes the open span back when the reader selects it again", async () => {
+        followReplace();
+        mocks.fetchRum.mockReturnValueOnce(new Promise(() => {}));
+        mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "root", 10)], false));
+        setRoute("trace-a", "a");
+        await mountOnRoute();
+        goTo({ span_id: "y" });
+        await flushPromises();
+        expect(urlSpan()).toBe("y");
+        wrapper.vm.updateSelectedSpan("a");
+        await flushPromises();
+        expect(urlSpan()).toBe("a");
+      });
+    });
+
     it("leaves the address alone while the linked span is still loading", async () => {
       const replace = followReplace();
       const slow = deferred<any>();
@@ -643,6 +1092,373 @@ describe("TraceDetails - keyset paging", () => {
       await flushPromises();
       expect(replace).not.toHaveBeenCalled();
     });
+  });
+
+  it("renders native spans before RUM and ignores enrichment after a stream change", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.getTraceDetails
+      .mockResolvedValueOnce(page([span("a", "browser", 0)], false))
+      .mockResolvedValueOnce(page([span("b", "", 0)], false));
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: {
+        mode: "embedded",
+        traceIdProp: "trace-a",
+        streamNameProp: "first",
+        ownStreamName: true,
+        startTimeProp: 1755853740000000,
+        endTimeProp: 1755853750000000,
+      },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await vi.waitFor(() =>
+      expect(wrapper.vm.searchObj.data.traceDetails.isLoadingTraceDetails).toBe(false),
+    );
+    expect(spanIds(wrapper)).toEqual(["a"]);
+    expect(wrapper.vm.traceTree[0].spanId).toBe("a");
+    const firstSignal = mocks.getTraceDetails.mock.calls[0][0].signal;
+    expect(firstSignal.aborted).toBe(false);
+    const lookupSignal = mocks.fetchRum.mock.calls[0][2] as AbortSignal;
+    expect(lookupSignal.aborted).toBe(false);
+
+    await wrapper.setProps({ streamNameProp: "second" });
+    await flushPromises();
+    expect(firstSignal.aborted).toBe(true);
+    expect(lookupSignal.aborted).toBe(true);
+    expect(mocks.getTraceDetails).toHaveBeenCalledTimes(2);
+    const second = mocks.getTraceDetails.mock.calls[1][0];
+    expect(second.stream_name).toBe("second");
+    expect(second.signal.aborted).toBe(false);
+    rum.resolve({});
+    await flushPromises();
+    expect(mocks.formatRum).not.toHaveBeenCalled();
+    expect(spanIds(wrapper)).toEqual(["b"]);
+    expect(wrapper.vm.traceTree[0].spanId).toBe("b");
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+    wrapper.unmount();
+    wrapper = undefined;
+    expect(second.signal.aborted).toBe(true);
+  });
+
+  it("keeps a linked RUM span selected until its browser data arrives", async () => {
+    setRoute("trace-a", "browser");
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 10)], false));
+    await mountDetails();
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+    rum.resolve({});
+    await flushPromises();
+    expect(wrapper.vm.selectedSpanId).toBe("browser");
+    expect(spanIds(wrapper)).toEqual(["a", "browser"]);
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+  });
+
+  it("keeps absolute zoom and collapsed rows when a late browser span extends the axis", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(
+      page([span("a", "browser", 1000), span("b", "a", 1100)], false),
+    );
+    await mountDetails();
+    wrapper.vm.toggleSpanCollapse("a");
+    wrapper.vm.updateChart({ start: 0.1, end: 0.8 });
+    const start = wrapper.vm.baseTracePosition.startTimeUs;
+    expect(wrapper.vm.baseTracePosition.durationUs).toBeCloseTo(700);
+    rum.resolve({});
+    await flushPromises();
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    expect(wrapper.vm.baseTracePosition.startTimeUs).toBe(start);
+    expect(wrapper.vm.baseTracePosition.durationUs).toBeCloseTo(700);
+    expect(wrapper.vm.spanPositionList.map((row: { spanId: string }) => row.spanId)).toEqual([
+      "browser",
+      "a",
+    ]);
+  });
+
+  const shownText = (selector: string) =>
+    wrapper
+      .find(selector)
+      .findAll("span.row-start-1")
+      .filter((label: any) => !label.classes("invisible"))
+      .map((label: any) => label.text())
+      .join("");
+  const rowIds = () => wrapper.vm.spanPositionList.map((row: { spanId: string }) => row.spanId);
+  const replayable = { rum_session_id: "s1", rum_session_has_replay: true };
+
+  it("leaves the rows and the axis alone when browser data lands late, and adds it on request", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend", replayable)]);
+    mocks.getTraceDetails.mockResolvedValueOnce(
+      page([span("a", "browser", 1000), span("b", "a", 1100)], false),
+    );
+    await mountDetails();
+    const axis = JSON.stringify(wrapper.vm.baseTracePosition);
+    expect(shownText(BROWSER_LOADING)).toBe("Loading browser data");
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
+
+    rum.resolve({});
+    await flushPromises();
+    expect(rowIds()).toEqual(["a", "b"]);
+    expect(JSON.stringify(wrapper.vm.baseTracePosition)).toBe(axis);
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false);
+    expect(shownText(BROWSER_SHOW)).toBe("Show browser data");
+    // The replay button shares the tab row, so it comes with the rows.
+    expect(wrapper.vm.hasReplaySession).toBe(false);
+
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    expect(wrapper.vm.hasReplaySession).toBe(true);
+    expect(rowIds()).toEqual(["browser", "a", "b"]);
+    expect(JSON.stringify(wrapper.vm.baseTracePosition)).not.toBe(axis);
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
+  });
+
+  it("draws browser data that lands within the wait together with the first rows", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: { traceId: "trace-a" },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await flushPromises();
+    expect(wrapper.vm.spanList).toEqual([]);
+    rum.resolve({});
+    await flushPromises();
+    expect(rowIds()).toEqual(["browser", "a"]);
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false);
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
+  });
+
+  it("offers waiting browser data beside the header actions on a narrow screen", async () => {
+    narrow.value = true;
+    try {
+      const rum = deferred<unknown>();
+      mocks.fetchRum.mockReturnValueOnce(rum.promise);
+      mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+      mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+      await mountDetails();
+      const besideShareButton = (selector: string) =>
+        !!wrapper
+          .find(selector)
+          .element.closest('[role="status"]')!
+          .parentElement!.querySelector('[data-test="trace-details-share-link-btn"]');
+      expect(wrapper.findAll(BROWSER_LOADING)).toHaveLength(1);
+      expect(besideShareButton(BROWSER_LOADING)).toBe(true);
+
+      rum.resolve({});
+      await flushPromises();
+      expect(wrapper.findAll(BROWSER_SHOW)).toHaveLength(1);
+      expect(besideShareButton(BROWSER_SHOW)).toBe(true);
+    } finally {
+      narrow.value = false;
+    }
+  });
+
+  it.each([
+    ["session replay", { hideSessionReplayButton: true }],
+    [
+      "the dashboard trace explorer",
+      { ownStreamName: true, ignoreSavedTab: true, openLinksInNewTab: true },
+    ],
+  ])("offers late browser data beside the tabs without a header, as in %s", async (_, host) => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails({
+      mode: "embedded",
+      showHeader: false,
+      traceIdProp: "trace-a",
+      streamNameProp: "test-stream",
+      spanListProp: [],
+      startTimeProp: 1755853740000000,
+      endTimeProp: 1755853750000000,
+      showTimeline: true,
+      initialTimelineExpanded: false,
+      ...host,
+    });
+    expect(wrapper.find(`.trace-details-view-tabs ${BROWSER_LOADING}`).exists()).toBe(true);
+
+    rum.resolve({});
+    await flushPromises();
+    expect(rowIds()).toEqual(["a"]);
+    await wrapper.find(`.trace-details-view-tabs ${BROWSER_SHOW}`).trigger("click");
+    expect(rowIds()).toEqual(["browser", "a"]);
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
+  });
+
+  it("keeps the space of the hint beside the tabs when the lookup finds nothing", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails({
+      mode: "embedded",
+      showHeader: false,
+      traceIdProp: "trace-a",
+      streamNameProp: "test-stream",
+      spanListProp: [],
+      startTimeProp: 1755853740000000,
+      endTimeProp: 1755853750000000,
+    });
+    const slot = () => wrapper.find('.trace-details-view-tabs [role="status"]');
+    expect(slot().classes()).not.toContain("invisible");
+    rum.resolve({});
+    await flushPromises();
+    expect(slot().classes()).toContain("invisible");
+  });
+
+  it("announces waiting browser data in the live region that said it was loading", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    const region = wrapper.find(BROWSER_LOADING).element.closest('[role="status"]');
+    rum.resolve({});
+    await flushPromises();
+    expect(region!.isConnected).toBe(true);
+    expect(region!.contains(wrapper.find(BROWSER_SHOW).element)).toBe(true);
+    expect(shownText(BROWSER_SHOW)).toBe("Show browser data");
+  });
+
+  it("scrolls the open span back into view when browser data is added above it", async () => {
+    const scrollToSpan = STUBS["trace-tree"].methods.scrollToSpan;
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    wrapper.vm.updateSelectedSpan("a");
+    rum.resolve({});
+    await flushPromises();
+    scrollToSpan.mockClear();
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    await flushPromises();
+    expect(scrollToSpan).toHaveBeenCalledExactlyOnceWith("a");
+  });
+
+  it("keeps the open span in view when the added rows match the search", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([
+      span("browser", "", 0, "Frontend", { operation_name: "rum_view_checkout" }),
+    ]);
+    mocks.getTraceDetails.mockResolvedValueOnce(
+      page([span("a", "browser", 1000), span("b", "a", 1100), span("c", "a", 1200)], false),
+    );
+    const { "trace-tree": _stub, ...stubs } = STUBS;
+    await mountDetails(undefined, stubs);
+    wrapper.vm.updateSelectedSpan("c");
+    wrapper.vm.searchQuery = "rum_view_";
+    rum.resolve({});
+    await flushPromises();
+    mocks.scrollToIndex.mockClear();
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(rowIds()).toEqual(["browser", "a", "b", "c"]);
+    expect(wrapper.vm.searchResults).toBe(1);
+    expect(mocks.scrollToIndex.mock.calls.map(([index]) => index)).toEqual([3]);
+  });
+
+  it("moves focus to the open view tab only after the button is pressed", async () => {
+    const waitingData = async () => {
+      const rum = deferred<unknown>();
+      mocks.fetchRum.mockReturnValueOnce(rum.promise);
+      mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+      mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+      await mountDetails();
+      rum.resolve({});
+      await flushPromises();
+    };
+    await waitingData();
+    wrapper.vm.updateSelectedSpan("browser");
+    await flushPromises();
+    expect(rowIds()).toEqual(["browser", "a"]);
+    expect(document.activeElement).toBe(document.body);
+    wrapper.unmount();
+
+    await waitingData();
+    wrapper.find(BROWSER_SHOW).element.focus();
+    await wrapper.find(BROWSER_SHOW).trigger("click");
+    await flushPromises();
+    expect(document.activeElement?.getAttribute("data-test")).toBe("trace-details-waterfall-tab");
+  });
+
+  it("shows no hint on a later page before the lookup has passed its wait", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.getTraceDetails
+      .mockResolvedValueOnce(page([span("a", "", 1000)], true))
+      .mockResolvedValueOnce(page([span("b", "browser", 1100)], false));
+    await mountDetails();
+    await wrapper.find(LOAD_MORE).trigger("click");
+    await vi.waitFor(() => expect(mocks.fetchRum).toHaveBeenCalledTimes(1));
+    await flushPromises();
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.find(BROWSER_LOADING).exists()).toBe(true));
+    rum.resolve({});
+    await flushPromises();
+  });
+
+  it("stops a browser data lookup that never answers, and ignores a later answer", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValue([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    const signal = mocks.fetchRum.mock.calls[0][2] as AbortSignal;
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(true);
+    expect(signal.aborted).toBe(false);
+
+    await vi.waitFor(() => expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false));
+    expect(signal.aborted).toBe(true);
+    rum.resolve({});
+    await flushPromises();
+    expect(rowIds()).toEqual(["a"]);
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
+  });
+
+  it("removes the browser data hint when a late lookup finds nothing", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(true);
+    rum.resolve({});
+    await flushPromises();
+    expect(wrapper.find(BROWSER_LOADING).exists()).toBe(false);
+    expect(wrapper.find(BROWSER_SHOW).exists()).toBe(false);
+  });
+
+  it("adds waiting browser data when one of its spans is opened", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 1000)], false));
+    await mountDetails();
+    rum.resolve({});
+    await flushPromises();
+    wrapper.vm.updateSelectedSpan("browser");
+    expect(rowIds()).toEqual(["browser", "a"]);
+  });
+
+  it("ignores canceled details requests", async () => {
+    mocks.getTraceDetails.mockRejectedValueOnce({ code: "ERR_CANCELED" });
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: { traceId: "trace-a" },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await flushPromises();
+    expect(wrapper.vm.searchObj.data.traceDetails.isLoadingTraceDetails).toBe(false);
+    expect(mocks.notifyError).not.toHaveBeenCalled();
   });
 
   it("enriches with RUM once, after the page that first brings a dangling parent", async () => {

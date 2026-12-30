@@ -59,11 +59,7 @@ export function cancelQueriesOnServer(orgId: string, traceIds: string[]) {
   searchService.delete_running_queries(orgId, traceIds).catch(() => {});
 }
 
-/** True for the rejection of a request this module's `cancelAll` (or a caller's signal) aborted. */
-export function isCancelledRequest(error: unknown): boolean {
-  const name = (error as { name?: unknown } | null)?.name;
-  return name === "CanceledError" || name === "AbortError";
-}
+export { isCancelledRequest } from "@/utils/isCancelledRequest";
 
 /** Rows asked for when the SQL has no LIMIT. The server sends no notice when it cuts rows off at this size. */
 export const DEFAULT_QUERY_ROWS = 1000;

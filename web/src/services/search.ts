@@ -360,6 +360,7 @@ const search = {
     hint_ts,
     after_start_time,
     after_span_id,
+    signal,
   }: {
     org_identifier: string;
     stream_name: string;
@@ -369,6 +370,7 @@ const search = {
     hint_ts?: number;
     after_start_time?: string;
     after_span_id?: string;
+    signal?: AbortSignal;
   }) => {
     const params = new URLSearchParams();
     if (start_time != null) params.set("start_time", String(start_time));
@@ -378,7 +380,7 @@ const search = {
     if (after_span_id != null) params.set("after_span_id", after_span_id);
     const query = params.toString();
     const url = `/api/${org_identifier}/${stream_name}/traces/${encodeURIComponent(trace_id)}/details${query ? `?${query}` : ""}`;
-    return http().get(url);
+    return signal ? http().get(url, { signal }) : http().get(url);
   },
   /** Which stream holds each trace id, and the time range it actually ran in. */
   get_trace_time_ranges: ({

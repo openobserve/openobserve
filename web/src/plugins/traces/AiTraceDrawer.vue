@@ -60,7 +60,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <TraceDetails
         v-if="current"
         ref="traceRef"
-        :key="current.stream"
         mode="embedded"
         :trace-id-prop="current.traceId"
         :stream-name-prop="current.stream"
