@@ -886,7 +886,6 @@ mod tests {
             uds_schema: vec![],
             settings: Default::default(),
             metrics_meta: None,
-            family_meta: None,
             total_fields: 0,
             pattern_associations: vec![],
             is_derived: None,

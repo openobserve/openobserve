@@ -199,12 +199,8 @@ pub fn stream_res(
     let mut stats = stats.unwrap_or_default();
     stats.created_at = unwrap_stream_created_at(&schema).unwrap_or_default();
 
-    let mut stored_meta = (stream_type == StreamType::Metrics)
-        .then(|| get_prom_metadata_from_schema(&schema))
-        .flatten();
-    let family_meta = stored_meta.take_if(|meta| meta.is_family_of(stream_name));
     let metrics_meta = if stream_type == StreamType::Metrics {
-        let mut meta = stored_meta.unwrap_or_else(|| promql::Metadata {
+        let mut meta = get_prom_metadata_from_schema(&schema).unwrap_or_else(|| promql::Metadata {
             metric_type: promql::MetricType::Empty,
             metric_family_name: stream_name.to_string(),
             help: stream_name.to_string(),
@@ -253,7 +249,6 @@ pub fn stream_res(
         stats,
         settings,
         metrics_meta,
-        family_meta,
         pattern_associations,
         is_derived,
         is_internal: is_system_stream(org_id, stream_name),
@@ -2714,35 +2709,18 @@ mod tests {
     }
 
     #[test]
-    fn test_stream_res_separates_family_metadata_from_the_streams_own() {
-        let described = |name: &str, family: &str| {
-            let blob = format!(
-                r#"{{"metric_type":"Histogram","metric_family_name":"{family}","help":"h","unit":"ms"}}"#
-            );
-            let metadata =
-                std::collections::HashMap::from([(promql::METADATA_LABEL.to_string(), blob)]);
-            let schema = Schema::empty().with_metadata(metadata);
-            stream_res("org1", name, StreamType::Metrics, schema, None)
-        };
+    fn test_stream_res_serves_a_histograms_metadata_on_its_suffixed_streams() {
+        let blob =
+            r#"{"metric_type":"Histogram","metric_family_name":"latency","help":"h","unit":"ms"}"#;
         for suffix in promql::CLASSIC_HISTOGRAM_SUFFIXES {
+            let schema = Schema::empty()
+                .with_metadata([(promql::METADATA_LABEL.to_string(), blob.to_string())]);
             let name = format!("latency{suffix}");
-            let stream = described(&name, "latency");
-            let own = stream.metrics_meta.unwrap();
-            assert_eq!(own.metric_type, promql::MetricType::Counter);
-            assert_eq!((own.help, own.unit), (name, String::new()));
-            let family = stream.family_meta.unwrap();
-            assert_eq!(family.metric_type, promql::MetricType::Histogram);
-            assert_eq!(family.metric_family_name, "latency");
-            assert_eq!(family.unit, "ms");
-        }
-        for (name, family) in [
-            ("latency", "latency"),
-            ("latency_count", "latency_count"),
-            ("httplatency", "httpLatency"),
-        ] {
-            let stream = described(name, family);
-            assert!(stream.family_meta.is_none());
-            assert_eq!(stream.metrics_meta.unwrap().unit, "ms");
+            let stream = stream_res("org1", &name, StreamType::Metrics, schema, None);
+            let meta = stream.metrics_meta.unwrap();
+            assert_eq!(meta.metric_type, promql::MetricType::Histogram);
+            assert_eq!(meta.metric_family_name, "latency");
+            assert_eq!((meta.help.as_str(), meta.unit.as_str()), ("h", "ms"));
         }
     }
 }

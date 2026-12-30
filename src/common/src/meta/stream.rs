@@ -38,10 +38,6 @@ pub struct Stream {
     pub settings: StreamSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics_meta: Option<Metadata>,
-    /// Metadata of the histogram or summary a suffixed stream belongs to; `metrics_meta` is its
-    /// own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub family_meta: Option<Metadata>,
     pub total_fields: usize,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub pattern_associations: Vec<PatternAssociation>,
@@ -168,7 +164,6 @@ mod tests {
             uds_schema: vec![],
             settings: StreamSettings::default(),
             metrics_meta: None,
-            family_meta: None,
             total_fields: 1,
             pattern_associations: vec![],
             is_derived: None,
@@ -252,7 +247,6 @@ mod tests {
             }],
             settings: StreamSettings::default(),
             metrics_meta: None,
-            family_meta: None,
             total_fields: 1,
             pattern_associations: vec![],
             is_derived: None,

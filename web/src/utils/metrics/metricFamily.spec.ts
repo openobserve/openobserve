@@ -207,7 +207,7 @@ describe("fixture 4: base metadata missing entirely", () => {
 describe("family metadata carried by the members, with no base stream", () => {
   const member = (name: string, type: string, meta: { help?: string; unit?: string } = {}) => ({
     ...fallback(name),
-    family_meta: {
+    metrics_meta: {
       metric_type: type,
       metric_family_name: "lat_seconds",
       help: meta.help ?? "",

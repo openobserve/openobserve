@@ -17,12 +17,10 @@
  * The metric-family model.
  *
  * OpenObserve ingestion writes Prometheus/OTLP metadata (help, unit, type) to
- * the *base* family stream, while histogram/summary records go to the derived
- * `X_bucket` / `X_sum` / `X_count` streams. The derived streams therefore
- * usually carry only fallback metadata — `help` equal to their own name, an
- * empty `unit`, and a type coerced to `counter` (src/service/stream.rs:198) —
- * while the rich metadata sits on a base stream that may itself hold no data
- * at all.
+ * the `X_bucket` / `X_sum` / `X_count` streams that hold a family's records.
+ * Data from before that has it on the *base* stream only, which may itself hold
+ * no data at all, and its derived streams carry fallback metadata — `help` equal
+ * to their own name, an empty `unit`, and a type coerced to `counter`.
  *
  * So the explorer joins family metadata to sub-streams client-side: group the
  * flat stream list into OpenMetrics families, propagate the family's help/unit/
@@ -42,20 +40,16 @@ import {
   TYPE_FILTER_BUCKET,
 } from "./metricDefaults";
 
-export interface MetricMetadata {
-  metric_type?: string;
-  metric_family_name?: string;
-  help?: string;
-  unit?: string;
-}
-
 /** A metrics stream as it arrives from `GET /api/{org}/streams?type=metrics`. */
 export interface MetricStream {
   name: string;
   stream_type?: string;
-  metrics_meta?: MetricMetadata;
-  /** The histogram or summary a suffixed stream belongs to; `metrics_meta` is the stream's own. */
-  family_meta?: MetricMetadata;
+  metrics_meta?: {
+    metric_type?: string;
+    metric_family_name?: string;
+    help?: string;
+    unit?: string;
+  };
   stats?: { doc_num?: number };
   /** Present only on a `fetchSchema=true` load. */
   schema?: Array<{ name: string; type: string }>;
@@ -159,7 +153,6 @@ function isAuthoritative(stream: MetricStream): boolean {
  * fused into one family.
  */
 function familyNameOf(stream: MetricStream): string {
-  if (stream.family_meta?.metric_family_name) return stream.family_meta.metric_family_name;
   const declared = stream.metrics_meta?.metric_family_name;
   if (isAuthoritative(stream) && declared) return declared;
   return baseNameOf(stream.name);
@@ -229,28 +222,24 @@ export function buildMetricFamilies(streams: MetricStream[]): {
       }
     }
 
-    // The base stream's own metadata wins, then what a member says of the family, then
-    // whichever member carries real metadata of its own.
+    // Metadata comes from the base stream when it has any, else from whichever
+    // member carries real metadata (a histogram has no base stream of its own).
     const baseStream = members.find((s) => s.name === slots.base);
-    const familyMeta = members.find((s) => s.family_meta)?.family_meta;
-    const authoritative = members.find(isAuthoritative);
-    const described =
-      baseStream && isAuthoritative(baseStream)
-        ? { name: baseStream.name, meta: baseStream.metrics_meta }
-        : familyMeta
-          ? { name: familyName, meta: familyMeta }
-          : authoritative && { name: authoritative.name, meta: authoritative.metrics_meta };
-    const source = described?.meta ?? (baseStream ?? members[0])?.metrics_meta;
+    const authoritative =
+      (baseStream && isAuthoritative(baseStream) ? baseStream : undefined) ??
+      members.find(isAuthoritative);
+
+    const source = authoritative ?? baseStream ?? members[0];
 
     families.set(familyName, {
       familyName,
-      familyType: lower(source?.metric_type),
-      metadataSource: described ? "authoritative" : "fallback",
+      familyType: lower(source?.metrics_meta?.metric_type),
+      metadataSource: authoritative ? "authoritative" : "fallback",
       help:
-        described && !isFallbackHelp(described.meta?.help, described.name)
-          ? (described.meta?.help ?? "")
+        authoritative && !isFallbackHelp(authoritative.metrics_meta?.help, authoritative.name)
+          ? (authoritative.metrics_meta?.help ?? "")
           : "",
-      unit: described?.meta?.unit ?? "",
+      unit: authoritative?.metrics_meta?.unit ?? "",
       members: slots,
       perMemberHasData,
       perMemberLabels: anyLabels ? perMemberLabels : undefined,
