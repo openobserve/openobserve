@@ -49,8 +49,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <span v-if="mode === 'last'" class="text-text-body">
       {{ lastAge }}<OTooltip :content="lastExact" />
     </span>
-    <span v-if="detail" class="text-text-secondary text-xs" data-test="incident-firings-detail">
-      {{ detail }}<OTooltip v-if="mode === 'full'" :content="lastExact" />
+    <span
+      v-if="details.length"
+      class="text-text-secondary flex flex-wrap gap-x-2 text-xs"
+      data-test="incident-firings-detail"
+    >
+      <span v-for="detail in details" :key="detail">{{ detail }}</span
+      ><OTooltip v-if="mode === 'full'" :content="lastExact" />
     </span>
   </div>
 </template>
@@ -63,7 +68,7 @@ import { relativeTimeText } from "@/lib/core/Table/cells/relativeTime";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { Incident } from "@/services/incidents";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { incidentTime, unfoldDuration } from "@/utils/incidents/incidentUnfold";
 
 const props = defineProps<{
@@ -95,10 +100,10 @@ const standing = computed(() => {
   return resolvedAt ? t("alerts.incidents.v8.list.resolvedAt", { time: age(resolvedAt) }) : null;
 });
 
-const detail = computed(() => {
-  if (props.mode === "count") return null;
-  if (props.mode === "last") return standing.value;
+const details = computed<I18nText[]>(() => {
+  if (props.mode === "count") return [];
   const last = t("alerts.incidents.v8.list.lastFired", { time: lastAge.value });
-  return raw([last, standing.value].filter(Boolean).join(" · "));
+  const lines = props.mode === "last" ? [standing.value] : [last, standing.value];
+  return lines.filter((line) => line !== null);
 });
 </script>

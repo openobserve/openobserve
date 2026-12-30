@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Up to three label chips, then how many more there are. -->
+<!-- Up to two label chips, then how many more there are. -->
 <template>
   <div v-if="dimensions.length" class="flex min-w-0 flex-wrap items-center gap-1">
     <template v-for="dim in dimensions.slice(0, SHOWN)" :key="dim.key">
@@ -43,7 +43,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="shrink-0"
       data-test="incident-dimensions-more"
     >
-      {{ t("alerts.incidents.moreDimensions", { count: dimensions.length - SHOWN }) }}
+      <span aria-hidden="true">{{ raw(`+${dimensions.length - SHOWN}`) }}</span>
+      <span class="sr-only">{{
+        t("alerts.incidents.moreDimensions", { count: dimensions.length - SHOWN })
+      }}</span>
       <OTooltip max-width="28rem">
         <template #content>
           <div class="space-y-1">
@@ -68,10 +71,11 @@ import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { Incident } from "@/services/incidents";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import { chipDimensionKeys, dimensionDisplay } from "@/utils/incidents/findingDimensions";
 
-const SHOWN = 3;
+/** Two chips are as tall as a two-line title, so a row is never taller for a column out of sight. */
+const SHOWN = 2;
 
 const props = defineProps<{ incident: Incident }>();
 

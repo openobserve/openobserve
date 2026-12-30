@@ -271,7 +271,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       expect(button.attributes("aria-label")).toBe("Close the analysis");
     });
 
-    it("shows the cause in one line with its confidence as bars and as words", async () => {
+    it("shows the cause in up to two lines with its confidence as bars and as words", async () => {
       const wrapper = mountWith(
         rcaSummary({
           state: "completed",
@@ -282,7 +282,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       );
       const headline = wrapper.get('[data-test="incident-ai-analysis-headline"]');
 
-      expect(headline.get(".truncate").text()).toBe("A new image uses more memory");
+      expect(headline.get(".line-clamp-2").text()).toBe("A new image uses more memory");
       expect(headline.get(".sr-only").text()).toBe("Root cause identified · Medium confidence");
       const bars = headline.get('[data-test="incident-ai-analysis-bars"]');
       expect(bars.findAll("span").map((bar) => bar.classes("opacity-25"))).toEqual([
@@ -317,7 +317,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       expect(headline).toContain("re-run failed");
     });
 
-    it("keeps the cell on one line: one chip carries the state and its detail, and the table's run-together tooltip stays off", () => {
+    it("keeps the cell on one row: one chip carries the state and its detail, and the table's run-together tooltip stays off", () => {
       const wrapper = mountWith(
         rcaSummary({
           state: "failed",
@@ -342,7 +342,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       expect(chip.text().replace(/\s+/g, " ")).toBe(
         "Root cause identified · High confidence · re-run failed",
       );
-      expect(chip.get(".truncate").exists()).toBe(true);
+      expect(chip.get(".line-clamp-2").exists()).toBe(true);
     });
 
     it.each([

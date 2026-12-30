@@ -42,7 +42,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="sm"
         :dot="!model.spinner && !model.locked && !headline"
         clickable
-        class="max-w-full min-w-0"
+        shape="rounded"
+        class="max-w-full min-w-0 whitespace-normal!"
         :data-tone="model.tone"
         data-test="incident-ai-analysis-label"
         @click.stop="emit('open')"
@@ -61,7 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="flex min-w-0 items-center gap-1.5"
           data-test="incident-ai-analysis-headline"
         >
-          <span class="truncate">{{ headline.text }}</span>
+          <span class="line-clamp-2 min-w-0 text-start leading-4">{{ headline.text }}</span>
           <span
             v-if="headline.band"
             class="inline-flex h-3 shrink-0 items-end gap-0.5"
@@ -81,7 +82,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             · {{ model.rerunNote }}</span
           >
         </span>
-        <span v-else class="min-w-0 truncate">
+        <span v-else class="line-clamp-2 min-w-0 text-start leading-4">
           {{ model.label
           }}<span v-if="model.detail" data-test="incident-ai-analysis-detail">
             · {{ model.detail }}</span

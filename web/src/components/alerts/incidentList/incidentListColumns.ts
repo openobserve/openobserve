@@ -135,7 +135,8 @@ export function incidentColumns(
       header: t("alerts.incidents.aiAnalysis.column"),
       hideable: true,
       size: 330,
-      meta: { align: "left" },
+      minSize: 240,
+      meta: { align: "left", flex: true },
     },
     reason: {
       header: t(`${list}.reasonCause`),
@@ -165,7 +166,7 @@ export function incidentColumns(
       header: t(`${list}.owner`),
       accessorKey: "assigned_to",
       hideable: true,
-      size: 140,
+      size: 112,
       meta: { align: "left" },
     },
     firings: {
@@ -173,7 +174,7 @@ export function incidentColumns(
       accessorKey: "alert_count",
       sortable,
       hideable: true,
-      size: view === "resolved" ? 100 : 204,
+      size: view === "resolved" ? 100 : 120,
       meta: { align: "left" },
     },
     resolved: {
@@ -195,7 +196,7 @@ export function incidentColumns(
       header: t("alerts.incidents.stableDimensions"),
       accessorKey: "group_values",
       hideable: true,
-      size: 252,
+      size: 224,
       meta: { align: "left" },
     },
     actions: {

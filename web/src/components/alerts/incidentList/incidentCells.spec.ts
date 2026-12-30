@@ -140,6 +140,12 @@ describe("IncidentFiringsCell", () => {
       },
     });
 
+  /** Each time is a piece of its own, so a narrow column wraps between them. */
+  const lines = (wrapper: ReturnType<typeof mountCell>) =>
+    wrapper
+      .findAll('[data-test="incident-firings-detail"] > span:not([data-test="o-tooltip"])')
+      .map((line) => line.text());
+
   it("lists every alert and its count behind the number", () => {
     const wrapper = mountCell("full", {
       alert_groups: [
@@ -152,19 +158,15 @@ describe("IncidentFiringsCell", () => {
     expect(squeeze(wrapper.get('[data-test="incident-alert-group-list"]').text())).toBe(
       "oom×9crashloop×2",
     );
-    expect(wrapper.get('[data-test="incident-firings-detail"]').text()).toMatch(
-      /^last .*ago · open 20 h/,
-    );
+    expect(lines(wrapper)).toEqual([expect.stringMatching(/^last .*ago$/), "open 20 h"]);
   });
 
   it("a resolved incident says when, or nothing when that is not recorded", () => {
     const detail = (over: Partial<Incident>) =>
-      mountCell("full", { status: "resolved", ...over })
-        .get('[data-test="incident-firings-detail"]')
-        .text();
+      lines(mountCell("full", { status: "resolved", ...over }));
 
-    expect(detail({ resolved_at: now * 1000 - HOUR_US })).toMatch(/· resolved .*ago/);
-    expect(detail({})).not.toMatch(/open|resolved/);
+    expect(detail({ resolved_at: now * 1000 - HOUR_US })[1]).toMatch(/^resolved .*ago$/);
+    expect(detail({})).toEqual([expect.stringMatching(/^last .*ago$/)]);
   });
 
   it("can show the number or the last firing alone", () => {
@@ -186,7 +188,7 @@ describe("IncidentDimensionsCell", () => {
     };
   };
 
-  it("a finding's chips read what, name, type, in words", () => {
+  it("a finding's chips read what and name, in words", () => {
     const { wrapper, keys, more } = mountCell({
       env: "prod",
       stream_type: "logs",
@@ -194,16 +196,17 @@ describe("IncidentDimensionsCell", () => {
       autoobserve_finding: "stream_silence",
     });
 
-    expect(keys).toEqual(["autoobserve_finding", "stream_name", "stream_type"]);
-    expect(more.text()).toContain("+1 more");
-    expect(more.get('[data-test="o-tooltip"]').text().replace(/\s+/g, "")).toBe("env=prod");
+    expect(keys).toEqual(["autoobserve_finding", "stream_name"]);
+    expect(more.get("[aria-hidden]").text()).toBe("+2");
+    expect(more.get(".sr-only").text()).toBe("+2 more");
+    expect(more.get('[data-test="o-tooltip"]').text().replace(/\s+/g, "")).toMatch(/env=prod$/);
     expect(wrapper.text()).toContain("Stopped sending data");
     expect(wrapper.html()).not.toMatch(/stream_silence/);
   });
 
   it("another incident keeps the alphabetical chips and has no count when all fit", () => {
-    const { keys, more } = mountCell({ service: "api", env: "prod", cluster: "eu" });
-    expect(keys).toEqual(["cluster", "env", "service"]);
+    const { keys, more } = mountCell({ env: "prod", cluster: "eu" });
+    expect(keys).toEqual(["cluster", "env"]);
     expect(more.exists()).toBe(false);
   });
 
