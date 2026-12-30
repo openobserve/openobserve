@@ -104,4 +104,3 @@ license-files = [{ path = "LICENSE", hash = 0xbd0eed23 }]
 github = ["openobserve", "apache"]
 
 [sources]
-allow-git = ["https://github.com/mattsse/chromiumoxide"]

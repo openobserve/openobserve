@@ -716,12 +716,13 @@ const assistant = {
 
   /** Whether this browser's session cookie is still signed in; a 401 never logs the page out. */
   sessionAlive: async (): Promise<boolean> => {
+    const probe: AxiosRequestConfig = {
+      ...ASSISTANT_REQUEST,
+      params: { page_num: 1, page_size: 1 },
+      timeout: PROBE_TIMEOUT_MS,
+    };
     try {
-      await http().get("/api/organizations", {
-        ...ASSISTANT_REQUEST,
-        params: { page_num: 1, page_size: 1 },
-        timeout: PROBE_TIMEOUT_MS,
-      });
+      await http().get("/api/organizations", probe);
       return true;
     } catch {
       return false;
