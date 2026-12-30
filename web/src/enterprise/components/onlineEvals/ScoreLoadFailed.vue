@@ -16,10 +16,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <span
+    v-if="rangeLimited"
+    class="text-3xs text-status-error-text inline-block max-w-96 min-w-0 leading-tight whitespace-normal"
+    :data-test="`${dataTestPrefix}-range-limited`"
+  >
+    {{ t("onlineEvals.traceScoreChip.rangeLimited") }}
+  </span>
+  <span
+    v-else
     class="text-3xs text-status-error-text inline-flex shrink-0 items-center gap-1"
     :data-test="`${dataTestPrefix}-failed`"
   >
-    {{ t("onlineEvals.traceScoreChip.loadFailed") }}
+    {{
+      configs ? t("aiObservability.annotate.loadError") : t("onlineEvals.traceScoreChip.loadFailed")
+    }}
     <OButton
       variant="ghost"
       size="xs"
@@ -35,7 +45,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped } from "@/types/i18n";
 
-defineProps<{ dataTestPrefix: string }>();
+defineProps<{
+  dataTestPrefix: string;
+  /** The maximum query range stopped the search, so a retry would fail the same way. */
+  rangeLimited?: boolean;
+  /** Only the score configs failed: the scores show, but without a pass or fail. */
+  configs?: boolean;
+}>();
 const emit = defineEmits<{ (e: "retry"): void }>();
 
 const { t } = useI18nTyped();

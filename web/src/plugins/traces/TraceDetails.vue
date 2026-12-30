@@ -3601,6 +3601,7 @@ export default defineComponent({
       // Span start offsets in the sidebar stay relative to the trace's root.
       baseTracePosition.value["traceStartUs"] =
         traceTree.value[0].startTimeUs + timeRange.value.start * 1000;
+      baseTracePosition.value["scoresStartUs"] = traceEvaluationRange.value.startTime;
       const quarterMs = durationMs / 4;
       let time = timeRange.value.start;
       for (let i = 0; i <= 4; i++) {

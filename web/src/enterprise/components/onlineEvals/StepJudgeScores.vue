@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Only the step whose output the judges graded lists their scores: failing first with the reason, then the passing ones; a failed lookup says so with Retry. -->
+<!-- Only the step whose output the judges graded lists their scores: failing first with the reason, then the others; a failed lookup says so with Retry. -->
 <template>
   <section
     v-if="scores.length || loadFailed || notScored"
@@ -29,7 +29,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ t("onlineEvals.traceScoreChip.forThisAnswer") }}
     </h3>
     <div v-if="loadFailed" class="px-page-edge pb-2">
-      <ScoreLoadFailed data-test-prefix="step-judge-scores" @retry="refresh" />
+      <ScoreLoadFailed
+        data-test-prefix="step-judge-scores"
+        :range-limited="rangeLimited"
+        :configs="!failed"
+        @retry="refresh"
+      />
     </div>
     <div v-else-if="notScored" class="px-page-edge pb-2">
       <OTag
@@ -73,9 +78,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <ClampedReason v-if="score.reasoning" :text="score.reasoning" />
       </li>
     </ul>
-    <div v-if="passingScores.length" class="px-page-edge flex flex-wrap gap-1 pb-2">
+    <div v-if="otherScores.length" class="px-page-edge flex flex-wrap gap-1 pb-2">
       <OTooltip
-        v-for="score in passingScores"
+        v-for="score in otherScores"
         :key="`${score.scope}:${score.spanId}:${score.key}`"
         side="bottom"
         max-width="17.5rem"
@@ -84,8 +89,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OTag
           type="metricChip"
-          class="text-3xs bg-surface-base border-border-default border-s-badge-success-ol-border h-5.5 border border-s-[0.1875rem] border-solid px-1.5"
-          :data-test="`step-judge-score-passing-${score.key}`"
+          class="text-3xs bg-surface-base border-border-default h-5.5 border border-s-[0.1875rem] border-solid px-1.5"
+          :class="
+            score.failing === null
+              ? 'border-s-badge-default-ol-border'
+              : 'border-s-badge-success-ol-border'
+          "
+          :data-test="`step-judge-score-${score.failing === null ? 'neutral' : 'passing'}-${score.key}`"
         >
           <span class="text-text-secondary me-0.75 font-medium">{{ score.label }}</span>
           <span class="text-text-body font-semibold">{{ score.value }}</span>
@@ -125,7 +135,7 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const store = useStore();
 const titleId = useId();
-const { chips, loading, failed, load } = useTraceScoreChips();
+const { chips, loading, failed, rangeLimited, configsFailed, load } = useTraceScoreChips();
 
 // A run's score names the step it graded; a step's own score names the step itself.
 const scores = computed(() =>
@@ -133,12 +143,14 @@ const scores = computed(() =>
     chip.scope === "trace" ? chip.outputSpanId === props.spanId : chip.spanId === props.spanId,
   ),
 );
-const loadFailed = computed(() => !loading.value && failed.value);
+const loadFailed = computed(
+  () => !loading.value && (failed.value || (configsFailed.value && scores.value.length > 0)),
+);
 const notScored = computed(
   () => !!props.showNotScored && !loading.value && !failed.value && scores.value.length === 0,
 );
 const failingScores = computed(() => scores.value.filter((score) => score.failing));
-const passingScores = computed(() => scores.value.filter((score) => !score.failing));
+const otherScores = computed(() => scores.value.filter((score) => !score.failing));
 
 function evaluatorHref(score: TraceScoreChip): string | null {
   if (!score.evaluatorTraceId || score.scoredAtUs === null) return null;
@@ -165,7 +177,7 @@ watch(
 );
 
 function refresh() {
-  void load("trace", props.traceId, props.startTimeUs);
+  void load("trace", props.traceId, props.startTimeUs, true);
 }
 
 defineExpose({ refresh });

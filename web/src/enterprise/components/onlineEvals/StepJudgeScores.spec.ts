@@ -24,11 +24,15 @@ const mockLoad = vi.fn();
 const chipsRef = ref<TraceScoreChip[]>([]);
 const loadingRef = ref(false);
 const failedRef = ref(false);
+const rangeLimitedRef = ref(false);
+const configsFailedRef = ref(false);
 vi.mock("./composables/useTraceScoreChips", () => ({
   useTraceScoreChips: () => ({
     chips: chipsRef,
     loading: loadingRef,
     failed: failedRef,
+    rangeLimited: rangeLimitedRef,
+    configsFailed: configsFailedRef,
     load: mockLoad,
   }),
 }));
@@ -73,7 +77,7 @@ describe("StepJudgeScores", () => {
   beforeEach(() => {
     mockLoad.mockReset();
     loadingRef.value = false;
-    failedRef.value = false;
+    failedRef.value = rangeLimitedRef.value = configsFailedRef.value = false;
     chipsRef.value = [
       chip({ key: "help", label: "helpfulness", outputSpanId: "answer", failing: false }),
       chip({
@@ -124,7 +128,42 @@ describe("StepJudgeScores", () => {
     expect(wrapper.find('[data-test="step-judge-scores-empty"]').exists()).toBe(false);
     mockLoad.mockClear();
     await wrapper.get('[data-test="step-judge-scores-retry"]').trigger("click");
-    expect(mockLoad).toHaveBeenCalledWith("trace", "trace-1", 1);
+    expect(mockLoad).toHaveBeenCalledWith("trace", "trace-1", 1, true);
+  });
+
+  it("shows a score without a verdict as neutral, neither passing nor failing", () => {
+    chipsRef.value = [chip({ key: "raw", outputSpanId: "answer", failing: null })];
+    const neutral = mountFor("answer").get('[data-test="step-judge-score-neutral-raw"]');
+    expect(neutral.classes()).toContain("border-s-badge-default-ol-border");
+    expect(neutral.classes().join()).not.toContain("success");
+  });
+
+  it("says the score configs could not be read next to the scores, but not on a step without any", async () => {
+    chipsRef.value = [chip({ key: "raw", outputSpanId: "answer", failing: null })];
+    configsFailedRef.value = true;
+    const wrapper = mountFor("answer", true);
+    expect(wrapper.get('[data-test="step-judge-scores-failed"]').text()).toContain(
+      "Failed to load score configs",
+    );
+    expect(wrapper.find('[data-test="step-judge-score-neutral-raw"]').exists()).toBe(true);
+    mockLoad.mockClear();
+    await wrapper.get('[data-test="step-judge-scores-retry"]').trigger("click");
+    expect(mockLoad).toHaveBeenCalledWith("trace", "trace-1", 1, true);
+
+    await wrapper.setProps({ spanId: "other" });
+    expect(wrapper.find('[data-test="step-judge-scores-failed"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="step-judge-scores-empty"]').exists()).toBe(true);
+  });
+
+  it("explains the maximum query range instead of offering a Retry that cannot help", () => {
+    chipsRef.value = [];
+    failedRef.value = rangeLimitedRef.value = true;
+    const wrapper = mountFor("answer", true);
+    expect(wrapper.get('[data-test="step-judge-scores-range-limited"]').text()).toBe(
+      "Couldn't load scores: this trace is older than the maximum query range",
+    );
+    expect(wrapper.find('[data-test="step-judge-scores-retry"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="step-judge-scores-empty"]').exists()).toBe(false);
   });
 
   it("says not scored yet on an ungraded step only where the user can annotate it", () => {

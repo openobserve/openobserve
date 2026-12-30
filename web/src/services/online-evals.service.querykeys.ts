@@ -28,6 +28,9 @@ export const onlineEvalKeys = {
   scoreConfigs: (org: string) => orgKey(org, "onlineEvals", "scoreConfigs"),
   scorers: (org: string) => orgKey(org, "onlineEvals", "scorers"),
   jobs: (org: string) => orgKey(org, "onlineEvals", "jobs"),
+  /** The trace header and the step panel send different start times for one trace, so the window stays out of the key. */
+  targetScores: (org: string, scope: string, targetId: string) =>
+    orgKey(org, "onlineEvals", "targetScores", scope, targetId),
   /** Every read on the Quality page, so its Refresh can force them together. */
   quality: (org: string) => orgKey(org, "onlineEvals", "quality"),
   qualityList: (org: string, params: Record<string, unknown>) =>

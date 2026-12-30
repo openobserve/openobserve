@@ -22350,6 +22350,7 @@
       "moreCount": "+อีก {count}",
       "allScores": "คะแนนทั้งหมด ({count})",
       "loadFailed": "โหลดคะแนนไม่ได้",
+      "rangeLimited": "โหลดคะแนนไม่ได้: เทรซนี้เก่ากว่าช่วงการสืบค้นสูงสุด",
       "forThisAnswer": "คะแนนจากผู้ตัดสินสำหรับคำตอบนี้"
     },
     "importNameRequired": "ชื่อ *",
