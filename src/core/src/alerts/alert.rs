@@ -25,7 +25,10 @@ use config::{
     meta::{
         alerts::{
             FrequencyType, Operator, QueryType, TriggerEvalResults,
-            alert::{Alert, AlertListFilter, ListAlertsParams, RowTemplateType},
+            alert::{
+                Alert, AlertListFilter, ListAlertsParams, RowTemplateType, VULNERABILITIES_BUILTIN,
+                builtin_detection,
+            },
         },
         audit::ChangeAction,
         destinations::{
@@ -4517,6 +4520,11 @@ async fn build_notification_context(
             // link must not cost a notification either way.
             None => String::new(),
         }
+    } else if is_vulnerabilities_detection(alert) {
+        format!(
+            "{}{}/web/security/vulnerabilities?org_identifier={}",
+            cfg.common.web_url, cfg.common.base_uri, alert.org_id
+        )
     } else if alert.stream_type == StreamType::Traces {
         traces_alert_url(&cfg, alert, alert_start_time, alert_end_time)
     } else {
@@ -4689,10 +4697,15 @@ fn data_link_label(alert: &Alert) -> &'static str {
     match alert.query_condition.query_type {
         QueryType::Slo => "Open SLO",
         QueryType::PromQL => "View metrics",
+        _ if is_vulnerabilities_detection(alert) => "Open Vulnerabilities",
         _ if alert.stream_type == StreamType::Traces => "View traces",
         _ if alert.stream_type == StreamType::Metrics => "View metrics",
         _ => "View logs",
     }
+}
+
+fn is_vulnerabilities_detection(alert: &Alert) -> bool {
+    builtin_detection(alert.context_attributes.as_ref()) == Some(VULNERABILITIES_BUILTIN)
 }
 
 fn traces_alert_url(cfg: &config::Config, alert: &Alert, start_time: i64, end_time: i64) -> String {

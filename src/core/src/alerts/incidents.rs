@@ -1544,19 +1544,30 @@ fn apply_incident_to_context(
     } = *notice;
     // The source alert's page is the object button; the incident page replaces its data link.
     let cfg = config::get_config();
-    ctx.alert_detail_url = crate::alerts::notifications::context::alert_detail_url(
-        &cfg.common.web_url,
-        &cfg.common.base_uri,
-        org_id,
-        &ctx.alert_id,
-    );
-    ctx.alert_detail_label = if ctx.alert_detail_url.is_empty() {
-        String::new()
+    let attributes = ctx.context_attributes.iter().cloned().collect();
+    let builtin = config::meta::alerts::alert::builtin_detection(Some(&attributes));
+    if builtin == Some(config::meta::alerts::alert::VULNERABILITIES_BUILTIN) {
+        // The message lists every CVE, so its main button stays the page that holds them.
+        ctx.alert_detail_url = format!(
+            "{}{}/web/security/cases?org_identifier={org_id}&case={incident_id}",
+            cfg.common.web_url, cfg.common.base_uri
+        );
+        ctx.alert_detail_label = "Open case".to_string();
     } else {
-        "Open alert".to_string()
-    };
-    ctx.alert_url = incident_url.to_string();
-    ctx.alert_url_label = "Open incident".to_string();
+        ctx.alert_detail_url = crate::alerts::notifications::context::alert_detail_url(
+            &cfg.common.web_url,
+            &cfg.common.base_uri,
+            org_id,
+            &ctx.alert_id,
+        );
+        ctx.alert_detail_label = if ctx.alert_detail_url.is_empty() {
+            String::new()
+        } else {
+            "Open alert".to_string()
+        };
+        ctx.alert_url = incident_url.to_string();
+        ctx.alert_url_label = "Open incident".to_string();
+    }
     ctx.incident_id = incident_id.to_string();
     ctx.kind = config::meta::alerts::notification_kind::NotificationKind::Incident;
     ctx.event = config::meta::alerts::notification_kind::NotificationEvent::Firing;
@@ -15370,6 +15381,23 @@ mod tests {
             ctx.alert_detail_url.is_empty(),
             "no source alert, no object link"
         );
+        let page = "https://o2/web/security/vulnerabilities";
+        let mut builtin = crate::alerts::notifications::NotificationContext {
+            alert_url: page.into(),
+            alert_url_label: "Open Vulnerabilities".into(),
+            context_attributes: vec![
+                ("siem".into(), "true".into()),
+                ("siem_builtin".into(), "vulnerabilities".into()),
+            ],
+            ..Default::default()
+        };
+        apply_incident_to_context(&mut builtin, &notice);
+        assert_eq!(
+            (builtin.alert_url.as_str(), builtin.alert_url_label.as_str()),
+            (page, "Open Vulnerabilities")
+        );
+        assert_eq!(builtin.alert_detail_label, "Open case");
+        assert!(builtin.alert_detail_url.ends_with("&case=inc_1"));
         let mut sourced = crate::alerts::notifications::NotificationContext {
             alert_id: "7Kx2".into(),
             alert_url: "https://o2/web/short/ab".into(),

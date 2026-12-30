@@ -26,10 +26,13 @@ use config::meta::{
 use o2_enterprise::enterprise::security::{
     ocsf::{OcsfPackKind, packs},
     sources::attach::PACK_META_KEY,
+    vuln::PIPELINE_META_KEY,
 };
 use openobserve_core::{authz::unavailable::require_permission, pipeline::db::PipelineError};
 
 use crate::request::{Target, allowed};
+
+const OWNED_META_KEYS: [&str; 2] = [PACK_META_KEY, PIPELINE_META_KEY];
 
 /// What a generic route does to a Security-owned object, which decides the Security grant asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +104,7 @@ impl<'a> PackNode<'a> {
         let node = pipeline.nodes.iter().find(|node| {
             node.meta
                 .as_ref()
-                .is_some_and(|meta| meta.contains_key(PACK_META_KEY))
+                .is_some_and(|meta| OWNED_META_KEYS.iter().any(|key| meta.contains_key(*key)))
         })?;
         let ends = |own: fn(&'a Edge) -> &'a str, other: fn(&'a Edge) -> &'a str| {
             let mut ids: Vec<&str> = pipeline
@@ -151,14 +154,14 @@ pub(crate) fn owned_change(
         .map(Owned::pipeline)
 }
 
-/// Whether attach created `stored`, as its source stream's Security setting records; a setting
-/// this server cannot read counts as created, so only a Security grant passes.
+/// Whether Security created `stored`: a tagged schedule, or what the source stream's setting names;
+/// a setting this server cannot read counts as created, so only a Security grant passes.
 pub(crate) async fn created_by_attach(org_id: &str, stored: Option<&Pipeline>) -> bool {
     let Some(pipeline) = stored.filter(|pipeline| pipeline_owned(pipeline)) else {
         return false;
     };
     let PipelineSource::Realtime(source) = &pipeline.source else {
-        return false;
+        return true;
     };
     match infra::schema::get_settings(org_id, &source.stream_name, StreamType::Logs).await {
         Some(settings) if settings.security_unreadable => true,
@@ -284,6 +287,14 @@ mod tests {
         let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         body["message"].as_str().unwrap_or_default().to_string()
+    }
+
+    #[tokio::test]
+    async fn test_the_daily_findings_pipeline_is_securitys_whatever_a_request_changes() {
+        let stored = o2_enterprise::enterprise::security::vuln::pipeline("o", "scans", "SELECT 1");
+        let stored = stored.unwrap();
+        let created = created_by_attach("o", Some(&stored)).await;
+        assert!(owned_change(Some(&stored), Some(&stored), created).is_some());
     }
 
     #[test]
