@@ -60,11 +60,21 @@ pub fn matcher_predicates(schema: &Schema, matchers: &Matchers) -> Vec<Expr> {
             MatchOp::NotEqual => column.not_eq(literal(mat.value.clone())),
             MatchOp::Re(regex) | MatchOp::NotRe(regex) => {
                 let negated = matches!(mat.op, MatchOp::NotRe(_));
-                match regex_literals(regex.as_str()).as_deref() {
-                    Some([value]) if negated => column.not_eq(literal(value.clone())),
-                    Some([value]) => column.eq(literal(value.clone())),
+                // Comparing a numeric column such as `__hash__` would coerce "01" to 1.
+                let is_string = field_type.is_string()
+                    || matches!(field_type, DataType::Dictionary(_, value) if value.is_string());
+                let values = is_string.then(|| regex_literals(regex.as_str())).flatten();
+                match values {
+                    Some(mut values) if values.len() == 1 => {
+                        let value = literal(values.remove(0));
+                        if negated {
+                            column.not_eq(value)
+                        } else {
+                            column.eq(value)
+                        }
+                    }
                     Some(values) => {
-                        column.in_list(values.iter().cloned().map(literal).collect(), negated)
+                        column.in_list(values.into_iter().map(literal).collect(), negated)
                     }
                     None => {
                         let column = if matches!(field_type, DataType::Dictionary(_, _)) {
@@ -256,8 +266,8 @@ mod tests {
                         .or(label().in_list(values(&["aa", "bb"]), true)),
                 ),
                 (
-                    r#"label=~"(aa|bb)""#,
-                    label().in_list(values(&["aa", "bb"]), false),
+                    r#"label=~"(pod-aa|pod-bb)""#,
+                    label().in_list(values(&["pod-aa", "pod-bb"]), false),
                 ),
                 (
                     r#"label=~"a\\.b|c{d}""#,
@@ -295,6 +305,15 @@ mod tests {
             let actual = predicate(&DataType::Utf8, &format!(r#"label=~"{pattern}""#));
             let regex = regexp_like().call(vec![col("label"), lit(format!("^(?:{pattern})$"))]);
             assert!(actual.to_string().contains(&regex.to_string()), "{actual}");
+        }
+    }
+
+    #[test]
+    fn numeric_columns_keep_the_regex() {
+        for pattern in ["01|02", "01", "0[12]"] {
+            let actual = predicate(&DataType::UInt64, &format!(r#"label=~"{pattern}""#));
+            let regex = regexp_like().call(vec![col("label"), lit(format!("^(?:{pattern})$"))]);
+            assert_eq!(actual, regex, "{pattern}");
         }
     }
 
