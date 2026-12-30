@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 
 use super::{
-    guard_stream_reads, marks_siem,
+    BUILTIN_REFUSED, guard_stream_reads, is_builtin, marks_siem,
     sigma::{schema_fields, search_rows, stream_source},
     try_security_allowed,
 };
@@ -180,6 +180,9 @@ pub async fn update_detection(
     }
     if let Err(resp) = guard_stream_reads(&org_id, &user_id, [stream.as_str()]).await {
         return resp;
+    }
+    if is_builtin(alert.context_attributes.as_ref()) {
+        return MetaHttpResponse::conflict(BUILTIN_REFUSED);
     }
     let rule = match sigma::parse_any(&req.rule_yaml) {
         Ok(rule) => rule,

@@ -22,19 +22,22 @@ use axum::{
 };
 use config::{
     meta::{
-        search::Request as SearchRequest, self_reporting::usage::SIEM_TRIGGERS_STREAM,
-        stream::StreamType,
+        alerts::alert::Alert, search::Request as SearchRequest,
+        self_reporting::usage::SIEM_TRIGGERS_STREAM, stream::StreamType,
     },
-    utils::sql::quote_like_pattern,
+    utils::sql::{quote_identifier, quote_like_pattern, quote_sql_string},
 };
-use o2_enterprise::enterprise::security::sigma::{
-    self, ApplicableRule, CatalogRule, MitreCoverage,
-    attack::{MatrixDetection, matrix_detection},
-    catalog::{self, SourceLogsource},
-    compile::{CompiledSigma, UnseenField},
-    content::{self, Attribution},
-    correlation::{CompiledCorrelation, FiredGroup, fired_groups},
-    types::SigmaRule,
+use o2_enterprise::enterprise::security::{
+    detection::GROUP_BY_ATTRIBUTE,
+    sigma::{
+        self, ApplicableRule, CatalogRule, MitreCoverage,
+        attack::{MatrixDetection, matrix_detection},
+        catalog::{self, SourceLogsource},
+        compile::{CompiledSigma, UnseenField},
+        content::{self, Attribution},
+        correlation::{CompiledCorrelation, FiredGroup, fired_groups},
+        types::SigmaRule,
+    },
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
@@ -347,6 +350,9 @@ pub async fn get_detection_evidence(
     let attrs = alert.context_attributes.clone().unwrap_or_default();
     let attr = |key: &str| attrs.get(key).cloned().unwrap_or_default();
     let stream = alert.stream_name.clone();
+    if attr("sigma_yaml").trim().is_empty() {
+        return ruleless_evidence(&org_id, &user_id, &alert, &params).await;
+    }
     let rule = match sigma::parse_any(&attr("sigma_yaml")) {
         Ok(rule) => rule,
         Err(e) => return MetaHttpResponse::bad_request(format!("The detection's rule: {e}")),
@@ -438,11 +444,85 @@ pub async fn get_detection_evidence(
             return MetaHttpResponse::json(evidence);
         }
     };
-    for (group, sql) in groups.into_iter().zip(queries) {
+    evidence_response(&org_id, &user_id, evidence, groups.into_iter().zip(queries)).await
+}
+
+/// Evidence of a detection with no Sigma rule: the rows of each stored group, by its group columns.
+async fn ruleless_evidence(
+    org_id: &str,
+    user_id: &str,
+    alert: &Alert,
+    params: &EvidenceParams,
+) -> Response {
+    let id = alert.id.map(|id| id.to_string()).unwrap_or_default();
+    let firing = match stored_firing(org_id, user_id, &id, params.firing_time).await {
+        Ok(firing) => firing.unwrap_or_default(),
+        Err(outage) => return authz_unavailable_response(outage),
+    };
+    let groups = groups_of_case(
+        firing.groups.unwrap_or_default(),
+        params.case_first.zip(params.case_last),
+    );
+    let mut evidence = DetectionEvidence {
+        stream: alert.stream_name.clone(),
+        stored: !groups.is_empty(),
+        ..Default::default()
+    };
+    if groups.is_empty() {
+        evidence.error = Some("The matches of this run are no longer stored.".to_string());
+        return MetaHttpResponse::json(evidence);
+    }
+    let columns: Vec<&str> = alert
+        .context_attributes
+        .as_ref()
+        .and_then(|attrs| attrs.get(GROUP_BY_ATTRIBUTE))
+        .map(|columns| columns.split(',').map(str::trim).collect())
+        .unwrap_or_default();
+    let queried: Vec<_> = groups
+        .into_iter()
+        .map(|group| {
+            let sql = group_rows_sql(&alert.stream_name, &columns, &group);
+            (group, sql)
+        })
+        .collect();
+    evidence_response(org_id, user_id, evidence, queried).await
+}
+
+/// The stored rows whose `columns` hold the group's values.
+fn group_rows_sql(stream: &str, columns: &[&str], group: &FiredGroup) -> String {
+    let filters: Vec<String> = columns
+        .iter()
+        .filter_map(|column| {
+            let value = group.values.get(*column)?;
+            let value = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_string);
+            Some(format!(
+                "CAST({} AS VARCHAR) = {}",
+                quote_identifier(column),
+                quote_sql_string(&value)
+            ))
+        })
+        .collect();
+    let stream = quote_identifier(stream);
+    if filters.is_empty() {
+        return format!("SELECT * FROM {stream}");
+    }
+    format!("SELECT * FROM {stream} WHERE {}", filters.join(" AND "))
+}
+
+/// Runs each group's query over the group's own span and answers with the rows.
+async fn evidence_response(
+    org_id: &str,
+    user_id: &str,
+    mut evidence: DetectionEvidence,
+    queries: impl IntoIterator<Item = (FiredGroup, String)>,
+) -> Response {
+    for (group, sql) in queries {
         let rows = match try_search_rows(
-            &org_id,
-            &user_id,
-            &stream,
+            org_id,
+            user_id,
+            &evidence.stream,
             sql.clone(),
             group.first_seen,
             group.last_seen + 1,

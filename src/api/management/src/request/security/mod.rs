@@ -72,6 +72,11 @@ use utoipa::ToSchema;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 #[cfg(feature = "enterprise")]
+pub const BUILTIN_REFUSED: &str = "This detection comes with OpenObserve, so its query and schedule cannot be changed. You can choose where it sends messages, add exceptions, or turn it off.";
+#[cfg(feature = "enterprise")]
+const BUILTIN_COPY_REFUSED: &str = "This detection comes with OpenObserve and cannot be copied or created here. Security sets it up by itself.";
+
+#[cfg(feature = "enterprise")]
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OcsfPacksResponse {
     pub ocsf_version: String,
@@ -408,6 +413,21 @@ pub async fn validate_detection(
         .map_err(|e| MetaHttpResponse::bad_request(format!("The detection's SQL cannot run: {e}")))
 }
 
+/// Whether the attributes mark a detection we ship, whose query and schedule nobody edits.
+#[cfg(feature = "enterprise")]
+pub fn is_builtin(attrs: Option<&hashbrown::HashMap<String, String>>) -> bool {
+    config::meta::alerts::alert::builtin_detection(attrs).is_some()
+}
+
+/// Refuses a new alert that claims to be a detection we ship; setup alone makes those.
+#[cfg(feature = "enterprise")]
+pub fn refuse_builtin_copy(alert: &config::meta::alerts::alert::Alert) -> Result<(), Response> {
+    match is_builtin(alert.context_attributes.as_ref()) {
+        true => Err(MetaHttpResponse::conflict(BUILTIN_COPY_REFUSED)),
+        false => Ok(()),
+    }
+}
+
 /// Refuses a core alerts edit to what a detection runs, so its SQL never drifts from its Sigma.
 #[cfg(feature = "enterprise")]
 pub async fn guard_detection_definition(
@@ -435,11 +455,19 @@ pub async fn guard_detection_definition(
     )
     .await;
     require_permission(answer, "Unauthorized Access")?;
+    if !is_builtin(stored.context_attributes.as_ref()) {
+        refuse_builtin_copy(edited)?;
+    }
     if marks_siem(stored.context_attributes.as_ref())
         && o2_enterprise::enterprise::security::authoring::edits_definition(&stored, edited)
     {
         return Err(MetaHttpResponse::conflict(
-            "This alert is a Security detection: its query is compiled from its Sigma rule. Edit the rule, stream or schedule in Security > Detections.",
+            match is_builtin(stored.context_attributes.as_ref()) {
+                true => BUILTIN_REFUSED,
+                false => {
+                    "This alert is a Security detection: its query is compiled from its Sigma rule. Edit the rule, stream or schedule in Security > Detections."
+                }
+            },
         ));
     }
     Ok(())
@@ -1099,6 +1127,54 @@ pub(crate) mod tests {
                 org_id: org.to_string(),
                 stream_type: config::meta::stream::StreamType::Logs,
                 name: name.to_string(),
+            }
+        }
+
+        #[tokio::test]
+        async fn test_a_builtin_detection_is_read_like_any_other_but_never_edited() {
+            use crate::request::security::{
+                content::{get_detection_content, update_detection_content},
+                detections::update_detection,
+                sigma::{EvidenceParams, get_detection_evidence},
+            };
+
+            let checker = openobserve_core::authz::fake_checker();
+            let org = format!("gate_{}", config::ider::ksuid());
+            let builtin = [("siem_builtin", "vulnerabilities")];
+            let (id, root) = stored_siem_detection_with(&org, &builtin).await;
+            tests::grant(&root, &["GET", "POST"]);
+            checker.grant_read(&root, &logs(&org, "web"));
+            let path = || Path((org.clone(), id.clone()));
+
+            let params: EvidenceParams = serde_json::from_value(
+                serde_json::json!({"firing_time": 1, "start_time": 1, "end_time": 2}),
+            )
+            .unwrap();
+            let evidence = get_detection_evidence(path(), Query(params), caller(&root)).await;
+            assert_eq!(evidence.status(), StatusCode::OK);
+            let content = get_detection_content(path(), caller(&root)).await;
+            assert_eq!(content.status(), StatusCode::OK);
+
+            let edit = serde_json::from_value(serde_json::json!({
+                "rule_yaml": "title: t", "stream": "web", "period": 1, "frequency": 1, "silence": 0
+            }));
+            let edited = update_detection(path(), caller(&root), Ok(Json(edit.unwrap()))).await;
+            let updated = update_detection_content(path(), caller(&root)).await;
+            let ksuid: Ksuid = id.parse().unwrap();
+            let conn = infra::db::get_orm_client_ro().await;
+            let (_, mut sql) = db::alerts::alert::get_by_id(conn, &org, ksuid)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(refuse_builtin_copy(&sql).is_err());
+            let plain: Ksuid = stored_alert(&org, "plain", &[]).await.parse().unwrap();
+            let forged = guard_detection_definition(&org, &root, plain, &sql).await;
+            assert_eq!(forged.unwrap_err().status(), StatusCode::CONFLICT);
+            sql.query_condition.sql = Some("SELECT * FROM \"web\"".to_string());
+            let sql = guard_detection_definition(&org, &root, ksuid, &sql).await;
+            for refused in [edited, updated, sql.unwrap_err()] {
+                assert_eq!(refused.status(), StatusCode::CONFLICT);
+                assert_eq!(refusal_message(refused).await, BUILTIN_REFUSED);
             }
         }
 

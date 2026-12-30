@@ -31,8 +31,9 @@ use serde::Serialize;
 use svix_ksuid::Ksuid;
 
 use super::{
+    BUILTIN_REFUSED,
     detections::guard_alert_update,
-    guard_alert_read, guard_stream_reads, marks_siem,
+    guard_alert_read, guard_stream_reads, is_builtin, marks_siem,
     sigma::{schema_fields, stream_source},
     try_security_allowed,
 };
@@ -91,7 +92,10 @@ pub async fn get_detection_content(
     let status = content::content_status(&installed);
     MetaHttpResponse::json(DetectionContent {
         superseded_by_title: status.superseded_by.as_deref().and_then(title_of),
-        refusal: content::plan_update(&installed).err().map(|r| r.message),
+        refusal: match is_builtin(Some(&attrs)) {
+            true => Some(BUILTIN_REFUSED.to_string()),
+            false => content::plan_update(&installed).err().map(|r| r.message),
+        },
         installed_yaml: installed.yaml.to_string(),
         latest_yaml: latest.map(|v| v.yaml.to_string()),
         status,
@@ -121,6 +125,9 @@ pub async fn update_detection_content(
         return resp;
     }
     let attrs = alert.context_attributes.clone().unwrap_or_default();
+    if is_builtin(Some(&attrs)) {
+        return MetaHttpResponse::conflict(BUILTIN_REFUSED);
+    }
     let version = match content::plan_update(&InstalledRule::from_attributes(&attrs)) {
         Ok(version) => version,
         Err(refusal) => return MetaHttpResponse::conflict(refusal.message),
