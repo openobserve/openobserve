@@ -228,7 +228,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 211: service_streams.id to varchar(27), so a text-bound id uses the primary-key index.
 // 212: index security_entity_evaluations by entity, for the second-detection check.
 // 213: add alert_incidents closing verdict, closer and first action, for SOC metrics.
-pub const DB_SCHEMA_VERSION: u64 = 213;
+// 214: eval_job_states scheduler facts (cursor, skipped range, error); drop shared eval watermarks.
+pub const DB_SCHEMA_VERSION: u64 = 214;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

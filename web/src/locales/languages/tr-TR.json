@@ -260,7 +260,7 @@
       "title": "Yapılandırılmış bucket yok",
       "description": "Bu kuruluşun verilerini diğer kuruluşlardan ve genel varsayılanlardan ayrı olarak kendi sahipliğinizdeki depolamada tutmak için kendi bucket'ınızı getirin.",
       "action": "Bucket yapılandır",
-      "actionDesc": "Bir S3 veya Azure bucket'ı bağlayın"
+      "actionDesc": "Bir S3, Azure veya Google Cloud Storage kovası bağlayın"
     },
     "noPhoneProvider": {
       "title": "Telefon sağlayıcısı bağlı değil",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "{service} için AutoObserve tarafından önerildi"
         },
         "assistant": {
-          "label": "Yapay zeka ile oluştur",
-          "toast": "“{sourceLabel}” kaynağından yapay zeka ile taslak oluşturuldu. Siz kaydedene kadar hiçbir şey kaydedilmez."
+          "label": "@:{'brand.autobot'} ile oluştur",
+          "toast": "“{sourceLabel}” kaynağından @:{'brand.autobot'} ile taslak oluşturuldu. Siz kaydedene kadar hiçbir şey kaydedilmez."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "Kullanıma hazır",
     "statNeedsData": "Alınmadı",
     "statAll": "Tümü",
+    "statAllDescription": "Diğer filtrelerinizle eşleşen tüm uyarılar.",
+    "statReadyDescription": "Bu uyarıların sorguladığı akışlar burada zaten mevcut.",
+    "statNeedsDataDescription": "Bu uyarılar henüz göndermediğiniz akışları sorguluyor.",
     "notIngestedHint": "Bu kuruluş {stream} almıyor, bu nedenle bu uyarı asla tetiklenmez. Yine de ekleyin; veri geldiğinde çalışmaya başlayacaktır.",
     "alertCount": "{count} uyarı | {count} uyarı",
     "noCollectorTitle": "Burada henüz verilerinizle eşleşen bir şey yok",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Harici Uyarı Kaynakları",
-    "subtitle": "Grafana, Prometheus Alertmanager veya webhook çağırabilen herhangi bir araçtan uyarı gönderin — burada görünecekler ve otomatik olarak Vakalarla ilişkilendirilecekler.",
     "acceptsAnyFormat": "her türlü webhook biçimini kabul eder",
     "revealToken": "Tam URL'yi göster",
     "hideToken": "Tam URL'yi gizle",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "Bu kaynağın uyarıları bir vaka oluşturduğunda veya bir vakaya katıldığında, On-Call çağrısına ek olarak bildirimlerin gideceği yer. Kuruluş varsayılanını kullanmak için boş bırakın.",
     "noDestinationSet": "Vaka hedefi ayarlanmadı",
     "oncallOnly": "Yalnızca On-Call",
-    "setupStep1Title": "1. Bir webhook oluşturun",
+    "setupStep1Title": "Bir webhook oluşturun",
     "setupStep1Body": "Grafana, Alertmanager veya JSON POST edebilen herhangi bir araçta bir webhook iletişim noktası / alıcı oluşturun.",
     "setupRemainingStepsHint": "Bu kaynağı kaydederek URL'sini ve token'ını alın, ardından bunları ilgili webhook yapılandırmasına yapıştırın.",
-    "setupStep2Title": "2. URL'yi ve token'ı yapıştırın",
+    "setupStep2Title": "URL'yi ve token'ı yapıştırın",
     "setupStep2Body": "Bu kaynak oluşturulduğunda aşağıda gösterilir — bunu aracınızın webhook yapılandırmasına kopyalayın.",
     "curlLabel": "Veya curl ile bir test uyarısı gönderin:",
-    "setupStep3Title": "3. Test uyarısı gönder",
+    "setupStep3Title": "Bir test uyarısı gönderin",
     "setupStep3Body": "Uçtan uca bağlantıyı doğrular. Aşağıdaki durum otomatik olarak güncellenir.",
     "waitingForEvent": "İlk olay bekleniyor…",
     "connectedFormat": "Bağlandı — format algılandı: {format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "Yeni verilere hemen uygulanır",
     "usesOrgCredentials": "Kuruluş kapsamlı kimlik bilgilerini kullanır",
     "updateStorage": "Bucket'ı güncelle",
-    "active": "aktif",
-    "bucketName": "bucket adı",
-    "region": "bölge",
-    "serverUrl": "sunucu URL'si",
-    "accessKey": "erişim anahtarı",
-    "secretKey": "gizli anahtar",
-    "roleArn": "rol arn",
-    "createdAt": "şurada oluşturuldu",
-    "updatedAt": "güncellendi",
+    "active": "Etkin",
+    "bucketName": "Kova adı",
+    "region": "Bölge",
+    "serverUrl": "Sunucu URL'si",
+    "accessKey": "Erişim anahtarı",
+    "secretKey": "Gizli anahtar",
+    "roleArn": "Rol ARN",
+    "projectId": "Proje kimliği",
+    "serviceAccountEmail": "Hizmet hesabı e-postası",
+    "createdAt": "Oluşturulma tarihi",
+    "updatedAt": "Güncellenme tarihi",
     "featureOwnDataTitle": "Verilerinize uçtan uca sahip olun",
     "featureOwnDataDesc": "Alınan verileri doğrudan kendi bucket'ınızda saklayın ve bunlara kimlerin erişebileceğini tam olarak kontrol edin.",
     "featureSecureTitle": "Güvenli ve uyumlu",
@@ -17112,12 +17116,17 @@
     "regionRequired": "Bölge gereklidir",
     "roleARNRequired": "ARN rolü gereklidir",
     "externalIdRequired": "Harici kimlik gereklidir",
+    "projectIdRequired": "Proje kimliği gerekli",
+    "serviceAccountEmailRequired": "Hizmet hesabı e-postası gerekli",
+    "serviceAccountEmailInvalid": "Geçerli bir hizmet hesabı e-postası girin",
     "back": "Geri",
     "continue": "Devam et",
     "save": "Kaydet",
     "update": "Güncelle",
     "awsStsCloudInfo": "Bu, rolü üstlenmek için AWS STS kullanır. AWS konsolunda bu rol için güvenilir varlık olarak {product} AWS hesabını ekleyin. Hesap ayrıntıları veya bunu ayarlama konusunda yardım için {product} ekibiyle iletişime geçin.",
-    "awsStsSelfHostedInfo": "Bu, rolü üstlenmek için AWS STS kullanır. Kurulum ortamında bu rolü üstlenebilen AWS kimlik bilgileri olduğundan emin olun."
+    "awsStsSelfHostedInfo": "Bu, rolü üstlenmek için AWS STS kullanır. Kurulum ortamında bu rolü üstlenebilen AWS kimlik bilgileri olduğundan emin olun.",
+    "gcpSaCloudInfo": "Bu, hizmet hesabınızın kimliğine bürünür. GCP konsolunda bu hizmet hesabında {product} hizmet hesabına Service Account Token Creator rolünü verin. Hesap ayrıntıları veya bu kurulum için yardım için {product} ekibiyle iletişime geçin.",
+    "gcpSaSelfHostedInfo": "Bu, hizmet hesabınızın kimliğine bürünür. Kurulumun meta veri sunucusu erişimiyle GKE üzerinde çalıştığından ve hizmet hesabının bu hizmet hesabında Service Account Token Creator rolüne sahip olduğundan emin olun."
   },
   "metrics": {
     "add": "Ekle",
@@ -17875,7 +17884,8 @@
       "subtitle": "Bu kuruluşun verilerini size ait bir bucket'ta saklayın",
       "awsCredentials": "AWS kimlik bilgileri",
       "azureCredentials": "Azure kimlik bilgileri",
-      "awsRoleArn": "AWS rol ARN"
+      "awsRoleArn": "AWS rol ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Veri saklama varsayılanları",
@@ -18119,6 +18129,8 @@
       "storageAccountNameLabel": "Depolama hesabı adı",
       "roleArnLabel": "Rol ARN'si",
       "externalIdLabel": "Harici Kimlik",
+      "projectIdLabel": "Proje kimliği",
+      "serviceAccountEmailLabel": "Hizmet hesabı e-postası",
       "pleaseWaitMessage": "Lütfen bekleyin...",
       "credentialsUpdatedSuccess": "Kimlik bilgileri başarıyla güncellendi",
       "storageConfigCreatedSuccess": "Depolama yapılandırması başarıyla oluşturuldu",
@@ -21507,7 +21519,10 @@
           "dimensionNotCounted": "Sayılmadı",
           "dimensionNotCountedHint": "Bu puanlayıcının Skor Yapılandırmasında karşılaştırma politikası yoktur, bu nedenle değerleri raporlanır ancak asla iyileşti veya geriledi olarak değerlendirilmez — ve sonucu etkileyemez. Sayılması için ona bir yön ve bir eşik değeri verin.",
           "dimensionNoneCompared": "Hiçbir şey karşılaştırılmadı",
-          "dimensionNoneComparedHint": "Her iki tarafta da ölçülen satır yok. Yalnızca bir deneyde çalışan bir satırın karşılaştırma tabanı yoktur, bu nedenle hiçbir yöne katkı sayılmaz."
+          "dimensionNoneComparedHint": "Her iki tarafta da ölçülen satır yok. Yalnızca bir deneyde çalışan bir satırın karşılaştırma tabanı yoktur, bu nedenle hiçbir yöne katkı sayılmaz.",
+          "noHealthyThreshold": "Bu skorların hiçbirinin sağlıklı eşiği yok, bu yüzden hiçbir satır gerilemiş veya iyileşmiş olarak değerlendirilemez.",
+          "noHealthyThresholdDescription": "Eşik yalnızca onu içeren skor yapılandırması sürümüyle kaydedilen skorlara uygulanır. Ayarladıktan sonra onu kullanan her puanlayıcıyı açın, \"En son sürümü kullan\"ı seçip kaydedin, ardından deneyleri yeniden çalıştırın.",
+          "noHealthyThresholdAction": "Sağlıklı eşik belirle"
         },
         "rowDrawer": {
           "fallbackTitle": "Karşılaştırma satırı",
@@ -21705,7 +21720,7 @@
         "title": "En sık hatalar",
         "empty": "Bu pencerede hata yok",
         "loadFailed": "Hatalar yüklenemedi",
-        "noMessage": "Hata mesajı yok",
+        "failedSpan": "{span} başarısız oldu (hata metni yok)",
         "columns": {
           "message": "Hata",
           "where": "Nerede",
@@ -22791,6 +22806,8 @@
       "authConfigured": "yapılandırıldı",
       "rangeLabel": "Aralık:",
       "healthyLabel": "Sağlıklı:",
+      "scoreConfigVersionOutdated": "Bu puanlayıcı skor yapılandırmasının {current} sürümünü kaydediyor. En yenisi {latest} sürümü.",
+      "useLatestScoreConfigVersion": "En son sürümü kullan",
       "typeLabel": "Tür:",
       "promptVariablesLabel": "Bu istemdeki değişkenler:",
       "identitySection": "Kimlik",
@@ -22987,6 +23004,11 @@
         "degraded": "Bozulmuş",
         "waitingForCredentials": "Kimlik bilgileri bekleniyor",
         "noRecentRuns": "Yakın zamanda çalıştırma yok",
+        "catchingUp": "Yetişiyor",
+        "catchingUpDetail": "Yetişiyor, {time} zamanına kadar puanlandı",
+        "scoredUpTo": "{time} zamanına kadar puanlandı",
+        "schedulerError": "Zamanlayıcı hatası",
+        "skipped": "{from} ile {to} arasında alınan veriler atlandı",
         "lastScored": "Son puanlama {time}",
         "summary": "Son 15 dakikada {runs} çalıştırmanın {errors} tanesi başarısız oldu",
         "since": "{time} bu duruma geçti",
@@ -23812,7 +23834,7 @@
     "environments": {
       "newButton": "Yeni Ortam",
       "capReached": "Bir kontrol en fazla {cap} ortam hedefleyebilir.",
-      "cardEmpty": "Henüz ortam yok. Bunları Sentetikler → Değişkenler altında oluşturun.",
+      "cardEmpty": "Henüz ortam yok. Bunları Sentetikler → Ortamlar ve Değişkenler altında oluşturun.",
       "cardLocked": "Erişimi olan bir kullanıcı tarafından seçildi. Bunu değiştiremezsiniz — kontrol orada çalışmaya devam eder.",
       "cardTitle": "Ortamlar",
       "checksCount": "Kullanılmıyor | {count} kontrol | {count} kontrol",
@@ -24023,7 +24045,7 @@
       "hostTarget": "Sunucu",
       "hostTargetPlaceholder": "example.com veya example.com:8443",
       "name": "Ad",
-      "namePlaceholder": "Tarayıcı kontrolüm",
+      "namePlaceholder": "Kontrolüm",
       "removeTag": "Etiketi kaldır {tag}",
       "startingUrl": "Başlangıç URL'si",
       "startingUrlNotOpened": "Açılmadı — ilk adım gezinme yapıyor.",
@@ -24031,6 +24053,7 @@
       "tagPlaceholder": "Bir etiket ekleyin ve Enter'a basın",
       "tags": "Etiketler",
       "title": "Kontrol Detayları",
+      "unboundVariables": "{names} bu kontrolde, ortamlarında veya global kapsamda tanımlı değil; bu nedenle çalıştırmalar bunu yazıldığı gibi kullanır. | {names} bu kontrolde, ortamlarında veya global kapsamda tanımlı değil; bu nedenle çalıştırmalar bunları yazıldığı gibi kullanır.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24820,8 @@
       "lastRun": "Son Koşu",
       "location": "Yer",
       "monitors": "Monitörler",
+      "noResultsYet": "Henüz sonuç yok",
+      "noResultsYetDesc": "Bu kontrolün kayıtlı sonucu yok. Sonuçlar bir çalıştırma tamamlandıktan sonra burada görünür.",
       "noRunsInWindow": "Bu zaman aralığında çalıştırma yok",
       "noRunsInWindowDesc": "Seçilen zaman aralığında hiç çalıştırma kaydedilmedi. Kontrol daha önce çalıştırıldı — son çalıştırmaya gidin.",
       "noRunsYet": "Henüz çalıştırma yok",
@@ -25145,6 +25170,13 @@
     "validation": {
       "locationsRequired": "En az bir konum seçin",
       "nameRequired": "Ad gereklidir",
+      "nameTooLong": "Ad çok uzun. Daha kısa bir ad kullanın",
+      "targetUrlRequired": "URL gerekli",
+      "hostRequired": "Ana bilgisayar gerekli",
+      "hostInvalid": "Protokol veya boşluk olmadan bir ana bilgisayar ya da host:port girin",
+      "wholeNumberMin": "{min} veya üzeri bir tam sayı girin",
+      "portInvalid": "1 ile {max} arasında bir port girin",
+      "usernameRequired": "Kullanıcı adı gerekli",
       "startUrlHostMismatch": "Bu test {host} adresini açıyor ama adımları {other} adresine gidiyor.",
       "stepIdReserved": "Bu adım id'si çalıştırmanın Başlangıç URL'si için ayrılmıştır",
       "locatorRequired": "Bu adımın hangi öğeye etki edeceğini bilmesi için en az bir konumlandırıcı ekleyin",
@@ -25377,6 +25409,11 @@
       "deleting": "Güncelleme kaldırılıyor...",
       "deleted": "Güncelleme kaldırıldı",
       "deleteFailed": "Güncelleme kaldırılamadı",
+      "resolve": "Çöz",
+      "resolveTitle": "Bu güncelleme çözülsün mü?",
+      "resolveBody": "{name} güncellemesi etkin olmaktan çıkacak ve çözüldü olarak gösterilecek.",
+      "resolved": "Güncelleme çözüldü",
+      "resolveFailed": "Güncelleme çözülemedi",
       "affects": "Etkilenenler",
       "allComponents": "Tüm bileşenler",
       "componentsUnavailable": "Bu sayfada artık yer almayan bileşenler",
@@ -26819,6 +26856,9 @@
     "newAlert": "Yeni uyarı",
     "overRolling": "kayan {window} üzerinde",
     "searchPlaceholder": "SLO veya etiket ara, örn. team:payments",
+    "searchAllFoldersPlaceholder": "Tüm klasörlerde SLO veya etiket ara",
+    "searchThisFolder": "Bu klasör",
+    "searchAllFolders": "Tüm klasörler",
     "loadFailed": "SLO'lar yüklenemedi",
     "requestFailed": "İstek başarısız oldu ({code})",
     "saveFailed": "SLO kaydedilemedi",
@@ -27140,10 +27180,7 @@
       "minutes": "{count} dakika | {count} dakika",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün"
-    },
-    "searchAllFoldersPlaceholder": "Tüm klasörlerde SLO veya etiket ara",
-    "searchThisFolder": "Bu klasör",
-    "searchAllFolders": "Tüm klasörler"
+    }
   },
   "solutionSwitcher": {
     "title": "Çözüm",
@@ -36571,19 +36608,19 @@
       "failedReason": "Test edilemedi: {reason}"
     },
     "shell": {
-      "aiDescription": "Tarif edin; kaydedilmeden önce inceleyin.",
-      "createWithAi": "Yapay zeka ile oluştur",
+      "aiDescription": "Kendi kelimelerinizle açıklayın, ardından gözden geçirin",
+      "createWithAi": "@:{'brand.autobot'} ile oluştur",
       "aiPrompt": "Şu koşulda tetiklenen bir uyarı oluştur",
-      "dialogTitle": "Yeni uyarı başlat",
-      "libraryDescription": "Verilerinizle eşleşen hazır uyarılar",
-      "formName": "Form",
-      "formDescription": "Adım adım oluşturun",
+      "dialogTitle": "Yeni uyarı",
+      "libraryDescription": "Hazır bir uyarı seçin",
+      "formName": "Sıfırdan oluştur",
+      "formDescription": "Veriyi ve koşulları kendiniz seçin",
       "anotherWay": "Başka bir yolla başlat",
       "resume": "Devam et",
       "draftWaiting": "Kaydedilmemiş yeni bir uyarınız var.",
       "draftWaitingSince": "{date} tarihli kaydedilmemiş yeni bir uyarınız var.",
       "addSelected": "{count} uyarı ekle | {count} uyarı ekle",
-      "library": "Kütüphane"
+      "library": "Kitaplıktan oluştur"
     },
     "library": {
       "detailApply": "Forma Uygula",

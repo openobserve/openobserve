@@ -58,6 +58,9 @@ pub enum ReconcileError {
 /// if no pipeline should exist for the current status). Idempotent:
 /// calling repeatedly with the same job state is a no-op.
 pub async fn reconcile(job: &OnlineEvalJob) -> Result<Option<String>, ReconcileError> {
+    super::trigger::reconcile_row(job)
+        .await
+        .map_err(|e| ReconcileError::Other(format!("eval job scheduler row: {e}")))?;
     if !job.uses_hidden_pipeline() {
         if let Some(pid) = job.pipeline_id.as_deref() {
             best_effort_delete(pid).await;
@@ -94,7 +97,9 @@ pub async fn tear_down(job: &OnlineEvalJob) -> Result<(), ReconcileError> {
     if let Some(pid) = job.pipeline_id.as_deref() {
         best_effort_delete(pid).await;
     }
-    Ok(())
+    super::trigger::delete_row(job)
+        .await
+        .map_err(|e| ReconcileError::Other(format!("eval job scheduler row: {e}")))
 }
 
 /// Delete the pipeline, swallowing NotFound to remain idempotent.

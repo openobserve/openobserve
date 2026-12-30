@@ -18,6 +18,8 @@ mod audit_reporting;
 #[cfg(feature = "cloud")]
 pub mod cloud_events;
 #[cfg(feature = "enterprise")]
+mod eval_stream_settings;
+#[cfg(feature = "enterprise")]
 pub mod evaluator_schema;
 mod ingestion;
 #[cfg(feature = "enterprise")]

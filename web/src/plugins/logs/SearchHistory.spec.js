@@ -226,6 +226,15 @@ describe("SearchHistory Component", () => {
     });
   });
 
+  describe("Organization", () => {
+    it("loads the selected org's history while the URL still names the previous org", async () => {
+      mockStore.state.selectedOrganization = { identifier: "new-org" };
+      searchService.get_history.mockClear();
+      await wrapper.vm.fetchSearchHistory();
+      expect(searchService.get_history.mock.calls.map(([org]) => org)).toEqual(["new-org"]);
+    });
+  });
+
   describe("Table Functionality", () => {
     it("copies content to clipboard", async () => {
       const mockWriteText = vi.fn().mockResolvedValue(undefined);

@@ -1135,6 +1135,7 @@ function fireConfetti() {
                   :filename="displayCode(step)?.filename"
                   :code="subStream(displayCode(step)?.raw, activeVariant(step)) || ''"
                   :code-masked="subStream(displayCode(step)?.masked, activeVariant(step))"
+                  inset
                   :data-test="displayCode(step)?.dataTest ?? SETUP_CODE_BLOCK"
                   :reveal-tooltip="t('ingestion.setupCard.revealToken')"
                   :hide-tooltip="t('ingestion.setupCard.hideToken')"
@@ -1250,6 +1251,7 @@ function fireConfetti() {
                   <OCodeBlock
                     :lang="extras.fixLang || 'python'"
                     :code="extras.fixSnippet || ''"
+                    inset
                     data-test="ai-fix-code"
                   />
                   <div class="fixbox-actions">
@@ -1319,6 +1321,7 @@ function fireConfetti() {
               :filename="advancedSection.code.filename"
               :code="subStream(advancedSection.code.raw) || ''"
               :code-masked="subStream(advancedSection.code.masked)"
+              inset
               data-test="ai-advanced-code"
               :reveal-tooltip="t('ingestion.setupCard.revealToken')"
               :hide-tooltip="t('ingestion.setupCard.hideToken')"
@@ -1390,6 +1393,7 @@ function fireConfetti() {
             <OCodeBlock
               :lang="uninstallSection.code.lang"
               :code="subStream(uninstallSection.code.raw) || ''"
+              inset
               data-test="ai-uninstall-code"
             />
           </div>
@@ -1680,8 +1684,8 @@ function fireConfetti() {
   padding: 0.25rem 1rem 1rem;
 }
 
-.step-content-pad :deep(code),
-.step-desc :deep(code) {
+.step-content-pad :deep(:not(pre) > code),
+.step-desc :deep(:not(pre) > code) {
   font-size: var(--text-xs);
   background: var(--track);
   color: var(--text-1);
@@ -1761,7 +1765,7 @@ function fireConfetti() {
   padding: 0 1rem 1rem;
 }
 
-.acc-body :deep(code) {
+.acc-body :deep(:not(pre) > code) {
   font-size: var(--text-2xs);
   background: var(--track);
   color: var(--text-1);

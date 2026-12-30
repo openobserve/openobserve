@@ -260,7 +260,7 @@
       "title": "버킷이 구성되지 않음",
       "description": "이 조직의 데이터를 다른 조직 및 글로벌 기본값과 독립적으로 전용 버킷으로 라우팅합니다.",
       "action": "스토리지 구성",
-      "actionDesc": "S3, GCS 또는 Azure 버킷 연결"
+      "actionDesc": "S3, Azure 또는 Google Cloud Storage 버킷을 연결하세요"
     },
     "noPhoneProvider": {
       "title": "전화 제공업체가 연결되지 않음",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "AutoObserve가 {service}에 대해 제안함"
         },
         "assistant": {
-          "label": "AI로 생성",
-          "toast": "“{sourceLabel}”에서 AI가 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
+          "label": "@:{'brand.autobot'}(으)로 생성",
+          "toast": "“{sourceLabel}”에서 @:{'brand.autobot'}이(가) 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "사용 준비 완료",
     "statNeedsData": "수집되지 않음",
     "statAll": "모두",
+    "statAllDescription": "다른 필터와 일치하는 모든 알림입니다.",
+    "statReadyDescription": "이 알림들이 쿼리하는 스트림이 이미 여기에 있습니다.",
+    "statNeedsDataDescription": "이 알림들은 아직 전송하지 않는 스트림을 쿼리합니다.",
     "notIngestedHint": "이 조직은 {stream}을(를) 수신하지 않으므로 이 알림은 절대 트리거되지 않습니다. 그래도 추가하면 데이터가 도착하는 즉시 작동합니다.",
     "alertCount": "{count}개 알림 | {count}개 알림",
     "noCollectorTitle": "아직 여기에 데이터와 일치하는 것이 없습니다",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "외부 알림 소스",
-    "subtitle": "Grafana, Prometheus Alertmanager 또는 웹훅을 호출할 수 있는 모든 도구에서 알림을 보내세요 — 여기에 표시되고 자동으로 인시던트로 연관됩니다.",
     "acceptsAnyFormat": "모든 웹훅 형식 허용",
     "revealToken": "전체 URL 표시",
     "hideToken": "전체 URL 숨기기",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "이 소스의 알림이 인시던트를 생성하거나 참여할 때 On-Call 호출 외에 알림이 전달되는 위치입니다. 비워 두면 조직 기본값을 사용합니다.",
     "noDestinationSet": "설정된 인시던트 대상 없음",
     "oncallOnly": "On-Call만",
-    "setupStep1Title": "1. 웹훅 만들기",
+    "setupStep1Title": "웹훅 생성",
     "setupStep1Body": "Grafana, Alertmanager 또는 JSON을 POST할 수 있는 도구에서 웹훅 연락처/수신자를 만드세요.",
     "setupRemainingStepsHint": "이 소스를 저장하여 URL과 토큰을 얻은 다음 해당 웹훅 구성에 붙여넣으세요.",
-    "setupStep2Title": "2. URL과 토큰 붙여넣기",
+    "setupStep2Title": "URL 및 토큰 붙여넣기",
     "setupStep2Body": "이 소스가 생성되면 아래에 표시됩니다. 이를 도구의 웹훅 구성에 복사하세요.",
     "curlLabel": "또는 curl로 테스트 알림을 보내세요:",
-    "setupStep3Title": "3. 테스트 알림 보내기",
+    "setupStep3Title": "테스트 알림 보내기",
     "setupStep3Body": "엔드투엔드 연결을 확인합니다. 아래 상태가 자동으로 업데이트됩니다.",
     "waitingForEvent": "첫 번째 이벤트를 기다리는 중…",
     "connectedFormat": "연결됨 — 감지된 형식: {format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "새 데이터에 즉시 적용",
     "usesOrgCredentials": "조직 범위의 자격 증명 사용",
     "updateStorage": "버킷 업데이트",
-    "active": "유효한",
+    "active": "활성",
     "bucketName": "버킷 이름",
     "region": "리전",
     "serverUrl": "서버 URL",
     "accessKey": "액세스 키",
     "secretKey": "시크릿 키",
     "roleArn": "역할 ARN",
-    "createdAt": "에서 생성됨",
-    "updatedAt": "에 업데이트됨",
+    "projectId": "프로젝트 ID",
+    "serviceAccountEmail": "서비스 계정 이메일",
+    "createdAt": "생성일",
+    "updatedAt": "수정일",
     "featureOwnDataTitle": "데이터를 처음부터 끝까지 소유하세요",
     "featureOwnDataDesc": "수집된 데이터를 자체 버킷에 직접 저장하고 누가 데이터에 액세스할 수 있는지 완벽하게 제어할 수 있습니다.",
     "featureSecureTitle": "보안 및 규정 준수",
@@ -17112,12 +17116,17 @@
     "regionRequired": "지역은 필수입니다.",
     "roleARNRequired": "역할 ARN이 필요합니다.",
     "externalIdRequired": "외부 ID가 필요합니다.",
+    "projectIdRequired": "프로젝트 ID는 필수입니다",
+    "serviceAccountEmailRequired": "서비스 계정 이메일은 필수입니다",
+    "serviceAccountEmailInvalid": "유효한 서비스 계정 이메일을 입력하세요",
     "back": "뒤로",
     "continue": "계속",
     "save": "저장",
     "update": "업데이트",
     "awsStsCloudInfo": "이 설정은 AWS STS를 사용하여 역할을 수임합니다. AWS 콘솔에서 이 역할의 신뢰할 수 있는 엔터티로 {product} AWS 계정을 추가하세요. 계정 세부정보나 설정 도움이 필요하면 {product} 팀에 문의하세요.",
-    "awsStsSelfHostedInfo": "이는 AWS sts를 사용하여 역할을 맡아 작업을 수행합니다.설치 환경에서 이 역할에 액세스할 수 있는 AWS 자격 증명을 구성했는지 확인하십시오."
+    "awsStsSelfHostedInfo": "이는 AWS sts를 사용하여 역할을 맡아 작업을 수행합니다.설치 환경에서 이 역할에 액세스할 수 있는 AWS 자격 증명을 구성했는지 확인하십시오.",
+    "gcpSaCloudInfo": "이 설정은 사용자의 서비스 계정을 가장합니다. GCP 콘솔에서 {product} 서비스 계정에 이 서비스 계정의 Service Account Token Creator 역할을 부여하세요. 계정 세부 정보나 설정 도움이 필요하면 {product} 팀에 문의하세요.",
+    "gcpSaSelfHostedInfo": "이 설정은 사용자의 서비스 계정을 가장합니다. 설치가 메타데이터 서버 액세스가 가능한 GKE에서 실행되고, 해당 서비스 계정에 이 서비스 계정의 Service Account Token Creator 역할이 있는지 확인하세요."
   },
   "metrics": {
     "add": "추가",
@@ -17875,7 +17884,8 @@
       "subtitle": "조직별 스토리지 구성",
       "awsCredentials": "AWS 자격 증명",
       "azureCredentials": "Azure 자격 증명",
-      "awsRoleArn": "AWS 역할 ARN"
+      "awsRoleArn": "AWS 역할 ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "데이터 보존 기본값",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "스토리지 계정 이름",
       "roleArnLabel": "역할 ARN",
       "externalIdLabel": "외부 ID",
+      "projectIdLabel": "프로젝트 ID",
+      "serviceAccountEmailLabel": "서비스 계정 이메일",
       "pleaseWaitMessage": "기다려 주세요...",
       "credentialsUpdatedSuccess": "자격 증명이 성공적으로 업데이트되었습니다.",
       "storageConfigCreatedSuccess": "스토리지 구성이 성공적으로 생성되었습니다.",
-      "saveStorageConfigError": "스토리지 구성을 저장하지 못했습니다.",
+      "saveStorageConfigError": "스토리지 구성을 저장하지 못했습니다",
       "loadStorageConfigError": "기존 스토리지 구성을 불러오지 못했습니다."
     },
     "serviceIdentitySetup": {
@@ -21507,7 +21519,10 @@
           "dimensionNotCounted": "집계되지 않음",
           "dimensionNotCountedHint": "이 스코어러에는 Score Config에 비교 정책이 없으므로 값은 보고되지만 개선 또는 저하로 판정되지 않으며 결과에 영향을 미칠 수 없습니다. 집계에 포함하려면 방향과 임계값을 설정하세요.",
           "dimensionNoneCompared": "비교된 항목 없음",
-          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다."
+          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다.",
+          "noHealthyThreshold": "이 점수들에는 정상 임계값이 없어 어떤 행도 악화 또는 개선으로 판정할 수 없습니다.",
+          "noHealthyThresholdDescription": "임계값은 해당 임계값이 있는 점수 구성 버전으로 기록된 점수에만 적용됩니다. 설정한 후 이를 사용하는 각 채점기를 열어 \"최신 버전 사용\"을 선택하고 저장한 다음 실험을 다시 실행하세요.",
+          "noHealthyThresholdAction": "정상 임계값 설정"
         },
         "rowDrawer": {
           "fallbackTitle": "비교 행",
@@ -21705,7 +21720,7 @@
         "title": "상위 오류",
         "empty": "이 기간에 오류가 없습니다",
         "loadFailed": "오류를 불러올 수 없습니다",
-        "noMessage": "오류 메시지 없음",
+        "failedSpan": "{span} 실패 (오류 텍스트 없음)",
         "columns": {
           "message": "오류",
           "where": "위치",
@@ -22791,6 +22806,8 @@
       "authConfigured": "구성됨",
       "rangeLabel": "범위:",
       "healthyLabel": "정상:",
+      "scoreConfigVersionOutdated": "이 채점기는 점수 구성 버전 {current}을(를) 기록합니다. 최신 버전은 {latest}입니다.",
+      "useLatestScoreConfigVersion": "최신 버전 사용",
       "typeLabel": "유형:",
       "promptVariablesLabel": "이 프롬프트의 변수:",
       "identitySection": "식별 정보",
@@ -22987,6 +23004,11 @@
         "degraded": "저하됨",
         "waitingForCredentials": "자격 증명 대기 중",
         "noRecentRuns": "최근 실행 없음",
+        "catchingUp": "따라잡는 중",
+        "catchingUpDetail": "따라잡는 중, {time}까지 채점됨",
+        "scoredUpTo": "{time}까지 채점됨",
+        "schedulerError": "스케줄러 오류",
+        "skipped": "{from}부터 {to}까지 수집된 데이터를 건너뛰었습니다",
         "lastScored": "마지막 채점: {time}",
         "summary": "최근 15분 동안 {runs}회 실행 중 {errors}회 실패했습니다",
         "since": "{time}에 이 상태가 되었습니다",
@@ -23812,7 +23834,7 @@
     "environments": {
       "newButton": "새 환경",
       "capReached": "하나의 체크는 최대 {cap}개의 환경을 대상으로 할 수 있습니다.",
-      "cardEmpty": "아직 환경이 없습니다. Synthetics → 변수에서 생성하세요.",
+      "cardEmpty": "아직 환경이 없습니다. Synthetics → 환경 및 변수에서 생성하세요.",
       "cardLocked": "액세스 권한이 있는 사용자가 선택했습니다. 변경할 수 없습니다 — 체크는 계속 실행됩니다.",
       "cardTitle": "환경",
       "checksCount": "미사용 | {count}개 체크 | {count}개 체크",
@@ -24023,7 +24045,7 @@
       "hostTarget": "호스트",
       "hostTargetPlaceholder": "example.com 또는 example.com:8443",
       "name": "이름",
-      "namePlaceholder": "내 브라우저 검사",
+      "namePlaceholder": "내 체크",
       "removeTag": "태그 {tag} 제거",
       "startingUrl": "시작 URL",
       "startingUrlNotOpened": "열리지 않음 — 첫 단계가 이동을 수행합니다.",
@@ -24031,6 +24053,7 @@
       "tagPlaceholder": "태그를 추가하고 Enter를 누르세요",
       "tags": "태그",
       "title": "검사 세부정보",
+      "unboundVariables": "{names}이(가) 이 체크, 해당 환경 또는 전역에 정의되어 있지 않아 실행 시 입력된 그대로 사용합니다. | {names}이(가) 이 체크, 해당 환경 또는 전역에 정의되어 있지 않아 실행 시 입력된 그대로 사용합니다.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24820,8 @@
       "lastRun": "마지막 실행",
       "location": "위치",
       "monitors": "모니터",
+      "noResultsYet": "아직 결과 없음",
+      "noResultsYetDesc": "이 검사에는 저장된 결과가 없습니다. 실행이 완료되면 결과가 여기에 표시됩니다.",
       "noRunsInWindow": "이 시간 범위에 실행 없음",
       "noRunsInWindowDesc": "선택한 시간 범위에 기록된 실행이 없습니다. 이전에 실행된 적이 있습니다 — 마지막 실행으로 이동하세요.",
       "noRunsYet": "아직 실행 없음",
@@ -25145,6 +25170,13 @@
     "validation": {
       "locationsRequired": "위치를 하나 이상 선택하세요",
       "nameRequired": "이름은 필수입니다.",
+      "nameTooLong": "이름이 너무 깁니다. 더 짧은 이름을 사용하세요",
+      "targetUrlRequired": "URL은 필수입니다",
+      "hostRequired": "호스트는 필수입니다",
+      "hostInvalid": "프로토콜이나 공백 없이 호스트 또는 host:port를 입력하세요",
+      "wholeNumberMin": "{min} 이상의 정수를 입력하세요",
+      "portInvalid": "1에서 {max} 사이의 포트를 입력하세요",
+      "usernameRequired": "사용자 이름은 필수입니다",
       "startUrlHostMismatch": "이 테스트는 {host}을(를) 열지만 단계들은 {other}(으)로 이동합니다.",
       "stepIdReserved": "이 단계 ID는 실행의 시작 URL용으로 예약되어 있습니다",
       "locatorRequired": "이 단계가 작동할 요소를 알 수 있도록 로케이터를 하나 이상 추가하세요.",
@@ -25377,6 +25409,11 @@
       "deleting": "업데이트 제거 중...",
       "deleted": "업데이트가 제거됨",
       "deleteFailed": "업데이트 제거 실패",
+      "resolve": "해결",
+      "resolveTitle": "이 업데이트를 해결할까요?",
+      "resolveBody": "{name} 업데이트가 더 이상 활성 상태가 아니며 해결됨으로 표시됩니다.",
+      "resolved": "업데이트 해결됨",
+      "resolveFailed": "업데이트를 해결하지 못했습니다",
       "affects": "영향",
       "allComponents": "모든 구성 요소",
       "componentsUnavailable": "더 이상 이 페이지에 없는 구성 요소",
@@ -26819,6 +26856,9 @@
     "newAlert": "새 알림",
     "overRolling": "롤링 {window} 동안",
     "searchPlaceholder": "SLO 또는 태그 검색, 예: team:payments",
+    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
+    "searchThisFolder": "이 폴더",
+    "searchAllFolders": "모든 폴더",
     "loadFailed": "SLO를 불러올 수 없습니다",
     "requestFailed": "요청 실패 ({code})",
     "saveFailed": "SLO를 저장할 수 없습니다",
@@ -27140,10 +27180,7 @@
       "minutes": "{count}분 | {count}분",
       "hours": "{count}시간 | {count}시간",
       "days": "{count}일 | {count}일"
-    },
-    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
-    "searchThisFolder": "이 폴더",
-    "searchAllFolders": "모든 폴더"
+    }
   },
   "solutionSwitcher": {
     "title": "솔루션",
@@ -36571,19 +36608,19 @@
       "failedReason": "테스트할 수 없음: {reason}"
     },
     "shell": {
-      "aiDescription": "설명만 하세요. 저장 전에 검토합니다",
-      "createWithAi": "AI로 생성",
+      "aiDescription": "직접 설명한 뒤 검토하세요",
+      "createWithAi": "@:{'brand.autobot'}(으)로 생성",
       "aiPrompt": "다음 조건일 때 발생하는 알림 생성",
-      "dialogTitle": "새 알림 시작",
-      "libraryDescription": "데이터에 맞는 바로 사용 가능한 알림",
-      "formName": "양식",
-      "formDescription": "단계별로 생성",
+      "dialogTitle": "새 알림",
+      "libraryDescription": "미리 만든 알림 선택",
+      "formName": "처음부터 생성",
+      "formDescription": "데이터와 조건을 직접 선택하세요",
       "anotherWay": "다른 방법으로 시작",
       "resume": "이어서 하기",
       "draftWaiting": "저장되지 않은 새 알림이 있습니다.",
       "draftWaitingSince": "{date}부터 저장되지 않은 새 알림이 있습니다.",
       "addSelected": "알림 {count}개 추가 | 알림 {count}개 추가",
-      "library": "라이브러리"
+      "library": "라이브러리에서 생성"
     },
     "library": {
       "detailApply": "양식에 적용",

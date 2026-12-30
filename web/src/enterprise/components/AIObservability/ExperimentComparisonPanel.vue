@@ -82,6 +82,11 @@
                 </div>
               </div>
             </OStatStrip>
+            <ExperimentNoHealthyThresholdNotice
+              v-if="!loading && scoreConfigsToGiveThreshold"
+              class="mx-3 mb-2"
+              :score-config-ids="scoreConfigsToGiveThreshold"
+            />
           </div>
         </template>
 
@@ -134,6 +139,8 @@ import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import ExperimentDimensionHeader from "./ExperimentDimensionHeader.vue";
+import ExperimentNoHealthyThresholdNotice from "./ExperimentNoHealthyThresholdNotice.vue";
+import { scoreConfigsWithoutHealthyThreshold } from "./experimentHealthyThreshold";
 import {
   dimensionIdentity,
   dimensionLabel,
@@ -290,6 +297,14 @@ const thresholdTooltip = computed(() =>
 const selectedDimensions = computed(
   () => props.outcomeDimensions ?? comparison.value.outcomeDimensions,
 );
+
+// A selected cost or latency column still judges rows, so the notice would be wrong then.
+const scoreConfigsToGiveThreshold = computed(() =>
+  selectedDimensions.value.length > 0
+    ? null
+    : scoreConfigsWithoutHealthyThreshold(comparison.value.rows),
+);
+
 const outcomeOptions = computed(() =>
   comparison.value.dimensions.map((dimension) => {
     const label =
@@ -410,6 +425,8 @@ const comparisonColumns = computed<OTableColumnDef<ExperimentComparisonRow>[]>((
         counts: dimensionMovementCounts(comparison.value.rows, dimension),
       }),
     accessorKey: dimensionColumnId(dimension),
+    size: 200,
+    minSize: 140,
   })),
 ]);
 

@@ -2523,11 +2523,11 @@ pub static QUEUE_OLDEST_MESSAGE_AGE_SECONDS: Lazy<IntGaugeVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
-pub static EVAL_SCHEDULER_PENDING_TARGETS: Lazy<IntGaugeVec> = Lazy::new(|| {
+pub static EVAL_JOB_CURSOR_LAG_SECONDS: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
         Opts::new(
-            "eval_scheduler_pending_targets",
-            "Current in-flight (pending) evaluation targets tracked by the eval scheduler, summed across the organization's streams",
+            "eval_job_cursor_lag_seconds",
+            "Seconds between now and the oldest cursor of the organization's active trace/session eval jobs",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -2536,50 +2536,11 @@ pub static EVAL_SCHEDULER_PENDING_TARGETS: Lazy<IntGaugeVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
-pub static EVAL_SCHEDULER_PENDING_MEMORY_BYTES: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "eval_scheduler_pending_memory_bytes",
-            "Accounted bytes of pending evaluation targets, and the configured limit (state=used, limit)",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &["state"],
-    )
-    .expect("Metric created")
-});
-
-pub static EVAL_SCHEDULER_FORCED_READY_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+pub static EVAL_JOB_SKIPPED_SECONDS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     IntCounterVec::new(
         Opts::new(
-            "eval_scheduler_forced_ready_total",
-            "Total pending evaluation targets force-evaluated early because the pending memory budget was exceeded",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &["organization"],
-    )
-    .expect("Metric created")
-});
-
-pub static EVAL_SCHEDULER_EVICTED_EVIDENCE_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
-    IntCounterVec::new(
-        Opts::new(
-            "eval_scheduler_evicted_evidence_total",
-            "Evaluation evidence dropped by pending-memory budget enforcement (kind=orphan: unbound session evidence whose session evaluation may be lost until a restart replays it; kind=binding: trace-to-session bindings). Sustained increases mean the budget does not match the workload",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &["organization", "kind"],
-    )
-    .expect("Metric created")
-});
-
-pub static EVAL_SCHEDULER_WATERMARK_LAG_SECONDS: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "eval_scheduler_watermark_lag_seconds",
-            "Lag in seconds between the eval scheduler scan cursor and the committed (persisted) watermark, worst case across the organization's streams",
+            "eval_job_skipped_seconds_total",
+            "Ingest time in seconds that trace/session eval jobs skipped instead of scoring, after a pause or a late run",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -4069,21 +4030,11 @@ pub(crate) fn register(registry: &Registry) {
     registry
         .register(Box::new(QUEUE_OLDEST_MESSAGE_AGE_SECONDS.clone()))
         .expect("Metric registered");
-    // eval scheduler pending-target metrics
     registry
-        .register(Box::new(EVAL_SCHEDULER_PENDING_TARGETS.clone()))
+        .register(Box::new(EVAL_JOB_CURSOR_LAG_SECONDS.clone()))
         .expect("Metric registered");
     registry
-        .register(Box::new(EVAL_SCHEDULER_PENDING_MEMORY_BYTES.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(EVAL_SCHEDULER_FORCED_READY_TOTAL.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(EVAL_SCHEDULER_EVICTED_EVIDENCE_TOTAL.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(EVAL_SCHEDULER_WATERMARK_LAG_SECONDS.clone()))
+        .register(Box::new(EVAL_JOB_SKIPPED_SECONDS_TOTAL.clone()))
         .expect("Metric registered");
 
     // AI chat persistence

@@ -260,7 +260,7 @@
       "title": "No hay ningún depósito configurado",
       "description": "Usa tu propio bucket para mantener los datos de esta organización en un almacenamiento propio, separado de otras organizaciones y de los valores predeterminados globales.",
       "action": "Configurar bucket",
-      "actionDesc": "Conecta un bucket de S3 o Azure"
+      "actionDesc": "Conecta un bucket de S3, Azure o Google Cloud Storage"
     },
     "noPhoneProvider": {
       "title": "No hay ningún proveedor de telefonía conectado",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "Sugerida por AutoObserve para {service}"
         },
         "assistant": {
-          "label": "Crear con IA",
-          "toast": "Redactado por IA a partir de «{sourceLabel}». No se guarda nada hasta que guardes."
+          "label": "Crear con @:{'brand.autobot'}",
+          "toast": "Redactado por @:{'brand.autobot'} a partir de «{sourceLabel}». No se guarda nada hasta que guardes."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "Lista para usar",
     "statNeedsData": "Sin ingesta",
     "statAll": "Todas",
+    "statAllDescription": "Todas las alertas que coinciden con tus otros filtros.",
+    "statReadyDescription": "Los streams que consultan estas alertas ya existen aquí.",
+    "statNeedsDataDescription": "Estas alertas consultan streams que aún no estás enviando.",
     "notIngestedHint": "Esta organización no está recibiendo {stream}, por lo que esta alerta nunca se activaría. Añádela de todos modos y empezará a funcionar cuando lleguen los datos.",
     "alertCount": "{count} alerta | {count} alertas",
     "noCollectorTitle": "Nada aquí coincide con sus datos todavía",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Fuentes de alerta externas",
-    "subtitle": "Envía alertas desde Grafana, Prometheus Alertmanager o cualquier herramienta que pueda llamar a un webhook — aparecerán aquí y se correlacionarán automáticamente con Incidentes.",
     "acceptsAnyFormat": "acepta cualquier formato de webhook",
     "revealToken": "Mostrar URL completa",
     "hideToken": "Ocultar URL completa",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "A dónde van las notificaciones, además del aviso de On-Call, cuando las alertas de esta fuente crean o se unen a un incidente. Déjalo vacío para usar el valor predeterminado de la organización.",
     "noDestinationSet": "No se ha configurado ningún destino de incidente",
     "oncallOnly": "Solo On-Call",
-    "setupStep1Title": "1. Crear un webhook",
+    "setupStep1Title": "Crear un webhook",
     "setupStep1Body": "En Grafana, Alertmanager o cualquier herramienta que pueda enviar JSON por POST, crea un punto de contacto / receptor de webhook.",
     "setupRemainingStepsHint": "Guarda esta fuente para obtener su URL y token, luego pégalos en esa configuración de webhook.",
-    "setupStep2Title": "2. Pegar la URL y el token",
+    "setupStep2Title": "Pega la URL y el token",
     "setupStep2Body": "Se muestran a continuación una vez creada esta fuente — cópialos en la configuración de webhook de tu herramienta.",
     "curlLabel": "O envía una alerta de prueba con curl:",
-    "setupStep3Title": "3. Enviar una alerta de prueba",
+    "setupStep3Title": "Envía una alerta de prueba",
     "setupStep3Body": "Confirma la conexión de extremo a extremo. El estado de abajo se actualiza automáticamente.",
     "waitingForEvent": "Esperando el primer evento…",
     "connectedFormat": "Conectado — formato detectado: {format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "Se aplica inmediatamente a los datos nuevos",
     "usesOrgCredentials": "Usa credenciales con ámbito de organización",
     "updateStorage": "Actualizar bucket",
-    "active": "activo",
-    "bucketName": "nombre del depósito",
-    "region": "región",
+    "active": "Activo",
+    "bucketName": "Nombre del bucket",
+    "region": "Región",
     "serverUrl": "URL del servidor",
-    "accessKey": "clave de acceso",
-    "secretKey": "clave secreta",
-    "roleArn": "hilo de rol",
-    "createdAt": "creado en",
-    "updatedAt": "actualizado en",
+    "accessKey": "Clave de acceso",
+    "secretKey": "Clave secreta",
+    "roleArn": "ARN del rol",
+    "projectId": "ID del proyecto",
+    "serviceAccountEmail": "Correo electrónico de la cuenta de servicio",
+    "createdAt": "Creado el",
+    "updatedAt": "Actualizado el",
     "featureOwnDataTitle": "Sea dueño de sus datos de principio a fin",
     "featureOwnDataDesc": "Almacena los datos ingeridos directamente en tu propio depósito y mantén el control total de quién puede acceder a ellos.",
     "featureSecureTitle": "Seguro y compatible",
@@ -17112,12 +17116,17 @@
     "regionRequired": "La región es obligatoria",
     "roleARNRequired": "El ARN del rol es obligatorio",
     "externalIdRequired": "Se requiere un identificador externo",
+    "projectIdRequired": "El ID del proyecto es obligatorio",
+    "serviceAccountEmailRequired": "El correo electrónico de la cuenta de servicio es obligatorio",
+    "serviceAccountEmailInvalid": "Introduce un correo electrónico válido para la cuenta de servicio",
     "back": "Atrás",
     "continue": "Continuar",
     "save": "Guardar",
     "update": "Actualizar",
     "awsStsCloudInfo": "Esto usa AWS STS para asumir el rol. Añade la cuenta de AWS de {product} como entidad de confianza para este rol en la consola de AWS. Contacta con el equipo de {product} para obtener los detalles de la cuenta o para recibir ayuda con la configuración.",
-    "awsStsSelfHostedInfo": "Esto usa AWS STS para asumir el rol. Asegúrate de que el entorno de instalación tenga credenciales de AWS que puedan asumir este rol."
+    "awsStsSelfHostedInfo": "Esto usa AWS STS para asumir el rol. Asegúrate de que el entorno de instalación tenga credenciales de AWS que puedan asumir este rol.",
+    "gcpSaCloudInfo": "Esto suplanta tu cuenta de servicio. Concede a la cuenta de servicio de {product} el rol Creador de tokens de cuenta de servicio en esta cuenta de servicio en la consola de GCP. Ponte en contacto con el equipo de {product} para obtener los datos de la cuenta o para recibir ayuda con esta configuración.",
+    "gcpSaSelfHostedInfo": "Esto suplanta tu cuenta de servicio. Asegúrate de que la instalación se ejecute en GKE con acceso al servidor de metadatos y de que su cuenta de servicio tenga el rol Creador de tokens de cuenta de servicio en esta cuenta de servicio."
   },
   "metrics": {
     "add": "Añadir",
@@ -17875,7 +17884,8 @@
       "subtitle": "Almacena los datos de esta organización en un bucket propio",
       "awsCredentials": "Credenciales de AWS",
       "azureCredentials": "Credenciales de Azure",
-      "awsRoleArn": "ARN del rol de AWS"
+      "awsRoleArn": "ARN del rol de AWS",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Valores predeterminados de retención de datos",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "Nombre de la cuenta de almacenamiento",
       "roleArnLabel": "Rol ARN",
       "externalIdLabel": "ID externo",
+      "projectIdLabel": "ID del proyecto",
+      "serviceAccountEmailLabel": "Correo electrónico de la cuenta de servicio",
       "pleaseWaitMessage": "Espere por favor...",
       "credentialsUpdatedSuccess": "Credenciales actualizadas exitosamente",
       "storageConfigCreatedSuccess": "Configuración de almacenamiento creada exitosamente",
-      "saveStorageConfigError": "Error al guardar la configuración de almacenamiento",
+      "saveStorageConfigError": "No se pudo guardar la configuración de almacenamiento",
       "loadStorageConfigError": "Error al cargar la configuración de almacenamiento existente"
     },
     "serviceIdentitySetup": {
@@ -21507,7 +21519,10 @@
           "dimensionNotCounted": "No contado",
           "dimensionNotCountedHint": "Este evaluador no tiene política de comparación en su Configuración de Puntuación, por lo que sus valores se informan pero nunca se juzgan como mejorados o empeorados — y no puede afectar el resultado. Dale una dirección y un umbral para que se tenga en cuenta.",
           "dimensionNoneCompared": "Nada comparado",
-          "dimensionNoneComparedHint": "Ninguna fila fue medida en ambos lados. Una fila que se ejecutó solo en un experimento no tiene de dónde partir, por lo que no cuenta para ninguna dirección."
+          "dimensionNoneComparedHint": "Ninguna fila fue medida en ambos lados. Una fila que se ejecutó solo en un experimento no tiene de dónde partir, por lo que no cuenta para ninguna dirección.",
+          "noHealthyThreshold": "Ninguna de estas puntuaciones tiene un umbral saludable, así que ninguna fila puede juzgarse como empeorada o mejorada.",
+          "noHealthyThresholdDescription": "Un umbral solo se aplica a las puntuaciones registradas con la versión de la configuración de puntuación que lo incluye. Después de definirlo, abre cada evaluador que la use, elige «Usar la última versión» y guarda; luego vuelve a ejecutar los experimentos.",
+          "noHealthyThresholdAction": "Definir un umbral saludable"
         },
         "rowDrawer": {
           "fallbackTitle": "Fila de comparación",
@@ -21705,7 +21720,7 @@
         "title": "Principales errores",
         "empty": "No hay errores en este intervalo",
         "loadFailed": "No se pudieron cargar los errores",
-        "noMessage": "Sin mensaje de error",
+        "failedSpan": "{span} falló (sin texto de error)",
         "columns": {
           "message": "Error",
           "where": "Dónde",
@@ -22791,6 +22806,8 @@
       "authConfigured": "configurada",
       "rangeLabel": "Rango:",
       "healthyLabel": "Saludable:",
+      "scoreConfigVersionOutdated": "Este evaluador registra la versión {current} de la configuración de puntuación. La más reciente es la versión {latest}.",
+      "useLatestScoreConfigVersion": "Usar la última versión",
       "typeLabel": "Tipo:",
       "promptVariablesLabel": "Variables en este prompt:",
       "identitySection": "Identidad",
@@ -22987,6 +23004,11 @@
         "degraded": "Degradado",
         "waitingForCredentials": "Esperando credenciales",
         "noRecentRuns": "Sin ejecuciones recientes",
+        "catchingUp": "Poniéndose al día",
+        "catchingUpDetail": "Poniéndose al día, evaluado hasta {time}",
+        "scoredUpTo": "Evaluado hasta {time}",
+        "schedulerError": "Error del programador",
+        "skipped": "Se omitieron los datos ingeridos desde {from} hasta {to}",
         "lastScored": "Última evaluación: {time}",
         "summary": "{errors} de {runs} ejecuciones fallaron en los últimos 15 minutos",
         "since": "Entró en este estado {time}",
@@ -23812,7 +23834,7 @@
     "environments": {
       "newButton": "Nuevo entorno",
       "capReached": "Una comprobación puede apuntar a {cap} entornos como máximo.",
-      "cardEmpty": "Aún no hay entornos. Créalos en Sintéticos → Variables.",
+      "cardEmpty": "Aún no hay entornos. Créalos en Sintéticos → Entornos y variables.",
       "cardLocked": "Seleccionado por un usuario con acceso. No puedes cambiarlo: la comprobación se sigue ejecutando allí.",
       "cardTitle": "Entornos",
       "checksCount": "Sin usar | {count} comprobación | {count} comprobaciones",
@@ -24023,7 +24045,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com o example.com:8443",
       "name": "Nombre",
-      "namePlaceholder": "Mi verificación de navegador",
+      "namePlaceholder": "Mi comprobación",
       "removeTag": "Eliminar etiqueta {tag}",
       "startingUrl": "URL de inicio",
       "startingUrlNotOpened": "No abierta: el primer paso navega.",
@@ -24031,6 +24053,7 @@
       "tagPlaceholder": "Agregar una etiqueta y presionar Enter",
       "tags": "Etiquetas",
       "title": "Detalles de la verificación",
+      "unboundVariables": "{names} no está definido en esta comprobación, sus entornos ni a nivel global, por lo que las ejecuciones lo usan tal cual. | {names} no están definidos en esta comprobación, sus entornos ni a nivel global, por lo que las ejecuciones los usan tal cual.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24820,8 @@
       "lastRun": "Última ejecución",
       "location": "Ubicación",
       "monitors": "Monitores",
+      "noResultsYet": "Aún no hay resultados",
+      "noResultsYetDesc": "Esta comprobación no tiene resultados almacenados. Los resultados aparecerán aquí cuando finalice una ejecución.",
       "noRunsInWindow": "No hay ejecuciones en este rango de tiempo",
       "noRunsInWindowDesc": "No se registraron ejecuciones en el rango de tiempo seleccionado. La verificación se ha ejecutado antes: vaya a la última ejecución.",
       "noRunsYet": "Aún no hay ejecuciones",
@@ -25145,6 +25170,13 @@
     "validation": {
       "locationsRequired": "Seleccione al menos una ubicación",
       "nameRequired": "El nombre es obligatorio",
+      "nameTooLong": "El nombre es demasiado largo. Usa un nombre más corto",
+      "targetUrlRequired": "La URL es obligatoria",
+      "hostRequired": "El host es obligatorio",
+      "hostInvalid": "Introduce un host o host:puerto, sin protocolo ni espacios",
+      "wholeNumberMin": "Introduce un número entero, {min} o más",
+      "portInvalid": "Introduce un puerto del 1 al {max}",
+      "usernameRequired": "El nombre de usuario es obligatorio",
       "startUrlHostMismatch": "Este test abre {host}, pero sus pasos navegan a {other}.",
       "stepIdReserved": "Este id de paso está reservado para la URL inicial de la ejecución",
       "locatorRequired": "Agrega al menos un localizador para que este paso sepa sobre qué elemento actuar.",
@@ -25377,6 +25409,11 @@
       "deleting": "Eliminando actualización...",
       "deleted": "Actualización eliminada",
       "deleteFailed": "Error al eliminar la actualización",
+      "resolve": "Resolver",
+      "resolveTitle": "¿Resolver esta actualización?",
+      "resolveBody": "La actualización de {name} dejará de estar activa y se mostrará como resuelta.",
+      "resolved": "Actualización resuelta",
+      "resolveFailed": "No se pudo resolver la actualización",
       "affects": "Afecta",
       "allComponents": "Todos los componentes",
       "componentsUnavailable": "Componentes que ya no están en esta página",
@@ -26819,6 +26856,9 @@
     "newAlert": "Nueva alerta",
     "overRolling": "sobre ventana móvil de {window}",
     "searchPlaceholder": "Buscar SLO o etiqueta, p. ej. team:payments",
+    "searchAllFoldersPlaceholder": "Buscar SLO o etiqueta en todas las carpetas",
+    "searchThisFolder": "Esta carpeta",
+    "searchAllFolders": "Todas las carpetas",
     "loadFailed": "No se pudieron cargar los SLOs",
     "requestFailed": "La solicitud falló ({code})",
     "saveFailed": "No se pudo guardar el SLO",
@@ -27140,10 +27180,7 @@
       "minutes": "{count} minuto | {count} minutos",
       "hours": "{count} hora | {count} horas",
       "days": "{count} día | {count} días"
-    },
-    "searchAllFoldersPlaceholder": "Buscar SLO o etiqueta en todas las carpetas",
-    "searchThisFolder": "Esta carpeta",
-    "searchAllFolders": "Todas las carpetas"
+    }
   },
   "solutionSwitcher": {
     "title": "Solución",
@@ -36571,19 +36608,19 @@
       "failedReason": "No se pudo probar: {reason}"
     },
     "shell": {
-      "aiDescription": "Descríbela; la revisas antes de guardarla",
-      "createWithAi": "Crear con IA",
+      "aiDescription": "Descríbelo con tus propias palabras y revísalo",
+      "createWithAi": "Crear con @:{'brand.autobot'}",
       "aiPrompt": "Crea una alerta que se dispare cuando",
-      "dialogTitle": "Iniciar una nueva alerta",
-      "libraryDescription": "Alertas predefinidas que coinciden con tus datos",
-      "formName": "El formulario",
-      "formDescription": "Créala paso a paso",
+      "dialogTitle": "Nueva alerta",
+      "libraryDescription": "Elige una alerta prediseñada",
+      "formName": "Crear desde cero",
+      "formDescription": "Elige tú mismo los datos y las condiciones",
       "anotherWay": "Empezar de otra forma",
       "resume": "Reanudar",
       "draftWaiting": "Tienes una alerta nueva sin guardar.",
       "draftWaitingSince": "Tienes una alerta nueva sin guardar de {date}.",
       "addSelected": "Añadir {count} alerta | Añadir {count} alertas",
-      "library": "Biblioteca"
+      "library": "Crear desde la biblioteca"
     },
     "library": {
       "detailApply": "Aplicar al formulario",

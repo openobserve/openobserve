@@ -27,6 +27,7 @@ import {
   formatSizeFromMB,
   addCommasToNumber,
   formatTimeWithSuffix,
+  formatTraceDuration,
   formatTierRule,
   formatDuration,
   durationFormatter,
@@ -476,6 +477,26 @@ describe("formatTimeWithSuffix", () => {
 
   it("formats microseconds >= 60_000_000 with 'm' suffix", () => {
     expect(formatTimeWithSuffix(120_000_000)).toBe("2.00m");
+  });
+});
+
+describe("formatTraceDuration", () => {
+  it("keeps the short format below a minute", () => {
+    for (const us of [0, 500, 1_500, 2_000_000, 59_000_000]) {
+      expect(formatTraceDuration(us)).toBe(formatTimeWithSuffix(us));
+    }
+  });
+
+  it("writes minutes and seconds from a minute up", () => {
+    expect(formatTraceDuration(60_000_000)).toBe("1 min");
+    expect(formatTraceDuration(75_000_000)).toBe("1 min 15 s");
+    expect(formatTraceDuration(299_980_000)).toBe("4 min 59 s");
+    expect(formatTraceDuration(3_720_000_000)).toBe("1 h 2 min");
+  });
+
+  it("never prints 60 seconds just under a minute", () => {
+    expect(formatTraceDuration(59_990_000)).toBe("59.99s");
+    expect(formatTraceDuration(59_996_000)).toBe("1 min");
   });
 });
 

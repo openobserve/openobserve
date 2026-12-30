@@ -220,6 +220,12 @@ describe("CreateProtocolCheck opened from AutoObserve", () => {
     routeState.query = { type: "http" };
     wrapper = mountPage();
     await flushPromises();
+    wrapper.findComponent('[data-test="synthetics-check-configure"]').vm.$emit("update:check", {
+      ...configured(wrapper),
+      name: "Plain check",
+      url: "https://app.test",
+      locations: ["us-east"],
+    });
     await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
     await flushPromises();
     expect(mocks.push).toHaveBeenCalledWith(expect.objectContaining({ name: "synthetics" }));

@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- One way to start in the starter menu: icon, name, one line on what it does, and where it leads. -->
+<!-- One way to start in the starter menu: icon, name, and one line on what it does. -->
 <template>
   <button
     type="button"
@@ -56,7 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
     <OIcon
       v-if="!locked"
-      :name="affordance === 'go' ? 'arrow-forward' : 'chevron-right'"
+      name="chevron-right"
       size="sm"
       class="text-text-secondary in-data-pointer-moved:group-hover:text-accent shrink-0"
     />
@@ -76,12 +76,10 @@ const props = withDefaults(
     description: I18nText;
     /** Quiet text before the arrow, e.g. how many match. */
     meta?: I18nText | null;
-    /** "open" opens a pane in place; "go" leaves for another screen. */
-    affordance?: "open" | "go";
     /** Set when the choice is locked: shown in place of the description, and clicks do nothing. */
     lockedReason?: I18nText;
   }>(),
-  { meta: null, affordance: "open", lockedReason: undefined },
+  { meta: null, lockedReason: undefined },
 );
 
 const emit = defineEmits<{ click: [] }>();

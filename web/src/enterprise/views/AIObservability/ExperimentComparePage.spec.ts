@@ -230,6 +230,8 @@ describe("ExperimentComparePage", () => {
         .get('[data-test="ai-experiment-compare-candidate-select"]')
         .attributes("data-options"),
     ).toBe("two,four");
+    // The pickers read names and datasets, so the list is asked for without its summaries.
+    expect(list).toHaveBeenCalledWith("acme");
   });
 
   it("renders the dataset badge through the real page header", async () => {

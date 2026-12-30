@@ -27,10 +27,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :subtitle="t('alerts.subtitle')"
       tabs-below
     >
-      <!-- The header names the GROUP the four tabs form — "Alerts" — not the
-           page; the active tab says which sibling you are on. Same title,
-           subtitle and icon on all four (PipelineSectionTabs makes the same
-           trade). -->
+      <!-- The header names the group ("Alerts"), not the page: the active tab says which sibling
+           you are on, so title, subtitle and icon match on all five. -->
       <template #header-tabs>
         <AlertSectionTabs />
       </template>
