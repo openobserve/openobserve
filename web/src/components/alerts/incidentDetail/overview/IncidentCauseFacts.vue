@@ -55,8 +55,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
         <OButton
           v-if="dimensions.length > SHOWN_DIMENSIONS"
-          variant="ghost-primary"
-          size="xs"
+          variant="link"
+          class="text-xs no-underline! enabled:hover:underline!"
           :aria-expanded="expanded"
           data-test="incident-fact-dimensions-more"
           @click="expanded = !expanded"

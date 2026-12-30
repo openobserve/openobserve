@@ -61,9 +61,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </IncidentFiringTimeline>
       <OButton
         v-if="lanes.length > SHOWN_LANES"
-        variant="ghost-primary"
-        size="xs"
-        class="mt-1"
+        variant="link"
+        class="mt-1 text-xs no-underline! enabled:hover:underline!"
         data-test="incident-overview-lanes-more"
         @click="expanded = !expanded"
         >{{

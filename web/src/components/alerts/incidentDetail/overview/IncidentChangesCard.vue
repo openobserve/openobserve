@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <li
           v-for="row in shown"
           :key="row.key"
-          class="col-span-full grid grid-cols-subgrid items-baseline py-1.5 text-sm @max-md:grid-cols-[max-content_1fr]"
+          class="col-span-full grid grid-cols-subgrid items-baseline gap-x-3 gap-y-1 py-1.5 text-sm @max-xl:grid-cols-[max-content_1fr]"
           data-test="incident-change"
         >
           <time class="text-text-secondary text-xs tabular-nums">{{
@@ -56,7 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               row.badge
             }}</OTag>
           </span>
-          <span class="text-text-body min-w-0 wrap-anywhere @max-md:col-span-full">
+          <span class="text-text-body min-w-0 wrap-anywhere @max-xl:col-span-full">
             {{ row.text }}
             <span
               v-if="row.object && !row.text.includes(row.object)"
@@ -80,9 +80,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </p>
       <OButton
         v-if="changes.rows.length > SHOWN_ROWS"
-        variant="ghost-primary"
-        size="xs"
-        class="self-start"
+        variant="link"
+        class="self-start text-xs no-underline! enabled:hover:underline!"
         data-test="incident-changes-more"
         @click="expanded = !expanded"
         >{{

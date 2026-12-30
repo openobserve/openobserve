@@ -20,22 +20,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OCardSection
       role="header"
       dense
-      class="bg-surface-subtle border-border-default min-h-9 flex-wrap gap-y-1 border-b py-1!"
+      class="bg-surface-subtle border-border-default min-h-9 items-start! border-b py-1!"
     >
-      <h2 class="text-text-heading text-sm font-semibold">{{ title }}</h2>
-      <slot name="title-extra" />
-      <span
-        v-if="note"
-        class="text-text-secondary min-w-0 text-xs"
-        data-test="incident-overview-card-note"
-        >{{ note }}</span
-      >
+      <div class="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5">
+        <h2 class="text-text-heading text-sm font-semibold">{{ title }}</h2>
+        <slot name="title-extra" />
+        <span
+          v-if="note"
+          class="text-text-secondary min-w-0 text-xs"
+          data-test="incident-overview-card-note"
+          >{{ note }}</span
+        >
+      </div>
       <OButton
         v-if="link"
         variant="ghost-primary"
         size="xs"
         icon-right="chevron-right"
-        class="ms-auto"
+        class="shrink-0"
         data-test="incident-overview-card-link"
         @click="$emit('link')"
         >{{ link }}</OButton

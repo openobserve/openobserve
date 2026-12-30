@@ -100,9 +100,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <template v-if="entry.steps?.length">
       <OButton
-        variant="ghost-primary"
-        size="xs"
-        class="mt-1"
+        variant="link"
+        class="mt-1 text-xs no-underline! enabled:hover:underline!"
         :icon-right="stepsOpen ? 'expand-less' : 'expand-more'"
         :aria-expanded="stepsOpen"
         :aria-controls="stepsId"
