@@ -18,8 +18,6 @@ const CONDITIONAL_HEADER_CONTROLS = [
   'menu-link-ai-locked',
 ];
 
-export const GATE_STATES = ['locked', 'off'];
-
 export const LIST_PAGES = [
   { name: 'alerts', path: '/alerts', action: '[data-test="alert-list-add-alert-btn"]' },
   { name: 'dashboards', path: '/dashboards', action: '[data-test="dashboard-new"]' },
@@ -30,6 +28,7 @@ export const LIST_PAGES = [
 export const VIEWPORTS = {
   phone: { width: 360, height: 800 },
   tablet: { width: 768, height: 900 },
+  midWidth: { width: 1100, height: 800 },
   laptop: { width: 1280, height: 800 },
   landscape: { width: 800, height: 360 },
 };
@@ -37,8 +36,9 @@ export const VIEWPORTS = {
 export class ResponsiveLayoutPage {
   constructor(page) {
     this.page = page;
-    this.header = page.locator('header').first();
-    this.pageTitle = page.locator('h1:visible').first();
+    this.header = page.locator('header.o2-app-header');
+    this.pageTitle = page.getByRole('heading', { level: 1 }).first();
+    this.mobileNavToggle = page.locator('[data-test="header-mobile-nav-toggle"]');
     this.assistantButton = page.locator('[data-test="menu-link-ai-item"]').first();
     this.assistantGate = page
       .locator(
@@ -117,12 +117,28 @@ export class ResponsiveLayoutPage {
   }
 
   async headerControlBoxes() {
-    const boxes = {};
-    for (const name of await this.headerControlNames()) {
-      await expect(this.headerControl(name), `${name} is rendered`).toBeVisible();
-      boxes[name] = await this.headerControl(name).boundingBox();
-    }
-    return boxes;
+    const names = await this.headerControlNames();
+    for (const name of names) await expect(this.headerControl(name), `${name} is rendered`).toBeVisible();
+    const read = async () => {
+      const boxes = {};
+      for (const name of names) boxes[name] = await this.headerControl(name).boundingBox();
+      return boxes;
+    };
+    // Controls reflow for a moment after a resize, so measure only once every box has stopped moving.
+    let prev = '';
+    let same = 0;
+    await expect
+      .poll(
+        async () => {
+          const cur = JSON.stringify(await read());
+          same = cur === prev ? same + 1 : 0;
+          prev = cur;
+          return same >= 4;
+        },
+        { intervals: [100], timeout: 10000 },
+      )
+      .toBe(true);
+    return JSON.parse(prev);
   }
 
   // Returns the pairs of header controls whose boxes intersect by more than the tolerance.
@@ -150,9 +166,17 @@ export class ResponsiveLayoutPage {
     return out;
   }
 
-  async headerFitsInViewport() {
-    const box = await this.header.boundingBox();
-    return box.x >= -TOLERANCE && box.x + box.width <= this.viewportSize().width + TOLERANCE;
+  // True when the page scrolls sideways, which means something is wider than the window.
+  async pageOverflowsHorizontally() {
+    return this.page.evaluate(
+      (tolerance) => document.documentElement.scrollWidth > window.innerWidth + tolerance,
+      TOLERANCE,
+    );
+  }
+
+  // The toggle is the phone's main nav; from the md breakpoint (768px) up it stays in the DOM but is hidden.
+  async mobileNavToggleReachable() {
+    return (await this.mobileNavToggle.isVisible()) && (await this.isInsideViewport(this.mobileNavToggle));
   }
 
   // True when the heading's text is clipped by ellipsis or overflow instead of wrapping.
@@ -173,6 +197,13 @@ export class ResponsiveLayoutPage {
     return (await action.isVisible()) && (await this.isInsideViewport(action));
   }
 
+  // Forces the locked state: an entitled build reads this answer, so the gate shows without depending on the license.
+  async stubAssistantLocked() {
+    await this.page.route('**/api/*/ai/capabilities', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ gate: 'off_for_org', can_chat: false }) }),
+    );
+  }
+
   // Returns null when the build renders no assistant button, so the caller can skip instead of timing out.
   async assistantStateAfterLoad(path) {
     await this.page.goto(this.url(path), { waitUntil: 'domcontentloaded' });
@@ -180,12 +211,6 @@ export class ResponsiveLayoutPage {
     await expect(this.page.locator('[data-test="assistant-header-skeleton"]')).toHaveCount(0);
     if ((await this.assistantButton.count()) === 0) return null;
     return this.assistantButton.getAttribute('data-state');
-  }
-
-  // `off` only opens a gate when the capability source says so; otherwise the click opens the chat.
-  async gateOpensOnClick() {
-    await this.assistantButton.click();
-    return this.assistantGate.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
   }
 
   async openAssistantGate() {

@@ -2,11 +2,12 @@
 
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
-const { ResponsiveLayoutPage, VIEWPORTS, LIST_PAGES, GATE_STATES } = require('../../pages/generalPages/responsiveLayoutPage.js');
+const { ResponsiveLayoutPage, VIEWPORTS, LIST_PAGES } = require('../../pages/generalPages/responsiveLayoutPage.js');
 
-const WIDTHS = ['phone', 'tablet', 'laptop'];
+const WIDTHS = ['phone', 'tablet', 'midWidth', 'laptop'];
+const TAGS = ['@responsiveLayout', '@generalPages', '@all', '@P2'];
 
-test.describe('responsive layout', () => {
+test.describe('responsive layout', { tag: TAGS }, () => {
   let layout;
 
   test.beforeEach(async ({ page }, testInfo) => {
@@ -14,13 +15,15 @@ test.describe('responsive layout', () => {
     layout = new ResponsiveLayoutPage(page);
   });
 
-  test('the app header keeps every control on screen and apart at phone, tablet and laptop widths', async () => {
+  test('the app header keeps every control on screen and apart at phone, tablet, 1100px and laptop widths', async () => {
     for (const size of WIDTHS) {
       await layout.setViewport(VIEWPORTS[size]);
       await layout.open('/alerts', layout.pageTitle);
-      expect(await layout.headerFitsInViewport(), `${size}: header box inside the viewport`).toBe(true);
+      expect(await layout.pageOverflowsHorizontally(), `${size}: page scrolls sideways`).toBe(false);
       expect(await layout.headerControlsOutsideViewport(), `${size}: header controls off screen`).toEqual([]);
       expect(await layout.overlappingHeaderControls(), `${size}: header controls overlapping`).toEqual([]);
+      if (size === 'phone') expect(await layout.mobileNavToggleReachable(), 'phone: nav toggle reachable').toBe(true);
+      else await expect(layout.mobileNavToggle, `${size}: nav toggle hidden from 768px up`).toBeHidden();
     }
   });
 
@@ -55,11 +58,11 @@ test.describe('responsive layout', () => {
     await layout.cancelAddDashboard();
   });
 
-  test('the assistant gate surface stays on screen at phone, tablet and laptop widths', async () => {
+  test('the assistant gate surface stays on screen at phone, tablet, 1100px and laptop widths', async () => {
     await layout.setViewport(VIEWPORTS.laptop);
-    // An entitled, configured build opens the chat instead of a gate, and some builds render no button at all.
-    test.skip(!GATE_STATES.includes(await layout.assistantStateAfterLoad('/alerts')), 'assistant is not gated on this build');
-    test.skip(!(await layout.gateOpensOnClick()), 'the assistant opens the chat, not a gate, on this build');
+    await layout.stubAssistantLocked();
+    // OSS renders no assistant button, so the stub has nothing to lock there.
+    test.skip((await layout.assistantStateAfterLoad('/alerts')) !== 'locked', 'this build renders no locked assistant button');
 
     for (const size of WIDTHS) {
       await layout.setViewport(VIEWPORTS[size]);
