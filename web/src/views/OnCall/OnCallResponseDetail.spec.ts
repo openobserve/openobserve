@@ -195,7 +195,7 @@ const stubs = {
   },
   OnCallDeliveryLedger: {
     name: "OnCallDeliveryLedger",
-    props: ["records", "total", "loading", "events", "teamNames", "upToDate"],
+    props: ["records", "total", "loading", "events"],
     template: "<div />",
   },
   OnCallReachAlarm: {

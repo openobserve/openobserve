@@ -948,7 +948,7 @@ mod tests {
             &[],
             77,
         ));
-        assert_eq!(event.devices, vec![pushed("d_1", "delivered")]);
+        assert_eq!(event.devices, vec![reported("d_1", "delivered", 100_000_000)]);
         assert_eq!(event.body, "Delivered to Pixel 8, 5 s after sending");
     }
 
