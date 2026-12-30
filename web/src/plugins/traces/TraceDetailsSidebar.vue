@@ -116,6 +116,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             scope="span"
             :queues="spanQueues"
             :loading="spanQueuesLoading"
+            :disabled="addingSpanToQueue"
             :label="t('traces.traceDetailsSidebar.addSpanToQueue')"
             data-test="trace-details-sidebar-queue-span-btn"
             @open="loadSpanQueues"
@@ -1279,6 +1280,7 @@ export default defineComponent({
     const {
       queues: spanQueues,
       loading: spanQueuesLoading,
+      submitting: addingSpanToQueue,
       loadQueues: loadSpanQueues,
       enqueue: enqueueSpan,
     } = useEnqueueTarget(() => ({
@@ -2995,6 +2997,7 @@ export default defineComponent({
       onScoreAnnotated,
       spanQueues,
       spanQueuesLoading,
+      addingSpanToQueue,
       loadSpanQueues,
       enqueueSpan,
       spanAnnotateOpen,

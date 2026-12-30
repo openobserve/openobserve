@@ -91,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :queues="queues"
               :loading="queuesLoading"
               :busy="addingId === BULK"
+              :disabled="addingId !== null"
               variant="primary"
               :label="
                 t('aiObservability.discovery.addSelectedToQueue', { count: selectedRows.length })
@@ -258,6 +259,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :queues="queues"
             :loading="queuesLoading"
             :busy="addingId === row.targetId"
+            :disabled="addingId !== null"
             :label="t('aiObservability.discovery.addToQueueShort')"
             :data-test="`ai-discovery-add-${row.targetId}`"
             @open="loadQueues"
@@ -317,6 +319,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :queues="queues"
               :loading="queuesLoading"
               :busy="addingId === drawerRow.targetId"
+              :disabled="addingId !== null"
               variant="outline"
               size="xs"
               :label="t('aiObservability.discovery.addToQueueShort')"
@@ -405,13 +408,16 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import llmDiscoveryService, {
   DISCOVERY_MAX_PAGE_SIZE,
+  type BatchEnqueueResult,
   type DiscoveryQueueStatus,
   type DiscoveryScope,
   type DiscoveryScopeTotals,
   type LlmDiscoveryItem,
   type LlmDiscoveryIssue,
 } from "@/services/llm-discovery.service";
+import { useQueryClient } from "@tanstack/vue-query";
 import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
+import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 import { splitDuration } from "@/plugins/traces/llmInsightsDashboard.utils";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -424,6 +430,7 @@ import type { AiDrawerTrace } from "@/plugins/traces/AiTraceDrawer.types";
 defineOptions({ name: "AIDiscoveryPage" });
 
 const { t } = useI18nTyped();
+const queryClient = useQueryClient();
 const store = useStore();
 // Enqueue follows the eval engine like every other eval entry: hidden where it is off, locked on OSS.
 const evalsEnabled = computed(() => !hidesOnlineEvalEntries(store.state.zoConfig));
@@ -742,7 +749,7 @@ function durationLabel(row: LlmDiscoveryItem) {
 let seq = 0;
 let inflight: AbortController | null = null;
 
-async function fetchItems() {
+async function fetchItems(keepSelected: () => string[] = () => []) {
   if (!orgId.value) return;
   const mine = ++seq;
   inflight?.abort();
@@ -763,7 +770,8 @@ async function fetchItems() {
     items.value = res.items;
     total.value = res.total;
     scopeTotals.value = res.scopeTotals;
-    selectedIds.value = [];
+    const kept = new Set(keepSelected());
+    selectedIds.value = res.items.map((item) => item.targetId).filter((id) => kept.has(id));
     lastRunAt.value = Date.now();
   } catch {
     if (mine !== seq) return;
@@ -800,6 +808,10 @@ function reload() {
 
 function onScopeChange(value: unknown) {
   scope.value = value as DiscoveryScope;
+  // An ID of the old scope can name another object in the new one, so neither the old picks
+  // nor the old rows, which Select all would still take, may outlive the change.
+  selectedIds.value = [];
+  items.value = [];
   try {
     localStorage.setItem(LS_DISCOVERY_SCOPE_KEY, scope.value);
   } catch {
@@ -976,6 +988,35 @@ const BULK = "__bulk__";
 const queues = ref<LlmQueue[]>([]);
 const queuesLoading = ref(false);
 const addingId = ref<string | null>(null);
+let isUnmounted = false;
+
+function addedMessage(queue: LlmQueue, result: BatchEnqueueResult) {
+  const { enqueued, skipped, errors } = result;
+  if (errors.length) {
+    return t("aiObservability.discovery.addPartial", {
+      enqueued,
+      skipped,
+      failed: errors.length,
+      queue: queue.name,
+    });
+  }
+  if (!skipped) return t("aiObservability.discovery.addSuccess", { queue: queue.name });
+  if (enqueued) {
+    return t("aiObservability.discovery.addSuccessWithSkipped", {
+      enqueued,
+      skipped,
+      queue: queue.name,
+    });
+  }
+  return skipped === 1
+    ? t("aiObservability.traceActions.annotate.alreadyQueued", { queue: queue.name })
+    : t("aiObservability.discovery.addAlreadyQueued", { count: skipped, queue: queue.name });
+}
+
+function addedVariant({ enqueued, errors }: BatchEnqueueResult) {
+  if (errors.length) return "error";
+  return enqueued ? "success" : "info";
+}
 
 async function loadQueues() {
   if (queues.value.length || queuesLoading.value || !orgId.value) return;
@@ -990,13 +1031,22 @@ async function loadQueues() {
 }
 
 async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
-  if (!rows.length || !orgId.value) return;
+  const org = orgId.value;
+  if (!rows.length || !org || addingId.value !== null) return;
+  const addedScope = scope.value;
   addingId.value = rows.length === 1 ? rows[0].targetId : BULK;
   try {
-    await llmDiscoveryService.addToQueue(orgId.value, queue.id, rows);
+    const result = await llmDiscoveryService.addToQueue(org, queue.id, rows);
+    if (result.enqueued > 0) {
+      void queryClient.invalidateQueries({ queryKey: llmQueueKeys.all(org) });
+    }
+    if (result.errors.length === rows.length) {
+      toast({ variant: "error", message: t("aiObservability.discovery.addError") });
+      return;
+    }
     toast({
-      variant: "success",
-      message: t("aiObservability.discovery.addSuccess", { queue: queue.name }),
+      variant: addedVariant(result),
+      message: addedMessage(queue, result),
       action: {
         label: t("aiObservability.discovery.openQueue"),
         handler: () =>
@@ -1007,7 +1057,14 @@ async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
           }),
       },
     });
-    await fetchItems();
+    if (isUnmounted || orgId.value !== org) return;
+    const failed = new Set(result.errors.map(({ index }) => index));
+    const done = new Set(rows.flatMap((row, i) => (failed.has(i) ? [] : row.targetId)));
+    // The user may have picked other rows meanwhile, so only the finished ones are dropped.
+    // A scope change cleared the selection, so what is selected now was picked in the new scope.
+    await fetchItems(() =>
+      selectedIds.value.filter((id) => scope.value !== addedScope || !done.has(id)),
+    );
   } catch {
     toast({ variant: "error", message: t("aiObservability.discovery.addError") });
   } finally {
@@ -1015,8 +1072,9 @@ async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
   }
 }
 
-onMounted(fetchItems);
+onMounted(() => fetchItems());
 onBeforeUnmount(() => {
+  isUnmounted = true;
   cancel();
   cancelEvaluatorQueries();
 });

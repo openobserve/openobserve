@@ -22,7 +22,7 @@ use super::*;
 
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
-const GATED: [(&str, &str, &str); 59] = [
+const GATED: [(&str, &str, &str); 60] = [
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
     ("GET", "/{org_id}/{stream_name}/traces/{trace_id}/details", "traces::details::get_trace_details"),
     ("GET", "/{org_id}/prometheus/api/v1/label/{label_name}/values", "promql::label_values"),
@@ -71,6 +71,7 @@ const GATED: [(&str, &str, &str); 59] = [
     ("POST", "/{org_id}/traces/agent_signals/compare", "traces::compare_agent_versions"),
     ("POST", "/{org_id}/streams/{stream_name}/patterns/extract", "patterns::extract_patterns"),
     ("POST", "/{org_id}/annotation_queues/{queue_id}/items", "annotation_queues::enqueue_annotation_queue_item"),
+    ("POST", "/{org_id}/annotation_queues/{queue_id}/items/batch", "annotation_queues::enqueue_annotation_queue_items_batch"),
     ("GET", "/{org_id}/annotation_queues/{queue_id}/items/{queue_item_id}", "annotation_queues::get_annotation_queue_item"),
     ("GET", "/{org_id}/annotation_queues/{queue_id}/items/{queue_item_id}/reviews", "annotation_queues::list_annotation_queue_item_reviews"),
     ("POST", "/{org_id}/annotation_queues/{queue_id}/items/{queue_item_id}/push_to_dataset", "datasets::push_annotation_queue_item_to_dataset"),
