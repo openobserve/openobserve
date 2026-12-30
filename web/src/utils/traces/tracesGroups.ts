@@ -78,12 +78,14 @@ export function isTextType(dataType: unknown): boolean {
   return TEXT_TYPES.has(String(dataType));
 }
 
-/** Only the server's own columns are left out; IDs and times are the user's data, so they stay. */
+/** Leaves out the server's own columns and fields stored only in _all, whose own column reads empty. */
 export function isGroupableField(
   name: string,
   config: { timestamp_column?: string; all_fields_name?: string } | undefined,
+  fieldsInAll: Record<string, string> = {},
 ): boolean {
   return (
+    !Object.prototype.hasOwnProperty.call(fieldsInAll, name) &&
     name !== config?.timestamp_column &&
     name !== config?.all_fields_name &&
     !name.startsWith("_o2_") &&

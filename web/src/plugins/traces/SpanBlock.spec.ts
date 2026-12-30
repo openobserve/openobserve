@@ -391,19 +391,14 @@ describe("SpanBlock", () => {
 
   // ─── New tests covering functionality added after Dec 05 2025 ───────────────
 
-  describe("formatTimeWithSuffix usage for duration display", () => {
-    it("should render duration using formatTimeWithSuffix (not raw durationMs)", () => {
-      // The source uses formatTimeWithSuffix(span.durationUs) — not durationMs.toFixed()
-      const durationEl = wrapper.find('[data-test="span-block-duration"]');
-      expect(durationEl.exists()).toBe(true);
-      // The text must be non-empty (formatted value); it should NOT equal the old
-      // durationMs format like "321.37ms" verbatim when durationUs has microseconds
-      expect(durationEl.text().trim()).not.toBe("");
-    });
-
-    it("should expose formatTimeWithSuffix from setup", () => {
-      expect(wrapper.vm.formatTimeWithSuffix).toBeDefined();
-      expect(typeof wrapper.vm.formatTimeWithSuffix).toBe("function");
+  describe("formatTraceDuration usage for duration display", () => {
+    it.each([
+      [321_372, "321.37ms"],
+      [300_000_000, "5 min"],
+      [299_980_000, "4 min 59 s"],
+    ])("shows a span of %i µs as %s", async (durationUs, text) => {
+      await wrapper.setProps({ span: { ...mockSpan, durationUs, durationMs: durationUs / 1000 } });
+      expect(wrapper.find('[data-test="span-block-duration"]').text()).toBe(text);
     });
   });
 

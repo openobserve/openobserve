@@ -1220,6 +1220,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("traces.fetchingTrace") }}
       </div>
     </div>
+    <OEmptyState
+      v-else-if="loadFailure === 'not-found'"
+      class="min-h-0 flex-1"
+      size="hero"
+      heading-tag="h1"
+      illustration="trace"
+      :title="t('traces.traceNotFoundState.title')"
+      :description="t('traces.traceNotFoundState.description', { traceId: effectiveTraceId })"
+      :action-label="t('traces.backToTraces')"
+      action-id="back-to-traces"
+      data-test="trace-details-not-found"
+      @action="backToSearch"
+    />
+    <OEmptyState
+      v-else-if="loadFailure === 'error'"
+      class="min-h-0 flex-1"
+      size="hero"
+      heading-tag="h1"
+      illustration="broken-panel"
+      variant="error"
+      :title="t('traces.traceLoadErrorState.title')"
+      :description="t('traces.traceLoadErrorState.description', { traceId: effectiveTraceId })"
+      :action-label="t('common.retry')"
+      action-id="retry"
+      :secondary-action-label="t('traces.backToTraces')"
+      secondary-action-id="back-to-traces"
+      data-test="trace-details-load-error"
+      @action="loadRouteTrace"
+      @secondary-action="backToSearch"
+    />
     <div
       v-else-if="licenseLockedView"
       class="flex min-h-0 flex-1 flex-col"
@@ -1306,6 +1336,7 @@ import {
 } from "vue";
 import { cloneDeep } from "lodash-es";
 import type { ButtonSize } from "@/lib/core/Button/OButton.types";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -1326,7 +1357,8 @@ import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { createTracesContextProvider } from "@/composables/contextProviders/tracesContextProvider";
 import { contextRegistry } from "@/composables/contextProviders";
-import { formatTimeWithSuffix, b64EncodeUnicode, formatLargeNumber } from "@/utils/zincutils";
+import { b64EncodeUnicode, formatLargeNumber } from "@/utils/zincutils";
+import { formatTraceDuration } from "@/utils/formatters";
 import {
   MAX_NETWORK_NODE_SYMBOL_SIZE,
   convertServiceGraphToNetwork,
@@ -1367,7 +1399,8 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useStreams from "@/composables/useStreams";
 import useRumSpanBuilder, { hasDanglingParent } from "@/composables/rum/useRumSpanBuilder";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { useRouter } from "vue-router";
+import { useRouter, type LocationQueryRaw } from "vue-router";
+import { isLeavingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
 import searchService from "@/services/search";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
@@ -1551,6 +1584,8 @@ function loadTraceGraphView(): TraceGraphView {
   }
 }
 
+type TraceLoadFailure = "not-found" | "error";
+
 export default defineComponent({
   name: "TraceDetails",
   props: {
@@ -1675,6 +1710,7 @@ export default defineComponent({
   },
   components: {
     AssistantSpark,
+    OEmptyState,
     ShareButton,
     OPageHeader,
     FeatureLockExempt,
@@ -1960,6 +1996,7 @@ export default defineComponent({
     const filteredStreamOptions = ref<string[]>([]);
 
     const router = useRouter();
+    trackPendingNavigation(router);
     const openLinksInNewTab = toRef(props, "openLinksInNewTab");
     provideTraceLinksInNewTab(openLinksInNewTab);
     const navigate = traceNavigator(router, () => openLinksInNewTab.value);
@@ -2010,6 +2047,7 @@ export default defineComponent({
       areFiltersAdded.value = false;
       const query: any = cloneDeep(router.currentRoute.value.query);
       delete query.trace_id;
+      delete query.span_id;
       if (searchObj.data.datetime.type === "relative") {
         query.period = searchObj.data.datetime.relativeTimePeriod;
       } else {
@@ -2608,10 +2646,16 @@ export default defineComponent({
     };
     // Watch for changes in searchQuery
 
-    onBeforeMount(async () => {
+    const loadRouteTrace = () => {
       resetTraceDetails();
       setupTraceDetails();
-    });
+      if (props.mode === "embedded") return;
+      // Before the spans arrive, so the address keeps its span until they are checked for it.
+      const spanId = router.currentRoute.value.query.span_id;
+      if (spanId) updateSelectedSpan(spanId as string);
+    };
+
+    onBeforeMount(loadRouteTrace);
 
     watch(
       () => router.currentRoute.value.name,
@@ -2624,15 +2668,17 @@ export default defineComponent({
       },
     );
 
-    // A span link, Back and Forward change the URL's trace without remounting this page.
+    // A span link, Back and Forward change the URL's trace or span without remounting this page.
     watch(
-      () => router.currentRoute.value.query.trace_id,
-      (newTraceId) => {
+      () => {
+        const { trace_id, span_id } = router.currentRoute.value.query;
+        return [trace_id, span_id] as [string | undefined, string | undefined];
+      },
+      ([traceId, spanId], [previousTraceId]) => {
         const route = router.currentRoute.value;
-        if (props.mode !== "standalone" || route.name !== "traceDetails" || !newTraceId) return;
-        resetTraceDetails();
-        setupTraceDetails();
-        if (route.query.span_id) updateSelectedSpan(route.query.span_id as string);
+        if (props.mode !== "standalone" || route.name !== "traceDetails" || !traceId) return;
+        if (traceId !== previousTraceId) loadRouteTrace();
+        else followRouteSpan(spanId);
       },
     );
 
@@ -2772,8 +2818,11 @@ export default defineComponent({
       }, 300);
     };
 
+    const loadFailure = ref<TraceLoadFailure | null>(null);
+
     const resetTraceDetails = () => {
       resetPaging();
+      loadFailure.value = null;
       searchObj.data.traceDetails.showSpanDetails = false;
       searchObj.data.traceDetails.selectedSpanId = "";
       // Selection is being cleared — cancel any live scroll targeting it.
@@ -2883,11 +2932,7 @@ export default defineComponent({
       const keyFields: KeyFieldsConfig = await loadKeyFields();
       serviceDetectionConfig.value = keyFields["traces"]?.service_detection ?? null;
 
-      const params = router.currentRoute.value.query;
-      const initialSpanId = props.mode === "embedded" ? props.spanIdProp : params.span_id;
-      if (initialSpanId) {
-        updateSelectedSpan(initialSpanId as string);
-      }
+      if (props.mode === "embedded" && props.spanIdProp) updateSelectedSpan(props.spanIdProp);
       nextTick(() => {
         updateHeight();
       });
@@ -3019,19 +3064,40 @@ export default defineComponent({
       hoveredSpanId.value = "";
     };
 
-    /**
-     * Update the query parameters in the URL
-     * @param newParams - object containing new parameters
-     */
+    // A second write cancels one still in flight, so it starts from that one's query.
+    let pendingUrlQuery: LocationQueryRaw | null = null;
+    const urlQuery = (): LocationQueryRaw => pendingUrlQuery ?? router.currentRoute.value.query;
+
     const updateUrlQueryParams = (newParams: any) => {
       // Embedded on another page (an AI Observability drawer): its URL is not ours.
       if (props.mode === "embedded") return;
-      router.replace({
-        query: {
-          ...router.currentRoute.value.query, // keep existing params
-          ...newParams, // overwrite with new ones
-        },
+      const query = { ...urlQuery(), ...newParams };
+      pendingUrlQuery = query;
+      void Promise.resolve(router.replace({ query })).finally(() => {
+        if (pendingUrlQuery === query) pendingUrlQuery = null;
       });
+    };
+
+    const syncSpanToUrl = () => {
+      const onPage = router.currentRoute.value.name === "traceDetails";
+      // An empty span list is a load in progress, when the linked span is not known yet.
+      if (!onPage || isLeavingRoute("traceDetails") || !spanList.value?.length) return;
+      const linked = urlQuery().span_id as string | undefined;
+      const selected = isSidebarOpen.value ? selectedSpanId.value : undefined;
+      const open = selected && spanMap.value[selected] ? selected : undefined;
+      if (open === linked) return;
+      // A later page can still bring the linked span.
+      const mayStillArrive = hasMoreSpans.value || isLoadingMoreSpans.value;
+      if (!open && linked && mayStillArrive && !spanMap.value[linked]) return;
+      updateUrlQueryParams({ span_id: open });
+    };
+
+    // Runs after our own writes too, where the address already names the open span.
+    const followRouteSpan = (spanId: string | undefined) => {
+      const open = isSidebarOpen.value ? selectedSpanId.value : undefined;
+      const selectable = !spanList.value?.length || spanMap.value[spanId ?? ""];
+      if (spanId && spanId !== open && selectable) updateSelectedSpan(spanId);
+      else syncSpanToUrl();
     };
 
     const { fetchRumEventsForTrace, formatRumEventsAsSpans } = useRumSpanBuilder(
@@ -3053,6 +3119,9 @@ export default defineComponent({
     onBeforeUnmount(() => {
       loadGeneration++;
     });
+    if (props.mode === "standalone") {
+      watch([isSidebarOpen, selectedSpanId, spanList, isLoadingMoreSpans], syncSpanToUrl);
+    }
     let pagedTrace: any = null;
     let nativeSpans: any[] = [];
     let rumSpans: any[] = [];
@@ -3142,7 +3211,8 @@ export default defineComponent({
         const traceRes = await fetchSpanPage(data, null);
         if (generation !== loadGeneration) return;
         if (!traceRes.data?.hits?.length) {
-          showTraceDetailsError();
+          // A partial answer may have missed the spans, so it cannot say the trace is not there.
+          showTraceDetailsError(traceRes.data?.is_partial ? "error" : "not-found");
           return;
         }
 
@@ -3161,18 +3231,29 @@ export default defineComponent({
         analytics.track("trace_details_loaded", { mode: props.mode });
       } catch (error) {
         if (generation !== loadGeneration) return;
-        // The top bar explains a license denial; redirecting would leave the locked page.
+        // The top bar explains a license denial.
         if (licenseDeniedFeatures(error) !== null) return;
         // A 401 is the expired session the global handler is already logging the user out of.
         if ((error as { response?: { status?: number } })?.response?.status !== 401) {
           console.error("Error fetching trace details:", error);
         }
-        showTraceDetailsError();
+        showTraceDetailsError("error");
       } finally {
         if (generation === loadGeneration) {
           searchObj.data.traceDetails.isLoadingTraceDetails = false;
         }
       }
+    };
+
+    const showSpanNotFound = (spanId: string) =>
+      showErrorNotification(t("traces.traceDetails.spanNotFound", { spanId }));
+
+    // A linked span can sit on a later page than the first.
+    const openLinkedSpan = () => {
+      const linked = props.mode === "standalone" ? (urlQuery().span_id as string) : undefined;
+      if (!linked || selectedSpanId.value) return;
+      if (spanMap.value[linked]) updateSelectedSpan(linked);
+      else if (!hasMoreSpans.value) showSpanNotFound(linked);
     };
 
     const loadMoreSpans = async () => {
@@ -3190,6 +3271,7 @@ export default defineComponent({
         updateSelectedTrace(trace.trace_id, spanList.value);
         updateSelectedServices();
         buildTracesTree();
+        openLinkedSpan();
       } catch (error) {
         if (generation !== loadGeneration) return;
         console.error("Error loading more trace spans:", error);
@@ -3225,24 +3307,22 @@ export default defineComponent({
       fallback: () => {
         const query = cloneDeep(router.currentRoute.value.query);
         delete query.trace_id;
+        delete query.span_id;
         return { name: "traces", query };
       },
     });
 
-    const showTraceDetailsError = () => {
-      if (props.mode === "embedded") {
-        // The host page stays put; the notice is enough.
-        showErrorNotification(
-          t("traces.traceDetails.traceNotFound", { traceId: effectiveTraceId.value }),
-        );
+    const showTraceDetailsError = (failure: TraceLoadFailure) => {
+      if (props.mode === "standalone") {
+        loadFailure.value = failure;
         return;
       }
+      // The host page stays put; the notice is enough.
       showErrorNotification(
-        t("traces.traceDetails.traceNotFound", {
-          traceId: router.currentRoute.value.query.trace_id,
-        }),
+        failure === "not-found"
+          ? t("traces.traceDetails.traceNotFound", { traceId: effectiveTraceId.value })
+          : t("traces.traceLoadErrorState.title"),
       );
-      backToSearch();
     };
 
     const calculateTracePosition = () => {
@@ -3260,7 +3340,7 @@ export default defineComponent({
       for (let i = 0; i <= 4; i++) {
         tics.push({
           value: Number(time.toFixed(2)),
-          label: raw(formatTimeWithSuffix(time * 1000)),
+          label: raw(formatTraceDuration(time * 1000)),
           // eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel offset that pulls the first tick onto the axis line; scaling it with text would misalign it
           left: i === 0 ? "-1px" : `${25 * i}%`,
         });
@@ -3344,7 +3424,7 @@ export default defineComponent({
         console.warn(
           "buildTracesTree: no root spans found — trace may have missing or malformed span IDs",
         );
-        showTraceDetailsError();
+        showTraceDetailsError("error");
         return;
       }
 
@@ -3382,11 +3462,10 @@ export default defineComponent({
       // when arriving from spans search mode with a span_id in the URL).
       if (selectedSpanId.value) {
         if (!spanMap.value[selectedSpanId.value]) {
-          showErrorNotification(
-            t("traces.traceDetails.spanNotFound", {
-              spanId: selectedSpanId.value,
-            }),
-          );
+          // On the full page a later page can still bring it; openLinkedSpan reports it if none does.
+          if (props.mode === "embedded" || !hasMoreSpans.value) {
+            showSpanNotFound(selectedSpanId.value);
+          }
           searchObj.data.traceDetails.selectedSpanId = "";
           searchObj.data.traceDetails.showSpanDetails = false;
         } else {
@@ -4037,6 +4116,7 @@ export default defineComponent({
     const { goBack: backToTracesList } = useSmartBack(() => {
       const query = cloneDeep(router.currentRoute.value.query);
       delete query.trace_id;
+      delete query.span_id;
 
       if (searchObj.data.datetime.type === "relative") {
         query.period = searchObj.data.datetime.relativeTimePeriod;
@@ -4137,6 +4217,9 @@ export default defineComponent({
       onUnhoverSpan,
       spanMap,
       closeSidebar,
+      loadFailure,
+      loadRouteTrace,
+      backToSearch,
       toggleSpanCollapse,
       spanPositionList,
       spanNavAnnouncement,

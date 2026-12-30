@@ -27,6 +27,7 @@ import SetupCardRenderer from "./SetupCardRenderer.vue";
 import { iconRegistry } from "@/lib/core/Icon/OIcon.icons";
 import { SETUP_STEPS_HOST } from "./stepsHost";
 import { SETUP_CARD_ONBOARDING, type RichCardContent, type SetupCardPresets } from "./types";
+import rendererSource from "./SetupCardRenderer.vue?raw";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -554,7 +555,10 @@ describe("SetupCardRenderer — first-event bar, detected emit & showOnDetect ac
     expect(wrapper.find('[data-test="ai-fix-code"]').exists()).toBe(false);
     bar(wrapper).vm.$emit("state", "no-requests");
     await flushPromises();
-    expect(wrapper.find('[data-test="ai-fix-code"]').exists()).toBe(true);
+    const fixCode = wrapper
+      .findAllComponents(OCodeBlock)
+      .find((block) => block.props("dataTest") === "ai-fix-code");
+    expect(fixCode?.props("inset")).toBe(true);
     await wrapper.find('[data-test="ai-c-fix-recheck"]').trigger("click");
     expect(barProbeNow).toHaveBeenCalledTimes(1);
     bar(wrapper).vm.$emit("state", "received");
@@ -2215,5 +2219,35 @@ describe("SetupCardRenderer — step links", () => {
     expect(link.attributes("rel")).toBe("noopener");
     await link.trigger("click");
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+describe("SetupCardRenderer — code block styling", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(() => wrapper?.unmount());
+
+  it("insets the step, advanced and uninstall code blocks from their border", async () => {
+    const snippet = { lang: "bash", raw: "echo hi" };
+    wrapper = mountCard({
+      ...CONTENT,
+      extras: {
+        ...CONTENT.extras,
+        uninstall: { label: "Uninstall", code: snippet },
+      },
+    });
+    for (const id of ["ai-advanced-accordion", "ai-uninstall-accordion"]) {
+      await wrapper.find(`[data-test="${id}"] button`).trigger("click");
+    }
+    const blocks = wrapper.findAllComponents(OCodeBlock);
+    expect(blocks).toHaveLength(3);
+    expect(blocks.every((block) => block.props("inset"))).toBe(true);
+  });
+
+  it("limits the inline code chip to code outside a pre", () => {
+    // An unscoped rule ties with OCodeBlock's own reset, so its padding shifts the first line.
+    const selectors = rendererSource.match(/:deep\([^{,]*\bcode\)/g) ?? [];
+    expect(selectors).toHaveLength(3);
+    expect(new Set(selectors)).toEqual(new Set([":deep(:not(pre) > code)"]));
   });
 });

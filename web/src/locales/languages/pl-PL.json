@@ -260,7 +260,7 @@
       "title": "Nie skonfigurowano zasobnika",
       "description": "Kieruj dane tej organizacji do dedykowanego zasobnika — niezależnie od innych organizacji i globalnych domyślnych ustawień.",
       "action": "Skonfiguruj przechowywanie",
-      "actionDesc": "Połącz zasobnik S3, GCS lub Azure"
+      "actionDesc": "Połącz zasobnik S3, Azure lub Google Cloud Storage"
     },
     "noPhoneProvider": {
       "title": "Nie podłączono dostawcy telefonii",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "Zasugerowane przez AutoObserve dla {service}"
         },
         "assistant": {
-          "label": "Utwórz z AI",
-          "toast": "Utworzono szkic za pomocą AI na podstawie „{sourceLabel}”. Nic nie zostanie zapisane, dopóki nie zapiszesz."
+          "label": "Utwórz z @:{'brand.autobot'}",
+          "toast": "Utworzono szkic za pomocą @:{'brand.autobot'} na podstawie „{sourceLabel}”. Nic nie zostanie zapisane, dopóki nie zapiszesz."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "Gotowe do użycia",
     "statNeedsData": "Nie pozyskane",
     "statAll": "Wszystkie",
+    "statAllDescription": "Wszystkie alerty pasujące do pozostałych filtrów.",
+    "statReadyDescription": "Strumienie odpytywane przez te alerty już tu istnieją.",
+    "statNeedsDataDescription": "Te alerty odpytują strumienie, których jeszcze nie wysyłasz.",
     "notIngestedHint": "Ta organizacja nie otrzymuje {stream}, więc ten alert nigdy by nie został wyzwolony. Dodaj go mimo to, a zacznie działać, gdy dane dotrą.",
     "alertCount": "{count} alert | alerty: {count}",
     "noCollectorTitle": "Nic tutaj nie pasuje jeszcze do twoich danych",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Zewnętrzne źródła alertów",
-    "subtitle": "Wysyłaj alerty z Grafany, Prometheus Alertmanager lub dowolnego narzędzia, które może wywołać webhook — pojawią się tutaj i zostaną automatycznie skorelowane w incydenty.",
     "acceptsAnyFormat": "akceptuje dowolny format webhook",
     "revealToken": "Pokaż pełny URL",
     "hideToken": "Ukryj pełny URL",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "Gdzie trafiają powiadomienia, oprócz powiadomień On-Call, gdy alerty tego źródła tworzą lub dołączają do incydentu. Pozostaw puste, aby użyć domyślnych ustawień organizacji.",
     "noDestinationSet": "Nie ustawiono miejsca docelowego incydentów",
     "oncallOnly": "Tylko On-Call",
-    "setupStep1Title": "1. Utwórz webhook",
+    "setupStep1Title": "Utwórz webhook",
     "setupStep1Body": "W Grafanie, Alertmanagerze lub dowolnym narzędziu, które potrafi wysyłać JSON metodą POST, utwórz punkt kontaktowy / odbiorcę webhooka.",
     "setupRemainingStepsHint": "Zapisz to źródło, aby uzyskać jego adres URL i token, a następnie wklej je do konfiguracji webhooka.",
-    "setupStep2Title": "2. Wklej adres URL i token",
+    "setupStep2Title": "Wklej adres URL i token",
     "setupStep2Body": "Wyświetlane poniżej po utworzeniu tego źródła — skopiuj je do konfiguracji webhooka w swoim narzędziu.",
     "curlLabel": "Lub wyślij testowy alert za pomocą curl:",
-    "setupStep3Title": "3. Wyślij testowy alert",
+    "setupStep3Title": "Wyślij alert testowy",
     "setupStep3Body": "Potwierdza połączenie end-to-end. Status poniżej aktualizuje się automatycznie.",
     "waitingForEvent": "Oczekiwanie na pierwsze zdarzenie…",
     "connectedFormat": "Połączono — wykryto format: {format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "Dotyczy natychmiast nowych danych",
     "usesOrgCredentials": "Używa poświadczeń w zakresie organizacji",
     "updateStorage": "Aktualizuj bucket",
-    "active": "aktywny",
-    "bucketName": "nazwa bucketa",
-    "region": "region",
-    "serverUrl": "URL serwera",
-    "accessKey": "klucz dostępu",
-    "secretKey": "tajny klucz",
-    "roleArn": "role arn",
-    "createdAt": "utworzono",
-    "updatedAt": "zaktualizowano",
+    "active": "Aktywny",
+    "bucketName": "Nazwa zasobnika",
+    "region": "Region",
+    "serverUrl": "Adres URL serwera",
+    "accessKey": "Klucz dostępu",
+    "secretKey": "Klucz tajny",
+    "roleArn": "ARN roli",
+    "projectId": "Identyfikator projektu",
+    "serviceAccountEmail": "Adres e-mail konta usługi",
+    "createdAt": "Utworzono",
+    "updatedAt": "Zaktualizowano",
     "featureOwnDataTitle": "Posiadaj dane od początku do końca",
     "featureOwnDataDesc": "Przechowuj przetwarzane dane bezpośrednio we własnym buckecie i zachowaj pełną kontrolę nad tym, kto ma do nich dostęp.",
     "featureSecureTitle": "Bezpieczne i zgodne z przepisami",
@@ -17112,12 +17116,17 @@
     "regionRequired": "Region jest wymagany",
     "roleARNRequired": "Role ARN jest wymagane",
     "externalIdRequired": "Zewnętrzne ID jest wymagane",
+    "projectIdRequired": "Identyfikator projektu jest wymagany",
+    "serviceAccountEmailRequired": "Adres e-mail konta usługi jest wymagany",
+    "serviceAccountEmailInvalid": "Wprowadź prawidłowy adres e-mail konta usługi",
     "back": "Wstecz",
     "continue": "Kontynuuj",
     "save": "Zapisz",
     "update": "Aktualizuj",
     "awsStsCloudInfo": "Wykorzystuje AWS STS do przyjęcia roli. Dodaj konto AWS {product} jako zaufany podmiot dla tej roli w konsoli AWS. Skontaktuj się z zespołem {product}, aby uzyskać szczegóły konta lub pomoc w konfiguracji.",
-    "awsStsSelfHostedInfo": "To używa AWS STS do przyjęcia roli i wykonania operacji. Upewnij się, że skonfigurowałeś poświadczenia AWS w środowisku instalacyjnym, które mają dostęp do tej roli."
+    "awsStsSelfHostedInfo": "To używa AWS STS do przyjęcia roli i wykonania operacji. Upewnij się, że skonfigurowałeś poświadczenia AWS w środowisku instalacyjnym, które mają dostęp do tej roli.",
+    "gcpSaCloudInfo": "Ta opcja powoduje podszywanie się pod Twoje konto usługi. Nadaj kontu usługi {product} rolę Service Account Token Creator dla tego konta usługi w konsoli GCP. Skontaktuj się z zespołem {product}, aby uzyskać dane konta lub pomoc w skonfigurowaniu tego.",
+    "gcpSaSelfHostedInfo": "Ta opcja powoduje podszywanie się pod Twoje konto usługi. Upewnij się, że instalacja działa w GKE z dostępem do serwera metadanych i że jej konto usługi ma rolę Service Account Token Creator dla tego konta usługi."
   },
   "metrics": {
     "add": "Dodaj",
@@ -17875,7 +17884,8 @@
       "subtitle": "Konfiguracja przechowywania dla organizacji",
       "awsCredentials": "Poświadczenia AWS",
       "azureCredentials": "Poświadczenia Azure",
-      "awsRoleArn": "ARN roli AWS"
+      "awsRoleArn": "ARN roli AWS",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Domyślne ustawienia retencji danych",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "Nazwa konta pamięci masowej",
       "roleArnLabel": "ARN roli",
       "externalIdLabel": "Zewnętrzne ID",
+      "projectIdLabel": "Identyfikator projektu",
+      "serviceAccountEmailLabel": "Adres e-mail konta usługi",
       "pleaseWaitMessage": "Proszę czekać...",
       "credentialsUpdatedSuccess": "Poświadczenia zaktualizowane pomyślnie",
       "storageConfigCreatedSuccess": "Konfiguracja pamięci masowej utworzona pomyślnie",
-      "saveStorageConfigError": "Nie udało się zapisać konfiguracji pamięci masowej",
+      "saveStorageConfigError": "Nie udało się zapisać konfiguracji magazynu",
       "loadStorageConfigError": "Nie udało się załadować istniejącej konfiguracji pamięci masowej"
     },
     "serviceIdentitySetup": {
@@ -19156,7 +19168,7 @@
       "tokenTooltip": "Wejście: {input} · Wyjście: {output} · Łącznie: {total}",
       "durationNs": "ns",
       "unknownUser": "Nieznany użytkownik",
-      "errorCount": "{n} span z błędem | {n} spanów z błędem",
+      "failedCalls": "{n} nieudane wywołanie | {n} nieudanych wywołań",
       "copySessionId": "Kopiuj ID sesji",
       "sessionIdCopied": "Skopiowano ID sesji",
       "columns": {
@@ -19219,7 +19231,7 @@
         "turns": "Tury",
         "duration": "Czas trwania",
         "cost": "Koszt",
-        "errors": "Błędy",
+        "errors": "Nieudane tury",
         "tokens": "Tokeny",
         "cacheImpact": "Wpływ pamięci podręcznej"
       },
@@ -19231,6 +19243,7 @@
         "errorsLeadMany": "{errors} z {total} tur",
         "errorsLeadManyLoaded": "{errors} z {total} wczytanych tur",
         "filterErrors": "Filtruj błędy",
+        "failedCallsIn": "{n} nieudane wywołanie w | {n} nieudanych wywołań w",
         "resetFilters": "Resetuj filtry",
         "errorsNone": "Brak błędów · {total} tura | Brak błędów · {total} tur",
         "errorsNoneLoaded": "Brak błędów · {total} wczytana tura | Brak błędów · {total} wczytanych tur",
@@ -19254,7 +19267,11 @@
       "conversation": "Rozmowa",
       "turnLabel": "Tura",
       "statusOk": "Ok",
-      "statusError": "Błąd",
+      "statusError": "Niepowodzenie",
+      "statusFailedCalls": "Z nieudanymi wywołaniami",
+      "turnFailedBy": "{name} nie powiodło się: {error}",
+      "noErrorText": "Brak tekstu błędu",
+      "moreFailedCalls": "+{n} kolejne nieudane wywołanie | +{n} kolejnych nieudanych wywołań",
       "noUserMessage": "Nie przechwycono wiadomości użytkownika dla tej tury.",
       "spansFailed": "Nie udało się wczytać spanów tej tury.",
       "turnLoadFailed": "Nie udało się wczytać tej tury",
@@ -21507,7 +21524,10 @@
           "dimensionNotCounted": "Nie uwzględnione",
           "dimensionNotCountedHint": "Ten ewaluator nie ma zasad porównania w swojej konfiguracji oceny, więc jego wartości są raportowane, ale nigdy nie są oceniane jako poprawione lub pogorszone — i nie może wpłynąć na wynik. Nadaj mu kierunek i próg, aby był uwzględniany.",
           "dimensionNoneCompared": "Nic nie porównano",
-          "dimensionNoneComparedHint": "Żaden wiersz nie został zmierzony po obu stronach. Wiersz, który działał tylko w jednym eksperymencie, nie ma punktu wyjścia, więc nie jest zaliczany do żadnego kierunku."
+          "dimensionNoneComparedHint": "Żaden wiersz nie został zmierzony po obu stronach. Wiersz, który działał tylko w jednym eksperymencie, nie ma punktu wyjścia, więc nie jest zaliczany do żadnego kierunku.",
+          "noHealthyThreshold": "Żaden z tych wyników nie ma progu prawidłowości, więc żadnego wiersza nie można ocenić jako pogorszonego ani poprawionego.",
+          "noHealthyThresholdDescription": "Próg dotyczy tylko wyników zapisanych w wersji konfiguracji wyniku, która go zawiera. Po jego ustawieniu otwórz każdego oceniającego, który jej używa, wybierz „Użyj najnowszej wersji” i zapisz, a następnie uruchom eksperymenty ponownie.",
+          "noHealthyThresholdAction": "Ustaw próg prawidłowości"
         },
         "rowDrawer": {
           "fallbackTitle": "Wiersz porównania",
@@ -22791,6 +22811,8 @@
       "authConfigured": "skonfigurowane",
       "rangeLabel": "Zakres:",
       "healthyLabel": "Zdrowy:",
+      "scoreConfigVersionOutdated": "Ten oceniający zapisuje wersję {current} konfiguracji wyniku. Najnowsza to wersja {latest}.",
+      "useLatestScoreConfigVersion": "Użyj najnowszej wersji",
       "typeLabel": "Typ:",
       "promptVariablesLabel": "Zmienne w tym prompcie:",
       "identitySection": "Tożsamość",
@@ -22987,6 +23009,11 @@
         "degraded": "Obniżony",
         "waitingForCredentials": "Oczekiwanie na dane uwierzytelniające",
         "noRecentRuns": "Brak ostatnich uruchomień",
+        "catchingUp": "Nadrabianie zaległości",
+        "catchingUpDetail": "Nadrabianie zaległości, oceniono do {time}",
+        "scoredUpTo": "Oceniono do {time}",
+        "schedulerError": "Błąd harmonogramu",
+        "skipped": "Pominięto dane pozyskane od {from} do {to}",
         "lastScored": "Ostatnio oceniono {time}",
         "summary": "{errors} z {runs} uruchomień nie powiodło się w ciągu ostatnich 15 minut",
         "since": "Przeszedł w ten stan {time}",
@@ -23812,7 +23839,7 @@
     "environments": {
       "newButton": "Nowe środowisko",
       "capReached": "Test może dotyczyć maksymalnie {cap} środowisk.",
-      "cardEmpty": "Nie ma jeszcze żadnych środowisk. Utwórz je w sekcji Syntetyki → Zmienne.",
+      "cardEmpty": "Brak środowisk. Utwórz je w Syntetyki → Środowiska i zmienne.",
       "cardLocked": "Wybrane przez użytkownika z dostępem. Nie możesz tego zmienić — test nadal tam działa.",
       "cardTitle": "Środowiska",
       "checksCount": "Nieużywane | {count} kontrola | kontrole: {count}",
@@ -24023,7 +24050,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com lub example.com:8443",
       "name": "Nazwa",
-      "namePlaceholder": "Moje sprawdzenie przeglądarki",
+      "namePlaceholder": "Moja kontrola",
       "removeTag": "Usuń tag {tag}",
       "startingUrl": "URL początkowy",
       "startingUrlNotOpened": "Nie otwarto — pierwszy krok nawiguje.",
@@ -24031,6 +24058,7 @@
       "tagPlaceholder": "Dodaj tag i naciśnij Enter",
       "tags": "Tagi",
       "title": "Szczegóły sprawdzenia",
+      "unboundVariables": "{names} nie ma definicji w tej kontroli, jej środowiskach ani globalnie, więc uruchomienia używają tej nazwy w zapisanej postaci. | {names} nie mają definicji w tej kontroli, jej środowiskach ani globalnie, więc uruchomienia używają ich w zapisanej postaci.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24825,8 @@
       "lastRun": "Ostatnie uruchomienie",
       "location": "Lokalizacja",
       "monitors": "Monitory",
+      "noResultsYet": "Nie ma jeszcze wyników",
+      "noResultsYetDesc": "To sprawdzenie nie ma zapisanych wyników. Wyniki pojawią się tutaj po zakończeniu przebiegu.",
       "noRunsInWindow": "Brak uruchomień w tym zakresie czasu",
       "noRunsInWindowDesc": "W wybranym zakresie czasu nie zarejestrowano żadnych uruchomień. Sprawdzanie było już uruchomione — przejdź do ostatniego uruchomienia.",
       "noRunsYet": "Jeszcze brak uruchomień",
@@ -25145,6 +25175,13 @@
     "validation": {
       "locationsRequired": "Wybierz co najmniej jedną lokalizację",
       "nameRequired": "Nazwa jest wymagana",
+      "nameTooLong": "Nazwa jest za długa. Użyj krótszej nazwy",
+      "targetUrlRequired": "Adres URL jest wymagany",
+      "hostRequired": "Host jest wymagany",
+      "hostInvalid": "Wprowadź host lub host:port, bez protokołu i spacji",
+      "wholeNumberMin": "Wprowadź liczbę całkowitą równą {min} lub większą",
+      "portInvalid": "Wprowadź port z zakresu od 1 do {max}",
+      "usernameRequired": "Nazwa użytkownika jest wymagana",
       "startUrlHostMismatch": "Ten test otwiera {host}, ale jego kroki nawigują do {other}.",
       "stepIdReserved": "To id kroku jest zarezerwowane dla początkowego URL uruchomienia",
       "locatorRequired": "Dodaj co najmniej jeden lokalizator, aby ten krok wiedział, na którym elemencie działać",
@@ -25377,6 +25414,11 @@
       "deleting": "Usuwanie aktualizacji...",
       "deleted": "Aktualizacja usunięta",
       "deleteFailed": "Nie udało się usunąć aktualizacji",
+      "resolve": "Rozwiąż",
+      "resolveTitle": "Rozwiązać tę aktualizację?",
+      "resolveBody": "Aktualizacja {name} przestanie być aktywna i będzie wyświetlana jako rozwiązana.",
+      "resolved": "Aktualizacja rozwiązana",
+      "resolveFailed": "Nie udało się rozwiązać aktualizacji",
       "affects": "Dotyczy",
       "allComponents": "Wszystkie komponenty",
       "componentsUnavailable": "Komponenty, których nie ma już na tej stronie",
@@ -26210,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Błąd"
+        "error": "Niepowodzenie"
       },
       "crossLinkSource": {
         "stream": "Strumień",
@@ -36571,19 +36613,19 @@
       "failedReason": "Nie udało się przetestować: {reason}"
     },
     "shell": {
-      "aiDescription": "Opisz go; sprawdzisz go przed zapisaniem.",
-      "createWithAi": "Utwórz z AI",
+      "aiDescription": "Opisz go własnymi słowami, a następnie zweryfikuj",
+      "createWithAi": "Utwórz z @:{'brand.autobot'}",
       "aiPrompt": "Utwórz alert, który wyzwala się, gdy",
-      "dialogTitle": "Rozpocznij nowy alert",
-      "libraryDescription": "Gotowe alerty pasujące do Twoich danych",
-      "formName": "Formularz",
-      "formDescription": "Zbuduj go krok po kroku",
+      "dialogTitle": "Nowy alert",
+      "libraryDescription": "Wybierz gotowy alert",
+      "formName": "Utwórz od zera",
+      "formDescription": "Wybierz samodzielnie dane i warunki",
       "anotherWay": "Rozpocznij w inny sposób",
       "resume": "Wznów",
       "draftWaiting": "Masz nowy, niezapisany alert.",
       "draftWaitingSince": "Masz nowy, niezapisany alert z dnia {date}.",
       "addSelected": "Dodaj {count} alert | Dodaj {count} alertów",
-      "library": "Biblioteka"
+      "library": "Utwórz z biblioteki"
     },
     "library": {
       "detailApply": "Zastosuj do formularza",

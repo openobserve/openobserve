@@ -260,7 +260,7 @@
       "title": "ยังไม่ได้กำหนดค่า bucket",
       "description": "ใช้ bucket ของคุณเองเพื่อเก็บข้อมูลขององค์กรนี้ในพื้นที่จัดเก็บที่คุณเป็นเจ้าของ แยกจากองค์กรอื่นและค่าเริ่มต้นส่วนกลาง",
       "action": "กำหนดค่า bucket",
-      "actionDesc": "เชื่อมต่อ bucket ของ S3 หรือ Azure"
+      "actionDesc": "เชื่อมต่อบัคเก็ต S3, Azure หรือ Google Cloud Storage"
     },
     "noPhoneProvider": {
       "title": "ยังไม่ได้เชื่อมต่อผู้ให้บริการโทรศัพท์",
@@ -14593,8 +14593,8 @@
           "sourceLabel": "แนะนำโดย AutoObserve สำหรับ {service}"
         },
         "assistant": {
-          "label": "สร้างด้วย AI",
-          "toast": "ร่างโดย AI จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
+          "label": "สร้างด้วย @:{'brand.autobot'}",
+          "toast": "ร่างโดย @:{'brand.autobot'} จาก “{sourceLabel}” ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก"
         }
       },
       "warnings": {
@@ -16503,6 +16503,9 @@
     "statReady": "พร้อมใช้งาน",
     "statNeedsData": "ยังไม่ได้นำเข้า",
     "statAll": "ทั้งหมด",
+    "statAllDescription": "การแจ้งเตือนทั้งหมดที่ตรงกับตัวกรองอื่นของคุณ",
+    "statReadyDescription": "สตรีมที่การแจ้งเตือนเหล่านี้คิวรีมีอยู่ที่นี่แล้ว",
+    "statNeedsDataDescription": "การแจ้งเตือนเหล่านี้คิวรีสตรีมที่คุณยังไม่ได้ส่งเข้ามา",
     "notIngestedHint": "องค์กรนี้ไม่ได้รับ {stream} การแจ้งเตือนนี้จึงจะไม่มีวันแจ้งเตือน คุณเพิ่มไว้ก่อนได้ และจะเริ่มทำงานเมื่อข้อมูลเข้ามา",
     "alertCount": "การแจ้งเตือน {count} รายการ | การแจ้งเตือน {count} รายการ",
     "noCollectorTitle": "ยังไม่มีรายการใดที่ตรงกับข้อมูลของคุณ",
@@ -16802,7 +16805,6 @@
   },
   "alert_sources": {
     "header": "แหล่งการแจ้งเตือนภายนอก",
-    "subtitle": "ส่งการแจ้งเตือนจาก Grafana, Prometheus Alertmanager หรือเครื่องมือใดก็ได้ที่เรียก webhook ได้ — การแจ้งเตือนจะแสดงที่นี่และเชื่อมโยงเข้ากับเหตุการณ์ขัดข้องโดยอัตโนมัติ",
     "acceptsAnyFormat": "รองรับ webhook ทุกรูปแบบ",
     "revealToken": "แสดง URL เต็ม",
     "hideToken": "ซ่อน URL เต็ม",
@@ -16842,13 +16844,13 @@
     "incidentDestinationHintOncall": "ปลายทางที่จะส่งการแจ้งเตือนเมื่อการแจ้งเตือนของแหล่งที่มานี้สร้างหรือเข้าร่วมเหตุการณ์ขัดข้อง นอกเหนือจากการเรียกเวรประจำการ เว้นว่างไว้เพื่อใช้ค่าเริ่มต้นขององค์กร",
     "noDestinationSet": "ยังไม่ได้ตั้งค่าปลายทางของเหตุการณ์ขัดข้อง",
     "oncallOnly": "เวรประจำการเท่านั้น",
-    "setupStep1Title": "1. สร้าง webhook",
+    "setupStep1Title": "สร้างเว็บฮุก",
     "setupStep1Body": "ใน Grafana, Alertmanager หรือเครื่องมือใดก็ตามที่สามารถ POST JSON ได้ ให้สร้าง contact point / receiver แบบ webhook",
     "setupRemainingStepsHint": "บันทึกแหล่งที่มานี้เพื่อรับ URL และโทเค็น จากนั้นวางลงในการกำหนดค่า webhook ดังกล่าว",
-    "setupStep2Title": "2. วาง URL และโทเค็น",
+    "setupStep2Title": "วาง URL และโทเค็น",
     "setupStep2Body": "จะแสดงด้านล่างเมื่อสร้างแหล่งที่มานี้แล้ว ให้คัดลอกไปยังการกำหนดค่า webhook ของเครื่องมือ",
     "curlLabel": "หรือส่งการแจ้งเตือนทดสอบด้วย curl:",
-    "setupStep3Title": "3. ส่งการแจ้งเตือนทดสอบ",
+    "setupStep3Title": "ส่งการแจ้งเตือนทดสอบ",
     "setupStep3Body": "ยืนยันการเชื่อมต่อตั้งแต่ต้นจนจบ สถานะด้านล่างจะอัปเดตโดยอัตโนมัติ",
     "waitingForEvent": "กำลังรอเหตุการณ์แรก…",
     "connectedFormat": "เชื่อมต่อแล้ว — ตรวจพบรูปแบบ: {format}",
@@ -17089,12 +17091,14 @@
     "usesOrgCredentials": "ใช้ข้อมูลรับรองระดับองค์กร",
     "updateStorage": "อัปเดต bucket",
     "active": "ใช้งานอยู่",
-    "bucketName": "ชื่อบักเก็ต",
+    "bucketName": "ชื่อบัคเก็ต",
     "region": "ภูมิภาค",
-    "serverUrl": "url ของเซิร์ฟเวอร์",
+    "serverUrl": "URL เซิร์ฟเวอร์",
     "accessKey": "คีย์การเข้าถึง",
     "secretKey": "คีย์ลับ",
     "roleArn": "ARN ของบทบาท",
+    "projectId": "ID โปรเจกต์",
+    "serviceAccountEmail": "อีเมลบัญชีบริการ",
     "createdAt": "สร้างเมื่อ",
     "updatedAt": "อัปเดตเมื่อ",
     "featureOwnDataTitle": "เป็นเจ้าของข้อมูลตั้งแต่ต้นจนจบ",
@@ -17110,12 +17114,17 @@
     "regionRequired": "ต้องระบุภูมิภาค",
     "roleARNRequired": "ต้องระบุ Role ARN",
     "externalIdRequired": "ต้องระบุรหัสภายนอก",
+    "projectIdRequired": "ต้องระบุ ID โปรเจกต์",
+    "serviceAccountEmailRequired": "ต้องระบุอีเมลบัญชีบริการ",
+    "serviceAccountEmailInvalid": "ป้อนอีเมลบัญชีบริการที่ถูกต้อง",
     "back": "ย้อนกลับ",
     "continue": "ดำเนินการต่อ",
     "save": "บันทึก",
     "update": "อัปเดต",
     "awsStsCloudInfo": "การดำเนินการนี้ใช้ AWS STS เพื่อสวมบทบาทนี้ โปรดเพิ่มบัญชี AWS ของ {product} เป็นเอนทิตีที่เชื่อถือได้สำหรับบทบาทนี้ในคอนโซล AWS ติดต่อทีม {product} เพื่อขอรายละเอียดบัญชีหรือขอความช่วยเหลือในการตั้งค่า",
-    "awsStsSelfHostedInfo": "การดำเนินการนี้ใช้ AWS STS เพื่อสวมบทบาทนี้ ตรวจสอบให้แน่ใจว่าสภาพแวดล้อมการติดตั้งมีข้อมูลรับรอง AWS ที่สามารถสวมบทบาทนี้ได้"
+    "awsStsSelfHostedInfo": "การดำเนินการนี้ใช้ AWS STS เพื่อสวมบทบาทนี้ ตรวจสอบให้แน่ใจว่าสภาพแวดล้อมการติดตั้งมีข้อมูลรับรอง AWS ที่สามารถสวมบทบาทนี้ได้",
+    "gcpSaCloudInfo": "การตั้งค่านี้เป็นการสวมบทบาทเป็นบัญชีบริการของคุณ โปรดให้บทบาท Service Account Token Creator แก่บัญชีบริการ {product} บนบัญชีบริการนี้ในคอนโซล GCP ติดต่อทีม {product} เพื่อขอรายละเอียดบัญชีหรือความช่วยเหลือในการตั้งค่า",
+    "gcpSaSelfHostedInfo": "การตั้งค่านี้เป็นการสวมบทบาทเป็นบัญชีบริการของคุณ ตรวจสอบให้แน่ใจว่าการติดตั้งทำงานบน GKE โดยมีสิทธิ์เข้าถึง metadata server และบัญชีบริการของการติดตั้งมีบทบาท Service Account Token Creator บนบัญชีบริการนี้"
   },
   "metrics": {
     "add": "เพิ่ม",
@@ -17873,7 +17882,8 @@
       "subtitle": "จัดเก็บข้อมูลขององค์กรนี้ใน bucket ที่คุณเป็นเจ้าของ",
       "awsCredentials": "ข้อมูลรับรอง AWS",
       "azureCredentials": "ข้อมูลรับรอง Azure",
-      "awsRoleArn": "AWS Role ARN"
+      "awsRoleArn": "AWS Role ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "ค่าเริ่มต้นระยะเวลาเก็บรักษาข้อมูล",
@@ -18117,10 +18127,12 @@
       "storageAccountNameLabel": "ชื่อบัญชีพื้นที่จัดเก็บ",
       "roleArnLabel": "Role ARN",
       "externalIdLabel": "รหัสภายนอก",
+      "projectIdLabel": "ID โปรเจกต์",
+      "serviceAccountEmailLabel": "อีเมลบัญชีบริการ",
       "pleaseWaitMessage": "โปรดรอ...",
       "credentialsUpdatedSuccess": "อัปเดตข้อมูลรับรองสำเร็จ",
       "storageConfigCreatedSuccess": "สร้างการกำหนดค่าพื้นที่จัดเก็บสำเร็จ",
-      "saveStorageConfigError": "บันทึกการกำหนดค่าพื้นที่จัดเก็บไม่สำเร็จ",
+      "saveStorageConfigError": "ไม่สามารถบันทึกการกำหนดค่าพื้นที่จัดเก็บได้",
       "loadStorageConfigError": "โหลดการกำหนดค่าพื้นที่จัดเก็บที่มีอยู่ไม่สำเร็จ"
     },
     "serviceIdentitySetup": {
@@ -19154,7 +19166,7 @@
       "tokenTooltip": "อินพุต: {input} · เอาต์พุต: {output} · รวม: {total}",
       "durationNs": "ns",
       "unknownUser": "ผู้ใช้ที่ไม่รู้จัก",
-      "errorCount": "{n} สแปนที่มีข้อผิดพลาด | {n} สแปนที่มีข้อผิดพลาด",
+      "failedCalls": "{n} การเรียกที่ล้มเหลว | {n} การเรียกที่ล้มเหลว",
       "copySessionId": "คัดลอก Session ID",
       "sessionIdCopied": "คัดลอก Session ID แล้ว",
       "columns": {
@@ -19217,7 +19229,7 @@
         "turns": "เทิร์น",
         "duration": "ระยะเวลา",
         "cost": "ค่าใช้จ่าย",
-        "errors": "ข้อผิดพลาด",
+        "errors": "เทิร์นที่ล้มเหลว",
         "tokens": "โทเค็น",
         "cacheImpact": "ผลกระทบของแคช"
       },
@@ -19229,6 +19241,7 @@
         "errorsLeadMany": "{errors} จาก {total} เทิร์น",
         "errorsLeadManyLoaded": "{errors} จาก {total} เทิร์นที่โหลดแล้ว",
         "filterErrors": "กรองข้อผิดพลาด",
+        "failedCallsIn": "{n} การเรียกที่ล้มเหลวใน | {n} การเรียกที่ล้มเหลวใน",
         "resetFilters": "รีเซ็ตตัวกรอง",
         "errorsNone": "ไม่มีข้อผิดพลาด · {total} เทิร์น | ไม่มีข้อผิดพลาด · {total} เทิร์น",
         "errorsNoneLoaded": "ไม่มีข้อผิดพลาด · {total} เทิร์นที่โหลดแล้ว | ไม่มีข้อผิดพลาด · {total} เทิร์นที่โหลดแล้ว",
@@ -19252,7 +19265,11 @@
       "conversation": "การสนทนา",
       "turnLabel": "เทิร์น",
       "statusOk": "ปกติ",
-      "statusError": "ข้อผิดพลาด",
+      "statusError": "ล้มเหลว",
+      "statusFailedCalls": "มีการเรียกที่ล้มเหลว",
+      "turnFailedBy": "{name} ล้มเหลว: {error}",
+      "noErrorText": "ไม่มีข้อความข้อผิดพลาด",
+      "moreFailedCalls": "+อีก {n} การเรียกที่ล้มเหลว | +อีก {n} การเรียกที่ล้มเหลว",
       "noUserMessage": "ไม่มีการบันทึกข้อความของผู้ใช้สำหรับเทิร์นนี้",
       "spansFailed": "ไม่สามารถโหลดสแปนของเทิร์นนี้ได้",
       "turnLoadFailed": "ไม่สามารถโหลดเทิร์นนี้ได้",
@@ -21505,7 +21522,10 @@
           "dimensionNotCounted": "ไม่นับรวม",
           "dimensionNotCountedHint": "ตัวประเมินคะแนนนี้ไม่มีนโยบายการเปรียบเทียบใน Score Config จึงมีการรายงานค่าแต่ไม่ตัดสินว่าดีขึ้นหรือแย่ลง และไม่มีผลต่อผลลัพธ์ กำหนดทิศทางและเกณฑ์เพื่อให้นับรวม",
           "dimensionNoneCompared": "ไม่มีสิ่งที่นำมาเปรียบเทียบ",
-          "dimensionNoneComparedHint": "ไม่มีแถวใดที่วัดค่าได้ทั้งสองฝั่ง แถวที่รันในการทดลองเดียวไม่มีค่าตั้งต้นให้เปลี่ยนแปลง จึงไม่นับในทิศทางใด"
+          "dimensionNoneComparedHint": "ไม่มีแถวใดที่วัดค่าได้ทั้งสองฝั่ง แถวที่รันในการทดลองเดียวไม่มีค่าตั้งต้นให้เปลี่ยนแปลง จึงไม่นับในทิศทางใด",
+          "noHealthyThreshold": "คะแนนเหล่านี้ไม่มีเกณฑ์ปกติ จึงไม่สามารถตัดสินว่าแถวใดแย่ลงหรือดีขึ้นได้",
+          "noHealthyThresholdDescription": "เกณฑ์มีผลเฉพาะกับคะแนนที่บันทึกด้วยเวอร์ชันการกำหนดค่าคะแนนที่มีเกณฑ์นั้น หลังจากตั้งค่าแล้ว ให้เปิดตัวให้คะแนนแต่ละตัวที่ใช้การกำหนดค่านี้ เลือก \"ใช้เวอร์ชันล่าสุด\" แล้วบันทึก จากนั้นเรียกใช้การทดลองอีกครั้ง",
+          "noHealthyThresholdAction": "ตั้งเกณฑ์ปกติ"
         },
         "rowDrawer": {
           "fallbackTitle": "แถวการเปรียบเทียบ",
@@ -22789,6 +22809,8 @@
       "authConfigured": "กำหนดค่าแล้ว",
       "rangeLabel": "ช่วงค่า:",
       "healthyLabel": "ปกติ:",
+      "scoreConfigVersionOutdated": "ตัวให้คะแนนนี้บันทึกการกำหนดค่าคะแนนเวอร์ชัน {current} เวอร์ชันล่าสุดคือ {latest}",
+      "useLatestScoreConfigVersion": "ใช้เวอร์ชันล่าสุด",
       "typeLabel": "ประเภท:",
       "promptVariablesLabel": "ตัวแปรในพรอมต์นี้:",
       "identitySection": "ข้อมูลระบุตัวตน",
@@ -22985,6 +23007,11 @@
         "degraded": "ประสิทธิภาพลดลง",
         "waitingForCredentials": "กำลังรอข้อมูลรับรอง",
         "noRecentRuns": "ไม่มีการทำงานล่าสุด",
+        "catchingUp": "กำลังไล่ให้ทัน",
+        "catchingUpDetail": "กำลังไล่ให้ทัน ประเมินคะแนนถึง {time}",
+        "scoredUpTo": "ประเมินคะแนนถึง {time}",
+        "schedulerError": "ข้อผิดพลาดของตัวจัดกำหนดการ",
+        "skipped": "ข้ามข้อมูลที่นำเข้าตั้งแต่ {from} ถึง {to}",
         "lastScored": "ประเมินคะแนนล่าสุด {time}",
         "summary": "การทำงานล้มเหลว {errors} จาก {runs} ครั้งใน 15 นาทีที่ผ่านมา",
         "since": "เข้าสู่สถานะนี้เมื่อ {time}",
@@ -23810,7 +23837,7 @@
     "environments": {
       "newButton": "สภาพแวดล้อมใหม่",
       "capReached": "การตรวจสอบหนึ่งรายการกำหนดเป้าหมายได้สูงสุด {cap} สภาพแวดล้อม",
-      "cardEmpty": "ยังไม่มีสภาพแวดล้อม สร้างได้ที่ การตรวจสอบสังเคราะห์ → สภาพแวดล้อมและตัวแปร",
+      "cardEmpty": "ยังไม่มีสภาพแวดล้อม สร้างได้ที่ การตรวจสอบสังเคราะห์ (Synthetics) → สภาพแวดล้อมและตัวแปร",
       "cardLocked": "เลือกโดยผู้ใช้ที่มีสิทธิ์เข้าถึง คุณเปลี่ยนไม่ได้ การตรวจสอบยังคงรันที่นั่น",
       "cardTitle": "สภาพแวดล้อม",
       "checksCount": "ไม่ได้ใช้ | การตรวจสอบ {count} รายการ | การตรวจสอบ {count} รายการ",
@@ -24021,7 +24048,7 @@
       "hostTarget": "โฮสต์",
       "hostTargetPlaceholder": "example.com หรือ example.com:8443",
       "name": "ชื่อ",
-      "namePlaceholder": "การตรวจสอบเบราว์เซอร์ของฉัน",
+      "namePlaceholder": "การตรวจสอบของฉัน",
       "removeTag": "นำแท็ก {tag} ออก",
       "startingUrl": "URL เริ่มต้น",
       "startingUrlNotOpened": "ไม่ได้เปิด ขั้นตอนแรกจะนำทางไปเอง",
@@ -24029,6 +24056,7 @@
       "tagPlaceholder": "เพิ่มแท็กแล้วกด Enter",
       "tags": "แท็ก",
       "title": "รายละเอียดการตรวจสอบ",
+      "unboundVariables": "{names} ไม่ได้กำหนดไว้ในการตรวจสอบนี้ ในสภาพแวดล้อมของการตรวจสอบนี้ หรือในระดับส่วนกลาง ดังนั้นการทำงานจึงใช้ตามที่เขียนไว้ | {names} ไม่ได้กำหนดไว้ในการตรวจสอบนี้ ในสภาพแวดล้อมของการตรวจสอบนี้ หรือในระดับส่วนกลาง ดังนั้นการทำงานจึงใช้ตามที่เขียนไว้",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24795,6 +24823,8 @@
       "lastRun": "การทำงานล่าสุด",
       "location": "ตำแหน่ง",
       "monitors": "มอนิเตอร์",
+      "noResultsYet": "ยังไม่มีผลลัพธ์",
+      "noResultsYetDesc": "การตรวจสอบนี้ยังไม่มีผลลัพธ์ที่จัดเก็บไว้ ผลลัพธ์จะแสดงที่นี่หลังการทำงานเสร็จสิ้น",
       "noRunsInWindow": "ไม่มีการทำงานในช่วงเวลานี้",
       "noRunsInWindowDesc": "ไม่มีการบันทึกการทำงานในช่วงเวลาที่เลือก การตรวจสอบนี้เคยทำงานมาก่อน ให้ข้ามไปยังการทำงานล่าสุด",
       "noRunsYet": "ยังไม่มีการทำงาน",
@@ -25143,6 +25173,13 @@
     "validation": {
       "locationsRequired": "เลือกตำแหน่งอย่างน้อยหนึ่งรายการ",
       "nameRequired": "ต้องระบุชื่อ",
+      "nameTooLong": "ชื่อยาวเกินไป ใช้ชื่อที่สั้นลง",
+      "targetUrlRequired": "ต้องระบุ URL",
+      "hostRequired": "ต้องระบุโฮสต์",
+      "hostInvalid": "ป้อนโฮสต์หรือ host:port โดยไม่มีโปรโตคอลหรือช่องว่าง",
+      "wholeNumberMin": "ป้อนจำนวนเต็ม {min} หรือมากกว่า",
+      "portInvalid": "ป้อนพอร์ตตั้งแต่ 1 ถึง {max}",
+      "usernameRequired": "ต้องระบุชื่อผู้ใช้",
       "startUrlHostMismatch": "การทดสอบนี้เปิด {host} แต่ขั้นตอนนำทางไปยัง {other}",
       "stepIdReserved": "id ของขั้นตอนนี้สงวนไว้สำหรับ URL เริ่มต้นของการทำงาน",
       "locatorRequired": "เพิ่มตัวระบุตำแหน่งอย่างน้อยหนึ่งรายการ เพื่อให้ขั้นตอนนี้ทราบว่าจะกระทำกับองค์ประกอบใด",
@@ -25375,6 +25412,11 @@
       "deleting": "กำลังนำอัปเดตออก...",
       "deleted": "นำอัปเดตออกแล้ว",
       "deleteFailed": "นำอัปเดตออกไม่สำเร็จ",
+      "resolve": "แก้ไขแล้ว",
+      "resolveTitle": "ทำเครื่องหมายว่าอัปเดตนี้แก้ไขแล้วหรือไม่",
+      "resolveBody": "อัปเดต {name} จะเลิกใช้งานอยู่และแสดงเป็นแก้ไขแล้ว",
+      "resolved": "แก้ไขอัปเดตแล้ว",
+      "resolveFailed": "ไม่สามารถแก้ไขอัปเดตได้",
       "affects": "มีผลกับ",
       "allComponents": "ทุกคอมโพเนนต์",
       "componentsUnavailable": "คอมโพเนนต์ที่ไม่อยู่บนหน้านี้แล้ว",
@@ -26208,7 +26250,7 @@
       },
       "sessionStatus": {
         "ok": "ปกติ",
-        "error": "ข้อผิดพลาด"
+        "error": "ล้มเหลว"
       },
       "crossLinkSource": {
         "stream": "สตรีม",
@@ -26817,6 +26859,9 @@
     "newAlert": "การแจ้งเตือนใหม่",
     "overRolling": "ในช่วงเลื่อน {window}",
     "searchPlaceholder": "ค้นหา SLO หรือแท็ก เช่น team:payments",
+    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
+    "searchThisFolder": "โฟลเดอร์นี้",
+    "searchAllFolders": "โฟลเดอร์ทั้งหมด",
     "loadFailed": "โหลด SLO ไม่สำเร็จ",
     "requestFailed": "คำขอล้มเหลว ({code})",
     "saveFailed": "บันทึก SLO ไม่สำเร็จ",
@@ -27138,10 +27183,7 @@
       "minutes": "{count} นาที | {count} นาที",
       "hours": "{count} ชั่วโมง | {count} ชั่วโมง",
       "days": "{count} วัน | {count} วัน"
-    },
-    "searchAllFoldersPlaceholder": "ค้นหา SLO หรือแท็กในทุกโฟลเดอร์",
-    "searchThisFolder": "โฟลเดอร์นี้",
-    "searchAllFolders": "โฟลเดอร์ทั้งหมด"
+    }
   },
   "solutionSwitcher": {
     "title": "โซลูชัน",
@@ -36569,19 +36611,19 @@
       "failedReason": "ไม่สามารถทดสอบได้: {reason}"
     },
     "shell": {
-      "aiDescription": "อธิบายรายละเอียด แล้วคุณจะได้ตรวจสอบก่อนบันทึก",
-      "createWithAi": "สร้างด้วย AI",
+      "aiDescription": "อธิบายด้วยคำของคุณเอง จากนั้นตรวจสอบ",
+      "createWithAi": "สร้างด้วย @:{'brand.autobot'}",
       "aiPrompt": "สร้างการแจ้งเตือนที่จะแจ้งเตือนเมื่อ",
-      "dialogTitle": "เริ่มสร้างการแจ้งเตือนใหม่",
-      "libraryDescription": "การแจ้งเตือนสำเร็จรูปที่ตรงกับข้อมูลของคุณ",
-      "formName": "แบบฟอร์ม",
-      "formDescription": "สร้างทีละขั้นตอน",
+      "dialogTitle": "การแจ้งเตือนใหม่",
+      "libraryDescription": "เลือกการแจ้งเตือนสำเร็จรูป",
+      "formName": "สร้างตั้งแต่เริ่มต้น",
+      "formDescription": "เลือกข้อมูลและเงื่อนไขด้วยตนเอง",
       "anotherWay": "เริ่มด้วยวิธีอื่น",
       "resume": "ดำเนินการต่อ",
       "draftWaiting": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึก",
       "draftWaitingSince": "คุณมีการแจ้งเตือนใหม่ที่ยังไม่ได้บันทึกตั้งแต่ {date}",
       "addSelected": "เพิ่มการแจ้งเตือน {count} รายการ | เพิ่มการแจ้งเตือน {count} รายการ",
-      "library": "คลัง"
+      "library": "สร้างจากคลัง"
     },
     "library": {
       "detailApply": "นำไปใช้กับแบบฟอร์ม",

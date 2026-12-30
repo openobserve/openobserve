@@ -260,7 +260,7 @@
       "title": "Kein Bucket konfiguriert",
       "description": "Bringen Sie Ihren eigenen Bucket mit, um die Daten dieser Organisation in einem Speicher Ihrer Wahl zu halten – getrennt von anderen Organisationen und den globalen Standards.",
       "action": "Bucket konfigurieren",
-      "actionDesc": "S3- oder Azure-Bucket verbinden"
+      "actionDesc": "Verbinden Sie einen S3-, Azure- oder Google Cloud Storage-Bucket"
     },
     "noPhoneProvider": {
       "title": "Kein Telefonanbieter verbunden",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "Von AutoObserve für {service} vorgeschlagen"
         },
         "assistant": {
-          "label": "Mit KI erstellen",
-          "toast": "Von KI aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
+          "label": "Mit @:{'brand.autobot'} erstellen",
+          "toast": "Von @:{'brand.autobot'} aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "Einsatzbereit",
     "statNeedsData": "Nicht erfasst",
     "statAll": "Alle",
+    "statAllDescription": "Alle Alarme, die zu Ihren übrigen Filtern passen.",
+    "statReadyDescription": "Die von diesen Alarmen abgefragten Streams sind hier bereits vorhanden.",
+    "statNeedsDataDescription": "Diese Alarme fragen Streams ab, die Sie noch nicht senden.",
     "notIngestedHint": "Diese Organisation empfängt {stream} nicht, daher würde dieser Alarm nie ausgelöst. Fügen Sie ihn trotzdem hinzu, und er funktioniert, sobald die Daten eintreffen.",
     "alertCount": "{count} Alarm | {count} Alarme",
     "noCollectorTitle": "Hier passt noch nichts zu Ihren Daten.",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Externe Alarmquellen",
-    "subtitle": "Senden Sie Alarme von Grafana, Prometheus Alertmanager oder jedem Tool, das einen Webhook aufrufen kann – sie werden hier angezeigt und automatisch mit Vorfällen verknüpft.",
     "acceptsAnyFormat": "akzeptiert jedes Webhook-Format",
     "revealToken": "Vollständige URL anzeigen",
     "hideToken": "Vollständige URL ausblenden",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "Wohin Benachrichtigungen zusätzlich zum On-Call-Paging gehen, wenn Alarme dieser Quelle einen Vorfall erstellen oder sich ihm anschließen. Leer lassen, um den Org-Standard zu verwenden.",
     "noDestinationSet": "Kein Ziel für Vorfälle festgelegt",
     "oncallOnly": "Nur On-Call",
-    "setupStep1Title": "1. Webhook erstellen",
+    "setupStep1Title": "Webhook erstellen",
     "setupStep1Body": "Erstellen Sie in Grafana, Alertmanager oder einem beliebigen Tool, das JSON POSTen kann, einen Webhook-Kontaktpunkt / Empfänger.",
     "setupRemainingStepsHint": "Speichern Sie diese Quelle, um ihre URL und ihr Token zu erhalten, und fügen Sie sie dann in die Webhook-Konfiguration ein.",
-    "setupStep2Title": "2. URL und Token einfügen",
+    "setupStep2Title": "URL und Token einfügen",
     "setupStep2Body": "Wird unten angezeigt, sobald diese Quelle erstellt wurde – kopieren Sie es in die Webhook-Konfiguration Ihres Tools.",
     "curlLabel": "Oder senden Sie einen Testalarm mit curl:",
-    "setupStep3Title": "3. Testalarm senden",
+    "setupStep3Title": "Testalarm senden",
     "setupStep3Body": "Bestätigt die End-to-End-Verkabelung. Der Status unten wird automatisch aktualisiert.",
     "waitingForEvent": "Warten auf das erste Ereignis…",
     "connectedFormat": "Verbunden — Format erkannt: {format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "Gilt sofort für neue Daten",
     "usesOrgCredentials": "Verwendet organisationsbezogene Anmeldedaten",
     "updateStorage": "Bucket aktualisieren",
-    "active": "aktiv",
+    "active": "Aktiv",
     "bucketName": "Bucket-Name",
     "region": "Region",
     "serverUrl": "Server-URL",
-    "accessKey": "Zugangsschlüssel",
-    "secretKey": "geheimer Schlüssel",
-    "roleArn": "Rolle, Garn",
-    "createdAt": "erstellt am",
-    "updatedAt": "aktualisiert am",
+    "accessKey": "Zugriffsschlüssel",
+    "secretKey": "Geheimer Schlüssel",
+    "roleArn": "Rollen-ARN",
+    "projectId": "Projekt-ID",
+    "serviceAccountEmail": "E-Mail des Dienstkontos",
+    "createdAt": "Erstellt am",
+    "updatedAt": "Aktualisiert am",
     "featureOwnDataTitle": "Besitzen Sie Ihre Daten von Anfang bis Ende",
     "featureOwnDataDesc": "Speichern Sie aufgenommene Daten direkt in Ihrem eigenen Bucket und behalten Sie die vollständige Kontrolle darüber, wer darauf zugreifen kann.",
     "featureSecureTitle": "Sicher und konform",
@@ -17112,12 +17116,17 @@
     "regionRequired": "Region ist erforderlich",
     "roleARNRequired": "Rollen-ARN ist erforderlich",
     "externalIdRequired": "Externe ID ist erforderlich",
+    "projectIdRequired": "Projekt-ID ist erforderlich",
+    "serviceAccountEmailRequired": "E-Mail des Dienstkontos ist erforderlich",
+    "serviceAccountEmailInvalid": "Geben Sie eine gültige E-Mail-Adresse des Dienstkontos ein",
     "back": "Zurück",
     "continue": "Weiter",
     "save": "Speichern",
     "update": "Aktualisieren",
     "awsStsCloudInfo": "Dies verwendet AWS STS, um die Rolle zu übernehmen. Fügen Sie das AWS-Konto von {product} in der AWS-Konsole als vertrauenswürdige Entität für diese Rolle hinzu. Wenden Sie sich an das {product}-Team, um die Kontodetails zu erhalten oder Hilfe bei der Einrichtung zu bekommen.",
-    "awsStsSelfHostedInfo": "Dies verwendet AWS STS, um die Rolle zu übernehmen. Stellen Sie sicher, dass die Installationsumgebung über AWS-Anmeldedaten verfügt, die diese Rolle übernehmen können."
+    "awsStsSelfHostedInfo": "Dies verwendet AWS STS, um die Rolle zu übernehmen. Stellen Sie sicher, dass die Installationsumgebung über AWS-Anmeldedaten verfügt, die diese Rolle übernehmen können.",
+    "gcpSaCloudInfo": "Dies verwendet Ihr Dienstkonto per Impersonation. Weisen Sie dem Dienstkonto von {product} in der GCP-Konsole die Rolle 'Service Account Token Creator' für dieses Dienstkonto zu. Kontaktieren Sie das {product}-Team für die Kontodetails oder für Hilfe bei der Einrichtung.",
+    "gcpSaSelfHostedInfo": "Dies verwendet Ihr Dienstkonto per Impersonation. Stellen Sie sicher, dass die Installation auf GKE mit Zugriff auf den Metadatenserver läuft und dass ihr Dienstkonto die Rolle 'Service Account Token Creator' für dieses Dienstkonto besitzt."
   },
   "metrics": {
     "add": "Hinzufügen",
@@ -17875,7 +17884,8 @@
       "subtitle": "Die Daten dieser Organisation in einem Bucket speichern, den Sie besitzen",
       "awsCredentials": "AWS-Zugangsdaten",
       "azureCredentials": "Azure-Zugangsdaten",
-      "awsRoleArn": "AWS-Rollen-ARN"
+      "awsRoleArn": "AWS-Rollen-ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Standardwerte für die Datenaufbewahrung",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "Speicherkontoname",
       "roleArnLabel": "Rollen-ARN",
       "externalIdLabel": "Externe ID",
+      "projectIdLabel": "Projekt-ID",
+      "serviceAccountEmailLabel": "E-Mail des Dienstkontos",
       "pleaseWaitMessage": "Bitte warten...",
       "credentialsUpdatedSuccess": "Anmeldedaten erfolgreich aktualisiert",
       "storageConfigCreatedSuccess": "Speicherkonfiguration erfolgreich erstellt",
-      "saveStorageConfigError": "Fehler beim Speichern der Speicherkonfiguration",
+      "saveStorageConfigError": "Speicherkonfiguration konnte nicht gespeichert werden",
       "loadStorageConfigError": "Fehler beim Laden der vorhandenen Speicherkonfiguration"
     },
     "serviceIdentitySetup": {
@@ -19156,7 +19168,7 @@
       "tokenTooltip": "Eingabe: {input} · Ausgabe: {output} · Summe: {total}",
       "durationNs": "ns",
       "unknownUser": "Unbekannter Benutzer",
-      "errorCount": "{n} Fehler-Span | {n} Fehler-Spans",
+      "failedCalls": "{n} fehlgeschlagener Aufruf | {n} fehlgeschlagene Aufrufe",
       "copySessionId": "Sitzungs-ID kopieren",
       "sessionIdCopied": "Sitzungs-ID kopiert",
       "columns": {
@@ -19219,7 +19231,7 @@
         "turns": "Dreht sich",
         "duration": "Dauer",
         "cost": "Kosten",
-        "errors": "Fehler",
+        "errors": "Fehlgeschlagene Turns",
         "tokens": "Tokens",
         "cacheImpact": "Cache-Auswirkung"
       },
@@ -19231,6 +19243,7 @@
         "errorsLeadMany": "{errors} von {total} Turns",
         "errorsLeadManyLoaded": "{errors} von {total} geladenen Turns",
         "filterErrors": "Fehler filtern",
+        "failedCallsIn": "{n} fehlgeschlagener Aufruf in | {n} fehlgeschlagene Aufrufe in",
         "resetFilters": "Filter zurücksetzen",
         "errorsNone": "Keine Fehler · {total} Turn | Keine Fehler · {total} Turns",
         "errorsNoneLoaded": "Keine Fehler · {total} geladener Turn | Keine Fehler · {total} geladene Turns",
@@ -19254,7 +19267,11 @@
       "conversation": "Konversation",
       "turnLabel": "Runde",
       "statusOk": "Ok",
-      "statusError": "Fehler",
+      "statusError": "Fehlgeschlagen",
+      "statusFailedCalls": "Mit fehlgeschlagenen Aufrufen",
+      "turnFailedBy": "{name} fehlgeschlagen: {error}",
+      "noErrorText": "Kein Fehlertext",
+      "moreFailedCalls": "+{n} weiterer fehlgeschlagener Aufruf | +{n} weitere fehlgeschlagene Aufrufe",
       "noUserMessage": "Für diesen Spielzug wurde keine Benutzernachricht erfasst.",
       "spansFailed": "Die Spans dieses Turns konnten nicht geladen werden.",
       "turnLoadFailed": "Dieser Turn konnte nicht geladen werden",
@@ -21507,7 +21524,10 @@
           "dimensionNotCounted": "Nicht gezählt",
           "dimensionNotCountedHint": "Dieser Scorer hat keine Vergleichsrichtlinie in seiner Score-Konfiguration, daher werden seine Werte gemeldet, aber nie als verbessert oder verschlechtert bewertet – und er kann das Ergebnis nicht beeinflussen. Geben Sie ihm eine Richtung und einen Schwellenwert, damit er gezählt wird.",
           "dimensionNoneCompared": "Nichts verglichen",
-          "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung."
+          "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung.",
+          "noHealthyThreshold": "Keiner dieser Scores hat einen Gesundheitsschwellenwert, daher kann keine Zeile als verschlechtert oder verbessert bewertet werden.",
+          "noHealthyThresholdDescription": "Ein Schwellenwert gilt nur für Scores, die mit der Score-Config-Version erfasst wurden, die ihn enthält. Öffnen Sie danach jeden Scorer, der sie verwendet, wählen Sie „Neueste Version verwenden“ und speichern Sie, und führen Sie die Experimente dann erneut aus.",
+          "noHealthyThresholdAction": "Gesundheitsschwellenwert festlegen"
         },
         "rowDrawer": {
           "fallbackTitle": "Vergleichszeile",
@@ -22791,6 +22811,8 @@
       "authConfigured": "konfiguriert",
       "rangeLabel": "Bereich:",
       "healthyLabel": "Gesund:",
+      "scoreConfigVersionOutdated": "Dieser Scorer erfasst Version {current} der Score-Config. Die neueste ist Version {latest}.",
+      "useLatestScoreConfigVersion": "Neueste Version verwenden",
       "typeLabel": "Typ:",
       "promptVariablesLabel": "Variablen in diesem Prompt:",
       "identitySection": "Identität",
@@ -22987,6 +23009,11 @@
         "degraded": "Degradiert",
         "waitingForCredentials": "Warte auf Anmeldedaten",
         "noRecentRuns": "Keine aktuellen Ausführungen",
+        "catchingUp": "Aufholen",
+        "catchingUpDetail": "Aufholen, bewertet bis {time}",
+        "scoredUpTo": "Bewertet bis {time}",
+        "schedulerError": "Scheduler-Fehler",
+        "skipped": "Daten von {from} bis {to} übersprungen",
         "lastScored": "Zuletzt bewertet {time}",
         "summary": "{errors} von {runs} Ausführungen sind in den letzten 15 Minuten fehlgeschlagen",
         "since": "In diesen Zustand gewechselt: {time}",
@@ -23812,7 +23839,7 @@
     "environments": {
       "newButton": "Neue Umgebung",
       "capReached": "Ein Check kann höchstens {cap} Umgebungen abdecken.",
-      "cardEmpty": "Noch keine Umgebungen. Erstellen Sie sie unter Synthetics → Variablen.",
+      "cardEmpty": "Noch keine Umgebungen. Erstellen Sie sie unter Synthetics → Umgebungen & Variablen.",
       "cardLocked": "Von einem Benutzer mit Zugriff ausgewählt. Sie können das nicht ändern — der Check wird dort weiter ausgeführt.",
       "cardTitle": "Umgebungen",
       "checksCount": "Ungenutzt | {count} Check | {count} Checks",
@@ -24023,7 +24050,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com oder example.com:8443",
       "name": "Name",
-      "namePlaceholder": "Mein Browser-Check",
+      "namePlaceholder": "Mein Check",
       "removeTag": "Tag {tag} entfernen",
       "startingUrl": "Start-URL",
       "startingUrlNotOpened": "Nicht geöffnet — der erste Schritt navigiert.",
@@ -24031,6 +24058,7 @@
       "tagPlaceholder": "Tag hinzufügen und Enter drücken",
       "tags": "Tags",
       "title": "Prüfungsdetails",
+      "unboundVariables": "{names} ist in diesem Check, seinen Umgebungen oder global nicht definiert, daher verwenden Läufe die Angabe so wie geschrieben. | {names} sind in diesem Check, seinen Umgebungen oder global nicht definiert, daher verwenden Läufe die Angaben so wie geschrieben.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24825,8 @@
       "lastRun": "Letzter Lauf",
       "location": "Standort",
       "monitors": "Monitore",
+      "noResultsYet": "Noch keine Ergebnisse",
+      "noResultsYetDesc": "Für diese Prüfung sind keine gespeicherten Ergebnisse vorhanden. Ergebnisse erscheinen hier, nachdem ein Durchlauf abgeschlossen wurde.",
       "noRunsInWindow": "Keine Läufe in diesem Zeitraum",
       "noRunsInWindowDesc": "In dem ausgewählten Zeitraum wurden keine Läufe aufgezeichnet. Die Prüfung wurde zuvor ausgeführt — springen Sie zum letzten Lauf.",
       "noRunsYet": "Noch keine Läufe",
@@ -25145,6 +25175,13 @@
     "validation": {
       "locationsRequired": "Wählen Sie mindestens einen Standort aus",
       "nameRequired": "Name ist erforderlich",
+      "nameTooLong": "Name ist zu lang. Verwenden Sie einen kürzeren Namen",
+      "targetUrlRequired": "URL ist erforderlich",
+      "hostRequired": "Host ist erforderlich",
+      "hostInvalid": "Geben Sie einen Host oder Host:Port ohne Protokoll oder Leerzeichen ein",
+      "wholeNumberMin": "Geben Sie eine ganze Zahl mit mindestens {min} ein",
+      "portInvalid": "Geben Sie einen Port von 1 bis {max} ein",
+      "usernameRequired": "Benutzername ist erforderlich",
       "startUrlHostMismatch": "Dieser Test öffnet {host}, aber seine Schritte navigieren zu {other}.",
       "stepIdReserved": "Diese Schritt-Id ist für die Start-URL des Laufs reserviert",
       "locatorRequired": "Fügen Sie mindestens einen Locator hinzu, damit dieser Schritt weiß, auf welches Element er einwirken soll.",
@@ -25377,6 +25414,11 @@
       "deleting": "Update wird entfernt...",
       "deleted": "Update entfernt",
       "deleteFailed": "Update konnte nicht entfernt werden",
+      "resolve": "Als gelöst markieren",
+      "resolveTitle": "Dieses Update als gelöst markieren?",
+      "resolveBody": "Das Update {name} wird nicht mehr aktiv sein und als gelöst angezeigt.",
+      "resolved": "Update als gelöst markiert",
+      "resolveFailed": "Update konnte nicht als gelöst markiert werden",
       "affects": "Betrifft",
       "allComponents": "Alle Komponenten",
       "componentsUnavailable": "Komponenten nicht mehr auf dieser Seite",
@@ -26210,7 +26252,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Fehler"
+        "error": "Fehlgeschlagen"
       },
       "crossLinkSource": {
         "stream": "Stream",
@@ -26819,6 +26861,9 @@
     "newAlert": "Neuer Alarm",
     "overRolling": "über gleitende {window}",
     "searchPlaceholder": "SLO oder Tag suchen, z. B. team:payments",
+    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
+    "searchThisFolder": "Dieser Ordner",
+    "searchAllFolders": "Alle Ordner",
     "loadFailed": "SLOs konnten nicht geladen werden",
     "requestFailed": "Anfrage fehlgeschlagen ({code})",
     "saveFailed": "Das SLO konnte nicht gespeichert werden",
@@ -27140,10 +27185,7 @@
       "minutes": "{count} Minute | {count} Minuten",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage"
-    },
-    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
-    "searchThisFolder": "Dieser Ordner",
-    "searchAllFolders": "Alle Ordner"
+    }
   },
   "solutionSwitcher": {
     "title": "Lösung",
@@ -36571,19 +36613,19 @@
       "failedReason": "Test nicht möglich: {reason}"
     },
     "shell": {
-      "aiDescription": "Beschreiben Sie ihn; Sie prüfen ihn, bevor er gespeichert wird",
-      "createWithAi": "Mit KI erstellen",
+      "aiDescription": "Beschreiben Sie es in eigenen Worten und prüfen Sie es dann",
+      "createWithAi": "Mit @:{'brand.autobot'} erstellen",
       "aiPrompt": "Erstellen Sie einen Alarm, der auslöst, wenn",
-      "dialogTitle": "Neuen Alarm starten",
-      "libraryDescription": "Fertige Alarme, die zu Ihren Daten passen",
-      "formName": "Das Formular",
-      "formDescription": "Schritt für Schritt erstellen",
+      "dialogTitle": "Neuer Alarm",
+      "libraryDescription": "Wählen Sie einen fertigen Alarm",
+      "formName": "Von Grund auf erstellen",
+      "formDescription": "Wählen Sie Daten und Bedingungen selbst",
       "anotherWay": "Anders starten",
       "resume": "Fortsetzen",
       "draftWaiting": "Sie haben einen ungespeicherten neuen Alarm.",
       "draftWaitingSince": "Sie haben einen ungespeicherten neuen Alarm vom {date}.",
       "addSelected": "{count} Alarm hinzufügen | {count} Alarme hinzufügen",
-      "library": "Bibliothek"
+      "library": "Aus Bibliothek erstellen"
     },
     "library": {
       "detailApply": "Auf Formular anwenden",

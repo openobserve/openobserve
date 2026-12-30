@@ -21,7 +21,7 @@ import {
 } from "@/utils/traces/criticalPath";
 import type { ComputedRef, InjectionKey } from "vue";
 import type { I18nText, TranslateFn } from "@/types/i18n";
-import { formatTimeWithSuffix } from "@/utils/formatters";
+import { formatTraceDuration } from "@/utils/formatters";
 import { getOp, LLM_CALL_OPS } from "./threadView.utils";
 
 type Span = Record<string, any>;
@@ -265,8 +265,8 @@ export function mergedHeadlines(
     const sentence = attributionSentence(first, t);
     if (group.length === 1) return { key: first.spanId, text: sentence };
     const durations = group.map((s) => s.durationUs);
-    const min = formatTimeWithSuffix(Math.min(...durations));
-    const max = formatTimeWithSuffix(Math.max(...durations));
+    const min = formatTraceDuration(Math.min(...durations));
+    const max = formatTraceDuration(Math.max(...durations));
     if (min === max) {
       return {
         key: first.spanId,
@@ -330,7 +330,7 @@ export function criticalPathServices(spans: Span[]): CriticalService[] {
 
 /** One or two sentences: how long the step took, then what held that time. */
 export function attributionSentence(step: StepAttribution, t: TranslateFn): I18nText {
-  const fmt = formatTimeWithSuffix;
+  const fmt = formatTraceDuration;
   const lead = t(step.failed ? "requestTimeline.failedAfter" : "requestTimeline.took", {
     step: step.name,
     duration: fmt(step.durationUs),

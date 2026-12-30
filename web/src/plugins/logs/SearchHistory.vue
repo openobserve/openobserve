@@ -497,11 +497,10 @@ export default defineComponent({
       expandedIds.value = [];
       moreDetailsToDisplay.value = "";
       try {
-        // Standalone route has no org_identifier in the URL; fall back to the
-        // currently selected org (the source of truth) so history still loads.
+        // The selected org is the source of truth: right after a switch the URL can still name the previous one.
         const org_identifier =
-          router.currentRoute.value.query.org_identifier ||
-          store.state.selectedOrganization.identifier;
+          store.state.selectedOrganization?.identifier ||
+          router.currentRoute.value.query.org_identifier;
         isLoading.value = true;
         forbidden.value = false;
         if (dateTimeToBeSent.value.valueType === "relative") {

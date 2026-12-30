@@ -1937,6 +1937,7 @@ import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
 import { searchFoundRows } from "@/utils/logs/searchOutcome";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
+import { sqlSourcesFromAst } from "@/utils/logs/sqlSources";
 import {
   appendConjunct,
   looksLikeSqlStatement,
@@ -1947,7 +1948,11 @@ import { useFreeTextPreview } from "@/composables/useLogs/useFreeTextPreview";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
 import { setFieldTypeOf } from "@/utils/query/sqlDiagnostics";
 import { useVrlPlaceholder } from "@/composables/useVrlPlaceholder";
-import { logsUtils, removeFieldFromWhereAST } from "@/composables/useLogs/logsUtils";
+import {
+  logsUtils,
+  hasWhereInAnyBranch,
+  removeFieldFromQueryAST,
+} from "@/composables/useLogs/logsUtils";
 import { searchState } from "@/composables/useLogs/searchState";
 import {
   getVisualizationConfig,
@@ -2619,7 +2624,6 @@ export default defineComponent({
     const searchInspectDialog = ref(false);
     const searchInspectTraceId = ref("");
     let confirmCallback;
-    let streamName = "";
 
     const dateTimeRef = ref(null);
     const {
@@ -3036,6 +3040,38 @@ export default defineComponent({
       },
     };
 
+    const isListedStream = (name: string) =>
+      searchObj.data.streamResults.list.some((stream: any) => stream.name === name);
+
+    // Only listed names are taken: the parser loses quoting, so anything else keeps the selection.
+    const followCteStreams = (parsedQuery: unknown) => {
+      const streamType = searchObj.data.stream.streamType || "logs";
+      const { sources, resolved } = sqlSourcesFromAst(parsedQuery, streamType);
+      const selected = searchObj.data.stream.selectedStream;
+      const streams = sources.filter((name) => selected.includes(name) || isListedStream(name));
+      searchObj.data.filterErrMsg = "";
+
+      if (resolved && streams.some((name) => !selected.includes(name))) {
+        searchObj.data.stream.selectedStream = streams;
+        onStreamChange(searchObj.data.query, { origin: "editor" });
+      }
+    };
+
+    const followFromStream = (name?: string) => {
+      if (!name || searchObj.data.stream.selectedStream.includes(name)) return;
+      searchObj.data.filterErrMsg = "";
+
+      if (isListedStream(name)) {
+        searchObj.data.stream.selectedStream = [name];
+        onStreamChange(searchObj.data.query, { origin: "editor" });
+      } else {
+        searchObj.data.stream.selectedStream = [];
+        searchObj.data.stream.selectedStreamFields = [];
+        // Distinct from "no stream picked yet": the query names a stream that does not exist.
+        searchObj.data.filterErrMsg = t("logs.searchBar.streamNotFoundInQuery", { stream: name });
+      }
+    };
+
     const updateQueryValue = (value: string, origin?: { fromUser?: boolean }) => {
       // During stream changes, the editor's debounced onDidChangeModelContent
       // callback can re-emit a stale value after onStreamChange has cleared the
@@ -3182,48 +3218,13 @@ export default defineComponent({
           }
 
           if (parsedQuery?.from?.length > 0) {
-            //this condition is to handle the with queries so for WITH queries the table name is not present in the from array it will be there in the with array
-            //the table which is there in from array is the temporary array
-            const tableName: string = !parsedQuery.with
-              ? parsedQuery.from[0].table || parsedQuery.from[0].expr?.ast?.from?.[0]?.table
-              : "";
-            if (
-              !searchObj.data.stream.selectedStream.includes(tableName) &&
-              tableName !== streamName
-            ) {
-              let streamFound = false;
-              searchObj.data.stream.selectedStream = [];
-              searchObj.data.filterErrMsg = "";
-
-              streamName = tableName;
-              searchObj.data.streamResults.list.forEach((stream) => {
-                if (stream.name == streamName) {
-                  streamFound = true;
-                  let itemObj = {
-                    label: stream.name,
-                    value: stream.name,
-                  };
-
-                  // searchObj.data.stream.selectedStream = itemObj;
-                  searchObj.data.stream.selectedStream.push(itemObj.value);
-                  onStreamChange(searchObj.data.query, { origin: "editor" });
-                }
-              });
-
-              // Distinct from "no stream picked yet" (LogsNoStreamState): the
-              // query names a specific stream, and the frontend already has the
-              // full stream list, so it can tell the user which name is wrong
-              // instead of falling back to the generic "select a stream" empty
-              // state (which reads as if nothing was ever typed).
-              if (streamFound == false) {
-                searchObj.data.stream.selectedStream = [];
-                searchObj.data.stream.selectedStreamFields = [];
-                if (tableName) {
-                  searchObj.data.filterErrMsg = t("logs.searchBar.streamNotFoundInQuery", {
-                    stream: tableName,
-                  });
-                }
-              }
+            const from = parsedQuery.from[0];
+            // A WITH query's outer FROM names a CTE, so its real streams come from inside the CTEs.
+            if (!parsedQuery.with && !from.expr?.ast?.with) {
+              followFromStream(from.table || from.expr?.ast?.from?.[0]?.table);
+            } else if (origin?.fromUser !== false) {
+              // A restore sets its own selection, and reselecting would drop its function.
+              followCteStreams(parsedQuery);
             }
           }
         }
@@ -5665,12 +5666,11 @@ export default defineComponent({
       if (this.searchObj.meta.sqlMode) {
         try {
           const parsed = this.fnParsedSQL();
-          if (parsed?.where) {
-            const newWhere = removeFieldFromWhereAST(parsed.where, fieldName);
-            newValue = this.fnUnparsedSQL({
-              ...parsed,
-              where: newWhere,
-            }).replaceAll("`", '"');
+          if (hasWhereInAnyBranch(parsed)) {
+            newValue = this.fnUnparsedSQL(removeFieldFromQueryAST(parsed, fieldName)).replaceAll(
+              "`",
+              '"',
+            );
           } else {
             newValue = this.searchObj.data.editorValue;
           }

@@ -182,6 +182,7 @@ interface SearchObj {
       addToFilter: string;
       removeFilterField: string;
       userDefinedSchema: string[];
+      fieldsInAll: Record<string, string>;
       hasParentColumn: boolean;
       sqlFieldFilter: { field: string; values: string[]; exclude: boolean } | null;
       sqlFieldConditions: Record<string, { text: string; values: string[]; exclude: boolean }>;
@@ -218,6 +219,7 @@ const makeSearchObj = (): SearchObj =>
         addToFilter: "",
         removeFilterField: "",
         userDefinedSchema: [],
+        fieldsInAll: {},
         hasParentColumn: false,
         sqlFieldFilter: null,
         sqlFieldConditions: {},
@@ -1558,6 +1560,16 @@ describe("useTracesFieldSource", () => {
       expect(offered("_o2_ingest_ts")).toBe(false);
       expect(offered("trace_id")).toBe(true);
       expect(offered("start_time")).toBe(true);
+    });
+
+    it("is not offered on a field stored only in the _all column", () => {
+      harness = mountSource();
+      harness.searchObj.meta.searchMode = "spans";
+      harness.searchObj.data.stream.fieldsInAll = { zebra: "Utf8" };
+      const offered = (name: string) =>
+        harness.source.groupByOffered?.(fieldByName(harness.source, name));
+      expect(offered("zebra")).toBe(false);
+      expect(offered("service_name")).toBe(true);
     });
 
     it("asks the page to group by a field, but not by the one already grouped", () => {

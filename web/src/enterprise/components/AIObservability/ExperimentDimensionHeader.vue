@@ -8,8 +8,14 @@
   which scorer regressed them, which is the question that starts the triage.
 -->
 <template>
-  <div class="flex min-w-0 items-center gap-2" :data-test="`ai-experiment-dim-header-${key}`">
-    <OTruncatedText>{{ label }}</OTruncatedText>
+  <div
+    class="flex min-w-0 flex-col items-start gap-0.5 py-1"
+    :data-test="`ai-experiment-dim-header-${key}`"
+  >
+    <!-- Score config names often share a long prefix, so the name wraps instead of being cut. -->
+    <OTruncatedText :lines="2" class="w-full leading-tight wrap-anywhere whitespace-normal">{{
+      label
+    }}</OTruncatedText>
     <!-- Silence here reads as a rendering bug. A dimension with no comparison
          policy is never judged in any direction, so it has no counts to show —
          and that is a fact about the scorer's setup, not a gap in the data. -->

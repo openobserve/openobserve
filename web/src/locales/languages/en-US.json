@@ -260,7 +260,7 @@
       "title": "No bucket configured",
       "description": "Bring your own bucket to keep this organization's data in storage you own, separate from other organizations and the global defaults.",
       "action": "Configure bucket",
-      "actionDesc": "Connect an S3 or Azure bucket"
+      "actionDesc": "Connect an S3, Azure or Google Cloud Storage bucket"
     },
     "noPhoneProvider": {
       "title": "No phone provider connected",
@@ -14593,8 +14593,8 @@
           "sourceLabel": "Suggested by AutoObserve for {service}"
         },
         "assistant": {
-          "label": "Create with AI",
-          "toast": "Drafted by AI from “{sourceLabel}”. Nothing is saved until you save."
+          "label": "Create with @:{'brand.autobot'}",
+          "toast": "Drafted by @:{'brand.autobot'} from “{sourceLabel}”. Nothing is saved until you save."
         }
       },
       "warnings": {
@@ -16503,6 +16503,9 @@
     "statReady": "Ready to use",
     "statNeedsData": "Not ingested",
     "statAll": "All",
+    "statAllDescription": "Every alert that matches your other filters.",
+    "statReadyDescription": "The streams these alerts query already exist here.",
+    "statNeedsDataDescription": "These alerts query streams you are not sending yet.",
     "notIngestedHint": "This organization is not receiving {stream}, so this alert would never fire. Add it anyway and it will start working once the data arrives.",
     "alertCount": "{count} alert | {count} alerts",
     "noCollectorTitle": "Nothing here matches your data yet",
@@ -16802,7 +16805,6 @@
   },
   "alert_sources": {
     "header": "External Alert Sources",
-    "subtitle": "Send alerts from Grafana, Prometheus Alertmanager, or any tool that can call a webhook — they'll show up here and get correlated into Incidents automatically.",
     "acceptsAnyFormat": "accepts any webhook format",
     "revealToken": "Reveal full URL",
     "hideToken": "Hide full URL",
@@ -16842,13 +16844,13 @@
     "incidentDestinationHintOncall": "Where notifications go when this source's alerts create or join an incident, in addition to On-Call paging. Leave empty to use the org default.",
     "noDestinationSet": "No incident destination set",
     "oncallOnly": "On-Call only",
-    "setupStep1Title": "1. Create a webhook",
+    "setupStep1Title": "Create a webhook",
     "setupStep1Body": "In Grafana, Alertmanager, or any tool that can POST JSON, create a webhook contact point / receiver.",
     "setupRemainingStepsHint": "Save this source to get its URL and token, then paste them into that webhook config.",
-    "setupStep2Title": "2. Paste the URL and token",
+    "setupStep2Title": "Paste the URL and token",
     "setupStep2Body": "Shown below once this source is created — copy it into your tool's webhook config.",
     "curlLabel": "Or send a test alert with curl:",
-    "setupStep3Title": "3. Send a test alert",
+    "setupStep3Title": "Send a test alert",
     "setupStep3Body": "Confirms wiring end-to-end. The status below updates automatically.",
     "waitingForEvent": "Waiting for first event…",
     "connectedFormat": "Connected — format detected: {format}",
@@ -17088,15 +17090,17 @@
     "appliesImmediately": "Applies to new data immediately",
     "usesOrgCredentials": "Uses organization-scoped credentials",
     "updateStorage": "Update bucket",
-    "active": "active",
-    "bucketName": "bucket name",
-    "region": "region",
-    "serverUrl": "server url",
-    "accessKey": "access key",
-    "secretKey": "secret key",
-    "roleArn": "role arn",
-    "createdAt": "created at",
-    "updatedAt": "updated at",
+    "active": "Active",
+    "bucketName": "Bucket name",
+    "region": "Region",
+    "serverUrl": "Server URL",
+    "accessKey": "Access key",
+    "secretKey": "Secret key",
+    "roleArn": "Role ARN",
+    "projectId": "Project ID",
+    "serviceAccountEmail": "Service account email",
+    "createdAt": "Created at",
+    "updatedAt": "Updated at",
     "featureOwnDataTitle": "Own your data end-to-end",
     "featureOwnDataDesc": "Store ingested data directly in your own bucket and stay in complete control of who can access it.",
     "featureSecureTitle": "Secure & compliant",
@@ -17110,12 +17114,17 @@
     "regionRequired": "Region is required",
     "roleARNRequired": "Role ARN is required",
     "externalIdRequired": "External ID is required",
+    "projectIdRequired": "Project ID is required",
+    "serviceAccountEmailRequired": "Service account email is required",
+    "serviceAccountEmailInvalid": "Enter a valid service account email",
     "back": "Back",
     "continue": "Continue",
     "save": "Save",
     "update": "Update",
     "awsStsCloudInfo": "This uses AWS STS to assume the role. Add the {product} AWS account as a trusted entity for this role in the AWS console. Contact the {product} team for the account details or for help setting this up.",
-    "awsStsSelfHostedInfo": "This uses AWS STS to assume the role. Make sure the installation environment has AWS credentials that can assume this role."
+    "awsStsSelfHostedInfo": "This uses AWS STS to assume the role. Make sure the installation environment has AWS credentials that can assume this role.",
+    "gcpSaCloudInfo": "This impersonates your service account. Grant the {product} service account the Service Account Token Creator role on this service account in the GCP console. Contact the {product} team for the account details or for help setting this up.",
+    "gcpSaSelfHostedInfo": "This impersonates your service account. Make sure the installation runs on GKE with metadata server access, and that its service account has the Service Account Token Creator role on this service account."
   },
   "metrics": {
     "add": "Add",
@@ -17873,7 +17882,8 @@
       "subtitle": "Store this organization's data in a bucket you own",
       "awsCredentials": "AWS credentials",
       "azureCredentials": "Azure credentials",
-      "awsRoleArn": "AWS role ARN"
+      "awsRoleArn": "AWS role ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Data retention defaults",
@@ -18117,10 +18127,12 @@
       "storageAccountNameLabel": "Storage account name",
       "roleArnLabel": "Role ARN",
       "externalIdLabel": "External ID",
+      "projectIdLabel": "Project ID",
+      "serviceAccountEmailLabel": "Service account email",
       "pleaseWaitMessage": "Please wait...",
       "credentialsUpdatedSuccess": "Credentials updated successfully",
       "storageConfigCreatedSuccess": "Storage config created successfully",
-      "saveStorageConfigError": "Failed to save storage config",
+      "saveStorageConfigError": "Couldn't save storage configuration",
       "loadStorageConfigError": "Failed to load existing storage config"
     },
     "serviceIdentitySetup": {
@@ -19102,6 +19114,14 @@
     "success": "SUCCESS",
     "applyPendingFilters": "Apply pending filters and Search Traces",
     "backToTraces": "Back to Traces",
+    "traceNotFoundState": {
+      "title": "Trace not found",
+      "description": "No spans were found for trace {traceId} in this stream and time range."
+    },
+    "traceLoadErrorState": {
+      "title": "Could not load this trace",
+      "description": "Something went wrong while loading trace {traceId}. Try again in a moment."
+    },
     "loadingTrace": "Loading...",
     "traceId": "Trace ID",
     "copyTraceId": "Copy Trace ID",
@@ -19133,10 +19153,13 @@
     "applyAndSearchNotEquals": "Apply & Search (not equals)",
     "timestamp": "Timestamp",
     "noErrorPresent": "No error present for this span",
+    "noErrorMessageRecorded": "No error message was recorded for this span",
     "noEventsPresent": "No events for this span",
     "noLinksPresent": "No links for this span",
     "loadingTraceDag": "Loading trace DAG...",
     "exceptionsWithCount": "Exceptions ({count})",
+    "errorEventsWithCount": "Error events ({count})",
+    "eventLabel": "Event",
     "typeLabel": "Type:",
     "messageLabel": "Message:",
     "escapedLabel": "Escaped:",
@@ -19154,7 +19177,7 @@
       "tokenTooltip": "Input: {input} · Output: {output} · Total: {total}",
       "durationNs": "ns",
       "unknownUser": "Unknown user",
-      "errorCount": "{n} error span | {n} error spans",
+      "failedCalls": "{n} failed call | {n} failed calls",
       "copySessionId": "Copy session ID",
       "sessionIdCopied": "Session ID copied",
       "columns": {
@@ -19217,7 +19240,7 @@
         "turns": "Turns",
         "duration": "Duration",
         "cost": "Cost",
-        "errors": "Errors",
+        "errors": "Failed turns",
         "tokens": "Tokens",
         "cacheImpact": "Cache impact"
       },
@@ -19229,6 +19252,7 @@
         "errorsLeadMany": "{errors} of {total} turns",
         "errorsLeadManyLoaded": "{errors} of {total} loaded turns",
         "filterErrors": "Filter errors",
+        "failedCallsIn": "{n} failed call in | {n} failed calls in",
         "resetFilters": "Reset filters",
         "errorsNone": "No errors · {total} turn | No errors · {total} turns",
         "errorsNoneLoaded": "No errors · {total} loaded turn | No errors · {total} loaded turns",
@@ -19252,7 +19276,11 @@
       "conversation": "Conversation",
       "turnLabel": "Turn",
       "statusOk": "Ok",
-      "statusError": "Error",
+      "statusError": "Failed",
+      "statusFailedCalls": "Has failed calls",
+      "turnFailedBy": "{name} failed: {error}",
+      "noErrorText": "No error text",
+      "moreFailedCalls": "+{n} more failed call | +{n} more failed calls",
       "noUserMessage": "No user message captured for this turn.",
       "spansFailed": "This turn's spans failed to load.",
       "turnLoadFailed": "Couldn't load this turn",
@@ -19608,7 +19636,7 @@
       "filterAdded": "Filter added: {field} {operator} '{value}'",
       "timeline": "Timeline",
       "serviceMap": "Service Map",
-      "traceNotFound": "Trace {traceId} not found",
+      "traceNotFound": "Trace not found: {traceId}",
       "spanNotFound": "Span {spanId} not found in trace",
       "unknownOperation": "Unknown Operation",
       "unknownService": "Unknown Service",
@@ -21505,7 +21533,10 @@
           "dimensionNotCounted": "Not counted",
           "dimensionNotCountedHint": "This scorer has no comparison policy on its Score Config, so its values are reported but never judged improved or regressed — and it cannot affect the outcome. Give it a direction and a threshold to have it counted.",
           "dimensionNoneCompared": "Nothing compared",
-          "dimensionNoneComparedHint": "No row was measured on both sides. A row that ran in only one experiment has nothing to move from, so it counts toward no direction."
+          "dimensionNoneComparedHint": "No row was measured on both sides. A row that ran in only one experiment has nothing to move from, so it counts toward no direction.",
+          "noHealthyThreshold": "None of these scores has a healthy threshold, so no row can be judged regressed or improved.",
+          "noHealthyThresholdDescription": "A threshold applies only to scores recorded under the score config version that has it. After you set one, open each scorer that uses it, choose Use latest version and save, then run the experiments again.",
+          "noHealthyThresholdAction": "Set a healthy threshold"
         },
         "rowDrawer": {
           "fallbackTitle": "Comparison row",
@@ -22789,6 +22820,8 @@
       "authConfigured": "configured",
       "rangeLabel": "Range:",
       "healthyLabel": "Healthy:",
+      "scoreConfigVersionOutdated": "This scorer records version {current} of the score config. The latest is version {latest}.",
+      "useLatestScoreConfigVersion": "Use latest version",
       "typeLabel": "Type:",
       "promptVariablesLabel": "Variables in this prompt:",
       "identitySection": "Identity",
@@ -22985,6 +23018,11 @@
         "degraded": "Degraded",
         "waitingForCredentials": "Waiting for credentials",
         "noRecentRuns": "No recent runs",
+        "catchingUp": "Catching up",
+        "catchingUpDetail": "Catching up, scored up to {time}",
+        "scoredUpTo": "Scored up to {time}",
+        "schedulerError": "Scheduler error",
+        "skipped": "Skipped data ingested from {from} to {to}",
         "lastScored": "Last scored {time}",
         "summary": "{errors} of {runs} runs failed in the last 15 minutes",
         "since": "Entered this state {time}",
@@ -23810,7 +23848,7 @@
     "environments": {
       "newButton": "New Environment",
       "capReached": "A check can target at most {cap} environments.",
-      "cardEmpty": "No environments yet. Create them under Synthetics → Variables.",
+      "cardEmpty": "No environments yet. Create them under Synthetics → Environments & Variables.",
       "cardLocked": "Selected by a user with access. You can't change it — the check keeps running there.",
       "cardTitle": "Environments",
       "checksCount": "Unused | {count} check | {count} checks",
@@ -24021,7 +24059,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com or example.com:8443",
       "name": "Name",
-      "namePlaceholder": "My browser check",
+      "namePlaceholder": "My check",
       "removeTag": "Remove tag {tag}",
       "startingUrl": "Starting URL",
       "startingUrlNotOpened": "Not opened — the first Step navigates.",
@@ -24029,6 +24067,7 @@
       "tagPlaceholder": "Add a tag and press Enter",
       "tags": "Tags",
       "title": "Check Details",
+      "unboundVariables": "{names} is not defined in this check, its environments or global, so runs use it as written. | {names} are not defined in this check, its environments or global, so runs use them as written.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24795,6 +24834,8 @@
       "lastRun": "Last Run",
       "location": "Location",
       "monitors": "Monitors",
+      "noResultsYet": "No results yet",
+      "noResultsYetDesc": "This check has no stored results. Results appear here after a run finishes.",
       "noRunsInWindow": "No runs in this time range",
       "noRunsInWindowDesc": "No runs were recorded in the selected time range. The check has run before — jump to the last run.",
       "noRunsYet": "No runs yet",
@@ -25143,6 +25184,13 @@
     "validation": {
       "locationsRequired": "Select at least one location",
       "nameRequired": "Name is required",
+      "nameTooLong": "Name is too long. Use a shorter name",
+      "targetUrlRequired": "URL is required",
+      "hostRequired": "Host is required",
+      "hostInvalid": "Enter a host or host:port, with no protocol or spaces",
+      "wholeNumberMin": "Enter a whole number, {min} or more",
+      "portInvalid": "Enter a port from 1 to {max}",
+      "usernameRequired": "Username is required",
       "startUrlHostMismatch": "This test opens {host}, but its steps navigate to {other}.",
       "stepIdReserved": "This step id is reserved for the run's Starting URL",
       "locatorRequired": "Add at least one locator so this step knows which element to act on",
@@ -25375,6 +25423,11 @@
       "deleting": "Removing update...",
       "deleted": "Update removed",
       "deleteFailed": "Failed to remove update",
+      "resolve": "Resolve",
+      "resolveTitle": "Resolve this update?",
+      "resolveBody": "The {name} update will stop being active and show as resolved.",
+      "resolved": "Update resolved",
+      "resolveFailed": "Failed to resolve update",
       "affects": "Affects",
       "allComponents": "All components",
       "componentsUnavailable": "Components no longer on this page",
@@ -26208,7 +26261,7 @@
       },
       "sessionStatus": {
         "ok": "Ok",
-        "error": "Error"
+        "error": "Failed"
       },
       "crossLinkSource": {
         "stream": "Stream",
@@ -36569,19 +36622,19 @@
       "failedReason": "Couldn't test: {reason}"
     },
     "shell": {
-      "aiDescription": "Describe it; you review before it's saved",
-      "createWithAi": "Create with AI",
+      "aiDescription": "Describe it in your own words, then review it",
+      "createWithAi": "Create with @:{'brand.autobot'}",
       "aiPrompt": "Create an alert that fires when",
-      "dialogTitle": "Start a new alert",
-      "libraryDescription": "Ready-made alerts that match your data",
-      "formName": "The form",
-      "formDescription": "Build it step by step",
+      "dialogTitle": "New alert",
+      "libraryDescription": "Pick a ready-made alert",
+      "formName": "Create from scratch",
+      "formDescription": "Choose the data and conditions yourself",
       "anotherWay": "Start another way",
       "resume": "Resume",
       "draftWaiting": "You have an unsaved new alert.",
       "draftWaitingSince": "You have an unsaved new alert from {date}.",
       "addSelected": "Add {count} alert | Add {count} alerts",
-      "library": "Library"
+      "library": "Create from library"
     },
     "library": {
       "detailApply": "Apply to Form",

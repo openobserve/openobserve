@@ -3058,6 +3058,14 @@ export class LogsPage {
         return await this.page.locator(this.queryEditor).click();
     }
 
+    // Pastes as a user would; setValue emits a programmatic write, which never reselects a WITH query's stream.
+    async pasteQueryEditor(query) {
+        await this.page.locator(this.queryEditor).locator('.view-lines').first().click();
+        await this.page.keyboard.press('ControlOrMeta+A');
+        await this.page.keyboard.insertText(query);
+        await expect.poll(() => this.getQueryEditorText()).toBe(query);
+    }
+
     async fillQueryEditor(query) {
         // Use Monaco API (more reliable) instead of DOM selectors
         const set = await this.page.evaluate(
