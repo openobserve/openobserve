@@ -39,13 +39,6 @@ impl Locker {
         }
     }
 
-    /// The fencing token of Service Signals. To check the lock, use [`Self::check`].
-    pub async fn owned_revision(&self) -> Result<u64> {
-        match &self.0 {
-            LockerStore::Nats(locker) => locker.owned_revision(),
-        }
-    }
-
     pub fn key(&self) -> String {
         match self.0 {
             LockerStore::Nats(ref locker) => locker.key.clone(),

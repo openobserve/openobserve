@@ -249,18 +249,12 @@ pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
     let tick = async {
         let ownership = Ownership {
             written_at: now_micros(),
-            generation: match &lock {
-                Some(lock) => i64::try_from(lock.owned_revision().await?)?,
-                None => now_micros(),
-            },
+            generation: infra::table::service_name_aliases::claim_fence(
+                infra::db::get_orm_client_rw().await,
+                &config::get_cluster_name(),
+            )
+            .await?,
         };
-        infra::table::service_name_aliases::put_learned_batch(
-            infra::db::get_orm_client_rw().await,
-            &config::get_cluster_name(),
-            ownership.generation,
-            &[],
-        )
-        .await?;
         tick_locked(now, &ownership).await
     };
     let result = lock.run(tick).await;

@@ -41,6 +41,13 @@ pub struct AliasFilter {
 pub type ConflictRule =
     fn(&[WhereSummaryRecord], &[AliasRow], &[super::service_streams::ServiceRecord]) -> Vec<String>;
 
+/// The region's next fencing token, which refuses every write of the holders before. Fails when
+/// another claim came in between, so a claim that arrives late never passes the next holder's.
+pub async fn claim_fence<C: ConnectionTrait>(conn: &C, region: &str) -> Result<i64, errors::Error> {
+    let seen = stored_fence(conn, region).await?;
+    raise_fence(conn, region, seen).await
+}
+
 pub async fn put_learned_batch<C: ConnectionTrait + sea_orm::TransactionTrait>(
     conn: &C,
     region: &str,
@@ -614,6 +621,37 @@ fn filtered(org_id: &str, filter: &AliasFilter) -> Select<Entity> {
     query
 }
 
+/// Zero for a region no holder has claimed yet.
+async fn stored_fence<C: ConnectionTrait>(conn: &C, region: &str) -> Result<i64, errors::Error> {
+    let statement = sea_orm::Statement::from_sql_and_values(
+        conn.get_database_backend(),
+        "SELECT fencing_token FROM service_name_alias_fences WHERE region = $1",
+        vec![region.into()],
+    );
+    let row = conn.query_one(statement).await?;
+    let token = row
+        .map(|row| row.try_get("", "fencing_token"))
+        .transpose()?;
+    Ok(token.unwrap_or(0))
+}
+
+async fn raise_fence<C: ConnectionTrait>(
+    conn: &C,
+    region: &str,
+    seen: i64,
+) -> Result<i64, errors::Error> {
+    let token = seen + 1;
+    let statement = sea_orm::Statement::from_sql_and_values(
+        conn.get_database_backend(),
+        "INSERT INTO service_name_alias_fences (region, fencing_token) VALUES ($1, $2) ON CONFLICT (region) DO UPDATE SET fencing_token = excluded.fencing_token WHERE service_name_alias_fences.fencing_token = $3",
+        vec![region.into(), token.into(), seen.into()],
+    );
+    if conn.execute(statement).await?.rows_affected() == 0 {
+        return Err(sea_orm::DbErr::Custom("service alias ownership changed".into()).into());
+    }
+    Ok(token)
+}
+
 fn exact_org(sql: &Dialect) -> String {
     format!("{} = {}", sql.stored("org_id"), sql.incoming("org_id"))
 }
@@ -701,8 +739,9 @@ mod tests {
     use config::meta::service_identity::alias_key;
 
     use super::*;
-    use crate::table::migration::{
-        create_service_identity_tables_for_test, sqlite_and_postgres_for_test,
+    use crate::table::{
+        migration::{create_service_identity_tables_for_test, sqlite_and_postgres_for_test},
+        service_version_deploys::put_fenced_batch,
     };
 
     #[tokio::test]
@@ -761,6 +800,98 @@ mod tests {
                         .iter()
                         .any(|row| row.alias_key == rename.alias_key)
                 );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn each_holder_claims_a_higher_token_and_refuses_the_one_before() {
+        for conn in sqlite_and_postgres_for_test("alias_fence_claim").await {
+            create_service_identity_tables_for_test(&conn)
+                .await
+                .unwrap();
+            let first = claim_fence(&conn, "region").await.unwrap();
+            put_learned_batch(&conn, "region", first, &[])
+                .await
+                .unwrap();
+            let second = claim_fence(&conn, "region").await.unwrap();
+            assert_eq!((first, second), (1, 2));
+            // The first holder's late writes, to the aliases as to the deploys and verdicts.
+            assert!(
+                put_learned_batch(&conn, "region", first, &[])
+                    .await
+                    .is_err()
+            );
+            for (token, accepted) in [(first, false), (second, true)] {
+                let written = put_fenced_batch(&conn, "org", "region", token, vec![]).await;
+                assert_eq!(written.is_ok(), accepted);
+            }
+            assert_eq!(claim_fence(&conn, "other").await.unwrap(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_claim_never_reaches_the_next_holders_token() {
+        for conn in sqlite_and_postgres_for_test("alias_fence_late").await {
+            create_service_identity_tables_for_test(&conn)
+                .await
+                .unwrap();
+            for region in ["absent", "stored"] {
+                if region == "stored" {
+                    put_learned_batch(&conn, region, 57, &[]).await.unwrap();
+                }
+                // The old holder's raise arrives after the next holder claimed.
+                let seen = stored_fence(&conn, region).await.unwrap();
+                let next = claim_fence(&conn, region).await.unwrap();
+                assert!(raise_fence(&conn, region, seen).await.is_err());
+                assert_eq!(stored_fence(&conn, region).await.unwrap(), next);
+                put_learned_batch(&conn, region, next, &[]).await.unwrap();
+
+                // It arrives between the next holder's read and raise.
+                let seen = stored_fence(&conn, region).await.unwrap();
+                let late = raise_fence(&conn, region, seen).await.unwrap();
+                assert!(raise_fence(&conn, region, seen).await.is_err());
+                assert!(claim_fence(&conn, region).await.unwrap() > late);
+            }
+
+            let claims = (0..8).map(|_| claim_fence(&conn, "raced"));
+            let claims = futures::future::join_all(claims).await;
+            let won: Vec<i64> = claims.into_iter().flatten().collect();
+            let distinct: std::collections::BTreeSet<_> = won.iter().collect();
+            assert!(!won.is_empty() && distinct.len() == won.len(), "{won:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn claims_continue_the_values_of_both_earlier_token_sources() {
+        for conn in sqlite_and_postgres_for_test("alias_fence_sources").await {
+            create_service_identity_tables_for_test(&conn)
+                .await
+                .unwrap();
+            // Local mode stored the time in microseconds, a cluster the lock's stream sequence.
+            for (region, stored) in [("local", 1_798_000_000_000_000), ("cluster", 8_412)] {
+                let mut row = manual(region, "work", "active", "high", 300);
+                put_learned_batch(&conn, region, stored, std::slice::from_ref(&row))
+                    .await
+                    .unwrap();
+                // The sequence of a first cluster start, or of a recreated bucket.
+                let restarted = put_learned_batch(&conn, region, 3, &[]).await.unwrap_err();
+                assert!(
+                    restarted
+                        .to_string()
+                        .contains("service alias ownership changed")
+                );
+
+                let token = claim_fence(&conn, region).await.unwrap();
+                assert_eq!(token, stored + 1);
+                row.canonical = "renamed".into();
+                let changed = put_learned_batch(&conn, region, token, std::slice::from_ref(&row))
+                    .await
+                    .unwrap();
+                assert!(changed.contains(&row.alias_key));
+                put_fenced_batch(&conn, region, region, token, vec![])
+                    .await
+                    .unwrap();
             }
         }
     }
