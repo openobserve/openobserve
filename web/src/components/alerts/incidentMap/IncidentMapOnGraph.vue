@@ -64,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
             <span class="flex shrink-0 flex-col items-end gap-0.5">
               <span class="text-text-secondary text-xs tabular-nums">{{
-                formatRelative(incident.last_alert_at / 1000, now)
+                incidentAge(incident.last_alert_at, now * 1000)
               }}</span>
               <OTag
                 v-if="incident.status === 'resolved'"
@@ -85,7 +85,7 @@ import { useNow } from "@/composables/useNow";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { formatRelative } from "@/utils/formatters";
+import { incidentAge } from "@/utils/incidents/incidentUnfold";
 import { incidentTitle, placedFocus, type MapIncident } from "@/utils/incidents/incidentMap";
 
 const props = defineProps<{

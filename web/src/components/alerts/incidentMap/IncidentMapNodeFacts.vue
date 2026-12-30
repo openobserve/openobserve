@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-test="`incident-map-node-facts-${incident.id}`"
   >
     <dt class="text-text-secondary">{{ t("alerts.incidents.v8.header.factLastFiring") }}</dt>
-    <dd class="text-text-body">{{ formatRelative(incident.last_alert_at / 1000, now) }}</dd>
+    <dd class="text-text-body">{{ incidentAge(incident.last_alert_at, now * 1000) }}</dd>
     <template v-if="record">
       <template v-if="cluster">
         <dt class="text-text-secondary">{{ t("alerts.incidents.v8.header.factCluster") }}</dt>
@@ -61,7 +61,8 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { incidentQuery } from "@/services/incidents.queries";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { formatCount, formatRelative } from "@/utils/formatters";
+import { formatCount } from "@/utils/formatters";
+import { incidentAge } from "@/utils/incidents/incidentUnfold";
 import type { MapIncident } from "@/utils/incidents/incidentMap";
 import { incidentCluster } from "@/utils/incidents/incidentTarget";
 import { incidentFiringCounts } from "@/utils/incidents/incidentUnfold";

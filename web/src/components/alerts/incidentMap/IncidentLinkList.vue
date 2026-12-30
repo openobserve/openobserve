@@ -30,9 +30,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OTag type="severity" :value="item.incident.severity" size="sm" class="shrink-0" />
         <OButton
-          variant="ghost-primary"
-          size="xs"
-          class="h-auto! max-w-full min-w-0 py-1 text-start break-words whitespace-normal!"
+          variant="link"
+          class="max-w-full min-w-0 text-start text-xs break-words whitespace-normal! no-underline! enabled:hover:underline!"
           :data-test="`incident-link-list-item-${item.incident.id}`"
           @click="emit('open', item.incident)"
           >{{ incidentLabel(t, item.incident) }}</OButton

@@ -22,16 +22,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div v-for="group in groups" :key="group.key" :data-test="`incident-map-node-${group.key}`">
       <h3 class="text-text-heading text-sm font-semibold">{{ group.title }}</h3>
-      <ul class="mt-1 flex flex-col">
+      <ul class="mt-1 flex flex-col gap-2">
         <li
           v-for="call in group.calls"
           :key="call.id"
           class="flex min-w-0 items-center justify-between gap-3"
         >
           <OButton
-            variant="ghost-primary"
-            size="xs"
-            class="min-w-0"
+            variant="link"
+            class="min-w-0 text-xs no-underline! enabled:hover:underline!"
             :data-test="`incident-map-node-${group.key}-${call.id}`"
             @click="emit('select', call.id)"
           >
@@ -40,7 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="text-text-secondary shrink-0 text-xs">
             <span
               v-if="call.failed"
-              class="text-status-negative me-2"
+              class="text-status-error-text me-2"
               :data-test="`incident-map-node-failed-${call.id}`"
               >{{ call.failed }}</span
             >{{ call.rate }}

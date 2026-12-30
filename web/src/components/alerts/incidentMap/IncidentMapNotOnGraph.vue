@@ -58,9 +58,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div class="flex min-w-0 items-center gap-2">
               <OTag type="severity" :value="item.incident.severity" class="shrink-0" />
               <OButton
-                variant="ghost-primary"
-                size="xs"
-                class="min-w-0"
+                variant="link"
+                class="min-w-0 text-xs no-underline! enabled:hover:underline!"
                 :data-test="`incident-map-not-on-graph-open-${item.incident.id}`"
                 @click="emit('open-incident', item.incident)"
               >
@@ -68,11 +67,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
             </div>
             <span
-              class="text-text-secondary ps-1 text-xs"
+              class="text-text-secondary text-xs"
               :data-test="`incident-map-not-on-graph-age-${item.incident.id}`"
             >
               <template v-if="item.incident.service">{{ item.incident.service }} · </template
-              >{{ formatRelative(item.incident.last_alert_at / 1000, now) }}
+              >{{ incidentAge(item.incident.last_alert_at, now * 1000) }}
             </span>
           </li>
         </ul>
@@ -89,7 +88,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import { formatRelative } from "@/utils/formatters";
+import { incidentAge } from "@/utils/incidents/incidentUnfold";
 import {
   incidentTitle,
   type MapIncident,

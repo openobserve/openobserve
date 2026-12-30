@@ -35,9 +35,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="flex min-w-0 items-center gap-2">
         <OTag type="severity" :value="incident.severity" />
         <OButton
-          variant="ghost-primary"
-          size="xs"
-          class="min-w-0"
+          variant="link"
+          class="min-w-0 text-xs no-underline! enabled:hover:underline!"
           :data-test="`incident-map-node-incidents-open-${incident.id}`"
           @click="emit('open-incident', incident)"
         >
