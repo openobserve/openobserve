@@ -17,6 +17,8 @@ use std::borrow::Cow;
 
 use serde_json::value::{Map, Value};
 
+use super::json::drop_zero_sign;
+
 const KEY_SEPARATOR: &str = "_";
 pub const TOKEN_NUMBER: &str = "$serde_json::private::Number";
 
@@ -34,7 +36,8 @@ pub fn flatten(to_flatten: Value) -> Result<Value, anyhow::Error> {
 /// # Errors
 /// Will return `Err` if `to_flatten` it's not an object, or if flattening the
 /// object would result in two or more keys colliding.
-pub fn flatten_with_level(to_flatten: Value, max_level: u32) -> Result<Value, anyhow::Error> {
+pub fn flatten_with_level(mut to_flatten: Value, max_level: u32) -> Result<Value, anyhow::Error> {
+    drop_zero_sign(&mut to_flatten);
     // quick check to see if we have an object`
     let to_flatten = match to_flatten {
         Value::Object(v) => {

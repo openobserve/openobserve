@@ -229,7 +229,7 @@ async fn ingest_for(
         }
     };
 
-    let events = match openobserve_core::alerts::external_alerts::normalize(detected, &body, now) {
+    let events = match openobserve_core::alerts::external_alerts::normalize(detected, body, now) {
         Ok(evs) => evs,
         Err(reason) => {
             let _ = infra::table::incident_integrations::touch_sender(
