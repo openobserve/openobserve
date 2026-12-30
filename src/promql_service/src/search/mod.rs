@@ -25,7 +25,6 @@ use std::{
 
 pub use cache::{get_cache_stats, remove_org_results};
 use config::{
-    cluster::LOCAL_NODE,
     get_config,
     meta::{
         cluster::{Node, RoleGroup},
@@ -53,9 +52,6 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
-use search::inspector::{
-    SearchInspectorFields, SearchInspectorFieldsBuilder, search_inspector_fields,
-};
 #[cfg(feature = "enterprise")]
 use search_service::QueryPhase;
 use search_service::{LeaderInfo, SEARCH_SERVER, admission::Admission, work_group::QueuedSearch};
@@ -377,13 +373,6 @@ async fn search_in_cluster(
             started_at,
         )
         .await;
-        log_finished(
-            trace_id,
-            &req,
-            (original_start, end),
-            (&ScanStats::new(), &values),
-            start_ins.elapsed(),
-        );
 
         return Ok(SearchResponse {
             value: values,
@@ -605,71 +594,13 @@ async fn search_in_cluster(
         log::error!("[trace_id {trace_id}] promql->search->cache: set cache err: {err:?}");
     }
 
-    log_finished(
-        trace_id,
-        &req,
-        (original_start, end),
-        (&scan_stats, &values),
-        start_ins.elapsed(),
-    );
+    let took = start_ins.elapsed().as_millis() as f64;
+    log::info!("[trace_id {trace_id}] promql->search search finished took: {took} ms",);
 
     Ok(SearchResponse {
         value: values,
         warnings,
     })
-}
-
-fn log_finished(
-    trace_id: &str,
-    req: &cluster_rpc::MetricsQueryRequest,
-    window: (i64, i64),
-    result: (&ScanStats, &Value),
-    took: Duration,
-) {
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] promql->search search finished took: {} ms",
-                took.as_millis()
-            ),
-            summary_fields(trace_id, req, window, result, took),
-        )
-    );
-}
-
-/// The search inspector's totals; it shows a trace only to the org one of its events names.
-fn summary_fields(
-    trace_id: &str,
-    req: &cluster_rpc::MetricsQueryRequest,
-    (start, end): (i64, i64),
-    (scan_stats, value): (&ScanStats, &Value),
-    took: Duration,
-) -> SearchInspectorFields {
-    let query = req.query.as_ref().map(|stmt| stmt.query.clone());
-    SearchInspectorFieldsBuilder::new()
-        .trace_id(trace_id.to_string())
-        .org_id(req.org_id.clone())
-        .node_name(LOCAL_NODE.name.clone())
-        .component("summary".to_string())
-        .search_role("leader".to_string())
-        .sql(query.unwrap_or_default())
-        .time_range((start.to_string(), end.to_string()))
-        .scan_size(scan_stats.original_size as usize)
-        .scan_records(scan_stats.records as usize)
-        .data_records(returned_samples(value))
-        .duration(took.as_millis() as usize)
-        .build()
-}
-
-fn returned_samples(value: &Value) -> usize {
-    match value {
-        Value::Matrix(series) => series.iter().map(|s| s.samples.len()).sum(),
-        Value::Range(series) => series.samples.len(),
-        Value::Vector(samples) => samples.len(),
-        Value::Instant(_) | Value::Sample(_) | Value::Float(_) | Value::String(_) => 1,
-        Value::None => 0,
-    }
 }
 
 /// Whether a range query would answer with a subquery's own samples, which sit off its grid.
@@ -919,34 +850,6 @@ fn truncate_series<T>(series: &mut Vec<T>, max_limit: usize, warnings: &mut Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_inspector_summary_names_the_org_and_counts_returned_samples() {
-        let req = cluster_rpc::MetricsQueryRequest {
-            org_id: "org1".to_string(),
-            query: Some(cluster_rpc::MetricsQueryStmt {
-                query: "up".to_string(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let stats = ScanStats {
-            records: 7,
-            ..Default::default()
-        };
-        let series = RangeValue::new(vec![], [Sample::new(1, 1.0), Sample::new(2, 1.0)]);
-        let value = Value::Matrix(vec![series.clone(), series]);
-
-        let took = Duration::from_millis(5);
-        let fields = summary_fields("t", &req, (1, 2), (&stats, &value), took);
-        assert_eq!(fields.org_id.as_deref(), Some("org1"));
-        assert_eq!(fields.component.as_deref(), Some("summary"));
-        assert_eq!(fields.sql.as_deref(), Some("up"));
-        assert_eq!(
-            (fields.scan_records, fields.data_records),
-            (Some(7), Some(4))
-        );
-    }
 
     #[test]
     fn a_background_search_skips_the_result_cache_and_runs_on_background_queriers() {
