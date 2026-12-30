@@ -5643,9 +5643,8 @@ export class LogsPage {
 
     async expectGroupByQueryRuns() {
         await this.runQueryAndWaitForResults();
-        await this.waitForSearchResultOrEmpty();
-        await expect(this.page.locator('[data-test="logs-search-error-state"], [data-test="logs-search-filter-error-message"]')).toHaveCount(0);
         await expect(this.page.locator(this.logsTable).first()).toBeVisible({ timeout: 30000 });
+        await expect(this.page.locator('[data-test="logs-search-error-state"], [data-test="logs-search-filter-error-message"]')).toHaveCount(0);
     }
 
     async expectLogTableColumnSourceNotHaveText(text) {
