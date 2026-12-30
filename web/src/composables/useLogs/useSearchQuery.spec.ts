@@ -1657,6 +1657,51 @@ describe("useSearchQuery › free text (item 1)", () => {
     expect(sql).not.toContain(`from "b"`);
   });
 
+  it.each([
+    ["(f1 != 'x' OR f1 is null)", ""],
+    ["f1 is not true", ""],
+    ["(f1 != 'x' OR f1 is null) and f2 = 'y'", "f2 = 'y'"],
+  ])("keeps a stream without the excluded field: %s", (filter, whereB) => {
+    const f2 = { name: "f2", type: "Utf8" };
+    select(
+      { name: "a", schema: [{ name: "f1", type: "Utf8" }, f2], settings: {} },
+      { name: "b", schema: [f2], settings: {} },
+    );
+    mockState.searchObj.data.stream.selectedStreamFields = [
+      { name: "f1", streams: ["a"] },
+      { name: "f2", streams: ["a", "b"] },
+    ];
+    mockState.searchObj.data.query = filter;
+    const { buildSearch, resolveWhereForStream } = useSearchQuery(gt);
+
+    const sql = getSql(buildSearch());
+
+    expect(mockState.searchObj.data.stream.missingStreamMultiStreamFilter).toEqual([]);
+    expect(sql).toContain(`from "a"  WHERE ${filter}`);
+    expect(sql).toContain(`from "b"`);
+    expect(resolveWhereForStream(filter, "b")).toBe(whereB);
+  });
+
+  it.each(["CAST(f1 AS int) = 1", "NOT f1 = 'y'", "CAST(f3 AS int) = 1", "NOT f3 = 'y'"])(
+    "leaves out a stream when another condition still needs the field: %s",
+    (condition) => {
+      const f2 = { name: "f2", type: "Utf8" };
+      select(
+        { name: "a", schema: [{ name: "f1", type: "Utf8" }, f2], settings: {} },
+        { name: "b", schema: [f2], settings: {} },
+      );
+      mockState.searchObj.data.stream.selectedStreamFields = [
+        { name: "f1", streams: ["a"] },
+        { name: "f3", streams: ["a"] },
+        { name: "f2", streams: ["a", "b"] },
+      ];
+      mockState.searchObj.data.query = `(f1 != 'x' OR f1 is null) and ${condition}`;
+      const { buildSearch } = useSearchQuery(gt);
+
+      expect(getSql(buildSearch())).not.toContain(`from "b"`);
+    },
+  );
+
   it("sends an unparseable multi-stream filter unchanged instead of a client error (AC5.6-multi)", () => {
     select(ftsStream("fts_a"), ftsStream("fts_d"));
     mockState.searchObj.data.query = "level='api' timeout";

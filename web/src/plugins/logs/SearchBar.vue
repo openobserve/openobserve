@@ -1912,7 +1912,6 @@ import {
   mergeDeep,
   b64DecodeUnicode,
   getImageURL,
-  useLocalInterestingFields,
   timestampToTimezoneDate,
   b64EncodeUnicode,
   b64DecodeUnicodeSafe,
@@ -3043,25 +3042,43 @@ export default defineComponent({
     const isListedStream = (name: string) =>
       searchObj.data.streamResults.list.some((stream: any) => stream.name === name);
 
+    // What a typed JOIN selected and the histogram it turned off, so removing a stream from it undoes both.
+    let typedJoin: { streams: string; histogram: boolean } | null = null;
+    // Column updates sort the selection in place, so its order says nothing.
+    const selectionKey = () => [...searchObj.data.stream.selectedStream].sort().join();
+    const isTypedJoinSelected = () => selectionKey() === typedJoin?.streams;
+
     // Only listed names are taken: the parser loses quoting, so anything else keeps the selection.
-    const followCteStreams = (parsedQuery: unknown) => {
+    const followSourceStreams = (parsedQuery: unknown) => {
       const streamType = searchObj.data.stream.streamType || "logs";
       const { sources, resolved } = sqlSourcesFromAst(parsedQuery, streamType);
       const selected = searchObj.data.stream.selectedStream;
       const streams = sources.filter((name) => selected.includes(name) || isListedStream(name));
       searchObj.data.filterErrMsg = "";
 
-      if (resolved && streams.some((name) => !selected.includes(name))) {
+      const removed = isTypedJoinSelected() && streams.length < selected.length;
+      if (resolved && (removed || streams.some((name) => !selected.includes(name)))) {
         searchObj.data.stream.selectedStream = streams;
         onStreamChange(searchObj.data.query, { origin: "editor" });
       }
     };
 
+    const followJoinStreams = (parsedQuery: unknown) => {
+      const before = selectionKey();
+      const histogram = typedJoin?.histogram || searchObj.meta.showHistogram;
+      followSourceStreams(parsedQuery);
+      const streams = selectionKey();
+      if (streams !== before) typedJoin = { streams, histogram };
+    };
+
     const followFromStream = (name?: string) => {
-      if (!name || searchObj.data.stream.selectedStream.includes(name)) return;
+      const wasJoin = isTypedJoinSelected();
+      if (!name || (searchObj.data.stream.selectedStream.includes(name) && !wasJoin)) return;
       searchObj.data.filterErrMsg = "";
 
       if (isListedStream(name)) {
+        if (wasJoin && typedJoin?.histogram) searchObj.meta.showHistogram = true;
+        typedJoin = null;
         searchObj.data.stream.selectedStream = [name];
         onStreamChange(searchObj.data.query, { origin: "editor" });
       } else {
@@ -3135,18 +3152,9 @@ export default defineComponent({
 
           searchObj.data.stream.interestingFieldList = [];
 
-          const defaultInterestingFields = new Set(
-            store.state?.zoConfig?.default_quick_mode_fields || [],
-          );
-
           for (const col of columnNames) {
             if (!searchObj.data.stream.interestingFieldList.includes(col) && col != "*") {
-              // searchObj.data.stream.interestingFieldList.push(col);
-              const localInterestingFields: any = useLocalInterestingFields();
-              let localFields: any = {};
-              if (localInterestingFields.value != null) {
-                localFields = localInterestingFields.value;
-              }
+              // Typed columns stay in memory: only the star button changes the stored selection.
               for (const stream of searchObj.data.stream?.selectedStreamFields || []) {
                 if (
                   stream.name == col &&
@@ -3155,20 +3163,9 @@ export default defineComponent({
                   !searchObj.data.stream.interestingFieldList.includes(col) &&
                   col !== store.state.zoConfig?.timestamp_column
                 ) {
-                  const interestingFieldsCopy = [...searchObj.data.stream.interestingFieldList];
-
                   searchObj.data.stream.interestingFieldList.push(col);
-
-                  if (!defaultInterestingFields.has(col)) {
-                    interestingFieldsCopy.push(col);
-                  }
-
-                  localFields[
-                    searchObj.organizationIdentifier + "_" + searchObj.data.stream.selectedStream[0]
-                  ] = interestingFieldsCopy;
                 }
               }
-              useLocalInterestingFields(localFields);
             }
           }
 
@@ -3219,12 +3216,19 @@ export default defineComponent({
 
           if (parsedQuery?.from?.length > 0) {
             const from = parsedQuery.from[0];
-            // A WITH query's outer FROM names a CTE, so its real streams come from inside the CTEs.
-            if (!parsedQuery.with && !from.expr?.ast?.with) {
+            const isWith = !!(parsedQuery.with || from.expr?.ast?.with);
+            // A restore sets its own selection, and reselecting would drop its function.
+            const fromUser = origin?.fromUser !== false;
+            const isListedJoin =
+              parsedQuery.from.length > 1 &&
+              parsedQuery.from.every(
+                ({ table }: { table?: string }) => !!table && isListedStream(table),
+              );
+            // A WITH query's outer FROM names a CTE, and a JOIN reads more than its first stream.
+            if (isWith || (isListedJoin && fromUser)) {
+              if (fromUser) (isWith ? followSourceStreams : followJoinStreams)(parsedQuery);
+            } else {
               followFromStream(from.table || from.expr?.ast?.from?.[0]?.table);
-            } else if (origin?.fromUser !== false) {
-              // A restore sets its own selection, and reselecting would drop its function.
-              followCteStreams(parsedQuery);
             }
           }
         }
@@ -5609,8 +5613,14 @@ export default defineComponent({
           if (this.searchObj.meta.sqlMode == true) {
             if (unionOps.length === 0 && this.searchObj.data.stream.selectedStream.length > 1) {
               const parsedSQL = this.fnParsedSQL();
-              const streamPrefix: string =
-                parsedSQL.from[0].as != null ? parsedSQL.from[0].as : parsedSQL.from[0].table;
+              const fieldName = getFieldFromExpression(filter);
+              const owners = this.searchObj.data.stream.selectedStreamFields.find(
+                (field: any) => field.name === fieldName,
+              )?.streams;
+              const source =
+                parsedSQL.from.find(({ table }: { table?: string }) => owners?.includes(table)) ??
+                parsedSQL.from[0];
+              const streamPrefix: string = source.as ?? source.table;
               filter = qualifyFieldConditions(filter, streamPrefix);
             }
 

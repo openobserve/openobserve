@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mount, VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -138,6 +138,63 @@ describe("SearchBar — the stream selection follows the typed SQL", () => {
     type(WITH_A, { fromUser: false });
 
     expect(selected()).toEqual(["stream_b"]);
+  });
+
+  const JOIN = 'SELECT a.x FROM "stream_a" AS a JOIN "stream_b" AS b ON a.x = b.x';
+
+  it("selects every stream of a typed JOIN, and leaves a restored one's selection alone", () => {
+    type(JOIN, { fromUser: false });
+    expect(selected()).toEqual(["stream_a"]);
+
+    type(JOIN);
+    expect([...selected()].sort()).toEqual(["stream_a", "stream_b"]);
+  });
+
+  it("drops the other streams when a typed JOIN is edited down to one, and gives the histogram back", async () => {
+    const { meta } = wrapper.vm.searchObj;
+    meta.showHistogram = true;
+    type(JOIN);
+    await flushPromises();
+    meta.showHistogram = false;
+
+    type(FROM_A);
+
+    expect(selected()).toEqual(["stream_a"]);
+    expect(meta.showHistogram).toBe(true);
+  });
+
+  it("drops a stream removed from a typed three-stream JOIN", () => {
+    wrapper.vm.searchObj.data.streamResults.list.push({ name: "stream_c" });
+    type(`${JOIN} JOIN "stream_c" AS c ON a.x = c.x`);
+    expect(selected()).toHaveLength(3);
+    selected().sort().reverse();
+
+    type(JOIN);
+
+    expect([...selected()].sort()).toEqual(["stream_a", "stream_b"]);
+  });
+
+  it("keeps streams the user picked when the SQL names one of them", () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["stream_a", "stream_b"];
+
+    type(FROM_A);
+
+    expect(selected()).toEqual(["stream_a", "stream_b"]);
+  });
+
+  it("does not store typed columns as the stream's starred fields", () => {
+    localStorage.setItem("interestingFields", JSON.stringify({ default_stream_a: ["level"] }));
+    const { meta, data } = wrapper.vm.searchObj;
+    meta.quickMode = true;
+    data.stream.selectedStreamFields = [{ name: "code", isSchemaField: true }];
+
+    type('SELECT code FROM "stream_a"');
+
+    expect(JSON.parse(localStorage.getItem("interestingFields")!)).toEqual({
+      default_stream_a: ["level"],
+    });
+    meta.quickMode = false;
+    localStorage.removeItem("interestingFields");
   });
 
   it("keeps the selection for a subquery join that has no WITH", () => {

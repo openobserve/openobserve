@@ -1760,7 +1760,9 @@ describe("useLogsFieldSource", () => {
       source.addValueFilters("level", ["a", "b"], []);
       expect(searchObj.data.stream.addToFilter).toBe("(level = 'a' OR level = 'b')");
       source.addValueFilters("level", [], ["a", "b"]);
-      expect(searchObj.data.stream.addToFilter).toBe("(level != 'a' AND level != 'b')");
+      expect(searchObj.data.stream.addToFilter).toBe(
+        "((level != 'a' OR level is null) AND (level != 'b' OR level is null))",
+      );
       source.addValueFilters("level", ["a", "b"], ["c", "d"]);
       expect(searchObj.data.stream.addToFilter).toBe(
         "((level = 'a' OR level = 'b') AND level != 'c' AND level != 'd')",

@@ -445,6 +445,24 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should write no WHERE for a stream without the excluded field when converting to SQL mode", async () => {
+    const { searchObj } = wrapper.vm;
+    searchObj.data.stream.selectedStream = ["foo", "bar"];
+    searchObj.data.stream.selectedStreamFields = [
+      { name: "shared", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+    ];
+    searchObj.meta.quickMode = false;
+    searchObj.data.query = "(foo_only != 'x' OR foo_only is null)";
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    const [foo, bar] = searchObj.data.query.split(" UNION ALL BY NAME ");
+    expect(foo).toContain("WHERE (foo_only != 'x' OR foo_only is null)");
+    expect(bar.trim()).toBe('SELECT * FROM "bar"');
+  });
+
   describe("search-job page crossing (4a §3.2.2, AC2.11)", () => {
     const prime = () => {
       const { searchObj } = wrapper.vm;
@@ -1535,7 +1553,9 @@ describe("Logs Index", async () => {
 
       it("should sync full SQL on onBuildQueryGenerated when SQL mode is ON", async () => {
         const testQuery = 'SELECT histogram(_timestamp) FROM "logs"';
+        wrapper.vm.searchObj.meta.logsVisualizeToggle = "build";
         wrapper.vm.searchObj.meta.sqlMode = true;
+        await flushPromises();
         wrapper.vm.onBuildQueryGenerated(testQuery);
         await flushPromises();
 
@@ -1543,12 +1563,56 @@ describe("Logs Index", async () => {
       });
 
       it("should sync only WHERE clause on onBuildQueryGenerated when SQL mode is OFF", async () => {
+        wrapper.vm.searchObj.meta.logsVisualizeToggle = "build";
         wrapper.vm.searchObj.meta.sqlMode = false;
         const testQuery = "SELECT histogram(_timestamp) FROM \"logs\" WHERE level = 'ERROR'";
         wrapper.vm.onBuildQueryGenerated(testQuery);
         await flushPromises();
 
         expect(wrapper.vm.searchObj.data.query).toBe("level = 'ERROR'");
+      });
+
+      describe("leaving Visualize", () => {
+        const TYPED = 'SELECT * FROM "logs" LIMIT 5';
+        const GENERATED = 'SELECT histogram(_timestamp) AS x FROM "logs" GROUP BY x';
+        const query = () => wrapper.vm.searchObj.data.query;
+        const open = async () => {
+          wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+          wrapper.vm.searchObj.meta.sqlMode = true;
+          await flushPromises();
+          wrapper.vm.searchObj.data.query = TYPED;
+          wrapper.vm.searchObj.meta.logsVisualizeToggle = "build";
+          await flushPromises();
+          wrapper.vm.onBuildInitialized();
+          await wrapper.vm.onBuildQueryGenerated(GENERATED);
+          expect(query()).toBe(GENERATED);
+        };
+        const leave = async () => {
+          wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+          await flushPromises();
+        };
+
+        it("brings the typed SQL back when the chart was not edited", async () => {
+          await open();
+          await leave();
+          expect(query()).toBe(TYPED);
+          await wrapper.vm.onBuildQueryGenerated(GENERATED);
+          expect(query()).toBe(TYPED);
+        });
+
+        it("keeps the chart's SQL when the chart was edited", async () => {
+          await open();
+          await wrapper.vm.onBuildQueryGenerated(`${GENERATED} LIMIT 9`);
+          await leave();
+          expect(query()).toBe(`${GENERATED} LIMIT 9`);
+        });
+
+        it("keeps the applied SQL", async () => {
+          await open();
+          wrapper.vm.onBuildApply(GENERATED);
+          await flushPromises();
+          expect(query()).toBe(GENERATED);
+        });
       });
 
       it("should not update query if onBuildQueryGenerated receives empty string", async () => {
@@ -2905,15 +2969,14 @@ describe("Logs Index", async () => {
 
       it.each([
         ["include", "level = ''"],
-        ["exclude", "level != ''"],
-      ])("%ss an empty string as an empty string, not NULL", async (type, expected) => {
+        ["exclude", "(level != '' OR level is null)"],
+      ])("%ss an empty string by its exact value", async (type, expected) => {
         await enterDrillDown();
         wrapper.vm.searchObj.data.query = "";
 
         await act({ type, field: "level", raw: "" });
 
-        expect(wrapper.vm.searchObj.data.query).toContain(expected);
-        expect(wrapper.vm.searchObj.data.query).not.toMatch(/null/i);
+        expect(wrapper.vm.searchObj.data.query).toBe(expected);
       });
 
       it("excludes a missing value as IS NOT NULL", async () => {

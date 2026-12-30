@@ -2455,9 +2455,9 @@ export default defineComponent({
               const rewrite = usable?.armRewrites.get(stream);
               const armWhere = textWhere
                 ? `WHERE ${textWhere[index]}`
-                : rewrite
-                  ? `WHERE ${rewrite}`
-                  : whereClause;
+                : rewrite === undefined
+                  ? whereClause
+                  : rewrite && `WHERE ${rewrite}`;
               const fieldList = armSelectList(quickFields, armFields(stream));
               searchObj.data.query += `SELECT ${fieldList}${selectFields} FROM "${stream}" ${armWhere}`;
             });
@@ -2906,7 +2906,12 @@ export default defineComponent({
       field: string,
       raw: string | null,
       action: "include" | "exclude",
-    ) => getFilterExpressionByFieldType(field, raw, action);
+    ) => {
+      const term = getFilterExpressionByFieldType(field, raw, action);
+      // `!=` drops the rows without the field; `is not` keeps or tests them itself.
+      if (action === "include" || !/^\S+ != /.test(term)) return term;
+      return `(${term} OR ${term.slice(0, term.indexOf(" != "))} is null)`;
+    };
 
     const isIntegerField = (field: string) =>
       /^u?int/i.test(drillDownFields.value.find((f) => f.name === field)?.type ?? "");
@@ -3652,6 +3657,35 @@ export default defineComponent({
     const isSelectStarForTable = (): boolean =>
       store.state.zoConfig.quick_mode_enabled === true &&
       isSimpleSelectAllQuery(getEffectiveVisualizeQuery());
+
+    // The query as typed before the chart builder rewrote it, and the SQL the builder first made from it.
+    let typedBeforeBuild: {
+      query: string;
+      sqlMode: boolean;
+      state: "opening" | "initialized" | "generated";
+      generated?: string;
+    } | null = null;
+
+    // Runs before the builder mounts and reads the query. An edited chart keeps the query it wrote.
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (mode, previous) => {
+        if (mode === "build") {
+          const { data, meta } = searchObj;
+          typedBeforeBuild = data.query?.trim()
+            ? { query: data.query, sqlMode: meta.sqlMode, state: "opening" }
+            : null;
+          return;
+        }
+        const typed = typedBeforeBuild;
+        typedBeforeBuild = null;
+        if (previous !== "build" || !typed || typed.sqlMode !== searchObj.meta.sqlMode) return;
+        if (typed.state === "generated" && searchObj.data.query === typed.generated) {
+          searchObj.data.query = typed.query;
+          searchObj.data.editorValue = typed.query;
+        }
+      },
+    );
 
     watch(
       () => [searchObj?.meta?.logsVisualizeToggle],
@@ -4415,6 +4449,7 @@ export default defineComponent({
 
     // Build Query Page handlers
     const onBuildApply = (query: string) => {
+      typedBeforeBuild = null;
       // Apply the generated query from build page
       searchObj.data.query = query;
       searchObj.meta.logsVisualizeToggle = "logs";
@@ -4430,6 +4465,8 @@ export default defineComponent({
       !!(buildQueryPageRef.value as { freeTextNotice?: boolean } | null)?.freeTextNotice;
 
     const onBuildQueryGenerated = async (query: string) => {
+      // Generated after the user left the tab, so it would overwrite the restored query.
+      if (searchObj.meta.logsVisualizeToggle !== "build") return;
       // While the notice shows the builder has no SQL for the filter; "" would erase Search.
       if (isBuildFilterHeld()) return;
       if (searchObj.meta.sqlMode) {
@@ -4440,8 +4477,13 @@ export default defineComponent({
         // SQL mode OFF: extract only the WHERE clause and sync that
         // so the search bar stays in filter mode
         const whereClause = await extractWhereClause(query);
+        if (searchObj.meta.logsVisualizeToggle !== "build") return;
         searchObj.data.query = whereClause;
         searchObj.data.editorValue = whereClause;
+      }
+      if (typedBeforeBuild?.state === "initialized") {
+        typedBeforeBuild.generated = searchObj.data.query;
+        typedBeforeBuild.state = "generated";
       }
     };
 
@@ -4492,6 +4534,7 @@ export default defineComponent({
         }
 
         // Custom → Builder: clear fields and query
+        typedBeforeBuild = null;
         await nextTick();
         buildRemoveXYFilters();
         buildUpdateXYFieldsForCustomQueryMode();
@@ -4507,6 +4550,7 @@ export default defineComponent({
     };
 
     const onBuildInitialized = () => {
+      if (typedBeforeBuild?.state === "opening") typedBeforeBuild.state = "initialized";
       // Mark that we've processed the first build toggle
       // After this, chart type will always be auto-selected on tab switch
       if (isFirstBuildToggle.value) {
