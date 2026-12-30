@@ -1240,9 +1240,15 @@ const llmExperimentsService = {
     return normalizeExperiment(response.data);
   },
 
-  async getRow(orgId: string, experimentId: string, rowId: string): Promise<ExperimentRowDetail> {
+  async getRow(
+    orgId: string,
+    experimentId: string,
+    rowId: string,
+    signal?: AbortSignal,
+  ): Promise<ExperimentRowDetail> {
     const response = await http().get(
       `${base(orgId)}/${experimentId}/rows/${encodeURIComponent(rowId)}`,
+      { signal },
     );
     return normalizeExperimentRowDetail(response.data);
   },

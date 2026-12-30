@@ -56,7 +56,12 @@
 //!     Some("openai"),
 //!     &events,
 //!     Some(&[]), // org pricing entries in production; None when pricing is disabled
-//!     SpanContext { name: &span.name, start_nanos: span.start_time_unix_nano, is_error },
+//!     SpanContext {
+//!         name: &span.name,
+//!         start_nanos: span.start_time_unix_nano,
+//!         end_nanos: span.end_time_unix_nano,
+//!         is_error,
+//!     },
 //!     &GenAiAgentMappingConfig::default(),
 //! );
 //! ```

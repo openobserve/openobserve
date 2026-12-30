@@ -60,9 +60,17 @@ pub struct PassPlan {
     pub loop_ratio: bool,
 }
 
-/// Scheduler tick: one global offset held by a single node, one window per processing interval.
+/// Scheduler tick: one offset per region held by a single node, one window per processing interval.
+/// The scan and the readers span every region, so a second region running doubles every signal.
 #[cfg(feature = "enterprise")]
-pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
+pub async fn process_agent_signals<F, Fut>(owns_claim: F) -> Result<(), anyhow::Error>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !owns_claim().await {
+        return Ok(());
+    }
     let (offset, node) = get_offset().await?;
     let offset = match claim_decision(&node, &LOCAL_NODE.uuid, node_alive(&node).await) {
         ClaimDecision::Skip => return Ok(()),
@@ -103,14 +111,38 @@ pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
         ends.len(),
         streams.len()
     );
-    for end in ends {
+    let streams = &streams;
+    run_windows(ends, owns_claim, |end| async move {
         let start = end - interval;
-        for (org_id, stream_name) in &streams {
+        for (org_id, stream_name) in streams {
             if let Err(e) = process_agent_signals_stream(org_id, stream_name, start, end).await {
                 log::error!("[AgentSignals] Failed for stream {org_id}/{stream_name}: {e}");
             }
         }
-        set_offset(end, &LOCAL_NODE.uuid).await?;
+        set_offset(end, &LOCAL_NODE.uuid).await
+    })
+    .await
+}
+
+/// Reads the claim before each window, because another region can take it during a long pass.
+#[cfg(any(feature = "enterprise", test))]
+async fn run_windows<F, Fut, R, RFut>(
+    ends: Vec<i64>,
+    owns_claim: F,
+    run: R,
+) -> Result<(), anyhow::Error>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+    R: Fn(i64) -> RFut,
+    RFut: Future<Output = Result<(), anyhow::Error>>,
+{
+    for end in ends {
+        if !owns_claim().await {
+            log::warn!("[AgentSignals] lost the job claim, stopping before window {end}");
+            return Ok(());
+        }
+        run(end).await?;
     }
     Ok(())
 }
@@ -321,6 +353,8 @@ async fn window_plan(
 
 #[cfg(test)]
 mod test {
+    use std::cell::RefCell;
+
     use super::*;
     use crate::traces::service_graph::v4::sql::build_q0;
 
@@ -383,6 +417,39 @@ mod test {
         for cols in [no_parent, no_agent] {
             assert_eq!(pass_plan(&cols, q0(5, 3, 3)).form, AgentForm::Flat);
         }
+    }
+
+    #[tokio::test]
+    async fn a_claim_lost_during_the_pass_stops_the_remaining_windows() {
+        let holder = RefCell::new("here");
+        let done = RefCell::new(Vec::new());
+
+        run_windows(
+            vec![1, 2, 3, 4],
+            || async { *holder.borrow() == "here" },
+            |end| {
+                done.borrow_mut().push(end);
+                if end == 2 {
+                    holder.replace("other region");
+                }
+                async { Ok(()) }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(done.into_inner(), [1, 2]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_region_without_the_claim_leaves_the_offset_unclaimed() {
+        infra::db::create_table().await.unwrap();
+
+        process_agent_signals(|| async { false }).await.unwrap();
+
+        let (offset, node) = get_offset().await.unwrap();
+        assert_eq!((offset, node.as_str()), (0, ""));
     }
 
     // A stream that doesn't exist (no schema, so no gen_ai columns) must hit the

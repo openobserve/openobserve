@@ -20,10 +20,14 @@ const LIVE_STATUSES = new Set(["pending", "running", "scoring"]);
 const LIVE_POLL_MS = 5_000;
 const LIVE_POLL_MAX_MS = 60_000;
 
+export function isLiveExperiment(run: LlmExperiment): boolean {
+  return LIVE_STATUSES.has(run.status);
+}
+
 /** What the live runs have done so far; empty when none is live. */
 function liveProgress(rows: LlmExperiment[]): string {
   return rows
-    .filter((row) => LIVE_STATUSES.has(row.status))
+    .filter(isLiveExperiment)
     .map(
       (row) =>
         `${row.id}:${row.status}:${row.executionProgress?.completed ?? 0}:${row.scoringProgress?.completed ?? 0}`,
@@ -32,7 +36,7 @@ function liveProgress(rows: LlmExperiment[]): string {
 }
 
 /** Re-reads while a run is live; a stalled run backs off to once a minute, as a dead SDK run stays "running" for 24 h. */
-export function useExperimentLivePoll(rows: () => LlmExperiment[], poll: () => Promise<void>) {
+export function useExperimentLivePoll(rows: () => LlmExperiment[], poll: () => Promise<unknown>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = LIVE_POLL_MS;
   let lastProgress = "";

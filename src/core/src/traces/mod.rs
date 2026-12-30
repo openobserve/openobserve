@@ -158,8 +158,8 @@ const GEN_AI_INT64_FIELDS: [&str; 6] = [
     "gen_ai_usage_cache_creation_input_tokens",
     "gen_ai_usage_reasoning_output_tokens",
 ];
-const GEN_AI_FLOAT64_FIELDS: [&str; 9] = [
-    "gen_ai_response_time_to_first_chunk",
+const TIME_TO_FIRST_CHUNK_FIELD: &str = "gen_ai_response_time_to_first_chunk";
+const GEN_AI_FLOAT64_FIELDS: [&str; 8] = [
     "gen_ai_usage_cost",
     "gen_ai_usage_cost_input",
     "gen_ai_usage_cost_output",
@@ -268,6 +268,16 @@ fn normalize_llm_field_types(record_val: &mut Map<String, json::Value>) {
             && value.as_i64().is_none()
         {
             *value = json::Value::Number(json::Number::from(json::get_int_value(value)));
+        }
+    }
+
+    // The conversion below stores 0 for text it cannot read, and 0 is a real delay.
+    if let Some(value) = record_val.get_mut(TIME_TO_FIRST_CHUNK_FIELD) {
+        match otel::processor::finite_seconds(value) {
+            Some(seconds) => *value = json::json!(seconds),
+            None => {
+                record_val.remove(TIME_TO_FIRST_CHUNK_FIELD);
+            }
         }
     }
 
@@ -879,24 +889,19 @@ pub async fn handle_otlp_request(
     let min_ts = now - cfg.limit.ingest_allowed_upto_micro;
     let max_ts = now + cfg.limit.ingest_allowed_in_future_micro;
 
-    // llm stream detection
-    let mut is_llm_stream = false;
-    let mut need_mark_llm_stream = false;
-    if infra::schema::get_is_llm_stream(org_id, &traces_stream_name, StreamType::Traces).await {
-        is_llm_stream = true;
-        if let Err(e) = super::db::schema::ensure_gen_ai_fields_in_schema(
+    if infra::schema::get_is_llm_stream(org_id, &traces_stream_name, StreamType::Traces).await
+        && let Err(e) = super::db::schema::ensure_gen_ai_fields_in_schema(
             org_id,
             &traces_stream_name,
             StreamType::Traces,
         )
         .await
-        {
-            log::warn!(
-                "[TRACES:OTLP] Failed to ensure gen_ai schema fields for {}/{}: {e}",
-                org_id,
-                traces_stream_name
-            );
-        }
+    {
+        log::warn!(
+            "[TRACES:OTLP] Failed to ensure gen_ai schema fields for {}/{}: {e}",
+            org_id,
+            traces_stream_name
+        );
     }
 
     // Database Monitoring enrichment options (design §8): the fixed defaults —
@@ -929,6 +934,7 @@ pub async fn handle_otlp_request(
     let mut service_scope = SpanServiceScope::new(&traces_stream_name);
     let res_spans = request.resource_spans;
     let mut json_data_by_stream = HashMap::new();
+    let mut llm_streams = HashSet::new();
     let mut partial_success = ExportTracePartialSuccess::default();
 
     // Initialize OTEL processor for enriching spans with AI/ML observability attributes
@@ -973,6 +979,22 @@ pub async fn handle_otlp_request(
                 }
                 let span_id: String =
                     SpanId::from_bytes(span.span_id.try_into().unwrap()).to_string();
+                let start_time: u64 = span.start_time_unix_nano;
+                let timestamp = (start_time / 1000) as i64;
+                if timestamp < min_ts {
+                    log::error!(
+                        "[TRACES:OTLP] skipping span with timestamp older than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
+                    );
+                    partial_success.rejected_spans += 1;
+                    continue;
+                }
+                if timestamp > max_ts {
+                    log::error!(
+                        "[TRACES:OTLP] skipping span with timestamp newer than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
+                    );
+                    partial_success.rejected_spans += 1;
+                    continue;
+                }
                 let mut span_ref = HashMap::new();
                 if !span.parent_span_id.is_empty()
                     && span.parent_span_id.len() == SPAN_ID_BYTES_COUNT
@@ -984,7 +1006,6 @@ pub async fn handle_otlp_request(
                     );
                     span_ref.insert(REF_TYPE.to_string(), "ChildOf".to_string());
                 }
-                let start_time: u64 = span.start_time_unix_nano;
                 let end_time: u64 = span.end_time_unix_nano;
                 let mut span_att_map: HashMap<String, json::Value> = HashMap::new();
                 for span_att in span.attributes {
@@ -1044,6 +1065,7 @@ pub async fn handle_otlp_request(
                         SpanContext {
                             name: &span.name,
                             start_nanos: start_time,
+                            end_nanos: end_time,
                             is_error: span
                                 .status
                                 .as_ref()
@@ -1051,12 +1073,6 @@ pub async fn handle_otlp_request(
                         },
                         &gen_ai_agent_mapping_config,
                     );
-
-                    // set stream to llm stream if not already set
-                    if !is_llm_stream {
-                        is_llm_stream = true;
-                        need_mark_llm_stream = true;
-                    }
                 }
 
                 let mut links = vec![];
@@ -1093,21 +1109,6 @@ pub async fn handle_otlp_request(
                     })
                 }
 
-                let timestamp = (start_time / 1000) as i64;
-                if timestamp < min_ts {
-                    log::error!(
-                        "[TRACES:OTLP] skipping span with timestamp older than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
-                    );
-                    partial_success.rejected_spans += 1;
-                    continue;
-                }
-                if timestamp > max_ts {
-                    log::error!(
-                        "[TRACES:OTLP] skipping span with timestamp newer than allowed retention period, org_id: {org_id}, trace_id: {trace_id}"
-                    );
-                    partial_success.rejected_spans += 1;
-                    continue;
-                }
                 if enrich_otlp_span(
                     span.kind,
                     &mut span_att_map,
@@ -1169,6 +1170,7 @@ pub async fn handle_otlp_request(
                     &gen_ai_agent_mapping_config,
                     &mut partial_success,
                     &mut json_data_by_stream,
+                    &mut llm_streams,
                     &mut agent_observations,
                     &mut service_identity,
                 ) {
@@ -1263,6 +1265,11 @@ pub async fn handle_otlp_request(
                                 &gen_ai_agent_mapping_config,
                                 &mut agent_observations,
                             );
+                            note_llm_span(
+                                &stream_params.stream_name,
+                                &record_val,
+                                &mut llm_streams,
+                            );
 
                             if let Some(Some(fields)) =
                                 user_defined_schema_map.get(&stream_params.stream_name.to_string())
@@ -1309,6 +1316,7 @@ pub async fn handle_otlp_request(
                     &gen_ai_agent_mapping_config,
                     &mut partial_success,
                     &mut json_data_by_stream,
+                    &mut llm_streams,
                     &mut agent_observations,
                     &mut service_identity,
                 );
@@ -1406,6 +1414,7 @@ pub async fn handle_otlp_request(
         org_id,
         (started_at, &start),
         json_data_by_stream,
+        &llm_streams,
         &user.to_email(),
         &mut partial_success,
     )
@@ -1424,19 +1433,6 @@ pub async fn handle_otlp_request(
     #[cfg(feature = "enterprise")]
     service_identity.queue(org_id);
 
-    // mark llm stream if needed
-    if need_mark_llm_stream
-        && let Err(e) = super::db::schema::set_stream_is_llm(
-            org_id,
-            &traces_stream_name,
-            StreamType::Traces,
-            true,
-        )
-        .await
-    {
-        log::error!("[TRACES] Error while marking llm stream: org_id: {org_id}, error: {e}");
-    }
-
     let time = start.elapsed().as_secs_f64();
     let ep = match req_type {
         OtlpRequestType::Grpc => "/grpc/otlp/traces",
@@ -1453,6 +1449,19 @@ pub async fn handle_otlp_request(
     format_response(partial_success, req_type)
 }
 
+/// Notes that `stream` accepted an LLM span; call it before the user-defined schema drops columns.
+fn note_llm_span(
+    stream: &str,
+    record: &Map<String, json::Value>,
+    llm_streams: &mut HashSet<String>,
+) {
+    if !llm_streams.contains(stream)
+        && config::meta::gen_ai::has_llm_span_marker(|key| record.contains_key(key))
+    {
+        llm_streams.insert(stream.to_string());
+    }
+}
+
 /// Finalize a trace span (flatten, normalize LLM field types, apply UDS)
 /// and push it into `json_data_by_stream`.
 ///
@@ -1466,6 +1475,7 @@ fn finalize_and_buffer_trace_span(
     gen_ai_agent_mapping_config: &GenAiAgentMappingConfig,
     partial_success: &mut ExportTracePartialSuccess,
     json_data_by_stream: &mut HashMap<String, IngestJsonData>,
+    llm_streams: &mut HashSet<String>,
     agent_observations: &mut AgentObservationBuffer,
     service_identity: &mut ServiceIdentityCollector,
 ) -> bool {
@@ -1500,6 +1510,7 @@ fn finalize_and_buffer_trace_span(
         gen_ai_agent_mapping_config,
         agent_observations,
     );
+    note_llm_span(traces_stream_name, &record_val, llm_streams);
     if let Some(Some(fields)) = user_defined_schema_map.get(traces_stream_name) {
         // derived identity columns are aggregation and graph keys, not user attributes (D1 cond. 2)
         let saved_fields = save_derived_fields_for_uds(&record_val, fields);
@@ -1553,24 +1564,19 @@ pub async fn ingest_json(
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
 
-    // llm stream detection
-    let mut is_llm_stream = false;
-    let mut need_mark_llm_stream = false;
-    if infra::schema::get_is_llm_stream(org_id, traces_stream_name, StreamType::Traces).await {
-        is_llm_stream = true;
-        if let Err(e) = super::db::schema::ensure_gen_ai_fields_in_schema(
+    if infra::schema::get_is_llm_stream(org_id, traces_stream_name, StreamType::Traces).await
+        && let Err(e) = super::db::schema::ensure_gen_ai_fields_in_schema(
             org_id,
             traces_stream_name,
             StreamType::Traces,
         )
         .await
-        {
-            log::warn!(
-                "[TRACES:JSON] Failed to ensure gen_ai schema fields for {}/{}: {e}",
-                org_id,
-                traces_stream_name
-            );
-        }
+    {
+        log::warn!(
+            "[TRACES:JSON] Failed to ensure gen_ai schema fields for {}/{}: {e}",
+            org_id,
+            traces_stream_name
+        );
     }
 
     let cfg = get_config();
@@ -1587,6 +1593,7 @@ pub async fn ingest_json(
 
     let json_values: Vec<json::Value> = json::from_slice(&body)?;
     let mut json_data_by_stream = HashMap::new();
+    let mut llm_streams = HashSet::new();
     let mut partial_success = ExportTracePartialSuccess::default();
     let gen_ai_agent_mapping_config =
         crate::db::system_settings::get_gen_ai_agent_mapping_config(org_id).await;
@@ -1655,14 +1662,6 @@ pub async fn ingest_json(
         }
         service_identity.stamp_json_record(&mut record_val);
 
-        // check if we have any LLM related attributes
-        if !is_llm_stream
-            && config::meta::gen_ai::has_llm_span_marker(|k| record_val.contains_key(k))
-        {
-            is_llm_stream = true;
-            need_mark_llm_stream = true;
-        }
-
         // add timestamp
         record_val.insert(
             TIMESTAMP_COL_NAME.to_string(),
@@ -1678,6 +1677,7 @@ pub async fn ingest_json(
             &gen_ai_agent_mapping_config,
             &mut agent_observations,
         );
+        note_llm_span(traces_stream_name, &record_val, &mut llm_streams);
         service_identity.observe(traces_stream_name, &record_val);
         let (ts_data, _) = json_data_by_stream
             .entry(traces_stream_name.to_string())
@@ -1774,6 +1774,7 @@ pub async fn ingest_json(
         org_id,
         (started_at, &start),
         json_data_by_stream,
+        &llm_streams,
         &user.to_email(),
         &mut partial_success,
     )
@@ -1790,19 +1791,6 @@ pub async fn ingest_json(
     queue_gen_ai_agent_observations(org_id, agent_observations).await;
     #[cfg(feature = "enterprise")]
     service_identity.queue(org_id);
-
-    // mark llm stream if needed
-    if need_mark_llm_stream
-        && let Err(e) = super::db::schema::set_stream_is_llm(
-            org_id,
-            traces_stream_name,
-            StreamType::Traces,
-            true,
-        )
-        .await
-    {
-        log::error!("[TRACES] Error while marking llm stream: org_id: {org_id}, error: {e}");
-    }
 
     let time = start.elapsed().as_secs_f64();
     let ep = match req_type {
@@ -1872,6 +1860,7 @@ async fn write_traces_by_stream(
     org_id: &str,
     time_stats: (i64, &Instant),
     json_data_by_stream: HashMap<String, IngestJsonData>,
+    llm_streams: &HashSet<String>,
     user_email: &str,
     partial_success: &mut ExportTracePartialSuccess,
 ) -> Result<(), Error> {
@@ -1921,6 +1910,21 @@ async fn write_traces_by_stream(
                 return Err(e);
             }
         };
+        if llm_streams.contains(&traces_stream_name)
+            && !infra::schema::get_is_llm_stream(org_id, &traces_stream_name, StreamType::Traces)
+                .await
+            && let Err(e) = super::db::schema::set_stream_is_llm(
+                org_id,
+                &traces_stream_name,
+                StreamType::Traces,
+                true,
+            )
+            .await
+        {
+            log::error!(
+                "[TRACES] Error while marking llm stream {org_id}/{traces_stream_name}: {e}"
+            );
+        }
         let time = time_stats.1.elapsed().as_secs_f64();
         req_stats.response_time = time * 1000.0;
         req_stats.user_email = if user_email.is_empty() {
@@ -2323,6 +2327,25 @@ mod tests {
             record.get("gen_ai_agent_version").and_then(|v| v.as_str()),
             Some("0.1.0")
         );
+    }
+
+    #[test]
+    fn test_normalize_drops_a_malformed_time_to_first_chunk() {
+        let column = "gen_ai_response_time_to_first_chunk";
+        for (sent, stored) in [
+            (json!("0.25junk"), None),
+            (json!(null), None),
+            (json!(" 0.25 "), Some(0.25)),
+            (json!(3), Some(3.0)),
+        ] {
+            let mut record = json!({ column: sent }).as_object().unwrap().clone();
+            super::normalize_llm_field_types(&mut record);
+            assert_eq!(
+                record.get(column),
+                stored.map(|v: f64| json!(v)).as_ref(),
+                "{sent}"
+            );
+        }
     }
 
     #[test]
@@ -3296,6 +3319,7 @@ mod tests {
             &GenAiAgentMappingConfig::default(),
             &mut partial,
             &mut out,
+            &mut Default::default(),
             &mut observations,
             &mut super::ServiceIdentityCollector::default(),
         );
@@ -3546,6 +3570,7 @@ mod tests {
             &GenAiAgentMappingConfig::default(),
             &mut partial,
             &mut out,
+            &mut Default::default(),
             &mut observations,
             &mut super::ServiceIdentityCollector::default(),
         );
@@ -3850,7 +3875,7 @@ mod tests {
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
     async fn test_write_skips_only_a_destination_whose_stream_key_is_too_long() {
-        use std::collections::HashMap;
+        use std::collections::{HashMap, HashSet};
 
         use config::meta::stream::StreamType;
         use opentelemetry_proto::tonic::collector::trace::v1::ExportTracePartialSuccess;
@@ -3878,6 +3903,7 @@ mod tests {
             org_id,
             (now, &std::time::Instant::now()),
             json_data_by_stream,
+            &HashSet::from([long_name.clone()]),
             "a@a.com",
             &mut partial_success,
         )
@@ -3892,6 +3918,171 @@ mod tests {
         );
         assert!(infra::schema::exists(org_id, StreamType::Traces, "test_traces_key_len_ok").await);
         assert!(!infra::schema::exists(org_id, StreamType::Traces, &long_name).await);
+    }
+
+    async fn stored_llm_flag(org_id: &str, stream: &str) -> Option<bool> {
+        let schema =
+            infra::schema::get_from_db(org_id, stream, config::meta::stream::StreamType::Traces)
+                .await
+                .unwrap();
+        if schema.fields().is_empty() {
+            return None;
+        }
+        let settings = infra::schema::unwrap_stream_settings(&schema);
+        Some(settings.is_some_and(|settings| settings.is_llm_stream))
+    }
+
+    /// Sends spans whose `test_attr` is not `http` to `llm_dest` and keeps the rest on `source`.
+    fn split_pipeline(
+        source: &config::meta::stream::StreamParams,
+        llm_dest: &str,
+    ) -> config::meta::pipeline::Pipeline {
+        let stream_node = |id: &str, name: &str| {
+            json!({
+                "id": id, "io_type": "default", "position": {"x": 0.0, "y": 0.0},
+                "data": {
+                    "node_type": "stream", "org_id": source.org_id.as_str(),
+                    "stream_name": name, "stream_type": "traces",
+                },
+            })
+        };
+        let condition_node = |id: &str, operator: &str| {
+            json!({
+                "id": id, "io_type": "default", "position": {"x": 0.0, "y": 0.0},
+                "data": {
+                    "node_type": "condition", "version": 2,
+                    "conditions": {
+                        "filterType": "group", "logicalOperator": "AND",
+                        "conditions": [{
+                            "filterType": "condition", "column": "test_attr",
+                            "operator": operator, "value": "http", "logicalOperator": "AND",
+                        }],
+                    },
+                },
+            })
+        };
+        let edge = |from: &str, to: &str| json!({"id": format!("e{from}-{to}"), "source": from, "target": to});
+        serde_json::from_value(json!({
+            "pipeline_id": "llm_split", "version": 1, "enabled": true,
+            "org": source.org_id.as_str(), "name": "llm_split", "description": "",
+            "source": {
+                "source_type": "realtime", "org_id": source.org_id.as_str(),
+                "stream_name": source.stream_name.as_str(), "stream_type": "traces",
+            },
+            "nodes": [
+                stream_node("in", source.stream_name.as_str()),
+                condition_node("is_http", "="),
+                condition_node("is_llm", "!="),
+                stream_node("kept", source.stream_name.as_str()),
+                stream_node("moved", llm_dest),
+            ],
+            "edges": [
+                edge("in", "is_http"), edge("is_http", "kept"),
+                edge("in", "is_llm"), edge("is_llm", "moved"),
+            ],
+        }))
+        .unwrap()
+    }
+
+    // regression: one LLM span in the batch marked the source stream wherever that span went
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_llm_mark_goes_to_the_stream_that_stored_the_llm_span() {
+        use config::meta::stream::{StreamParams, StreamType};
+
+        use crate::{
+            cache::STREAM_EXECUTABLE_PIPELINES, pipeline::batch_execution::ExecutablePipeline,
+        };
+
+        infra::db::create_table().await.unwrap();
+        let org_id = &format!("test_llm_split_{}", config::utils::rand::random_hex(6));
+        let source = StreamParams::new(org_id, "llm_split_source", StreamType::Traces);
+        let pipeline = ExecutablePipeline::new(&split_pipeline(&source, "llm_split_dest"))
+            .await
+            .unwrap();
+        STREAM_EXECUTABLE_PIPELINES
+            .write()
+            .await
+            .insert(source.clone(), vec![pipeline]);
+        let mut llm = llm_span_attrs("llm-svc");
+        llm.push(string_kv("test_attr", "llm"));
+        let http = vec![string_kv("test_attr", "http")];
+        let resp = super::handle_otlp_request(
+            org_id,
+            export_request(vec![(Some("svc"), vec![http, llm])]),
+            config::meta::otlp::OtlpRequestType::HttpProtobuf,
+            Some(source.stream_name.as_str()),
+            ingestion_common::IngestUser::from_user_email("a@a.com"),
+        )
+        .await
+        .unwrap();
+        STREAM_EXECUTABLE_PIPELINES.write().await.remove(&source);
+
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            stored_llm_flag(org_id, "llm_split_source").await,
+            Some(false)
+        );
+        assert_eq!(stored_llm_flag(org_id, "llm_split_dest").await, Some(true));
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_llm_mark_ignores_an_expired_llm_span() {
+        infra::db::create_table().await.unwrap();
+        let org_id = &format!("test_llm_expired_{}", config::utils::rand::random_hex(6));
+        for (stream, expired) in [("llm_expired", true), ("llm_current", false)] {
+            let mut request =
+                export_request(vec![(Some("svc"), vec![vec![], llm_span_attrs("llm-svc")])]);
+            let llm_span = &mut request.resource_spans[0].scope_spans[0].spans[1];
+            if expired {
+                llm_span.start_time_unix_nano = 1_000_000_000;
+                llm_span.end_time_unix_nano = 1_000_001_000;
+            }
+            let resp = super::handle_otlp_request(
+                org_id,
+                request,
+                config::meta::otlp::OtlpRequestType::HttpProtobuf,
+                Some(stream),
+                ingestion_common::IngestUser::from_user_email("a@a.com"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(resp.status(), axum::http::StatusCode::OK);
+            assert_eq!(
+                stored_llm_flag(org_id, stream).await,
+                Some(!expired),
+                "{stream}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_llm_span_is_noted_before_the_user_defined_schema_drops_its_columns() {
+        use std::collections::{HashMap, HashSet};
+
+        let stream = "s";
+        let kept = Some(HashSet::from(["trace_id".to_string()]));
+        let mut llm_streams = HashSet::new();
+        let mut buffered = HashMap::new();
+        assert!(super::finalize_and_buffer_trace_span(
+            json!({"_timestamp": 1, "trace_id": "t", "gen_ai.operation.name": "chat"}),
+            "o",
+            &HashMap::from([(stream.to_string(), kept)]),
+            stream,
+            &Default::default(),
+            &mut Default::default(),
+            &mut buffered,
+            &mut llm_streams,
+            &mut Default::default(),
+            &mut super::ServiceIdentityCollector::default(),
+        ));
+        assert!(
+            !buffered[stream].0[0]
+                .1
+                .contains_key("gen_ai_operation_name")
+        );
+        assert_eq!(llm_streams, HashSet::from([stream.to_string()]));
     }
 
     async fn ingest_and_read_service_names(
@@ -4126,6 +4317,76 @@ mod tests {
         assert_eq!(rows[2].0.as_deref(), Some("chat"));
         assert!(rows[2].1 > 0);
         assert_eq!(rows[2].2.as_deref(), Some("gpt-4o"));
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_handle_otlp_request_does_not_process_an_llm_span_it_rejects_for_its_time() {
+        use config::meta::stream::StreamType;
+        use opentelemetry_proto::tonic::{
+            collector::trace::v1::{ExportTraceServiceRequest, ExportTraceServiceResponse},
+            trace::v1::{ResourceSpans, ScopeSpans, Span},
+        };
+        use prost::Message;
+
+        let org_id = "test_rejected_llm_span_org";
+        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        let year = 365 * 24 * 3600 * 1_000_000_000;
+        for (stream, llm_start, is_llm) in [
+            ("test_llm_span_too_old", now - year, false),
+            ("test_llm_span_too_new", now + year, false),
+            ("test_llm_span_in_time", now, true),
+        ] {
+            let span = |id: u8, start, attributes| Span {
+                trace_id: vec![7; 16],
+                span_id: vec![id; 8],
+                name: "s".to_string(),
+                start_time_unix_nano: start,
+                end_time_unix_nano: start + 1000,
+                attributes,
+                ..Default::default()
+            };
+            let request = ExportTraceServiceRequest {
+                resource_spans: vec![ResourceSpans {
+                    scope_spans: vec![ScopeSpans {
+                        spans: vec![
+                            span(1, now, vec![]),
+                            span(2, llm_start, llm_span_attrs("s")),
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+            };
+            let answer = super::handle_otlp_request(
+                org_id,
+                request,
+                config::meta::otlp::OtlpRequestType::HttpProtobuf,
+                Some(stream),
+                ingestion_common::IngestUser::from_user_email("a@a.com"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(answer.status(), axum::http::StatusCode::OK);
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let partial = ExportTraceServiceResponse::decode(body)
+                .unwrap()
+                .partial_success;
+            let rejected = partial.map(|p| (p.rejected_spans, p.error_message));
+            let reason = "Some spans were rejected due to exceeding the allowed retention period";
+            let expected = (!is_llm).then(|| (1, reason.to_string()));
+            assert_eq!(rejected, expected, "{stream}");
+            // the schema cache is refreshed after the answer, so read the store
+            let stored = infra::schema::get_from_db(org_id, stream, StreamType::Traces)
+                .await
+                .unwrap();
+            assert!(!stored.fields().is_empty(), "{stream}");
+            let marked = infra::schema::unwrap_stream_settings(&stored)
+                .is_some_and(|settings| settings.is_llm_stream);
+            assert_eq!(marked, is_llm, "{stream}");
+        }
     }
 
     // cloud builds reject the unknown test org at the trial check before the columns check
@@ -4453,6 +4714,33 @@ mod tests {
         expected.sort();
         assert_eq!(records, expected);
         assert_ne!(expected[0].0, version_key(org, "checkout", place, "2.4.0"));
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn otlp_span_rejected_for_its_time_adds_no_service_observation() {
+        const YEAR_US: u64 = 365 * 24 * 3600 * 1_000_000;
+        for (stream, offset_us, late_service) in [
+            ("svcid_rejected", YEAR_US, false),
+            ("svcid_accepted", 1, true),
+        ] {
+            let spans = vec![(vec![], 0), (llm_span_attrs("late-svc"), offset_us)];
+            let request = identity_request(vec![(vec![], spans)]);
+            assert_eq!(
+                ingest_identity(stream, stream, request).await,
+                axum::http::StatusCode::OK
+            );
+            let mut services: Vec<_> = drained(stream)
+                .into_iter()
+                .map(|row| row.service_name)
+                .collect();
+            services.sort();
+            let mut expected = vec![stream.to_string()];
+            if late_service {
+                expected.insert(0, "late-svc".to_string());
+            }
+            assert_eq!(services, expected);
+        }
     }
 
     #[cfg(all(feature = "enterprise", not(feature = "cloud")))]

@@ -20,9 +20,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use config::{cluster::LOCAL_NODE, spawn_pausable_job};
 
 const ROLLUP_INTERVAL_SECS: u64 = 300;
-const EMPTY_CLAIM_WARN_SECS: i64 = 3600;
+const STALLED_CLAIM_WARN_SECS: i64 = 3600;
 
-static LAST_EMPTY_CLAIM_WARN: AtomicI64 = AtomicI64::new(0);
+static LAST_STALLED_CLAIM_WARN: AtomicI64 = AtomicI64::new(0);
 
 // The per-org dist_lock is regional, so in a super cluster only the claimant of the scheduler
 // election rolls; within the region the lock serialises each org's rollup.
@@ -64,21 +64,35 @@ pub(super) async fn is_job_cluster(tag: &str) -> bool {
         String::new()
     };
     let run = may_roll(enabled, &job_cluster, &config::get_cluster_name());
-    if !run && job_cluster.is_empty() {
-        let now = config::utils::time::now_micros() / 1_000_000;
-        if warn_due(&LAST_EMPTY_CLAIM_WARN, now) {
-            log::warn!("[{tag}] no cluster holds the job claim, so no region runs");
-        }
-    } else if !run {
-        log::debug!("[{tag}] job cluster is {job_cluster:?}, skipping");
+    if !run {
+        log_skipped_pass(tag, &job_cluster);
     }
     run
 }
 
-/// Whether a warning is due at `now` seconds; at most one per [`EMPTY_CLAIM_WARN_SECS`].
+/// The claim expires once its holder stops renewing it, so an empty one means no region runs it.
+fn log_skipped_pass(tag: &str, job_cluster: &str) {
+    let now = config::utils::time::now_micros() / 1_000_000;
+    if stall_warning_due(job_cluster, &LAST_STALLED_CLAIM_WARN, now) {
+        log::warn!(
+            "[{tag}] no cluster holds the job claim, so no region runs the claimed jobs; the holder \
+             renews it once it reaches the shared store again, so restart a scheduler node in \
+             another region only if the holder is permanently lost"
+        );
+    } else {
+        log::debug!("[{tag}] job cluster is {job_cluster:?}, skipping");
+    }
+}
+
+/// Whether to warn at `now` seconds that nobody holds the claim. The jobs of a node share `last`.
+fn stall_warning_due(job_cluster: &str, last: &AtomicI64, now: i64) -> bool {
+    job_cluster.is_empty() && warn_due(last, now)
+}
+
+/// Whether a warning is due at `now` seconds; at most one per [`STALLED_CLAIM_WARN_SECS`].
 fn warn_due(last: &AtomicI64, now: i64) -> bool {
     let prev = last.load(Ordering::Relaxed);
-    now - prev >= EMPTY_CLAIM_WARN_SECS
+    now - prev >= STALLED_CLAIM_WARN_SECS
         && last
             .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
@@ -93,12 +107,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_empty_claim_warns_at_most_once_an_hour() {
+    fn a_stalled_claim_warns_at_most_once_an_hour() {
         let last = AtomicI64::new(0);
         assert!(warn_due(&last, 10_000));
         assert!(!warn_due(&last, 10_001));
-        assert!(!warn_due(&last, 10_000 + EMPTY_CLAIM_WARN_SECS - 1));
-        assert!(warn_due(&last, 10_000 + EMPTY_CLAIM_WARN_SECS));
+        assert!(!warn_due(&last, 10_000 + STALLED_CLAIM_WARN_SECS - 1));
+        assert!(warn_due(&last, 10_000 + STALLED_CLAIM_WARN_SECS));
+    }
+
+    #[test]
+    fn a_claim_that_expired_after_a_live_holder_is_reported() {
+        let last = AtomicI64::new(0);
+        assert!(!stall_warning_due("c2", &last, 10_000));
+        assert!(stall_warning_due("", &last, 10_030));
+        assert!(!stall_warning_due("", &last, 10_330));
+        assert!(!stall_warning_due("c2", &last, 20_000));
     }
 
     #[test]
