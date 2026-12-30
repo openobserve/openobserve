@@ -599,20 +599,21 @@ fn get_cache_entry(tantivy_result: TantivyResult) -> CacheEntry {
     }
 }
 
+/// Debug output escapes quotes inside values, so different conditions can't share a key.
 fn generate_cache_key(
     index_condition: &Option<IndexCondition>,
     idx_optimize_rule: &Option<IndexOptimizeMode>,
     parquet_file: &FileKey,
 ) -> String {
     let condition = match index_condition {
-        Some(condition) => condition.to_query(),
+        Some(condition) => &condition.conditions,
         None => return String::new(),
     };
     let rule = match idx_optimize_rule {
-        Some(rule) => rule.to_rule_string(),
+        Some(rule) => rule,
         None => return String::new(),
     };
-    format!("{condition}_{rule}_{}", parquet_file.key)
+    format!("{condition:?}_{rule:?}_{}", parquet_file.key)
 }
 
 #[cfg(test)]
@@ -730,6 +731,37 @@ mod tests {
         let result = generate_cache_key(&Some(index_condition), &idx_optimize_rule, parquet_file);
         assert!(!result.is_empty());
         assert!(result.contains("file_1_10"));
+    }
+
+    #[test]
+    fn test_generate_cache_key_separates_conditions_that_display_alike() {
+        let equal = |field: &str, value: &str| Condition::Equal(field.into(), value.into());
+        let any_of = |values: &[&str]| {
+            let values = values.iter().map(|value| value.to_string()).collect();
+            Condition::In("agent".into(), values, false)
+        };
+        let top = |fields: &[&str]| {
+            let fields = fields.iter().map(|field| field.to_string()).collect();
+            IndexOptimizeMode::SimpleTopN(fields, 10, false)
+        };
+        let key = |conditions, mode| {
+            let condition = IndexCondition {
+                conditions,
+                ..Default::default()
+            };
+            generate_cache_key(&Some(condition), &Some(mode), &create_file_key(1, 10))
+        };
+        let count = || IndexOptimizeMode::SimpleCount;
+        let keys = [
+            key(vec![equal("agent", "x AND user_id=")], count()),
+            key(vec![equal("agent", "x"), equal("user_id", "")], count()),
+            key(vec![equal("agent", "x\"), Equal(\"user_id\", \"")], count()),
+            key(vec![any_of(&["a,b"])], count()),
+            key(vec![any_of(&["a", "b"])], count()),
+            key(vec![Condition::All()], top(&["a,b"])),
+            key(vec![Condition::All()], top(&["a", "b"])),
+        ];
+        assert!(keys.iter().all_unique(), "{keys:#?}");
     }
 
     #[test]
