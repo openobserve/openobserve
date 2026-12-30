@@ -5630,6 +5630,24 @@ export class LogsPage {
         );
     }
 
+    async enterGroupedQuery(sql) {
+        await this.waitForQueryEditorTextbox();
+        await this.setQueryEditorContent(sql);
+        await this.runQueryAndWaitForResults();
+        await this.expectQueryEditorContainsText(sql);
+    }
+
+    async expectQueryEditorMatches(pattern) {
+        await expect.poll(async () => pattern.test((await this.getQueryEditorText()) ?? ''), { timeout: 15000 }).toBe(true);
+    }
+
+    async expectGroupByQueryRuns() {
+        await this.runQueryAndWaitForResults();
+        await this.waitForSearchResultOrEmpty();
+        await expect(this.page.locator('[data-test="logs-search-error-state"], [data-test="logs-search-filter-error-message"]')).toHaveCount(0);
+        await expect(this.page.locator(this.logsTable).first()).toBeVisible({ timeout: 30000 });
+    }
+
     async expectLogTableColumnSourceNotHaveText(text) {
         await expect(this.page.locator(this.logTableColumnSource)).not.toHaveText(text);
     }
