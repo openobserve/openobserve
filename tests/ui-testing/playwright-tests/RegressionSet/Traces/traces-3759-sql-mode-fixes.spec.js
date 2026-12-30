@@ -247,12 +247,14 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
       await pm.tracesPage.expectQueryEditorValue(stored);
       await pm.tracesPage.expectSqlMode(true);
 
+      // Taken before the toast exists, so the elapsed time is never less than the toast's age.
+      const shownBy = Date.now();
       await sqlMode.carrySelectFromTracesView(typed);
-      const shownAt = Date.now();
+      await expect(sqlMode.undoButton).toBeVisible();
       await pm.tracesPage.toggleSqlModeFromToolbar();
       await expect(sqlMode.undoButton).toHaveCount(0, { timeout: 3000 });
-      // An info toast lives 5 s, so closing sooner proves SQL off closed it.
-      expect(Date.now() - shownAt).toBeLessThan(4500);
+      // An info toast times out at 5 s, so closing sooner proves SQL off closed it.
+      expect(Date.now() - shownBy).toBeLessThan(5000);
       await pm.tracesPage.expectSqlMode(false);
     },
   );
@@ -266,17 +268,18 @@ test.describe("Traces SQL Mode fixes from ENT#3759", () => {
       expect(await pm.tracesPage.expandTraceField("service_name", 20000)).toBe(
         true,
       );
+      // Taken before the tick, so the elapsed time is never less than the age of a toast the tick raised.
+      const tickedBy = Date.now();
       await pm.tracesPage.toggleSidebarValue("service_name", "svc-c");
       await pm.tracesPage.expectQueryEditorValue(
         `SELECT * FROM "${stream}" WHERE service_name = 'svc-c'`,
       );
-      const tickedAt = Date.now();
 
       await pm.tracesPage.toggleSqlModeFromToolbar();
 
+      // A short wait: the pre-#17859 tick Undo only leaves when its 5 s info toast times out.
       await expect(sqlMode.undoButton).toHaveCount(0, { timeout: 1000 });
-      // Checked inside the 5 s an old tick Undo toast lived, so a regressed toast would still show.
-      expect(Date.now() - tickedAt).toBeLessThan(4500);
+      expect(Date.now() - tickedBy).toBeLessThan(5000);
       await pm.tracesPage.expectSqlMode(false);
     },
   );
