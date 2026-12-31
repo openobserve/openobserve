@@ -17,9 +17,6 @@ jobs:
       - name: Check for Mediafire in comments
         uses: actions/github-script@v9
         with:
-          private-key: ${{ secrets.PRIVATE_KEY }}
-          # Set the owner, so the token can be used in all repositories
-          owner: ${{ github.repository_owner }}
           script: |
             const commentBody = context.payload.comment.body.toLowerCase();
             const commentId = context.payload.comment.id;

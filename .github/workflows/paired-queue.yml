@@ -23,6 +23,7 @@ jobs:
     concurrency:
       group: paired-queue-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
+    environment: enterprise-dispatch
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -41,7 +42,7 @@ jobs:
         id: reader
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          private-key: ${{ secrets.PRIVATE_KEY }}
+          private-key: ${{ secrets.ENTERPRISE_DISPATCH_PRIVATE_KEY }}
           app-id: ${{ secrets.APP_ID }}
           owner: openobserve
           repositories: o2-enterprise
@@ -96,7 +97,7 @@ jobs:
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          private-key: ${{ secrets.PRIVATE_KEY }}
+          private-key: ${{ secrets.ENTERPRISE_DISPATCH_PRIVATE_KEY }}
           app-id: ${{ secrets.APP_ID }}
           owner: openobserve
           repositories: o2-enterprise

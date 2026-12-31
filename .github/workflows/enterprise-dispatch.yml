@@ -1,0 +1,77 @@
+name: Dispatch Enterprise build
+
+# Only main may sign a dispatch. The PR run requests work but cannot supply the payload.
+on:
+  workflow_run:
+    workflows: [initiate_enterprise_build]
+    types: [completed]
+
+permissions:
+  pull-requests: read
+  statuses: write
+  contents: read
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'openobserve/openobserve' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.path == '.github/workflows/dispatch-event-enterprise.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review') &&
+      github.event.workflow_run.conclusion == 'success'
+    environment: enterprise-dispatch
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    concurrency:
+      group: enterprise-dispatch-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      REQUEST: ${{ github.event.workflow_run.html_url }}/attempts/${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Verify the pending request and live PR
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[a-f0-9]{40}$ ]]
+          description=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status?per_page=100" |
+            jq -r --arg url "$REQUEST" '.statuses[] | select(.context=="ent-build-status-check"
+              and .state=="pending" and .target_url==$url) | .description')
+          [[ "$description" =~ ^Enterprise\ build\ requested\ for\ PR\ #([1-9][0-9]*)$ ]] || exit 0
+          echo "claimed=true" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/${BASH_REMATCH[1]}" |
+            jq -ce --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" '
+              select(.state=="open" and .draft==false and .head.repo.full_name==$repo
+                and .head.sha==$sha and .head.ref==$branch and any(.labels[]; .name=="ready-for-ci"))
+              | {event_type:"initiate-enterprise-build",client_payload:{
+                  o2_enterprise_repo:.head.ref, o2_opensource_repo:.head.ref, o2_target_branch:.base.ref,
+                  o2_commit_id:$sha[:7], o2_full_commit:$sha}}' > "$RUNNER_TEMP/dispatch.json"
+      - name: Generate dispatch token
+        if: steps.request.outputs.claimed == 'true'
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          private-key: ${{ secrets.ENTERPRISE_DISPATCH_PRIVATE_KEY }}
+          app-id: ${{ secrets.APP_ID }}
+          owner: openobserve
+          repositories: o2-enterprise
+          permission-contents: write
+      - name: Dispatch the verified build
+        if: steps.request.outputs.claimed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api -X POST repos/openobserve/o2-enterprise/dispatches --input "$RUNNER_TEMP/dispatch.json"
+      - name: Release a failed request for retry
+        if: failure() && steps.request.outputs.claimed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status?per_page=100" |
+            jq -e --arg url "$REQUEST" 'any(.statuses[]; .context=="ent-build-status-check"
+              and .state=="pending" and .target_url==$url)' >/dev/null || exit 0
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state=error -f context=ent-build-status-check -f description="Enterprise dispatch failed. Re-add ready-for-ci or re-approve to retry."
