@@ -56,6 +56,10 @@ interface SampleOptions {
   periodMinutes?: number;
 }
 
+/** An exponential histogram's `_bucket` holds classic `le` buckets, so an alert reads it as one. */
+export const alertMetricType = (type: string | undefined): string | undefined =>
+  type?.toLowerCase() === "exponentialhistogram" ? "histogram" : type;
+
 export function alertPromqlSamples(opts: SampleOptions): PromqlSample[] {
   const { metricName, metricType, labels, periodMinutes } = opts;
   if (!metricName) return [];
@@ -63,7 +67,7 @@ export function alertPromqlSamples(opts: SampleOptions): PromqlSample[] {
   const usableLabels = (labels ?? []).filter((l) => !SYSTEM_LABELS.has(l));
   const rateWindow = computeRateWindow((periodMinutes ?? 10) * 60);
 
-  const defaults = getMetricDefaults(metricName, metricType, undefined, {
+  const defaults = getMetricDefaults(metricName, alertMetricType(metricType), undefined, {
     rateWindow,
     labels: usableLabels.length ? usableLabels : undefined,
   });

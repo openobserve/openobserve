@@ -45,6 +45,12 @@ describe("alertPromqlSamples", () => {
     expect(samples.find((s) => s.id === "sum")?.query).toBe('sum({__name__="node_memory_usage"})');
   });
 
+  it("an exponential histogram's buckets get the samples of a classic one", () => {
+    const samplesOf = (metricType: string) =>
+      alertPromqlSamples({ metricName: "http_duration_seconds_bucket", metricType });
+    expect(samplesOf("ExponentialHistogram")).toEqual(samplesOf("Histogram"));
+  });
+
   it("histograms surface a single highest-percentile sample, not the multi-query variant", () => {
     const samples = alertPromqlSamples({
       metricName: "http_duration_seconds_bucket",

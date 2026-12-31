@@ -23,6 +23,7 @@ use sea_orm::{ConnectionTrait, FromQueryResult, Statement, TransactionTrait};
 use serde::Serialize;
 
 const DAY: i64 = 86_400_000_000;
+const DONE_KEY: &str = "/service_signals/resync_done/v97";
 const TABLES: [(&str, &str, &str, i64); 6] = [
     ("service_versions", "version_key", "updated_at", 7),
     ("service_identity_rules", "rule_key", "updated_at", 0),
@@ -37,27 +38,27 @@ const TABLES: [(&str, &str, &str, i64); 6] = [
     ("service_where_summary", "summary_key", "updated_at", 0),
 ];
 
-pub async fn daily() -> anyhow::Result<()> {
-    #[cfg(not(feature = "enterprise"))]
-    {
-        Ok(())
+/// Sends the recent rows of every table to the other regions, and all rows the first time.
+pub async fn run(now: i64) -> anyhow::Result<()> {
+    let store = infra::db::get_db().await;
+    let full = store.get_if_exists(DONE_KEY).await?.is_none();
+    walk(
+        infra::db::get_orm_client_rw().await,
+        now,
+        full,
+        |message| async move {
+            crate::service_identity_sync::publish_checked(message).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            Ok(())
+        },
+    )
+    .await?;
+    if full {
+        store
+            .put(DONE_KEY, bytes::Bytes::from_static(b"1"), false, None)
+            .await?;
     }
-    #[cfg(feature = "enterprise")]
-    {
-        if !o2_enterprise::enterprise::common::config::get_config()
-            .super_cluster
-            .enabled
-            || config::get_config().common.local_mode
-        {
-            return Ok(());
-        }
-        let lock = infra::dist_lock::lock("/service_signals/resync_lock", 0).await?;
-        let result = run().await;
-        let unlock = infra::dist_lock::unlock(&lock).await;
-        result?;
-        unlock?;
-        Ok(())
-    }
+    Ok(())
 }
 
 pub async fn walk<C, F, Fut>(conn: &C, now: i64, full: bool, send: F) -> anyhow::Result<()>
@@ -116,54 +117,6 @@ where
             }
         }
     }
-    Ok(())
-}
-
-#[cfg(feature = "enterprise")]
-async fn run() -> anyhow::Result<()> {
-    let store = infra::db::get_db().await;
-    let full = store
-        .get_with_revision("/service_signals/resync_done/v97")
-        .await?
-        .is_none();
-    let now = config::utils::time::now_micros();
-    if !full
-        && let Some((last, _)) = store
-            .get_with_revision("/service_signals/resync_last")
-            .await?
-    {
-        let last: i64 = std::str::from_utf8(&last)?.parse()?;
-        if now.saturating_sub(last) < DAY {
-            return Ok(());
-        }
-    }
-    walk(
-        infra::db::get_orm_client_rw().await,
-        now,
-        full,
-        |message| async move {
-            crate::service_identity_sync::publish_checked(message).await?;
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            Ok(())
-        },
-    )
-    .await?;
-    store
-        .put(
-            "/service_signals/resync_done/v97",
-            bytes::Bytes::from_static(b"1"),
-            false,
-            None,
-        )
-        .await?;
-    store
-        .put(
-            "/service_signals/resync_last",
-            now.to_string().into(),
-            false,
-            None,
-        )
-        .await?;
     Ok(())
 }
 

@@ -350,18 +350,11 @@ pub async fn undo_alias_batch_with<C: ConnectionTrait + TransactionTrait>(
 
 pub async fn put_learned_aliases(
     org_id: &str,
-    region: &str,
-    token: i64,
     rows: Vec<config::meta::service_identity::AliasRow>,
 ) -> Result<(), infra::errors::Error> {
-    put_learned_aliases_with(
-        get_orm_client_rw().await,
-        org_id,
-        region,
-        token,
-        rows,
-        || infra::coordinator::service_identity::emit_reload_event(org_id),
-    )
+    put_learned_aliases_with(get_orm_client_rw().await, org_id, rows, || {
+        infra::coordinator::service_identity::emit_reload_event(org_id)
+    })
     .await
 }
 
@@ -450,8 +443,6 @@ where
 async fn put_learned_aliases_with<C, F, Fut>(
     conn: &C,
     org_id: &str,
-    region: &str,
-    token: i64,
     rows: Vec<config::meta::service_identity::AliasRow>,
     reload: F,
 ) -> Result<(), infra::errors::Error>
@@ -467,8 +458,7 @@ where
     if rows.is_empty() {
         return Ok(());
     }
-    let changed =
-        infra::table::service_name_aliases::put_learned_batch(conn, region, token, &rows).await?;
+    let changed = infra::table::service_name_aliases::put_learned_batch(conn, &rows).await?;
     if changed.is_empty() {
         return Ok(());
     }
@@ -602,7 +592,6 @@ mod tests {
                     canonical: format!("service-{n}"),
                     origin: "learned".into(),
                     status: "active".into(),
-                    fencing_token: 10,
                     ..Default::default()
                 })
                 .collect();
@@ -652,14 +641,13 @@ mod tests {
                 canonical: "checkout".into(),
                 origin: "learned".into(),
                 status: "active".into(),
-                fencing_token: 10,
                 updated_at: 100,
                 writer_cluster: "c1".into(),
                 ..Default::default()
             };
             let mut reloads = 0;
             for rows in [vec![row.clone()], vec![row.clone()], Vec::new()] {
-                put_learned_aliases_with(&conn, org, "c1", 10, rows, || {
+                put_learned_aliases_with(&conn, org, rows, || {
                     reloads += 1;
                     async { Ok(()) }
                 })
