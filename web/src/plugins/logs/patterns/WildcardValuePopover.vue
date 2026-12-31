@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- hover only keeps the popover open; it holds nothing to focus -->
   <div
     v-show="visible && !!anchorEl"
     ref="popoverRef"

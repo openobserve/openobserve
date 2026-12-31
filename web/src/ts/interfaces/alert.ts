@@ -59,18 +59,6 @@ export interface Alert {
   suppress_repeats?: boolean;
 }
 
-// Alert object which is modified in frontend to display in table and form
-export interface AlertListItem {
-  "#": number | string;
-  name: string;
-  stream_name: string;
-  stream_type: string;
-  enabled: boolean;
-  alert_type: string;
-  description: I18nText;
-  uuid?: string;
-}
-
 // Template payload which is sent to backend
 export interface Template {
   name: string;

@@ -25,8 +25,6 @@ export function useAdvisorRights() {
     Object.assign(advisorConfigQuery(orgId.value), { enabled: !!orgId.value }),
   );
   return {
-    config: computed(() => configQuery.data.value ?? null),
-    canEdit: computed(() => configQuery.data.value?.can_edit !== false),
     canPost: computed(() => configQuery.data.value?.can_run !== false),
   };
 }

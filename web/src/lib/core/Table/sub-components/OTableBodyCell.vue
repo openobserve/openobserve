@@ -923,6 +923,7 @@ function leaveTable(event: KeyboardEvent): void {
          without it the pointer would cross bare table on the way and activate the
          row above. -->
     <Teleport v-if="hasCellActions && isCellActionActive && hasCellActionsContent" to="body">
+      <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- focus inside already keeps the toolbar open, and its keys only leave it -->
       <div
         ref="cellActionsEl"
         :[LAYER_ROOT_ATTR]="focusToolbarOn ? '' : undefined"

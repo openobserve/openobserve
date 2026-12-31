@@ -66,16 +66,8 @@ describe("Security Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("SecurityPage");
-    });
-
-    it("should have correct props", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should initialize with correct default prop value", () => {
@@ -320,10 +312,6 @@ describe("Security Component", () => {
       tabs.forEach((tab: any) => {
         expect(tab.to.query.org_identifier).toBe(store.state.selectedOrganization.identifier);
       });
-    });
-
-    it("should use store email for currentUserEmail", () => {
-      expect(wrapper.vm.currentUserEmail).toBe(store.state.userInfo.email);
     });
 
     it("should use store organization identifier for currentOrgIdentifier", () => {

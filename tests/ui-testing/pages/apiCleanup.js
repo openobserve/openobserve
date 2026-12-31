@@ -361,6 +361,17 @@ class APICleanup {
         testLogger.warn('Stream schema did not register in time', { streamName, maxWaitMs });
     }
 
+    /** Creates a logs stream by ingesting one row and waits for its schema; the row need not be searchable. */
+    async createLogStreamWithRow(streamName) {
+        const response = await this._fetch(`${ingestBase(this.baseUrl)}/api/${this.org}/${streamName}/_json`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify([{ level: 'info', message: 'e2e prefill seed row' }])
+        });
+        if (!response.ok) throw new Error(`createLogStreamWithRow: HTTP ${response.status} — ${await response.text()}`);
+        await this.waitForStreamSchema(streamName);
+    }
+
     /**
      * Fetch all alert templates (prebuilt + custom).
      * @returns {Promise<Array>} Array of template objects
@@ -488,6 +499,43 @@ class APICleanup {
             created.push({ name });
         }
         return created;
+    }
+
+    /**
+     * Read one alert destination and its ETag.
+     * @param {string} name
+     * @returns {Promise<{status: number, etag: string, body: Object}>}
+     */
+    async getAlertDestination(name) {
+        const response = await this._fetch(
+            `${this.baseUrl}/api/${this.org}/alerts/destinations/${encodeURIComponent(name)}`,
+            { method: 'GET', headers: { 'Authorization': this.authHeader } }
+        );
+        const body = await response.json().catch(() => ({}));
+        return { status: response.status, etag: response.headers.get('etag') || '', body };
+    }
+
+    /**
+     * Change a destination's URL through the API, sending the ETag it was read with.
+     * @param {string} name
+     * @param {string} url
+     */
+    async updateAlertDestinationUrl(name, url) {
+        const current = await this.getAlertDestination(name);
+        if (current.status !== 200) {
+            throw new Error(`updateAlertDestinationUrl: read HTTP ${current.status}`);
+        }
+        const response = await this._fetch(
+            `${this.baseUrl}/api/${this.org}/alerts/destinations/${encodeURIComponent(name)}`,
+            {
+                method: 'PUT',
+                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json', 'If-Match': current.etag },
+                body: JSON.stringify({ ...current.body, url })
+            }
+        );
+        if (!response.ok) {
+            throw new Error(`updateAlertDestinationUrl: HTTP ${response.status} — ${await response.text()}`);
+        }
     }
 
     /**
@@ -957,6 +1005,37 @@ class APICleanup {
             testLogger.error('Failed to fetch pipelines', { error: error.message });
             return [];
         }
+    }
+
+    /**
+     * Create a pipeline from a full payload.
+     * @param {object} payload - Pipeline body
+     * @returns {Promise<string>} The new pipeline id
+     */
+    async createPipelineFromPayload(payload) {
+        const res = await this._fetch(`${this.baseUrl}/api/${this.org}/pipelines`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`createPipelineFromPayload: HTTP ${res.status} — ${await res.text()}`);
+        return (await res.json()).id;
+    }
+
+    /**
+     * Create a composite alert in a folder from a full payload.
+     * @param {string} folderId
+     * @param {object} payload - Composite alert body
+     * @returns {Promise<string>} The new alert id
+     */
+    async createCompositeAlert(folderId, payload) {
+        const res = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts?folder=${folderId}`, {
+            method: 'POST',
+            headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`createCompositeAlert: HTTP ${res.status} — ${await res.text()}`);
+        return (await res.json()).id;
     }
 
     /**

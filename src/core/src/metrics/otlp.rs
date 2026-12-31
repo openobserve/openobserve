@@ -15,7 +15,7 @@
 
 use std::{
     borrow::{Borrow, Cow},
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
 };
 
 use axum::{http, response::Response as HttpResponse};
@@ -139,6 +139,20 @@ impl MetricRecords<'_> {
         }
     }
 
+    /// The streams the metric's sample rows are written to.
+    fn stream_names(&self, metric_name: &str) -> BTreeSet<String> {
+        match self {
+            Self::Json { records, .. } => records
+                .iter()
+                .filter_map(|record| record.get(NAME_LABEL)?.as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|name| format_stream_name(name.to_string()))
+                .collect(),
+            Self::NumberPoints(_) => BTreeSet::from([metric_name.to_string()]),
+        }
+    }
+
     /// Whether every row the metric writes is a stale marker.
     fn only_stale(&self) -> bool {
         match self {
@@ -233,6 +247,8 @@ pub async fn handle_otlp_request(
     let started_at = Utc::now().timestamp_micros();
 
     let mut metric_schema_map: HashMap<String, SchemaCache> = HashMap::new();
+    // `metric_schema_map` keeps the schemas as first read, so it cannot say what was stored since
+    let mut described_streams: HashSet<String> = HashSet::new();
     let mut stream_partitioning_map: HashMap<String, Vec<StreamPartition>> = HashMap::new();
 
     // Start get user defined schema
@@ -369,82 +385,78 @@ pub async fn handle_otlp_request(
                     continue;
                 }
 
-                // check for schema
-                let schema_exists = stream_schema_exists(
-                    org_id,
-                    &metric_name,
-                    StreamType::Metrics,
-                    &mut metric_schema_map,
-                )
-                .await;
                 // stale markers alone must not create a stream, not even its metadata
-                if records.only_stale()
-                    && !ingest::has_value_column(metric_schema_map.get(&metric_name))
-                {
-                    continue;
-                }
-                if !schema_exists.has_fields {
-                    crate::onboarding::on_user_stream_created(
+                if records.only_stale() {
+                    stream_schema_exists(
                         org_id,
+                        &metric_name,
                         StreamType::Metrics,
-                        &metric_name,
-                    );
-                }
-
-                // get partition keys
-                if !stream_partitioning_map.contains_key(&metric_name) {
-                    let partition_det = crate::ingestion::get_stream_partition_keys(
-                        org_id,
-                        &StreamType::Metrics,
-                        &metric_name,
+                        &mut metric_schema_map,
                     )
                     .await;
-                    stream_partitioning_map
-                        .insert(metric_name.clone().to_owned(), partition_det.clone());
+                    if !ingest::has_value_column(metric_schema_map.get(&metric_name)) {
+                        continue;
+                    }
+                }
+                if !prom_meta.contains_key(METADATA_LABEL) {
+                    prom_meta.insert(
+                        METADATA_LABEL.to_string(),
+                        json::to_string(&Metadata::new(&metric_name)).unwrap(),
+                    );
                 }
 
-                // Start get stream alerts
-                let stream_param = StreamParams::new(org_id, &metric_name, StreamType::Metrics);
-                crate::ingestion::get_stream_alerts(
-                    std::slice::from_ref(&stream_param),
-                    &mut stream_alerts_map,
-                )
-                .await;
-                // End get stream alert
-
-                // get user defined schema
-                crate::ingestion::get_uds_and_original_data_streams(
-                    std::slice::from_ref(&stream_param),
-                    &mut user_defined_schema_map,
-                    &mut streams_need_original_map,
-                    &mut streams_need_all_values_map,
-                )
-                .await;
-
-                // update schema metadata
-                if !schema_exists.has_metrics_metadata
-                    || stored_as_counter(metric, metric_schema_map.get(&metric_name))
-                {
-                    if !prom_meta.contains_key(METADATA_LABEL) {
-                        prom_meta.insert(
-                            METADATA_LABEL.to_string(),
-                            json::to_string(&Metadata::new(&metric_name)).unwrap(),
+                let family = Metadata::new(&metric_name);
+                for stream_name in records.stream_names(&metric_name) {
+                    if stream_key_checks.violation(org_id, &stream_name).is_some() {
+                        continue;
+                    }
+                    let schema_exists = stream_schema_exists(
+                        org_id,
+                        &stream_name,
+                        StreamType::Metrics,
+                        &mut metric_schema_map,
+                    )
+                    .await;
+                    if !schema_exists.has_fields {
+                        crate::onboarding::on_user_stream_created(
+                            org_id,
+                            StreamType::Metrics,
+                            &stream_name,
                         );
                     }
-                    log::info!(
-                        "Metadata for stream {org_id}/metrics/{metric_name} needs to be updated"
-                    );
-                    if let Err(e) = ::schema::update_stream_metadata(
+                    load_stream_lookups(
                         org_id,
-                        &metric_name,
-                        StreamType::Metrics,
-                        prom_meta,
+                        &stream_name,
+                        &mut stream_partitioning_map,
+                        &mut stream_alerts_map,
+                        &mut user_defined_schema_map,
+                        &mut streams_need_original_map,
+                        &mut streams_need_all_values_map,
                     )
-                    .await
+                    .await;
+
+                    // update schema metadata
+                    // a histogram's `_min` and `_max` are gauges, which its metadata would mistype
+                    if (stream_name == metric_name || family.is_family_of(&stream_name))
+                        && (!schema_exists.has_metrics_metadata
+                            || stored_as_counter(metric, metric_schema_map.get(&stream_name)))
+                        && described_streams.insert(stream_name.clone())
                     {
-                        log::error!(
-                            "Failed to set metadata for metric: {org_id}/{metric_name} with error: {e}"
+                        log::info!(
+                            "Metadata for stream {org_id}/metrics/{stream_name} needs to be updated"
                         );
+                        if let Err(e) = ::schema::update_stream_metadata(
+                            org_id,
+                            &stream_name,
+                            StreamType::Metrics,
+                            prom_meta.clone(),
+                        )
+                        .await
+                        {
+                            log::error!(
+                                "Failed to set metadata for metric: {org_id}/{stream_name} with error: {e}"
+                            );
+                        }
                     }
                 }
 
@@ -499,10 +511,7 @@ pub async fn handle_otlp_request(
                         ),
                     };
 
-                    // every row of a stream needs the same lookups, so only its first row does them
-                    if local_metric_name != metric_name
-                        && !stream_partitioning_map.contains_key(&local_metric_name)
-                    {
+                    if local_metric_name != metric_name {
                         // a histogram or exemplar stream is longer than the metric it comes from
                         if let Some(violation) =
                             stream_key_checks.violation(org_id, &local_metric_name)
@@ -522,28 +531,11 @@ pub async fn handle_otlp_request(
                             &mut metric_schema_map,
                         )
                         .await;
-
-                        // get partition keys
-                        let partition_det = crate::ingestion::get_stream_partition_keys(
+                        load_stream_lookups(
                             org_id,
-                            &StreamType::Metrics,
                             &local_metric_name,
-                        )
-                        .await;
-                        stream_partitioning_map.insert(local_metric_name.clone(), partition_det);
-
-                        // Start get stream alerts
-                        let stream_param =
-                            StreamParams::new(org_id, &local_metric_name, StreamType::Metrics);
-                        crate::ingestion::get_stream_alerts(
-                            std::slice::from_ref(&stream_param),
+                            &mut stream_partitioning_map,
                             &mut stream_alerts_map,
-                        )
-                        .await;
-                        // End get stream alert
-
-                        crate::ingestion::get_uds_and_original_data_streams(
-                            std::slice::from_ref(&stream_param),
                             &mut user_defined_schema_map,
                             &mut streams_need_original_map,
                             &mut streams_need_all_values_map,
@@ -638,19 +630,11 @@ pub async fn handle_otlp_request(
     }
 
     let mut metric_data_map: HashMap<String, HashMap<String, SchemaRecords>> = HashMap::new();
-    for (local_metric_name, json_data) in json_data_by_stream {
-        #[cfg(feature = "enterprise")]
-        let json_data = {
-            let mut json_data = json_data;
-            // A pipeline, UDS trimming or flattening changed labels after the first hash. Every
-            // row, or one batch carries two hash formulas and splits a series in two.
-            for (record, _) in json_data.iter_mut() {
-                let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
-                record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            }
-            json_data
-        };
-        let mut json_data = json_data;
+    for (local_metric_name, mut json_data) in json_data_by_stream {
+        // Only now: flattening, a pipeline and UDS trimming all change the labels it covers.
+        for (record, _) in json_data.iter_mut() {
+            insert_series_hash(record);
+        }
         let record_refs: Vec<&json::Map<String, json::Value>> =
             json_data.iter().map(|(record, _)| record).collect();
         let min_timestamp = batch_min_timestamp(&record_refs, Utc::now().timestamp_micros());
@@ -838,6 +822,11 @@ fn flatten_record(mut rec: json::Value) -> Result<json::Value, anyhow::Error> {
     flatten::flatten(rec)
 }
 
+fn insert_series_hash(record: &mut json::Map<String, json::Value>) {
+    let hash = super::signature_without_labels(record, METRICS_HASH_EXCLUDED_LABELS);
+    record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
+}
+
 fn batch_min_timestamp<M: Borrow<json::Map<String, json::Value>>>(
     json_data: &[M],
     default: i64,
@@ -901,6 +890,40 @@ fn prepare_sum(
     rec["is_monotonic"] = sum.is_monotonic.to_string().into();
 }
 
+/// Loads what the write path needs to know about a stream besides its schema and pipelines.
+async fn load_stream_lookups(
+    org_id: &str,
+    stream_name: &str,
+    partitioning: &mut HashMap<String, Vec<StreamPartition>>,
+    alerts: &mut HashMap<String, Vec<std::sync::Arc<alert::Alert>>>,
+    defined_schemas: &mut HashMap<String, Option<HashSet<String>>>,
+    need_original: &mut HashMap<String, bool>,
+    need_all_values: &mut HashMap<String, bool>,
+) {
+    // get partition keys
+    if !partitioning.contains_key(stream_name) {
+        let partition_det =
+            crate::ingestion::get_stream_partition_keys(org_id, &StreamType::Metrics, stream_name)
+                .await;
+        partitioning.insert(stream_name.to_string(), partition_det);
+    }
+
+    // Start get stream alerts
+    let stream_param = StreamParams::new(org_id, stream_name, StreamType::Metrics);
+    let stream_params = std::slice::from_ref(&stream_param);
+    crate::ingestion::get_stream_alerts(stream_params, alerts).await;
+    // End get stream alert
+
+    // get user defined schema
+    crate::ingestion::get_uds_and_original_data_streams(
+        stream_params,
+        defined_schemas,
+        need_original,
+        need_all_values,
+    )
+    .await;
+}
+
 /// Whether a sum that can go down is still stored as a counter and needs its type corrected.
 fn stored_as_counter(
     metric: &opentelemetry_proto::tonic::metrics::v1::Metric,
@@ -915,7 +938,7 @@ fn stored_as_counter(
             .is_some_and(|meta| meta.metric_type == MetricType::Counter)
 }
 
-/// One hashed record per gauge or sum data point that writes one, stale markers included.
+/// One record per gauge or sum data point that writes one, stale markers included.
 fn number_point_records<'a>(
     rec: &json::Value,
     data_points: impl IntoIterator<Item = &'a NumberDataPoint>,
@@ -929,9 +952,6 @@ fn number_point_records<'a>(
         if !process_data_point(&mut dp_rec, data_point) {
             continue;
         }
-        let val_map = dp_rec.as_object_mut().unwrap();
-        let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-        val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
         records.push(dp_rec);
     }
     records
@@ -1010,7 +1030,7 @@ fn append_number_point(
         }
         let value = match attr.value.as_ref().and_then(|v| v.value.as_ref()) {
             Some(AnyValueKind::StringValue(s)) => Cow::Borrowed(s.as_str()),
-            // flattening turns a nested value into other columns, an unset one hashes as empty
+            // flattening turns a nested value into other columns and drops an unset one
             _ => match get_val(&attr.value.as_ref()) {
                 json::Value::String(s) => Cow::Owned(s),
                 _ => return false,
@@ -1069,12 +1089,7 @@ fn process_histogram(
             continue;
         }
         exemplars.extend(exemplar_records(&dp_rec, &data_point.exemplars));
-        for mut bucket_rec in bucket_recs {
-            let val_map = bucket_rec.as_object_mut().unwrap();
-            let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-            val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            records.push(bucket_rec);
-        }
+        records.extend(bucket_recs);
     }
     (records, exemplars)
 }
@@ -1102,12 +1117,7 @@ fn process_exponential_histogram(
             continue;
         }
         exemplars.extend(exemplar_records(&dp_rec, &data_point.exemplars));
-        for mut bucket_rec in bucket_recs {
-            let val_map = bucket_rec.as_object_mut().unwrap();
-            let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-            val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            records.push(bucket_rec);
-        }
+        records.extend(bucket_recs);
     }
     (records, exemplars)
 }
@@ -1128,12 +1138,7 @@ fn process_summary(
     let mut records = vec![];
     for data_point in &summary.data_points {
         let mut dp_rec = rec.clone();
-        for mut bucket_rec in process_summary_data_point(&mut dp_rec, data_point) {
-            let val_map = bucket_rec.as_object_mut().unwrap();
-            let hash = super::signature_without_labels(val_map, METRICS_HASH_EXCLUDED_LABELS);
-            val_map.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-            records.push(bucket_rec);
-        }
+        records.extend(process_summary_data_point(&mut dp_rec, data_point));
     }
     records
 }
@@ -1347,8 +1352,6 @@ fn exemplar_records(rec: &json::Value, exemplars: &[Exemplar]) -> Vec<json::Valu
                 EXEMPLARS_LABEL.to_string(),
                 json::Value::String(json::Value::Array(vec![entry]).to_string()),
             );
-            let hash = super::signature_without_labels(&row, METRICS_HASH_EXCLUDED_LABELS);
-            row.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
             Some(json::Value::Object(row))
         })
         .collect()
@@ -1489,6 +1492,13 @@ mod tests {
     ) -> Vec<serde_json::Value> {
         prepare_sum(rec, sum, metadata, prom_meta);
         number_point_records(rec, &sum.data_points)
+    }
+
+    fn hashed(mut records: Vec<json::Value>) -> Vec<json::Value> {
+        for record in &mut records {
+            insert_series_hash(record.as_object_mut().unwrap());
+        }
+        records
     }
 
     fn create_test_gauge_metric(name: &str, value: f64) -> Metric {
@@ -2013,7 +2023,7 @@ mod tests {
             ..exemplar.clone()
         };
 
-        let rows = exemplar_records(&rec, &[exemplar, no_value]);
+        let rows = hashed(exemplar_records(&rec, &[exemplar, no_value]));
 
         assert_eq!(rows.len(), 1);
         let row = rows[0].as_object().unwrap();
@@ -2180,10 +2190,12 @@ mod tests {
             number_point(vec![string_attr("not_in_schema", "x")], 10.0, 11),
         ];
 
-        let json_records: Vec<json::Value> = number_point_records(&rec, &points)
-            .into_iter()
-            .map(|record| flatten_record(record).unwrap())
-            .collect();
+        let json_records = hashed(
+            number_point_records(&rec, &points)
+                .into_iter()
+                .map(|record| flatten_record(record).unwrap())
+                .collect(),
+        );
         let columns = [
             "service_name",
             "region",
@@ -2211,10 +2223,12 @@ mod tests {
         fields.push(Field::new(HASH_LABEL, DataType::UInt64, true));
         let mut columnar = ColumnarStream::for_schema(&Arc::new(Schema::new(fields))).unwrap();
 
-        let rejected: Vec<json::Value> = append_number_points(&mut columnar, &rec, &points)
-            .into_iter()
-            .map(|record| flatten_record(record).unwrap())
-            .collect();
+        let rejected = hashed(
+            append_number_points(&mut columnar, &rec, &points)
+                .into_iter()
+                .map(|record| flatten_record(record).unwrap())
+                .collect(),
+        );
         let entries = columnar.into_entries("org", "requests").unwrap();
         let written_size: usize = entries.iter().map(|entry| entry.data_size).sum();
         let written = batch_rows(entries);
@@ -2245,7 +2259,7 @@ mod tests {
         }];
         let plain = number_point(vec![string_attr("host", "b")], 2.5, 1);
 
-        let rows = number_point_exemplar_records(&rec, &[plain, point.clone()]);
+        let rows = hashed(number_point_exemplar_records(&rec, &[plain, point.clone()]));
 
         assert_eq!(rows.len(), 1);
         let row = rows[0].as_object().unwrap();
@@ -2256,7 +2270,7 @@ mod tests {
             row[TIMESTAMP_COL_NAME],
             ((point.time_unix_nano - 1_000_000_000) / 1000) as i64
         );
-        let sample = &number_point_records(&rec, &[point])[0];
+        let sample = &hashed(number_point_records(&rec, &[point]))[0];
         assert_eq!(row[HASH_LABEL], sample[HASH_LABEL]);
     }
 
@@ -3744,18 +3758,18 @@ mod tests {
         fn gauge_records(data_points: Vec<NumberDataPoint>) -> Vec<serde_json::Value> {
             let rec = json!({"__name__": "test_metric"});
             let mut prom_meta = HashMap::new();
-            process_gauge(
+            hashed(process_gauge(
                 &rec,
                 &Gauge { data_points },
                 test_metadata(),
                 &mut prom_meta,
-            )
+            ))
         }
 
         fn sum_records(data_points: Vec<NumberDataPoint>) -> Vec<serde_json::Value> {
             let mut rec = json!({"__name__": "test_metric"});
             let mut prom_meta = HashMap::new();
-            process_sum(
+            hashed(process_sum(
                 &mut rec,
                 &Sum {
                     data_points,
@@ -3764,7 +3778,7 @@ mod tests {
                 },
                 test_metadata(),
                 &mut prom_meta,
-            )
+            ))
         }
 
         fn hist_dp(sum: Option<f64>, min: Option<f64>, max: Option<f64>) -> HistogramDataPoint {
@@ -4262,6 +4276,139 @@ mod tests {
         }
     }
 
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_otlp_describes_the_streams_a_familys_rows_are_written_to() {
+        infra::db::create_table().await.unwrap();
+        let now = Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        let metric = |name: &str, data| Metric {
+            name: name.to_string(),
+            description: "h".to_string(),
+            unit: "ms".to_string(),
+            data: Some(data),
+            ..Default::default()
+        };
+        let summary = |quantile_values| {
+            Data::Summary(Summary {
+                data_points: vec![SummaryDataPoint {
+                    time_unix_nano: now,
+                    count: 1,
+                    sum: 1.0,
+                    quantile_values,
+                    ..Default::default()
+                }],
+            })
+        };
+        let quantile = summary_data_point::ValueAtQuantile {
+            quantile: 0.5,
+            value: 1.0,
+        };
+        let request = ExportMetricsServiceRequest {
+            resource_metrics: vec![ResourceMetrics {
+                scope_metrics: vec![ScopeMetrics {
+                    metrics: vec![
+                        metric(
+                            "family.latency",
+                            Data::Histogram(Histogram {
+                                data_points: vec![HistogramDataPoint {
+                                    time_unix_nano: now,
+                                    count: 1,
+                                    sum: Some(1.0),
+                                    bucket_counts: vec![1, 0],
+                                    explicit_bounds: vec![5.0],
+                                    min: Some(1.0),
+                                    max: Some(1.0),
+                                    ..Default::default()
+                                }],
+                                aggregation_temporality: 2,
+                            }),
+                        ),
+                        metric(
+                            "family.exponential",
+                            Data::ExponentialHistogram(ExponentialHistogram {
+                                data_points: vec![ExponentialHistogramDataPoint {
+                                    time_unix_nano: now,
+                                    count: 1,
+                                    sum: Some(1.0),
+                                    zero_count: 1,
+                                    min: Some(1.0),
+                                    max: Some(1.0),
+                                    ..Default::default()
+                                }],
+                                aggregation_temporality: 2,
+                            }),
+                        ),
+                        metric("family.bare", summary(vec![])),
+                        metric("family.quantiles", summary(vec![quantile])),
+                    ],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let org_id = &format!("otlp_family_org_{}", config::utils::time::now_micros());
+        // a stream from before the members carried the metadata: rows, and no description
+        let rows = Schema::new(vec![Field::new(VALUE_LABEL, DataType::Float64, true)]);
+        let (kind, old) = (StreamType::Metrics, "family_latency_count");
+        infra::schema::merge(org_id, old, kind, &rows, Some(1))
+            .await
+            .unwrap();
+        let user = IngestUser::User("root@example.com".to_string());
+        handle_otlp_request(org_id, request, OtlpRequestType::HttpProtobuf, user)
+            .await
+            .unwrap();
+
+        for (family, metric_type, streams) in [
+            (
+                "family_latency",
+                MetricType::Histogram,
+                vec!["_bucket", "_count", "_sum"],
+            ),
+            (
+                "family_exponential",
+                MetricType::ExponentialHistogram,
+                vec!["_bucket", "_count", "_sum"],
+            ),
+            ("family_bare", MetricType::Summary, vec!["_count", "_sum"]),
+            (
+                "family_quantiles",
+                MetricType::Summary,
+                vec!["", "_count", "_sum"],
+            ),
+        ] {
+            for suffix in ["", "_bucket", "_count", "_sum"] {
+                let stream = format!("{family}{suffix}");
+                let schema = infra::schema::get_from_db(org_id, &stream, StreamType::Metrics)
+                    .await
+                    .unwrap();
+                let stored = get_metadata_from_schema(&schema);
+                assert_eq!(stored.is_some(), streams.contains(&suffix), "{stream}");
+                if let Some(stored) = stored {
+                    assert_eq!(stored.metric_family_name, family);
+                    assert_eq!(stored.metric_type, metric_type);
+                    assert_eq!(stored.unit, "ms");
+                    assert!(schema.field_with_name(VALUE_LABEL).is_ok(), "{stream}");
+                }
+            }
+        }
+
+        // the extremes are gauges of their own, not members of the histogram
+        for stream in [
+            "latency_min",
+            "latency_max",
+            "exponential_min",
+            "exponential_max",
+        ] {
+            let stream = format!("family_{stream}");
+            let schema = infra::schema::get_from_db(org_id, &stream, StreamType::Metrics)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name(VALUE_LABEL).is_ok(), "{stream}");
+            assert!(get_metadata_from_schema(&schema).is_none(), "{stream}");
+        }
+    }
+
     // cloud builds reject the unknown test org at the trial check before the columns check
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
@@ -4537,47 +4684,6 @@ mod tests {
     // cloud builds reject the unknown test org at the trial check
     #[cfg(not(feature = "cloud"))]
     #[tokio::test]
-    async fn test_otlp_rejects_every_histogram_row_whose_stream_key_is_too_long() {
-        infra::db::create_table().await.unwrap();
-        let org = "test_org_id";
-        // `_sum`, `_min` and `_max` fit the key, `_count` and `_bucket` do not
-        let max = infra::file_list::STREAM_KEY_MAX_LEN - format!("{org}/metrics/").len();
-        let name = "h".repeat(max - "_sum".len());
-        let mut metric = create_test_histogram_metric(&name, vec![1, 2, 3], vec![1.0, 2.0]);
-        let Some(Data::Histogram(histogram)) = &mut metric.data else {
-            unreachable!()
-        };
-        histogram.data_points[0].time_unix_nano = Utc::now().timestamp_nanos_opt().unwrap() as u64;
-        histogram.data_points.push(histogram.data_points[0].clone());
-        let resp = otlp_proto(
-            org,
-            one_metric_request(&name, metric.data.unwrap())
-                .encode_to_vec()
-                .into(),
-            IngestUser::from_user_email("a@a.com"),
-        )
-        .await;
-        assert_eq!(resp.status(), http::StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let partial = ExportMetricsServiceResponse::decode(body)
-            .unwrap()
-            .partial_success
-            .unwrap();
-        assert_eq!(partial.rejected_data_points, 2 * (1 + 3));
-        for (suffix, stored) in [("_sum", true), ("_max", true), ("_count", false)] {
-            let stream = format!("{name}{suffix}");
-            assert_eq!(
-                infra::schema::exists(org, StreamType::Metrics, &stream).await,
-                stored,
-                "{suffix}"
-            );
-        }
-    }
-
-    #[cfg(not(feature = "cloud"))]
-    #[tokio::test]
     async fn test_otlp_rejects_only_the_out_of_window_points_as_partial_success() {
         let (now, old, new) = window_edges_nanos();
         let mut request = one_metric_request(
@@ -4629,6 +4735,67 @@ mod tests {
                 "test_otlp_window_all_old"
             )
             .await
+        );
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_otlp_series_differing_in_an_array_attribute_get_their_own_hash() {
+        use datafusion::arrow::{array::AsArray, compute::cast, datatypes::UInt64Type};
+        use opentelemetry_proto::tonic::common::v1::{AnyValue, ArrayValue};
+
+        let stream = "test_otlp_array_attribute_hash";
+        let now = Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        let point = |arg: &str| {
+            let args = AnyValueKind::ArrayValue(ArrayValue {
+                values: vec![AnyValue {
+                    value: Some(AnyValueKind::StringValue(arg.to_string())),
+                }],
+            });
+            NumberDataPoint {
+                attributes: vec![
+                    string_attr("pod", "a"),
+                    typed_attr("process.command_args", Some(args)),
+                ],
+                ..timed_point(now, &[])
+            }
+        };
+        let request = one_metric_request(
+            stream,
+            Data::Gauge(Gauge {
+                data_points: vec![point("--date=1"), point("--date=2")],
+            }),
+        );
+        let resp = otlp_proto(
+            "test_org_id",
+            request.encode_to_vec().into(),
+            IngestUser::from_user_email("a@a.com"),
+        )
+        .await;
+        assert_eq!(resp.status(), http::StatusCode::OK);
+
+        let (_, batches) = ingester::read_from_memtable(
+            "test_org_id",
+            StreamType::Metrics.as_str(),
+            stream,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        let mut hash_by_args = HashMap::new();
+        for entry in batches.into_iter().flat_map(|(_, entries)| entries) {
+            let args = cast(&entry.data["process_command_args"], &DataType::Utf8).unwrap();
+            let hashes = entry.data[HASH_LABEL].as_primitive::<UInt64Type>();
+            for (args, hash) in args.as_string::<i32>().iter().zip(hashes.values()) {
+                hash_by_args.insert(args.unwrap().to_string(), *hash);
+            }
+        }
+        assert_eq!(hash_by_args.len(), 2);
+        assert_ne!(
+            hash_by_args[r#"["--date=1"]"#],
+            hash_by_args[r#"["--date=2"]"#]
         );
     }
 

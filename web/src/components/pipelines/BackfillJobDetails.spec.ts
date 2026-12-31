@@ -121,11 +121,6 @@ describe("BackfillJobDetails – mount", () => {
     vi.mocked(backfillService.getBackfillJob).mockResolvedValue(makeJob());
   });
 
-  it("mounts without errors", () => {
-    const wrapper = createWrapper();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders the ODrawer with data-test='backfill-job-details-dialog'", () => {
     const wrapper = createWrapper();
     expect(wrapper.find('[data-test="backfill-job-details-dialog"]').exists()).toBe(true);

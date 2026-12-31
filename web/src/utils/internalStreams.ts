@@ -50,6 +50,7 @@ const INTERNAL_STREAM_NAMES: ReadonlySet<string> = new Set([
   "audit",
   "stats",
   "triggers",
+  "_o2_siem_triggers",
   "errors",
   "data_retention_usage",
   "cloud_events",

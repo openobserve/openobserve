@@ -256,12 +256,6 @@ describe("PipelineHistory", () => {
   });
 
   describe("rendering", () => {
-    it("mounts without errors", async () => {
-      const wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders data-test='pipeline-history-page'", async () => {
       const wrapper = createWrapper();
       await flushPromises();

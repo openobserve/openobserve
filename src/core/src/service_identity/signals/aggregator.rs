@@ -35,11 +35,7 @@ pub fn seed_settings(settings: &mut StreamSettings, retention: i64, default: i64
 
 /// Writes verdict events, the one log stream the processor still writes.
 #[cfg(feature = "enterprise")]
-pub(super) async fn write(
-    org: &str,
-    rows: Vec<serde_json::Value>,
-    ownership: &super::processor::Ownership<'_>,
-) -> Result<(), anyhow::Error> {
+pub(super) async fn write(org: &str, rows: Vec<serde_json::Value>) -> Result<(), anyhow::Error> {
     use config::meta::stream::StreamType;
 
     use crate::ingestion::feature_writer::{self, FeatureWriter, GrpcTransport};
@@ -47,7 +43,6 @@ pub(super) async fn write(
         return Ok(());
     }
     let token = feature_writer::token(FeatureWriter::ServiceSignals, org).await?;
-    ownership.check().await?;
     feature_writer::write(&GrpcTransport, &token, VERDICTS, serde_json::to_vec(&rows)?).await?;
     let mut settings = infra::schema::get_settings(org, VERDICTS, StreamType::Logs)
         .await
@@ -58,7 +53,6 @@ pub(super) async fn write(
         VERDICT_EVENTS_RETENTION_DAYS,
         config::get_config().compact.data_retention_days,
     ) {
-        ownership.check().await?;
         schema::save_stream_settings(org, VERDICTS, StreamType::Logs, settings).await?;
     }
     Ok(())

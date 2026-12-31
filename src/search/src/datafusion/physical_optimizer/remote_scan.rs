@@ -34,6 +34,7 @@ use datafusion::{
 };
 use datafusion_proto::protobuf::PhysicalPlanNode;
 use hashbrown::HashMap;
+use infra::file_list::FileId;
 use prost::Message;
 use proto::cluster_rpc::{self, KvItem};
 
@@ -100,7 +101,7 @@ impl RemoteScanRule {
     pub fn new(
         req: PartitionRequest,
         nodes: Vec<Arc<dyn NodeInfo>>,
-        file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
+        file_id_lists: HashMap<TableReference, Vec<Vec<FileId>>>,
         equal_keys: HashMap<TableReference, Vec<KvItem>>,
         is_leader: bool,
         opentelemetry_context: opentelemetry::Context,
@@ -127,7 +128,7 @@ impl RemoteScanRule {
 
     #[cfg(test)]
     pub fn new_test(
-        file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
+        file_id_lists: HashMap<TableReference, Vec<Vec<FileId>>>,
         single_node_optimizer_enable: bool,
     ) -> Self {
         use tracing_opentelemetry::OpenTelemetrySpanExt;

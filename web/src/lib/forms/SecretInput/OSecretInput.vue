@@ -131,6 +131,7 @@ function onKeydown(event: KeyboardEvent) {
         {{ errorMessage }}
       </p>
     </template>
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- only handles keys from the input inside -->
     <div v-else class="flex flex-col gap-1" @keydown="onKeydown">
       <OInput
         :id="inputId"

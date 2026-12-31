@@ -97,6 +97,8 @@ export function isLLMTrace(data: any): boolean {
   if (hasValue(data.gen_ai_request_model)) return true;
   if (hasValue(data.gen_ai_operation_name)) return true;
   if (hasValue(data.gen_ai_input_messages)) return true;
+  // Trace list rows: the request preview can be null while the trace still stored a prompt.
+  if (data.has_input_messages === true) return true;
   if (hasValue(data.gen_ai_output_messages)) return true;
   if (hasValue(data.gen_ai_usage_input_tokens)) return true;
   if (hasValue(data.gen_ai_usage_output_tokens)) return true;

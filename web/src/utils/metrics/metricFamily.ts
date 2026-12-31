@@ -17,12 +17,10 @@
  * The metric-family model.
  *
  * OpenObserve ingestion writes Prometheus/OTLP metadata (help, unit, type) to
- * the *base* family stream, while histogram/summary records go to the derived
- * `X_bucket` / `X_sum` / `X_count` streams. The derived streams therefore
- * usually carry only fallback metadata — `help` equal to their own name, an
- * empty `unit`, and a type coerced to `counter` (src/service/stream.rs:198) —
- * while the rich metadata sits on a base stream that may itself hold no data
- * at all.
+ * the `X_bucket` / `X_sum` / `X_count` streams that hold a family's records.
+ * Data from before that has it on the *base* stream only, which may itself hold
+ * no data at all, and its derived streams carry fallback metadata — `help` equal
+ * to their own name, an empty `unit`, and a type coerced to `counter`.
  *
  * So the explorer joins family metadata to sub-streams client-side: group the
  * flat stream list into OpenMetrics families, propagate the family's help/unit/
@@ -126,6 +124,13 @@ export const INTERNAL_FIELDS = new Set([
 
 const lower = (v?: string) => (typeof v === "string" ? v.trim().toLowerCase() : "");
 
+// The backend's fallback help is the stream name or its underscore-to-space form;
+// stored metadata can't be migrated, so both are recognised here.
+function isFallbackHelp(help: string | undefined, streamName: string): boolean {
+  const h = lower(help);
+  return !h || h === lower(streamName) || h === lower(streamName.replace(/_/g, " "));
+}
+
 /**
  * The backend's fallback metadata sets `help` to the stream's own name and
  * leaves `unit` empty. Anything richer than that came from a real exporter.
@@ -218,7 +223,8 @@ export function buildMetricFamilies(streams: MetricStream[]): {
     }
 
     // Metadata comes from the base stream when it has any, else from whichever
-    // member carries real metadata (partial ingestion, RBAC-hidden base, ...).
+    // member carries real metadata (a histogram has no base stream of its own,
+    // partial ingestion, RBAC-hidden base, ...).
     const baseStream = members.find((s) => s.name === slots.base);
     const authoritative =
       (baseStream && isAuthoritative(baseStream) ? baseStream : undefined) ??
@@ -230,7 +236,10 @@ export function buildMetricFamilies(streams: MetricStream[]): {
       familyName,
       familyType: lower(source?.metrics_meta?.metric_type),
       metadataSource: authoritative ? "authoritative" : "fallback",
-      help: authoritative?.metrics_meta?.help ?? "",
+      help:
+        authoritative && !isFallbackHelp(authoritative.metrics_meta?.help, authoritative.name)
+          ? (authoritative.metrics_meta?.help ?? "")
+          : "",
       unit: authoritative?.metrics_meta?.unit ?? "",
       members: slots,
       perMemberHasData,
@@ -387,9 +396,7 @@ function cardFor(
     labels,
   });
 
-  // The backend's fallback help is the stream's own name; showing it would
-  // just repeat the card title.
-  const help = family?.help && family.help !== stream.name ? family.help : "";
+  const help = family && !isFallbackHelp(family.help, stream.name) ? family.help : "";
 
   return {
     name: stream.name,

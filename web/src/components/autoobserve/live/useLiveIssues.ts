@@ -93,6 +93,8 @@ export const useLiveIssues = (
     rows,
     capped,
     hasMore: computed(() => query.hasNextPage.value || capped.value),
+    // Every page in range has loaded, so counts are totals; a failed page keeps this false.
+    complete: computed(() => !!query.data.value && !query.hasNextPage.value),
     openCount: computed(() => rows.value.filter((i) => i.incident.status !== "resolved").length),
     paging: computed(() => pages.value[0]?.paging ?? true),
     rcaEnabled: computed(() => store.state.zoConfig?.incidents_rca_enabled === true),

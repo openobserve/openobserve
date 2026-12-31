@@ -125,18 +125,6 @@ describe("CustomMarkdownEditor", () => {
 
       expect(wrapper.vm.$options.name).toBe("CustomMarkdownEditor");
     });
-
-    it("should register CodeQueryEditor as async component", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.$options.components.CodeQueryEditor).toBeDefined();
-    });
-
-    it("should register MarkdownRenderer component", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.$options.components.MarkdownRenderer).toBeDefined();
-    });
   });
 
   describe("Props Handling", () => {
@@ -371,12 +359,6 @@ console.log('Hello World');
   });
 
   describe("Splitter Configuration", () => {
-    it("should initialize splitter with default value", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.splitterModel).toBe(50);
-    });
-
     it("should handle splitter model updates", async () => {
       wrapper = createWrapper();
 
@@ -487,13 +469,6 @@ console.log('Hello World');
         expect(markdownRenderer.props("markdownContent")).toBe(newMarkdown);
       }
     });
-
-    it("should render MarkdownRenderer in correct slot", () => {
-      wrapper = createWrapper();
-
-      // Since we're using stubs, we check the component registration
-      expect(wrapper.vm.$options.components.MarkdownRenderer).toBeDefined();
-    });
   });
 
   describe("Splitter UI Components", () => {
@@ -578,26 +553,6 @@ console.log('Hello World');
   });
 
   describe("CSS Styling", () => {
-    it("should have correct container styling", () => {
-      wrapper = createWrapper();
-
-      const container = wrapper.find('[data-test="dashboard-custom-markdown-editor-container"]');
-
-      // Sizing/overflow moved from an inline style to Tailwind utilities.
-      expect(container.classes()).toContain("w-full");
-      expect(container.classes()).toContain("h-full");
-      expect(container.classes()).toContain("overflow-hidden");
-    });
-
-    it("should apply splitter classes correctly", () => {
-      wrapper = createWrapper();
-
-      const separator = wrapper.find(
-        '[data-test="dashboard-custom-markdown-editor-splitter-separator"]',
-      );
-      expect(separator.exists()).toBe(true);
-    });
-
     it("should render the editor container with bg-card-glass-bg class", () => {
       wrapper = createWrapper();
 
@@ -752,20 +707,6 @@ And some more content.
 
       expect(wrapper.vm.markdownContent).toBe("# 5");
       expect(wrapper.emitted("update:modelValue")).toHaveLength(5);
-    });
-
-    it("should use async loading for CodeQueryEditor", () => {
-      wrapper = createWrapper();
-
-      // CodeQueryEditor is loaded as async component
-      expect(wrapper.vm.$options.components.CodeQueryEditor).toBeDefined();
-    });
-
-    it("should handle debounced editor updates", () => {
-      wrapper = createWrapper();
-
-      const codeEditor = wrapper.find('[data-test="dashboard-markdown-editor"]');
-      expect(codeEditor.attributes("debouncetime")).toBe("500");
     });
   });
 

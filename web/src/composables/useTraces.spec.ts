@@ -18,6 +18,7 @@ import { nextTick } from "vue";
 import { createMemoryHistory, createRouter, useRouter } from "vue-router";
 import { flushPromises } from "@vue/test-utils";
 import { trackPendingNavigation } from "@/utils/pendingNavigation";
+import { isLLMTrace } from "@/utils/llmUtils";
 import i18nInstance from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
 
@@ -1336,6 +1337,29 @@ describe("useTraces", () => {
 
       const result = formatTracesMetaData(traces);
       expect(result.length).toBe(2);
+    });
+
+    it("keeps a zero-usage trace with a prompt but no preview an LLM trace", () => {
+      const { formatTracesMetaData } = useTraces();
+      const trace = {
+        trace_id: "failed-call",
+        start_time: 1_000_000,
+        end_time: 2_000_000,
+        duration: 1000,
+        service_name: [],
+        spans: [1, 1],
+        first_event: { service_name: "svc", operation_name: "chat" },
+        gen_ai_usage_input_tokens: 0,
+        gen_ai_usage_output_tokens: 0,
+        gen_ai_usage_total_tokens: 0,
+        gen_ai_usage_cost: 0,
+        gen_ai_input_messages: null,
+      };
+
+      const [withPrompt] = formatTracesMetaData([{ ...trace, has_input_messages: true }]);
+      const [withoutPrompt] = formatTracesMetaData([{ ...trace, has_input_messages: false }]);
+      expect(isLLMTrace(withPrompt)).toBe(true);
+      expect(isLLMTrace(withoutPrompt)).toBe(false);
     });
 
     it("maps trace_id, spans, errors correctly", () => {

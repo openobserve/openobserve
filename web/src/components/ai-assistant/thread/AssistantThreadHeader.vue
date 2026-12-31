@@ -81,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="container-actions" :narrow="narrow" />
       </div>
       <div
-        v-if="!toolbar || chatActions || hasExtra || !actionsOnly"
+        v-if="!toolbar || chatActions || !actionsOnly"
         :class="['relative flex items-center gap-1', toolbar ? 'shrink-0' : 'min-w-0 flex-1']"
       >
         <div
@@ -177,13 +177,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @open="openChat"
               @all="openChats"
             >
-              <template v-if="!moreSplit && (chatActions || foldedLayout || hasExtra)" #default>
+              <template v-if="!moreSplit && (chatActions || foldedLayout)" #default>
                 <AssistantThreadMenuItems v-bind="menuItems" v-on="menuItemEvents">
                   <template #menu-share><slot name="menu-share" /></template>
                   <template #menu-layout><slot name="menu-layout" /></template>
-                  <template #menu-extra="{ afterClose }">
-                    <slot name="menu-extra" :after-close="afterClose" />
-                  </template>
                 </AssistantThreadMenuItems>
               </template>
             </AssistantTitleMenu>
@@ -211,7 +208,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="askNew"
         />
         <ODropdown
-          v-if="moreSplit && (chatActions || foldedLayout || hasExtra)"
+          v-if="moreSplit && (chatActions || foldedLayout)"
           v-model:open="moreOpen"
           side="bottom"
           align="end"
@@ -232,9 +229,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <AssistantThreadMenuItems v-bind="menuItems" v-on="menuItemEvents">
             <template #menu-share><slot name="menu-share" /></template>
             <template #menu-layout><slot name="menu-layout" /></template>
-            <template #menu-extra="{ afterClose }">
-              <slot name="menu-extra" :after-close="afterClose" />
-            </template>
           </AssistantThreadMenuItems>
         </ODropdown>
         <slot name="container-actions" :narrow="narrow" />
@@ -366,8 +360,6 @@ defineSlots<{
   "container-actions"?: (props: { narrow: boolean }) => unknown;
   "menu-layout"?: () => unknown;
   "menu-share"?: () => unknown;
-  /** Container items after the chat's own; `afterClose` runs once the menu has closed and let go of focus. */
-  "menu-extra"?: (props: { afterClose: (run: () => void) => void }) => unknown;
   "title-anchor"?: () => unknown;
 }>();
 
@@ -477,7 +469,6 @@ const foldedLayout = computed(
     (props.placement === "sheet" || (props.placement === "window" && narrow.value)) &&
     !!slots["menu-layout"],
 );
-const hasExtra = computed(() => !!slots["menu-extra"]);
 // Side, window and sheet keep the title menu for switching chats; the chat's actions get their own More.
 const moreSplit = computed(() => !props.toolbar && props.placement !== "full");
 // The chat list's row menu builds from the same list; the share item is the container's own slot.
@@ -503,8 +494,6 @@ const menuItems = computed(() => ({
   saveTagShown: narrow.value || !!props.toolbar,
   foldedLayout: foldedLayout.value,
   layoutDirect: props.layoutDirect,
-  hasExtra: hasExtra.value,
-  afterClose: afterMenuClose,
 }));
 const menuItemEvents = {
   copyForAgent: () => afterMenuClose(() => (handoffOpen.value = true)),
@@ -714,10 +703,6 @@ function toggleHistory(): void {
   else openChats();
 }
 
-function focusBack(): void {
-  (backButton.value?.$el as HTMLElement | undefined)?.focus();
-}
-
 // The bar's own width, since 24 rem is a container's width and this row sits inside its padding.
 function barEl(): HTMLElement | null {
   return root.value?.parentElement ?? root.value;
@@ -749,12 +734,9 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
-  toggleHistory,
   startRename,
-  askNew,
   focusChats,
   focusActions,
-  focusBack,
   openChats,
 });
 </script>

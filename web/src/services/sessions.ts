@@ -55,6 +55,10 @@ export interface SessionApiHit {
   gen_ai_unpriced_models?: string[];
   /** Number of error spans across all traces in this session. */
   error_count: number;
+  /** Turns whose root span or last LLM call failed. */
+  failed_turns: number;
+  /** Failed spans that did not fail their turn. */
+  failed_calls: number;
   user_ids?: string[];
   first_user_message?: string | null;
   /** Harness blocks hidden from the first message by the agent's patterns. */

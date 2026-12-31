@@ -197,5 +197,5 @@ export function useRcaEvidenceResult(org: MaybeRefOrGetter<string>) {
 
   onScopeDispose(cancel);
 
-  return { state, result, run, cancel };
+  return { state, result, run };
 }

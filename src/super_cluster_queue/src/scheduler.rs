@@ -234,6 +234,13 @@ async fn update(msg: Message) -> Result<()> {
                 trigger.module_key
             );
         }
+        // Each region makes its own row from its replicated copy of the job.
+        TriggerModule::EvalJob => {
+            log::debug!(
+                "[SUPER_CLUSTER:sync] eval job rows are region-local: {}",
+                trigger.module_key
+            );
+        }
         // Keyed on the response record. Pushing a timer for a record this
         // region has not synced yet would create a job that escalates
         // nothing; the handler drops such a job, but not creating it is

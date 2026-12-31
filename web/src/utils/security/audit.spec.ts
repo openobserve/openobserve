@@ -16,19 +16,45 @@
 import { describe, expect, it } from "vitest";
 import { auditAction } from "./audit";
 
+const row = (method: string, path: string, query = "", status_code = 200, verb?: string) => ({
+  method,
+  path,
+  query,
+  status_code,
+  verb,
+});
+
 describe("auditAction", () => {
-  it("names deletes, creates and changes", () => {
-    expect(auditAction("DELETE", "o/streams/s")).toBe("deleted");
-    expect(auditAction("POST", "v2/o/alerts")).toBe("created");
-    expect(auditAction("PUT", "v2/o/alerts/2abc")).toBe("changed");
-    expect(auditAction("PATCH", "v2/o/alerts/incidents/1/update")).toBe("changed");
+  it("takes the server's verb, which it reads from the row's action", () => {
+    expect(auditAction(row("POST", "o/security/sources/s/include", "", 200, "changed"))).toBe(
+      "changed",
+    );
+    expect(auditAction(row("POST", "o/security/sources/classify", "", 200, "unchanged"))).toBe(
+      "unchanged",
+    );
+    expect(auditAction(row("POST", "o/security/sources/s/include", "", 403, "refused"))).toBe(
+      "refused",
+    );
+  });
+
+  it("never shows a refused write as a change", () => {
+    expect(auditAction(row("POST", "o/security/sources/s/include", "", 403))).toBe("refused");
+    expect(auditAction(row("DELETE", "v2/o/alerts/2abc", "", 500))).toBe("refused");
+    expect(auditAction(row("POST", "o/security/cases", "", 403, "someday"))).toBe("refused");
+  });
+
+  it("reads rows without a verb from their method and route", () => {
+    expect(auditAction(row("DELETE", "o/streams/s"))).toBe("deleted");
+    expect(auditAction(row("POST", "v2/o/alerts"))).toBe("created");
+    expect(auditAction(row("PUT", "v2/o/alerts/2abc"))).toBe("changed");
+    expect(auditAction(row("PATCH", "v2/o/alerts/incidents/1/update"))).toBe("changed");
   });
 
   it("tells turning a detection off from turning it on", () => {
-    expect(auditAction("PATCH", "v2/o/alerts/2abc/enable", "value=false")).toBe("disabled");
-    expect(auditAction("PATCH", "v2/o/alerts/2abc/enable", "folder=f&value=false")).toBe(
+    expect(auditAction(row("PATCH", "v2/o/alerts/2abc/enable", "value=false"))).toBe("disabled");
+    expect(auditAction(row("PATCH", "v2/o/alerts/2abc/enable", "folder=f&value=false"))).toBe(
       "disabled",
     );
-    expect(auditAction("PATCH", "v2/o/alerts/2abc/enable", "value=true")).toBe("enabled");
+    expect(auditAction(row("PATCH", "v2/o/alerts/2abc/enable", "value=true"))).toBe("enabled");
   });
 });

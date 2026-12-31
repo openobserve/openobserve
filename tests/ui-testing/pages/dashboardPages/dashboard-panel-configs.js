@@ -395,6 +395,7 @@ export default class DashboardPanelConfigs {
     this.geoLonLabel = page.locator('[data-test="dashboard-config-geo-lon-label"]');
     this.geoWeightLabel = page.locator('[data-test="dashboard-config-geo-weight-label"]');
     this.mapsNameLabel = page.locator('[data-test="dashboard-config-maps-name-label"]');
+    this.mapsNameLabelField = this.mapsNameLabel.locator('[data-test$="-field"]');
     this.promqlLegend = page.locator('[data-test="dashboard-config-promql-legend"]');
     this.addQueryBtn = page.locator('[data-test="dashboard-panel-query-tab-add"]');
     this.promqlSeriesLimit = page.locator('[data-test="dashboard-config-promql-series-limit"]');
@@ -483,6 +484,17 @@ export default class DashboardPanelConfigs {
   async toggleMapRoam() {
     await this.scrollSidebarToElement(this.mapRoam);
     await this.mapRoam.click();
+  }
+
+  async expectMapRoam(enabled) {
+    await this.scrollSidebarToElement(this.mapRoam);
+    await expect(this.mapRoamBtn).toHaveAttribute("aria-checked", String(enabled));
+  }
+
+  /** Sets which PromQL label holds the country name. */
+  async setMapsNameLabel(label) {
+    await this.scrollSidebarToElement(this.mapsNameLabel);
+    await this.mapsNameLabelField.fill(label);
   }
   async _clickVirtualOption(dataTestParent, label) {
     const option = this.page.locator(

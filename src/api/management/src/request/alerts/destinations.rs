@@ -135,6 +135,49 @@ pub async fn test_destination(
     }
 }
 
+/// TestNamedDestination
+#[utoipa::path(
+    post,
+    path = "/{org_id}/alerts/destinations/{destination_name}/test",
+    context_path = "/api",
+    tag = "Alerts",
+    operation_id = "TestNamedDestination",
+    summary = "Test changes to a saved alert destination",
+    description = "Tests the destination configuration in the body, as TestDestination does, for a caller who may \
+                   update the named destination but not create one. The body is tested as sent, not the saved copy; its `name` is ignored.",
+    security(
+        ("Authorization"= [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("destination_name" = String, Path, description = "Destination name"),
+      ),
+    request_body(content = inline(TestDestinationRequest), description = "Test request data", content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = inline(TestDestinationResponse)),
+        (status = 400, description = "Error",   content_type = "application/json", body = ()),
+        (status = 403, description = "No update permission on the destination, or a `{{secrets.NAME}}` header ref the caller may not use (`secret_error`)", content_type = "application/json", body = ()),
+        (status = 404, description = "NotFound", content_type = "application/json", body = ()),
+        (status = 502, description = "A header ref's provider could not be read (`secret_error`)", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn test_named_destination(
+    Path((org_id, name)): Path<(String, String)>,
+    user_email: Headers<UserEmail>,
+    Json(mut test_req): Json<TestDestinationRequest>,
+) -> Response {
+    if let Err(e) = destinations::get(&org_id, &name).await {
+        return destination_error_response(e);
+    }
+    // Update was checked on the path's destination only, so a body naming another must not count.
+    test_req.name = Some(name);
+    test_destination(Path(org_id), user_email, Json(test_req)).await
+}
+
 async fn test_email_destination(org_id: &str, test_req: &TestDestinationRequest) -> Response {
     let recipients = match &test_req.recipients {
         Some(r) if !r.is_empty() => r.clone(),
@@ -456,7 +499,52 @@ pub async fn jira_setup(
         return refused;
     }
 
-    match jira::setup(&org_id, req).await {
+    jira_setup_response(&org_id, req).await
+}
+
+/// NamedJiraDestinationSetup
+#[utoipa::path(
+    post,
+    path = "/{org_id}/alerts/destinations/{destination_name}/jira/setup",
+    context_path = "/api",
+    tag = "Alerts",
+    operation_id = "NamedJiraDestinationSetup",
+    summary = "Look up Jira data for a saved Jira destination",
+    description = "Answers the same lookups as JiraDestinationSetup for a caller who may update the named destination. \
+                   An empty token uses that destination's saved token; `destination` in the body is ignored.",
+    security(
+        ("Authorization"= [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("destination_name" = String, Path, description = "Destination name"),
+      ),
+    request_body(content = inline(jira::SetupRequest), description = "Jira credentials and the lookup to run", content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = Object),
+        (status = 400, description = "Error",   content_type = "application/json", body = ()),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+        (status = 404, description = "NotFound", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn named_jira_setup(
+    Path((org_id, name)): Path<(String, String)>,
+    Json(mut req): Json<jira::SetupRequest>,
+) -> Response {
+    if let Err(e) = destinations::get(&org_id, &name).await {
+        return destination_error_response(e);
+    }
+    // The route authorised only the destination in the path, so no other saved token may be used.
+    req.destination = Some(name);
+    jira_setup_response(&org_id, req).await
+}
+
+async fn jira_setup_response(org_id: &str, req: jira::SetupRequest) -> Response {
+    match jira::setup(org_id, req).await {
         Ok(body) => MetaHttpResponse::json(body),
         Err(e) => MetaHttpResponse::bad_request(e),
     }
@@ -1200,8 +1288,8 @@ mod tests {
     use openobserve_core::http::destination_error_response;
 
     use super::{
-        Headers, TestDestinationRequest, UserEmail, jira, saved_token_refusal, secret_headers,
-        send_test_request, test_destination,
+        Headers, TestDestinationRequest, UserEmail, jira, named_jira_setup, saved_token_refusal,
+        secret_headers, send_test_request, test_destination, test_named_destination,
     };
     use crate::{
         models::destinations::DestinationType,
@@ -1453,6 +1541,60 @@ mod tests {
                 assert!(body.get("secret_error").is_none(), "{body}");
                 assert!(!body.to_string().contains("key-1234"), "{body}");
             }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_named_test_checks_refs_as_the_destination_in_the_path_not_the_body() {
+        use config::meta::destinations::{
+            Destination as Stored, DestinationType as Kind, Endpoint, Module,
+        };
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_member, licensed, local_secret, meta_store, save_destination_refs,
+        };
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("dt_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234").await;
+        let url = "https://127.0.0.1:9/x";
+        let with_ref = [("X-Key".to_string(), "{{secrets.HOOK_KEY}}".to_string())];
+        for (name, headers) in [("hook", Some(with_ref.into())), ("plain", None)] {
+            let saved = Stored {
+                org_id: org.clone(),
+                name: name.to_string(),
+                module: Module::Alert {
+                    template: None,
+                    destination_type: Kind::Http(Endpoint {
+                        url: url.to_string(),
+                        headers,
+                        ..Default::default()
+                    }),
+                },
+                ..Default::default()
+            };
+            save_destination_refs(&org, &saved).await;
+            infra::table::destinations::put(saved).await.unwrap();
+        }
+
+        for (path, body_name, expected) in [
+            ("plain", "hook", StatusCode::FORBIDDEN),
+            ("hook", "plain", StatusCode::OK),
+            ("hook", "", StatusCode::OK),
+        ] {
+            let req = serde_json::from_value(serde_json::json!({
+                "url": url,
+                "headers": {"X-Key": "{{secrets.HOOK_KEY}}"},
+                "name": body_name,
+            }))
+            .unwrap();
+            let user = Headers(UserEmail {
+                user_id: "member@example.com".to_string(),
+            });
+            let tested = test_named_destination(named(&org, path), user, Json(req));
+            let status = licensed(as_member(tested)).await.status();
+            assert_eq!(status, expected, "path {path}, body {body_name:?}");
         }
     }
 
@@ -1981,6 +2123,143 @@ mod tests {
         assert_eq!(
             status(DestinationError::EmailSendFailed("timeout".to_string())),
             StatusCode::BAD_REQUEST
+        );
+    }
+
+    fn tester() -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: "tester@example.com".to_string(),
+        })
+    }
+
+    fn named(org: &str, name: &str) -> Path<(String, String)> {
+        Path((org.to_string(), name.to_string()))
+    }
+
+    fn jira_req(url: &str, token: &str, destination: Option<&str>) -> Json<jira::SetupRequest> {
+        Json(
+            serde_json::from_value(serde_json::json!({
+                "url": url, "deployment": "data_center", "token": token,
+                "destination": destination, "action": "connect",
+            }))
+            .unwrap(),
+        )
+    }
+
+    /// Caches a saved Jira destination, so the handlers find it without a database.
+    fn cache_jira(org: &str, name: &str, url: &str, token: &str) {
+        use config::meta::destinations::{
+            Destination, DestinationType as Kind, Endpoint, HTTPType, Module,
+        };
+        let endpoint = Endpoint {
+            url: url.to_string(),
+            method: HTTPType::POST,
+            headers: Some([("Authorization".to_string(), format!("Bearer {token}"))].into()),
+            destination_type: Some("jira".to_string()),
+            metadata: [("jira_deployment".to_string(), "data_center".to_string())].into(),
+            ..Default::default()
+        };
+        let saved = Destination {
+            org_id: org.to_string(),
+            name: name.to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: Kind::Http(endpoint),
+            },
+            ..Default::default()
+        };
+        common::infra::config::DESTINATIONS.insert(format!("{org}/{name}"), saved);
+    }
+
+    #[tokio::test]
+    async fn the_named_test_routes_answer_404_for_a_destination_the_org_does_not_have() {
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        cache_jira("other_org", "ops", "https://jira.example.com", "t");
+
+        let req: TestDestinationRequest =
+            serde_json::from_value(serde_json::json!({"url": "http://169.254.169.254/x"})).unwrap();
+        let tested = test_named_destination(named("this_org", "ops"), tester(), Json(req)).await;
+        assert_eq!(tested.status(), StatusCode::NOT_FOUND);
+        assert!(tested.extensions().get::<OutboundAudit>().is_none());
+
+        let typed = jira_req("http://169.254.169.254", "typed", None);
+        let looked_up = named_jira_setup(named("this_org", "ops"), typed).await;
+        assert_eq!(looked_up.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_named_test_sends_the_form_values_through_the_shared_guard_and_audit() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::a_named_test_sends_the_form_values_through_the_shared_guard_and_audit"
+            ),
+            &[&[]],
+            || async {
+                cache_jira("default", "ops", "https://jira.example.com", "t");
+                let req: TestDestinationRequest = serde_json::from_value(
+                    serde_json::json!({"url": "http://user:pw@169.254.169.254:9/x"}),
+                )
+                .unwrap();
+                let mut resp =
+                    test_named_destination(named("default", "ops"), tester(), Json(req)).await;
+                assert_eq!(resp.status(), StatusCode::OK);
+                assert_eq!(
+                    resp.extensions_mut().remove::<OutboundAudit>(),
+                    Some(OutboundAudit(
+                        "http://169.254.169.254:9 blocked".to_string()
+                    ))
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn named_jira_setup_uses_only_the_saved_token_of_the_destination_in_the_path() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::named_jira_setup_uses_only_the_saved_token_of_the_destination_in_the_path"
+            ),
+            &[&[("ZO_SKIP_SSRF_CHECKS", "true")]],
+            || async {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let url = format!("http://{}", listener.local_addr().unwrap());
+                let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
+                tokio::spawn(async move {
+                    while let Ok((mut sock, _)) = listener.accept().await {
+                        let mut buf = vec![0u8; 8192];
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        let _ = sent.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+                        let reply =
+                            "HTTP/1.1 500 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = sock.write_all(reply.as_bytes()).await;
+                    }
+                });
+                cache_jira("default", "a", &url, "token-a");
+                cache_jira("default", "b", &url, "token-b");
+                for (token, body_destination, expected) in [
+                    ("", None, "Bearer token-a"),
+                    (" ", Some("b"), "Bearer token-a"),
+                    ("typed", Some("b"), "Bearer typed"),
+                ] {
+                    let req = jira_req(&url, token, body_destination);
+                    let resp = named_jira_setup(named("default", "a"), req).await;
+                    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
+                    let request = requests.try_recv().unwrap_or_else(|_| panic!("{body:?}"));
+                    let authorization = request.lines().find_map(|line| {
+                        let (name, value) = line.split_once(": ")?;
+                        name.eq_ignore_ascii_case("authorization").then_some(value)
+                    });
+                    assert_eq!(authorization, Some(expected), "{body_destination:?}");
+                }
+            },
         );
     }
 

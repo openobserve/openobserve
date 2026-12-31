@@ -36,7 +36,7 @@ const chip = computed(
     :data-test="dataTest"
   >
     <header
-      class="border-border-default px-page-edge flex shrink-0 items-center gap-2.5 border-b py-2.5"
+      class="border-border-default px-page-edge flex shrink-0 items-center gap-2.5 border-b py-2.5 max-md:flex-wrap max-md:gap-y-1.5"
     >
       <span
         v-if="icon"
@@ -45,7 +45,7 @@ const chip = computed(
       >
         <OIcon :name="icon" size="sm" />
       </span>
-      <div class="flex min-w-0 flex-1 flex-col">
+      <div class="flex min-w-0 flex-1 flex-col max-md:min-w-40">
         <div class="flex min-w-0 items-center gap-2">
           <span class="text-text-heading truncate text-sm font-semibold">{{ title }}</span>
           <span
@@ -56,7 +56,10 @@ const chip = computed(
         </div>
         <span v-if="hint" class="text-text-secondary text-2xs truncate">{{ hint }}</span>
       </div>
-      <div v-if="$slots.actions" class="flex shrink-0 items-center gap-1">
+      <div
+        v-if="$slots.actions"
+        class="flex shrink-0 items-center gap-1 max-md:max-w-full max-md:shrink max-md:flex-wrap"
+      >
         <slot name="actions" />
       </div>
     </header>

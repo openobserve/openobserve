@@ -264,6 +264,10 @@ pub struct UserEmail {
     pub user_id: String,
 }
 
+/// Set only by the auth middleware for a password sign-in's session, never by a client.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeSessionCaller;
+
 /// A per-object GET check, taken as a trait so tests can stand in for OpenFGA.
 #[cfg(feature = "enterprise")]
 pub trait ReadCheck {

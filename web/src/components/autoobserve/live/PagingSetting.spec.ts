@@ -84,7 +84,7 @@ describe("PagingSetting", () => {
     get.mockResolvedValue(ok(false));
     const w = mountIt(PagingSetting);
     await flushPromises();
-    expect(w.text()).toContain("Page on-call when a stream stops");
+    expect(w.text()).toContain("Notify on-call when a stream stops");
     expect(w.text()).toContain("on-call team that owns the service");
     expect(w.text()).toContain("default team");
     expect(switchOf(w).attributes("aria-checked")).toBe("false");

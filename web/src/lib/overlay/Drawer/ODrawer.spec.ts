@@ -657,3 +657,25 @@ describe("ODrawer", () => {
     });
   });
 });
+
+describe("ODrawer with a percentage width", () => {
+  const classes = (props: Record<string, unknown>) => {
+    const wrapper = mount(ODrawer, { props: { open: true, title: "Record", ...props } });
+    const found = wrapper.find("[data-o2-drawer]").classes().join(" ");
+    wrapper.unmount();
+    return found;
+  };
+
+  it("keeps a tablet floor so its footer stays in reach", () => {
+    expect(classes({ width: 60 })).toContain("md:max-lg:min-w-[min(40rem,calc(100vw-2rem))]");
+    expect(classes({ width: 30 })).toContain("md:max-lg:min-w-104");
+  });
+
+  it("leaves preset sizes and drawers inside a container alone", () => {
+    expect(classes({ size: "lg" })).not.toContain("md:max-lg:min-w-");
+    const host = document.createElement("div");
+    host.id = "drawer-host";
+    document.body.append(host);
+    expect(classes({ width: 60, portalTarget: "#drawer-host" })).not.toContain("md:max-lg:min-w-");
+  });
+});

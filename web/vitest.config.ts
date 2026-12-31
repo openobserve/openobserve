@@ -106,14 +106,13 @@ export default mergeConfig(
           "coverage/**",
           "dist/**",
           "packages/*/test{,s}/**",
-          "cypress/**",
           "src/test/**",
           "test{,s}/**",
           "test{,-*}.{js,cjs,mjs,ts,tsx,jsx}",
           "**/*{.,-}test.{js,cjs,mjs,ts,tsx,jsx}",
           "**/*{.,-}spec.{js,cjs,mjs,ts,tsx,jsx}",
           "**/__tests__/**",
-          "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build}.config.*",
+          "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,tsup,build}.config.*",
           "**/.{eslint,mocha,prettier}rc.{js,cjs,yml}",
           "**/*.config.js",
           "env.d.ts",
@@ -134,8 +133,6 @@ export default mergeConfig(
           // Layout mixins (tested via integration)
           "src/enterprise/mixins/layout.mixin.ts",
           "src/mixins/layout.mixin.ts",
-          // Plugin index (just exports)
-          "src/plugins/index.ts",
           // AWS exports (configuration)
           "src/aws-exports.ts",
           // Sample-data snapshot of the AutoObserve screens: untested by decision, and

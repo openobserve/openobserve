@@ -63,6 +63,26 @@ function mountTabs(
 // ─── OTabs ──────────────────────────────────────────────────────────────────
 
 describe("OTabs", () => {
+  it.each([
+    { orientation: "horizontal", key: "ArrowRight", to: "tab3", before: false },
+    { orientation: "horizontal", key: "ArrowLeft", to: "tab1", before: true },
+    { orientation: "vertical", key: "ArrowDown", to: "tab3", before: false },
+    { orientation: "vertical", key: "ArrowUp", to: "tab1", before: true },
+  ] as const)("reorders a $orientation tab with Shift+$key", async (c) => {
+    const wrapper = mountTabs({ orientation: c.orientation });
+    const tab = wrapper.get('[data-otab-name="tab2"]');
+    await tab.trigger("keydown", { key: c.key, shiftKey: true });
+    expect(wrapper.emitted("reorder")).toBeUndefined();
+    await wrapper.setProps({ reorderable: true });
+    await tab.trigger("keydown", { key: c.key });
+    expect(wrapper.emitted("reorder")).toBeUndefined();
+    await tab.trigger("keydown", { key: c.key, shiftKey: true });
+    expect(wrapper.emitted("reorder")).toEqual([[{ from: "tab2", to: c.to, before: c.before }]]);
+    await flushPromises();
+    expect(document.activeElement).toBe(tab.element);
+    wrapper.unmount();
+  });
+
   // --- ARIA ---
 
   it("renders a tablist", () => {
@@ -364,6 +384,35 @@ describe("OTabs", () => {
       await flushPromises();
 
       expect(scrollBy).toHaveBeenCalledWith({ left: 108, behavior: "auto" });
+    });
+
+    it("keeps it in view when the strip loses room, until the strip is scrolled by hand", async () => {
+      const observers: ResizeObserverCallback[] = [];
+      const realObserver = globalThis.ResizeObserver;
+      globalThis.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) {
+          observers.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+      const resize = () => observers.forEach((run) => run([], {} as ResizeObserver));
+      mockViewport.lgUp = false;
+      stubGeometry();
+      const wrapper = mountTabs({ modelValue: "tab3" });
+      await flushPromises();
+      scrollBy.mockClear();
+
+      resize();
+      expect(scrollBy).toHaveBeenCalledWith({ left: 308, behavior: "auto" });
+
+      scrollBy.mockClear();
+      const strip = wrapper.get('[role="tablist"]').element.parentElement as HTMLElement;
+      strip.dispatchEvent(new Event("wheel"));
+      resize();
+      expect(scrollBy).not.toHaveBeenCalled();
+      globalThis.ResizeObserver = realObserver;
     });
 
     it("leaves the laptop strip where it is", async () => {

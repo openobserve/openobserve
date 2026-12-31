@@ -159,11 +159,6 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 describe("AlertHistory.vue", () => {
   describe("renders with minimum props", () => {
-    it("mounts successfully", async () => {
-      await mountComponent();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the page root element", async () => {
       await mountComponent();
       expect(wrapper.find('[data-test="alert-history-page"]').exists()).toBe(true);

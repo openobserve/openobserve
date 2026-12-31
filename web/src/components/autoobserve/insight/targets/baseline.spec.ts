@@ -43,13 +43,19 @@ const LATENCY = {
   sql: 'SELECT approx_percentile_cont("duration", 0.95) / 1000 AS p95_ms, count(*) AS requests FROM "app_traces"',
 };
 
+// As the server streams a partition: the metadata reply carries `streaming_aggs`, the hits reply doesn't.
 const answer = (...chunks: { hits: Record<string, unknown>[]; aggs?: boolean }[]) =>
   api.fetch.mockImplementation((_req: unknown, handlers: any) => {
-    for (const chunk of chunks)
+    for (const chunk of chunks) {
+      handlers.data(null, {
+        type: "search_response_metadata",
+        content: { streaming_aggs: chunk.aggs, results: { hits: [] } },
+      });
       handlers.data(null, {
         type: "search_response_hits",
-        content: { streaming_aggs: chunk.aggs, results: { hits: chunk.hits } },
+        content: { results: { hits: chunk.hits } },
       });
+    }
     handlers.complete();
   });
 

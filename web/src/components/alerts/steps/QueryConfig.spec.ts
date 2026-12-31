@@ -1654,18 +1654,6 @@ describe("QueryConfig.vue", () => {
       expect(lastEmit[0]).toBe(false);
     });
 
-    it("should not reset aggregation when switching logs→logs (same event-based type)", async () => {
-      // Already mounted with streamType="logs"
-      wrapper.vm.selectedFunction = "avg";
-      wrapper.vm.localIsAggregationEnabled = true;
-      await nextTick();
-
-      // Change streamType to "traces" — still event-based (isEventBased stays true)
-      // Note: oldEventBased would be undefined (first run) or true (subsequent)
-      // The watcher may or may not fire depending on whether streamType prop actually changed isEventBased
-      // isEventBased is true for both logs and traces, so this watcher doesn't fire
-    });
-
     it("should restore saved function when switching logs→metrics→logs with aggregation", async () => {
       // Start with logs, aggregation enabled (simulating edit of saved alert)
       await setQCProps({
@@ -3069,6 +3057,27 @@ describe("QueryConfig.vue", () => {
       const form = metricPromqlForm(query);
       form.query_condition.promql_warning_value = 0.5;
       remount(promqlProps(query), form);
+      await flushPromises();
+      const shown = host.findAll('[data-test="alert-threshold-unit"]').map((el) => el.text());
+      expect(shown).toEqual(unit ? [unit, unit] : []);
+    });
+
+    it.each([
+      ["_bucket", ""],
+      ["_count", ""],
+      ["_sum", "s"],
+    ])("a histogram's %s shows its unit only where it measures one", async (suffix, unit) => {
+      const query = `latency${suffix}`;
+      streamFixtures[query] = {
+        schema: [{ name: "value" }],
+        metrics_meta: {
+          metric_type: "Histogram",
+          metric_family_name: "latency",
+          help: "Request latency.",
+          unit: "s",
+        },
+      };
+      remount({ ...promqlProps(query), streamName: query }, metricPromqlForm(query));
       await flushPromises();
       const shown = host.findAll('[data-test="alert-threshold-unit"]').map((el) => el.text());
       expect(shown).toEqual(unit ? [unit, unit] : []);

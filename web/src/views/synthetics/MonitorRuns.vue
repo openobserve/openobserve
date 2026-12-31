@@ -38,26 +38,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          runs exist in the current time window. The parent (MonitorResults)
          passes lastTriggeredAt to distinguish "never triggered" from "no
          runs in this window." -->
-    <template v-if="kpiHasLoadedOnce && synthetics.kpi.value.totalRuns === 0">
+    <template v-if="emptyPage">
       <div class="flex flex-1 items-center justify-center">
         <OEmptyState
           size="hero"
-          :illustration="lastTriggeredAt > 0 ? 'no-results' : 'browser-check'"
-          :title="
-            lastTriggeredAt > 0
-              ? t('synthetics.results.noRunsInWindow')
-              : t('synthetics.results.noRunsYet')
-          "
-          :description="
-            lastTriggeredAt > 0
-              ? t('synthetics.results.noRunsInWindowDesc')
-              : t('synthetics.results.noRunsYetDesc')
-          "
+          :illustration="emptyPage.illustration"
+          :title="emptyPage.title"
+          :description="emptyPage.description"
           data-test="monitor-runs-page-empty"
         >
           <template #actions>
             <EmptyStateActionCard
-              v-if="lastTriggeredAt > 0"
+              v-if="emptyPage.canJump"
               icon="schedule"
               :label="t('synthetics.results.jumpToLatestData')"
               :sublabel="raw(lastTriggeredAtSublabel)"
@@ -84,6 +76,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OEmptyState>
       </div>
     </template>
+
+    <QueryErrorState
+      v-else-if="kpiError && histogramError && runsError"
+      :title="t('synthetics.failedToLoadResults')"
+      :error-msg="kpiError"
+    >
+      <template #actions>
+        <EmptyStateActionCard
+          icon="refresh"
+          :label="t('common.retry')"
+          data-test="monitor-runs-page-error-retry"
+          @click="emit('refresh')"
+        />
+      </template>
+    </QueryErrorState>
 
     <!-- ── Tabs ──────────────────────────────────────────────────────── -->
     <template v-else>
@@ -181,7 +188,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- KPI Cards — gated on KPI + last-run queries -->
               <template v-if="kpiLoading || !kpiHasLoadedOnce">
                 <div class="px-page-edge">
-                  <div class="grid grid-cols-7 gap-2.5">
+                  <div class="grid grid-cols-2 gap-2.5 @md/page:grid-cols-4 @4xl/page:grid-cols-7">
                     <div
                       v-for="n in 7"
                       :key="n"
@@ -194,8 +201,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </template>
               <template v-else>
-                <div class="px-page-edge">
-                  <div class="grid grid-cols-7 gap-2.5">
+                <div v-if="kpiError" class="px-page-edge">
+                  <div class="flex items-center gap-2 px-2" data-test="monitor-runs-kpi-error">
+                    <OIcon name="error-outline" size="xs" class="text-status-error-text shrink-0" />
+                    <OTruncatedText :lines="2" class="text-status-error-text flex-1 text-xs">{{
+                      kpiError
+                    }}</OTruncatedText>
+                    <OButton
+                      variant="ghost"
+                      size="xs"
+                      class="text-xs! underline!"
+                      data-test="monitor-runs-kpi-retry-btn"
+                      @click="emit('refresh')"
+                    >
+                      {{ t("common.retry") }}
+                    </OButton>
+                  </div>
+                </div>
+                <div v-if="!kpiError || hasKpiData" class="px-page-edge">
+                  <div class="grid grid-cols-2 gap-2.5 @md/page:grid-cols-4 @4xl/page:grid-cols-7">
                     <div
                       v-for="card in kpiCards"
                       :key="card.key"
@@ -208,21 +232,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           <span v-if="card.unit"> ({{ card.unit }}) </span>
                         </div>
                         <div class="flex items-baseline gap-[0.2rem]">
-                          <!-- Per-card error indicator -->
-                          <template v-if="kpiError">
-                            <span class="text-status-error-text flex items-center gap-1 text-xs">
-                              <OIcon name="error" size="xs" class="shrink-0" />
-                              {{ kpiError }}
-                            </span>
-                          </template>
-                          <template v-else>
-                            <span
-                              class="text-text-heading text-xl leading-none font-bold"
-                              :class="card.valueClass"
-                            >
-                              {{ card.value }}
-                            </span>
-                          </template>
+                          <span
+                            class="text-text-heading text-xl leading-none font-bold"
+                            :class="card.valueClass"
+                          >
+                            {{ card.value }}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -233,7 +248,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Charts — gated on histogram query -->
               <template v-if="histogramLoading || !histogramHasLoadedOnce">
                 <div class="px-page-edge">
-                  <div class="grid grid-cols-2 gap-2">
+                  <div class="grid grid-cols-1 gap-2 @2xl/page:grid-cols-2">
                     <div
                       class="card-container rounded-default bg-surface-base border-border-default flex flex-col overflow-hidden border"
                     >
@@ -265,7 +280,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <template v-else>
                 <div class="px-page-edge">
-                  <div class="grid grid-cols-2 gap-2">
+                  <div class="grid grid-cols-1 gap-2 @2xl/page:grid-cols-2">
                     <div
                       class="card-container rounded-default bg-surface-base border-border-default flex flex-col overflow-hidden border"
                     >
@@ -509,9 +524,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="border-border-default flex items-center gap-3 border-b py-2.25 last:border-b-0"
                         >
                           <OIcon :name="l.icon" size="sm" class="text-text-secondary flex-none" />
-                          <OTruncatedText
-                            class="text-text-body w-40 flex-none text-xs font-semibold"
-                          >
+                          <OTruncatedText class="text-text-body w-40 text-xs font-semibold">
                             {{ l.name }}
                           </OTruncatedText>
                           <div
@@ -589,9 +602,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="border-border-default flex items-center gap-3 border-b py-2.25 last:border-b-0"
                         >
                           <OIcon :name="d.icon" size="sm" class="text-text-secondary flex-none" />
-                          <OTruncatedText
-                            class="text-text-body w-34 flex-none text-xs font-semibold"
-                          >
+                          <OTruncatedText class="text-text-body w-34 text-xs font-semibold">
                             {{ d.name }}
                           </OTruncatedText>
                           <div
@@ -815,18 +826,62 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Empty state: smart — differentiates "never run" vs "no runs in window" -->
                   <template #empty>
-                    <div v-if="kpiHasLoadedOnce" class="px-page-edge">
-                      <!-- Monitor has runs elsewhere — guide to last run + optionally clear filters -->
+                    <div v-if="runsError || (kpiHasLoadedOnce && !kpiLoading)" class="px-page-edge">
+                      <QueryErrorState v-if="runsError" size="block" :error-msg="runsError">
+                        <template #actions>
+                          <OButton
+                            variant="outline"
+                            size="sm"
+                            icon-left="refresh"
+                            data-test="monitor-runs-table-retry-btn"
+                            @click="emit('refresh')"
+                          >
+                            {{ t("common.retry") }}
+                          </OButton>
+                        </template>
+                      </QueryErrorState>
+
                       <OEmptyState
-                        v-if="synthetics.kpi.value.totalRuns > 0"
+                        v-else-if="kpiError && hasActiveFilters && synthetics.runs.value.length > 0"
                         size="block"
                         illustration="no-results"
-                        :title="t('synthetics.results.noRunsInWindow')"
-                        :description="t('synthetics.results.noRunsInWindowDesc')"
+                        :title="
+                          t('emptyState.filtered.title', {
+                            noun: t('emptyState.filtered.fallbackNoun'),
+                          })
+                        "
+                        :description="
+                          t('emptyState.filtered.description', {
+                            noun: t('emptyState.filtered.fallbackNoun'),
+                          })
+                        "
                         data-test="monitor-runs-empty"
                       >
                         <template #actions>
                           <EmptyStateActionCard
+                            icon="filter-list"
+                            :label="t('synthetics.results.clearFilters')"
+                            :sublabel="t('synthetics.results.clearFiltersDesc')"
+                            data-test="monitor-runs-empty-clear-filters"
+                            @click="handleEmptyStateAction('clear-filters')"
+                          />
+                        </template>
+                      </OEmptyState>
+
+                      <!-- Monitor has runs elsewhere — guide to last run + optionally clear filters -->
+                      <OEmptyState
+                        v-else-if="synthetics.kpi.value.totalRuns > 0 || kpiError"
+                        size="block"
+                        illustration="no-results"
+                        :title="t('synthetics.results.noRunsInWindow')"
+                        :description="
+                          kpiError ? undefined : t('synthetics.results.noRunsInWindowDesc')
+                        "
+                        data-test="monitor-runs-empty"
+                      >
+                        <template #actions>
+                          <EmptyStateActionCard
+                            v-if="lastRunLabel"
                             icon="schedule"
                             :label="t('synthetics.results.jumpToLastRun')"
                             :sublabel="raw(lastRunLabel)"
@@ -905,7 +960,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </p>
               <!-- Loading skeleton -->
               <template v-if="stepsLoading || !stepsHasLoadedOnce">
-                <div class="grid grid-cols-2 gap-2">
+                <div class="grid grid-cols-1 gap-2 @2xl/page:grid-cols-2">
                   <div
                     class="card-container rounded-default bg-surface-base border-border-default flex flex-col overflow-hidden border"
                   >
@@ -1095,9 +1150,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   v-for="e in errorGroups"
                   :key="e.pattern"
-                  class="border-border-default hover:bg-surface-subtle grid cursor-pointer grid-cols-[1fr_6.25rem_10rem_2rem] items-center gap-2.5 border-b px-4 py-2.75"
+                  role="button"
+                  tabindex="0"
+                  class="border-border-default hover:bg-surface-subtle focus-visible:ring-accent grid cursor-pointer grid-cols-[1fr_6.25rem_10rem_2rem] items-center gap-2.5 border-b px-4 py-2.75 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
                   data-test="monitor-runs-error-row"
                   @click="filterByErrorPattern(e.pattern)"
+                  @keydown.enter.self.prevent="filterByErrorPattern(e.pattern)"
+                  @keydown.space.self.prevent="filterByErrorPattern(e.pattern)"
                 >
                   <span class="text-text-body truncate font-mono text-xs tabular-nums">
                     {{ e.pattern }}
@@ -1157,6 +1216,7 @@ import gcpSvgUrl from "@/assets/images/ingestion/gcp.svg";
 import chromiumSvgUrl from "@/assets/images/synthetics/chromium.svg";
 import firefoxSvgUrl from "@/assets/images/synthetics/firefox.svg";
 import webkitSvgUrl from "@/assets/images/synthetics/webkit.svg";
+import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import SkeletonBox from "@/components/shared/SkeletonBox.vue";
 import syntheticsService from "@/services/synthetics";
 import analytics from "@/services/product_analytics";
@@ -1446,6 +1506,34 @@ const lastRunLabel = computed(() => {
   return new Date(ts).toLocaleString();
 });
 
+// Zero runs is an answer only from a finished, successful query; a failed one also leaves zeros.
+const emptyPage = computed(() => {
+  if (!kpiHasLoadedOnce.value || kpiLoading.value || kpiError.value) return null;
+  if (synthetics.kpi.value.totalRuns !== 0) return null;
+  if (synthetics.streamMissing.value) {
+    return {
+      illustration: "browser-check" as const,
+      title: t("synthetics.results.noResultsYet"),
+      description: t("synthetics.results.noResultsYetDesc"),
+      canJump: false,
+    };
+  }
+  if (props.lastTriggeredAt > 0) {
+    return {
+      illustration: "no-results" as const,
+      title: t("synthetics.results.noRunsInWindow"),
+      description: t("synthetics.results.noRunsInWindowDesc"),
+      canJump: true,
+    };
+  }
+  return {
+    illustration: "browser-check" as const,
+    title: t("synthetics.results.noRunsYet"),
+    description: t("synthetics.results.noRunsYetDesc"),
+    canJump: false,
+  };
+});
+
 const runTriggerLoading = ref(false);
 
 // Page-level "Jump to latest data" — builds a 1-hour window (±30 min)
@@ -1639,7 +1727,11 @@ const totalFails = computed(() => allRuns.value.filter((r) => r.status === "fail
 const hasKpiData = computed(() => synthetics.kpi.value.totalRuns > 0);
 
 const p95Label = computed(() =>
-  effectiveP95Ms.value > 0 ? fmtDur(effectiveP95Ms.value) : hasKpiData.value ? fmtDur(0) : "—",
+  effectiveP95Ms.value > 0
+    ? fmtDur(effectiveP95Ms.value)
+    : hasKpiData.value && !kpiError.value
+      ? fmtDur(0)
+      : "—",
 );
 const p95Ms = computed(() => effectiveP95Ms.value);
 // Failures of the site only, matching the chart it labels: an `error` run did not test the site
@@ -2005,10 +2097,10 @@ const breakdownDimensions = computed(() => {
 const breakdownCardCount = computed(() => breakdownDimensions.value.length);
 const breakdownGridClass = computed(() =>
   breakdownCardCount.value === 4
-    ? "grid-cols-4"
+    ? "grid-cols-1 @2xl/page:grid-cols-2 @5xl/page:grid-cols-4"
     : breakdownCardCount.value === 3
-      ? "grid-cols-3"
-      : "grid-cols-2",
+      ? "grid-cols-1 @3xl/page:grid-cols-3"
+      : "grid-cols-1 @2xl/page:grid-cols-2",
 );
 
 interface BreakdownItem {
@@ -2407,7 +2499,7 @@ const runColumns = computed<OTableColumnDef[]>(() => {
       id: "status",
       header: t("synthetics.table.status"),
       accessorKey: "statusRank",
-      size: 60,
+      size: 92,
       sortable: true,
     },
   ];
@@ -2432,7 +2524,7 @@ const runColumns = computed<OTableColumnDef[]>(() => {
       id: "duration",
       header: t("synthetics.results.duration"),
       accessorKey: "durationMs",
-      size: 50,
+      size: 70,
       sortable: true,
     },
     {

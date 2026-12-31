@@ -42,6 +42,7 @@ pub mod downtimes;
 use ::common;
 use ::db;
 pub mod error_suggest;
+pub mod feature_usage;
 use ::db::folders;
 #[cfg(feature = "enterprise")]
 pub mod fleet;

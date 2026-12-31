@@ -29,6 +29,8 @@ import { hungAfterMs, retryDelayMs, staleAfterMs } from "@/utils/dashboard/kiosk
 export interface KioskPanelError {
   message: string;
   code?: string | number | null;
+  // Another query of the panel drew, so the backend answered.
+  partial?: boolean;
 }
 
 /** Panels report into this so kiosk mode can count failures; absent outside the dashboard view. */
@@ -145,7 +147,7 @@ export const useKioskRefresh = (options: UseKioskRefreshOptions): UseKioskRefres
   const isUnreachable = () => {
     if (isOffline()) return true;
     const errors = [...panels.values()];
-    if (!errors.length || errors.some((error) => !error)) return false;
+    if (!errors.length || errors.some((error) => !error || error.partial)) return false;
     return errors.every((error) => error && !isClientError(error));
   };
 

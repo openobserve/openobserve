@@ -106,3 +106,32 @@ describe("buildPanelNotices on a heatmap", () => {
     expect(notices.map((notice) => notice.id)).toEqual(["series-cap", "heatmap-limit"]);
   });
 });
+
+describe("buildPanelNotices with a failed query (o2-enterprise#4381)", () => {
+  it("leads with an error that carries the server's message", () => {
+    const notices = buildPanelNotices(
+      { queryFailures: ["invalid promql query"], functionErrors: ["bad vrl"] },
+      gt,
+    );
+    expect(notices.map((notice) => notice.id)).toEqual(["query-failed", "function-error"]);
+    const [notice] = notices;
+    expect(notice.tone).toBe("error");
+    expect(String(notice.chipLabel)).toBe("1 query failed");
+    expect(String(notice.body)).toBe("The chart shows only the queries that returned results.");
+    expect(notice.details).toEqual(["invalid promql query"]);
+    expect(notice.copyText).toBe("invalid promql query");
+  });
+
+  it("counts every failed query and shows nothing without one", () => {
+    const [notice] = buildPanelNotices({ queryFailures: ["a", "b"] }, gt);
+    expect(String(notice.chipLabel)).toBe("2 queries failed");
+    expect(buildPanelNotices({ queryFailures: [] }, gt)).toEqual([]);
+  });
+
+  it("counts two queries with the same error as two, and lists the error once", () => {
+    const [notice] = buildPanelNotices({ queryFailures: ["boom", "boom"] }, gt);
+    expect(String(notice.chipLabel)).toBe("2 queries failed");
+    expect(notice.details).toEqual(["boom"]);
+    expect(notice.copyText).toBe("boom");
+  });
+});

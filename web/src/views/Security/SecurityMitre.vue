@@ -527,7 +527,7 @@ function openDetections() {
           />
         </div>
         <div class="flex-1" />
-        <div class="text-2xs text-text-secondary flex flex-wrap items-center gap-3">
+        <div class="text-2xs text-text-secondary flex flex-wrap items-center gap-3 max-md:gap-y-1">
           <span class="flex items-center gap-1.5">
             <span class="flex items-center gap-0.5">
               <span class="bg-badge-orange-soft-bg rounded-default size-3" />
@@ -563,7 +563,7 @@ function openDetections() {
             :data-test="`security-mitre-column-${col.tactic}`"
           >
             <div
-              class="border-border-default bg-surface-panel sticky top-0 flex min-h-14 flex-col justify-between border-b px-2 py-2"
+              class="border-border-default bg-surface-panel sticky top-0 flex min-h-16 flex-col justify-between border-b px-2 py-2"
             >
               <div class="text-text-heading text-xs leading-tight font-semibold">
                 {{ t(`siem.mitre.tactics.${col.tactic}`) }}
@@ -574,7 +574,7 @@ function openDetections() {
                 }}
               </div>
             </div>
-            <div class="flex flex-col gap-1.5 p-1.5">
+            <div class="flex flex-col gap-1.5 p-1">
               <template v-if="rulesLoading && !siemRows.length">
                 <OSkeleton v-for="n in 3" :key="n" class="h-12" />
               </template>
@@ -584,7 +584,7 @@ function openDetections() {
                   :key="cell.id"
                   role="button"
                   tabindex="0"
-                  class="rounded-default hover:border-accent focus-visible:border-accent flex cursor-pointer flex-col gap-0.5 border px-2 py-1.5 transition-colors"
+                  class="rounded-default hover:border-accent focus-visible:border-accent flex cursor-pointer flex-col gap-0.5 border px-1.5 py-1.5 transition-colors"
                   :class="[cellClass(cell), { '!border-accent': selectedId === cell.id }]"
                   :data-test="`security-mitre-cell-${cell.id}`"
                   @click="openCell(cell)"

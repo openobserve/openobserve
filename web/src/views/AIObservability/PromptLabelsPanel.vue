@@ -130,6 +130,7 @@
             variant="ghost"
             size="icon-sm"
             icon-left="swap-horiz"
+            class="max-md:hidden"
             :disabled="busy"
             :data-test="`prompt-label-move-${row.name}`"
             @click="openForm(row)"
@@ -140,6 +141,7 @@
             variant="ghost-destructive"
             size="icon-sm"
             icon-left="delete"
+            class="max-md:hidden"
             :disabled="busy"
             :data-test="`prompt-label-remove-${row.name}`"
             @click="emit('remove', row)"
@@ -148,6 +150,34 @@
               :content="t('aiObservability.promptManagement.removeLabelNamed', { name: row.name })"
             />
           </OButton>
+          <ODropdown side="bottom" align="end">
+            <template #trigger>
+              <OButton
+                variant="ghost"
+                size="icon-sm"
+                icon-left="more-vert"
+                class="md:hidden"
+                :aria-label="t('common.moreActions')"
+                :disabled="busy"
+                :data-test="`prompt-label-more-${row.name}`"
+              />
+            </template>
+            <ODropdownItem
+              icon-left="swap-horiz"
+              :data-test="`prompt-label-move-${row.name}-menu`"
+              @select="openForm(row)"
+            >
+              {{ t("aiObservability.promptManagement.moveToVersion") }}
+            </ODropdownItem>
+            <ODropdownItem
+              icon-left="delete"
+              variant="destructive"
+              :data-test="`prompt-label-remove-${row.name}-menu`"
+              @select="emit('remove', row)"
+            >
+              {{ t("aiObservability.promptManagement.removeLabelNamed", { name: row.name }) }}
+            </ODropdownItem>
+          </ODropdown>
         </div>
       </template>
     </OTable>
@@ -162,6 +192,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";

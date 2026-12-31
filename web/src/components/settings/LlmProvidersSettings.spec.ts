@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import LlmProvidersSettings from "./LlmProvidersSettings.vue";
 import i18n from "@/locales";
@@ -21,6 +21,8 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import analytics from "@/services/product_analytics";
+import type { Router } from "vue-router";
+import { makePaletteRouter } from "@/test/unit/helpers/paletteRouter";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 vi.mock("@/services/online-evals.service.queries", () => ({
@@ -115,5 +117,110 @@ describe("LlmProvidersSettings delete dialog", () => {
 
     expect(analytics.track).toHaveBeenCalledWith("llm_provider_deleted");
     w.unmount();
+  });
+});
+
+describe("LlmProvidersSettings Command K provider pick", () => {
+  let wrapper: any;
+  let pickRouter: Router;
+
+  const mountAt = async (query: Record<string, string> = { org_identifier: "default" }) => {
+    pickRouter = makePaletteRouter("llmProviders");
+    await pickRouter.push({ name: "llmProviders", query });
+    wrapper = mount(LlmProvidersSettings, {
+      global: {
+        plugins: [i18n, store, pickRouter],
+        provide: { store },
+        stubs: { ProviderFormPage: true, ConfirmDialog: true, OTable: true },
+      },
+    });
+    await flushPromises();
+  };
+  const pick = (type: string, intent: string) => ({
+    name: "llmProviders",
+    query: {
+      org_identifier: "default",
+      action: "add",
+      provider_type: type,
+      palette_intent: intent,
+    },
+  });
+
+  afterEach(() => wrapper?.unmount());
+
+  it("opens the form on the picked type from the list, and drops the pick from the URL", async () => {
+    await mountAt();
+    await pickRouter.push(pick("anthropic", "a"));
+    await flushPromises();
+    expect(wrapper.vm.formPage).toMatchObject({ mode: "create", providerType: "anthropic" });
+    const query = pickRouter.currentRoute.value.query;
+    expect(query.provider_type).toBeUndefined();
+    expect(query.palette_intent).toBeUndefined();
+    expect(query.action).toBe("add");
+  });
+
+  it("opens on the picked type when the page loads with the pick", async () => {
+    await mountAt(pick("vllm", "a").query);
+    expect(wrapper.vm.formPage).toMatchObject({ mode: "create", providerType: "vllm" });
+  });
+
+  it("keeps a half-filled form when a pick arrives while it is open", async () => {
+    await mountAt();
+    await pickRouter.push(pick("anthropic", "a"));
+    await flushPromises();
+    const open = wrapper.vm.formPage;
+    await pickRouter.push(pick("ollama", "b"));
+    await flushPromises();
+    expect(wrapper.vm.formPage).toBe(open);
+    expect(pickRouter.currentRoute.value.query.provider_type).toBeUndefined();
+  });
+
+  it("keeps an open edit form with its typed values when a pick arrives", async () => {
+    await mountAt();
+    wrapper.vm.formPage = { mode: "edit", row: { id: 7, name: "typed" } };
+    const open = wrapper.vm.formPage;
+    await pickRouter.push(pick("anthropic", "a"));
+    await flushPromises();
+    expect(wrapper.vm.formPage).toBe(open);
+    expect(wrapper.vm.formPage.mode).toBe("edit");
+    expect(pickRouter.currentRoute.value.query.provider_type).toBeUndefined();
+    expect(pickRouter.currentRoute.value.query.palette_intent).toBeUndefined();
+  });
+
+  it("opens the plain form from the Add button after a pick was closed", async () => {
+    await mountAt();
+    await pickRouter.push(pick("anthropic", "a"));
+    await flushPromises();
+    wrapper.vm.leaveForm();
+    await flushPromises();
+    expect(wrapper.vm.formPage).toBeNull();
+    wrapper.vm.openCreate();
+    await flushPromises();
+    expect(wrapper.vm.formPage.providerType).toBeUndefined();
+  });
+
+  it("ignores a pick that carries the page to another one, and leaves that page's URL alone", async () => {
+    await mountAt();
+    await pickRouter.push({
+      name: "elsewhere",
+      query: { org_identifier: "default", action: "add", palette_intent: "a" },
+    });
+    await flushPromises();
+    expect(wrapper.vm.formPage).toBeNull();
+    expect(pickRouter.currentRoute.value.query).toMatchObject({
+      action: "add",
+      palette_intent: "a",
+    });
+  });
+
+  it("opens the form again on a repeat pick of the same type after closing", async () => {
+    await mountAt();
+    for (const intent of ["a", "b"]) {
+      await pickRouter.push(pick("ollama", intent));
+      await flushPromises();
+      expect(wrapper.vm.formPage?.providerType).toBe("ollama");
+      wrapper.vm.leaveForm();
+      await flushPromises();
+    }
   });
 });

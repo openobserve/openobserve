@@ -79,6 +79,26 @@ describe("useMetricsCorrelationDashboard", () => {
       expect(panel.queries[0].query).toContain("\"k8s-cluster\" = 'prod'");
     });
 
+    it.each([
+      ["latency_bucket", "latency", "Histogram", "sum", "short"],
+      ["latency_count", "latency", "Histogram", "sum", "short"],
+      ["latency_sum", "latency", "Summary", "sum", "milliseconds"],
+      ["queue_count", "queue_count", "Gauge", "avg", "milliseconds"],
+    ])("reads %s, described as %s (%s), by %s in %s", (name, family, type, aggregation, unit) => {
+      const dashboard = composable.generateDashboard([{ stream_name: name, filters: {} }], {
+        serviceName: "api-server",
+        metricStreams: [],
+        orgIdentifier: "test-org",
+        timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
+        metricSchemas: {
+          [name]: { metrics_meta: { metric_type: type, metric_family_name: family, unit: "ms" } },
+        },
+      });
+      const panel = dashboard.tabs[0].panels[0];
+      expect(panel.queries[0].query).toContain(`${aggregation}(value)`);
+      expect(panel.config.unit).toBe(unit);
+    });
+
     it("filters metrics and logs on every spelling of the service key", () => {
       const spelled: StreamInfo = {
         stream_name: "checkout_metric",

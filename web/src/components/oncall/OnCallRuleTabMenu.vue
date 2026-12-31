@@ -91,7 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="block size-0" aria-hidden="true" />
       </template>
       <div
-        class="flex w-120 flex-col gap-4 p-4"
+        class="flex w-120 max-w-full flex-col gap-4 p-4"
         :data-test="`oncall-schedule-rule-stop-popover-${ruleIndex}`"
       >
         <div class="flex flex-col gap-1">

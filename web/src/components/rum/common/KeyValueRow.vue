@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-test="dataTest"
   >
     <div class="text-text-secondary w-25 shrink-0 font-medium">{{ label }}:</div>
-    <div class="flex-1 break-words" :class="valueClass">
+    <div class="min-w-0 flex-1 wrap-anywhere" :class="valueClass">
       <slot>{{ value }}</slot>
     </div>
   </div>

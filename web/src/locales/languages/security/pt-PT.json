@@ -182,7 +182,6 @@
       "addSource": "Adicionar um stream como fonte",
       "removeSource": "Remover das fontes",
       "autoSource": "Selecionado automaticamente: {label}, {n}% de correspondência",
-      "nameSource": "Selecionado porque o nome parece uma fonte de segurança",
       "autoTag": "auto",
       "suggested": "Sugerido",
       "suggestedSource": "Parece {label} ({n}% de correspondência)",
@@ -216,7 +215,6 @@
       "sqlTimelineNote": "A linha temporal e a distribuição por gravidade seguem os filtros do construtor. Volte ao Construtor para as ver nesta pesquisa.",
       "noStreamTitle": "Sem streams para pesquisar",
       "noStreamHint": "Ingira logs de segurança para iniciar a investigação. Os streams aparecem aqui assim que os dados chegarem.",
-      "showingOf": "A mostrar os {shown} eventos mais recentes de {total}",
       "count": "{n} evento | {n} eventos",
       "hideTimeline": "Ocultar linha temporal",
       "showTimeline": "Mostrar linha temporal",
@@ -233,7 +231,6 @@
       "searchFailed": "A pesquisa falhou",
       "cancel": "Cancelar",
       "cancelled": "Pesquisa cancelada",
-      "latestCount": "{n} evento correspondente mais recente | {n} eventos correspondentes mais recentes",
       "sql": "SQL",
       "invertFilter": "Alternar entre incluir e excluir",
       "timeColumnAlwaysShown": "Sempre apresentado como a coluna de hora",
@@ -385,7 +382,6 @@
         "evaluation": "Duração da avaliação",
         "windowRange": "Janela avaliada",
         "group": "Grupo",
-        "error": "Erro",
         "evaluatedAt": "Avaliado em"
       },
       "tab": {
@@ -471,7 +467,6 @@
       "title": "Casos",
       "subtitle": "Disparos correlacionados, triados até um veredicto",
       "eyebrow": "Caso",
-      "search": "Filtrar esta página por título, id, responsável ou entidade",
       "refresh": "Atualizar",
       "loadError": "Não foi possível carregar os casos",
       "openError": "Não foi possível abrir o caso",
@@ -489,7 +484,6 @@
       "column": {
         "priority": "Prioridade",
         "title": "Caso",
-        "entity": "Entidade",
         "status": "Estado",
         "alerts": "Alertas",
         "assignee": "Responsável",
@@ -639,7 +633,6 @@
         "loadFailed": "Não foi possível carregar as definições de casos",
         "saveFailed": "Não foi possível guardar as definições de casos",
         "wholeNumber": "Introduza um número inteiro",
-        "range": "Introduza um valor de 0 a {max}",
         "quietAfterHours": "Mostrar “Sem novos alertas” após",
         "quietAfterHoursHint": "O campo Última visualização mostra “Sem novos alertas · N d” quando um caso não tem alertas há este período. O estado não muda; o próximo alerta remove esta indicação.",
         "autoCloseLowPriorityDays": "Fechar casos P3/P4 sem atividade após",
@@ -659,7 +652,17 @@
         "casesPerHour": "casos por hora",
         "rangeFrom": "Introduza um número inteiro entre {min} e {max}",
         "readOnly": "Apenas os administradores de segurança podem alterar as definições dos casos.",
-        "readOnlyOff": "Desativado"
+        "readOnlyOff": "Desativado",
+        "grouping": "Como os alertas se tornam casos",
+        "groupingHint": "Aplica-se às deteções deixadas na predefinição da organização; o agrupamento de casos próprio de uma deteção prevalece.",
+        "groupingEntity": "Por entidade",
+        "groupingEntityHint": "Cada anfitrião, utilizador ou endereço tem um caso, e todas as deteções que disparam sobre ele juntam-se.",
+        "groupingAutomatic": "Automático",
+        "groupingAutomaticHint": "Um caso por deteção até que uma segunda deteção dispare sobre uma entidade, ou esta continue a disparar; depois a entidade tem o seu próprio caso.",
+        "groupingDetection": "Deteção inteira",
+        "groupingDetectionHint": "Todas as entidades vão para um único caso e são listadas dentro dele.",
+        "groupWindowHours": "Agrupar deteções numa entidade num intervalo de",
+        "groupWindowHint": "Os alertas sobre o mesmo anfitrião, utilizador ou endereço dentro deste intervalo partilham um caso. 0 abre um caso por deteção."
       },
       "assignedTo": "Atribuído a {to}",
       "unassignedToast": "Atribuição do caso removida",
@@ -736,7 +739,6 @@
         "error": "Não foi possível suprimir os alertas semelhantes",
         "noEntity": "Suprimir semelhantes não está disponível: este caso não indica nenhum anfitrião, utilizador ou endereço"
       },
-      "moreEntities": "+{n}",
       "closeSuppress": "Fechar como benigno e suprimir",
       "moreActions": "Mais ações",
       "noEvidence": "Não foram encontrados eventos correspondentes para este disparo.",
@@ -912,6 +914,15 @@
           "cancelled": "Cancelada"
         },
         "stepRunning": "em execução"
+      },
+      "metrics": {
+        "mtta": "MTTA",
+        "mttr": "MTTR",
+        "median": "mediana",
+        "mttaHint": "Tempo desde a abertura de um caso até à primeira ação de uma pessoa: um reconhecimento, uma atribuição, um comentário ou um fecho. Mediana dos últimos 7 dias.",
+        "mttrHint": "Tempo desde a abertura de um caso até ao seu fecho. Mediana dos últimos 7 dias.",
+        "detail": "p90 {p90}, média {mean}, em {n} caso. | p90 {p90}, média {mean}, em {n} casos.",
+        "excluded": "Os casos retroativos, fundidos e fechados automaticamente ficam de fora."
       }
     },
     "mitrePage": {
@@ -1002,7 +1013,8 @@
         "schedule": "Agendamento",
         "enabled": "Ativada",
         "fired24h": "Disparos (24h)",
-        "lastRun": "Última execução"
+        "lastRun": "Última execução",
+        "fpRate": "Taxa de falsos positivos"
       },
       "state": {
         "enabled": "Ativada",
@@ -1111,7 +1123,6 @@
         "hours": "há {n}h",
         "days": "há {n}d"
       },
-      "firingsError": "Não foi possível carregar o histórico de disparos",
       "firingsErrorBanner": "As contagens de disparos não estão disponíveis: {reason}",
       "validation": {
         "positive": "Tem de ser pelo menos 1 minuto",
@@ -1211,8 +1222,8 @@
       "caseGrouping": {
         "heading": "Agrupamento de casos",
         "grouping": "Como os alertas se tornam casos",
-        "default": "Automático",
-        "defaultHint": "Um caso para a deteção; uma entidade que continua a disparar fica com o seu próprio caso.",
+        "default": "Predefinição da organização",
+        "defaultHint": "Segue as definições de casos da organização.",
         "entity": "Por entidade",
         "entityHint": "Cada entidade fica com o seu próprio caso.",
         "detection": "Deteção inteira",
@@ -1243,13 +1254,19 @@
         "readOnly": "Apenas os autores da deteção podem alterar o agrupamento de casos.",
         "noRule": "Esta deteção não tem uma regra guardada, pelo que o seu agrupamento de casos não pode ser editado aqui.",
         "column": "Agrupamento de casos",
-        "columnHint": "Automático: um caso para a deteção; uma entidade que continua a disparar fica com o seu próprio caso.",
+        "columnHint": "Predefinição da organização: segue as definições de casos da organização.",
         "summary": "{mode} · {span}",
         "spanShort": {
           "minutes": "{n} minuto | {n} minutos",
           "hours": "{n} hora | {n} horas",
           "days": "{n} dia | {n} dias"
         }
+      },
+      "fpRate": {
+        "hint": "Veredictos de falso positivo entre todos os veredictos dos casos desta deteção fechados nos últimos 30 dias. Mostrada a partir de {min} casos fechados.",
+        "detail": "{fp} de {total} casos fechados foram falsos positivos nos últimos 30 dias",
+        "tooFew": "n demasiado pequeno",
+        "tooFewHint": "{n} caso fechado com veredicto nos últimos 30 dias; a taxa aparece a partir de {min} | {n} casos fechados com veredicto nos últimos 30 dias; a taxa aparece a partir de {min}"
       }
     },
     "tuning": {
@@ -1346,7 +1363,7 @@
         "ready": "Prontas para instalar",
         "installed": "Instaladas",
         "applies": "Correspondem às suas fontes",
-        "readyHint": "Regras que são executadas em pelo menos um dos seus streams e ainda não estão instaladas",
+        "readyHint": "Regras que são executadas em pelo menos um dos seus streams onde ainda não estão instaladas",
         "appliesHint": "Regras para uma fonte de logs que tem, instaladas ou não; inclui todas as regras prontas a instalar",
         "allRules": "Todas as regras",
         "detected": "Encontradas nos seus dados",
@@ -1375,6 +1392,7 @@
       "noMatchingData": "Nenhuma fonte correspondente",
       "installed": "Instalada",
       "readyToInstall": "Pronta para instalar",
+      "readyOnMore": "Pronta para instalar em mais {n} stream | Pronta para instalar em mais {n} streams",
       "noRules": "Nenhuma regra corresponde",
       "noSources": "Nenhuma fonte corresponde",
       "telemetryOnly": "Apenas telemetria",
@@ -1422,7 +1440,7 @@
       "showAllRules": "Mostrar todas as regras",
       "installSelected": "Instalar selecionadas",
       "selectRunnable": "Selecionar executáveis",
-      "selectRunnableHint": "Selecionar todas as regras apresentadas que são executadas nos seus dados e ainda não estão instaladas",
+      "selectRunnableHint": "Selecione todas as regras apresentadas que são executadas num dos seus streams onde ainda não estão instaladas",
       "bulk": {
         "title": "Instalar {n} regra | Instalar {n} regras",
         "subtitle": "Cada regra é compilada no servidor para o seu stream e guardada como deteção com estas definições.",
@@ -1616,8 +1634,7 @@
       "stat": {
         "critical": "Risco crítico",
         "high": "Risco elevado",
-        "medium": "Risco médio",
-        "all": "Utilizadores analisados"
+        "medium": "Risco médio"
       },
       "signal": {
         "volume": "Pico de volume",
@@ -1673,7 +1690,6 @@
       "currentPartial": "A janela atual devolveu dados parciais; as contagens podem estar baixas.",
       "limited": "{stream}: ~{rows} linhas em {window} e a sua linha de base de {baseline}. A ler apenas o intervalo mais recente de {slice} e o intervalo de {slice} anterior à janela, pelo que os sinais de primeira observação, novo IP e horas invulgares não são avaliados, nem os sinais de volume e taxa de falhas dos seus utilizadores.",
       "limitedMany": "{n} fontes de grande dimensão são lidas apenas no intervalo mais recente de {slice} de {window} e no intervalo de {slice} anterior, e não na linha de base completa de {baseline}, pelo que os sinais de primeira observação, novo IP e horas invulgares não são avaliados para essas fontes, nem os sinais de volume e taxa de falhas dos seus utilizadores: {streams}",
-      "provisional": "Ainda a ler fontes: os sinais de primeira observação, novo IP e horas invulgares aparecem quando todas as fontes tiverem respondido.",
       "limitedTag": "Janela recente: {slice}",
       "limitedTagHint": "Alguns eventos deste utilizador vêm de uma fonte demasiado grande para a janela completa; esses são contabilizados apenas no intervalo mais recente de {slice}.",
       "excluded": "Excluídos (não foi possível ler os seus dados em ambas as janelas): {streams}.",
@@ -1860,7 +1876,6 @@
     },
     "sources": {
       "title": "Fontes de dados",
-      "comingSoon": "A integração guiada com modelos de normalização OCSF está a chegar. Até lá, ingira logs de segurança como qualquer stream; a página Eventos identifica-os e normaliza-os automaticamente.",
       "subtitle": "Associe um pacote OCSF para normalizar um stream na ingestão, ou inclua-o como fonte de segurança tal como está.",
       "colStream": "Stream",
       "colSourceType": "Tipo de fonte",
@@ -1914,6 +1929,7 @@
       "previewPipelineCreate": "Criar {name}: {stream} → função → {stream}",
       "previewPipelineExtend": "Adicionar um nó de função a {name}, logo após a origem, a alimentar {feeds}",
       "previewPipelineAlready": "{name} já executa este pacote; apenas o registo é escrito",
+      "previewOverwrites": "Colunas do stream que são sobrescritas (um valor diferente é movido)",
       "confirmAttach": "Associar",
       "cancel": "Cancelar",
       "detachedSkipped": "Pacote desassociado. O pipeline {id} não foi alterado: {reason}.",
@@ -1967,7 +1983,9 @@
         "changed": "Alterado",
         "deleted": "Eliminado",
         "enabled": "Ativado",
-        "disabled": "Desativado"
+        "disabled": "Desativado",
+        "refused": "Recusado ({code})",
+        "unchanged": "Sem alteração"
       }
     },
     "access": {

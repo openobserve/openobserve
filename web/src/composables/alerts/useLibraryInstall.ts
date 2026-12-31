@@ -171,13 +171,6 @@ export function useLibraryInstall(
     results.value.filter((result) => result.status === "failed").map((result) => result.id),
   );
 
-  const reset = () => {
-    roster.value = [];
-    results.value = [];
-    hasRun.value = false;
-    isInstalling.value = false;
-  };
-
   const errorText = (error: unknown): I18nText => {
     // The builder refuses a file by CODE because it has no `t`; resolving it here keeps it translatable.
     if (error instanceof InstallPayloadError) {
@@ -333,5 +326,5 @@ export function useLibraryInstall(
     return { installedIds, anomalyCount };
   };
 
-  return { results, isInstalling, hasRun, failedIds, install, prepare, reset, errorText };
+  return { results, isInstalling, hasRun, failedIds, install, prepare, errorText };
 }

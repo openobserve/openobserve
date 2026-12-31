@@ -26,7 +26,7 @@
 
 use std::{collections::HashMap, path::Path};
 
-use infra::bloom::BloomReader;
+use infra::{bloom::BloomReader, file_list::FileId};
 
 pub async fn inspect(file: &str) -> Result<(), anyhow::Error> {
     let path = Path::new(file);
@@ -52,7 +52,14 @@ pub async fn inspect(file: &str) -> Result<(), anyhow::Error> {
     let name_by_id: HashMap<i64, String> = if all_ids.is_empty() {
         HashMap::new()
     } else {
-        match infra::file_list::query_by_ids(&all_ids, None).await {
+        let ids = all_ids
+            .iter()
+            .map(|&id| FileId {
+                id,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        match infra::file_list::query_by_ids(&ids, None).await {
             Ok(files) => files.into_iter().map(|f| (f.id, f.key)).collect(),
             Err(e) => {
                 eprintln!("warning: could not resolve file names from file_list: {e}");

@@ -151,6 +151,7 @@ export const usePanelPromQLExecutor = (ctx: {
       };
       state.resultMetaData = [];
       state.annotations = [];
+      state.queryFailures = [];
       state.isOperationCancelled = false;
 
       // Start fetching annotations in parallel with queries
@@ -175,6 +176,15 @@ export const usePanelPromQLExecutor = (ctx: {
       let anyStreamCutShort = false;
       // A failed stream leaves its series out, so the panel must not be cached as whole.
       let anyStreamFailed = false;
+      let anyStreamSucceeded = false;
+      const failedQueries = new Set<number>();
+      let lastStreamError: { message: string; code: string | number } | null = null;
+      // The other queries still draw, so a failure covers the panel only when no stream succeeded.
+      const settleStreamFailures = () => {
+        if (!lastStreamError || anyStreamSucceeded) return;
+        state.errorDetail = { ...lastStreamError };
+        state.queryFailures = [];
+      };
       const streamProgress: number[] = [];
       // Merged across streams so a later stream cannot hide an earlier one's truncation.
       const streamStats: {
@@ -439,15 +449,21 @@ export const usePanelPromQLExecutor = (ctx: {
                 const fallback = gt("search.unknownError");
                 const parsed = parseSearchError(err, fallback);
 
-                state.errorDetail = {
+                lastStreamError = {
                   message: promqlErrorMessage(parsed, fallback),
                   code: parsed.code ?? "",
                 };
+                // One entry per panel query, so its time-shifted runs never count twice.
+                if (!failedQueries.has(panelQueryIndex)) {
+                  failedQueries.add(panelQueryIndex);
+                  state.queryFailures = [...state.queryFailures, lastStreamError.message];
+                }
 
                 removeTraceId(traceId);
 
                 // Only mark loading as complete when ALL streams are done
                 if (completedQueries.size === totalStreams) {
+                  settleStreamFailures();
                   state.loading = false;
                   state.isOperationCancelled = false;
                   state.isPartialData = anyStreamCutShort;
@@ -460,6 +476,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   return;
                 }
                 if (end?.partial === true) anyStreamCutShort = true;
+                anyStreamSucceeded = true;
                 // Mark this query as completed
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);

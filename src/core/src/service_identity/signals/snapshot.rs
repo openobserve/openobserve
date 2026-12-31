@@ -32,8 +32,8 @@ use serde::{Deserialize, Serialize};
 use super::deploys::Kept;
 use crate::traces::service_graph::v4::resolution::write_snapshot_file;
 
-// 3: the kept ring holds service keys, so a ring kept by 2 with raw names would split scopes.
-pub const SCHEMA: u32 = 3;
+// 4: the kept day ranks rows by write time alone, so the ranks kept by 3 have another shape.
+pub const SCHEMA: u32 = 4;
 const DIR: &str = "service_signals";
 const EXT: &str = ".json.zst";
 const EVERY_MICROS: i64 = 600 * SECOND_MICRO_SECS;

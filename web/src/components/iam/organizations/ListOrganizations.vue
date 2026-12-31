@@ -154,6 +154,7 @@ import {
   toOrganizationOption,
 } from "@/utils/organizationSwitch";
 import { orgCreatePending } from "@/utils/orgScopedRoutes";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import useStreams from "@/composables/useStreams";
 import config from "@/aws-exports";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -184,7 +185,6 @@ export default defineComponent({
     const organization = ref({});
     const showAddOrganizationDialog = ref(false);
     const showJoinOrganizationDialog = ref(false);
-    const showOrgAPIKeyDialog = ref(false);
     const organizationAPIKey = ref("");
     const filterQuery = toRef(
       useListViewState("iam-organizations", { filterQuery: "" }),
@@ -280,8 +280,11 @@ export default defineComponent({
     watch(
       () => router.currentRoute.value.query?.action,
       (action) => {
+        // A Command K pick is opened by the palette watcher below, which needs the dialog's state as it was.
         if (action == "add") {
-          showAddOrganizationDialog.value = true;
+          if (typeof router.currentRoute.value.query?.palette_intent !== "string") {
+            showAddOrganizationDialog.value = true;
+          }
         } else if (action == "update") {
           showAddOrganizationDialog.value = true;
           toBeUpdatedOrganization.value = {
@@ -307,6 +310,18 @@ export default defineComponent({
         orgCreatePending.value = false;
       },
       { immediate: true },
+    );
+
+    // A Command K pick carries a nonce, which a refreshed `action=add` URL does not.
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (showAddOrganizationDialog.value) return;
+        resetToBeUpdated();
+        showAddOrganizationDialog.value = true;
+      },
+      { routeName: () => router.currentRoute.value.name },
     );
 
     onMounted(() => {
@@ -363,23 +378,6 @@ export default defineComponent({
             //     (v) =>
             //       v.user_id === store.state.currentuser.id && v.role === "admin",
             //   );
-
-            //   // If invited, pass props to inviteTeam function
-            //   // if (
-            //   //   router.currentRoute.value.query.action === "invite" &&
-            //   //   data.identifier === router.currentRoute.value.query.id
-            //   // ) {
-            //   //   const props = {
-            //   //     row: {
-            //   //       id: data.id,
-            //   //       name: data.name,
-            //   //       identifier: data.identifier,
-            //   //       role: data.role,
-            //   //       member_lists: [],
-            //   //     },
-            //   //   };
-            //   //   inviteTeam(props);
-            //   // }
 
             //   const role = memberrole.length ? memberrole[0].role : "member";
 
@@ -568,7 +566,6 @@ export default defineComponent({
       t,
       store,
       router,
-      config,
       loading,
       forbidden,
       lastUpdatedAt,
@@ -579,7 +576,6 @@ export default defineComponent({
       isCurrentOrganization,
       showAddOrganizationDialog,
       showJoinOrganizationDialog,
-      showOrgAPIKeyDialog,
       organizationAPIKey,
       addOrganization,
       getOrganizations,
@@ -588,10 +584,8 @@ export default defineComponent({
       hideAddOrgDialog,
       onDrawerOpenChange,
       renameOrganization,
-      canDeleteOrg,
       deleteOrganization,
       toBeUpdatedOrganization,
-      switchOrganization,
       switchToCreatedOrganization,
     };
   },

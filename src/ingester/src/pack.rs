@@ -744,14 +744,16 @@ pub async fn mark_segments_consumed(
         }
     }
     let key = segment_index_key(org_id, stream_type, stream_name);
+    // built before the lock, which blocks new searches while it is held
+    let consumed: HashSet<(&Arc<PathBuf>, u64)> = segments
+        .iter()
+        .map(|(path, offset)| (path, *offset))
+        .collect();
     {
         let mut w = PACK_SEGMENTS.write().await;
         if let Some(v) = w.get_mut(key.as_str()) {
-            v.segments.retain(|s| {
-                !segments
-                    .iter()
-                    .any(|(p, offset)| s.pack_path == *p && s.meta.offset == *offset)
-            });
+            v.segments
+                .retain(|s| !consumed.contains(&(&s.pack_path, s.meta.offset)));
             if v.segments.is_empty() {
                 w.remove(key.as_str());
             } else {

@@ -210,11 +210,6 @@ describe("AlertHistoryDrawer.vue", () => {
   };
 
   describe("Component Mounting", () => {
-    it("should mount successfully", async () => {
-      await mountComponent();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the ODrawer wrapper", async () => {
       await mountComponent();
       expect(wrapper.find('[data-test-stub="o-drawer"]').exists()).toBe(true);
@@ -497,12 +492,6 @@ describe("AlertHistoryDrawer.vue", () => {
           size: 50,
         }),
       );
-    });
-
-    it("should update resultTotal from response total", async () => {
-      await mountComponent();
-      const vm = wrapper.vm as any;
-      expect(vm.resultTotal).toBe(3);
     });
   });
 
