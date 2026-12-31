@@ -1100,7 +1100,7 @@ pub async fn cache_status() -> impl IntoResponse {
 
     let file_list_num = file_list::len().await;
     let file_list_last_update_at = file_list::get_max_update_at().await.unwrap_or_default();
-    let (last_check_updated_at, _) = infra::cluster::cursor::get(db::compact::stats::OFFSET_KEY)
+    let (last_check_updated_at, _) = infra::cluster::job_owner::get(db::compact::stats::OFFSET_KEY)
         .await
         .unwrap_or_default();
 

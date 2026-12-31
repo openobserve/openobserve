@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use bytes::Bytes;
-use infra::cluster::cursor;
+use infra::cluster::job_owner;
 
 /// How far the processor reached. This key and the next one are also the claim lock keys.
 pub const OFFSET_KEY: &str = "/service_signals/offset";
@@ -53,7 +53,7 @@ pub async fn advance_org_offset(org: &str, offset: i64) -> Result<(), anyhow::Er
 pub async fn rolled_offset(org: &str) -> Result<i64, anyhow::Error> {
     match get_org_offset(org).await? {
         Some(offset) => Ok(offset),
-        None => Ok(cursor::get(OFFSET_KEY).await?.0),
+        None => Ok(job_owner::get(OFFSET_KEY).await?.0),
     }
 }
 

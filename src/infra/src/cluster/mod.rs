@@ -38,7 +38,7 @@ use crate::{
 };
 
 pub mod ai_sessions;
-pub mod cursor;
+pub mod job_owner;
 mod scheduler;
 
 pub use scheduler::select_best_node;

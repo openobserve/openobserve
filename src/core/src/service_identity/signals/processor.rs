@@ -35,7 +35,7 @@ use config::{
 };
 use db::service_signals::{OFFSET_KEY, RESYNC_KEY};
 use futures::StreamExt;
-use infra::cluster::cursor;
+use infra::cluster::job_owner;
 use o2_enterprise::enterprise::{
     common::config::get_config as get_o2_config,
     service_identity::{
@@ -233,7 +233,7 @@ pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future
 
 /// The node named in the cursor runs every org; the others skip while that node is alive.
 pub async fn process_service_signals() -> Result<(), anyhow::Error> {
-    let Some((offset, owner)) = cursor::claim(OFFSET_KEY).await? else {
+    let Some((offset, owner)) = job_owner::take_ownership(OFFSET_KEY).await? else {
         forget_state();
         super::snapshot::forget(|_| false);
         return Ok(());
@@ -252,7 +252,7 @@ pub async fn resync_identity() -> Result<(), anyhow::Error> {
     if !get_o2_config().super_cluster.enabled || config::get_config().common.local_mode {
         return Ok(());
     }
-    let Some((last, _)) = cursor::claim(RESYNC_KEY).await? else {
+    let Some((last, _)) = job_owner::take_ownership(RESYNC_KEY).await? else {
         return Ok(());
     };
     let now = now_micros();
@@ -260,7 +260,7 @@ pub async fn resync_identity() -> Result<(), anyhow::Error> {
         return Ok(());
     }
     db::service_identity_resync::run(now).await?;
-    Ok(cursor::advance(RESYNC_KEY, last, now).await?)
+    Ok(job_owner::update_offset(RESYNC_KEY, last, now).await?)
 }
 
 pub(super) async fn query(
@@ -542,7 +542,7 @@ async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
         log::warn!("[ServiceSignals] skipping backlog from {offset} to {planned}");
     }
     if planned != offset {
-        cursor::advance(OFFSET_KEY, offset, planned).await?;
+        job_owner::update_offset(OFFSET_KEY, offset, planned).await?;
     }
     let latest = align_down(horizon, interval);
     let (sources, every_org) = service_sources(planned.min(latest - interval), latest).await;
@@ -636,7 +636,7 @@ async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
         );
     }
     if reached > planned {
-        cursor::advance(OFFSET_KEY, planned, reached).await?;
+        job_owner::update_offset(OFFSET_KEY, planned, reached).await?;
     }
     let cutoff = now
         - o2_enterprise::enterprise::common::config::SERVICE_VERSIONS_TOMBSTONE_DAYS as i64

@@ -17,7 +17,7 @@ use crate as db;
 
 pub const OFFSET_KEY: &str = "/compact/stream_stats/offset";
 
-/// Leaves the cursor at zero with no node, so the next scan reads the whole file list again.
+/// Leaves the offset at zero with no owner, so the next scan reads the whole file list again.
 pub async fn reset_offset() -> Result<(), anyhow::Error> {
     Ok(db::put(OFFSET_KEY, "0".into(), db::NO_NEED_WATCH, None).await?)
 }

@@ -35,7 +35,7 @@ use {
         meta::stream::StreamType,
         utils::time::{SECOND_MICRO_SECS, now_micros},
     },
-    infra::cluster::cursor,
+    infra::cluster::job_owner,
     o2_enterprise::enterprise::{
         agent_signals::{
             build_cost_sql, build_failure_sql, build_loop_ratio_sql, map_cost_hits,
@@ -60,7 +60,7 @@ pub struct PassPlan {
 /// Scheduler tick: one global offset held by a single node, one window per processing interval.
 #[cfg(feature = "enterprise")]
 pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
-    let Some((offset, _)) = cursor::claim(OFFSET_KEY).await? else {
+    let Some((offset, _)) = job_owner::take_ownership(OFFSET_KEY).await? else {
         return Ok(());
     };
 
@@ -73,7 +73,7 @@ pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
     }
     // a zero offset re-aligns to the horizon every tick unless the aligned value is stored
     if planned != offset {
-        cursor::advance(OFFSET_KEY, offset, planned).await?;
+        job_owner::update_offset(OFFSET_KEY, offset, planned).await?;
     }
     let ends = window_ends(planned, horizon, interval, MAX_WINDOWS_PER_TICK);
     let Some(&last_end) = ends.last() else {
@@ -101,7 +101,7 @@ pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
                 log::error!("[AgentSignals] Failed for stream {org_id}/{stream_name}: {e}");
             }
         }
-        cursor::advance(OFFSET_KEY, start, end).await?;
+        job_owner::update_offset(OFFSET_KEY, start, end).await?;
     }
     Ok(())
 }

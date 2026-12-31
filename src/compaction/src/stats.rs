@@ -22,7 +22,7 @@ use config::{
     utils::time::{HourFormat, day_micros, get_ymdh_from_micros, now_micros},
 };
 use db::{self, compact::stats::OFFSET_KEY};
-use infra::{cluster::cursor, file_list as infra_file_list};
+use infra::{cluster::job_owner, file_list as infra_file_list};
 
 const STATS_SCAN_MAX_ATTEMPTS: u32 = 3;
 const STATS_SCAN_RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -37,7 +37,7 @@ pub async fn update_stats_from_file_list() -> Result<(), anyhow::Error> {
         return Ok(());
     }
 
-    let Some((last_updated_at, _)) = cursor::claim(OFFSET_KEY).await? else {
+    let Some((last_updated_at, _)) = job_owner::take_ownership(OFFSET_KEY).await? else {
         return Ok(());
     };
 
@@ -118,7 +118,7 @@ pub async fn update_stats_from_file_list() -> Result<(), anyhow::Error> {
         .with_label_values::<&str>(&[])
         .set(now_micros());
 
-    cursor::advance(OFFSET_KEY, last_updated_at, latest_updated_at)
+    job_owner::update_offset(OFFSET_KEY, last_updated_at, latest_updated_at)
         .await
         .map_err(|e| anyhow::anyhow!("set offset error: {e}"))?;
 

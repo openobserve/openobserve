@@ -22,7 +22,7 @@ use config::{
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
 use futures::StreamExt;
-use infra::cluster::cursor;
+use infra::cluster::job_owner;
 use serde_json::Value;
 use tokio::sync::{Mutex, RwLock};
 
@@ -208,9 +208,9 @@ async fn discover() -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// A failed claim skips the stream for this tick, as a fresh cursor would jump to the present.
+/// A failed claim skips the stream for this tick, as offset 0 would jump to the present.
 async fn claim_stream(org: &str, stream: &str) -> Option<i64> {
-    match cursor::claim(&v4_offset_key(org, stream)).await {
+    match job_owner::take_ownership(&v4_offset_key(org, stream)).await {
         Ok(claimed) => claimed.map(|(offset, _)| offset),
         Err(e) => {
             log::warn!("[ServiceGraph] {org}/{stream}: claim failed, skipped this tick: {e}");
@@ -433,7 +433,7 @@ async fn process_stream(job: StreamJob, settings: &Settings, now: i64) {
             );
         }
         let key = v4_offset_key(org, stream);
-        if let Err(e) = cursor::advance(&key, job.offset, offset).await {
+        if let Err(e) = job_owner::update_offset(&key, job.offset, offset).await {
             log::error!("[ServiceGraph] {org}/{stream}: offset write failed: {e}");
             return;
         }
@@ -501,7 +501,7 @@ async fn process_window(
 ) -> Result<(), anyhow::Error> {
     let (org, stream, table) = (job.org.as_str(), job.stream.as_str(), &job.table);
     let rows = fetch_window(org, stream, cols, start, end).await?;
-    cursor::advance(&v4_offset_key(org, stream), start, end)
+    job_owner::update_offset(&v4_offset_key(org, stream), start, end)
         .await
         .map_err(|e| anyhow::anyhow!("offset write failed: {e}"))?;
 
