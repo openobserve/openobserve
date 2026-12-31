@@ -204,6 +204,54 @@ describe("fixture 4: base metadata missing entirely", () => {
   });
 });
 
+describe("family metadata carried by the members, with no base stream", () => {
+  const member = (name: string, type: string, meta: { help?: string; unit?: string } = {}) => ({
+    ...fallback(name),
+    metrics_meta: {
+      metric_type: type,
+      metric_family_name: "lat_seconds",
+      help: meta.help ?? "",
+      unit: meta.unit ?? "",
+    },
+  });
+  const suffixes = ["_bucket", "_sum", "_count"];
+
+  it("gives every card the family's type and help, and the unit only where it fits", () => {
+    const described = { help: "Request latency.", unit: "ms" };
+    const cards = buildMetricCards(
+      suffixes.map((s) => member(`lat_seconds${s}`, "Histogram", described)),
+    );
+    expect(names(cards)).toEqual(["lat_seconds_bucket", "lat_seconds_count", "lat_seconds_sum"]);
+    for (const card of cards) {
+      expect(card.familyName).toBe("lat_seconds");
+      expect(card.familyType).toBe("histogram");
+      expect(card.help).toBe("Request latency.");
+      expect(card.declaredUnit).toBe("ms");
+    }
+    const withBase = buildMetricCards([
+      authoritative("lat_seconds", "Histogram", { ...described, docs: 0 }),
+      ...suffixes.map((s) => fallback(`lat_seconds${s}`)),
+    ]);
+    expect(cards).toEqual(withBase);
+  });
+
+  it("reads the type of a family that declares neither help nor unit", () => {
+    const [card] = buildMetricCards([member("lat_seconds_bucket", "ExponentialHistogram")]);
+    expect(card.cardKind).toBe(CARD_KIND.EXP_HISTOGRAM_FALLBACK);
+  });
+
+  it("prefers a base stream's own metadata", () => {
+    const { families } = buildMetricFamilies([
+      authoritative("lat_seconds", "Gauge", { help: "Its own help." }),
+      member("lat_seconds_count", "Summary", { help: "Another help." }),
+    ]);
+    expect(families.get("lat_seconds")).toMatchObject({
+      familyType: "gauge",
+      help: "Its own help.",
+    });
+  });
+});
+
 describe("phantom suppression predicate", () => {
   it("keeps a lone base stream with no data (nothing derived to replace it)", () => {
     const streams = [authoritative("lonely_gauge", "Gauge", { docs: 0 })];

@@ -956,8 +956,12 @@ pub async fn update_setting_with_change(
             if !schema_metadata.contains_key("start_dt") {
                 schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
             }
-            let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
             tx.send(not_exists).ok();
+            // concurrent requests describe the same stream, and every write reloads it on all nodes
+            if schema_metadata == *latest_schema.metadata() {
+                return Ok(None);
+            }
+            let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
             if not_exists {
                 Ok(Some((
                     None,
@@ -1330,6 +1334,39 @@ fn remove_counted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_update_setting_writes_nothing_when_nothing_changes() {
+        infra_db::create_table().await.unwrap();
+        let (org, name, stream_type) = ("unchanged_setting_org", "s", StreamType::Metrics);
+        let set = |k: &str, v: &str| Metadata::from([(k.to_string(), v.to_string())]);
+        let fields = vec![Field::new("value", DataType::Float64, true)];
+        let created = Schema::new(fields).with_metadata(set("created_at", "7"));
+
+        let key = mk_key(org, stream_type, name);
+        let db = infra_db::get_db().await;
+        let mut schemas = vec![created];
+        for (metadata, unchanged) in [
+            (set("k", "v"), false),
+            (set("k", "v"), true),
+            (set("k", "v2"), false),
+        ] {
+            // a write stores the bare JSON, so a trailing space survives only when there is none
+            let before = bytes::Bytes::from(json::to_string(&schemas).unwrap() + " ");
+            db.put(&key, before.clone(), infra_db::NO_NEED_WATCH, None)
+                .await
+                .unwrap();
+            update_setting(org, name, stream_type, metadata.clone())
+                .await
+                .unwrap();
+            let after = db.get(&key).await.unwrap();
+            assert_eq!(after == before, unchanged, "{metadata:?}");
+            schemas = json::from_slice(&after).unwrap();
+        }
+        assert_eq!(schemas[0].fields().len(), 1);
+        assert_eq!(schemas[0].metadata()["start_dt"], "7");
+        assert_eq!(schemas[0].metadata()["k"], "v2");
+    }
 
     #[test]
     fn test_missing_fields_never_retypes_an_existing_field() {
