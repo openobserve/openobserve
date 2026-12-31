@@ -71,7 +71,8 @@ pub async fn generate_job_by_stream(
     stream_name: &str,
 ) -> Result<(), anyhow::Error> {
     // get last compacted offset
-    let (mut offset, node) = db::compact::files::get_offset(org_id, stream_type, stream_name).await;
+    let (mut offset, node) =
+        db::compact::files::get_offset(org_id, stream_type, stream_name).await?;
     if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
         return Ok(()); // other node is processing
     }
@@ -80,7 +81,14 @@ pub async fn generate_job_by_stream(
         let lock_key = format!("/compact/merge/{org_id}/{stream_type}/{stream_name}");
         let locker = dist_lock::lock(&lock_key, 0).await?;
         // check the working node again, maybe other node locked it first
-        let (offset, node) = db::compact::files::get_offset(org_id, stream_type, stream_name).await;
+        let current = db::compact::files::get_offset(org_id, stream_type, stream_name).await;
+        let (offset, node) = match current {
+            Ok(current) => current,
+            Err(e) => {
+                dist_lock::unlock(&locker).await?;
+                return Err(e);
+            }
+        };
         if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some()
         {
             dist_lock::unlock(&locker).await?;
@@ -150,7 +158,7 @@ pub async fn generate_old_data_job_by_stream(
     stream_name: &str,
 ) -> Result<(), anyhow::Error> {
     // get last compacted offset
-    let (offset, node) = db::compact::files::get_offset(org_id, stream_type, stream_name).await;
+    let (offset, node) = db::compact::files::get_offset(org_id, stream_type, stream_name).await?;
     if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
         return Ok(()); // other node is processing
     }
@@ -159,7 +167,14 @@ pub async fn generate_old_data_job_by_stream(
         let lock_key = format!("/compact/merge/{org_id}/{stream_type}/{stream_name}");
         let locker = dist_lock::lock(&lock_key, 0).await?;
         // check the working node again, maybe other node locked it first
-        let (offset, node) = db::compact::files::get_offset(org_id, stream_type, stream_name).await;
+        let current = db::compact::files::get_offset(org_id, stream_type, stream_name).await;
+        let (offset, node) = match current {
+            Ok(current) => current,
+            Err(e) => {
+                dist_lock::unlock(&locker).await?;
+                return Err(e);
+            }
+        };
         if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some()
         {
             dist_lock::unlock(&locker).await?;
@@ -263,7 +278,7 @@ pub async fn generate_downsampling_job_by_stream_and_rule(
     assert!(stream_type == StreamType::Metrics);
     // get last compacted offset
     let (mut offset, node) =
-        db::compact::downsampling::get_offset(org_id, stream_type, stream_name, rule).await;
+        db::compact::downsampling::get_offset(org_id, stream_type, stream_name, rule).await?;
     if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
         return Ok(()); // other node is processing
     }
@@ -275,8 +290,15 @@ pub async fn generate_downsampling_job_by_stream_and_rule(
         );
         let locker = dist_lock::lock(&lock_key, 0).await?;
         // check the working node again, maybe other node locked it first
-        let (offset, node) =
+        let current =
             db::compact::downsampling::get_offset(org_id, stream_type, stream_name, rule).await;
+        let (offset, node) = match current {
+            Ok(current) => current,
+            Err(e) => {
+                dist_lock::unlock(&locker).await?;
+                return Err(e);
+            }
+        };
         if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some()
         {
             dist_lock::unlock(&locker).await?;
