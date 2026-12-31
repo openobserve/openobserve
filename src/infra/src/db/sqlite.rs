@@ -275,9 +275,6 @@ impl super::Db for SqliteDb {
         .execute(&client)
         .await?;
 
-        // release lock
-        drop(client);
-
         // event watch
         if need_watch
             && let Err(e) = CHANNEL
