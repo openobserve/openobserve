@@ -380,6 +380,21 @@ describe("ViewDashboard time range gate", () => {
     });
   });
 
+  describe("Refresh cache & reload", () => {
+    it("ends for a panel once it loads, and only for that panel", async () => {
+      await mountDashboard();
+
+      await wrapper.vm.refreshData(true);
+      expect(wrapper.vm.shouldRefreshWithoutCachePerPanel).toEqual({ __global: true });
+
+      freshOnOpen.onLoadCompleted("P2");
+      expect(wrapper.vm.shouldRefreshWithoutCachePerPanel).toEqual({ __global: true, P2: false });
+
+      await wrapper.vm.refreshData(true);
+      expect(wrapper.vm.shouldRefreshWithoutCachePerPanel).toEqual({ __global: true });
+    });
+  });
+
   describe("everything that loads data reads the applied range", () => {
     it("a tab switch keeps every panel on the applied range", async () => {
       await mountDashboard();

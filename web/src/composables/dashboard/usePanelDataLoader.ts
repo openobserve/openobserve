@@ -758,10 +758,13 @@ export const usePanelDataLoader = (
 
   // Wire up PromQL and SQL executors (placed here so handleSearch* handlers,
   // processApiError, addTraceId, removeTraceId are all already declared above).
+  const refreshWithoutCache =
+    refreshAfterRestore.clearCacheUnlessHolding(shouldRefreshWithoutCache);
   const { executePromQL } = usePanelPromQLExecutor({
     state,
     panelSchema,
     store,
+    shouldRefreshWithoutCache: refreshWithoutCache,
     dashboardId,
     dashboardName,
     folderId,
@@ -786,8 +789,7 @@ export const usePanelDataLoader = (
     searchType,
     searchResponse,
     is_ui_histogram,
-    shouldRefreshWithoutCache:
-      refreshAfterRestore.clearCacheUnlessHolding(shouldRefreshWithoutCache),
+    shouldRefreshWithoutCache: refreshWithoutCache,
     dashboardId,
     dashboardName,
     folderId,

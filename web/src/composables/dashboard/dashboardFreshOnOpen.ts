@@ -25,6 +25,8 @@ export interface DashboardFreshOnOpen {
   appliesTo: (panel: any) => boolean;
   wasRefreshed: (key: string) => boolean;
   markRefreshed: (key: string) => void;
+  /** Called with the panel id each time that panel finishes a complete load. */
+  onLoadCompleted?: (panelId: string) => void;
   reset: () => void;
 }
 
@@ -36,10 +38,12 @@ export const createDashboardFreshOnOpen = ({
   isAutoRunOn,
   isRelativeRange,
   isCalendarRange = () => false,
+  onLoadCompleted,
 }: {
   isAutoRunOn: () => boolean;
   isRelativeRange: (panel: any) => boolean;
   isCalendarRange?: (panel: PanelTimeSource) => boolean;
+  onLoadCompleted?: (panelId: string) => void;
 }): DashboardFreshOnOpen => {
   // Lives as long as one dashboard visit, so a revisited tab restores its fresh entry without a query.
   const refreshed = new Set<string>();
@@ -51,6 +55,7 @@ export const createDashboardFreshOnOpen = ({
     markRefreshed: (key) => {
       refreshed.add(key);
     },
+    onLoadCompleted,
     reset: () => refreshed.clear(),
   };
 };
