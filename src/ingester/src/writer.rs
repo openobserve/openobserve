@@ -34,10 +34,7 @@ use config::{
 use hashbrown::HashSet;
 use infra::runtime::WAL_RUNTIME;
 use snafu::ResultExt;
-use tokio::sync::{
-    RwLock, RwLockWriteGuard,
-    mpsc::{self, error::TrySendError},
-};
+use tokio::sync::{RwLock, RwLockWriteGuard, mpsc};
 use wal::{Writer as WalWriter, build_file_path};
 
 use crate::{
@@ -257,9 +254,12 @@ pub async fn check_ttl() -> Result<()> {
     for w in WRITERS.iter() {
         let w = w.read().await;
         for r in w.values() {
-            let rotate = (WriterSignal::Rotate, crate::ProcessedBatch::empty(), false);
             // a full queue rotates by age on its next write; waiting would hold the bucket lock
-            if let Err(e @ TrySendError::Closed(_)) = r.write_queue.try_send(rotate) {
+            if let Err(e) = r.write_queue.try_send((
+                WriterSignal::Rotate,
+                crate::ProcessedBatch::empty(),
+                false,
+            )) {
                 log::error!("[INGESTER:MEM:{}] writer queue rotate error: {e}", r.idx);
             }
         }
