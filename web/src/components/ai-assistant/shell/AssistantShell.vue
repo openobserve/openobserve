@@ -33,7 +33,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div
       v-if="!bare || (showTitle && state !== 'loading')"
-      ref="chrome"
       :class="chromeClasses"
       data-assistant-chrome
       :data-test="placement === 'window' ? 'assistant-window-titlebar' : 'assistant-shell-chrome'"
@@ -50,6 +49,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :toolbar="bare"
       >
         <template #container-actions="{ narrow: tight }">
+          <AiMemoryPanel v-if="memoryInHeader" />
           <AssistantModeButtons
             v-if="!sheet && !(placement === 'window' && tight)"
             :placement="placement"
@@ -91,15 +91,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :dock-host="host?.id"
           />
         </template>
-        <template v-if="memoryShown" #menu-extra="{ afterClose }">
-          <ODropdownItem
-            icon-left="psychology"
-            data-test="assistant-shell-memory"
-            @select="afterClose(() => (memoryOpen = true))"
-          >
-            {{ t("aiMemory.header") }}
-          </ODropdownItem>
-        </template>
         <template v-if="activeSid && state === 'conversation'" #menu-share>
           <AssistantShareControl
             :sid="activeSid"
@@ -122,6 +113,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OSkeleton v-if="state === 'loading'" type="text" class="ms-2 w-40" />
         <span class="flex-1" />
         <div class="flex shrink-0 items-center gap-1">
+          <AiMemoryPanel v-if="memoryInHeader && state !== 'gate'" />
           <AssistantIconButton
             v-if="state === 'gate' && placement === 'sidebar'"
             :label="t('assistant.shell.fullPage')"
@@ -146,12 +138,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
       </template>
-      <AiMemoryPanel
-        v-if="memoryShown && showTitle && state !== 'loading'"
-        v-model:open="memoryOpen"
-        :anchor="chrome"
-        @close-auto-focus="returnMemoryFocus"
-      />
     </div>
 
     <div
@@ -800,7 +786,6 @@ import { refreshSession } from "@/services/http";
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
-import { aiToolsetsState } from "@/utils/enterpriseFeatures";
 import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
@@ -849,8 +834,6 @@ const root = ref<HTMLElement | null>(null);
 const lower = ref<HTMLElement | null>(null);
 const region = ref<InstanceType<typeof AssistantStatusRegion> | null>(null);
 const threadHeader = ref<InstanceType<typeof AssistantThreadHeader> | null>(null);
-const chrome = ref<HTMLElement | null>(null);
-const memoryOpen = ref(false);
 const composer = ref<InstanceType<typeof AssistantComposer> | null>(null);
 const transcript = ref<InstanceType<typeof AssistantTranscript> | null>(null);
 const online = ref(typeof navigator === "undefined" || navigator.onLine !== false);
@@ -904,10 +887,8 @@ const isTerminalBody = computed(
   () => state.value === "not_found" || state.value === "deleted_elsewhere",
 );
 const showTitle = computed(() => state.value !== "gate" && !isTerminalBody.value);
-// Memory is read and noted outside any one chat, so it is offered before a chat exists too.
-const memoryShown = computed(
-  () => capability.value.canChat !== "no" && aiToolsetsState(vuex.state.zoConfig) === "enabled",
-);
+// The full page and Home pin memory under their Chats rail, which draws only from lg up.
+const memoryInHeader = computed(() => props.placement !== "full" || !lgUp.value);
 const b06 = computed(() => capability.value.source === "capabilities");
 const signedOutElsewhere = useSignedOutElsewhere();
 const otherAccount = useOtherAccountSignedIn();
@@ -2152,15 +2133,6 @@ watch(lower, (el, _was, onCleanup) => {
     children.disconnect();
   });
 });
-
-// Memory opens from a menu item, so its popover has no trigger: focus left in it or dropped goes back to the menu.
-function returnMemoryFocus(event: Event): void {
-  const at = document.activeElement;
-  const content = event.target instanceof Node ? event.target : null;
-  if (at && at !== document.body && !content?.contains(at)) return;
-  event.preventDefault();
-  threadHeader.value?.focusActions();
-}
 
 // The full page's composer runs to the bottom edge, so the minimised chips sit above it instead of on its controls.
 watch(

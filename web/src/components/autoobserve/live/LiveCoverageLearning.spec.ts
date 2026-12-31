@@ -21,6 +21,7 @@ import {
   learningReasonText,
   learningSummary,
   learningWaiting,
+  rowLearningText,
   streamLearningList,
   type LearningStream,
 } from "./LiveCoverageLearning";
@@ -50,6 +51,19 @@ const VIEW = {
 const say = (text: unknown) => String(text);
 
 describe("LiveCoverageLearning", () => {
+  it.each([
+    [
+      "two of three learning",
+      [young("a"), young("b"), stream("c")],
+      "Learning 2 of 3 streams until Nov 20",
+    ],
+    ["a stuck stream is not learning", [kept, stream("c")], null],
+    ["nothing learning", [stream("c")], null],
+  ])("a row's learning note: %s", (_, streams, expected) => {
+    const text = rowLearningText(gt, ZONE, streams, NOW);
+    expect(text === null ? null : say(text)).toBe(expected);
+  });
+
   it("names the found days and first ready date, counting a stream two services list once", () => {
     const text = say(
       learningReasonText(gt, ZONE, VIEW, [young("a", 3), young("b", 9), young("b", 9)], NOW),
@@ -62,6 +76,14 @@ describe("LiveCoverageLearning", () => {
       learningWaiting(gt, ZONE, { ...org, reasons: { young: 2 } }, [], NOW)?.desc,
     );
     expect(waiting).toMatch(/\b2 streams .*\b9 of 14\b.*Nov 20/);
+    const unknown = stream("b", { reason: "young", learning_until: NOV_20_US });
+    for (const [streams, line] of [
+      [[young("a", 0), young("b", 0)], "have less than a day of history"],
+      [[young("a", 0), unknown], "are gathering history"],
+    ] as const)
+      expect(say(learningReasonText(gt, ZONE, VIEW, [...streams], NOW))).toBe(
+        `2 streams ${line}; the first is ready on Nov 20.`,
+      );
   });
 
   const WAITING = { ...VIEW, streams_ready: 0, history_days_found_max: 4 };

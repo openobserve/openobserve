@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           control-at="end"
           :loading="!loaded"
           :label="t('settings.domainManagement.claimParserLabel')"
+          data-field="claim_parser"
           data-test="domain-management-claim-parser-row"
         >
           <template #description>
@@ -71,10 +72,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="plain"
         :title="t('settings.domainManagement.restrictionsTitle')"
         :description="t('settings.domainManagement.restrictionsDesc')"
+        data-field="domain_restrictions"
         data-test="domain-management-domain-restrictions-title"
       >
         <div class="flex flex-col gap-3">
-          <div>
+          <div data-field="new_domain">
             <label
               :for="NEW_DOMAIN_INPUT_ID"
               class="o-input-label text-compact text-input-label-text mb-1 block leading-tight font-medium"
@@ -259,6 +261,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="plain"
         :title="t('settings.signInMethods.tab')"
         :description="t('settings.signInMethods.sectionDesc')"
+        data-field="sign_in_methods"
         data-test="domain-management-sign-in-methods-title"
       >
         <div class="h-144 overflow-hidden">

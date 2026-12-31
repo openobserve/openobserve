@@ -35,7 +35,6 @@ export const reportKeys = {
       stableFilters({ isCache: filters.isCache, nameQuery: filters.nameQuery }),
     ),
   detail: (org: string, id: string) => orgKey(org, "reports", "detail", id),
-  historyAll: (org: string) => orgKey(org, "reports", "history"),
   run: (
     org: string,
     reportId: string | undefined,

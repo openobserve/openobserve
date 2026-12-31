@@ -43,8 +43,6 @@ pub type ConflictRule =
 
 pub async fn put_learned_batch<C: ConnectionTrait + sea_orm::TransactionTrait>(
     conn: &C,
-    region: &str,
-    token: i64,
     rows: &[AliasRow],
 ) -> Result<std::collections::HashSet<String>, errors::Error> {
     let tx = conn.begin().await?;
@@ -55,21 +53,10 @@ pub async fn put_learned_batch<C: ConnectionTrait + sea_orm::TransactionTrait>(
     {
         lock_org(&tx, org_id).await?;
     }
-    let statement = sea_orm::Statement::from_sql_and_values(
-        tx.get_database_backend(),
-        "INSERT INTO service_name_alias_fences (region, fencing_token) VALUES ($1, $2) ON CONFLICT (region) DO UPDATE SET fencing_token = excluded.fencing_token WHERE excluded.fencing_token >= service_name_alias_fences.fencing_token",
-        vec![region.into(), token.into()],
-    );
-    if tx.execute(statement).await?.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Err(sea_orm::DbErr::Custom("service alias ownership changed".into()).into());
-    }
     let mut changed = std::collections::HashSet::new();
     for row in rows {
-        let mut row = row.clone();
-        row.fencing_token = token;
-        if upsert_learned(&tx, &row).await? {
-            changed.insert(row.alias_key);
+        if upsert_learned(&tx, row).await? {
+            changed.insert(row.alias_key.clone());
         }
     }
     // A batch that changed no row of an org leaves that org's conflicts as they were.
@@ -103,7 +90,6 @@ pub async fn lock_org<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<(), 
 pub async fn upsert<C: ConnectionTrait>(conn: &C, row: &AliasRow) -> Result<bool, errors::Error> {
     let conflict = OnConflict::column(Column::AliasKey)
         .update_columns([
-            Column::FencingToken,
             Column::Kind,
             Column::Scope,
             Column::Alias,
@@ -246,20 +232,7 @@ pub async fn upsert_learned<C: ConnectionTrait>(
         Column::AllowCollisions,
         Expr::cust(sql.stored("allow_collisions")),
     );
-    conflict.value(
-        Column::FencingToken,
-        Expr::cust(sql.incoming("fencing_token")),
-    );
-    let condition = format!(
-        "{} AND {} >= {} AND (({} > {}) OR ({}))",
-        exact_org(&sql),
-        sql.incoming("fencing_token"),
-        sql.stored("fencing_token"),
-        sql.incoming("fencing_token"),
-        sql.stored("fencing_token"),
-        lww(conn.get_database_backend())
-    );
-    conflict.action_and_where(Expr::cust(condition));
+    conflict.action_and_where(Expr::cust(lww(conn.get_database_backend())));
     Ok(Entity::insert(active(row))
         .on_conflict(conflict.to_owned())
         .exec_without_returning(conn)
@@ -632,6 +605,12 @@ fn lww(backend: DbBackend) -> String {
             col("updated_at"),
             sql.bytes(&col("writer_cluster")),
             format!("CASE WHEN {} IS NULL THEN 0 ELSE 1 END", col("deleted_at")),
+            // A retried window can find a conflict; it never outranks what an admin decided.
+            format!(
+                "CASE WHEN {} = 'manual' OR {status} = 'rejected' THEN 2 WHEN {status} = 'proposed' THEN 1 ELSE 0 END",
+                col("origin"),
+                status = col("status"),
+            ),
             sql.bytes(&col("canonical")),
         ])
     };
@@ -661,7 +640,8 @@ fn active(row: &AliasRow) -> ActiveModel {
         updated_at: Set(row.updated_at),
         deleted_at: Set(row.deleted_at),
         writer_cluster: Set(row.writer_cluster.clone()),
-        fencing_token: Set(row.fencing_token),
+        // Older nodes in a rolling upgrade still compare the column; this version does not.
+        fencing_token: Set(0),
         allow_collisions: Set(row.allow_collisions),
         conflicted: Set(row.conflicted),
     }
@@ -690,7 +670,6 @@ fn from_model(row: Model) -> AliasRow {
         updated_at: row.updated_at,
         deleted_at: row.deleted_at,
         writer_cluster: row.writer_cluster,
-        fencing_token: row.fencing_token,
         allow_collisions: row.allow_collisions,
         conflicted: row.conflicted,
     }
@@ -706,61 +685,97 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn regional_fence_rejects_absent_rename_after_takeover_and_empty_batch() {
-        for conn in sqlite_and_postgres_for_test("alias_absent_takeover").await {
+    async fn a_newer_window_wins_over_any_token_an_older_node_stored() {
+        for conn in sqlite_and_postgres_for_test("alias_old_token").await {
             create_service_identity_tables_for_test(&conn)
                 .await
                 .unwrap();
-            for (region, empty) in [("proposed", false), ("empty", true)] {
-                let workload = AliasRow {
-                    alias_key: format!("{region}-workload"),
-                    org_id: region.into(),
-                    kind: "k8s_workload".into(),
-                    alias: "work".into(),
-                    canonical: "old".into(),
+            let old = AliasRow {
+                alias_key: "work".into(),
+                org_id: "org".into(),
+                canonical: "old".into(),
+                origin: "learned".into(),
+                status: "active".into(),
+                updated_at: 300,
+                ..Default::default()
+            };
+            assert!(upsert_learned(&conn, &old).await.unwrap());
+            Entity::update_many()
+                .col_expr(Column::FencingToken, Expr::value(5000_i64))
+                .exec(&conn)
+                .await
+                .unwrap();
+            let new = AliasRow {
+                canonical: "new".into(),
+                updated_at: 600,
+                ..old.clone()
+            };
+            assert!(upsert_learned(&conn, &new).await.unwrap());
+            assert!(!upsert_learned(&conn, &old).await.unwrap());
+            assert_eq!(list(&conn, "org").await.unwrap()[0].canonical, "new");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conflict_found_when_a_window_is_retried_replaces_the_active_alias() {
+        for conn in sqlite_and_postgres_for_test("alias_window_retry").await {
+            create_service_identity_tables_for_test(&conn)
+                .await
+                .unwrap();
+            // The late spans can also make another service the busiest one, whatever its name.
+            for (learned, busiest) in [(true, "svc-b"), (true, "svc-a"), (false, "svc-b")] {
+                let active = AliasRow {
+                    alias_key: format!("{learned}/{busiest}"),
+                    org_id: "org".into(),
+                    canonical: "svc-b".into(),
                     origin: "learned".into(),
                     status: "active".into(),
                     updated_at: 300,
-                    fencing_token: 10,
+                    writer_cluster: "a".into(),
                     ..Default::default()
                 };
-                put_learned_batch(&conn, region, 10, std::slice::from_ref(&workload))
-                    .await
-                    .unwrap();
-                let rename = AliasRow {
-                    alias_key: format!("{region}-rename"),
-                    kind: "rename".into(),
-                    alias: "old".into(),
-                    canonical: "z".into(),
-                    ..workload.clone()
-                };
                 let proposed = AliasRow {
+                    canonical: busiest.into(),
                     status: "proposed".into(),
-                    canonical: "work".into(),
-                    fencing_token: 20,
-                    ..workload.clone()
+                    evidence: Some("svc-a, svc-b".into()),
+                    ..active.clone()
                 };
-                let takeover = if empty { vec![] } else { vec![proposed] };
-                put_learned_batch(&conn, region, 20, &takeover)
-                    .await
-                    .unwrap();
-                let before = list(&conn, region).await.unwrap();
-                assert!(
-                    put_learned_batch(&conn, region, 10, &[rename.clone(), workload])
-                        .await
-                        .is_err()
-                );
-                assert_eq!(list(&conn, region).await.unwrap(), before);
-                assert!(put_learned_batch(&conn, region, 19, &[]).await.is_err());
-                // Only this path accepts absent keys even after the newer owner's batch.
-                assert!(upsert_learned(&conn, &rename).await.unwrap());
-                assert!(
-                    list(&conn, region)
-                        .await
-                        .unwrap()
-                        .iter()
-                        .any(|row| row.alias_key == rename.alias_key)
-                );
+                let write = |row: AliasRow| {
+                    let conn = &conn;
+                    async move {
+                        if learned {
+                            upsert_learned(conn, &row).await.unwrap()
+                        } else {
+                            upsert(conn, &row).await.unwrap()
+                        }
+                    }
+                };
+                assert!(write(active.clone()).await);
+                assert!(write(proposed.clone()).await);
+                assert!(!write(active.clone()).await);
+                let stored = get(&conn, "org", &active.alias_key).await.unwrap();
+                assert_eq!(stored.as_ref(), Some(&proposed));
+
+                for kept in [
+                    AliasRow {
+                        origin: "manual".into(),
+                        ..active.clone()
+                    },
+                    AliasRow {
+                        status: "rejected".into(),
+                        ..active.clone()
+                    },
+                    AliasRow {
+                        deleted_at: Some(300),
+                        ..active.clone()
+                    },
+                ] {
+                    delete_by_org(&conn, "org").await.unwrap();
+                    assert!(upsert(&conn, &kept).await.unwrap());
+                    assert!(!write(proposed.clone()).await);
+                    let stored = get(&conn, "org", &active.alias_key).await.unwrap();
+                    assert_eq!(stored.as_ref(), Some(&kept));
+                }
             }
         }
     }

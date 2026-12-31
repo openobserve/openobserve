@@ -204,5 +204,5 @@ const submit = async () => {
   };
 };
 
-defineExpose({ submit, createNewDestination, getDestinations });
+defineExpose({ submit, createNewDestination });
 </script>

@@ -56,6 +56,7 @@ vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
   return {
     ...actual,
+    aiToolsetsState: () => "enabled",
     checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
       key === "aiToolsets"
         ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
@@ -578,10 +579,11 @@ describe("AssistantView", () => {
       .findAll("button")
       .map((button) => button.attributes("data-test"))
       .filter(Boolean);
-    // Memory lives in More, and the mode already shown has no move button.
+    // A phone has no rail to pin memory under, and the mode already shown has no move button.
     expect(ids).toEqual([
       "assistant-thread-heading-edit-trigger",
       "assistant-thread-new",
+      "ai-memory-panel-btn",
       "assistant-shell-place-sidebar",
       "assistant-thread-more",
     ]);
@@ -589,6 +591,18 @@ describe("AssistantView", () => {
     await flushPromises();
     expect(router.currentRoute.value.name).toBe("home");
     expect(router.currentRoute.value.query.focus).toBe("ask");
+  });
+
+  it.each([
+    ["pinned under the rail", true],
+    ["in the bar where there is no rail", false],
+  ])("offers memory once, %s", async (_where, rail) => {
+    reactive(wide).value = rail;
+    const { wrapper } = await setup();
+    await flushPromises();
+    const [button, ...rest] = wrapper.findAll('[data-test="ai-memory-panel-btn"]');
+    expect(rest).toEqual([]);
+    expect(!!button.element.closest("[data-assistant-chrome]")).toBe(!rail);
   });
 
   it("focuses the hero's primary action only when the locked sidebar moved here", async () => {

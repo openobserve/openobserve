@@ -225,6 +225,20 @@ pub fn org_has_user_stream(org_id: &str) -> bool {
     ORG_USER_STREAMS.contains_key(org_id)
 }
 
+/// The org of an `org/type/name` cache key when it names a user-data stream.
+pub fn user_data_org(key: &str) -> Option<&str> {
+    let mut parts = key.splitn(3, '/');
+    let (org_id, stream_type, stream_name) = (parts.next()?, parts.next()?, parts.next()?);
+    let stream_type = match stream_type {
+        "logs" => StreamType::Logs,
+        "metrics" => StreamType::Metrics,
+        "traces" => StreamType::Traces,
+        "profiles" => StreamType::Profiles,
+        _ => return None,
+    };
+    is_user_data_stream(org_id, stream_name, stream_type).then_some(org_id)
+}
+
 /// Streams whose records may name a service: user data, minus the metrics O2 derives from traces.
 pub fn is_service_source_stream(stream_type: StreamType, stream_name: &str) -> bool {
     matches!(
@@ -1311,20 +1325,6 @@ fn remove_counted(
     if emptied {
         index.remove_if(org_id, |_, count| *count == 0);
     }
-}
-
-/// The org of an `org/type/name` cache key when it names a user-data stream.
-fn user_data_org(key: &str) -> Option<&str> {
-    let mut parts = key.splitn(3, '/');
-    let (org_id, stream_type, stream_name) = (parts.next()?, parts.next()?, parts.next()?);
-    let stream_type = match stream_type {
-        "logs" => StreamType::Logs,
-        "metrics" => StreamType::Metrics,
-        "traces" => StreamType::Traces,
-        "profiles" => StreamType::Profiles,
-        _ => return None,
-    };
-    is_user_data_stream(org_id, stream_name, stream_type).then_some(org_id)
 }
 
 #[cfg(test)]

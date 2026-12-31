@@ -43,19 +43,6 @@ describe("Invitations", () => {
     });
   });
 
-  it("should render the Invitations component", () => {
-    const wrapper = mount(Invitations, {
-      global: {
-        plugins: [store, router],
-        stubs: {
-          InvitationList: true,
-        },
-      },
-    });
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render InvitationList component", () => {
     const wrapper = mount(Invitations, {
       global: {

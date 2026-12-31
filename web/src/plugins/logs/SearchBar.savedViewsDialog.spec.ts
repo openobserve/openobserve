@@ -306,6 +306,8 @@ describe("SearchBar — saved views submenu", () => {
       messageKeypath: "search.deleteSavedViewConfirm",
       messageName: "error logs",
       okVariant: "destructive",
+      okLabel: i18n.global.t("common.delete"),
+      focusCancel: true,
     });
     expect(mockSavedViewsDelete).not.toHaveBeenCalled();
 

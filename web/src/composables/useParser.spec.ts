@@ -59,26 +59,6 @@ describe("useParser", () => {
     expect(typeof parserInstance!.parse).toBe("function");
   });
 
-  it("sqlParser resolves with undefined when module import returns falsy", async () => {
-    vi.doMock("@openobserve/node-sql-parser/build/datafusionsql", () => ({
-      default: null,
-    }));
-
-    // Re-import the module after changing the mock so the dynamic import inside
-    // sqlParser picks up the falsy default. We test the guard branch by mocking
-    // the dynamic import at runtime via vi.stubGlobal is not available here, so
-    // we test this path by passing undefined as the resolved module value via a
-    // direct unit test of the conditional logic.
-    const fakeModule = { default: undefined };
-    const Parser: any = fakeModule.default;
-    // The guard in the source: `if (Parser) { return new Parser.Parser() }`
-    let result: any;
-    if (Parser) {
-      result = new Parser.Parser();
-    }
-    expect(result).toBeUndefined();
-  });
-
   it("multiple composable instances each expose an independent sqlParser", () => {
     const c1 = useParser();
     const c2 = useParser();

@@ -25,6 +25,7 @@
       </div>
 
       <!-- Ruler + chart: outer flex column, mousemove for cursor badge on ruler -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- mouse-only time cursor; the ruler prints the times and J/K select spans -->
       <div
         data-test="flame-graph-view-chart-wrapper"
         class="relative flex min-h-0 flex-1 flex-col"
@@ -32,12 +33,16 @@
         @mouseleave="cursorVisible = false"
       >
         <!-- Timeline Ruler — stays fixed above the scrollable chart -->
-        <div class="bg-card-glass-bg relative flex-shrink-0 select-none" style="height: 1.5rem">
+        <div
+          class="bg-card-glass-bg @container/ruler relative flex-shrink-0 select-none"
+          style="height: 1.5rem"
+        >
           <!-- Static tick labels -->
           <span
             v-for="(tick, index) in timelineTicks"
             :key="'lbl-' + index"
             class="text-3xs text-text-secondary absolute leading-none whitespace-nowrap"
+            :class="{ '@max-sm/ruler:hidden': index === timelineTicks.length - 2 }"
             style="top: 50%; padding-left: 0.1875rem"
             :style="{ left: tick.left, transform: tick.transform }"
             >{{ tick.label }}</span
@@ -79,6 +84,7 @@
         </div>
 
         <!-- Scrollable chart area: grows to fit all rows, scrolls vertically -->
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag to pan; the zoom buttons beside the chart are the keyboard route -->
         <div
           ref="chartScrollRef"
           data-test="flame-graph-view-chart-scroll"
@@ -113,6 +119,7 @@
           v-if="hasData"
           data-test-prefix="flame-graph"
           @mouseenter="cursorVisible = false"
+          @focusin="cursorVisible = false"
           @mousemove.stop
           @zoom-in="zoomIn"
           @zoom-out="zoomOut"
@@ -133,9 +140,18 @@
     </div>
 
     <!-- Resize handle -->
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is a widget; its keydown handler resizes with the arrow keys -->
     <div
       v-if="sidebarVisible"
-      class="bg-border-default hover:bg-accent h-1 flex-shrink-0 cursor-row-resize transition-colors"
+      role="separator"
+      tabindex="0"
+      aria-orientation="horizontal"
+      :aria-label="t('common.splitterLabel', { orientation: t('common.horizontal') })"
+      :aria-valuemin="PANEL_MIN_PX"
+      :aria-valuemax="Math.round(PANEL_MAX_PX)"
+      :aria-valuenow="Math.round(bottomPanelHeight)"
+      @keydown="resizePanelByKey"
+      class="bg-border-default hover:bg-accent focus-visible:ring-accent focus-visible:bg-accent h-1 flex-shrink-0 cursor-row-resize transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
       style="min-height: 0.25rem"
       data-test="flame-graph-resizer"
       @mousedown="startResize"
@@ -177,6 +193,7 @@ import useResizer from "@/composables/useResizer";
 import { type EnrichedSpan } from "@/ts/interfaces/traces/span.types";
 import { formatDuration } from "@/composables/traces/useTraceProcessing";
 import { maxOf } from "@/plugins/traces/threadView.utils";
+import { resizeByKey } from "@/plugins/traces/utils/resizeByKey";
 import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import { getContrastTextColor } from "@/utils/traces/traceColors";
 import { escapeHtml } from "@/utils/html";
@@ -257,15 +274,24 @@ const cursorX = ref(0);
 const cursorTimeLabel = ref("");
 const sidebarVisible = ref(false);
 const sidebarActiveTab = ref("attributes");
+const PANEL_MIN_PX = 200;
+const PANEL_MAX_PX = window.innerHeight * 0.7;
 const { value: bottomPanelHeight, onMouseDown: startResize } = useResizer({
   direction: "vertical",
   initialValue: 360,
-  minValue: 200,
-  maxValue: window.innerHeight * 0.7,
+  minValue: PANEL_MIN_PX,
+  maxValue: PANEL_MAX_PX,
   unit: "px",
   throttleMs: 50,
   invert: true,
 });
+const resizePanelByKey = (event: KeyboardEvent) =>
+  resizeByKey(event, bottomPanelHeight, {
+    min: PANEL_MIN_PX,
+    max: PANEL_MAX_PX,
+    step: 20,
+    keys: ["ArrowDown", "ArrowUp"],
+  });
 const chartScrollRef = ref<HTMLElement | null>(null);
 
 // Constants
@@ -569,7 +595,9 @@ const computeVisualRows = (
       const children = (childrenMap.get(span.span_id) ?? []).sort(
         (a, b) => a.startOffsetMs - b.startOffsetMs,
       );
-      for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], candidate + 1]);
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (children[i] !== root) stack.push([children[i], candidate + 1]);
+      }
     }
   };
 
@@ -578,6 +606,13 @@ const computeVisualRows = (
   roots
     .sort((a, b) => a.depth - b.depth || a.startOffsetMs - b.startOffsetMs)
     .forEach((root) => place(root, root.depth));
+
+  // A loop of parents hangs off no root here; the trace's tree opens each one at a depth-0 span.
+  if (rowMap.size < spans.length) {
+    spans
+      .filter((span) => span.depth === 0 && !rowMap.has(span.span_id))
+      .forEach((root) => place(root, root.depth));
+  }
 
   return { rowMap, maxRow };
 };
@@ -635,7 +670,7 @@ const chartOptions = computed(() => {
   return {
     tooltip: {
       trigger: "item",
-      backgroundColor: "rgba(30, 41, 59, 0.95)",
+      backgroundColor: tokenColor("--color-flame-tooltip-bg"),
       borderColor: "transparent",
       textStyle: {
         color: "#ffffff",

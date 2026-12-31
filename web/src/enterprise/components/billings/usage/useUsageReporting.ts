@@ -63,5 +63,5 @@ export function useUsageReporting() {
     }
   };
 
-  return { enabled, confirming, enabling, enable };
+  return { enabled, confirming, enable };
 }

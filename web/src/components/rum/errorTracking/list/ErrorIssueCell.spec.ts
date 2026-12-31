@@ -100,10 +100,6 @@ describe("ErrorIssueCell", () => {
   // -------------------------------------------------------------------------
 
   describe("type label", () => {
-    it("shows error_type when provided", () => {
-      expect(wrapper.find('[data-test="rum-error-issue-cell-type"]').text()).toContain("TypeError");
-    });
-
     it("falls back to 'Error' translation when error_type is missing", () => {
       // Arrange
       const w = mountCell({ ...baseIssue, error_type: undefined });

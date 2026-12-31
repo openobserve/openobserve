@@ -66,6 +66,8 @@ pub enum TriggerModule {
     AutoObserve = 13,
     /// Telemetry Advisor run: one job per enabled org, only in the region running the scheduler.
     TelemetryAdvisor = 14,
+    /// Trace/session online eval job: one region-local row per job; its `data` is the job's cursor.
+    EvalJob = 15,
 }
 
 impl TriggerModule {
@@ -77,7 +79,8 @@ impl TriggerModule {
             | Self::FleetRollout
             | Self::OncallSlackSync
             | Self::AutoObserve
-            | Self::TelemetryAdvisor => true,
+            | Self::TelemetryAdvisor
+            | Self::EvalJob => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -93,7 +96,7 @@ impl TriggerModule {
     /// Exhaustive; a hidden module's rows are stored realtime, which every older shared pull skips.
     pub fn hidden_from_older_pullers(&self) -> bool {
         match self {
-            Self::AutoObserve | Self::TelemetryAdvisor => true,
+            Self::AutoObserve | Self::TelemetryAdvisor | Self::EvalJob => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -129,6 +132,7 @@ impl std::fmt::Display for TriggerModule {
             Self::OncallSlackSync => write!(f, "oncall_slack_sync"),
             Self::AutoObserve => write!(f, "autoobserve"),
             Self::TelemetryAdvisor => write!(f, "telemetry_advisor"),
+            Self::EvalJob => write!(f, "eval_job"),
         }
     }
 }
@@ -483,6 +487,10 @@ mod tests {
             TriggerModule::TelemetryAdvisor.to_string(),
             "telemetry_advisor"
         );
+        assert_eq!(TriggerModule::EvalJob as i32, 15);
+        assert_eq!(TriggerModule::EvalJob.to_string(), "eval_job");
+        assert!(TriggerModule::EvalJob.hidden_from_older_pullers());
+        assert!(TriggerModule::EvalJob.completes_by_claim());
     }
 
     #[test]
@@ -504,6 +512,7 @@ mod tests {
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
             TriggerModule::TelemetryAdvisor,
+            TriggerModule::EvalJob,
         ]
         .map(|m| m as i32);
         let distinct: std::collections::HashSet<_> = taken.iter().collect();

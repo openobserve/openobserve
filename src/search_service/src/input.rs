@@ -13,11 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::{
-    dashboards::usage_report::DashboardInfo,
-    search::{RawStreams, Request, SearchEventType},
-    stream::StreamType,
+use config::{
+    meta::{
+        dashboards::usage_report::DashboardInfo,
+        search::{RawStreams, Request, SearchEventType},
+        stream::StreamType,
+    },
+    utils::time::micros_to_datetime,
 };
+use infra::errors::{Error, ErrorCodes};
 
 /// One search: who runs it, its request, and how the engine runs it.
 pub struct SearchInput {
@@ -120,8 +124,7 @@ pub enum SearchMode {
     Partitions,
     /// The whole window as one search: no partitions, paging or re-sorting.
     WholeWindow,
-    /// Partitions folded into one result; with no SQL LIMIT it fetches one row past the default
-    /// limit, so the result can report that the limit cut rows off.
+    /// Partitions folded into one result.
     FoldedPartitions,
 }
 
@@ -184,6 +187,15 @@ pub enum RangeLimit {
     Apply,
     /// Reads the whole window, as background jobs and callers that cut it themselves do.
     Skip,
+}
+
+/// Refuses a window whose arithmetic could overflow anywhere in the search.
+pub(crate) fn check_window((start_time, end_time): (i64, i64)) -> Result<(), Error> {
+    for time in [start_time, end_time] {
+        micros_to_datetime(time)
+            .map_err(|e| Error::ErrorCode(ErrorCodes::InvalidParams(e.to_string())))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

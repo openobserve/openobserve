@@ -29,28 +29,32 @@ pub struct BulkDeleteResponse {
     pub err: Option<String>,
 }
 
-/// Rejects ranges the file_list layer refuses, which would otherwise surface as a search 500.
-pub fn validate_time_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
-    if start_time <= 0 {
-        return Err("start_time must be a positive Unix timestamp in microseconds");
-    }
-    if start_time >= end_time {
-        return Err("start_time must be before end_time");
-    }
-    Ok(())
-}
-
 /// Records one change row per object a bulk request changed; the mark it returns leaves the
 /// request row without an action, so each change counts once.
-#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub fn bulk_change<S: AsRef<str>>(
     org_id: &str,
     action: ChangeAction,
     changed: impl IntoIterator<Item = (ObjectType, S)>,
 ) -> AuditChange {
+    let unnamed = changed
+        .into_iter()
+        .map(|(object_type, id)| (object_type, id, None));
+    bulk_change_named(org_id, action, unnamed)
+}
+
+/// `bulk_change` with each object's name, which names a deleted object once it is gone.
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+pub fn bulk_change_named<S: AsRef<str>>(
+    org_id: &str,
+    action: ChangeAction,
+    changed: impl IntoIterator<Item = (ObjectType, S, Option<String>)>,
+) -> AuditChange {
     #[cfg(feature = "enterprise")]
-    for (object_type, id) in changed {
-        audit::record_change(audit::Change::new(org_id, object_type, id.as_ref(), action));
+    for (object_type, id, target) in changed {
+        audit::record_change(audit::Change {
+            target,
+            ..audit::Change::new(org_id, object_type, id.as_ref(), action)
+        });
     }
     AuditChange::default().if_changed(false)
 }
@@ -67,11 +71,11 @@ mod tests {
         let capture = audit::capture_changes();
         let ctx = AuditCtx::user("u@example.com", Channel::Api, "req-1");
         let changed = [
-            (ObjectType::Alert, "a1"),
-            (ObjectType::CompositeAlert, "c1"),
+            (ObjectType::Alert, "a1", Some("5xx".to_string())),
+            (ObjectType::CompositeAlert, "c1", None),
         ];
         let mark = AUDIT_CTX.sync_scope(std::cell::RefCell::new(ctx), || {
-            bulk_change("o1", ChangeAction::Delete, changed)
+            bulk_change_named("o1", ChangeAction::Delete, changed)
         });
         let rows: Vec<_> = capture
             .take()
@@ -82,27 +86,32 @@ mod tests {
                     row.v2.object_id,
                     row.v2.action,
                     row.v2.caused_by,
+                    row.target,
                 )
             })
             .collect();
-        let row = |object_type: &str, id: &str| {
+        let row = |object_type: &str, id: &str, target: Option<&str>| {
             let (t, id) = (Some(object_type.to_string()), Some(id.to_string()));
-            (t, id, Some(ChangeAction::Delete), Some("req-1".to_string()))
+            let target = target.map(str::to_string);
+            (
+                t,
+                id,
+                Some(ChangeAction::Delete),
+                Some("req-1".to_string()),
+                target,
+            )
         };
-        assert_eq!(rows, vec![row("alert", "a1"), row("composite_alert", "c1")]);
+        assert_eq!(
+            rows,
+            vec![
+                row("alert", "a1", Some("5xx")),
+                row("composite_alert", "c1", None)
+            ]
+        );
         assert!(
             mark.unchanged,
             "the request row must not count the change again"
         );
-    }
-
-    #[test]
-    fn test_validate_time_range() {
-        assert!(validate_time_range(1, 2).is_ok());
-        assert!(validate_time_range(0, 2).is_err());
-        assert!(validate_time_range(-5, 2).is_err());
-        assert!(validate_time_range(2, 2).is_err());
-        assert!(validate_time_range(3, 2).is_err());
     }
 
     #[test]

@@ -141,25 +141,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OSkeleton class="h-8 w-50" />
         <OSkeleton class="h-8 w-50" />
       </div>
-
-      <!-- Results Summary Row -->
-      <!-- <div class="p-3 pt-2">
-        <div class="text-xs opacity-70" data-test="results-summary">
-          <template v-if="hasResults && !isLoading">
-            {{
-              t("correlation.logs.resultsCount", {
-                count: totalHits,
-                stream: primaryStream,
-                time: took,
-              })
-            }}
-          </template>
-          <OSkeleton
-            v-else-if="isLoading"
-            class="w-50 h-3.5"
-          />
-        </div>
-      </div> -->
     </div>
 
     <!-- Source event + chips -->

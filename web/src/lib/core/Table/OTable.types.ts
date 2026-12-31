@@ -729,7 +729,8 @@ export interface OTableEmits<TData = any> {
   "row-dblclick": [row: TData, event: MouseEvent];
   /** Middle-button click on a row (not on an interactive child). */
   "row-auxclick": [row: TData, event: MouseEvent];
-  "row-mouseenter": [row: TData, event: MouseEvent];
+  /** Also fires when keyboard focus enters the row; `row-mouseleave` when it leaves. */
+  "row-mouseenter": [row: TData, event: MouseEvent | FocusEvent];
   "row-mouseleave": [row: TData];
   "cell-click": [params: { columnId: string; row: TData; value: any }];
   /** Right-click on a body cell. Not prevented — the consumer decides whether

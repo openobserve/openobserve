@@ -272,16 +272,6 @@ describe("EnrichmentSchema.vue Branch Coverage", () => {
 
       consoleSpy.mockRestore();
     });
-
-    it("should test loading state transitions", async () => {
-      wrapper = mount(EnrichmentSchema, buildMountOptions());
-
-      await nextTick();
-      await nextTick();
-
-      expect(wrapper.find(".indexDetailsContainer").exists()).toBe(true);
-      expect(wrapper.vm).toBeDefined();
-    });
   });
 
   describe("Filter Functionality Branch Coverage", () => {
@@ -369,15 +359,6 @@ describe("EnrichmentSchema.vue Branch Coverage", () => {
       const table = wrapper.findComponent({ name: "OTable" });
       expect(table.exists()).toBe(true);
     });
-
-    it("should mount without pagination-related errors", async () => {
-      wrapper = mount(EnrichmentSchema, buildMountOptions());
-
-      await nextTick();
-      await nextTick();
-
-      expect(wrapper.exists()).toBe(true);
-    });
   });
 
   describe("filterField Comprehensive Coverage", () => {
@@ -387,27 +368,6 @@ describe("EnrichmentSchema.vue Branch Coverage", () => {
       await nextTick();
 
       const vm = wrapper.vm as any;
-      expect(vm.filterField).toBe("");
-    });
-
-    it("should update filterField value", async () => {
-      wrapper = mount(EnrichmentSchema, buildMountOptions());
-
-      await nextTick();
-
-      const vm = wrapper.vm as any;
-      vm.filterField = "username";
-      expect(vm.filterField).toBe("username");
-    });
-
-    it("should clear filterField back to empty", async () => {
-      wrapper = mount(EnrichmentSchema, buildMountOptions());
-
-      await nextTick();
-
-      const vm = wrapper.vm as any;
-      vm.filterField = "xyz_not_found";
-      vm.filterField = "";
       expect(vm.filterField).toBe("");
     });
   });

@@ -21,6 +21,7 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import sloService from "@/services/slos";
 import {
+  hashDraftValue,
   readEditorDraft,
   writeEditorDraft,
   type EditorDraftScope,
@@ -85,7 +86,11 @@ const Stub = { render: () => h("div") };
 let router: Router;
 let wrapper: VueWrapper | null = null;
 
-const mountEditor = async (path: string, viewAttrs: Record<string, string> = {}) => {
+const mountEditor = async (
+  path: string,
+  viewAttrs: Record<string, string> = {},
+  onError?: () => void,
+) => {
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -101,6 +106,7 @@ const mountEditor = async (path: string, viewAttrs: Record<string, string> = {})
     {
       attachTo: document.body,
       global: {
+        ...(onError ? { config: { errorHandler: onError } } : {}),
         plugins: [router, store, i18n],
         stubs: {
           SloExpressionField: Stub,
@@ -120,6 +126,7 @@ const vm = () =>
   wrapper!.findComponent(AddSlo).vm as unknown as {
     form: Record<string, unknown> & { config: Record<string, unknown> };
     metricsLanguage: string;
+    save: () => Promise<boolean>;
     sloDraft: { hasUnsavedChanges: () => boolean };
   };
 
@@ -352,5 +359,128 @@ describe("AddSlo drafts", () => {
     expect(sloService.update).toHaveBeenCalledTimes(1);
     expect(byTest("editor-draft-leave-dialog")).toBeNull();
     expect(readEditorDraft(editScope)).toBeNull();
+  });
+
+  describe("while the saved SLO is loading", () => {
+    const body = () => byTest("slos-addslo-form-body")!;
+    const saveButton = () => byTest("slos-addslo-save")!;
+    const holdSlo = () => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      vi.mocked(sloService.get).mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })) as never,
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      expect(body().hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+    };
+    const expectUnlocked = () => {
+      expect(body().hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+    };
+
+    it("locks the fields and Save, then opens with the saved values", async () => {
+      const slo = holdSlo();
+      await mountEditor("/slos/edit/s1");
+      expectLocked();
+      for (const field of ["slos-addslo-name", "slos-addslo-description", "slos-addslo-target"])
+        expect(body().contains(byTest(field)!)).toBe(true);
+      for (const button of ["app-page-header-back", "slos-addslo-cancel"])
+        expect(byTest(button)!.closest("[inert]")).toBeNull();
+
+      Object.assign(vm().form, { name: "typed-early" });
+      Object.assign(vm().form.config, { stream: "logs_stream", good_expr: "status < 500" });
+      await flushPromises();
+      click("slos-addslo-save");
+      expect(await vm().save()).toBe(false);
+      expect(sloService.update).not.toHaveBeenCalled();
+      expect(sloService.create).not.toHaveBeenCalled();
+
+      slo.resolve({ data: { ...serverSlo(), description: "Saved description" } });
+      await flushPromises();
+      expectUnlocked();
+      expect(vm().form).toMatchObject({
+        name: "api-availability",
+        description: "Saved description",
+      });
+      click("slos-addslo-save");
+      await vi.waitFor(() => expect(sloService.update).toHaveBeenCalledTimes(1));
+    });
+
+    it("unlocks with the saved values while the stream list is still loading", async () => {
+      getStreams.mockReturnValueOnce(new Promise(() => {}));
+      await mountEditor("/slos/edit/s1");
+
+      expect(getStreams).toHaveBeenCalledWith("logs");
+      expectUnlocked();
+      expect(vm().form.name).toBe("api-availability");
+    });
+
+    it.each([403, 404, 500])("unlocks when the SLO fails to load with %i", async (status) => {
+      const onError = vi.fn();
+      const slo = holdSlo();
+      await mountEditor("/slos/edit/s1", {}, onError);
+      expectLocked();
+      slo.reject({ response: { status } });
+      await flushPromises();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expectUnlocked();
+    });
+
+    it("hashes the draft's base from the form as shown, shape defaults included", async () => {
+      const slice = {
+        ...serverSlo(),
+        sli_type: "time_slice",
+        config: { stream: "logs_stream", stream_type: "logs", query: "avg(x)", threshold: 5 },
+      };
+      vi.mocked(sloService.get).mockResolvedValue({ data: slice } as never);
+      await mountEditor("/slos/edit/s1");
+      expect(vm().form.config).toMatchObject({ comparator: "<", query_language: "sql" });
+      const shown = JSON.parse(JSON.stringify(vm().form));
+      await edit({ description: "Changed" });
+      window.dispatchEvent(new Event("pagehide"));
+
+      const base = { form: shown, groupBy: [], metricsLanguage: vm().metricsLanguage };
+      expect(readEditorDraft(editScope)?.baseHash).toBe(hashDraftValue(base));
+    });
+
+    it("stays locked behind the draft dialog, then loads the draft's own streams", async () => {
+      const config = { stream_type: "traces", stream: "traces_stream" };
+      writeEditorDraft(editScope, {
+        data: {
+          form: { ...serverSlo(), config, name: "from-draft" },
+          groupBy: [],
+          metricsLanguage: "sql",
+        },
+      });
+      await mountEditor("/slos/edit/s1");
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      expectLocked();
+
+      click("editor-draft-continue");
+      await flushPromises();
+      expectUnlocked();
+      expect(vm().form.name).toBe("from-draft");
+      expect(getStreams).toHaveBeenLastCalledWith("traces");
+      expect(vm().sloDraft.hasUnsavedChanges()).toBe(true);
+    });
+
+    it("Cancel leaves without asking", async () => {
+      holdSlo();
+      await mountEditor("/slos/edit/s1");
+      expectLocked();
+      click("slos-addslo-cancel");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("sloList"));
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("never locks a new SLO", async () => {
+      getStreams.mockReturnValueOnce(new Promise(() => {}));
+      await mountEditor("/slos/add");
+      expectUnlocked();
+    });
   });
 });

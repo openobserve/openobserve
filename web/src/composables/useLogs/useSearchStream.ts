@@ -198,33 +198,17 @@ export const useSearchStream = (t: TranslateFn) => {
     // Response handling
     handleSearchResponse: responseProcessor.handleSearchResponse,
     handleSearchError: responseProcessor.handleSearchError,
-    handleFunctionError: responseProcessor.handleFunctionError,
-    handleAggregation: responseProcessor.handleAggregation,
 
     // Histogram management
-    shouldShowHistogram: histogramHandler.shouldShowHistogram,
     processHistogramRequest: histogramHandler.processHistogramRequest,
-    isHistogramDataMissing: histogramHandler.isHistogramDataMissing,
 
     // Pagination
     refreshPagination: paginationManager.refreshPagination,
-    updateResult: paginationManager.updateResult,
     chunkedAppend: paginationManager.chunkedAppend,
-    shouldGetPageCount: paginationManager.shouldGetPageCount,
 
     // Utility methods
     resolveFilterForStreams: queryBuilder.resolveFilterForStreams,
     resolveWhereForStream: queryBuilder.resolveWhereForStream,
-    validateFilterForMultiStream: queryBuilder.validateFilterForMultiStream,
-    extractFilterColumns: queryBuilder.extractFilterColumns,
-    constructErrorMessage: responseProcessor.constructErrorMessage,
-
-    // Expose individual composables if needed
-    queryBuilder,
-    connectionManager,
-    responseProcessor,
-    histogramHandler,
-    paginationManager,
     getHistogramData,
   };
 };

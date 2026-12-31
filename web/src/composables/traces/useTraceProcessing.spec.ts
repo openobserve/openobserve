@@ -26,6 +26,7 @@ vi.mock("@/utils/traces/useSpanServiceDetection", () => ({
 }));
 
 import { useTraceProcessing, formatDuration, formatTimestamp } from "./useTraceProcessing";
+import { formatTraceDuration } from "@/utils/formatters";
 import { SpanKind, SpanStatus } from "@/ts/interfaces/traces/span.types";
 import type { ServiceDetectionConfig } from "@/ts/interfaces/traces/serviceDetection.types";
 
@@ -494,12 +495,25 @@ describe("formatDuration", () => {
   });
 
   it("should format minute-level durations", () => {
-    expect(formatDuration(61000)).toBe("1m 1s");
+    expect(formatDuration(61000)).toBe("1 min 1 s");
   });
 
   it("should format exactly 1 minute", () => {
-    expect(formatDuration(60000)).toBe("1m 0s");
+    expect(formatDuration(60000)).toBe("1 min");
   });
+
+  it("never prints 60 seconds", () => {
+    expect(formatDuration(299_980)).toBe("4 min 59 s");
+    expect(formatDuration(300_000)).toBe("5 min");
+    expect(formatDuration(59_996)).toBe("1 min");
+  });
+
+  it.each([59_000, 60_000, 74_995, 299_980, 3_725_000])(
+    "reads the same as the waterfall for %d ms",
+    (ms) => {
+      expect(formatDuration(ms)).toBe(formatTraceDuration(ms * 1000));
+    },
+  );
 });
 
 describe("formatTimestamp", () => {

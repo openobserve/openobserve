@@ -77,11 +77,12 @@ const progressBarColorClasses: Record<NonNullable<ToastProps["variant"]>, string
 };
 
 const isHovered = ref(false);
+const isFocusWithin = ref(false);
 
 // isPaused drives the CSS progress-bar animation. It is a computed so it is
-// always derived from the two independent pause sources: hover AND page
+// always derived from its independent pause sources: hover, focus and page
 // visibility. A plain ref could fall out of sync; a computed never can.
-const isPaused = computed(() => isHovered.value || !isPageVisible.value);
+const isPaused = computed(() => isHovered.value || isFocusWithin.value || !isPageVisible.value);
 
 function onMouseEnter() {
   isHovered.value = true;
@@ -90,6 +91,22 @@ function onMouseEnter() {
 
 function onMouseLeave() {
   isHovered.value = false;
+  resumeIfIdle();
+}
+
+function onFocusin() {
+  isFocusWithin.value = true;
+  pauseTimer(props.id);
+}
+
+function onFocusout(event: FocusEvent) {
+  if ((event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) return;
+  isFocusWithin.value = false;
+  resumeIfIdle();
+}
+
+function resumeIfIdle() {
+  if (isHovered.value || isFocusWithin.value) return;
   // Only resume if the page is actually visible right now; if the user somehow
   // triggered mouseleave while the tab was backgrounded (unlikely but safe),
   // we must not restart the timer.
@@ -190,6 +207,8 @@ onUnmounted(() => {
     :data-test-message="message"
     @mouseenter="onMouseEnter"
     @mouseleave="onMouseLeave"
+    @focusin="onFocusin"
+    @focusout="onFocusout"
     @update:open="(val) => emit('openChange', val)"
   >
     <!-- Count badge — outside the clipped inner shell so it is never cut off -->
@@ -249,7 +268,7 @@ onUnmounted(() => {
         <div :class="['flex flex-wrap items-start gap-x-3 gap-y-1.5', title ? 'mt-1' : '']">
           <ToastDescription
             :class="[
-              'text-sm leading-snug break-words whitespace-pre-line',
+              'min-w-0 text-sm leading-snug break-words whitespace-pre-line',
               title ? 'text-toast-fg-secondary' : 'text-toast-fg',
               fullMessageOpen ? 'sr-only' : '',
             ]"

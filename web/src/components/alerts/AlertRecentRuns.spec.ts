@@ -8,6 +8,12 @@ import AlertRecentRuns from "./AlertRecentRuns.vue";
 
 const push = vi.fn();
 const getHistory = vi.fn();
+const access = vi.hoisted(() => ({ loaded: { value: true }, canEnter: { value: false } }));
+
+vi.mock("@/composables/security/useSecurityAccess", () => ({ useSecurityAccess: () => access }));
+vi.mock("vuex", () => ({
+  useStore: () => ({ state: { selectedOrganization: { identifier: "default" } } }),
+}));
 
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/composables/query", () => ({ useOrgId: () => computed(() => "default") }));
@@ -27,6 +33,44 @@ describe("AlertRecentRuns", () => {
   beforeEach(() => {
     push.mockReset();
     getHistory.mockReset();
+    access.canEnter.value = false;
+  });
+
+  it("reads a Security detection's runs from Security, so a healthy one is not flagged", async () => {
+    access.canEnter.value = true;
+    getHistory.mockResolvedValue({ hits: [{ timestamp: at(9, 10), status: "normal" }] });
+    const wrapper = mount(AlertRecentRuns, {
+      props: { alertId: "d1", expectedEveryMinutes: 1, isSiem: true },
+    });
+    await flushPromises();
+    expect(getHistory.mock.calls[0][0]).toMatchObject({ alert_id: "d1", siem: true });
+    expect(wrapper.findAll('[data-test="add-alert-recent-run"]')).toHaveLength(1);
+    expect(wrapper.find('[data-test="add-alert-recent-runs-empty"]').exists()).toBe(false);
+  });
+
+  it("points a viewer without Security read to Security instead of warning of missed checks", async () => {
+    const wrapper = mount(AlertRecentRuns, {
+      props: { alertId: "d1", expectedEveryMinutes: 1, isSiem: true },
+    });
+    await flushPromises();
+    expect(getHistory).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-test="add-alert-recent-runs-empty"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="alert-siem-runs-note"]').text()).toContain(
+      "Runs for Security detections are in Security.",
+    );
+    await wrapper.find('[data-test="alert-siem-runs-note-open"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      path: "/security/detections",
+      query: { org_identifier: "default", detection: "d1" },
+    });
+  });
+
+  it("asks an ordinary alert's runs without the SIEM flag", async () => {
+    access.canEnter.value = true;
+    getHistory.mockResolvedValue({ hits: [] });
+    mount(AlertRecentRuns, { props: { alertId: "a1" } });
+    await flushPromises();
+    expect(getHistory.mock.calls[0][0].siem).toBeUndefined();
   });
 
   it("lists the newest runs first with their time and recorded outcome", async () => {

@@ -318,7 +318,7 @@ const resume = () => {
 defineExpose({
   /** New alert, `n` and `Shift N`: the starter, nothing picked. */
   openStarter: () => starterRef.value?.openStarter(),
-  /** Create with AI works here, so the empty state can offer it beside the form. */
+  /** The assistant works here, so the empty state can offer it beside the form. */
   aiReady: computed(() => aiAvailability.value === "on"),
   askAssistant,
 });

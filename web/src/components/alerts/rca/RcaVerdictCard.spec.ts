@@ -193,6 +193,11 @@ describe("RcaVerdictCard", () => {
       expect(shownBanners(wrapper)).toEqual(["rca-error-banner"]);
       expect(byTest(wrapper, "rca-error-reason").text()).toBe("Agent unavailable");
       expect(byTest(wrapper, "rca-error-details").exists()).toBe(false);
+      await wrapper.setProps({ failure: "timed_out" });
+      expect(byTest(wrapper, "rca-error-reason").text()).toBe(
+        "The analysis ran out of time before it finished. Run it again to continue.",
+      );
+      await wrapper.setProps({ failure: null });
       const menu = wrapper.findAll('[role="menuitem"]');
       expect(menu.map((item) => item.attributes("data-test"))).toEqual([
         "rca-retry-build",
@@ -827,20 +832,20 @@ describe("RcaVerdictCard", () => {
       expect(steerer.emitted("tell-agent")).toHaveLength(1);
     });
 
-    it("'Connect AI Toolset' shows only when a blind spot asks for it", () => {
+    it("'Connect integration' shows only when a blind spot asks for it", () => {
       const withSpot = mountCard({
         ...PAUSED,
         summary: rcaRunSummaryLive({ blind_spots: [rcaBlindSpot()] }),
       });
       expect(byTest(withSpot, "rca-paused-connect-btn").text()).toBe(
-        `Connect ${en.brand.autobot} Toolset`,
+        `Connect ${en.brand.autobot} Integration`,
       );
 
       const without = mountCard({ ...PAUSED, summary: rcaRunSummaryLive({ blind_spots: [] }) });
       expect(byTest(without, "rca-paused-connect-btn").exists()).toBe(false);
     });
 
-    it("'Connect AI Toolset' is not offered to a member, since AI Toolsets is admin only", () => {
+    it("'Connect integration' is not offered to a member, since AI Toolsets is admin only", () => {
       storeState.zoConfig.is_org_admin = false;
       try {
         const member = mountCard({
@@ -853,7 +858,7 @@ describe("RcaVerdictCard", () => {
       }
     });
 
-    it("'Connect AI Toolset' is disabled with a lock while ai_toolsets is license-locked", async () => {
+    it("'Connect integration' is disabled with a lock while ai_toolsets is license-locked", async () => {
       storeState.zoConfig.features = { ai_toolsets: "locked" };
       try {
         // useFeatureLock is loaded by the test setup before this file's vuex mock, so it injects a real store.
