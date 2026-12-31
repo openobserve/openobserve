@@ -1189,22 +1189,33 @@ pub async fn handle_otlp_request(
 
     // batch process records through pipeline
     if !executable_pipelines.is_empty() {
-        let records = stream_pipeline_inputs.clone();
         let evaluation_tasks = crate::ingestion::spawn_llm_evaluations(
             org_id,
             &traces_stream_name,
             &executable_pipelines,
-            &records,
+            &stream_pipeline_inputs,
             in_stream_name,
         );
 
+        // `should_preserve_source` may still need the inputs when no user pipeline owns them
+        let may_preserve_source = !crate::ingestion::has_user_pipeline(&executable_pipelines);
+        let mut runs_left = executable_pipelines
+            .iter()
+            .filter(|p| !crate::ingestion::is_llm_evaluation(p))
+            .count();
         for exec_pl in executable_pipelines
             .iter()
             .filter(|p| !crate::ingestion::is_llm_evaluation(p))
         {
+            runs_left -= 1;
+            let records = if may_preserve_source || runs_left > 0 {
+                stream_pipeline_inputs.clone()
+            } else {
+                std::mem::take(&mut stream_pipeline_inputs)
+            };
             let records_count = records.len();
             match exec_pl
-                .process_batch(org_id, records.clone(), in_stream_name.map(String::from))
+                .process_batch(org_id, records, in_stream_name.map(String::from))
                 .await
             {
                 Err(e) => {
@@ -1300,9 +1311,9 @@ pub async fn handle_otlp_request(
             &executable_pipelines,
             json_data_by_stream.contains_key(&traces_stream_name),
         ) {
-            for value in &stream_pipeline_inputs {
+            for value in stream_pipeline_inputs {
                 let _ = finalize_and_buffer_trace_span(
-                    value.clone(),
+                    value,
                     org_id,
                     &user_defined_schema_map,
                     &traces_stream_name,
@@ -4316,6 +4327,83 @@ mod tests {
             }
         }
         rows
+    }
+
+    async fn trace_pipeline(
+        source: &config::meta::stream::StreamParams,
+        dest: &str,
+        kind: config::meta::pipeline::PipelineKind,
+    ) -> crate::pipeline::batch_execution::ExecutablePipeline {
+        use config::meta::{
+            pipeline::{
+                Pipeline,
+                components::{Edge, Node, NodeData, PipelineSource},
+            },
+            stream::StreamParams,
+        };
+        let node = |id: &str, stream: StreamParams| {
+            let data = NodeData::Stream(stream);
+            Node::new(id.to_string(), data, 0.0, 0.0, "input".to_string())
+        };
+        let dest_params = StreamParams::new(&source.org_id, dest, source.stream_type);
+        let pipeline = Pipeline {
+            id: dest.to_string(),
+            version: 1,
+            enabled: true,
+            org: source.org_id.to_string(),
+            name: dest.to_string(),
+            description: String::new(),
+            source: PipelineSource::Realtime(source.clone()),
+            nodes: vec![node("source", source.clone()), node("dest", dest_params)],
+            edges: vec![Edge::new("source".to_string(), "dest".to_string())],
+            kind,
+        };
+        crate::pipeline::batch_execution::ExecutablePipeline::new(&pipeline)
+            .await
+            .unwrap()
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_every_pipeline_of_a_stream_gets_all_its_spans() {
+        use config::meta::{
+            pipeline::PipelineKind::{Evaluation, User},
+            stream::{StreamParams, StreamType},
+        };
+        let org = "trace_pipelines_org";
+        // (source, the kinds of its pipelines, rows the source stream keeps)
+        let cases = [
+            ("one_user", vec![User], 0),
+            ("two_users", vec![User, User], 0),
+            ("user_and_evaluation", vec![User, Evaluation], 0),
+            ("one_evaluation", vec![Evaluation], 2),
+        ];
+        for (source, kinds, kept) in cases {
+            let params = StreamParams::new(org, source, StreamType::Traces);
+            let mut pipelines = vec![];
+            for (i, kind) in kinds.iter().enumerate() {
+                pipelines
+                    .push(trace_pipeline(&params, &format!("{source}_{i}"), kind.clone()).await);
+            }
+            crate::cache::STREAM_EXECUTABLE_PIPELINES
+                .write()
+                .await
+                .insert(params.clone(), pipelines);
+            let request = identity_request(vec![(kvs(&[]), vec![(vec![], 1), (vec![], 2)])]);
+            let status = ingest_identity(org, source, request).await;
+            crate::cache::STREAM_EXECUTABLE_PIPELINES
+                .write()
+                .await
+                .remove(&params);
+
+            assert_eq!(status, axum::http::StatusCode::OK, "{source}");
+            for i in 0..kinds.len() {
+                let rows = stored_rows(org, &format!("{source}_{i}")).await;
+                assert_eq!(rows.len(), 2, "{source} pipeline {i}");
+            }
+            assert_eq!(stored_rows(org, source).await.len(), kept, "{source}");
+        }
     }
 
     #[cfg(feature = "enterprise")]

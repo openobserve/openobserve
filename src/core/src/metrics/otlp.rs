@@ -511,19 +511,18 @@ pub async fn handle_otlp_request(
                         ),
                     };
 
-                    if local_metric_name != metric_name {
-                        // a histogram or exemplar stream is longer than the metric it comes from
-                        if let Some(violation) =
-                            stream_key_checks.violation(org_id, &local_metric_name)
-                        {
-                            if exemplars_stream.is_none() {
-                                partial_success.rejected_data_points += 1;
-                            }
-                            partial_success.error_message = violation.to_string();
-                            continue;
+                    // a histogram or exemplar stream is longer than the metric it comes from
+                    if let Some(violation) = stream_key_checks.violation(org_id, &local_metric_name)
+                    {
+                        if exemplars_stream.is_none() {
+                            partial_success.rejected_data_points += 1;
                         }
+                        partial_success.error_message = violation.to_string();
+                        continue;
+                    }
 
-                        // check for schema
+                    // exemplars and points with a `__name__` attribute go to other streams
+                    if !stream_partitioning_map.contains_key(&local_metric_name) {
                         stream_schema_exists(
                             org_id,
                             &local_metric_name,
@@ -4736,6 +4735,60 @@ mod tests {
             )
             .await
         );
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_otlp_name_attribute_uses_the_target_streams_partition_keys() {
+        infra::db::create_table().await.unwrap();
+        let (org, target) = ("test_org_id", "test_otlp_name_attribute_target");
+        let settings = config::meta::stream::StreamSettings {
+            partition_keys: vec![StreamPartition::new("host")],
+            ..Default::default()
+        };
+        let settings = json::to_string(&settings).unwrap();
+        infra::schema::update_setting(
+            org,
+            target,
+            StreamType::Metrics,
+            HashMap::from([("settings".to_string(), settings)]),
+        )
+        .await
+        .unwrap();
+        let now = Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        let point = NumberDataPoint {
+            attributes: vec![string_attr(NAME_LABEL, target), string_attr("host", "a")],
+            ..timed_point(now, &[])
+        };
+        let data = Data::Gauge(Gauge {
+            data_points: vec![point],
+        });
+        let resp = otlp_proto(
+            org,
+            one_metric_request("test_otlp_name_attribute_source", data)
+                .encode_to_vec()
+                .into(),
+            IngestUser::from_user_email("a@a.com"),
+        )
+        .await;
+        assert_eq!(resp.status(), http::StatusCode::OK);
+
+        // a host filter only skips rows that were stored under a host partition
+        for (host, stored) in [("a", 1), ("b", 0)] {
+            let filter = [("host".to_string(), vec![host.to_string()])];
+            let (_, batches) = ingester::read_from_memtable(
+                org,
+                StreamType::Metrics.as_str(),
+                target,
+                None,
+                &filter,
+            )
+            .await
+            .unwrap();
+            let entries = batches.iter().map(|(_, entries)| entries.len());
+            assert_eq!(entries.sum::<usize>(), stored, "host={host}");
+        }
     }
 
     // cloud builds reject the unknown test org at the trial check
