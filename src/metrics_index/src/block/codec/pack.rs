@@ -228,7 +228,8 @@ mod tests {
                     let mut out = Vec::new();
                     put_sparse(values.iter().copied(), &mut out);
                     let used = out.len();
-                    // bytes after the chunk must not leak into its last values
+                    // Neither the bytes after the data nor, past 64 values, the previous chunk
+                    // left in the buffer may change the result.
                     for trailing in [0, 1, 15, 16] {
                         out.resize(used + trailing, 0xff);
                         let mut pos = 0;
