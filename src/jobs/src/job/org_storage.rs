@@ -19,6 +19,7 @@ use config::meta::self_reporting::error::{ErrorData, ErrorSource, OrgStorageErro
 
 const CHECK_JOB_INTERVAL_MIN: u64 = 30;
 const RECOVER_INTERVAL_SECS: u64 = 60;
+const VALIDATION_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 pub(super) async fn run<F>(load: impl Fn() -> F)
 where
@@ -69,8 +70,6 @@ async fn test_storage_validity() {
         tokio::time::interval(tokio::time::Duration::from_mins(CHECK_JOB_INTERVAL_MIN));
 
     log::info!("starting storage test job");
-    // Startup probes each client before enabling writes.
-    interval.tick().await;
     loop {
         interval.tick().await;
         let mut providers = match infra::table::org_storage_providers::list_all_rows().await {
@@ -92,19 +91,22 @@ async fn test_storage_validity() {
                 "checking storage provider validity for org {}",
                 provider.org_id
             );
-            let result = openobserve_org_storage::validate_provider(&provider).await;
-            openobserve_org_storage::set_provider_validity(&provider, result.is_ok()).await;
-            if let Err(e) = result {
-                log::error!(
-                    "error when validating provider for org {}: {e}",
-                    provider.org_id
-                );
+            if let Err(e) = super::retry_with_backoff(
+                &format!("validate storage for org {}", provider.org_id),
+                3,
+                VALIDATION_RETRY_DELAY,
+                VALIDATION_RETRY_DELAY,
+                || openobserve_org_storage::validate_provider(&provider),
+            )
+            .await
+            {
+                openobserve_org_storage::mark_provider_unavailable(&provider).await;
                 usage_reporting::publish_error(ErrorData {
                     _timestamp: chrono::Utc::now().timestamp_micros(),
                     stream_params: Default::default(),
                     error_source: ErrorSource::OrgStorage(OrgStorageError {
                         org_id: provider.org_id.clone(),
-                        error: e.to_string(),
+                        error: format!("{e:#}"),
                     }),
                 })
                 .await;

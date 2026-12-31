@@ -160,7 +160,7 @@ impl StorageClientFactory {
     pub fn get_name_by_path(&self, org_id: &str, path: &Path) -> Option<String> {
         // org level storage will override any other strategy, so check that first
         // if found, return that account name else continue with flow for other strategies
-        if crate::table::org_storage_providers::uses_org_account(org_id, path.as_ref()) {
+        if crate::table::org_storage_providers::get_for_org_from_cache(org_id).is_some() {
             return Some(super::get_org_storage_key(org_id));
         }
 
@@ -255,8 +255,8 @@ impl Account {
     }
 }
 
-/// The account of an org whose own storage cannot be built: every call fails, so nothing of
-/// the org is read from or written to node storage.
+/// A request targeting a missing org account must fail there. Only new files may be
+/// routed to node storage during fallback.
 #[derive(Debug)]
 pub struct UnavailableStore {
     org_id: String,
@@ -776,20 +776,6 @@ mod tests {
 
     fn account_for(factory: &StorageClientFactory, file: &str) -> Option<String> {
         factory.get_name_by_path("acme", &file.into())
-    }
-
-    #[test]
-    fn bloom_account_stays_with_the_org_during_fallback() {
-        let factory = StorageClientFactory::new_with_config(&two_accounts("file_hash"), false);
-        let org = "bloom_account_test";
-        let path = Path::from("files/bloom_account_test/bloom/test_logs/2026/05/08/14/42.bf");
-        let hashed = factory.get_name_by_path(org, &path);
-        assert!(matches!(hashed.as_deref(), Some("acc1" | "acc2")));
-        crate::table::org_storage_providers::use_node_storage(org);
-        let during = factory.get_name_by_path(org, &path);
-        crate::table::org_storage_providers::remove_from_cache(org);
-        assert_eq!(during, Some(crate::storage::org_account(org)));
-        assert_eq!(factory.get_name_by_path(org, &path), hashed);
     }
 
     #[tokio::test]

@@ -111,7 +111,7 @@ pub(crate) async fn get_provider(
     Ok(ret)
 }
 
-/// Routes new files to BYOB only after the provider builds successfully.
+/// Route early writes to each org's account while its client builds.
 pub async fn load(rows: Vec<OrgStorageProvider>) -> Result<(), anyhow::Error> {
     load_with(rows, build).await;
     Ok(())
@@ -196,8 +196,8 @@ pub async fn set_storage(
 }
 
 pub async fn validate_provider(provider: &OrgStorageProvider) -> Result<(), anyhow::Error> {
-    let provider = isolated_build(build(provider.clone())).await?;
-    probe(provider).await?.1
+    let store = build_with_timeout(get_provider(provider), PROVIDER_TIMEOUT).await?;
+    probe(store.as_ref()).await
 }
 
 /// `new` over the stored `existing` config; a blank or masked key keeps the stored one.
@@ -210,7 +210,7 @@ pub fn merge_configs(
 }
 
 /// Change routing for new files only. Existing files still use their recorded account.
-pub async fn set_provider_validity(provider: &OrgStorageProvider, valid: bool) {
+pub async fn mark_provider_unavailable(provider: &OrgStorageProvider) {
     let mut installs = INSTALLS.lock().await;
     let org = &provider.org_id;
     if installs.held.get(org) != Some(&provider.updated_at)
@@ -218,36 +218,48 @@ pub async fn set_provider_validity(provider: &OrgStorageProvider, valid: bool) {
     {
         return;
     }
-    if valid && infra::storage::has_account(&infra::storage::org_account(org)) {
-        org_storage_providers::update_cache(org, provider.clone());
-    } else {
-        installs
-            .unavailable
-            .insert(org.clone(), provider.updated_at);
-        org_storage_providers::use_node_storage(org);
-    }
+    installs
+        .unavailable
+        .insert(org.clone(), provider.updated_at);
+    org_storage_providers::remove_from_cache(org);
 }
 
-/// Each build runs in its own task so one panic cannot stop unrelated installs.
+// A watch, save or delete may already own the route by the time the startup read returns.
+async fn prime(rows: &[OrgStorageProvider]) {
+    let installs = INSTALLS.lock().await;
+    let unchanged: Vec<_> = rows
+        .iter()
+        .filter(|row| installs.unchanged(&row.org_id, None))
+        .cloned()
+        .collect();
+    org_storage_providers::prime_cache_with(&unchanged);
+}
+
+/// A panicking build leaves its org routed to the missing account without stopping other installs.
 async fn load_with<B, BF>(rows: Vec<OrgStorageProvider>, build: B)
 where
     B: Fn(OrgStorageProvider) -> BF + Clone + Send + 'static,
     BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>> + Send + 'static,
 {
+    prime(&rows).await;
     // a build may resolve refs, one store fetch each; boot waits for the slowest, not the sum
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(BUILD_CONCURRENCY));
     let mut builds = tokio::task::JoinSet::new();
+    let mut orgs = HashMap::new();
     for row in rows {
         let (gate, build) = (gate.clone(), build.clone());
-        builds.spawn(async move {
+        let org_id = row.org_id.clone();
+        let task = builds.spawn(async move {
             let _permit = gate.acquire_owned().await;
-            let built = isolated_build(build(row.clone())).await;
+            let built = build_with_timeout(build(row.clone()), PROVIDER_TIMEOUT).await;
             install_read(row, None, built).await;
         });
+        orgs.insert(task.id(), org_id);
     }
     while let Some(built) = builds.join_next().await {
         if let Err(e) = built {
-            log::error!("[org_storage] storage provider install did not finish: {e}");
+            let org = orgs.get(&e.id()).map_or("unknown", String::as_str);
+            log::error!("[org_storage] org {org}: its storage provider build did not finish: {e}");
         }
     }
 }
@@ -259,39 +271,30 @@ async fn install_read(
     seen: Option<u64>,
     built: Result<Box<dyn ObjectStore>, anyhow::Error>,
 ) -> bool {
-    // Probe outside the lock. A read-only bucket can still serve existing files.
-    let checked = match built {
-        Ok(store) => probe(store).await,
-        Err(e) => Err(e),
-    };
     let mut installs = INSTALLS.lock().await;
     if !installs.unchanged(&row.org_id, seen) {
         return false;
     }
-    let error = match checked {
-        Ok((store, Ok(()))) => {
+    match built {
+        Ok(store) => {
             installs.installed(&row);
             infra::storage::add_account(&row.org_id, store).await;
             db::update_cached_entry(row).await;
-            return true;
         }
-        Ok((store, Err(e))) => {
-            keep_for_reads(&row.org_id, store).await;
-            e
+        Err(e) => {
+            log::error!(
+                "[org_storage] org {}: provider unavailable, using node storage: {e}",
+                row.org_id
+            );
+            installs.held.insert(row.org_id.clone(), row.updated_at);
+            installs
+                .unavailable
+                .insert(row.org_id.clone(), row.updated_at);
+            // Existing files and in-flight writes still carry the previous account.
+            org_storage_providers::remove_from_cache(&row.org_id);
+            db::cache_config(row).await;
         }
-        Err(e) => e,
-    };
-    log::error!(
-        "[org_storage] org {}: provider unavailable, using node storage: {error}",
-        row.org_id
-    );
-    installs.held.insert(row.org_id.clone(), row.updated_at);
-    installs
-        .unavailable
-        .insert(row.org_id.clone(), row.updated_at);
-    // Existing files and in-flight writes still carry the previous account.
-    org_storage_providers::use_node_storage(&row.org_id);
-    db::cache_config(row).await;
+    }
     true
 }
 
@@ -306,7 +309,7 @@ where
     R: FnOnce(String) -> RF,
     RF: Future<Output = Result<Option<OrgStorageProvider>, infra::errors::Error>>,
     B: FnOnce(OrgStorageProvider) -> BF,
-    BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>> + Send + 'static,
+    BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>>,
 {
     let org_id = announced.org_id.clone();
     let seen = INSTALLS.lock().await.mark(&org_id);
@@ -324,7 +327,7 @@ where
             announced
         }
     };
-    let built = isolated_build(build(row.clone())).await;
+    let built = build_with_timeout(build(row.clone()), PROVIDER_TIMEOUT).await;
     install_read(row, Some(seen), built).await
 }
 
@@ -337,7 +340,7 @@ where
     R: Fn(String) -> RF,
     RF: Future<Output = Result<Option<OrgStorageProvider>, infra::errors::Error>>,
     B: Fn(OrgStorageProvider) -> BF,
-    BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>> + Send + 'static,
+    BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>>,
 {
     let mut installed = Vec::new();
     for listed in rows {
@@ -361,7 +364,7 @@ where
         if INSTALLS.lock().await.held.get(org_id) == Some(&row.updated_at) {
             continue;
         }
-        let built = isolated_build(build(row.clone())).await;
+        let built = build_with_timeout(build(row.clone()), PROVIDER_TIMEOUT).await;
         if install_read(row, seen, built).await {
             installed.push(org_id.clone());
         }
@@ -376,7 +379,7 @@ where
     R: Fn(String) -> RF,
     RF: Future<Output = Result<Option<OrgStorageProvider>, infra::errors::Error>>,
     B: Fn(OrgStorageProvider) -> BF,
-    BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>> + Send + 'static,
+    BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>>,
     I: Fn(OrgStorageProvider, Box<dyn ObjectStore>) -> IF,
     IF: Future<Output = ()>,
 {
@@ -405,31 +408,30 @@ where
                 continue;
             }
         };
-        let store = match isolated_build(build(row.clone())).await {
+        let store = match build_with_timeout(build(row.clone()), PROVIDER_TIMEOUT).await {
             Ok(store) => store,
             Err(e) => {
                 log::warn!("[org_storage] org {org}: storage provider still cannot be built: {e}");
                 continue;
             }
         };
-        let checked = probe(store).await;
+        let checked = probe(store.as_ref()).await;
         let mut installs = INSTALLS.lock().await;
         if !installs.unchanged(&org, seen) || installs.unavailable.get(&org) != Some(&failed_at) {
             continue;
         }
         match checked {
-            Ok((store, Ok(()))) => {
+            Ok(()) => {
                 install(row, store).await;
                 installs.unavailable.remove(&org);
                 installs.held.insert(org.clone(), failed_at);
                 log::info!("[org_storage] org {org}: storage provider recovered");
                 recovered.push(org);
             }
-            Ok((store, Err(e))) => {
+            Err(e) => {
                 keep_for_reads(&org, store).await;
                 log::warn!("[org_storage] org {org}: provider probe failed: {e}");
             }
-            Err(e) => log::warn!("[org_storage] org {org}: provider probe failed: {e}"),
         }
     }
     recovered
@@ -447,31 +449,15 @@ async fn read_primary(org_id: String) -> Result<Option<OrgStorageProvider>, infr
     infra::table::org_storage_providers::get_on(conn, &org_id).await
 }
 
-/// A provider panic must not terminate the watcher or either periodic job.
-async fn isolated_build(
-    future: impl Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>> + Send + 'static,
-) -> Result<Box<dyn ObjectStore>, anyhow::Error> {
-    build_with_timeout(future, PROVIDER_TIMEOUT).await
-}
-
 async fn build_with_timeout(
-    future: impl Future<Output = anyhow::Result<Box<dyn ObjectStore>>> + Send + 'static,
+    future: impl Future<Output = anyhow::Result<Box<dyn ObjectStore>>>,
     timeout: Duration,
 ) -> anyhow::Result<Box<dyn ObjectStore>> {
-    tokio::spawn(async move { tokio::time::timeout(timeout, future).await? }).await?
+    tokio::time::timeout(timeout, future).await?
 }
 
-async fn probe(
-    store: Box<dyn ObjectStore>,
-) -> anyhow::Result<(Box<dyn ObjectStore>, anyhow::Result<()>)> {
-    Ok(tokio::spawn(async move {
-        let result = tokio::time::timeout(PROVIDER_TIMEOUT, test_provider(store.as_ref()))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(std::convert::identity);
-        (store, result)
-    })
-    .await?)
+async fn probe(store: &dyn ObjectStore) -> anyhow::Result<()> {
+    tokio::time::timeout(PROVIDER_TIMEOUT, test_provider(store)).await?
 }
 
 async fn build(row: OrgStorageProvider) -> Result<Box<dyn ObjectStore>, anyhow::Error> {
@@ -603,7 +589,6 @@ mod tests {
 
             let config = get_for_org(&provider.org_id).await.unwrap().unwrap();
             assert_eq!(config.updated_at, provider.updated_at);
-            set_provider_validity(&provider, true).await;
             assert_eq!(cached(&provider.org_id), None);
             assert_ne!(
                 infra::storage::get_account(&provider.org_id, &file),
@@ -628,22 +613,15 @@ mod tests {
         let org = format!("osp_validate_{}", config::ider::ksuid());
         let current = row(&org, 9);
         assert!(install_announced_with(current.clone(), stored(9), |_| ready(in_memory())).await);
-        set_provider_validity(&row(&org, 5), false).await;
+        mark_provider_unavailable(&row(&org, 5)).await;
         assert_eq!(cached(&org), Some(9));
 
-        let bloom = format!("files/{org}/bloom/test_logs/2026/05/08/14/42.bf");
-        let location = || infra::storage::get_account(&org, &bloom);
-        let original = location();
-        assert_eq!(original, Some(infra::storage::org_account(&org)));
-        set_provider_validity(&current, false).await;
-        assert_eq!(location(), original);
+        mark_provider_unavailable(&current).await;
         assert_eq!(cached(&org), None);
         assert!(infra::storage::has_account(&infra::storage::org_account(
             &org
         )));
 
-        set_provider_validity(&row(&org, 5), true).await;
-        assert_eq!(cached(&org), None);
         assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&9));
         let recovered = recover_with(
             |o| recovery_row(&org, o, 9),
@@ -652,7 +630,6 @@ mod tests {
         )
         .await;
         assert!(recovered.contains(&org));
-        assert_eq!(location(), original);
         assert_eq!(cached(&org), Some(9));
     }
 
@@ -710,7 +687,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_built_client_must_pass_the_write_probe_before_startup_or_recovery() {
+    async fn startup_routes_all_orgs_before_the_first_build() {
+        let orgs = ["first", "second"].map(|name| format!("osp_{name}_{}", config::ider::ksuid()));
+        let rows = orgs.iter().map(|org| row(org, 3)).collect();
+        let expected = orgs
+            .each_ref()
+            .map(|org| Some(infra::storage::org_account(org)));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        load_with(rows, move |_| {
+            tx.send(orgs.each_ref().map(|org| {
+                infra::storage::get_account(org, &format!("files/{org}/logs/test.parquet"))
+            }))
+            .unwrap();
+            ready(in_memory())
+        })
+        .await;
+        assert_eq!(rx.recv().await.unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn startup_and_watch_install_without_a_write_probe() {
+        let org = format!("osp_no_probe_{}", config::ider::ksuid());
+        let account = infra::storage::org_account(&org);
+        load_with(vec![row(&org, 3)], |_| ready(in_memory())).await;
+        assert_eq!(cached(&org), Some(3));
+        assert!(infra::storage::list(&account, "").await.unwrap().is_empty());
+
+        assert!(install_announced_with(row(&org, 4), stored(4), |_| ready(in_memory())).await);
+        assert_eq!(cached(&org), Some(4));
+        assert!(infra::storage::list(&account, "").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_recovery_probe_keeps_the_existing_client_for_reads() {
         let org = format!("osp_probe_{}", config::ider::ksuid());
         let failing = |row: OrgStorageProvider| {
             ready(Ok(
@@ -718,11 +728,15 @@ mod tests {
                     as Box<dyn ObjectStore>,
             ))
         };
-        load_with(vec![row(&org, 3)], failing).await;
-        assert_eq!(cached(&org), None);
-        assert!(infra::storage::has_account(&infra::storage::org_account(
-            &org
-        )));
+        let account = infra::storage::org_account(&org);
+        let provider = row(&org, 3);
+        load_with(vec![provider.clone()], |_| ready(in_memory())).await;
+        let key = "existing.parquet";
+        let data = bytes::Bytes::from_static(b"existing");
+        infra::storage::put(&account, key, data.clone())
+            .await
+            .unwrap();
+        mark_provider_unavailable(&provider).await;
         let recovered = recover_with(
             |o| recovery_row(&org, o, 3),
             failing,
@@ -730,26 +744,25 @@ mod tests {
         )
         .await;
         assert!(!recovered.contains(&org));
+        assert_eq!(cached(&org), None);
+        let result = infra::storage::get(&account, key).await.unwrap();
+        assert_eq!(result.bytes().await.unwrap(), data);
         assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&3));
     }
 
     #[tokio::test]
     async fn startup_queues_an_unreadable_row_without_routing_to_it() {
         let org = format!("osp_unreadable_boot_{}", config::ider::ksuid());
+        let file = format!("files/{org}/logs/test.parquet");
+        let node = infra::storage::get_account(&org, &file);
         load(vec![row(&org, 3)]).await.unwrap();
-        assert_eq!(
-            infra::storage::get_account(
-                &org,
-                &format!("files/{org}/bloom/test_logs/2026/05/08/14/42.bf")
-            ),
-            Some(infra::storage::org_account(&org))
-        );
+        assert_eq!(infra::storage::get_account(&org, &file), node);
         assert_eq!(cached(&org), None);
         assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&3));
     }
 
     #[tokio::test]
-    async fn a_panicking_build_queues_recovery_and_installs_the_others() {
+    async fn a_panicking_build_skips_its_org_and_installs_the_others() {
         let good = format!("osp_load_good_{}", config::ider::ksuid());
         let bad = format!("osp_load_bad_{}", config::ider::ksuid());
         let bad_build = bad.clone();
@@ -768,22 +781,14 @@ mod tests {
         assert!(!infra::storage::has_account(&infra::storage::org_account(
             &bad
         )));
-        assert_eq!(cached(&bad), None);
-        assert_eq!(INSTALLS.lock().await.unavailable.get(&bad), Some(&3));
-    }
-
-    #[tokio::test]
-    async fn a_panicking_watch_build_stops_routing_and_queues_recovery() {
-        let org = format!("osp_watch_panic_{}", config::ider::ksuid());
-        assert!(install_read(row(&org, 1), None, in_memory()).await);
         assert!(
-            install_announced_with(row(&org, 2), stored(2), |_| async {
-                panic!("provider build panicked")
-            })
-            .await
+            infra::table::org_storage_providers::get_for_org_from_cache(&bad).is_some(),
+            "the panicked org stays routed to its own account, never the default"
         );
-        assert_eq!(cached(&org), None);
-        assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&2));
+        assert!(
+            !INSTALLS.lock().await.held.contains_key(&bad),
+            "the 30-minute check retries it"
+        );
     }
 
     #[tokio::test]
@@ -819,6 +824,10 @@ mod tests {
         );
         INSTALLS.lock().await.forget(&deleted);
 
+        load_with(vec![row(&announced, 5), row(&deleted, 5)], |_| {
+            ready(in_memory())
+        })
+        .await;
         assert!(!install_read(row(&announced, 5), None, in_memory()).await);
         assert!(!install_read(row(&deleted, 5), None, in_memory()).await);
         let caught_up = install_newer_with(

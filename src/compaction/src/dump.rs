@@ -1884,7 +1884,7 @@ mod tests {
         let org = format!("dump_rewrite_{}", config::ider::generate());
         let account = infra::storage::org_account(&org);
         infra::storage::add_account(&org, Box::new(object_store::memory::InMemory::new())).await;
-        infra::table::org_storage_providers::use_node_storage(&org);
+        infra::table::org_storage_providers::remove_from_cache(&org);
         let source = FileKey::new(
             1,
             account.clone(),

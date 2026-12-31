@@ -40,7 +40,6 @@ const DECRYPT_CONCURRENCY: usize = 16;
 // we cannot use service level cache in infra, and we have a 'if-storage-set' check on a hot path
 // which means we cannot hit the db for non-existing orgs.
 // hence we must also set up a cache here and take care of properly invalidating it in service layer
-// A present entry with no active provider keeps the org's bloom location during fallback.
 static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
@@ -275,20 +274,7 @@ pub async fn exists_for_org(org_id: &str) -> Result<bool, errors::Error> {
 
 pub fn get_for_org_from_cache(org_id: &str) -> Option<OrgStorageProvider> {
     let cache = CACHE.read().unwrap();
-    cache.get(org_id).cloned().flatten()
-}
-
-pub(crate) fn uses_org_account(org_id: &str, path: &str) -> bool {
-    // Bloom versions carry no account. Their reads and deletes must follow the original placement.
-    CACHE
-        .read()
-        .unwrap()
-        .get(org_id)
-        .is_some_and(|provider| provider.is_some() || path.ends_with(".bf"))
-}
-
-pub fn use_node_storage(org_id: &str) {
-    CACHE.write().unwrap().insert(org_id.to_string(), None);
+    cache.get(org_id).and_then(|v| v.clone())
 }
 
 pub fn update_cache(org_id: &str, provider_info: OrgStorageProvider) {
@@ -296,7 +282,6 @@ pub fn update_cache(org_id: &str, provider_info: OrgStorageProvider) {
     cache.insert(org_id.to_string(), Some(provider_info));
 }
 
-/// Deletion also removes the location used for bloom files.
 pub fn remove_from_cache(org_id: &str) {
     let mut cache = CACHE.write().unwrap();
     cache.remove(org_id);
@@ -337,12 +322,16 @@ pub async fn list_all_rows() -> Result<Vec<OrgStorageProvider>, errors::Error> {
 }
 
 pub async fn prime_cache() -> Result<(), anyhow::Error> {
-    let rows = list_all().await?;
+    prime_cache_with(&list_all_rows().await?);
+    Ok(())
+}
+
+/// Fills the cache from rows already read by [`list_all_rows`], so startup reads them once.
+pub fn prime_cache_with(rows: &[OrgStorageProvider]) {
     let mut cache = CACHE.write().unwrap();
     for row in rows {
-        cache.insert(row.org_id.clone(), Some(row));
+        cache.insert(row.org_id.clone(), Some(row.clone()));
     }
-    Ok(())
 }
 
 /// Deletes the storage provider entry for the given org.
