@@ -496,6 +496,29 @@ pub async fn handle_otlp_request(
 
                 // process data points; exemplar rows land in the metric's exemplar stream
                 let exemplars_stream = exemplars_stream_name(&metric_name);
+                if !exemplars.is_empty()
+                    && stream_key_checks
+                        .violation(org_id, &exemplars_stream)
+                        .is_none()
+                {
+                    stream_schema_exists(
+                        org_id,
+                        &exemplars_stream,
+                        StreamType::Metrics,
+                        &mut metric_schema_map,
+                    )
+                    .await;
+                    load_stream_lookups(
+                        org_id,
+                        &exemplars_stream,
+                        &mut stream_partitioning_map,
+                        &mut stream_alerts_map,
+                        &mut user_defined_schema_map,
+                        &mut streams_need_original_map,
+                        &mut streams_need_all_values_map,
+                    )
+                    .await;
+                }
                 let routed = records.into_iter().map(|rec| (rec, None)).chain(
                     exemplars
                         .into_iter()
@@ -511,36 +534,14 @@ pub async fn handle_otlp_request(
                         ),
                     };
 
-                    if local_metric_name != metric_name {
-                        // a histogram or exemplar stream is longer than the metric it comes from
-                        if let Some(violation) =
-                            stream_key_checks.violation(org_id, &local_metric_name)
-                        {
-                            if exemplars_stream.is_none() {
-                                partial_success.rejected_data_points += 1;
-                            }
-                            partial_success.error_message = violation.to_string();
-                            continue;
+                    // a histogram or exemplar stream is longer than the metric it comes from
+                    if let Some(violation) = stream_key_checks.violation(org_id, &local_metric_name)
+                    {
+                        if exemplars_stream.is_none() {
+                            partial_success.rejected_data_points += 1;
                         }
-
-                        // check for schema
-                        stream_schema_exists(
-                            org_id,
-                            &local_metric_name,
-                            StreamType::Metrics,
-                            &mut metric_schema_map,
-                        )
-                        .await;
-                        load_stream_lookups(
-                            org_id,
-                            &local_metric_name,
-                            &mut stream_partitioning_map,
-                            &mut stream_alerts_map,
-                            &mut user_defined_schema_map,
-                            &mut streams_need_original_map,
-                            &mut streams_need_all_values_map,
-                        )
-                        .await;
+                        partial_success.error_message = violation.to_string();
+                        continue;
                     }
 
                     // get stream pipeline -- for the stream this record actually lands in, which
