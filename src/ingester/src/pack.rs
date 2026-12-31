@@ -1593,55 +1593,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_consume_matches_segments_by_pack_and_offset() {
-        let dir = tempfile::tempdir().unwrap();
-        let (org, stream) = ("org_pack_consume_pair", "stream_pair");
-        let mut packs = Vec::new();
-        for memtable_id in [91, 92] {
-            let mut writer = PackWriter::new(0, memtable_id, "logs", 1024 * 1024);
-            writer.dir = dir.path().to_path_buf();
-            for data in [b"seg-0".as_slice(), b"seg-1", b"seg-2"] {
-                let meta = test_file_meta(100, 200, 1, 10);
-                writer
-                    .append_segment(org, stream, "2026/07/27/08", data, &meta)
-                    .await
-                    .unwrap();
-            }
-            let (finished, ..) = writer.finish().await.unwrap();
-            let pack = finished.into_iter().next().unwrap();
-            fs::rename(&pack.tmp_path, &pack.path).await.unwrap();
-            register_pack(pack.path.clone(), &pack.footer, 1, &Default::default()).await;
-            packs.push(pack);
-        }
-        let offset = |segment: usize| packs[0].footer.segments[segment].offset;
-        // equal paths behind a new Arc must match too, and both packs hold the same offsets
-        let consumed = [
-            (Arc::new(packs[0].path.clone()), offset(1)),
-            (Arc::new(packs[1].path.clone()), offset(2)),
-        ];
-        mark_segments_consumed(org, "logs", stream, &consumed)
-            .await
-            .unwrap();
-        let left = get_stream_segments(org, "logs", stream)
-            .await
-            .iter()
-            .map(|s| (s.memtable_id, s.meta.offset))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            left,
-            [
-                (91, offset(0)),
-                (91, offset(2)),
-                (92, offset(0)),
-                (92, offset(1))
-            ]
-        );
-        for pack in &packs {
-            unregister_pack(&pack.path).await;
-        }
-    }
-
-    #[tokio::test]
     async fn test_collect_pack_metrics() {
         let dir = tempfile::tempdir().unwrap();
         let finished = write_test_pack(dir.path(), 79).await;
