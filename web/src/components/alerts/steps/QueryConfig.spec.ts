@@ -3062,6 +3062,27 @@ describe("QueryConfig.vue", () => {
       expect(shown).toEqual(unit ? [unit, unit] : []);
     });
 
+    it.each([
+      ["_bucket", ""],
+      ["_count", ""],
+      ["_sum", "s"],
+    ])("a histogram's %s shows its unit only where it measures one", async (suffix, unit) => {
+      const query = `latency${suffix}`;
+      streamFixtures[query] = {
+        schema: [{ name: "value" }],
+        metrics_meta: {
+          metric_type: "Histogram",
+          metric_family_name: "latency",
+          help: "Request latency.",
+          unit: "s",
+        },
+      };
+      remount({ ...promqlProps(query), streamName: query }, metricPromqlForm(query));
+      await flushPromises();
+      const shown = host.findAll('[data-test="alert-threshold-unit"]').map((el) => el.text());
+      expect(shown).toEqual(unit ? [unit, unit] : []);
+    });
+
     it("a percent typed against 0-1 values offers the ratio in place, and one click sets it", async () => {
       streamFixtures.node_cpu_seconds_total = { schema: [{ name: "value" }] };
       const query = "1 - avg(rate(node_cpu_seconds_total{mode='idle'}[5m]))";

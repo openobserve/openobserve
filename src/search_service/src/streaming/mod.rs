@@ -411,13 +411,19 @@ fn add_partial_error_message(res: &mut Response) {
 
 #[cfg(test)]
 mod tests {
-    use std::{sync::Arc, time::Instant};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
+    use arrow_schema::{DataType, Field, Schema};
     use config::meta::{
+        cluster::{Node, NodeStatus, Role},
         search::{Request, Response, StreamResponses},
         sql::OrderBy,
         stream::StreamType,
     };
+    use serde_json::json;
     use tokio::sync::mpsc;
     use tracing::Instrument;
     use tracing_subscriber::Registry;
@@ -428,7 +434,9 @@ mod tests {
         add_partial_error_message, apply_range_warning, apply_row_cap, stream_search,
     };
     use crate::{
+        cache::rows::RowsCacheKey,
         datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState,
+        input::CacheMode,
         partition::{
             aggregate::StreamingAggsRun,
             by_time::{RowsPartition, RowsSource},
@@ -638,6 +646,77 @@ mod tests {
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
         assert!(tracing::Span::current().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_out_of_range_timeout_emits_no_rows_and_keeps_the_cache() {
+        const ORG: &str = "bad_timeout_org";
+        const CELL: [i64; 2] = [1_700_000_100_000_000, 1_700_000_400_000_000];
+        infra::db_init().await.unwrap();
+        infra::cluster::add_node_to_cache(Node {
+            role: vec![Role::Querier],
+            status: NodeStatus::Online,
+            cpu_num: 1,
+            ..Default::default()
+        })
+        .await;
+        let schema = Schema::new(vec![Field::new("_timestamp", DataType::Int64, false)]);
+        infra::schema::merge(ORG, "logs", StreamType::Logs, &schema, Some(CELL[0]))
+            .await
+            .unwrap();
+        let input = |cache, timeout| {
+            let sql = "SELECT * FROM logs ORDER BY _timestamp DESC";
+            let req = Request::new(sql, CELL[0], CELL[1])
+                .with_size(1)
+                .with_timeout(timeout);
+            SearchInput::new("t", ORG, StreamType::Logs, req).with_cache(cache)
+        };
+
+        let mut cached = input(CacheMode::Use, 0);
+        let sql = ResolvedSearch::resolve(&mut cached).await.unwrap().sql;
+        let key = RowsCacheKey::lookup(&sql, true, &cached, CELL[1] - CELL[0]);
+        let (key, _) = key.await.unwrap();
+        let row = json!({ "_timestamp": CELL[0] });
+        key.write(
+            CELL,
+            &Response {
+                hits: vec![row],
+                total: 1,
+                ..Default::default()
+            },
+        );
+        let written = async {
+            while key.read_cells(&[CELL], 1).await.is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), written)
+            .await
+            .unwrap();
+
+        for (cache, timeout, served) in [
+            (CacheMode::Use, 30, true),
+            (CacheMode::Use, i64::MAX, false),
+            (CacheMode::Refresh, i64::MAX, false),
+        ] {
+            let (tx, mut rx) = mpsc::channel(100);
+            let result = stream_search(input(cache, timeout), tx).await;
+            let mut rows = 0;
+            while let Some(event) = rx.recv().await {
+                rows += match event {
+                    Ok(StreamResponses::SearchResponse { results, .. }) => results.hits.len(),
+                    Ok(StreamResponses::SearchResponseHits { hits }) => hits.len(),
+                    _ => 0,
+                };
+            }
+            assert_eq!(rows, served as usize, "{cache:?} {timeout}: {result:?}");
+            let refused = result.is_err_and(|(_, message)| message.contains("timeout is out"));
+            assert_eq!(refused, !served, "{cache:?} {timeout}");
+            assert!(
+                key.read_cells(&[CELL], 1).await.is_some(),
+                "{cache:?} {timeout}"
+            );
+        }
     }
 
     #[test]

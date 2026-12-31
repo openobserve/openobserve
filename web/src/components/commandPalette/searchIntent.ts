@@ -37,7 +37,7 @@ export const PAGE_INTENT: Record<string, Intent> = {
   "mcpServer:connected": MCP,
   "mcpServer:policy": MCP,
   "recommendedMcp:": { topics: ["mcp"] },
-  "aiToolsets:": { keywords: ["mcp", "tools", "skills", "agent tools"] },
+  "aiToolsets:": { keywords: ["mcp", "tools", "skills", "agent tools", "toolset", "toolsets"] },
   "aiLLMInsights:": { keywords: ["llm", "llm insights"], topics: ["llm"] },
   "aiBudgets:": { keywords: ["budget", "budgets", "spend"], topics: ["cost"] },
   "aiUsers:": { topics: ["cost"] },

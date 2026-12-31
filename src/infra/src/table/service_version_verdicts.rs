@@ -82,52 +82,14 @@ pub async fn put<C: ConnectionTrait + TransactionTrait>(
     Ok(changed)
 }
 
-pub async fn put_fenced<C: ConnectionTrait + TransactionTrait>(
+/// Writes a verdict within the org's active limit, after the eviction that makes room for it.
+pub async fn put_admitted<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
-    org_id: &str,
-    region: &str,
-    token: i64,
-    row: Model,
-    children: Vec<metrics::Model>,
-) -> Result<bool, errors::Error> {
-    if row.org_id != org_id || row.cluster != region {
-        return Err(errors::Error::Message(
-            "service verdict writer scope mismatch".into(),
-        ));
-    }
-    let txn = conn.begin().await?;
-    // The same regional fence protects deploy and verdict writes across owner takeover.
-    super::service_version_deploys::put_fenced_batch(&txn, org_id, region, token, vec![]).await?;
-    let changed = put(&txn, row, children).await?;
-    txn.commit().await?;
-    Ok(changed)
-}
-
-pub async fn put_admitted_fenced<C: ConnectionTrait + TransactionTrait>(
-    conn: &C,
-    token: i64,
     row: Model,
     children: Vec<metrics::Model>,
     eviction: Option<(Model, Vec<metrics::Model>)>,
 ) -> Result<bool, errors::Error> {
     let txn = conn.begin().await?;
-    // The org fence serializes admissions without comparing independent regional tokens.
-    super::service_version_deploys::put_fenced_batch(
-        &txn,
-        &row.org_id,
-        &format!("__verdict_admission__:{}", row.org_id),
-        0,
-        vec![],
-    )
-    .await?;
-    super::service_version_deploys::put_fenced_batch(
-        &txn,
-        &row.org_id,
-        &row.cluster,
-        token,
-        vec![],
-    )
-    .await?;
     if let Some((victim, metrics)) = eviction {
         let current = get(&txn, &row.org_id, &victim.verdict_key).await?;
         if victim.org_id != row.org_id
@@ -627,7 +589,7 @@ mod tests {
             resumed.last_evaluated_at = 200;
             resumed.updated_at = 200;
             assert!(
-                put_admitted_fenced(&conn, 1, resumed.clone(), vec![], None)
+                put_admitted(&conn, resumed.clone(), vec![], None)
                     .await
                     .is_err()
             );
@@ -644,7 +606,7 @@ mod tests {
             let mut invalid = resumed.clone();
             invalid.signal = "invalid".into();
             assert!(
-                put_admitted_fenced(&conn, 1, invalid, vec![], Some((victim.clone(), vec![])))
+                put_admitted(&conn, invalid, vec![], Some((victim.clone(), vec![])))
                     .await
                     .is_err()
             );
@@ -653,9 +615,8 @@ mod tests {
                 "evaluating"
             );
             assert!(
-                put_admitted_fenced(
+                put_admitted(
                     &conn,
-                    1,
                     resumed.clone(),
                     vec![],
                     Some((victim.clone(), vec![]))
@@ -679,25 +640,19 @@ mod tests {
             incoming.verdict_key = "incoming".into();
             incoming.cluster = "region".into();
             assert!(
-                put_admitted_fenced(&conn, 1, incoming.clone(), vec![], Some((victim, vec![])))
+                put_admitted(&conn, incoming.clone(), vec![], Some((victim, vec![])))
                     .await
                     .is_err()
             );
             assert!(get(&conn, "org", "incoming").await.unwrap().is_none());
             incoming.cluster = "other-region".into();
             assert!(
-                put_admitted_fenced(&conn, 1, incoming.clone(), vec![], None)
+                put_admitted(&conn, incoming.clone(), vec![], None)
                     .await
                     .is_err()
             );
             Entity::delete_by_id("active-1").exec(&conn).await.unwrap();
-            let mut competing = incoming.clone();
-            competing.verdict_key = "competing".into();
-            let (first, second) = tokio::join!(
-                put_admitted_fenced(&conn, 1, incoming, vec![], None),
-                put_admitted_fenced(&conn, 1, competing, vec![], None)
-            );
-            assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1);
+            assert!(put_admitted(&conn, incoming, vec![], None).await.unwrap());
             assert_eq!(
                 Entity::find()
                     .filter(Column::OrgId.eq("org"))
@@ -726,74 +681,6 @@ mod tests {
             );
             row.traces_consecutive_regressed = -1;
             assert!(put(&conn, row, vec![]).await.is_err());
-        }
-    }
-
-    #[tokio::test]
-    async fn verdict_fence_rejects_stale_absent_parent_and_metric_updates() {
-        for conn in sqlite_and_postgres_for_test("verdict_fence").await {
-            create_service_identity_tables_for_test(&conn)
-                .await
-                .unwrap();
-            let mut row = verdict();
-            row.cluster = "region".into();
-            super::super::service_version_deploys::put_fenced_batch(
-                &conn,
-                "org",
-                "region",
-                20,
-                vec![],
-            )
-            .await
-            .unwrap();
-            assert!(
-                put_fenced(
-                    &conn,
-                    "org",
-                    "region",
-                    19,
-                    row.clone(),
-                    vec![metric(100, 0.1)]
-                )
-                .await
-                .is_err()
-            );
-            assert!(get(&conn, "org", "verdict").await.unwrap().is_none());
-            assert!(
-                put_fenced(
-                    &conn,
-                    "org",
-                    "region",
-                    20,
-                    row.clone(),
-                    vec![metric(100, 0.1)]
-                )
-                .await
-                .unwrap()
-            );
-            row.last_evaluated_at = 200;
-            row.updated_at = 200;
-            assert!(
-                put_fenced(
-                    &conn,
-                    "org",
-                    "region",
-                    19,
-                    row.clone(),
-                    vec![metric(200, 0.9)]
-                )
-                .await
-                .is_err()
-            );
-            assert_eq!(
-                metric_rows(&conn, "org", "verdict").await.unwrap()[0].new_value,
-                Some(0.1)
-            );
-            assert!(
-                put_fenced(&conn, "other", "region", 21, row, vec![])
-                    .await
-                    .is_err()
-            );
         }
     }
 

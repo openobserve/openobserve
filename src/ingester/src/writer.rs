@@ -254,11 +254,12 @@ pub async fn check_ttl() -> Result<()> {
     for w in WRITERS.iter() {
         let w = w.read().await;
         for r in w.values() {
-            if let Err(e) = r
-                .write_queue
-                .send((WriterSignal::Rotate, crate::ProcessedBatch::empty(), false))
-                .await
-            {
+            // a full queue rotates by age on its next write; waiting would hold the bucket lock
+            if let Err(e) = r.write_queue.try_send((
+                WriterSignal::Rotate,
+                crate::ProcessedBatch::empty(),
+                false,
+            )) {
                 log::error!("[INGESTER:MEM:{}] writer queue rotate error: {e}", r.idx);
             }
         }

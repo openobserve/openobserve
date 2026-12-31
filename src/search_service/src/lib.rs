@@ -59,7 +59,7 @@ use searcher::Searcher;
 pub use searcher::{LeaderInfo, QueryRegistration, QueryTracker};
 
 use crate::{
-    input::{SearchInput, SearchMode},
+    input::{SearchInput, SearchMode, check_window},
     partition::{
         by_time::{row_partitions, time_step},
         cpu_cores::estimated_secs,
@@ -109,6 +109,7 @@ pub async fn time_windows(
     window: (i64, i64),
     role_group: RoleGroup,
 ) -> Result<Vec<[i64; 2]>, Error> {
+    check_window(window)?;
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let stream = ScannedStream {
         name: stream_name.to_string(),

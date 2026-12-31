@@ -40,7 +40,7 @@ use config::{
     utils::hash::gxhash,
 };
 use datafusion::error::DataFusionError;
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
 use itertools::Either;
 use metrics_index::{
     block::{BlockDecoder, DecodedBlockRef, Index},
@@ -467,11 +467,6 @@ struct SelectedFile {
     ids: Vec<usize>,
 }
 
-struct SeriesValidation {
-    first_file: usize,
-    first_block: usize,
-}
-
 struct ValidatedPartition {
     files: Vec<FileCursor>,
     series: usize,
@@ -527,8 +522,7 @@ pub(super) async fn prepare(
         .len()
         .min(config::get_config().limit.cpu_num.max(1))
         .clamp(1, 32);
-    let load_labels = Arc::new(labels);
-    let loaded = load_metadata(&scan.files, Arc::clone(&load_labels), partitions.len()).await?;
+    let loaded = load_metadata(&scan.files, Arc::new(labels), partitions.len()).await?;
     let metadata_ms = metadata_started.elapsed().as_secs_f64() * 1000.0;
     let selection_started = Instant::now();
     let matchers = Arc::new(matchers.clone());
@@ -589,7 +583,7 @@ pub(super) async fn prepare(
     let validation_started = Instant::now();
     let jobs = shards
         .into_iter()
-        .map(|files| validate_partition(files, Arc::clone(&load_labels), window, offset))
+        .map(|files| validate_partition(files, window, offset))
         .collect::<Vec<_>>();
     let validated = collect_preflight_tasks(jobs, concurrency).await?;
     let validation_ms = validation_started.elapsed().as_secs_f64() * 1000.0;
@@ -853,12 +847,11 @@ async fn bucket_selected_file(
 
 async fn validate_partition(
     files: Vec<SelectedFile>,
-    labels: Arc<Vec<String>>,
     window: (i64, i64),
     offset: i64,
 ) -> Result<ValidatedPartition> {
-    let mut identities: HashMap<u64, SeriesValidation> = HashMap::new();
-    for (file_id, file) in files.iter().enumerate() {
+    let mut hashes = HashSet::new();
+    for file in &files {
         for chunk in file.ids.chunks(PREFLIGHT_YIELD_INTERVAL) {
             for &id in chunk {
                 let block = &file.file.index.blocks.block(id);
@@ -867,35 +860,13 @@ async fn validate_partition(
                         && block.max_timestamp.checked_add(offset).is_some(),
                     "timestamp offset overflow"
                 );
-                match identities.entry(block.hash) {
-                    hashbrown::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(SeriesValidation {
-                            first_file: file_id,
-                            first_block: id,
-                        });
-                    }
-                    hashbrown::hash_map::Entry::Occupied(entry) => {
-                        let previous = entry.get();
-                        if previous.first_file != file_id {
-                            for name in labels.iter() {
-                                ensure!(
-                                    label_value(
-                                        &files[previous.first_file].file.index,
-                                        previous.first_block,
-                                        name
-                                    )? == label_value(&file.file.index, id, name)?,
-                                    "same-hash fragments have different projected labels"
-                                );
-                            }
-                        }
-                    }
-                }
+                hashes.insert(block.hash);
             }
             tokio::task::yield_now().await;
         }
     }
-    let series = identities.len();
-    drop(identities);
+    let series = hashes.len();
+    drop(hashes);
     let mut result = ValidatedPartition {
         files: Vec::new(),
         series,
@@ -948,6 +919,7 @@ mod tests {
         prelude::{SessionConfig, SessionContext, col},
     };
     use futures::stream::BoxStream;
+    use hashbrown::HashMap;
     use metrics_index::{
         block::{BlockWriter, ParentMetadata},
         block_cache::{CacheWeight, SidecarBinding},
@@ -1428,21 +1400,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn parallel_preflight_checks_labels_outside_query_time_before_pruning() {
+    async fn preflight_accepts_overlapping_fragments_without_reading_samples() {
         let first = file(&[(1, -100, 1.0, None), (9, 20, 9.0, Some("inside"))]);
         let overlap = file(&[(1, -100, 2.0, None)]);
-        let changed_label = file(&[(1, -90, 3.0, Some("changed"))]);
         let duplicate = file(&[(1, -100, 1.0, None), (1, -100, 2.0, None)]);
-        let fixture = Fixture::new(
-            &[
-                first.clone(),
-                overlap.clone(),
-                changed_label.clone(),
-                duplicate.clone(),
-            ],
-            false,
-        )
-        .await;
+        let fixture =
+            Fixture::new(&[first.clone(), overlap.clone(), duplicate.clone()], false).await;
         for files in [vec![first.0.clone(), overlap.0], vec![duplicate.0]] {
             assert!(
                 prepare(
@@ -1458,23 +1421,6 @@ mod tests {
                 .is_ok()
             );
         }
-        let error = prepare(
-            &fixture.scan([first.0, changed_label.0]),
-            &Matchers::empty(),
-            columns(),
-            &intervals(),
-            100,
-            20,
-            &eval(),
-        )
-        .await;
-        assert!(
-            error
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("different projected labels")
-        );
         assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
     }
 
@@ -1628,6 +1574,39 @@ mod tests {
             }
             assert_eq!(actual, expected, "stale_markers: {stale_markers}");
         }
+    }
+
+    #[tokio::test]
+    async fn files_giving_a_hash_different_labels_read_as_one_series() {
+        let first = file(&[(1, 10, 1.0, Some("a")), (2, 10, 5.0, Some("c"))]);
+        let second = file(&[(1, 20, 2.0, Some("b")), (2, 20, 6.0, Some("c"))]);
+        let fixture = Fixture::new(&[first.clone(), second.clone()], false).await;
+        let prepared = prepare(
+            &fixture.scan([first.0, second.0]),
+            &Matchers::empty(),
+            columns(),
+            &intervals(),
+            100,
+            20,
+            &eval(),
+        )
+        .await
+        .unwrap();
+        let mut series = Vec::new();
+        for partition in prepared {
+            let mut stream = BlockSeriesStream::new(partition);
+            let mut samples = Vec::new();
+            while stream.advance().await.unwrap().is_some() {
+                stream.consume(&mut samples).await.unwrap();
+                let values: Vec<f64> = samples.iter().map(|s| s.value).collect();
+                series.push((stream.labels(), values));
+            }
+        }
+        let group = |value| vec![Arc::new(Label::new("group", value))];
+        assert_eq!(
+            series,
+            [(group("a"), vec![1.0, 2.0]), (group("c"), vec![5.0, 6.0])]
+        );
     }
 
     #[tokio::test]
@@ -2434,7 +2413,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn schema_evolution_distinguishes_absent_null_and_empty_labels() {
+    async fn a_label_absent_in_the_first_file_stays_absent_when_later_files_hold_null_or_empty() {
         let original = batch(&[(1, 10, 1.0, None), (1, 20, 2.0, None)]);
         let absent = RecordBatch::try_new(
             Arc::new(Schema::new(original.schema().fields()[..3].to_vec())),
@@ -2445,36 +2424,25 @@ mod tests {
         let null = file(&[(1, 30, 3.0, None), (1, 40, 4.0, None)]);
         let empty = file(&[(1, 30, 3.0, Some("")), (1, 40, 4.0, Some(""))]);
         let fixture = Fixture::new(&[absent.clone(), null.clone(), empty.clone()], false).await;
-        let prepared = prepare(
-            &fixture.scan([absent.0.clone(), null.0]),
-            &Matchers::empty(),
-            columns(),
-            &intervals(),
-            100,
-            20,
-            &eval(),
-        )
-        .await
-        .unwrap();
-        let mut stream = BlockSeriesStream::new(prepared.into_iter().next().unwrap());
-        assert!(stream.advance().await.unwrap().is_some());
-        assert!(stream.labels().is_empty());
-        let mut samples = Vec::new();
-        stream.consume(&mut samples).await.unwrap();
-        assert_eq!(samples.len(), 4);
-        assert!(
-            prepare(
-                &fixture.scan([absent.0, empty.0]),
+        for later in [null.0, empty.0] {
+            let prepared = prepare(
+                &fixture.scan([absent.0.clone(), later]),
                 &Matchers::empty(),
                 columns(),
                 &intervals(),
                 100,
                 20,
-                &eval()
+                &eval(),
             )
             .await
-            .is_err()
-        );
+            .unwrap();
+            let mut stream = BlockSeriesStream::new(prepared.into_iter().next().unwrap());
+            assert!(stream.advance().await.unwrap().is_some());
+            assert!(stream.labels().is_empty());
+            let mut samples = Vec::new();
+            stream.consume(&mut samples).await.unwrap();
+            assert_eq!(samples.len(), 4);
+        }
     }
 
     #[tokio::test]

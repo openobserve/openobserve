@@ -849,7 +849,13 @@ impl<'c, 'de> RecordState<'c, 'de> {
                 self.fallback = true;
                 return Ok(0);
             }
-            return Ok(self.push_leaf(Leaf::Num(Num::Text(text))));
+            // the JSON path reads `-0` as `0` when it flattens
+            let num = if text == "-0" {
+                Num::I64(0)
+            } else {
+                Num::Text(text)
+            };
+            return Ok(self.push_leaf(Leaf::Num(num)));
         }
         self.nested_top |= depth == 1;
         let Some(first) = first else {
@@ -1613,7 +1619,9 @@ mod tests {
                 panic!("{text}");
             };
             let num = match (parsed.as_u64(), parsed.as_i64()) {
-                _ if text.contains(['.', 'e', 'E']) => Num::Text(Cow::Borrowed(text)),
+                _ if text == "-0" || text.contains(['.', 'e', 'E']) => {
+                    Num::Text(Cow::Borrowed(text))
+                }
                 (Some(u), _) if !text.starts_with('-') => Num::U64(u),
                 (_, Some(i)) => Num::I64(i),
                 _ => Num::Text(Cow::Borrowed(text)),

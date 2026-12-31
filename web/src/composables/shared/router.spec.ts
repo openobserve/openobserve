@@ -544,7 +544,7 @@ describe("useRoutes (router.ts)", () => {
 
       expect(callbackRoute.name).toBe("aiToolsetOAuthCallback");
       expect(callbackRoute.component).toBeDefined();
-      expect(enTitle(callbackRoute.meta.titleKey)).toBe("Connecting toolset");
+      expect(enTitle(callbackRoute.meta.titleKey)).toBe("Connecting integration");
     });
   });
 

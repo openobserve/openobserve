@@ -69,45 +69,15 @@ pub async fn put<C: ConnectionTrait + TransactionTrait>(
     Ok(changed)
 }
 
+/// Writes the rows in one transaction and returns what the table holds for them afterwards.
 pub async fn put_batch<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
-    rows: Vec<Model>,
-) -> Result<(), errors::Error> {
-    let txn = conn.begin().await?;
-    for row in rows {
-        put(&txn, row).await?;
-    }
-    txn.commit().await?;
-    Ok(())
-}
-
-/// Returns the rows as stored; a row its version's later delete refuses is left out.
-pub async fn put_fenced_batch<C: ConnectionTrait + TransactionTrait>(
-    conn: &C,
     org_id: &str,
-    region: &str,
-    token: i64,
     rows: Vec<Model>,
 ) -> Result<Vec<Model>, errors::Error> {
     let txn = conn.begin().await?;
-    // Reusing the alias fence serializes every regional writer, including absent deploy keys.
-    let statement = sea_orm::Statement::from_sql_and_values(
-        txn.get_database_backend(),
-        "INSERT INTO service_name_alias_fences (region, fencing_token) VALUES ($1, $2) ON CONFLICT (region) DO UPDATE SET fencing_token = excluded.fencing_token WHERE excluded.fencing_token >= service_name_alias_fences.fencing_token",
-        vec![region.into(), token.into()],
-    );
-    if txn.execute(statement).await?.rows_affected() == 0 {
-        return Err(errors::Error::Message(
-            "service deploy ownership changed".into(),
-        ));
-    }
     let mut stored = Vec::with_capacity(rows.len());
     for row in rows {
-        if row.org_id != org_id || row.cluster != region {
-            return Err(errors::Error::Message(
-                "service deploy writer scope mismatch".into(),
-            ));
-        }
         let key = row.deploy_key.clone();
         put(&txn, row).await?;
         stored.extend(get(&txn, org_id, &key).await?);
@@ -452,7 +422,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn regional_fence_rejects_stale_absent_key_and_retention_keeps_current() {
+    async fn retention_keeps_current_deploys_and_purges_superseded_ones() {
         use crate::table::migration::{
             create_service_identity_tables_for_test, sqlite_and_postgres_for_test,
         };
@@ -480,16 +450,7 @@ mod tests {
                 full_serving: "[]".into(),
                 ..Default::default()
             };
-            super::put_fenced_batch(&conn, "org", "region", 20, vec![])
-                .await
-                .unwrap();
-            assert!(
-                super::put_fenced_batch(&conn, "org", "region", 19, vec![row.clone()])
-                    .await
-                    .is_err()
-            );
-            assert!(super::get(&conn, "org", &key).await.unwrap().is_none());
-            super::put_fenced_batch(&conn, "org", "region", 20, vec![row.clone()])
+            super::put_batch(&conn, "org", vec![row.clone()])
                 .await
                 .unwrap();
             assert_eq!(
@@ -499,7 +460,7 @@ mod tests {
             let mut superseded = row;
             superseded.superseded_at = Some(250);
             superseded.updated_at = 300;
-            super::put_fenced_batch(&conn, "org", "region", 21, vec![superseded])
+            super::put_batch(&conn, "org", vec![superseded])
                 .await
                 .unwrap();
             assert_eq!(

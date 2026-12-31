@@ -130,7 +130,7 @@ pub async fn scan_files_with_channel(
     tx: tokio::sync::mpsc::Sender<Vec<String>>,
 ) -> Result<(), std::io::Error> {
     let limit = limit.unwrap_or_default();
-    let mut files = Vec::with_capacity(std::cmp::max(16, limit));
+    let mut files = Vec::new();
     let dir = match std::fs::read_dir(root) {
         Ok(dir) => dir,
         // the upload workers drop emptied directories while this scan is running
@@ -143,8 +143,9 @@ pub async fn scan_files_with_channel(
         }
     };
     for entry in dir {
-        let path = entry?.path();
-        if !path.is_file() {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
             scan_files_with_channel(&path, ext, Some(limit), tx.clone()).await?;
         } else {
             let path_ext = path
@@ -154,10 +155,9 @@ pub async fn scan_files_with_channel(
             if path_ext == ext {
                 files.push(path.to_str().unwrap().to_string());
                 if limit > 0 && files.len() >= limit {
-                    tx.send(files.clone())
+                    tx.send(std::mem::take(&mut files))
                         .await
                         .map_err(|e| std::io::Error::other(e.to_string()))?;
-                    files.clear();
                 }
             }
         }

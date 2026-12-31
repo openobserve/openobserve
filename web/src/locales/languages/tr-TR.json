@@ -207,10 +207,10 @@
       "actionDesc": "Bir bildirim yazın ve zamanlayın"
     },
     "noAiToolsets": {
-      "title": "Henüz @:{'brand.autobot'} araç seti yok",
-      "description": "@:{'brand.autobot'} araç setleri, kuruluşunuzu harici yapay zeka yeteneklerine bağlar.",
-      "action": "Yeni araç seti",
-      "actionDesc": "@:{'brand.autobot'} araç seti ekleyin"
+      "title": "Henüz @:{'brand.autobot'} entegrasyonu yok",
+      "description": "@:{'brand.autobot'} entegrasyonları kuruluşunuzu dış yapay zeka yeteneklerine bağlar.",
+      "action": "Yeni entegrasyon",
+      "actionDesc": "@:{'brand.autobot'} entegrasyonu ekle"
     },
     "noLlmProviders": {
       "title": "LLM sağlayıcısı yapılandırılmamış",
@@ -499,7 +499,7 @@
       "enrichmentTables": "zenginleştirme tabloları",
       "cipherKeys": "şifreleme anahtarları",
       "announcementBanners": "duyuru bantları",
-      "aiToolsets": "@:{'brand.autobot'} araç setleri",
+      "aiToolsets": "@:{'brand.autobot'} entegrasyonları",
       "llmProviders": "LLM sağlayıcıları",
       "sourceMaps": "kaynak haritaları",
       "backfillJobs": "geriye dolum işleri",
@@ -1199,7 +1199,7 @@
         "experiment": "deney",
         "dashboard_settings": "gösterge panosu",
         "cipher_key": "şifreleme anahtarı",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "@:{'brand.autobot'} entegrasyonu",
         "announcement_banner": "duyuru bandı",
         "status_page": "durum sayfası",
         "rum_named_event": "adlandırılmış olay",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "@:{'brand.autobot'} ile sohbet edin, yapay zekâ sorgu yardımını kullanın ve vaka analizi çalıştırın.",
         "ai_chat_share": "Sohbetleri kuruluş içinde paylaşın ve başkalarının paylaştığı sohbetleri açın. Yetki verilene kadar yalnızca yöneticiler.",
-        "ai_memory": "@:{'brand.autobot'} tarafından kullanılan kuruluş ve araç seti belleğini okuyun. Oluştur, onay için bir düzenleme önerir; Güncelle, düzenlemeleri uygular ve önerileri onaylar.",
+        "ai_memory": "Kuruluşun ve entegrasyonların @:{'brand.autobot'} tarafından kullanılan belleğini okuyun. Oluşturma, onay için bir düzenleme önerir; Güncelleme, düzenlemeleri uygular ve önerileri onaylar.",
         "ai_toolsets": "@:{'brand.autobot'} tarafından kullanılabilecek araçları ekleyin ve değiştirin.",
         "autoobserve": "List ve Get, bir rolün AutoObserve'ı görmesini sağlar. Create ise onaylamasına, yok saymasına, geri almasına ve duraklatmasına izin verir.",
         "llmObservability": "Kendi LLM uygulamalarınız için izleme, değerlendirme ve istemler. {product} için değil.",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Sohbet paylaşımı",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "Araç setleri",
+        "ai_toolsets": "Entegrasyonlar",
         "mcp": "MCP erişimi"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "Nöbet",
       "onCallState": "Durum",
-      "onCallTeam": "Çağrı yapılan ekip",
+      "onCallTeam": "Nöbet ekibi",
       "onCallPriority": "Öncelik",
-      "onCallOpened": "Çağrı yapıldı",
+      "onCallOpened": "Açıldı",
       "onCallUnanswered": "Onaylanmadı",
       "onCallSnoozedUntil": "Ertelendi",
       "onCallResolved": "Kapalı",
       "onCallLadderRun": "Eskalasyon çalıştırıldı",
-      "onCallAlsoPaged": "Ek olarak çağrı yapıldı",
+      "onCallAlsoPaged": "Diğer nöbet ekipleri",
       "onCallAckedBy": "Onaylayan",
       "openPage": "Çağrıyı aç",
       "activityTab": "Etkinlik",
@@ -13227,10 +13227,10 @@
         "contextUsed": "Kullanılan bağlam",
         "pastCauses": "{count} geçmiş neden | {count} geçmiş neden",
         "skills": "{count} beceri | {count} beceri",
-        "toolsets": "{count} araç seti | {count} araç seti",
+        "toolsets": "{count} entegrasyon | {count} entegrasyon",
         "contextPastCause": "Geçmiş neden",
         "contextSkill": "Beceri",
-        "contextToolset": "@:{'brand.autobot'} Araç Seti",
+        "contextToolset": "@:{'brand.autobot'} Entegrasyonu",
         "leadsNotEvidence": "İpuçları, kanıt değil",
         "working": "Çalışıyor. Şimdi gönderilen mesajlar bu turdan sonra okunur.",
         "resumableNote": "Bu çalıştırma bitmeden durdu. Çalıştırmayı sürdür, son tamamlanan adımdan devam eder.",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "Yok. Ajan herhangi bir eksik bildirmedi.",
         "noBlindSpotsLive": "Henüz yok. Kontroller çalıştıkça eksikler burada görünür.",
         "fix": {
-          "connectToolset": "@:{'brand.autobot'} Araç Setini Bağla",
+          "connectToolset": "@:{'brand.autobot'} Entegrasyonunu Bağla",
           "ingestData": "Veri al",
           "openPipeline": "İşlem hattını aç",
           "samplingRules": "Örnekleme kuralları",
@@ -19116,6 +19116,14 @@
     "success": "BAŞARI",
     "applyPendingFilters": "Bekleyen filtreleri uygula ve İzleri Ara",
     "backToTraces": "İzlere Geri Dön",
+    "traceNotFoundState": {
+      "title": "İz bulunamadı",
+      "description": "{traceId} izi için bu akışta ve zaman aralığında span bulunamadı."
+    },
+    "traceLoadErrorState": {
+      "title": "Bu iz yüklenemedi",
+      "description": "{traceId} izi yüklenirken bir sorun oluştu. Biraz sonra tekrar deneyin."
+    },
     "loadingTrace": "Yükleniyor...",
     "traceId": "İz Kimliği",
     "copyTraceId": "İz Kimliğini Kopyala",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "Uygula ve Ara (eşit değildir)",
     "timestamp": "Zaman damgası",
     "noErrorPresent": "Bu Span için hata mevcut değil",
+    "noErrorMessageRecorded": "Bu span için hata mesajı kaydedilmedi",
     "noEventsPresent": "Bu Span için olay yok",
     "noLinksPresent": "Bu Span için bağlantı yok",
     "loadingTraceDag": "İz DAG'ı yükleniyor...",
     "exceptionsWithCount": "İstisnalar ({count})",
+    "errorEventsWithCount": "Hata olayları ({count})",
+    "eventLabel": "Olay",
     "typeLabel": "Türü:",
     "messageLabel": "Mesaj:",
     "escapedLabel": "Kaçıldı:",
@@ -19168,7 +19179,7 @@
       "tokenTooltip": "Giriş: {input} · Çıktı: {output} · Toplam: {total}",
       "durationNs": "ns",
       "unknownUser": "Bilinmeyen kullanıcı",
-      "errorCount": "{n} hatalı span | {n} hatalı span",
+      "failedCalls": "{n} başarısız çağrı | {n} başarısız çağrı",
       "copySessionId": "Oturum kimliğini kopyala",
       "sessionIdCopied": "Oturum kimliği kopyalandı",
       "columns": {
@@ -19231,7 +19242,7 @@
         "turns": "Dönüyor",
         "duration": "Süre",
         "cost": "Maliyet",
-        "errors": "Hatalar",
+        "errors": "Başarısız turlar",
         "tokens": "Token'lar",
         "cacheImpact": "Önbellek etkisi"
       },
@@ -19243,6 +19254,7 @@
         "errorsLeadMany": "{errors} / {total} tur",
         "errorsLeadManyLoaded": "{errors} / {total} yüklenen tur",
         "filterErrors": "Hataları filtrele",
+        "failedCallsIn": "{n} başarısız çağrı: | {n} başarısız çağrı:",
         "resetFilters": "Filtreleri sıfırla",
         "errorsNone": "Hata yok · {total} tur | Hata yok · {total} tur",
         "errorsNoneLoaded": "Hata yok · {total} yüklenen tur | Hata yok · {total} yüklenen tur",
@@ -19266,7 +19278,11 @@
       "conversation": "Konuşma",
       "turnLabel": "Döndür",
       "statusOk": "Tamam",
-      "statusError": "Hata",
+      "statusError": "Başarısız",
+      "statusFailedCalls": "Başarısız çağrı içeren",
+      "turnFailedBy": "{name} başarısız: {error}",
+      "noErrorText": "Hata metni yok",
+      "moreFailedCalls": "+{n} başarısız çağrı daha | +{n} başarısız çağrı daha",
       "noUserMessage": "Bu tur için kullanıcı mesajı alınmadı.",
       "spansFailed": "Bu turun span'ları yüklenemedi.",
       "turnLoadFailed": "Bu tur yüklenemedi",
@@ -19622,7 +19638,7 @@
       "filterAdded": "Filtre eklendi: {field} {operator} '{value}'",
       "timeline": "Zaman Çizelgesi",
       "serviceMap": "Hizmet Haritası",
-      "traceNotFound": "İz {traceId} bulunamadı",
+      "traceNotFound": "İz bulunamadı: {traceId}",
       "spanNotFound": "Span {spanId} iz içinde bulunamadı",
       "unknownOperation": "Bilinmeyen İşlem",
       "unknownService": "Bilinmeyen Hizmet",
@@ -19761,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "@:{'brand.autobot'} Araç Setleri",
+    "header": "@:{'brand.autobot'} Entegrasyonları",
     "name": "İsim",
     "nameRequired": "İsim zorunludur",
     "nameInvalid": "Küçük harfler, rakamlar ve tek tire kullanın; başta veya sonda olmasın (örn. search-prod)",
     "nameTooLong": "Ad 64 karakteri aşamaz",
     "kind": "Tür",
     "chooseTypeTitle": "Tür seçin",
-    "selectType": "Araç seti türü",
+    "selectType": "Entegrasyon türü",
     "configureStepTitle": "Yapılandırma",
     "mcpUrl": "Uç nokta URL'si",
     "mcpUrlRequired": "Bitiş noktası URL'si gereklidir",
@@ -19804,7 +19820,7 @@
     "presetReviewHint": "Uygulanacak değişiklikleri seçin. Kimlik bilgileri asla değiştirilmez.",
     "presetApplySelected": "Seçilenleri uygula",
     "presetDismiss": "Güncellemeyi yoksay",
-    "presetNothingChanged": "Bu güncellemede bu araç setinden farklı hiçbir şey yok.",
+    "presetNothingChanged": "Bu güncellemede bu entegrasyondan farklı hiçbir şey yok.",
     "presetReviewFailed": "Ön ayar güncellemesi uygulanamadı.",
     "tools": "Araçlar",
     "refreshTools": "Araçları yenile",
@@ -19876,7 +19892,7 @@
       "oauthCode": "OAuth ({vendor} ile oturum açın)",
       "oauthClientCredentials": "OAuth istemci kimlik bilgileri",
       "clientCredentialsHint": "Ajan bu istemci kimliği ve gizli anahtarla oturum açar ve token'ını kendi kendine yeniler.",
-      "reconnectHint": "Satıcı kayıtlı yenileme token'ını reddettiğinde, araç seti siz yeniden bağlanana kadar \"Yeniden bağlanma gerekli\" gösterir."
+      "reconnectHint": "Satıcı kaydedilen yenileme token'ını reddettiğinde, entegrasyon siz tekrar bağlanana kadar \"Yeniden bağlanma gerekli\" gösterir."
     },
     "oauth": {
       "title": "OAuth bağlantısı",
@@ -19899,29 +19915,29 @@
       "reconnectRequired": "Yeniden bağlanma gerekli: satıcı kayıtlı bağlantıyı reddetti.",
       "appChanged": "Bu kurulumun uygulaması değişti veya kaldırıldı. Yeniden bağlanın.",
       "regionNote": "Bağlantı durumu bölge başınadır. Bağlan ve Bağlantıyı kes yalnızca bu bölge için geçerlidir; her bölgeye ayrı ayrı bağlanın.",
-      "changeDisconnects": "Farklı bir MCP URL'si, istemci kimliği, kapsam, yetkilendirme URL'si veya token URL'si kaydetmek ya da paylaşılan uygulama ile kendi uygulamanız arasında geçiş yapmak bu araç setinin bağlantısını keser.",
-      "saveFirst": "Araç setini kaydedin, ardından bağlanmak için tekrar açın.",
+      "changeDisconnects": "Farklı bir MCP URL'si, istemci kimliği, kapsam, yetkilendirme URL'si veya token URL'si kaydetmek ya da paylaşılan uygulama ile kendi uygulamanız arasında geçiş yapmak bu entegrasyonun bağlantısını keser.",
+      "saveFirst": "Entegrasyonu kaydedin, ardından bağlanmak için tekrar açın.",
       "saveChangesFirst": "Bağlanmadan önce değişikliklerinizi kaydedin.",
       "popupBlocked": "Tarayıcınız yetkilendirme penceresini engelledi. Bu site için açılır pencerelere izin verin ve tekrar deneyin.",
       "startFailed": "Bağlantı başlatılamadı. Yetkilendirme URL'sini, istemci kimliğini ve gizli anahtarı kontrol edin, ardından tekrar deneyin.",
       "authorizationDenied": "Erişim verilmedi. Tekrar denemek için Bağlan'ı seçin.",
       "exchangeFailed": "Yetkilendirme tamamlanamadı. Lütfen tekrar deneyin.",
-      "connectedToast": "Araç seti bağlandı",
-      "disconnectedToast": "Araç setinin bu bölgedeki bağlantısı kesildi",
-      "reloadFailed": "Değişiklik yapıldı ancak araç seti yeniden yüklenemedi. Sayfayı yenileyin.",
-      "disconnectFailed": "Araç setinin bağlantısı kesilemedi. Lütfen tekrar deneyin.",
-      "callbackTitle": "Araç seti bağlanıyor",
+      "connectedToast": "Entegrasyon bağlandı",
+      "disconnectedToast": "Bu bölgede entegrasyonun bağlantısı kesildi",
+      "reloadFailed": "Değişiklik yapıldı, ancak entegrasyon yeniden yüklenemedi. Sayfayı yenileyin.",
+      "disconnectFailed": "Entegrasyonun bağlantısı kesilemedi. Lütfen tekrar deneyin.",
+      "callbackTitle": "Entegrasyon bağlanıyor",
       "callbackWorking": "Bağlantı tamamlanıyor…",
       "callbackError": "Bu bağlantı tamamlanamıyor. Bu pencereyi kapatın ve tekrar deneyin."
     },
     "sharedApps": {
       "tab": "Paylaşılan OAuth uygulamaları",
-      "tabToolsets": "Araç setleri",
+      "tabToolsets": "Entegrasyonlar",
       "description": "Tüm kurulum için satıcı başına bir OAuth uygulaması kaydedin. Ardından her kuruluş kendi çalışma alanını bunun üzerinden bağlar ve kendi uygulamasını kaydetmez. Token'lar her kuruluşta kalır.",
       "redirectUri": "Bu bölgenin yönlendirme URI'si",
       "regionNote": "Bu URL'yi her satıcı uygulamasının yönlendirme (geri çağırma) URL'si olarak kaydedin. Her bölge kendi başına yapılandırılır: uygulamayı her bölgede o bölgenin URL'siyle kaydedin.",
       "allowOverride": "Kuruluşların kendi uygulamalarını kullanmasına izin ver",
-      "allowOverrideHint": "Kapalı olduğunda, bir kuruluş burada varsayılan adresinde listelenen herhangi bir sağlayıcı için kendi uygulamasıyla bir araç seti kaydedemez; bu, sağlayıcının uygulaması kurulmadan önce bile geçerlidir. Özel bir adres yine de kendi uygulamasını kullanabilir. Bağlı araç setleri çalışmaya devam eder.",
+      "allowOverrideHint": "Kapalı olduğunda, bir kuruluş burada varsayılan adresinde listelenen hiçbir sağlayıcı için kendi uygulamasıyla entegrasyon kaydedemez; bu, o sağlayıcının uygulaması kurulmadan önce bile geçerlidir. Özel bir adres yine kendi uygulamasını kullanabilir. Bağlı entegrasyonlar çalışmaya devam eder.",
       "configured": "Yapılandırıldı",
       "notConfigured": "Yapılandırılmadı",
       "setUp": "Ayarla",
@@ -19930,7 +19946,7 @@
       "saveFailed": "Uygulama kaydedilemedi. Lütfen tekrar deneyin.",
       "changedSinceEdit": "Bu uygulama siz açtıktan sonra değiştirildi. En son değerleri yüklemek için iptal edin ve yeniden düzenleyin.",
       "deleteTitle": "{name} uygulaması silinsin mi?",
-      "deleteMessage": "Bu uygulamayı kullanan araç setleri yeniden bağlanma gerekli olarak görünür ve bir uygulama yeniden ayarlanıp tekrar bağlanana kadar hiçbir sağlayıcı çağrısı yapmaz.",
+      "deleteMessage": "Bu uygulamayı kullanan entegrasyonlar yeniden bağlanma gerekli durumunu gösterir ve bir uygulama yeniden kurulup tekrar bağlanana kadar sağlayıcı çağrısı yapmaz.",
       "deleted": "{name} uygulaması silindi",
       "deleteFailed": "Uygulama silinemedi. Lütfen tekrar deneyin.",
       "settingFailed": "Ayar değiştirilemedi. Lütfen tekrar deneyin.",
@@ -19962,10 +19978,10 @@
     "authorizationWithOauth": "Authorization başlığını kaldırın; bunu istemci kimlik bilgileri ayarlar",
     "reenterSecretForUrl": "Bunu yeniden girin: birkaç ilgili giriş değiştirildi",
     "regionOnly": "Yalnızca bu bölge",
-    "regionOnlyHint": "Bu araç setini diğer bölgelere kopyalamayın veya onların değişikliklerini buna almayın",
+    "regionOnlyHint": "Bu entegrasyonu diğer bölgelere kopyalamayın ya da diğer bölgelerdeki değişiklikleri buna uygulamayın",
     "setupGuide": "Kurulum kılavuzu",
     "resync": "Yapay zeka ayarlarını yeniden eşitle",
-    "resyncMessage": "Bu kuruluşun @:{'brand.autobot'} araç setleri ve son silmeler diğer bölgelere yeniden gönderilsin mi? Başka bir bölgede hâlâ bulunan hiçbir şey silinmez.",
+    "resyncMessage": "Bu kuruluşun @:{'brand.autobot'} entegrasyonlarını ve son silme işlemlerini diğer bölgelere yeniden gönderilsin mi? Başka bir bölgede hâlâ bulunan hiçbir şey silinmez.",
     "resynced": "Diğer bölgelere {count} güncelleme gönderildi",
     "resyncFailed": "Yapay zeka ayarları yeniden eşitlenemedi",
     "skillContent": "Beceri tanımı (Markdown)",
@@ -25703,7 +25719,7 @@
       "scoreConfigs": "Çevrimiçi Değerlendirmeler - Puan Yapılandırmaları",
       "actions": "Eylemler",
       "llmProviders": "LLM Sağlayıcıları",
-      "aiToolsets": "@:{'brand.autobot'} Araç Setleri",
+      "aiToolsets": "@:{'brand.autobot'} Entegrasyonları",
       "aiMemory": "@:{'brand.autobot'} Belleği",
       "orgManagement": "Kuruluş Yönetimi",
       "userManagement": "Kullanıcı Yönetimi",
@@ -26247,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "Tamam",
-        "error": "Hata"
+        "error": "Başarısız"
       },
       "crossLinkSource": {
         "stream": "Akış",
@@ -27523,7 +27539,7 @@
     "dashboardTvPlaylist": "TV oynatma listesi",
     "loginCallback": "Giriş Geri Çağrısı",
     "slackOAuthCallback": "Slack'e bağlanılıyor",
-    "aiToolsetOAuthCallback": "Araç seti bağlanıyor",
+    "aiToolsetOAuthCallback": "Entegrasyon bağlanıyor",
     "searchScheduler": "Arama Zamanlayıcısı",
     "traceDetails": "İz Detayları",
     "sessionDetails": "Oturum Ayrıntıları",
@@ -31259,7 +31275,7 @@
       "leads": {
         "coverage": "Bir hizmetin izlemesi gereken bir sinyal için uyarısı olmadığında AutoObserve'un ne yapacağı.",
         "alerts": "Bir uyarının ayarları onu gürültülü veya sessiz hale getirdiğinde AutoObserve'un ne yapacağı.",
-        "investigation": "İzlenen bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde kime çağrı gönderileceği ve vakaların nasıl analiz edileceği.",
+        "investigation": "İzlenen bir akış durduğunda veya bir hizmetin hata oranı keskin bir şekilde yükseldiğinde kimin bilgilendirileceği ve vakaların nasıl analiz edileceği.",
         "channels": "AutoObserve'un bulduklarını nerede bildireceği."
       },
       "modes": {
@@ -31367,6 +31383,7 @@
         "opened": "Bir vaka açtım: {title}.",
         "paged": "{team} ekibine {title} hakkında çağrı gönderdim.",
         "pagedOnCall": "Nöbetçiye {title} hakkında çağrı gönderdim.",
+        "raised": "Bir vakayı {severity} seviyesine yükselttim: {title}. {what}",
         "dismissed": "{actor} önerimi reddetti: {title}.",
         "accepted": "{actor}, {title} hakkındaki raporumu beklendiği gibi işaretledi.",
         "applied": "{actor}, {title} üzerindeki değişikliğimi uyguladı.",
@@ -31374,7 +31391,9 @@
         "you": "Siz",
         "reason": "Neden: {reason}",
         "seeChange": "Değişikliği gör",
-        "openIssue": "Sorunu aç"
+        "openIssue": "Sorunu aç",
+        "emailed": "{title} hakkında {team} ekibine e-posta gönderdim.",
+        "notified": "{team} ekibini {title} hakkında bilgilendirdim."
       },
       "showMore": "{count} değişiklik daha göster | {count} değişiklik daha göster",
       "whoUndone": "{actor} tarafından geri alındı",
@@ -31798,7 +31817,20 @@
         "unrouted": "Kimseye çağrı gönderilmedi",
         "failed": "Çağrı gönderme başarısız",
         "pending": "Çağrı henüz onaylanmadı",
-        "budgeted": "Çağrı gönderilmedi"
+        "budgeted": "Çağrı gönderilmedi",
+        "paged": "Nöbete çağrı gönderildi",
+        "emailed": "Nöbete e-posta gönderildi",
+        "notified": "Nöbet bilgilendirildi",
+        "covered": "Zaten bilgilendirildi",
+        "noSteps": "Nöbet bilgilendirilmedi",
+        "raiseAcknowledged": "Zaten üstlenildi",
+        "raiseAcknowledgedLater": "Üstlenildi",
+        "raiseSending": "Şimdi iletişime geçiliyor",
+        "raiseSnoozed": "Ertelendi",
+        "raiseWaiting": "Kimseyle iletişime geçilmedi",
+        "mayRise": "30 dakika içinde 3 veya daha fazla akış durursa P2 olur ve {team} ekibini bilgilendirir.",
+        "raised": "{opened} tarihinde {from} olarak açıldı. {raised} tarihinde yükseltildi.",
+        "raisedByStreams": "{opened} tarihinde {from} olarak açıldı. AutoObserve daha fazla durmuş akış bulduğunda {raised} tarihinde yükseltildi."
       },
       "logs": {
         "title": "{stream} akışının satırlarını Günlükler'de gör",
@@ -31865,7 +31897,19 @@
         "by": "{user} tarafından",
         "now": "Şimdi",
         "analyzedRuns": "Analiz tamamlandı · {count} çalıştırma | Analiz tamamlandı · {count} çalıştırma",
-        "runsFirstLast": "ilk: {first}, son: {last}"
+        "runsFirstLast": "ilk: {first}, son: {last}",
+        "raised": "{from} seviyesinden {to} seviyesine yükseltildi",
+        "wasPaged": "{team} ekibine çağrı gönderildi.",
+        "wasEmailed": "{team} ekibine e-posta gönderildi.",
+        "wasNotified": "{team} ekibi bilgilendirildi.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Hiçbir akıştan veri gelmiyor.",
+          "org_stopped": "Bu kuruluştaki her akış durdu.",
+          "streams_stopped": "30 dakika içinde {count} akış durdu. | 30 dakika içinde {count} akış durdu.",
+          "alert_uses": "Etkin bir uyarı bu akışı kullanıyor. | Etkin bir uyarı bu akışlardan birini kullanıyor.",
+          "alert_unknown": "Bir uyarının bu akışı kullanıp kullanmadığı kontrol edilemedi. | Bir uyarının bu akışları kullanıp kullanmadığı kontrol edilemedi."
+        }
       },
       "unfold": {
         "back": "Tekrar veri gönderiyor",
@@ -32128,7 +32172,7 @@
       "what": {
         "coverage": "kapsam",
         "suggestions": "öneriler",
-        "incidents": "çağrı gönderilen bulgular",
+        "incidents": "vakalar",
         "issues": "sorunlar",
         "history": "geçmiş"
       },
@@ -32170,12 +32214,12 @@
         "failedDesc": "Yüklenirken bir sorun oluştu. Birazdan tekrar deneyin."
       },
       "incidents": {
-        "deniedTitle": "Çağrı gönderen bulguları görme izniniz yok",
-        "deniedDesc": "Çağrı gönderen bulgular vaka açar; bu nedenle bunları görmek için bu kuruluştaki vakaları listeleme izni gerekir. Bunun için bir kuruluş yöneticisinden izin isteyin.",
-        "offDesc": "Çağrı gönderen bulgular, bir yönetici bu dağıtım için etkinleştirdikten sonra burada görünür.",
-        "unavailableTitle": "Çağrı gönderen bulgular geçici olarak kullanılamıyor",
+        "deniedTitle": "Vakaları görüntüleme izniniz yok",
+        "deniedDesc": "Bunları görmek için bu kuruluştaki vakaları listeleme izni gerekir. Bunun için bir kuruluş yöneticisine başvurun.",
+        "offDesc": "AutoObserve'un vakaları, bir yönetici bunu bu dağıtım için etkinleştirdikten sonra burada görünür.",
+        "unavailableTitle": "Vakalar geçici olarak kullanılamıyor",
         "unavailableDesc": "AutoObserve şu anda yanıt vermiyor. Bu genellikle bir iki dakika içinde düzelir.",
-        "failedTitle": "Çağrı gönderen bulgular yüklenemedi",
+        "failedTitle": "Vakalar yüklenemedi",
         "failedDesc": "Bunlar yüklenirken bir sorun oluştu. Birazdan tekrar deneyin."
       },
       "issues": {
@@ -32208,7 +32252,7 @@
       "loaded": "Geçmiş yüklendi"
     },
     "incidents": {
-      "title": "Çağrı gönderen bulgular",
+      "title": "Vakalar",
       "pagingNote": "Bu kuruluşta çağrı gönderme kapalı, bu nedenle AutoObserve vaka açmaz.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32240,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Henüz kimseye çağrı gönderilmedi",
+        "title": "Açılan vaka yok",
         "desc": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde, vakası ve analizi burada gösterilir."
       },
       "emptyOff": {
         "title": "Çağrı gönderme kapalı",
         "desc": "AutoObserve bu kuruluş için akış bulgularını kaydeder ancak vaka açmaz. Çağrı göndermeyi bir yönetici açar."
       },
-      "loading": "Çağrı gönderilen bulgular yükleniyor…",
-      "loaded": "Çağrı gönderilen bulgular yüklendi",
-      "subtitleWho": "Vaka açan bulgular, kime çağrı gönderildiği ve analizi.",
+      "loading": "Vakalar yükleniyor…",
+      "loaded": "Vakalar yüklendi",
+      "subtitleWho": "Vaka açan bulgular, kimin bilgilendirildiği ve vakanın analizi.",
       "routing": "Nöbet yönlendirmesini ayarla",
       "started": "{when} başladı",
-      "openedLater": "Vaka {gap} sonra açıldı"
+      "openedLater": "Vaka {gap} sonra açıldı",
+      "openCovering": "Diğer vakayı aç"
     },
     "issues": {
       "searchPlaceholder": "Ne olduğunu veya bir akışı arayın",
@@ -32263,7 +32308,7 @@
         "stream": "Akış",
         "opened": "Başladı",
         "analysis": "Analiz",
-        "page": "Kime çağrı gönderildi"
+        "page": "Kime bildirildi"
       },
       "count": "Sorun yok | {count} sorun | {count} sorun",
       "capNote": "En yeni {count} sorun gösteriliyor. Daha eskileri görmek için aralığı daraltın.",
@@ -32277,7 +32322,15 @@
         "unrouted": "Kimseye çağrı gönderilmedi",
         "failed": "Çağrı gönderme başarısız",
         "pending": "Henüz onaylanmadı",
-        "budgeted": "Çağrı gönderilmedi: günlük çağrı limitine ulaşıldı"
+        "budgeted": "Çağrı gönderilmedi: günlük çağrı limitine ulaşıldı",
+        "covered": "Zaten bildirildi",
+        "noSteps": "Bildirim yapılmadı: {team} için {severity} adımı yok",
+        "noStepsUnknown": "Bildirim yapılmadı: nöbet adımı yok",
+        "raiseAcknowledged": "{severity} seviyesine yükseltildi: zaten onaylandı",
+        "raiseAcknowledgedLater": "{severity} seviyesine yükseltildi: onaylandı",
+        "raiseSending": "{severity} seviyesine yükseltildi: şu anda iletişime geçiliyor",
+        "raiseSnoozed": "{severity} seviyesine yükseltildi: ertelendi",
+        "raiseWaiting": "{severity} seviyesine yükseltildi: kimseyle iletişime geçilmedi"
       },
       "today": "Bugün",
       "yesterday": "Dün",
@@ -32321,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde nöbete çağrı gönder",
-      "description": "Çağrılar, hizmetin sahibi olan nöbetçi ekibe, yoksa kuruluşun varsayılan ekibine gider. Bir akışın hacmindeki düşüşler ve artışlar AutoObserve ana sayfasında bulgu olarak gösterilir ve asla çağrı göndermez.",
+      "label": "Bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde nöbetteki ekibi bilgilendir",
+      "description": "Tüm veriler durduğunda, bir kuruluş sessizleştiğinde, 30 dakika içinde 3 veya daha fazla akış durduğunda, bir uyarı durmuş bir akışı kullandığında veya bir hizmetin hataları keskin şekilde arttığında telefonu arar (P1 veya P2).",
+      "descriptionQuiet": "Diğer bir veya iki durmuş akış için e-posta gönderilir (P3). Durmuş akışlar için P2 çağrılarının günlük bir sınırı vardır ve birden fazla kuruluşun birlikte sessizleşmesi kimseye çağrı göndermez.",
+      "descriptionWho": "Her ekibin nöbet politikası, kendisiyle nasıl iletişime geçileceğini değiştirebilir. Çağrılar, hizmetin sahibi olan nöbetçi ekibe, yoksa kuruluşun varsayılan ekibine gider. Bir akışın hacmindeki düşüşler ve yükselişler AutoObserve ana sayfasında bulgu olarak gösterilir ve asla çağrı göndermez.",
       "routing": "Nöbet yönlendirmesi",
       "unavailable": "Bu dağıtımda çağrı gönderme kapalı.",
       "denied": "{denied} {askAdmin}",
@@ -32479,8 +32534,8 @@
       "s1": "Halihazırda gönderdiğiniz verilere göz atar ve içindeki hizmetleri bulurum. Yeni bir hizmet bir sonraki kontrolümden sonra görünür; eklemenize gerek yok.",
       "s2Title": "Normalin neye benzediğini öğrenirim",
       "s2": "Her akışın normalde ne kadar veri gönderdiğini, 14 günlük geçmişinden öğrenirim. Bir akış bu geçmişe sahip olana kadar onun hâlâ öğrendiğini söylerim ve onu değerlendirmem.",
-      "s3Title": "Yalnızca bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde çağrı gönderirim",
-      "s3": "Bir akış veri göndermeyi durdurduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde bir vaka açarım ve çağrı gönderme açıksa hizmetin sahibi olan nöbetçi ekibe çağrı gönderirim. Bir akışın hacmindeki keskin düşüşler ve artışlar bulgu olarak gösterilir ve asla çağrı göndermez. Daha küçük şeyler günlük özeti bekler.",
+      "s3Title": "Yalnızca bir akış durduğunda veya bir hizmetin hata oranı keskin şekilde yükseldiğinde nöbetteki ekibi bilgilendiririm.",
+      "s3": "Bir akış veri göndermeyi kestiğinde veya bir hizmetin hata oranı keskin şekilde yükseldiğinde bir vaka açarım ve çağrı gönderme açıksa hizmetin sahibi olan nöbetçi ekibi bilgilendiririm. Varsayılan olarak hatalardaki keskin bir artış veya birkaç akışın durması telefonu arar; hiçbir uyarının kullanmadığı bir veya iki durmuş akış için ise e-posta gönderilir. Bir akışın hacmindeki keskin düşüşler ve yükselişler bulgu olarak gösterilir ve asla çağrı göndermez. Daha küçük şeyler günlük özeti bekler.",
       "s4Title": "Ne olduğunu söylerim",
       "s4": "Her vaka, neyin durduğunu veya hangi hizmetin hatalarının yükseldiğini ve bunun ne zamandan beri sürdüğünü belirtir. Yapay zeka analizi açıkken ayrıca nedenine dair en iyi değerlendirmeyi de içerir.",
       "s5Title": "Neyin değişeceğine siz karar verirsiniz",
@@ -35616,9 +35671,36 @@
           "unrouted": "Kimseye çağrı gönderilmedi: bu hizmetin sahibi olan bir nöbetçi ekip yoktu ve kuruluşun varsayılan ekibi yoktu.",
           "failed": "Çağrı gönderilemedi: nöbet hizmeti çağrıyı kabul etmedi. Birine elle çağrı göndermek için vakayı açın.",
           "pending": "Nöbete çağrı gönderiliyor: nöbet hizmeti çağrıyı henüz onaylamadı.",
-          "budgeted": "Çağrı gönderilmedi: günlük çağrı sınırına ulaşıldı. AutoObserve bu sorunu hiç kimseye çağrı göndermeden açtı ve analiz etti."
+          "budgeted": "Çağrı gönderilmedi: günlük çağrı sınırına ulaşıldı. AutoObserve bu sorunu hiç kimseye çağrı göndermeden açtı ve analiz etti.",
+          "emailed": "{team} ekibine e-posta gönderildi",
+          "notified": "{team} ekibi bilgilendirildi",
+          "someTeam": "nöbetçi ekip",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} ekibi bu durmalar hakkında zaten bilgilendirildi.",
+          "noSteps": "Bildirim yapılmadı: {team} ekibinin nöbet politikasında {severity} için adım yok.",
+          "noStepsUnknown": "Bildirim yapılmadı: nöbet politikasında bu önem derecesi için adım yok.",
+          "raise": {
+            "sentence": "{severity} seviyesine yükseltildi. {what}",
+            "acknowledged": "{team} ekibi zaten onaylamıştı, bu yüzden kimseyle tekrar iletişime geçilmedi.",
+            "acknowledgedLater": "{team} ekibi yükseltmenin ardından, çağrısı gönderilmeden önce onayladı.",
+            "sending": "Şu anda {team} ekibiyle iletişime geçiliyor.",
+            "snoozedPaged": "Erteleme sona erdiğinde {team} ekibine çağrı gönderilecek.",
+            "snoozedEmailed": "Erteleme sona erdiğinde {team} ekibine e-posta gönderilecek.",
+            "snoozedNotified": "Erteleme sona erdiğinde {team} ekibi bilgilendirilecek.",
+            "waiting": "{severity} seviyesinde kimseyle iletişime geçilmedi."
+          },
+          "reason": {
+            "whole_deployment": "hiçbir akıştan veri gelmiyor.",
+            "service_errors": "hata oranı keskin şekilde yükseldi.",
+            "streams_stopped": "30 dakika içinde {count} akış durdu. | 30 dakika içinde {count} akış durdu.",
+            "org_stopped": "bu kuruluştaki her akış durdu.",
+            "alert_uses": "etkin bir uyarı bu akışı kullanıyor. | etkin bir uyarı bu akışlardan birini kullanıyor.",
+            "alert_unknown": "bir uyarının bu akışı kullanıp kullanmadığı kontrol edilemedi. | bir uyarının bu akışları kullanıp kullanmadığı kontrol edilemedi.",
+            "no_alert_uses": "bir akış durdu ve hiçbir uyarı onu kullanmıyor. | {count} akış durdu ve hiçbir uyarı bunları kullanmıyor."
+          },
+          "someTeamStart": "Nöbetçi ekip"
         },
-        "nextRouting": "Nöbet yönlendirmesini ayarlayın; böylece sonraki vaka birine çağrı gönderir.",
+        "nextRouting": "Bir sonraki vaka birine bildirim göndersin diye nöbet yönlendirmesini ayarlayın.",
         "recoveredAt": "{time} itibarıyla geri döndü.",
         "stream_silence": {
           "headline": "{count} akış veri göndermeyi durdurdu",
@@ -36827,13 +36909,13 @@
       "connectionsLabel": "Bu çalıştırmanın kullanabileceği MCP'ler"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP, AutoResolve'u bir küme veya kod barındırıcısı gibi bir sisteme bağlayan araç kümesidir; böylece onu okuyabilir ve değişiklik yapabilir.",
-      "docs": "Araç kümeleri nasıl çalışır",
-      "addToolset": "Araç seti ekle",
+      "whatIsMcp": "MCP, AutoResolve'u bir küme veya kod barındırıcısı gibi bir sisteme bağlayan bir entegrasyondur; böylece AutoResolve onu okuyabilir ve değişiklik yapabilir.",
+      "docs": "Entegrasyonlar nasıl çalışır",
+      "addToolset": "Entegrasyon ekle",
       "chooseOne": "En az bir MCP seçin.",
       "upTo": "En fazla {mcps}",
       "noneYouCanUse": "Kullanabileceğiniz MCP yok. Erişim için IAM › Roller bölümünden bir yöneticiye başvurun.",
-      "noneYet": "Bu kuruluşta henüz MCP yok. Önce Ayarlar › @:{'brand.autobot'} Araç Setleri bölümünden bir tane ekleyin."
+      "noneYet": "Bu kuruluşun henüz MCP'si yok. Önce Ayarlar › @:{'brand.autobot'} Entegrasyonları bölümünden bir tane ekleyin."
     },
     "runs": {
       "regionNote": "Çalıştırmalar ve kaydedilmiş AutoResolve'lar, oluşturuldukları bölgeye aittir.",
@@ -36928,7 +37010,7 @@
         "refusedReason": "Son planın neden reddedildiği: {reason}",
         "causeFound": "Ajanın bulduğu neden: {cause}",
         "unreachableNext": "Sonraki:",
-        "checkToolsets": "@:{'brand.autobot'} Araç Kümeleri'ndeki MCP'yi kontrol edin",
+        "checkToolsets": "@:{'brand.autobot'} Entegrasyonları bölümündeki MCP'yi kontrol edin",
         "startNew": "Yeni bir çalışma başlat"
       },
       "timeline": {
@@ -37854,10 +37936,10 @@
       "plus": "Mesaja ekle",
       "connectors": {
         "on": "{count} açık",
-        "empty": "Bu kuruluş için açık araç seti yok.",
-        "failed": "Araç setleri yüklenemedi.",
-        "add": "Araç seti ekle",
-        "noPermission": "Araç setlerini yalnızca bir yönetici değiştirebilir.",
+        "empty": "Bu kuruluşta etkin entegrasyon yok.",
+        "failed": "Entegrasyonlar yüklenemedi.",
+        "add": "Entegrasyon ekle",
+        "noPermission": "Entegrasyonları yalnızca bir yönetici değiştirebilir.",
         "toggleFailed": "{name} değiştirilemedi. Tekrar deneyin."
       },
       "inert": "Devam etmek için yukarıda seçim yapın",
@@ -39331,9 +39413,9 @@
       "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
     "toolsets": {
-      "add": "Yeni araç seti",
+      "add": "Yeni entegrasyon",
       "clash": "Ad çakışması",
-      "clashTip": "araç seti adları çakışıyor, araç setini yeniden adlandırın. Çözülene kadar @:{'brand.autobot'} belleği ajandan güncellenemez",
+      "clashTip": "Entegrasyon adı çakışmaları için entegrasyonu yeniden adlandırın. Çözülene kadar ajan üzerinden @:{'brand.autobot'} belleği güncellenemez.",
       "columns": {
         "actions": "Eylemler",
         "kind": "Tür",
@@ -39346,43 +39428,43 @@
       "deleteTitle": "{name} silinsin mi?",
       "deleted": "{name} silindi",
       "empty": "@:{'brand.autobot'} için kullanılabilecek bir MCP sunucusu veya beceri ekleyin.",
-      "emptyTitle": "Henüz araç seti yok",
+      "emptyTitle": "Henüz entegrasyon yok",
       "enableFailed": "{name} güncellenemedi.",
       "form": {
-        "added": "Araç seti eklendi",
+        "added": "Entegrasyon eklendi",
         "agentName": "@:{'brand.autobot'} bunu {agent} olarak çağırır",
-        "back": "Araç setlerine dön",
+        "back": "Entegrasyonlara dön",
         "descriptionHelp": "Ne yaptığını ve ne zaman kullanılacağını yazın.",
         "descriptionLabel": "@:{'brand.autobot'} bu aracı ne için kullanmalı",
-        "editTitle": "Araç setini düzenle",
+        "editTitle": "Entegrasyonu düzenle",
         "enterAgain": "Değeri yeniden girin",
         "wholeNumber": "0'dan büyük bir tam sayı girin",
         "insertTemplate": "Şablon ekle",
         "kindLocked": "Tür, oluşturulduktan sonra değiştirilemez.",
         "leaveName": "{org} içinde {name} olarak değişir",
-        "loadFailed": "Bu araç seti yüklenemedi.",
+        "loadFailed": "Bu entegrasyon yüklenemedi.",
         "maskValue": "***, saklanan bir gizli değerin nasıl gönderildiğini gösterir. Gerçek değeri girin.",
         "mcpSection": "MCP sunucusu",
-        "nameClash": "Başka bir araç seti @:{'brand.autobot'} hizmetine zaten {agent} adıyla ulaşıyor",
-        "renameWarning": "Yeniden adlandırma, bu araç setinin @:{'brand.autobot'} belleğini yeni ada taşır. Eski ada yapılan başvurular bozulabileceğinden belleklerin güncellenmesi gerekebilir.",
-        "newTitle": "Yeni araç seti",
+        "nameClash": "Başka bir entegrasyon @:{'brand.autobot'} hizmetine {agent} olarak zaten erişiyor",
+        "renameWarning": "Yeniden adlandırma, bu entegrasyonun @:{'brand.autobot'} belleğini yeni ada taşır. Eski ada yapılan başvurular bozulmuş olabileceğinden anıların güncellenmesi gerekebilir.",
+        "newTitle": "Yeni entegrasyon",
         "reenterDestination": "Değiştirilmiş bir URL kaydetmeden önce her gizli değeri yeniden girin.",
         "reenterRefused": "Sunucu bu değişiklik için saklanan gizli değerleri kaldırdı. Her gizli değeri yeniden girin, ardından kaydedin.",
         "reenterSecret": "Saklanan gizli değerler yeni veya değiştirilmiş bir değerle birlikte tutulamaz. Kaydetmeden önce her gizli değeri yeniden girin.",
         "retypeNotice": "Bu sunucu sürümü, kaydettiğinizde her gizli değerin yeniden girilmesini gerektirir.",
-        "saveFailed": "Araç seti kaydedilemedi.",
+        "saveFailed": "Entegrasyon kaydedilemedi.",
         "skillTemplate": "## Ne zaman kullanılır\n\n## Adımlar\n\n## Örnekler\n",
-        "updated": "Araç seti güncellendi",
-        "viewTitle": "Araç setini görüntüle"
+        "updated": "Entegrasyon güncellendi",
+        "viewTitle": "Entegrasyonu görüntüle"
       },
-      "healthUnsupported": "Durum, son kullanım ve araç seti başına etkinleştirme daha yeni bir sunucu sürümü gerektirir.",
+      "healthUnsupported": "Durum, son kullanım ve entegrasyon başına etkinleştirme daha yeni bir sunucu sürümü gerektirir.",
       "kinds": {
         "generic": "Genel",
         "mcp": "MCP sunucusu",
         "skill": "Beceri"
       },
-      "loadFailed": "Araç setleri yüklenemedi.",
-      "search": "Araç setlerinde ara",
+      "loadFailed": "Entegrasyonlar yüklenemedi.",
+      "search": "Entegrasyon ara",
       "secret": {
         "hide": "Değeri gizle",
         "keep": "Mevcut olanı koru",
@@ -39415,7 +39497,7 @@
       "testPassed": "{name} için test {ms} ms içinde geçti",
       "testUnsupported": "test etmek için daha yeni bir sunucu sürümü gerekir",
       "testing": "Test ediliyor",
-      "viewOnly": "Yalnızca görüntüleme. Düzenleme için Araç Setleri izni gerekir."
+      "viewOnly": "Yalnızca görüntüleme. Düzenleme için Entegrasyonlar izni gerekir."
     },
     "transcript": {
       "answerName": "{agent}, {prompt} için yanıt",
@@ -39844,7 +39926,7 @@
     "colReason": "Neden",
     "none": "—",
     "noMemories": "Henüz hafıza yok",
-    "noMemoriesHint": "Kuruluş hafızası ve her MCP araç setinin hafızası burada görünür.",
+    "noMemoriesHint": "Kuruluş belleği ve her MCP entegrasyonunun belleği burada görünür.",
     "noPendingHint": "Yapay zekanın önerdiği değişiklikler inceleme için burada görünür.",
     "noHistory": "Henüz geçmiş yok",
     "noHistoryHint": "Bu hafızaya yapılan kaydedilmiş ve önerilmiş değişiklikler burada görünür.",
@@ -39875,7 +39957,7 @@
       "auto": "Yapay zeka değişiklikleri onay almadan hemen kaydeder.",
       "off": "Yapay zeka bu belleği değiştiremez."
     },
-    "notesHint": "Yapay zeka her sohbette kuruluş belleğini ve her araç setinin belleğini okur, o araç setini kullanmasa bile.",
+    "notesHint": "Yapay zeka her sohbette kuruluş belleğini ve her entegrasyonun belleğini okur, o entegrasyonu kullanmasa bile.",
     "about": "Bellek hakkında",
     "authorAgent": "AI ajanı"
   },
