@@ -33,7 +33,7 @@ use config::{
 use datafusion::parquet::file::metadata::ParquetMetaData;
 use o2_enterprise::enterprise::telemetry_advisor::{
     AdvisorPort, BoundField, BuiltinScanner, HistoryChunk, HistoryRow, Inventory, PatternSpec,
-    RowWindow, SampledRows, SavedObject, SavedQuery, StoredFile, StreamEntry,
+    RowWindow, SampledRows, SavedObject, SavedQuery, StoredFile, StreamEntry, StreamSearches,
 };
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -45,8 +45,11 @@ use crate::{
     self_reporting::search::get_usage_as,
 };
 
-/// A chunk keeps this many distinct texts; the searches past it are counted, not parsed.
+/// A chunk keeps this many distinct texts; the searches past it only count for their streams.
 const HISTORY_TEXTS_PER_CHUNK: usize = 10_000;
+
+/// Set in the SQL, because a usage read without a LIMIT stops at `ZO_QUERY_DEFAULT_LIMIT` rows.
+const HISTORY_STREAMS_PER_CHUNK: usize = 100_000;
 
 /// Sampled rows held on this node, in bytes, bounded by the consumer's quota.
 static SAMPLE_MEMORY: LazyLock<(Arc<Semaphore>, usize)> = LazyLock::new(|| {
@@ -139,20 +142,13 @@ impl AdvisorPort for CoreAdvisorPort {
         );
         let advisor = SearchEventType::TelemetryAdvisor;
         let rows = get_usage_as(texts, start, end, true, advisor).await?;
-        let total = get_usage_as(
-            format!("SELECT COUNT(*) AS total {searches}"),
-            start,
-            end,
-            true,
-            advisor,
-        )
-        .await?
-        .first()
-        .and_then(|row| row["total"].as_u64())
-        .unwrap_or(0);
+        let by_stream = format!(
+            "SELECT stream_type, stream_name, COUNT(*) AS queries {searches} GROUP BY stream_type, stream_name LIMIT {HISTORY_STREAMS_PER_CHUNK}"
+        );
+        let streams = get_usage_as(by_stream, start, end, true, advisor).await?;
         Ok(HistoryChunk {
             rows: rows.iter().filter_map(history_row).collect(),
-            total,
+            streams: streams.iter().filter_map(stream_searches).collect(),
         })
     }
 
@@ -379,8 +375,21 @@ async fn inventory(
 }
 
 fn history_row(row: &Value) -> Option<HistoryRow> {
+    let StreamSearches {
+        stream_type,
+        stream_names,
+        queries,
+    } = stream_searches(row)?;
     Some(HistoryRow {
         text: row["text"].as_str()?.to_string(),
+        stream_type,
+        stream_names,
+        queries,
+    })
+}
+
+fn stream_searches(row: &Value) -> Option<StreamSearches> {
+    Some(StreamSearches {
         stream_type: StreamType::from(row["stream_type"].as_str().unwrap_or_default()),
         stream_names: row["stream_name"].as_str().unwrap_or_default().to_string(),
         queries: row["queries"].as_u64()?,
