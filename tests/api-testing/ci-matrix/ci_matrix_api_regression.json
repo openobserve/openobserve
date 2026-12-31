@@ -55,7 +55,7 @@
     },
     {
       "label": "rows_cache_restart",
-      "_comment": "openobserve#17655: a row cell is cached only once older than ZO_INGEST_ALLOWED_UPTO, so the test spawns its own server from the repo's debug binary and restarts it with a 1 h window.",
+      "_comment": "openobserve#17655: the test spawns its own server from the repo's debug binary, with a 5 h ingest window and files that leave the WAL quickly.",
       "target": "tests/regression/test_rows_cache_time_cells.py",
       "server_env": "",
       "category": "api_integration_tests"
