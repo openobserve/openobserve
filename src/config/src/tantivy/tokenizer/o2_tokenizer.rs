@@ -13,18 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
+use std::str::CharIndices;
 
-/// Bytes of an ASCII word. The lookup runs per byte and beats `is_ascii_alphanumeric` range checks.
-const WORD_BYTE: [bool; 256] = {
-    let mut table = [false; 256];
-    let mut byte = 0;
-    while byte < table.len() {
-        table[byte] = (byte as u8).is_ascii_alphanumeric();
-        byte += 1;
-    }
-    table
-};
+use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 
 #[derive(Default, Clone)]
 pub enum CollectType {
@@ -53,7 +44,7 @@ impl O2Tokenizer {
 /// TokenStream produced by the `O2Tokenizer`.
 pub struct O2TokenStream<'a> {
     text: &'a str,
-    pos: usize,
+    chars: CharIndices<'a>,
     token: &'a mut Token,
     buffer: &'a mut Vec<(usize, usize)>,
     buffer_pos: usize,
@@ -67,7 +58,7 @@ impl Tokenizer for O2Tokenizer {
         self.buffer.clear();
         O2TokenStream {
             text,
-            pos: 0,
+            chars: text.char_indices(),
             token: &mut self.token,
             buffer: &mut self.buffer,
             buffer_pos: 0,
@@ -77,22 +68,25 @@ impl Tokenizer for O2Tokenizer {
 }
 
 impl O2TokenStream<'_> {
+    // search for the end of the current token.
+    fn search_token_end(&mut self) -> (usize, char) {
+        (self.chars)
+            .find(|(_, c)| !c.is_ascii_alphanumeric())
+            .unwrap_or((self.text.len(), ' '))
+    }
+
     // get the next token from the buffer
     fn get_buffer_token(&mut self) -> bool {
-        let Some(&(offset_from, offset_to)) = self.buffer.get(self.buffer_pos) else {
+        let Some(&(from, to)) = self.buffer.get(self.buffer_pos) else {
             self.buffer.clear();
             self.buffer_pos = 0;
             return false;
         };
         self.buffer_pos += 1;
-        self.set_token(offset_from, offset_to);
+        self.token.offset_from = from;
+        self.token.offset_to = to;
+        self.token.text.push_str(&self.text[from..to]);
         true
-    }
-
-    fn set_token(&mut self, offset_from: usize, offset_to: usize) {
-        self.token.offset_from = offset_from;
-        self.token.offset_to = offset_to;
-        self.token.text.push_str(&self.text[offset_from..offset_to]);
     }
 }
 
@@ -107,43 +101,38 @@ impl TokenStream for O2TokenStream<'_> {
         }
 
         // Scan for the next alphanumeric character (skipping punctuation/whitespace)
-        while let Some(c) = self.text[self.pos..].chars().next() {
-            let offset_from = self.pos;
-            self.pos += c.len_utf8();
-            if !c.is_alphanumeric() {
-                continue;
-            }
-            // Non-ASCII alphanumeric characters are emitted individually
-            if !c.is_ascii() {
-                self.token.text.push(c);
+        while let Some((offset_from, c)) = self.chars.next() {
+            if c.is_alphanumeric() {
+                // Non-ASCII alphanumeric characters are emitted individually
+                if !c.is_ascii() {
+                    self.token.text.push(c);
+                    self.token.offset_from = offset_from;
+                    self.token.offset_to = offset_from + c.len_utf8();
+                    return true;
+                }
+
+                // Find where this ASCII token ends
+                let (offset_to, stop_c) = self.search_token_end();
+                let token_text = &self.text[offset_from..offset_to];
+
+                // Ingest mode buffers the splits to emit after the root token;
+                // search mode only keeps the root token and drops the splits.
+                if matches!(self.collect_type, CollectType::Ingest) {
+                    split_camel_case(token_text.as_bytes(), offset_from, self.buffer);
+                }
+
+                if !stop_c.is_ascii() {
+                    // The delimiter is non-ASCII, so buffer it for next call
+                    self.buffer.push((offset_to, offset_to + stop_c.len_utf8()));
+                }
+
+                // Emit the token we found
                 self.token.offset_from = offset_from;
-                self.token.offset_to = self.pos;
+                self.token.offset_to = offset_to;
+                self.token.text.push_str(token_text);
                 return true;
             }
-
-            // Find where this ASCII token ends
-            let bytes = self.text.as_bytes();
-            while bytes.get(self.pos).is_some_and(|b| WORD_BYTE[*b as usize]) {
-                self.pos += 1;
-            }
-            let offset_to = self.pos;
-
-            // Ingest mode buffers the splits to emit after the root token;
-            // search mode only keeps the root token and drops the splits.
-            if matches!(self.collect_type, CollectType::Ingest) {
-                split_camel_case(&bytes[offset_from..offset_to], offset_from, self.buffer);
-            }
-
-            // The delimiter is consumed with the token; a non-ASCII one is a separate token
-            if let Some(stop_c) = self.text[offset_to..].chars().next() {
-                self.pos += stop_c.len_utf8();
-                if !stop_c.is_ascii() {
-                    self.buffer.push((offset_to, self.pos));
-                }
-            }
-
-            self.set_token(offset_from, offset_to);
-            return true;
+            // If c is not alphanumeric, continue looping (skip punctuation/whitespace)
         }
 
         // No more tokens
