@@ -360,10 +360,12 @@ const props = defineProps({
     required: true,
   },
   translations: {
-    type: Map as PropType<Map<string, any[]>>,
+    type: Map as PropType<Map<string, StackTraceFrame[]>>,
     required: true,
   },
 });
+
+const emit = defineEmits<{ translated: [stacktrace: string, translation: StackTraceFrame[]] }>();
 
 interface StackFrame {
   line?: string;
@@ -381,7 +383,7 @@ interface StackFrame {
   };
 }
 
-interface StackTraceFrame {
+export interface StackTraceFrame {
   error: string;
   stack: StackFrame[];
 }
@@ -549,7 +551,7 @@ const translateStackTrace = async () => {
 
       translatedStackTrace.value = translatedData;
 
-      if (!allSourceInfoNull.value) props.translations.set(stacktraceString, translatedData);
+      if (!allSourceInfoNull.value) emit("translated", stacktraceString, translatedData);
 
       // Highlight the first frame after the editors are mounted
       await nextTick();
