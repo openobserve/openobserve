@@ -276,6 +276,11 @@ async fn install_read(
         return false;
     }
     match built {
+        // A replay can supply a missing read client, but only recovery can re-enable this version.
+        Ok(store) if installs.unavailable.get(&row.org_id) == Some(&row.updated_at) => {
+            keep_for_reads(&row.org_id, store).await;
+            return false;
+        }
         Ok(store) => {
             installs.installed(&row);
             infra::storage::add_account(&row.org_id, store).await;
@@ -631,6 +636,22 @@ mod tests {
         .await;
         assert!(recovered.contains(&org));
         assert_eq!(cached(&org), Some(9));
+    }
+
+    #[tokio::test]
+    async fn a_replayed_watch_cannot_restore_writes_before_recovery() {
+        let org = format!("osp_replay_{}", config::ider::ksuid());
+        let provider = row(&org, 7);
+        assert!(install_announced_with(provider.clone(), stored(7), |_| ready(in_memory())).await);
+        mark_provider_unavailable(&provider).await;
+
+        install_announced_with(provider, stored(7), |_| ready(in_memory())).await;
+        assert_eq!(cached(&org), None);
+        assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&7));
+
+        assert!(install_announced_with(row(&org, 8), stored(8), |_| ready(in_memory())).await);
+        assert_eq!(cached(&org), Some(8));
+        assert!(!INSTALLS.lock().await.unavailable.contains_key(&org));
     }
 
     #[tokio::test]
