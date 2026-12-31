@@ -1145,9 +1145,8 @@ pub(super) async fn collect_tails(
     end_time: i64,
 ) -> CollectedTails {
     // ONE prefix read for every stream's offset, rather than a meta-DB round
-    // trip per stream. A stream absent from the map is a fresh stream (offset 0),
-    // exactly as `get_offset` answers for a missing key; a failed LIST is not
-    // a fleet of fresh streams — the tails are skipped for this request and
+    // trip per stream. A stream absent from the map is a fresh stream (offset 0);
+    // a failed LIST is not a fleet of fresh streams — the tails are skipped for this request and
     // staleness surfaces through `data_through` alone, the same degradation
     // the per-stream read failure produced.
     let offsets = match db::db_monitoring::list_offsets(org_id).await {

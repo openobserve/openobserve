@@ -20,14 +20,9 @@
 //! only itself, never the whole fleet. Value format:
 //! either `"<offset>"` or `"<offset>;<node_uuid>"` (node = job lock holder).
 
-use infra::{
-    dist_lock,
-    errors::{DbError, Error},
-};
-
 use crate as db;
 
-fn mk_key(org_id: &str, stream_name: &str) -> String {
+pub fn offset_key(org_id: &str, stream_name: &str) -> String {
     format!("/db_monitoring/offsets/{org_id}/{stream_name}")
 }
 
@@ -45,30 +40,8 @@ fn parse_offset_value(value: &str) -> (i64, String) {
     }
 }
 
-/// Get the rollup offset (µs) and lock-holder node for one `(org, stream)`.
-///
-/// A missing key is a legitimately fresh stream → `Ok((0, ""))`. Any OTHER
-/// meta-DB error propagates: swallowing it to `(0, "")` would make a transient
-/// read failure look like a fresh stream — restarting the rollup one window
-/// back AND stealing the coordination lock from whichever node holds it.
-pub async fn get_offset(org_id: &str, stream_name: &str) -> Result<(i64, String), anyhow::Error> {
-    let key = mk_key(org_id, stream_name);
-    match db::get(&key).await {
-        Ok(ret) => Ok(parse_offset_value(&String::from_utf8_lossy(&ret))),
-        Err(Error::DbError(DbError::KeyNotExists(_))) => Ok((0, String::new())),
-        Err(e) => Err(e.into()),
-    }
-}
-
-/// Get every stream's rollup offset for one org in ONE prefix read:
-/// `stream name → (offset_micros, node_uuid)`.
-///
-/// The read API resolves tails for several streams per request, and one
-/// meta-DB round trip per stream (twice — freshness and tail computation) is
-/// what this batches away. A stream absent from the map is a legitimately
-/// fresh stream — the same `(0, "")` that [`get_offset`] answers for a missing
-/// key. Any read error propagates, exactly as [`get_offset`]'s does: the
-/// caller must not mistake a meta-DB blip for a fleet of fresh streams.
+/// Every stream's rollup offset of one org in one read: `stream name → (offset_micros, node_uuid)`.
+/// A stream absent from the map is fresh; a read error is not, so it propagates.
 pub async fn list_offsets(
     org_id: &str,
 ) -> Result<std::collections::HashMap<String, (i64, String)>, anyhow::Error> {
@@ -83,64 +56,6 @@ pub async fn list_offsets(
         .collect())
 }
 
-/// Set the rollup offset (µs) for one `(org, stream)`, optionally stamping the
-/// processing node's uuid as the job lock.
-pub async fn set_offset(
-    org_id: &str,
-    stream_name: &str,
-    offset: i64,
-    node: Option<&str>,
-) -> Result<(), anyhow::Error> {
-    let key = mk_key(org_id, stream_name);
-    let val = if let Some(node) = node {
-        format!("{offset};{node}")
-    } else {
-        offset.to_string()
-    };
-    Ok(db::put(&key, val.into(), db::NO_NEED_WATCH, None).await?)
-}
-
-/// Set the offset ONLY IF the stored value is still `expected` — the
-/// compare-and-swap the plain [`set_offset`] is not.
-///
-/// Returns `Ok(true)` when this node won and the value was written, `Ok(false)`
-/// when the stored value had moved (another node wrote in between; the caller
-/// has lost the stream and must stop).
-///
-/// **Why the rollup needs this.** The window records are appended to a log
-/// stream and the read path SUMS the constituent rows of a window, so a window
-/// written twice is not overwritten — it is double-counted, permanently, by
-/// every later read. The offset is the only thing standing between a window
-/// and a second write of itself, which makes an unguarded read-then-write a
-/// duplicate generator: two nodes that both read offset N both process window
-/// N, and the second `put` merely overwrites the first's identical offset while
-/// both sets of records are already in the stream.
-///
-/// No CAS primitive underneath, so the re-read and the write share one `dist_lock`.
-pub async fn compare_and_set_offset(
-    org_id: &str,
-    stream_name: &str,
-    expected: (i64, &str),
-    offset: i64,
-    node: Option<&str>,
-) -> Result<bool, anyhow::Error> {
-    let locker = dist_lock::lock(&mk_key(org_id, stream_name), 0).await?;
-    let ret = match get_offset(org_id, stream_name).await {
-        Ok((current_offset, current_node))
-            if current_offset != expected.0 || current_node != expected.1 =>
-        {
-            Ok(false)
-        }
-        // A failed put leaves the window's rows in place and re-runs it: an accepted duplicate.
-        Ok(_) => set_offset(org_id, stream_name, offset, node)
-            .await
-            .map(|_| true),
-        Err(e) => Err(e),
-    };
-    dist_lock::unlock(&locker).await?;
-    ret
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,31 +63,15 @@ mod tests {
     // Per-(org, stream) key — NOT the sibling's single global key. A failing
     // stream's offset is isolated to its own meta entry (design D3).
     #[test]
-    fn test_mk_key_is_per_org_and_stream() {
+    fn test_offset_key_is_per_org_and_stream() {
         assert_eq!(
-            mk_key("default", "traces_a"),
+            offset_key("default", "traces_a"),
             "/db_monitoring/offsets/default/traces_a"
         );
         assert_eq!(
-            mk_key("org2", "traces_a"),
+            offset_key("org2", "traces_a"),
             "/db_monitoring/offsets/org2/traces_a"
         );
-    }
-
-    /// There is no CAS primitive underneath, so the re-read and the put must share one lock.
-    #[test]
-    fn compare_and_set_offset_holds_the_dist_lock() {
-        let src = include_str!("db_monitoring.rs");
-        let start = src
-            .find("pub async fn compare_and_set_offset(")
-            .expect("compare_and_set_offset");
-        let body = src[start..].split("\n}\n").next().expect("body");
-        let body = &body[body.find('{').expect("fn body")..];
-        let lock = body.find("dist_lock::lock(").expect("must take dist_lock");
-        let read = body.find("get_offset(").expect("must re-read");
-        let write = body.find("set_offset(").expect("must write");
-        let unlock = body.rfind("dist_lock::unlock(").expect("must unlock");
-        assert!(lock < read && read < write && write < unlock);
     }
 
     #[test]

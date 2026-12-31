@@ -43,14 +43,13 @@ use std::{
 };
 
 use config::{
-    cluster::LOCAL_NODE,
     get_config,
     meta::{search::Request, stream::StreamType},
     utils::time::now_micros,
 };
 use dashmap::DashMap;
 use futures::StreamExt;
-use infra::cluster::get_node_by_uuid;
+use infra::cluster::job_owner;
 use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde_json::{Value, json};
 
@@ -897,18 +896,8 @@ fn expected_stored_offset(start_time: i64, stored_before: i64, processed: usize)
     }
 }
 
-/// Process one stream's pending windows against its own offset.
-///
-/// First run (offset 0) starts one grid window behind the settle horizon. On each successful
-/// window the offset advances and persists; on failure it does NOT advance —
-/// the same window is retried on a later tick. At most [`MAX_CATCHUP_WINDOWS`]
-/// windows are scanned per tick.
-///
-/// Both the lock claim and every advance are COMPARE-AND-SWAP against the value
-/// this node read. The records are appended to a stream whose reads SUM the
-/// constituent rows of a window, so a window written twice is double-counted
-/// permanently — and an unguarded read-then-write is exactly how two nodes come
-/// to process the same window.
+/// Rolls up the settled windows after the stream's offset; a failed window keeps it and is retried.
+/// Reads sum the rows of a window, so only the node that owns the stream may write one.
 async fn process_stream(
     org_id: &str,
     stream_name: &str,
@@ -916,44 +905,10 @@ async fn process_stream(
     window_micros: i64,
     has_rows_col: bool,
 ) -> Result<(), anyhow::Error> {
-    // A meta-DB read failure is NOT a fresh stream: treating it as (0, "")
-    // would restart one window back AND steal the coordination lock from
-    // whichever node holds it. Skip this tick — offset and lock untouched.
-    let (mut offset, node) = match crate::db::db_monitoring::get_offset(org_id, stream_name).await {
-        Ok(v) => v,
-        Err(e) => {
-            log::warn!(
-                "[DbMonitoring] {org_id}/{stream_name} offset read failed; skipping this tick (offset and lock untouched): {e}"
-            );
-            return Ok(());
-        }
-    };
-    // Another live node holds this stream's lock — skip.
-    if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
+    let key = crate::db::db_monitoring::offset_key(org_id, stream_name);
+    let Some((mut offset, _)) = job_owner::take_ownership(&key).await? else {
         return Ok(());
-    }
-    // Claim the lock before processing — CONDITIONALLY on the value this node
-    // just read. The check above and this write are two round trips, and a
-    // second node running the same two against a dead holder's lock would have
-    // both claim it and both roll up the same windows into an append-only
-    // stream that SUMS them. Losing the race means another node owns the
-    // stream now; its windows are not this node's to write.
-    if node.is_empty() || LOCAL_NODE.uuid.ne(&node) {
-        let won = crate::db::db_monitoring::compare_and_set_offset(
-            org_id,
-            stream_name,
-            (offset, node.as_str()),
-            offset,
-            Some(&LOCAL_NODE.uuid),
-        )
-        .await?;
-        if !won {
-            log::debug!(
-                "[DbMonitoring] {org_id}/{stream_name} lock claim lost to another node; skipping this tick"
-            );
-            return Ok(());
-        }
-    }
+    };
 
     // Late spans land after their window's end, so roll up only what has settled.
     let cfg = get_config();
@@ -986,26 +941,7 @@ async fn process_stream(
         let expected = expected_stored_offset(start_time, stored_before, processed);
         // Ingest then advance: a partial failure re-sends landed rows; a duplicate beats a loss.
         process_window(org_id, stream_name, start_time, end_time, has_rows_col).await?;
-        // Advance ONLY IF the offset is still the one this node processed from
-        // and this node still holds the lock. The window's records are already
-        // in the stream; if another node has taken over in the meantime, it is
-        // processing from its own offset and a blind write here would drag it
-        // backwards — re-running windows it has already written, each re-run
-        // appending a second copy that every later read sums.
-        let won = crate::db::db_monitoring::compare_and_set_offset(
-            org_id,
-            stream_name,
-            (expected, LOCAL_NODE.uuid.as_str()),
-            end_time,
-            Some(&LOCAL_NODE.uuid),
-        )
-        .await?;
-        if !won {
-            log::warn!(
-                "[DbMonitoring] {org_id}/{stream_name} lost its offset while processing window [{start_time},{end_time}); stopping (another node owns this stream)"
-            );
-            return Ok(());
-        }
+        job_owner::update_offset(&key, expected, end_time).await?;
     }
     Ok(())
 }
