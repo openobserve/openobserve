@@ -312,7 +312,11 @@ pub async fn cli() -> Result<bool, anyhow::Error> {
                         // update stats from file list
                         compaction::stats::update_stats_from_file_list()
                             .await
-                            .map_err(|e| anyhow::anyhow!("calculate stream stats failed: {e}"))?;
+                            .map_err(|e| {
+                                anyhow::anyhow!(
+                                    "calculate stream stats failed: {e}. If a running node took the job over, it calculates the stats again and no rerun is needed"
+                                )
+                            })?;
                     }
                 }
                 "file-list-jobs" => {

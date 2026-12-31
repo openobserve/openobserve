@@ -35,10 +35,7 @@ enum Decision {
 
 /// The offset and the owner of the job; a missing or malformed record is `(0, "")`.
 pub async fn get(key: &str) -> Result<(i64, String)> {
-    let stored = get_db().await.get_if_exists(key).await?;
-    Ok(stored
-        .map(|value| parse_record(key, &value))
-        .unwrap_or_default())
+    record_or_unset(key, get_db().await.get_if_exists(key).await)
 }
 
 /// Makes this node the owner and returns the offset and the owner before it, or `None` while
@@ -124,10 +121,17 @@ async fn put_own(key: &str, offset: i64, revision: Option<u64>) -> Result<()> {
     }
 }
 
+/// A failed read stays an error: taken as unset, the job would lose its offset.
+fn record_or_unset(key: &str, stored: Result<Option<Bytes>>) -> Result<(i64, String)> {
+    Ok(stored?
+        .map(|value| parse_record(key, &value))
+        .unwrap_or_default())
+}
+
 fn parse_record(key: &str, value: &[u8]) -> (i64, String) {
     let value = String::from_utf8_lossy(value);
     let value = value.trim();
-    // the first `Db::put` of a key commits an empty value before the real one
+    // an older version commits an empty value before the first real one, and can stop in between
     if value.is_empty() {
         return (0, String::new());
     }
@@ -184,6 +188,14 @@ mod tests {
             let got = parse_record("/job_owner", value.as_bytes());
             assert_eq!(got, (offset, node.to_string()), "{value:?}");
         }
+    }
+
+    #[test]
+    fn a_failed_read_is_not_an_unset_record() {
+        let failed = Err(Error::Message("connection lost".to_string()));
+        assert!(record_or_unset("/job_owner", failed).is_err());
+        let missing = record_or_unset("/job_owner", Ok(None)).unwrap();
+        assert_eq!(missing, (0, String::new()));
     }
 
     #[test]
