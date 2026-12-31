@@ -226,10 +226,6 @@ describe("VideoPlayer", () => {
   // ==========================================================================
 
   describe("Component Mounting", () => {
-    it("should mount successfully without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the player element", () => {
       expect(wrapper.find('[id="player"]').exists()).toBe(true);
     });
@@ -654,10 +650,6 @@ describe("VideoPlayer", () => {
 
     afterEach(() => {
       frustrationWrapper?.unmount();
-    });
-
-    it("should render successfully when events have frustration_types", () => {
-      expect(frustrationWrapper.exists()).toBe(true);
     });
 
     it("should render event markers in the playback bar", () => {

@@ -13,9 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory, createRouter } from "vue-router";
-import { markStreamPick } from "@/components/commandPalette/resourceRoutes";
+import { createMemoryHistory, createRouter, createWebHistory, type Router } from "vue-router";
+import { markStreamPick } from "@/components/commandPalette/streamPick";
 import { useLogsHistoryRestore } from "./useLogsHistoryRestore";
 
 const Stub = { template: "<div />" };
@@ -35,6 +37,18 @@ const makeRouter = async () => {
 let stop: (() => void) | undefined;
 
 afterEach(() => stop?.());
+
+// Its own function, so no variable of the test keeps the page alive.
+const visitAndLeave = (router: Router) => {
+  const page = { restored: 0, stream: "app" };
+  const leave = useLogsHistoryRestore(
+    router,
+    () => page.restored++,
+    () => page.stream,
+  );
+  leave();
+  return new WeakRef(page);
+};
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -124,5 +138,19 @@ describe("useLogsHistoryRestore", () => {
     router.back();
     await settle();
     expect(onRestore).not.toHaveBeenCalled();
+  });
+
+  it("releases the page after cleanup, though browser history keeps its listeners", async () => {
+    const router = createRouter({
+      history: createWebHistory(),
+      routes: [{ path: "/logs", name: "logs", component: Stub }],
+    });
+    const page = visitAndLeave(router);
+    await settle();
+    setFlagsFromString("--expose_gc");
+    runInNewContext("gc")();
+    const kept = page.deref();
+    router.options.history.destroy();
+    expect(kept).toBeUndefined();
   });
 });

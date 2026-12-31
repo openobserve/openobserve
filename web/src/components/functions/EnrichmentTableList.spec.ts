@@ -182,14 +182,6 @@ describe("EnrichmentTableList", () => {
   // ── rendering ──────────────────────────────────────────────────────────────
 
   describe("rendering", () => {
-    it("mounts without errors", async () => {
-      const wrapper = mountComponent();
-
-      await flushPromises();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders [data-test='enrichment-tables-list-page']", async () => {
       const wrapper = mountComponent();
 
@@ -517,6 +509,24 @@ describe("EnrichmentTableList", () => {
 
       expect(vm.showUrlJobsDialogState).toBe(true);
       expect(vm.selectedTableForUrlJobs).toEqual(row);
+    });
+
+    it("shows what a completed job left out, not only a failed job's error", async () => {
+      const wrapper = mountComponent();
+      await flushPromises();
+      const note = "Stored 2 indicators; skipped 1 invalid rows and 0 duplicates";
+      (wrapper.vm as any).showUrlJobsDialog(
+        makeTable({
+          name: "ioc_feed",
+          urlJobs: [
+            { id: "j1", status: "completed", url: "http://x.com", error_message: note },
+            { id: "j2", status: "completed", url: "http://y.com", error_message: null },
+          ],
+        }),
+      );
+      await flushPromises();
+      expect(wrapper.find('[data-test="enrichment-url-jobs-item-0-note"]').text()).toBe(note);
+      expect(wrapper.find('[data-test="enrichment-url-jobs-item-1-note"]').exists()).toBe(false);
     });
   });
 

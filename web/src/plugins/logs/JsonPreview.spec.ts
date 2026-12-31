@@ -403,18 +403,6 @@ describe("JsonPreview Component", () => {
       expect(typeof wrapper.vm.unflattendData).toBe("string");
     });
 
-    it("should format document after tab change to unflattened", async () => {
-      wrapper.vm.queryEditorRef = {
-        formatDocument: vi.fn(),
-      };
-
-      await wrapper.vm.handleTabChange();
-
-      if (wrapper.vm.activeTab === "unflattened" && !wrapper.vm.loading) {
-        expect(wrapper.vm.queryEditorRef.formatDocument).toHaveBeenCalled();
-      }
-    });
-
     it("should not format document when loading", async () => {
       wrapper.vm.activeTab = "flattened"; // Set to flattened so handleTabChange doesn't trigger format
       wrapper.vm.loading = true;

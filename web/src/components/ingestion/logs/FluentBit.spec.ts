@@ -99,12 +99,6 @@ describe("FluentBit Component", () => {
     vi.clearAllMocks();
   });
 
-  // Test 1: Component mounting and initialization
-  it("should mount FluentBit component successfully", () => {
-    expect(wrapper.exists()).toBe(true);
-    expect(wrapper.vm).toBeDefined();
-  });
-
   // Test 2: Component name
   it("should have correct component name", () => {
     expect(wrapper.vm.$options.name).toBe("fluentbit-mechanism");

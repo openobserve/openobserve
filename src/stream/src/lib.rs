@@ -17,7 +17,7 @@ use std::{collections::HashSet, future::Future, io::Error};
 
 use arrow_schema::{DataType, Field, Schema};
 use axum::{http, response::Response as HttpResponse};
-use chrono::{TimeZone, Timelike, Utc};
+use chrono::{Timelike, Utc};
 use common::meta::{
     authz::Authz,
     http::HttpResponse as MetaHttpResponse,
@@ -43,7 +43,7 @@ use config::{
     utils::{
         flatten::format_label_name,
         json,
-        time::now_micros,
+        time::{micros_to_datetime, now_micros},
         util::{get_distinct_stream_name, get_trace_time_index_stream_name},
     },
 };
@@ -266,6 +266,9 @@ pub async fn create_stream(
         ("flatten_level", stream.settings.flatten_level),
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
+    }
+    if let Err(e) = check_extended_retention(&stream.settings.extended_retention_days) {
+        return Ok(MetaHttpResponse::bad_request(e));
     }
 
     // check if the stream already exists
@@ -498,6 +501,9 @@ pub async fn update_stream_settings(
         ("flatten_level", new_settings.flatten_level),
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
+    }
+    if let Err(e) = check_extended_retention(&new_settings.extended_retention_days.add) {
+        return Ok(MetaHttpResponse::bad_request(e));
     }
     let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await else {
         return Ok(MetaHttpResponse::not_found("stream not found"));
@@ -1115,8 +1121,8 @@ pub async fn delete_stream_data_by_time_range(
     // we need check the date is hour or day, user can't delete data with minute and second
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let needs_whole_days = delete_needs_whole_days(stream_type, settings.as_deref(), &time_range);
-    let start_time = Utc.timestamp_nanos(time_range.start * 1000);
-    let end_time = Utc.timestamp_nanos(time_range.end * 1000);
+    let start_time = micros_to_datetime(time_range.start)?;
+    let end_time = micros_to_datetime(time_range.end)?;
     let (start_time, end_time) = if needs_whole_days {
         if start_time.hour() != 0 || start_time.minute() != 0 || start_time.second() != 0 {
             return Err(infra::errors::Error::Message(
@@ -1182,6 +1188,15 @@ fn negative_setting_message(values: [(&str, Option<i64>); 3]) -> Option<String> 
             .filter(|v| *v < 0)
             .map(|v| format!("{name} must not be negative, got {v}"))
     })
+}
+
+/// For the ranges a request sends only: on a save, one stored earlier would block every change.
+fn check_extended_retention(ranges: &[TimeRange]) -> Result<(), anyhow::Error> {
+    for range in ranges {
+        micros_to_datetime(range.start)?;
+        micros_to_datetime(range.end)?;
+    }
+    Ok(())
 }
 
 /// Applies the dynamic partition switch, then a level set by hand; refused while the switch is on.

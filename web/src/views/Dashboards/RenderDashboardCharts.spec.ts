@@ -221,11 +221,6 @@ describe("RenderDashboardCharts", () => {
   };
 
   describe("Component Initialization", () => {
-    it("should render without errors with minimum props", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should initialize with correct default values", () => {
       wrapper = createWrapper();
       expect(wrapper.exists()).toBe(true);
@@ -237,23 +232,6 @@ describe("RenderDashboardCharts", () => {
         showTabs: false,
         selectedDateForViewPanel: null,
       });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should set up provide/inject correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should initialize GridStack when mounted", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle component activation lifecycle", async () => {
-      wrapper = createWrapper();
-      await nextTick();
       expect(wrapper.exists()).toBe(true);
     });
 
@@ -275,12 +253,6 @@ describe("RenderDashboardCharts", () => {
   });
 
   describe("GridStack Integration", () => {
-    it("should initialize GridStack with correct configuration", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     describe("layout modes", () => {
       const dashboardWithPanel = () => ({
         ...defaultProps.dashboardData,
@@ -435,24 +407,6 @@ describe("RenderDashboardCharts", () => {
       expect(wrapper.exists()).toBe(true);
     });
 
-    it("should handle grid refresh when tabs change", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle grid refresh when panels change", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should clean up GridStack on component destroy", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-      wrapper.unmount();
-    });
-
     it("should handle grid initialization errors gracefully", async () => {
       mockGridStackInstance.init.mockImplementation(() => {
         throw new Error("GridStack initialization failed");
@@ -464,24 +418,9 @@ describe("RenderDashboardCharts", () => {
 
       mockGridStackInstance.init.mockRestore();
     });
-
-    it("should handle minimum width/height constraints", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle layout position calculations", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
   });
 
   describe("Panel Management", () => {
-    it("should render panels from selected tab", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle empty panels array", () => {
       const dashboardWithEmptyPanels = {
         ...defaultProps.dashboardData,
@@ -542,83 +481,13 @@ describe("RenderDashboardCharts", () => {
       );
       expect(wrapper.vm.getPanelTitle({ id: "panel-1", title: "Cost $100" })).toBe("Cost $100");
     });
-
-    it("should pass correct props to PanelContainer components", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle panel deletion events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle panel view events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle panel move events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle panel refresh events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle layout edit events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle panel error states", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
   });
 
   describe("Variables System", () => {
-    it("should handle variables data updates", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit variablesData events correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle initial variable values", () => {
       const initialValues = { var1: "value1", var2: "value2" };
       wrapper = createWrapper({ initialVariableValues: initialValues });
       expect(wrapper.props().initialVariableValues).toEqual(initialValues);
-    });
-
-    it("should update variables when time objects change", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle variables auto-update logic", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle variables loading states", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle variables dependency updates", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should validate variable configurations", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
     });
 
     // Per-tab narrowing (`curatedTabs`) is deliberately NOT applied here: this
@@ -1154,11 +1023,6 @@ describe("RenderDashboardCharts", () => {
       expect(wrapper.props().showTabs).toBe(false);
     });
 
-    it("should handle tab selection changes", () => {
-      wrapper = createWrapper({ showTabs: true });
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should filter panels by selected tab", () => {
       const multiTabDashboard = {
         ...defaultProps.dashboardData,
@@ -1168,16 +1032,6 @@ describe("RenderDashboardCharts", () => {
         ],
       };
       wrapper = createWrapper({ dashboardData: multiTabDashboard });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle tab refresh events", () => {
-      wrapper = createWrapper({ showTabs: true });
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should pass correct tab data to components", () => {
-      wrapper = createWrapper({ showTabs: true });
       expect(wrapper.exists()).toBe(true);
     });
 
@@ -1208,97 +1062,6 @@ describe("RenderDashboardCharts", () => {
     it("should handle print mode flag visibility", () => {
       store.state.printMode = true;
       wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should debounce loading state updates", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should track panel loading states", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should track variable loading states", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit correct loading events", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle loading state combinations", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle search request trace IDs", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle dashboard data loading completion", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-  });
-
-  describe("Event System", () => {
-    it("should emit onDeletePanel events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit onViewPanel events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit variablesData events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit refreshedVariablesDataUpdated events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit updated:data-zoom events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit refreshPanelRequest events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit refresh events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit onMovePanel events", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit panelsValues events", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should emit searchRequestTraceIds events", async () => {
-      wrapper = createWrapper();
-      await nextTick();
       expect(wrapper.exists()).toBe(true);
     });
   });
@@ -1467,43 +1230,6 @@ describe("RenderDashboardCharts", () => {
   });
 
   describe("Dashboard Operations", () => {
-    it("should handle dashboard saving with success", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle dashboard saving with errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle conflict resolution on save", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle dashboard refresh requests", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle add panel navigation", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle dashboard update operations", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle initial variable values updates", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle run ID updates", async () => {
       wrapper = createWrapper({ runId: "new-run-id" });
       expect(wrapper.props().runId).toBe("new-run-id");
@@ -1538,11 +1264,6 @@ describe("RenderDashboardCharts", () => {
       }).not.toThrow();
     });
 
-    it("should handle network errors on dashboard save", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle invalid variable configurations", () => {
       const invalidVariables = {
         ...defaultProps.dashboardData,
@@ -1565,12 +1286,6 @@ describe("RenderDashboardCharts", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();
     });
-
-    it("should handle async operation failures", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
   });
 
   describe("Integration & Lifecycle", () => {
@@ -1579,11 +1294,6 @@ describe("RenderDashboardCharts", () => {
       await nextTick();
       expect(wrapper.exists()).toBe(true);
       wrapper.unmount();
-    });
-
-    it("should integrate with parent dashboard components", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should handle prop updates correctly", async () => {
@@ -1604,18 +1314,6 @@ describe("RenderDashboardCharts", () => {
       wrapper = createWrapper({ dashboardData: multiTabDashboard });
       await nextTick();
       expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle rapid state changes", async () => {
-      wrapper = createWrapper();
-      await nextTick();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle memory cleanup", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-      wrapper.unmount();
     });
   });
 

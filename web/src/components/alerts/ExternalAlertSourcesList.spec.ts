@@ -50,6 +50,7 @@ const DEFAULT_SOURCE = {
 function buildWrapper(
   zoConfig: Record<string, unknown> = { incidents_enabled: true },
   query: Record<string, string> = {},
+  stubs: Record<string, unknown> = {},
 ) {
   const store = createStore({
     state: {
@@ -62,20 +63,36 @@ function buildWrapper(
   });
   const i18n = createI18n({ legacy: false, locale: "en", messages: { en: {} } });
   return mount(ExternalAlertSourcesList, {
-    global: { plugins: [store, i18n], mocks: { $route: { query } } },
+    global: {
+      plugins: [store, i18n],
+      mocks: { $route: { query } },
+      stubs: {
+        AlertSectionTabs: { template: "<div data-test='alert-section-tabs-stub' />" },
+        ...stubs,
+      },
+    },
   });
 }
 
 // OTable holds its skeleton briefly after `loading` flips false, so
 // flushPromises() alone still sees skeleton rows instead of real cells.
-async function mountAndSettle(zoConfig?: Record<string, unknown>) {
-  const wrapper = buildWrapper(zoConfig);
+async function mountAndSettle(zoConfig?: Record<string, unknown>, stubs?: Record<string, unknown>) {
+  const wrapper = buildWrapper(zoConfig, {}, stubs);
   await flushPromises();
   await vi.waitFor(() =>
     expect(wrapper.find('[data-test="o2-table-skeleton-body"]').exists()).toBe(false),
   );
   return wrapper;
 }
+
+// The real menu renders its items in a portal only while open.
+const MENU_STUBS = {
+  ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+  ODropdownItem: {
+    emits: ["select"],
+    template: `<button data-menu-item @click="$emit('select')"><slot /></button>`,
+  },
+};
 
 describe("ExternalAlertSourcesList", () => {
   beforeEach(() => {
@@ -683,6 +700,78 @@ describe("ExternalAlertSourcesList", () => {
       (wrapper.vm as any).onEmptyAction("create");
       expect((wrapper.vm as any).showAddDrawer).toBe(true);
       expect((wrapper.vm as any).editTargetIntegration).toBeUndefined();
+    });
+  });
+
+  describe("row menu copy items", () => {
+    const item = (wrapper: any, name: string) =>
+      wrapper.find(`[data-test="alert-sources-${name}-int-1-menu"]`);
+
+    it("offers Copy URL and Copy token on phones, between Edit and Rotate", async () => {
+      const wrapper = await mountAndSettle(undefined, MENU_STUBS);
+      const ids = wrapper
+        .findAll("[data-menu-item]")
+        .map((i) => i.attributes("data-test")?.replace(/^alert-sources-|-int-1-menu$/g, ""));
+      expect(ids).toEqual(["edit", "copy", "copy-token", "rotate", "toggle-enabled", "delete"]);
+      expect(item(wrapper, "copy").classes()).toContain("md:hidden");
+      expect(item(wrapper, "copy-token").classes()).toContain("md:hidden");
+    });
+
+    it("copies the same values as the column buttons", async () => {
+      const { copyToClipboard } = await import("@/utils/clipboard");
+      const wrapper = await mountAndSettle(undefined, MENU_STUBS);
+      await item(wrapper, "copy").trigger("click");
+      expect(copyToClipboard).toHaveBeenLastCalledWith(
+        `http://localhost:5080${DEFAULT_SOURCE.url}`,
+        expect.any(Function),
+      );
+      await item(wrapper, "copy-token").trigger("click");
+      expect(copyToClipboard).toHaveBeenLastCalledWith(DEFAULT_SOURCE.token, expect.any(Function));
+    });
+
+    it("offers no copy items when the server withholds the token", async () => {
+      const { token: _token, url: _url, ...withheld } = DEFAULT_SOURCE;
+      vi.mocked(alertSources.list).mockResolvedValue({ data: { integrations: [withheld] } });
+      const wrapper = await mountAndSettle(undefined, MENU_STUBS);
+      expect(item(wrapper, "edit").exists()).toBe(true);
+      expect(item(wrapper, "copy").exists()).toBe(false);
+      expect(item(wrapper, "copy-token").exists()).toBe(false);
+    });
+  });
+
+  describe("row action tones", () => {
+    const toggle = (wrapper: any) =>
+      wrapper.findComponent('[data-test="alert-sources-toggle-enabled-int-1"]');
+
+    it("draws Disable neutral and keeps Delete destructive", async () => {
+      const wrapper = await mountAndSettle();
+      expect(toggle(wrapper).props("variant")).toBe("ghost");
+      expect(
+        wrapper.findComponent('[data-test="alert-sources-delete-int-1"]').props("variant"),
+      ).toBe("ghost-destructive");
+    });
+
+    it("keeps Enable green", async () => {
+      vi.mocked(alertSources.list).mockResolvedValue({
+        data: { integrations: [{ ...DEFAULT_SOURCE, enabled: false }] },
+      });
+      const wrapper = await mountAndSettle();
+      expect(toggle(wrapper).props("variant")).toBe("ghost-success");
+    });
+  });
+
+  describe("section header", () => {
+    it("carries the shared Alerts heading with the tab strip below it", async () => {
+      const wrapper = await mountAndSettle();
+      const layout = wrapper.findComponent({ name: "OPageLayout" });
+      expect(layout.props()).toMatchObject({
+        title: "alerts.header",
+        subtitle: "alerts.subtitle",
+        icon: "shield-alert-outline",
+        titleDataTest: "alert-sources-list-title",
+        tabsBelow: true,
+      });
+      expect(wrapper.find('[data-test="alert-section-tabs-stub"]').exists()).toBe(true);
     });
   });
 });

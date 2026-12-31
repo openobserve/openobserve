@@ -79,11 +79,6 @@ async function mountComp(props: Record<string, any> = {}) {
 }
 
 describe("SemanticFieldGroupsConfig - rendering", () => {
-  it("renders without errors", async () => {
-    const w = await mountComp();
-    expect(w.exists()).toBe(true);
-  });
-
   it("renders the export button", async () => {
     const w = await mountComp();
     expect(w.find('[data-test="correlation-semanticfieldgroup-export-json-btn"]').exists()).toBe(
@@ -362,6 +357,15 @@ describe("SemanticFieldGroupsConfig - import drawer", () => {
     expect((w.vm as any).showImportDrawer).toBe(true);
   });
 
+  it("exposes openImport so the settings page can open the drawer for a Command K pick", async () => {
+    const w = await mountComp();
+    const drawer = () => w.findComponent({ name: "ImportSemanticGroupsDrawer" });
+    expect(drawer().props("open")).toBe(false);
+    (w.vm as unknown as { openImport: () => void }).openImport();
+    await flushPromises();
+    expect(drawer().props("open")).toBe(true);
+  });
+
   it("ImportSemanticGroupsDrawer receives open=true after navigateToImport", async () => {
     const w = await mountComp();
     (w.vm as any).navigateToImport();
@@ -383,11 +387,6 @@ describe("SemanticFieldGroupsConfig - import drawer", () => {
     const importDrawer = w.findComponent({ name: "ImportSemanticGroupsDrawer" });
     await importDrawer.vm.$emit("update:open", false);
     expect((w.vm as any).showImportDrawer).toBe(false);
-  });
-
-  it("renders ImportSemanticGroupsDrawer for import flow", async () => {
-    const w = await mountComp();
-    expect(w.findComponent({ name: "ImportSemanticGroupsDrawer" }).exists()).toBe(true);
   });
 
   it("closes drawer when child ImportSemanticGroupsDrawer emits update:open=false", async () => {

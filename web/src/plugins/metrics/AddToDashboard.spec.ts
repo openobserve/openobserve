@@ -210,12 +210,6 @@ describe("AddToDashboard — component initialization", () => {
     vi.clearAllMocks();
   });
 
-  it("mounts without errors", async () => {
-    const wrapper = createWrapper();
-    await flushPromises();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("has the correct component name", () => {
     const wrapper = createWrapper();
     expect(wrapper.vm.$options.name).toBe("AddToDashboard");

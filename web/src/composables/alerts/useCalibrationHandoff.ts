@@ -22,7 +22,7 @@ import { alertDetailQuery } from "@/services/alerts.queries";
 import { fetchAlertRead } from "@/services/alerts.readFence";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { newRequestId, useDecisionRoute } from "@/composables/autoobserve/useDecisionRoute";
-import { isItemGone, isRouteDisabled } from "@/services/autoobserveDecisions";
+import { isForbidden, isItemGone, isRouteDisabled } from "@/services/autoobserveDecisions";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import type { AlertEditHandoff, AlertFieldPatch } from "@/ts/interfaces/alertPrefill";
 import { takeAlertEditHandoff } from "@/utils/alerts/alertPrefillStorage";
@@ -214,8 +214,9 @@ export const useCalibrationHandoff = ({
         fields: fieldsOf(applied.patch),
       });
     } catch (error) {
-      // A server without the route never recorded editor saves, so it stays as today.
-      if (isRouteDisabled(error) && !isItemGone(error)) return;
+      // A server without the route, or a caller who may not act on AutoObserve, never recorded
+      // editor saves, so it stays as today.
+      if (isForbidden(error) || (isRouteDisabled(error) && !isItemGone(error))) return;
       toast({ message: decisionCopy(t, locale.value).notRecorded(), variant: "warning" });
     }
   };

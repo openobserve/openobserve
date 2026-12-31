@@ -320,6 +320,32 @@ async function ingestSpreadLogRows(stream, count, row = () => ({})) {
   return rows;
 }
 
+/** Log rows over `minutes` minutes where the older the minute, the more rows it holds. */
+function rowsOlderMinutesHeavier(minutes) {
+  const rows = [];
+  for (let k = 0; k < minutes; k++) {
+    const minuteAgo = 3 + k;
+    for (let i = 0; i < 2 * (k + 1); i++) {
+      rows.push({
+        _timestamp: (minuteStartMs(minuteAgo) + 1000 + i * 100) * 1000,
+        level: i % 2 ? "info" : "error",
+        latency: i,
+      });
+    }
+  }
+  return rows;
+}
+
+/** Custom-SQL heatmap query with x, y and z axes bound to x_axis_1, y_axis_1, z_axis_1. */
+function heatmapQuery(stream, sql) {
+  const query = customQuery(stream, "logs", sql, {
+    x: ["x_axis_1"],
+    y: ["y_axis_1"],
+  });
+  query.fields.z = [{ label: "", alias: "z_axis_1", column: "z_axis_1", type: "custom", color: null, functionName: null, args: [] }];
+  return query;
+}
+
 /** OTLP payload of one single-span trace per minute 3..22 ago, all from `service`. */
 function spreadTracePayload(service) {
   const spans = [];
@@ -414,6 +440,8 @@ module.exports = {
   deleteAlertFolder,
   listDashboardTitles,
   ingestSpreadLogRows,
+  rowsOlderMinutesHeavier,
+  heatmapQuery,
   spreadTracePayload,
   trackMultiStreamSearches,
   cleanupDashboardAndStreams,

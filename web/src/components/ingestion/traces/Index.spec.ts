@@ -89,10 +89,6 @@ describe("IngestTraces (Index.vue)", () => {
   });
 
   describe("rendering", () => {
-    it("should mount without errors", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the tabs for navigation", () => {
       const tabs = wrapper.findComponent({ name: "OTabs" });
       expect(tabs.exists()).toBe(true);

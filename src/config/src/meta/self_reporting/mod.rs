@@ -16,6 +16,7 @@
 pub mod ai_chat;
 pub mod error;
 pub mod evaluator;
+pub mod feature_usage;
 pub mod health;
 pub mod llm_experiments;
 pub mod llm_scores;

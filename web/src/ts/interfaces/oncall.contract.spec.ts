@@ -58,6 +58,7 @@ import type {
   SubjectType,
 } from "@/ts/interfaces/oncall";
 import { RESOLUTION_CAUSES } from "@/ts/interfaces/oncall";
+import type { AutoObservePageContact } from "@/services/autoobserve";
 import type { RcaSignalClass, RcaUnverifiedCitation } from "@/services/incidents";
 
 // ── The Rust side, parsed from source ───────────────────────────────────────
@@ -298,6 +299,7 @@ const RCA_MIRRORS = {
   RunState: "RcaRunState",
   RunTrigger: "RcaTrigger",
   RunMode: "RcaRunMode",
+  RunFailure: "RunFailure",
   RunSubjectType: "RcaRunSubjectType",
   SteerKind: "RcaSteerKind",
   SteerStatus: "RcaSteerStatus",
@@ -315,7 +317,17 @@ const WEB_STATUSES = [
 ] as const satisfies readonly PairingWebStatus[];
 const _c14: Complete<PairingWebStatus, typeof WEB_STATUSES> = true;
 
-void [_c14, _c1, _c2, _c3, _c4, _c5, _c6, _c8, _c9, _c10, _c11, _c12, _c13, _causes];
+// The API sends `no_steps` as the page's outcome, so its contact type leaves it out.
+type PageContact = AutoObservePageContact | "no_steps";
+const PAGE_CONTACTS = [
+  "paged",
+  "emailed",
+  "notified",
+  "no_steps",
+] as const satisfies readonly PageContact[];
+const _c15: Complete<PageContact, typeof PAGE_CONTACTS> = true;
+
+void [_c15, _c14, _c1, _c2, _c3, _c4, _c5, _c6, _c8, _c9, _c10, _c11, _c12, _c13, _causes];
 
 /** Rust enum name → the TS mirror it must equal. */
 const MIRRORED: Record<string, readonly string[]> = {
@@ -333,6 +345,7 @@ const MIRRORED: Record<string, readonly string[]> = {
   SignalClass: SIGNAL_CLASSES,
   UnverifiedReason: UNVERIFIED_REASONS,
   WebStatus: WEB_STATUSES,
+  PageContact: PAGE_CONTACTS,
   ...Object.fromEntries(
     Object.entries(RCA_MIRRORS).map(([rust, name]) => [rust, incidentUnion(name)]),
   ),

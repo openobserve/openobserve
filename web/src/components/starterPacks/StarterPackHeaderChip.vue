@@ -226,8 +226,8 @@ const openSelected = () => {
     <template #icon-left>
       <OIcon name="package-2" size="sm" />
     </template>
-    <span class="max-md:hidden">{{ t("starterPacks.headerChip.label") }}</span>
-    <span aria-hidden="true" class="opacity-60 max-md:hidden">{{ raw("·") }}</span>
+    <span class="max-lg:hidden">{{ t("starterPacks.headerChip.label") }}</span>
+    <span aria-hidden="true" class="max-lg:hidden">{{ raw("·") }}</span>
     <span
       v-if="running"
       class="flex items-center gap-1 font-bold"
@@ -241,14 +241,16 @@ const openSelected = () => {
         })
       }}
     </span>
-    <span v-else class="font-bold" data-test="header-starter-packs-count">{{ notSetUp }}</span>
+    <span v-else class="font-bold max-[25rem]:hidden" data-test="header-starter-packs-count">{{
+      notSetUp
+    }}</span>
   </OButton>
 
   <ODialog
     v-model:open="popupOpen"
     size="xl"
     :show-close="false"
-    :aria-title="t('starterPacks.popup.title')"
+    :ariaTitle="t('starterPacks.popup.title')"
     data-test="starter-pack-popup"
   >
     <div class="-mx-dialog-content-px -my-dialog-content-py h-180 max-h-[calc(90vh-0.125rem)]">

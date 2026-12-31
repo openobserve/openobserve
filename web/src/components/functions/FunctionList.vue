@@ -304,15 +304,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <li
             v-for="(pipeline, index) in transformedPipelineList"
             :key="pipeline.value"
-            :class="
-              pipelinesLocked
-                ? 'flex items-center gap-1.5 px-3 py-2'
-                : 'hover:bg-muted/50 flex cursor-pointer items-center px-3 py-2'
-            "
+            :class="pipelinesLocked ? 'flex items-center gap-1.5 px-3 py-2' : ''"
             :data-test="`function-list-pipeline-item-${pipeline.value}`"
-            @click="!pipelinesLocked && onPipelineSelect(pipeline)"
           >
-            <span class="text-sm">{{ index + 1 }}. {{ pipeline.label }}</span>
+            <button
+              v-if="!pipelinesLocked"
+              type="button"
+              class="hover:bg-muted/50 focus-visible:ring-focus-ring-accent flex w-full cursor-pointer items-center bg-transparent px-3 py-2 text-start focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :data-test="`function-list-pipeline-open-${pipeline.value}`"
+              @click="onPipelineSelect(pipeline)"
+            >
+              <span class="text-sm">{{ index + 1 }}. {{ pipeline.label }}</span>
+            </button>
+            <span v-else class="text-sm">{{ index + 1 }}. {{ pipeline.label }}</span>
             <OTooltip v-if="pipelinesLocked" :content="pipelinesLockedReason">
               <span
                 class="inline-flex"
@@ -419,7 +423,6 @@ export default defineComponent({
     const bulkDeleteLoading = ref<boolean>(false);
     const { searchObj } = searchState();
     const pipelineList = ref([]);
-    const selectedPipeline = ref("");
     const viewState = useListViewState("functions", {
       filterQuery: "",
       pageSize: 20,
@@ -787,8 +790,6 @@ export default defineComponent({
       confirmForceDelete.value = false;
     };
 
-    const forceDeleteFn = () => {};
-
     const filterData = (rows: any, terms: any) => {
       var filtered = [];
       terms = terms.toLowerCase();
@@ -1028,7 +1029,6 @@ export default defineComponent({
       t,
       raw,
       store,
-      router,
       functionDrafts,
       jsTransforms,
       columns,
@@ -1046,17 +1046,14 @@ export default defineComponent({
       pageSizeOptions,
       sortBy,
       sortOrder,
-      addTransform,
       deleteFn,
       isUpdated,
       functionEditorKey,
       showAddUpdateFn,
       showDeleteDialogFn,
       showAddJSTransformDialog,
-      forceDeleteFn,
       confirmForceDelete,
       pipelineList,
-      selectedPipeline,
       closeDialog,
       onPipelineSelect,
       pipelinesLocked,

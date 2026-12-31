@@ -82,6 +82,7 @@ function onSelect(card: CheckTypeCard) {
     :class="layout === 'grid' ? 'flex flex-wrap justify-center gap-4' : 'flex flex-col gap-2'"
     :data-test="`check-type-picker-${layout}`"
   >
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the card inside is a button and its click bubbles here -->
     <div
       v-for="card in CHECK_TYPE_CARDS"
       :key="card.type"

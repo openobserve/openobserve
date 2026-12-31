@@ -51,7 +51,11 @@ pub const ORG_KEY_PREFIX: &str = "/organization/org/";
 const ORG_BUSY: &str =
     "Another change to this organization is in progress. Try again in a few seconds.";
 
-/// Writes every field but `ai`, which keeps its stored value: only `/ai/settings` changes it.
+/// Awaited right before the settings update; `false` aborts the save with nothing committed.
+pub type SaveGuard<'a> = std::pin::Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+
+/// Writes every field but `ai` and `autoobserve`, which keep their stored values: only their own
+/// routes change them.
 pub async fn set_org_setting(org_name: &str, setting: &OrganizationSetting) -> errors::Result<()> {
     let setting = setting.clone();
     write_merged(org_name, move |stored| keep_stored_ai(stored, setting)).await
@@ -214,6 +218,33 @@ where
         super_cluster::organization_setting_put(org_id, value.clone()).await?;
     }
     Ok(written.is_some())
+}
+
+/// [`update_org_setting`] whose other regions converge even when the send fails, and which saves
+/// nothing when `guard` refuses after the outbox entry is noted.
+pub async fn update_org_setting_outboxed<F>(
+    org_id: &str,
+    guard: Option<SaveGuard<'_>>,
+    apply: F,
+) -> Result<bool, anyhow::Error>
+where
+    F: FnOnce(&mut OrganizationSetting) -> bool + Send + 'static,
+{
+    update_org_setting_outboxed_with(org_id, guard, apply, crate::sso_outbox::send).await
+}
+
+/// Writes a settings row another region sent. Rows can arrive out of order, so a stored
+/// AutoObserve section with a higher revision stays.
+#[cfg(feature = "enterprise")]
+pub async fn put_received_setting(org_id: &str, value: &[u8]) -> Result<(), anyhow::Error> {
+    let incoming: OrganizationSetting = json::from_slice(value)?;
+    let store = infra::db::get_db().await;
+    update_org_setting_in(store.as_ref(), org_id, move |stored| {
+        *stored = keep_newer_autoobserve(std::mem::take(stored), incoming);
+        true
+    })
+    .await?;
+    Ok(())
 }
 
 /// An org's assistant settings, `None` when never saved; read from the cache like the others.
@@ -628,6 +659,83 @@ async fn insert_org(
     Ok(())
 }
 
+/// A failed send is not the caller's error while an entry left carries this commit's row or a
+/// later one; an entry without a row may be one a sweep already sent and still drops.
+async fn update_org_setting_outboxed_with<F, E, EF>(
+    org_id: &str,
+    guard: Option<SaveGuard<'_>>,
+    apply: F,
+    emit: E,
+) -> Result<bool, anyhow::Error>
+where
+    F: FnOnce(&mut OrganizationSetting) -> bool + Send + 'static,
+    E: FnOnce(Replica) -> EF,
+    EF: Future<Output = anyhow::Result<()>>,
+{
+    let committed = Arc::new(std::sync::Mutex::new(None));
+    let slot = committed.clone();
+    let write = move || async move {
+        let store = infra::db::get_db().await;
+        if let Some(guard) = guard
+            && !guard.await
+        {
+            anyhow::bail!("[org_id:{org_id}] the save guard refused; nothing was saved");
+        }
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let seen_slot = seen.clone();
+        let saved = update_org_setting_in(store.as_ref(), org_id, move |settings| {
+            let changed = apply(settings);
+            *seen_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(settings.clone());
+            changed
+        })
+        .await?;
+        let settings = seen.lock().unwrap_or_else(|p| p.into_inner()).take();
+        *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some((saved.is_some(), settings));
+        Ok(saved.is_some())
+    };
+    if !crate::sso_outbox::enabled() {
+        return write().await;
+    }
+    let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org_id}");
+    let sent = crate::sso_outbox::write_then_send_with(&key, write, emit).await;
+    let written = committed.lock().unwrap_or_else(|p| p.into_inner()).take();
+    match (sent, written) {
+        (Ok(written), _) => Ok(written),
+        (Err(e), Some((written, Some(settings)))) if resend_left(&key, &settings).await => {
+            log::warn!(
+                "[org_id:{org_id}] settings saved; the outbox resends them to the other regions: {e}"
+            );
+            Ok(written)
+        }
+        (Err(e), _) => Err(e),
+    }
+}
+
+/// Whether an entry left for the sweep carries a row that covers `committed`.
+async fn resend_left(key: &str, committed: &OrganizationSetting) -> bool {
+    match crate::sso_outbox::carried(key).await {
+        Ok(rows) => rows.iter().any(|row| {
+            json::from_str::<OrganizationSetting>(row).is_ok_and(|row| covers(&row, committed))
+        }),
+        Err(e) => {
+            log::warn!("[org_settings] reading the outbox entries of {key} failed: {e}");
+            false
+        }
+    }
+}
+
+/// Only the AutoObserve section has a revision; receivers keep the same winner on a tie.
+#[cfg(feature = "enterprise")]
+fn covers(row: &OrganizationSetting, committed: &OrganizationSetting) -> bool {
+    row.autoobserve.revision > committed.autoobserve.revision
+        || row.autoobserve == committed.autoobserve
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn covers(row: &OrganizationSetting, committed: &OrganizationSetting) -> bool {
+    json::to_vec(row).ok() == json::to_vec(committed).ok()
+}
+
 /// The committed bytes, `None` when `apply` changed nothing; other regions get exactly these.
 async fn update_org_setting_in<F>(
     store: &dyn infra::db::Db,
@@ -878,8 +986,42 @@ fn keep_stored_ai(
 ) -> OrganizationSetting {
     OrganizationSetting {
         ai: stored.ai,
+        #[cfg(feature = "enterprise")]
+        autoobserve: stored.autoobserve,
         ..setting
     }
+}
+
+#[cfg(feature = "enterprise")]
+fn keep_newer_autoobserve(
+    stored: OrganizationSetting,
+    incoming: OrganizationSetting,
+) -> OrganizationSetting {
+    if autoobserve_rank(&stored.autoobserve) > autoobserve_rank(&incoming.autoobserve) {
+        OrganizationSetting {
+            autoobserve: stored.autoobserve,
+            ..incoming
+        }
+    } else {
+        incoming
+    }
+}
+
+/// Revision first; two regions that each saved the next revision break the tie the same way:
+/// paused, then the later of its timestamps, then the larger serialized section.
+#[cfg(feature = "enterprise")]
+fn autoobserve_rank(
+    section: &o2_enterprise::enterprise::autoobserve::org_mode::AoOrgSettings,
+) -> (u64, bool, i64, Vec<u8>) {
+    let paused_at = section.paused.as_ref().map(|pause| pause.at_us);
+    let updated_at = paused_at.max(section.mode_set_at_us).unwrap_or(0);
+    let bytes = json::to_vec(section).unwrap_or_default();
+    (
+        section.revision,
+        section.paused.is_some(),
+        updated_at,
+        bytes,
+    )
 }
 
 fn with_ai(stored: OrganizationSetting, ai: OrgAiSettings) -> OrganizationSetting {
@@ -1027,6 +1169,11 @@ mod tests {
         let stored = OrganizationSetting {
             ai: Some(off.clone()),
             scrape_interval: 15,
+            #[cfg(feature = "enterprise")]
+            autoobserve: o2_enterprise::enterprise::autoobserve::org_mode::AoOrgSettings {
+                revision: 7,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let stale = OrganizationSetting {
@@ -1036,9 +1183,146 @@ mod tests {
         };
         let saved = keep_stored_ai(stored.clone(), stale);
         assert_eq!((saved.ai.as_ref(), saved.scrape_interval), (Some(&off), 30));
+        #[cfg(feature = "enterprise")]
+        assert_eq!(
+            saved.autoobserve.revision, 7,
+            "the AutoObserve mode is kept"
+        );
         let switched = with_ai(saved, OrgAiSettings::default());
         assert_eq!(switched.scrape_interval, 30);
         assert!(switched.ai.unwrap().enabled);
+    }
+
+    #[tokio::test]
+    async fn a_settings_write_whose_send_fails_still_commits_and_the_sweep_sends_it() {
+        use crate::sso_outbox::{
+            RESEND_AFTER, failing_reposts, queued_for, replicating, sweep_with, swept,
+        };
+        if !meta_store_ready().await {
+            return;
+        }
+        let org = format!("t_setting_outbox_{}", config::utils::time::now_micros());
+        let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org}");
+        let sent = Arc::new(std::sync::Mutex::new(Vec::<Replica>::new()));
+        let queue = |up: bool| {
+            let sent = sent.clone();
+            move |replica: Replica| {
+                let sent = sent.clone();
+                async move {
+                    anyhow::ensure!(up, "queue unavailable");
+                    sent.lock().unwrap().push(replica);
+                    Ok(())
+                }
+            }
+        };
+        let scrape_sent = || {
+            let sent = sent.lock().unwrap();
+            sent.iter()
+                .filter_map(|replica| match replica {
+                    Replica::Put(k, value) if *k == key => Some(
+                        json::from_slice::<OrganizationSetting>(value)
+                            .unwrap()
+                            .scrape_interval,
+                    ),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let set = |interval: u32| {
+            move |s: &mut OrganizationSetting| {
+                let changed = s.scrape_interval != interval;
+                s.scrape_interval = interval;
+                changed
+            }
+        };
+
+        let saved = replicating(update_org_setting_outboxed_with(
+            &org,
+            None,
+            set(42),
+            queue(false),
+        ))
+        .await;
+        assert!(
+            saved.unwrap(),
+            "the commit answers success though its send failed"
+        );
+        assert_eq!(
+            read_org_setting_primary(&org)
+                .await
+                .unwrap()
+                .scrape_interval,
+            42
+        );
+        assert_eq!(queued_for(&key).await, 1, "its entry stays for the sweep");
+        let resent = sweep_with(
+            config::utils::time::now_micros() + RESEND_AFTER.as_micros() as i64,
+            queue(true),
+        )
+        .await;
+        assert!(resent >= 1);
+        assert_eq!(scrape_sent(), [42], "the sweep sends the row as it stands");
+        assert_eq!(queued_for(&key).await, 0);
+
+        // A retry that changes nothing still sends the row, so the other regions catch up.
+        let again = replicating(update_org_setting_outboxed_with(
+            &org,
+            None,
+            set(42),
+            queue(true),
+        ))
+        .await;
+        assert!(!again.unwrap());
+        assert_eq!(scrape_sent(), [42, 42]);
+        assert_eq!(queued_for(&key).await, 0);
+
+        // A refusing guard aborts the save after the entry is noted, before the update.
+        let before = json::to_vec(&read_org_setting_primary(&org).await.unwrap()).unwrap();
+        let refused: SaveGuard = Box::pin(async { false });
+        let saved = replicating(update_org_setting_outboxed_with(
+            &org,
+            Some(refused),
+            set(99),
+            queue(true),
+        ))
+        .await;
+        assert!(saved.is_err(), "a refused save answers an error");
+        let after = json::to_vec(&read_org_setting_primary(&org).await.unwrap()).unwrap();
+        assert_eq!(after, before, "the row and its revision are unchanged");
+        swept(&key).await;
+
+        // Every re-put failed: only the entry noted before the commit is left, with no row.
+        let saved = replicating(failing_reposts(
+            usize::MAX,
+            update_org_setting_outboxed_with(&org, None, set(7), queue(false)),
+        ))
+        .await;
+        assert!(
+            saved.is_err(),
+            "with no entry carrying the commit, the caller hears it"
+        );
+        assert_eq!(queued_for(&key).await, 1);
+        swept(&key).await;
+
+        // A later stamp is ignored: an entry carrying an older revision is no resend.
+        #[cfg(feature = "enterprise")]
+        {
+            use crate::sso_outbox::leave_carried;
+            let stale = read_org_setting_primary(&org).await.unwrap();
+            let later = config::utils::time::now_micros() + 3_600_000_000;
+            leave_carried(&key, later, json::to_string(&stale).unwrap()).await;
+            let bump = |s: &mut OrganizationSetting| {
+                s.autoobserve.revision += 1;
+                true
+            };
+            let saved = replicating(failing_reposts(
+                usize::MAX,
+                update_org_setting_outboxed_with(&org, None, bump, queue(false)),
+            ))
+            .await;
+            assert!(saved.is_err(), "an older carried revision does not count");
+            swept(&key).await;
+        }
     }
 
     #[test]

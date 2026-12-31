@@ -551,7 +551,8 @@ export default defineComponent({
     };
     const editorRef: any = ref();
     let editorObj: any = null;
-    let chordAction: { dispose(): void } | null = null;
+    // Monaco keeps every action in a global registry that outlives the editor.
+    let editorActions: ({ dispose(): void } | undefined)[] = [];
     // Monaco puts the caret at 1:1 on load and on a full rewrite, so it is the user's only once they focus or move it after that.
     let editorHadFocus = false;
     // Monaco is a large chunk; until it mounts the query is drawn as plain text so it is readable at once.
@@ -1051,7 +1052,7 @@ export default defineComponent({
         groupsHeaders(suggestMode.value),
       );
       valueQuoteKey = editorObj.createContextKey(VALUE_QUOTE_CONTEXT_KEY, false);
-      editorObj.addAction?.({
+      const escapeAction = editorObj.addAction?.({
         id: "o2.editor.escapeToNextControl",
         label: t("common.queryEditorEscapeAction"),
         keybindings: [monaco.KeyCode.Escape],
@@ -1059,13 +1060,14 @@ export default defineComponent({
           "textInputFocus && !suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !editorHasSelection && !editorHasMultipleSelections && !inSnippetMode && !inlineSuggestionVisible && !renameInputVisible",
         run: () => escapeEditor(editorElement as HTMLElement),
       });
-      editorObj.addAction?.({
+      const closeQuoteAction = editorObj.addAction?.({
         id: "o2.suggest.closeValueQuote",
         label: t("sqlEditor.completion.closeValueQuote"),
         keybindings: [monaco.KeyCode.Enter],
         precondition: `${VALUE_QUOTE_CONTEXT_KEY} && textInputFocus && !suggestWidgetHasFocusedSuggestion`,
         run: closeValueQuote,
       });
+      editorActions.push(escapeAction, closeQuoteAction);
 
       // The editor's content only reaches the parent after `debounceTime`. Held
       // as a named handle so it can be flushed on the paths that consume the
@@ -1169,8 +1171,8 @@ export default defineComponent({
           runQuery();
         }
       });
-      if (props.assistantChord)
-        chordAction = editorObj.addAction({
+      if (props.assistantChord) {
+        const chordAction = editorObj.addAction({
           id: "o2.assistantOpen",
           label: t("shortcuts.actions.assistantOpen", useAssistantName()),
           keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
@@ -1180,6 +1182,8 @@ export default defineComponent({
               editorObj?.trigger("keyboard", "editor.action.triggerSuggest", {});
           },
         });
+        editorActions.push(chordAction);
+      }
       editorObj.onDidFocusEditorWidget(() => {
         editorHadFocus = true;
         emit("focus");
@@ -1377,8 +1381,8 @@ export default defineComponent({
         if (publishedKey) editorConfigs.delete(publishedKey);
         publishedKey = null;
 
-        chordAction?.dispose();
-        chordAction = null;
+        editorActions.forEach((action) => action?.dispose());
+        editorActions = [];
         // Dispose the editor
         editorObj.dispose();
         editorObj = null;
@@ -2244,42 +2248,6 @@ export default defineComponent({
 
     function addErrorDiagnostics(ranges: any) {
       if (!monaco) return;
-      // const markers = [
-      //   {
-      //     resource: {
-      //       $mid: 1,
-      //       external: "inmemory://model/4",
-      //       path: "/4",
-      //       scheme: "inmemory",
-      //       authority: "model",
-      //     },
-      //     owner: "owner",
-      //     code: "MY_ERROR_CODE",
-      //     severity: monaco.MarkerSeverity.Error,
-      //     message: "Error: Something went wrong",
-      //     startLineNumber: 2,
-      //     startColumn: 1,
-      //     endLineNumber: 7,
-      //     endColumn: 1,
-      //   },
-      //   {
-      //     resource: {
-      //       $mid: 1,
-      //       external: "inmemory://model/4",
-      //       path: "/4",
-      //       scheme: "inmemory",
-      //       authority: "model",
-      //     },
-      //     owner: "owner",
-      //     code: "MY_ERROR_CODE",
-      //     severity: monaco.MarkerSeverity.Error,
-      //     message: "Error: Something went wrong",
-      //     startLineNumber: 8,
-      //     startColumn: 1,
-      //     endLineNumber: 13,
-      //     endColumn: 1,
-      //   },
-      // ];
 
       // Set markers to the model
       // monaco.editor.setModelMarkers(getModel(), "owner", markers);

@@ -174,6 +174,26 @@ describe("toSeries", () => {
     expect(requests.series.previous).toBe(0);
   });
 
+  it("while the answer is unfinished, unread buckets are gaps, now is the newest read, and no delta", () => {
+    const hits = [
+      { t: at(10), n: 150, e: 0 },
+      { t: at(20), n: 300, e: 0 },
+    ];
+    const { series, facts } = toSeries(
+      hits,
+      "24h",
+      NOW,
+      valueOf("requests", "traces", "24h"),
+      0,
+      true,
+    );
+    expect(series.points[0][1]).toBeNull();
+    expect(series.points[95][1]).toBeNull();
+    expect(series.current).toBe(20);
+    expect(series.previous).toBeNull();
+    expect(facts).toMatchObject({ current: 20, usual: 15 });
+  });
+
   it("reads epoch-microsecond buckets too, and drops buckets outside the window", () => {
     const hits = [
       { t: (win.start + step) * 1000, n: 15 },

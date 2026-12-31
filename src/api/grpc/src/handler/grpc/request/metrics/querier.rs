@@ -17,7 +17,6 @@ use std::{collections::HashMap, pin::Pin};
 
 use config::{meta::stream::StreamType, metrics};
 use futures::Stream;
-use infra::errors;
 use opentelemetry::global;
 use promql_service::search as SearchService;
 use search_service::{QueryRegistration, SEARCH_SERVER};
@@ -68,12 +67,7 @@ impl Metrics for MetricsQuerier {
             metrics::GRPC_INCOMING_REQUESTS
                 .with_label_values(&["/metrics/query", "500", org_id, stream_type, "", ""])
                 .inc();
-            let message = if let errors::Error::ErrorCode(code) = err {
-                code.to_json()
-            } else {
-                err.to_string()
-            };
-            Status::internal(message)
+            err.to_internal_status()
         })?;
 
         let time = start.elapsed().as_secs_f64();
@@ -115,10 +109,12 @@ impl Metrics for MetricsQuerier {
         let cap = std::cmp::max(2, config::get_config().limit.cpu_num);
         let (tx, rx) = mpsc::channel::<Result<MetricsQueryResponse, Status>>(cap);
         tokio::task::spawn(async move {
-            let result = promql_service::search::grpc::data(&req, registration.tracker(), tx).await;
+            let result = SearchService::grpc::data(&req, registration.tracker(), &tx).await;
             drop(registration);
             if let Err(e) = result {
-                log::error!("[gRPC:metrics:data] get data error: req:{req:?}, error:{e:?}")
+                log::error!("[gRPC:metrics:data] get data error: req:{req:?}, error:{e:?}");
+                // a stream that just ends reads as complete; the send fails only if the reader left
+                let _ = tx.send(Err(e.to_internal_status())).await;
             }
         });
 
@@ -177,6 +173,8 @@ fn is_path_segment(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use futures::StreamExt;
+
     use super::*;
     use crate::handler::grpc::cluster_rpc::Job;
 
@@ -210,6 +208,23 @@ mod tests {
             };
             assert_eq!(status.code(), tonic::Code::InvalidArgument);
         }
+    }
+
+    #[tokio::test]
+    async fn test_data_ends_a_failed_stream_with_the_error() {
+        let req = MetricsQueryRequest {
+            org_id: "org".to_string(),
+            job: Some(Job::default()),
+            query: Some(MetricsQueryStmt {
+                query: "sum(".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let stream = MetricsQuerier.data(Request::new(req)).await.unwrap();
+        let items: Vec<_> = stream.into_inner().collect().await;
+        assert_eq!(items.len(), 1);
+        assert!(items[0].is_err());
     }
 
     #[test]

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { raw } from "@/types/i18n";
 import FleetFlowEdge from "./FleetFlowEdge.vue";
@@ -85,4 +85,22 @@ describe("FleetFlowEdge", () => {
     expect(clicks).toEqual([{ x: 40, y: 12 }]);
     wrapper.unmount();
   });
+
+  it.each(["keydown.enter", "keydown.space"])(
+    "opens the edge from its label on %s",
+    async (key) => {
+      const wrapper = mountEdge({ width: 2, branch: true, label: raw("Dropped 2%") });
+      const label = wrapper.get('[data-test="fleet-flow-edge-e1-label"]');
+      vi.spyOn(label.element, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 40, 10));
+      const clicks: number[][] = [];
+      wrapper
+        .get('[data-test="fleet-flow-edge-e1-hit"]')
+        .element.addEventListener("click", (e) =>
+          clicks.push([(e as MouseEvent).clientX, (e as MouseEvent).clientY]),
+        );
+      await label.trigger(key);
+      expect(clicks).toEqual([[30, 25]]);
+      wrapper.unmount();
+    },
+  );
 });

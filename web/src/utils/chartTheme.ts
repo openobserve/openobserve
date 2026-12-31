@@ -38,7 +38,7 @@ const FALLBACKS: Record<string, string> = {
   "--color-text-secondary": "#5f5f5f",
   "--color-text-inverse": "#ffffff",
   "--color-border-default": "#d4d4d4",
-  "--color-border-strong": "#a3a3a3",
+  "--color-border-strong": "#8a8a8a",
   "--color-border-subtle": "#ededed",
   "--color-border-control": "#8a8a8a",
   "--color-surface-base": "#ffffff",
@@ -127,13 +127,13 @@ const FALLBACKS: Record<string, string> = {
   "--color-accent": "#3f7994",
   // Alert threshold marklines (light values from semantic.css / base.css).
   "--color-status-error-text": "#cc3645",
-  "--color-status-warning-text": "#be5a13",
+  "--color-status-warning-text": "#ad5110",
   // Error series in canvas charts (light value from base.css).
   "--color-severity-error-color": "#ea1a17",
   // Status accents used by SLO / health charts (light values from semantic.css, base.css).
   "--color-status-negative": "#db3b4b",
   "--color-status-success-bg": "#f2fcf3",
-  "--color-status-success-text": "#20883b",
+  "--color-status-success-text": "#1d7f37",
   "--color-success-200": "#bbf7d0",
   // Threshold step presets (light values from base.css).
   "--color-success-500": "#22c55e",

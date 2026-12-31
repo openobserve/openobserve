@@ -76,7 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OToggleGroup>
               <OSearchInput
                 v-model="search"
-                class="min-w-0 flex-1 max-md:min-w-40"
+                class="min-w-0 flex-1 max-md:min-w-32"
                 :placeholder="t('alertCalibration.digests.searchPlaceholder')"
                 :debounce="300"
                 clearable

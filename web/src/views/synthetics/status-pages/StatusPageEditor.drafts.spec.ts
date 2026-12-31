@@ -91,7 +91,7 @@ const Stub = { render: () => h("div") };
 let router: Router;
 let wrapper: VueWrapper | null = null;
 
-const mountEditor = async () => {
+const mountEditor = async (query = "") => {
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -104,7 +104,7 @@ const mountEditor = async () => {
       { path: "/logs", name: "logs", component: Stub },
     ],
   });
-  await router.push("/synthetics/status-pages/edit/page-1");
+  await router.push(`/synthetics/status-pages/edit/page-1${query}`);
   wrapper = mount(
     { render: () => h(RouterView) },
     {
@@ -304,6 +304,16 @@ describe("StatusPageEditor drafts", () => {
 
     click("status-page-editor-save");
     await vi.waitFor(() => expect(statusPagesService.update).toHaveBeenCalledTimes(1));
+  });
+
+  it.each(["save", "cancel", "back"])("%s returns to the folder it came from", async (action) => {
+    await mountEditor("?folder=f-ops");
+    click(`status-page-editor-${action}`);
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("synthetics"));
+    expect(router.currentRoute.value.query).toMatchObject({
+      folder: "f-ops",
+      section: "status-pages",
+    });
   });
 
   it("Cancel asks; Keep draft leaves with the draft, Discard leaves without it", async () => {

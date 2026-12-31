@@ -700,6 +700,8 @@ async fn send_device_email(
             runbook_url: None,
             investigation: vec![],
             requested_by: None,
+            run: None,
+            state: config::meta::oncall::ResponseState::Triggered,
             stage: OnCallStage::DeviceNotice,
         },
         recipient: owner.to_string(),

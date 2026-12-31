@@ -67,6 +67,8 @@ describe("ExperimentComparePickerDialog", () => {
     expect(
       wrapper.get('[data-test="ai-experiment-compare-picker-select"]').attributes("data-options"),
     ).toBe("peer");
+    // The picker reads names and datasets, so the list is asked for without its summaries.
+    expect(list).toHaveBeenCalledWith("acme");
   });
 
   it("says so when the dataset has no other run to compare against", async () => {

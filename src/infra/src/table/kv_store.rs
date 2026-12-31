@@ -249,6 +249,21 @@ pub async fn orgs_holding(orgs: &[String], key: &str) -> Result<Vec<String>, err
     Ok(found)
 }
 
+/// The org's rows among `keys`, read from the primary in bounded batches; absent keys are left out.
+pub async fn get_many_primary(org_id: &str, keys: &[String]) -> Result<Vec<Model>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let mut found = Vec::new();
+    for chunk in keys.chunks(ORGS_PER_QUERY) {
+        let rows = Entity::find()
+            .filter(Column::OrgId.eq(org_id))
+            .filter(Column::Key.is_in(chunk.iter().map(String::as_str)))
+            .all(client)
+            .await?;
+        found.extend(rows);
+    }
+    Ok(found)
+}
+
 /// Every key of the org.
 pub async fn list_keys_by_org(org_id: &str) -> Result<Vec<String>, errors::Error> {
     let client = get_orm_client_ro().await;

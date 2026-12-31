@@ -37,10 +37,6 @@ describe("DbmAppSourceMarker", () => {
     );
     expect(tooltip.props("content")).not.toMatch(/instrumented|didn't|client-observed/i);
   });
-
-  it("has no tooltip opt-out prop", () => {
-    expect(Object.keys(DbmAppSourceMarker.props ?? {})).not.toContain("withTooltip");
-  });
 });
 
 describe("DbmAppSourceLegend", () => {

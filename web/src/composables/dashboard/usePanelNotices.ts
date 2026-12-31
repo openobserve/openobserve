@@ -134,6 +134,7 @@ export const usePanelNotices = (timezone: () => string) => {
     rowsCapped: panelDiagnostics.value?.rowsCapped ?? false,
     serverPartialReasons: panelDiagnostics.value?.partialReasons ?? [],
     functionErrors: panelDiagnostics.value?.functionErrors ?? [],
+    queryFailures: panelDiagnostics.value?.queryFailures ?? [],
   }));
 
   return {

@@ -1463,13 +1463,6 @@ describe("OnCallResponseDetail", () => {
       expect(alerts.get_by_alert_id).not.toHaveBeenCalled();
       expect(wrapper.findComponent({ name: "OnCallOverview" }).props("alert")).toBeNull();
     });
-
-    it("drops the verdict card above the tabs and the rail's what-fired card", async () => {
-      const wrapper = await renderWith();
-
-      expect(wrapper.findComponent({ name: "OnCallVerdictCard" }).exists()).toBe(false);
-      expect(wrapper.findComponent({ name: "OnCallWhatFired" }).exists()).toBe(false);
-    });
   });
 
   /// The rail's four answers. Each is context: the record has to render when

@@ -38,6 +38,7 @@ const CheckDetailsStub = {
     "targetPlaceholder",
     "targetHint",
     "variableSuggestions",
+    "knownVariables",
   ],
   emits: ["update:check"],
   template:
@@ -110,10 +111,6 @@ describe("CheckConfigure", () => {
   describe("initial render", () => {
     beforeEach(() => {
       wrapper = mountConfigure();
-    });
-
-    it("should mount without errors", () => {
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should render CheckDetails child component", () => {
@@ -280,6 +277,14 @@ describe("CheckConfigure", () => {
       wrapper = mountConfigure({ variableSuggestions });
       expect(wrapper.findComponent(CheckDetailsStub).props("variableSuggestions")).toEqual(
         variableSuggestions,
+      );
+    });
+
+    it("should pass knownVariables to CheckDetails", () => {
+      const knownVariables = new Set(["BASE_URL"]);
+      wrapper = mountConfigure({ knownVariables });
+      expect(wrapper.findComponent(CheckDetailsStub).props("knownVariables")).toEqual(
+        knownVariables,
       );
     });
 

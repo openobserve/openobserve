@@ -31,7 +31,7 @@ use datafusion::{
     arrow::datatypes::Metadata,
     error::{DataFusionError, Result},
 };
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashMap;
 use infra::{
     cache::file_data,
     schema::{get_partition_time_level, unwrap_stream_settings},
@@ -48,12 +48,6 @@ use search::{
     file_cache::{cache_files, calc_target_partitions, inspect_file_cache},
 };
 use search_service::file_match::match_source;
-
-#[derive(Debug)]
-pub(super) struct SourcePreference<'a> {
-    pub streaming: bool,
-    pub output_labels: &'a HashSet<String>,
-}
 
 /// A stream's files once the scan source is picked; each source prepares them its own way.
 struct StorageScan<'a> {
@@ -240,7 +234,7 @@ pub(crate) async fn create_context(
     time_range: (i64, i64),
     matchers: Matchers,
     filters: &mut [(String, Vec<String>)],
-    preference: SourcePreference<'_>,
+    streaming: bool,
 ) -> Result<Option<ScanContext>> {
     // check if we are allowed to search
     if db::compact::retention::is_deleting_stream(org_id, StreamType::Metrics, stream_name, None) {
@@ -313,7 +307,7 @@ pub(crate) async fn create_context(
         file_list_start.elapsed().as_millis()
     );
 
-    let source = scan_source(&schema, &files, &matchers, &preference);
+    let source = scan_source(&schema, &files, &matchers, streaming);
     // a materialized table reads its files unordered: declaring the order would regroup them
     let sort_order = match source {
         StorageScanSource::Table => FileSortOrder::None,
@@ -340,18 +334,12 @@ fn scan_source(
     schema: &Schema,
     files: &[FileKey],
     matchers: &Matchers,
-    preference: &SourcePreference<'_>,
+    streaming: bool,
 ) -> StorageScanSource {
-    if !preference.streaming
-        || !MetricsFileLayout::all_hash_ordered(files)
-        || !hash_column_streams(schema)
-    {
+    if !streaming || !MetricsFileLayout::all_hash_ordered(files) || !hash_column_streams(schema) {
         return StorageScanSource::Table;
     }
-    if files.iter().all(block_parent_eligible)
-        && block_output_labels_supported(schema, preference.output_labels)
-        && block_matchers_supported(schema, matchers)
-    {
+    if files.iter().all(block_parent_eligible) && block_matchers_supported(schema, matchers) {
         StorageScanSource::Blocks
     } else {
         StorageScanSource::HashSorted
@@ -365,17 +353,6 @@ fn block_parent_eligible(file: &FileKey) -> bool {
         && file.meta.records > 0
         && file.meta.compressed_size > 0
         && file.meta.mindex_size > 0
-}
-
-fn block_output_labels_supported(schema: &Schema, label_selector: &HashSet<String>) -> bool {
-    !schema.fields().iter().any(|field| {
-        (label_selector.is_empty() || label_selector.contains(field.name()))
-            && is_metrics_hash_excluded_label(field.name())
-            && matches!(
-                field.data_type(),
-                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
-            )
-    })
 }
 
 fn block_matchers_supported(schema: &Schema, matchers: &Matchers) -> bool {
@@ -537,12 +514,7 @@ mod tests {
             Field::new(HASH_LABEL, hash, false),
             Field::new("path", DataType::Utf8, true),
         ]);
-        let output_labels = HashSet::new();
-        let preference = SourcePreference {
-            streaming,
-            output_labels: &output_labels,
-        };
-        scan_source(&schema, files, &Matchers::empty(), &preference)
+        scan_source(&schema, files, &Matchers::empty(), streaming)
     }
 
     #[test]
@@ -618,28 +590,17 @@ mod tests {
     }
 
     #[test]
-    fn block_output_labels_require_identity_metadata() {
+    fn per_point_text_fields_still_read_blocks() {
         let schema = Schema::new(vec![
+            Field::new(HASH_LABEL, DataType::UInt64, false),
             Field::new("path", DataType::Utf8, true),
             Field::new("start_time", DataType::Utf8, true),
             Field::new("flag", DataType::Utf8View, true),
             Field::new("trace_id", DataType::LargeUtf8, true),
-            Field::new("is_monotonic", DataType::Boolean, true),
         ]);
-        assert!(!block_output_labels_supported(&schema, &HashSet::new()));
-        for name in ["start_time", "flag", "trace_id"] {
-            assert!(!block_output_labels_supported(
-                &schema,
-                &HashSet::from([name.to_string()]),
-            ));
-        }
-        assert!(block_output_labels_supported(
-            &schema,
-            &HashSet::from(["path".to_string()]),
-        ));
-        assert!(block_output_labels_supported(
-            &schema,
-            &HashSet::from(["is_monotonic".to_string()]),
+        assert!(matches!(
+            scan_source(&schema, &[file(100)], &Matchers::empty(), true),
+            StorageScanSource::Blocks
         ));
     }
 }

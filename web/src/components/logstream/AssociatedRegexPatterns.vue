@@ -6,7 +6,11 @@
         <div class="col-auto"></div>
         <div class="flex items-center" data-test="associated-regex-patterns-title-text">
           <span
-            class="breadcrumb-text text-brand-indigo cursor-pointer text-lg leading-6 font-normal"
+            role="button"
+            tabindex="0"
+            @keydown.enter.prevent="closeDialog"
+            @keydown.space.prevent="closeDialog"
+            class="focus-visible:ring-focus-ring-accent breadcrumb-text text-brand-indigo cursor-pointer text-lg leading-6 font-normal focus-visible:ring-2 focus-visible:ring-inset"
             @click="closeDialog"
             >{{ t("regex_patterns.associated_breadcrumb") }} &gt; &nbsp;
           </span>
@@ -62,6 +66,7 @@
                 </div>
                 <ul
                   v-else
+                  role="group"
                   class="m-0 list-none p-0"
                   data-test="associated-regex-patterns-applied-patterns-table"
                 >
@@ -69,13 +74,18 @@
                     v-for="row in filteredAppliedPatterns"
                     :key="row.pattern_id"
                     :data-test="`associated-regex-patterns-applied-patterns-table-row-${row.pattern_id}`"
-                    class="text-compact flex cursor-pointer items-center justify-between border-b px-2 py-2.5 font-[600]"
+                    class="focus-visible:ring-focus-ring-accent text-compact flex cursor-pointer items-center justify-between border-b px-2 py-2.5 font-[600] focus-visible:ring-2 focus-visible:ring-inset"
                     :class="
                       checkCurrentUserClickedPattern(row.pattern_name)
                         ? 'text-tab-text-color bg-theme-tab-bg'
                         : ''
                     "
                     @click="handlePatternClick(row)"
+                    role="button"
+                    tabindex="0"
+                    :aria-pressed="checkCurrentUserClickedPattern(row.pattern_name)"
+                    @keydown.enter.prevent="handlePatternClick(row)"
+                    @keydown.space.prevent="handlePatternClick(row)"
                   >
                     <OTruncatedText class="regex-pattern-name max-w-[10vw] normal-case!">{{
                       row.pattern_name
@@ -94,6 +104,7 @@
                 data-test="associated-regex-patterns-all-patterns-expansion-item"
               >
                 <ul
+                  role="group"
                   class="m-0 list-none p-0"
                   data-test="associated-regex-patterns-all-patterns-table"
                 >
@@ -101,13 +112,18 @@
                     v-for="row in filteredAllPatterns"
                     :key="row.pattern_id"
                     :data-test="`associated-regex-patterns-all-patterns-table-row-${row.pattern_id}`"
-                    class="text-compact flex cursor-pointer items-center justify-between border-b px-2 py-2.5 font-[600]"
+                    class="focus-visible:ring-focus-ring-accent text-compact flex cursor-pointer items-center justify-between border-b px-2 py-2.5 font-[600] focus-visible:ring-2 focus-visible:ring-inset"
                     :class="
                       checkCurrentUserClickedPattern(row.pattern_name)
                         ? 'text-tab-text-color bg-theme-tab-bg'
                         : ''
                     "
                     @click="handlePatternClick(row)"
+                    role="button"
+                    tabindex="0"
+                    :aria-pressed="checkCurrentUserClickedPattern(row.pattern_name)"
+                    @keydown.enter.prevent="handlePatternClick(row)"
+                    @keydown.space.prevent="handlePatternClick(row)"
                   >
                     <OTruncatedText class="regex-pattern-name max-w-[10vw] normal-case!">{{
                       row.pattern_name
@@ -507,7 +523,6 @@ export default defineComponent({
     const appliedPatternsExpandedRef = ref(false);
     const allPatternsExpandedRef = ref(false);
     const isFormDirty = ref(false);
-    const queryEditorRef = ref<any>(null);
     const testLoading = ref(false);
     const showWarningDialogToRemovePattern = ref(false);
     const outputString = ref("");
@@ -834,7 +849,6 @@ export default defineComponent({
     };
 
     return {
-      store,
       closeDialog,
       filterPattern,
       selectedPatterns,
@@ -863,13 +877,11 @@ export default defineComponent({
       isFormDirty,
       getImageURL,
       t,
-      queryEditorRef,
       testLoading,
       testStringOutput,
       outputString,
       testedPolicy,
       expandState,
-      outlinedLightbulb: "lightbulb",
       resetInputValues,
       // Additional exposed methods for testing
       checkIfPatternIsAppliedAndUpdate,

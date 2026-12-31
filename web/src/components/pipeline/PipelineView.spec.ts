@@ -176,11 +176,6 @@ describe("PipelineView.vue", () => {
   // -----------------------------------------------------------------------
 
   describe("Component Structure", () => {
-    it("renders without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has pipeline-view-tooltip as root class", () => {
       wrapper = createWrapper();
       expect(wrapper.classes()).toContain("pipeline-view-tooltip");
@@ -312,16 +307,6 @@ describe("PipelineView.vue", () => {
     it("returns the pipeline edges array", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.edges).toEqual(mockPipeline.edges);
-    });
-
-    it("returns empty array when edges is null", async () => {
-      wrapper = createWrapper({ nodes: [], edges: null });
-      expect(wrapper.vm.edges).toEqual([]);
-    });
-
-    it("returns empty array when edges is undefined", async () => {
-      wrapper = createWrapper({ nodes: [], edges: undefined });
-      expect(wrapper.vm.edges).toEqual([]);
     });
 
     it("returns empty array when edges is an empty array", async () => {

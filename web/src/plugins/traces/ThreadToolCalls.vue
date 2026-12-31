@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? t("traces.threadToolCalls.toolCall")
               : t("traces.threadToolCalls.toolCalls")
           }}
-          · {{ formatTimeWithSuffix(totalToolDuration(toolCalls)) }}
+          · {{ formatTraceDuration(totalToolDuration(toolCalls)) }}
         </span>
         <span class="tt-link text-thread-tool-link">{{
           t("traces.threadToolCalls.showCalls")
@@ -48,6 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }"
         :data-test="`thread-tool-${tool.span_id}`"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the chevron button inside is the keyboard control -->
         <div class="thread-tool-row text-text-secondary" @click="toggleTool(tool.span_id)">
           <OButton
             variant="ghost-muted"
@@ -84,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="!tool.synthetic"
             class="text-2xs text-text-secondary shrink-0 font-mono"
             :data-test="`thread-tool-duration-${tool.span_id}`"
-            >{{ formatTimeWithSuffix(Number(tool.duration)) }}</span
+            >{{ formatTraceDuration(Number(tool.duration)) }}</span
           >
           <OButton
             v-if="!tool.synthetic"
@@ -112,11 +113,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("traces.threadToolCalls.errorType") }}
             </div>
             <div class="thread-tool-body__pre border-border-default text-text-heading">
-              <span
-                v-if="toolErrorType(tool)"
-                class="thread-tool-body__error text-status-error-text"
-                >{{ toolErrorType(tool) }}</span
-              >
+              <span v-if="errorOf(tool)" class="thread-tool-body__error text-status-error-text">{{
+                errorOf(tool)
+              }}</span>
               <span v-else class="text-text-secondary">—</span>
             </div>
           </div>
@@ -182,7 +181,7 @@ import {
   toolErrorType,
   type PayloadLine,
 } from "./toolPayload";
-import { formatTimeWithSuffix } from "@/utils/zincutils";
+import { formatTraceDuration } from "@/utils/formatters";
 
 const props = defineProps<{
   /** The turn's tool calls: execute_tool spans (name/args/result/status/duration). */
@@ -191,6 +190,8 @@ const props = defineProps<{
   collapsed?: boolean;
   /** Only the failed calls: the thread's Errors filter. */
   failedOnly?: boolean;
+  /** Error text by span id, where the caller read it with the shared error-text rule. */
+  errorTexts?: ReadonlyMap<string, string>;
 }>();
 const emit = defineEmits<{ (e: "span-selected", spanId: string): void }>();
 
@@ -222,6 +223,10 @@ watch(
 
 function failed(tool: { span_status?: unknown }): boolean {
   return tool.span_status === "ERROR";
+}
+
+function errorOf(tool: Record<string, unknown>): string | undefined {
+  return props.errorTexts?.get(String(tool.span_id)) || toolErrorType(tool);
 }
 
 const shownCalls = computed(() =>

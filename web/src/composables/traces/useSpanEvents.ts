@@ -192,6 +192,19 @@ const resolveSeverity = (event: Record<string, unknown>): SpanEventSeverity => {
   return "info";
 };
 
+/** True for the events every trace view marks as errors. */
+export const isErrorEvent = (event: unknown): boolean =>
+  !!event &&
+  typeof event === "object" &&
+  resolveSeverity(event as Record<string, unknown>) === "error";
+
+/** An event's name and exception details on one line; empty when it holds none. */
+export const errorEventText = (event: Record<string, unknown>): string =>
+  [event.name, event["exception.type"], event["exception.message"]]
+    .map((part) => String(part ?? "").trim())
+    .filter(Boolean)
+    .join(": ");
+
 /**
  * Reads the event timestamp, preferring the configured timestamp column and
  * falling back to the serialized field name. The backend always writes

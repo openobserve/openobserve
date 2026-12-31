@@ -224,16 +224,19 @@ fn query_budget_available() -> bool {
 /// stream: every evaluation (fired or not) records `actual_value`
 /// (usage.rs), which is exactly the chart's Y series. Runs on the background
 /// query pool like the alert evaluation itself.
-async fn fetch_series(org_id: &str, alert_id: &str, lookback_secs: u64) -> Option<Vec<(u64, f64)>> {
-    use config::meta::self_reporting::usage::TRIGGERS_STREAM;
-
+async fn fetch_series(
+    org_id: &str,
+    alert_id: &str,
+    runs: &str,
+    lookback_secs: u64,
+) -> Option<Vec<(u64, f64)>> {
     if !ids_are_safe(org_id, alert_id) {
         return None;
     }
 
     if !may_hold_values(
         org_id,
-        crate::self_reporting::triggers_schema::get(org_id).await,
+        infra::schema::get(org_id, runs, StreamType::Logs).await,
     ) {
         return None;
     }
@@ -241,7 +244,7 @@ async fn fetch_series(org_id: &str, alert_id: &str, lookback_secs: u64) -> Optio
     let end_time = config::utils::time::now_micros();
     let start_time = end_time - (lookback_secs as i64) * 1_000_000;
     let sql = format!(
-        "SELECT _timestamp, actual_value FROM \"{TRIGGERS_STREAM}\" \
+        "SELECT _timestamp, actual_value FROM \"{runs}\" \
          WHERE module = 'alert' AND org = '{org_id}' AND key LIKE '%{alert_id}' \
          AND actual_value IS NOT NULL \
          ORDER BY _timestamp ASC"
@@ -289,6 +292,8 @@ pub struct ChartRequest<'a> {
     pub current_value: Option<f64>,
     pub crit_threshold: Option<f64>,
     pub warn_threshold: Option<f64>,
+    /// The run stream the alert writes its evaluations to; a SIEM detection has its own.
+    pub runs: &'a str,
 }
 
 /// Alert ids are KSUIDs and org ids allow `_`/`-`; both are interpolated into SQL, so
@@ -332,7 +337,7 @@ pub async fn build_payload(req: &ChartRequest<'_>) -> Option<ChartPayload> {
 
     let lookback = (req.period_secs.saturating_mul(LOOKBACK_PERIODS))
         .clamp(MIN_LOOKBACK_SECS, MAX_LOOKBACK_SECS);
-    let mut series = fetch_series(req.org_id, req.alert_id, lookback).await?;
+    let mut series = fetch_series(req.org_id, req.alert_id, req.runs, lookback).await?;
     // Append the firing evaluation's own point (not yet in the stream — see
     // ChartRequest::current_value) so the breach is always on the chart and
     // the trigger marker lands on it.

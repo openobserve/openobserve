@@ -53,6 +53,18 @@ describe("QueryErrorState ai-door slot", () => {
   });
 });
 
+describe("QueryErrorState filter", () => {
+  it("says a filter ends early instead of naming a word the page added after it", () => {
+    const errorDetail =
+      'Error# SQL error: ParserError("Expected: end of statement, found: BY at Line: 1, Column: 49")';
+    const props = { errorCode: 20001, errorMsg: "Search SQL execute error", errorDetail };
+    const withFilter = mountState({ ...props, filter: "duration >" });
+    expect(withFilter.text()).toContain("The query ends before it is complete");
+    expect(withFilter.text()).not.toContain('"BY" doesn\'t fit');
+    expect(mountState(props).text()).toContain('"BY" doesn\'t fit');
+  });
+});
+
 describe("QueryErrorState free-text cards", () => {
   beforeAll(() => {
     const global = i18n.global as unknown as {
