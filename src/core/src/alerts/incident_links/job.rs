@@ -25,7 +25,7 @@ use config::meta::{
     stream::StreamType,
 };
 use infra::{
-    dist_lock::{self, TryLock},
+    cluster::job_owner,
     table::{
         alert_incident_links::{self, IncidentSummary},
         entity::alert_incident_links as link_rows,
@@ -71,27 +71,15 @@ const COHORT_WINDOW: i64 = 60 * MICROS_PER_MINUTE;
 const COHORT_MAX: u64 = 200;
 /// Candidates open up to four hours before the oldest of the cohort.
 const CANDIDATE_LOOKBACK: i64 = FOUR_HOURS;
-/// The pass interval; each org runs at most once in it across all scheduler nodes.
 pub const LINK_INTERVAL_SECS: u64 = 300;
-const LAST_PASS_PREFIX: &str = "/incident_links/last_pass/";
+/// Holds no offset: a pass judges the current incidents again, so a repeat changes nothing.
+const OWNER_KEY: &str = "/incident_links/owner";
 /// Bounds the pass's slice read, and its timeout the 24-hour typed graph read; past a limit the
 /// pass fails and its stored links stay as they are.
 const SLICE_READ: ReadBudget = ReadBudget {
     max_series: 3_000,
     timeout_secs: 30,
 };
-
-/// How a pass over one org ended.
-#[derive(Debug, PartialEq, Eq)]
-enum Ran<T> {
-    Done(T),
-    /// Another node holds the org's lock; the next tick tries again.
-    Held,
-    /// Another region took the scheduler claim while this node waited.
-    ClaimMoved,
-    /// Another node already ran the org in this interval.
-    Recent,
-}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Summary {
@@ -107,8 +95,8 @@ struct Askable<'a> {
     skipped: Vec<String>,
 }
 
-/// Links the recent incidents of every org. `owns_claim` is read before the pass and again under
-/// each org's lock, since the election is advisory: two regions that start together can both run.
+/// Links the recent incidents of every org. `owns_claim` is read before the pass and again before
+/// each org, since the election is advisory: two regions that start together can both run.
 pub async fn run_links<F, Fut>(owns_claim: F) -> anyhow::Result<()>
 where
     F: Fn() -> Fut,
@@ -142,7 +130,7 @@ where
     F: Fn() -> Fut,
     Fut: Future<Output = bool>,
 {
-    if !owns_claim().await {
+    if !owns_claim().await || job_owner::take_ownership(OWNER_KEY).await?.is_none() {
         return Ok(());
     }
     let orgs = list_orgs().await?;
@@ -156,16 +144,14 @@ where
                 continue;
             }
         }
-        match run_org_locked(&org, now, &owns_claim).await {
-            Ok(Ran::Done(summary)) => log::debug!("[INCIDENT_LINKS] {org}: {summary:?}"),
-            Ok(Ran::Held) => log::debug!("[INCIDENT_LINKS] {org} is held by another node"),
-            Ok(Ran::Recent) => log::debug!("[INCIDENT_LINKS] {org} already ran in this interval"),
-            Ok(Ran::ClaimMoved) => {
-                log::info!(
-                    "[INCIDENT_LINKS] this cluster no longer holds the job claim, ending the pass"
-                );
-                break;
-            }
+        if !owns_claim().await {
+            log::info!(
+                "[INCIDENT_LINKS] this cluster no longer holds the job claim, ending the pass"
+            );
+            break;
+        }
+        match run_org(&org, now).await {
+            Ok(summary) => log::debug!("[INCIDENT_LINKS] {org}: {summary:?}"),
             Err(e) => log::error!("[INCIDENT_LINKS] {org} failed: {e}"),
         }
     }
@@ -180,49 +166,6 @@ fn unblocked(orgs: Vec<String>, is_blocked: impl Fn(&str) -> bool) -> Vec<String
 async fn has_cohort(org: &str, now: i64) -> anyhow::Result<bool> {
     let newest = alert_incident_links::opened_since(org, now - COHORT_WINDOW, 1).await?;
     Ok(!newest.is_empty())
-}
-
-/// The claim is read after the lock, so a node that waited for the lock does not run an org
-/// whose region lost it.
-async fn run_org_locked<F, Fut>(org: &str, now: i64, owns_claim: &F) -> anyhow::Result<Ran<Summary>>
-where
-    F: Fn() -> Fut,
-    Fut: Future<Output = bool>,
-{
-    let TryLock::Acquired(locker) = dist_lock::try_lock(&format!("/incident_links/{org}")).await?
-    else {
-        return Ok(Ran::Held);
-    };
-    let result = if owns_claim().await {
-        once_per_interval(org, now, || run_org(org, now)).await
-    } else {
-        Ok(Ran::ClaimMoved)
-    };
-    if let Err(e) = dist_lock::unlock(&locker).await {
-        log::warn!("[INCIDENT_LINKS] lock release failed: {e}");
-    }
-    result
-}
-
-/// Node ticks are not aligned, so the lock alone lets a node that takes it later in the interval
-/// run the org again.
-async fn once_per_interval<F, Fut>(org: &str, now: i64, run: F) -> anyhow::Result<Ran<Summary>>
-where
-    F: Fn() -> Fut,
-    Fut: Future<Output = anyhow::Result<Summary>>,
-{
-    let db = infra::db::get_db().await;
-    let key = format!("{LAST_PASS_PREFIX}{org}");
-    // A lagging replica could miss the marker another node just wrote.
-    let last = db.get_with_revision_primary(&key).await?;
-    let last = last.and_then(|(v, _)| String::from_utf8_lossy(&v).parse::<i64>().ok());
-    if last.is_some_and(|last| now - last < LINK_INTERVAL_SECS as i64 * 1_000_000) {
-        return Ok(Ran::Recent);
-    }
-    let summary = run().await?;
-    db.put(&key, now.to_string().into(), infra::db::NO_NEED_WATCH, None)
-        .await?;
-    Ok(Ran::Done(summary))
 }
 
 async fn run_org(org: &str, now: i64) -> anyhow::Result<Summary> {
@@ -712,35 +655,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(written, 0);
-    }
-
-    #[tokio::test]
-    async fn an_org_another_node_ran_in_this_interval_is_skipped() {
-        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
-        infra::db::get_db().await.create_table().await.unwrap();
-        let org = format!("links-once-{}", config::utils::time::now_micros());
-        let ran = || async { Ok(Summary::default()) };
-        let interval = LINK_INTERVAL_SECS as i64 * 1_000_000;
-        let first = once_per_interval(&org, NOW, &ran).await.unwrap();
-        let later = once_per_interval(&org, NOW + interval - 1, &ran)
-            .await
-            .unwrap();
-        let next = once_per_interval(&org, NOW + interval, &ran).await.unwrap();
-        assert_eq!(
-            (first, later, next),
-            (
-                Ran::Done(Summary::default()),
-                Ran::Recent,
-                Ran::Done(Summary::default())
-            )
-        );
-    }
-
-    #[tokio::test]
-    async fn a_node_whose_region_lost_the_claim_under_the_lock_does_not_run() {
-        let lost = || async { false };
-        let ran = run_org_locked("acme", NOW, &lost).await.unwrap();
-        assert_eq!(ran, Ran::ClaimMoved);
     }
 
     #[test]
