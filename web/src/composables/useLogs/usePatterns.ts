@@ -207,18 +207,10 @@ export default function usePatterns(t: TranslateFn) {
     // console.log("[Patterns] Cleared patterns state");
   };
 
-  /**
-   * Check if patterns exist
-   */
-  const hasPatterns = () => {
-    return (patternsState.value.patterns?.patterns?.length ?? 0) > 0;
-  };
-
   return {
     patternsState,
     extractPatterns,
     clearPatterns,
-    hasPatterns,
     cancelPatterns,
   };
 }

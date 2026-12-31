@@ -116,7 +116,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="flex flex-1 flex-wrap items-center gap-2 max-md:contents">
         <OSearchInput
           v-model="search"
-          class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48"
+          class="min-w-0 flex-1 max-md:min-w-32 md:min-w-48"
           :placeholder="t('autoresolve.runs.search')"
           :debounce="300"
           clearable
@@ -158,7 +158,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="max-md:min-w-36 max-md:flex-1"
           data-test="autoresolve-runs-connection"
         />
-        <div class="w-48 max-md:w-auto max-md:min-w-40 max-md:flex-1">
+        <div class="w-48 max-md:w-auto max-md:min-w-32 max-md:flex-1">
           <ODateTimeRange
             :mode="range.type"
             :relative-unit="range.type === 'relative' ? range.unit : undefined"

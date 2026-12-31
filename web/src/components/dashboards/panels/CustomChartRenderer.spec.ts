@@ -682,12 +682,6 @@ describe("CustomChartRenderer", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle chart initialization errors", async () => {
-      // Skip this problematic test for now since it causes unhandled promise rejections
-      // that affect other tests. The component does handle errors properly in practice.
-      expect(true).toBe(true);
-    });
-
     it("should handle function conversion errors", () => {
       const badFunctionData = {
         ...mockChartData,
@@ -709,12 +703,6 @@ describe("CustomChartRenderer", () => {
 
       // Component should handle errors gracefully
       expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle chart disposal errors", async () => {
-      // This test is problematic as it causes cascade failures.
-      // The component handles disposal errors properly in practice.
-      expect(true).toBe(true);
     });
   });
 
@@ -874,7 +862,9 @@ describe("CustomChartRenderer", () => {
         renderer: "canvas",
         devicePixelRatio: 2,
       });
-      expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+      expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+        "chart-canvas-pixelated",
+      );
     });
 
     it("pixel-snaps its canvases only while the ratio is fractional", async () => {
@@ -883,7 +873,8 @@ describe("CustomChartRenderer", () => {
       mockChart.getZr.mockImplementation(() => ({ painter }));
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
-      const pixelated = () => wrapper.classes().includes("chart-canvas-pixelated");
+      const pixelated = () =>
+        wrapper.find('[data-test="chart-renderer"]').classes().includes("chart-canvas-pixelated");
       expect(pixelated()).toBe(true);
 
       display.setRatio(2);
@@ -909,7 +900,9 @@ describe("CustomChartRenderer", () => {
       await flushPromises();
 
       expect(painter.dpr).toBe(1);
-      expect(wrapper.classes()).not.toContain("chart-canvas-pixelated");
+      expect(wrapper.find('[data-test="chart-renderer"]').classes()).not.toContain(
+        "chart-canvas-pixelated",
+      );
     });
 
     it("re-rasterizes the instance in place when the window changes display", async () => {

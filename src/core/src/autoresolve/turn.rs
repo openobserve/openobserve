@@ -71,7 +71,7 @@ use crate::ai_chat::{
     StreamChatStore,
     admission::{self, AdmitError, AdmittedTurn},
     cancel::cancel_chat_turn,
-    toolset_calls::CALL_FAILED,
+    toolset_calls::is_call_failed,
 };
 
 /// How often a running turn re-reads its run to notice that the run ended under it.
@@ -1315,7 +1315,7 @@ fn unreachable_names(rows: &[ToolsetHealth], since_us: i64) -> Vec<String> {
     rows.iter()
         .filter(|r| r.enabled)
         .filter(|r| r.status_state.as_deref() == Some(org_ai_toolsets::STATE_FAILING))
-        .filter(|r| r.last_error.as_deref() != Some(CALL_FAILED))
+        .filter(|r| !r.last_error.as_deref().is_some_and(is_call_failed))
         .filter(|r| r.last_used_at.is_some_and(|at| at >= since_us))
         .map(|r| r.name.clone())
         .collect()
@@ -1344,7 +1344,10 @@ mod tests {
     use infra::table::autoresolve_runs::NewRun;
 
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+    use crate::{
+        ai_chat::toolset_calls::CALL_FAILED,
+        autoresolve::test_support::{ORG, memory_db, new_run},
+    };
 
     #[test]
     fn the_turn_limit_reads_in_minutes() {
@@ -1453,13 +1456,14 @@ mod tests {
         let ok = Some(org_ai_toolsets::STATE_OK);
         let refused = Some("could not be connected");
         #[rustfmt::skip]
-        let cases: [(&str, Vec<ToolsetHealth>, Option<&str>); 10] = [
+        let cases: [(&str, Vec<ToolsetHealth>, Option<&str>); 11] = [
             ("one_failed", vec![mcp("hang", failing, refused, Some(since))], Some("The hang MCP did not answer when the investigation started.")),
             ("two_failed", vec![mcp("a", failing, refused, Some(since + 1)), mcp("b", failing, refused, Some(since + 2))], Some("The a and b MCPs did not answer")),
             ("healthy", vec![mcp("k8s", ok, None, Some(since + 1))], None),
             ("never_used", vec![mcp("k8s", None, None, None)], None),
             ("failed_before_the_turn", vec![mcp("old", failing, refused, Some(since - 1))], None),
             ("a_call_failed_not_the_connection", vec![mcp("k8s", failing, Some(CALL_FAILED), Some(since + 1))], None),
+            ("a_call_failed_in_an_older_version", vec![mcp("k8s", failing, Some("The last call through this toolset failed"), Some(since + 1))], None),
             ("only_the_failed_one", vec![mcp("k8s", ok, None, Some(since + 1)), mcp("hang", failing, refused, Some(since + 1))], Some("The hang MCP did not answer")),
             ("turned_off", vec![mcp("k8s", ok, None, Some(since + 1)), off("pager", ok)], Some("The pager MCP is turned off, so the investigation went without it.")),
             ("two_turned_off", vec![off("a", None), off("b", failing)], Some("The a and b MCPs are turned off, so the investigation went without them.")),

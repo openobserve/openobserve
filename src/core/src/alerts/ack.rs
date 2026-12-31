@@ -87,6 +87,8 @@ pub struct AckTarget {
     pub silence_micros: i64,
     /// Whether the trigger keeps evaluating through silence (delivery decides, not the schedule).
     pub evaluates_through_silence: bool,
+    /// A SIEM detection, whose ack rows go to the SIEM run stream.
+    pub siem: bool,
 }
 
 impl AckTarget {
@@ -410,6 +412,7 @@ pub async fn resolve_target(org_id: &str, alert_id: &str) -> Result<AckTarget, A
                 multi_alert,
                 multi_level,
             ) || siem_evaluates_through_silence(&alert),
+            siem: config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref()),
         });
     }
     match crate::alerts::composite::get_composite(org_id, alert_id).await {
@@ -422,6 +425,9 @@ pub async fn resolve_target(org_id: &str, alert_id: &str) -> Result<AckTarget, A
             composite: true,
             silence_micros: composite.definition.silence_seconds.max(0) * 1_000_000,
             evaluates_through_silence: true,
+            siem: infra::table::alert_composites::marks_siem(
+                composite.definition.context_attributes.as_ref(),
+            ),
         }),
         Ok(None) => Err(AckError::NotFound),
         Err(e) => Err(AckError::Internal(e.to_string())),
@@ -1147,7 +1153,26 @@ fn record_event(
     source: AckSource,
     taken_over_from: Option<String>,
 ) {
-    usage_reporting::publish_triggers_usage(TriggerData {
+    usage_reporting::publish_triggers_usage(ack_row(
+        target,
+        group_key,
+        actor,
+        action,
+        source,
+        taken_over_from,
+    ));
+}
+
+/// The `ack_event` row of `record_event`; a SIEM detection's row is marked for its own stream.
+fn ack_row(
+    target: &AckTarget,
+    group_key: &str,
+    actor: &str,
+    action: AckAction,
+    source: AckSource,
+    taken_over_from: Option<String>,
+) -> TriggerData {
+    let row = TriggerData {
         _timestamp: now_micros(),
         org: target.org_id.clone(),
         module: target.module(),
@@ -1159,7 +1184,8 @@ fn record_event(
         ack_source: Some(source),
         taken_over_from,
         ..TriggerData::default()
-    });
+    };
+    crate::alerts::scheduler::handlers::siem_marked(row, target.siem)
 }
 
 #[cfg(feature = "enterprise")]
@@ -3014,5 +3040,27 @@ mod tests {
             siem_evaluates_through_silence(&alert),
             cfg!(feature = "enterprise")
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn an_ack_row_of_a_siem_detection_is_a_siem_run() {
+        let mut target = AckTarget {
+            org_id: "o".to_string(),
+            alert_id: "a1".to_string(),
+            name: "rule".to_string(),
+            folder_id: "default".to_string(),
+            multi_alert: false,
+            composite: false,
+            silence_micros: 0,
+            evaluates_through_silence: false,
+            siem: false,
+        };
+        let row =
+            |target: &AckTarget| ack_row(target, "", "u", AckAction::Ack, AckSource::Api, None);
+        assert_eq!(row(&target).siem, None);
+        target.siem = true;
+        assert_eq!(row(&target).siem, Some(true));
+        assert_eq!(row(&target).status, RunOutcome::AckEvent);
     }
 }

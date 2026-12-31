@@ -70,7 +70,6 @@ export default defineComponent({
 
     return {
       t,
-      raw,
       onBackClicked,
     };
   },

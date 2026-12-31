@@ -67,7 +67,7 @@ export interface ScopeEntry {
   required_streams: string[];
 }
 
-const STREAM_TYPES: readonly ScopeStreamType[] = ["logs", "metrics", "traces"];
+export const STREAM_TYPES: readonly ScopeStreamType[] = ["logs", "metrics", "traces"];
 const PROMQL_LABEL = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const PROMQL_KEYWORDS = new Set(["bool", "and", "or", "unless", "offset", "inf", "nan"]);
 const PROMQL_LABEL_LISTS = new Set([

@@ -125,7 +125,6 @@ export function useFavoriteDashboards() {
 
   return {
     favorites,
-    isLoading,
     isFavorite,
     load,
     toggleFavorite,

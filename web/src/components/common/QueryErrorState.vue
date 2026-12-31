@@ -353,6 +353,8 @@ const props = withDefaults(
     runSuggestion?: string;
     /** The SQL the error was raised for, so the plain-language reading can name what is missing. */
     query?: string;
+    /** The user's filter text, when the page wrapped it in its own SQL. */
+    filter?: string;
   }>(),
   { size: "hero" },
 );
@@ -393,6 +395,7 @@ const {
   errorMsg: () => props.errorMsg,
   errorDetail: () => props.errorDetail,
   query: () => props.query,
+  filter: () => props.filter,
   streamName: () => props.resourceName,
 });
 

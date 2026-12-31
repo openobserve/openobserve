@@ -386,7 +386,5 @@ export function useEvalJobRuns(
     failures,
     refresh,
     cancel,
-    refreshKpis,
-    refreshTables,
   };
 }

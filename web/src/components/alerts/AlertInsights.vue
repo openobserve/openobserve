@@ -79,6 +79,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OTabs>
     </template>
 
+    <div v-if="canReadSiemRuns" class="px-page-edge shrink-0 pt-2">
+      <SiemRunsNote />
+    </div>
     <!-- Filters Section -->
     <div
       v-if="show"
@@ -200,6 +203,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Dashboard Content -->
     <div class="min-h-0 flex-1 px-2.5 pb-2.5 max-lg:overflow-y-auto">
       <div class="bg-card-glass-bg mb-2.5 h-[calc(100vh-13rem)] max-md:h-auto">
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- right-click shortcut; the alert list opens the same alert for editing and its history from the keyboard -->
         <div @contextmenu="handleNativeContextMenu">
           <div v-show="isLoading" class="flex h-100 items-center justify-center">
             <OSpinner size="md" />
@@ -253,6 +257,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { ref, computed, onMounted, watch, nextTick, reactive, provide } from "vue";
 import { useRouter, useRoute } from "vue-router";
+import { clearPaletteIntent, watchPaletteOption } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
@@ -263,6 +268,8 @@ import { useAlertInsights } from "@/composables/useAlertInsights";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
 import insightsConfig from "@/utils/alerts/insights-metrics.json";
 import alertsService from "@/services/alerts";
+import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
+import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
@@ -275,6 +282,8 @@ import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDi
 const router = useRouter();
 const route = useRoute();
 const store = useStore();
+// Security detections record their runs in Security's own stream, which this page does not read.
+const { canEnter: canReadSiemRuns } = useSecurityAccess();
 const { t } = useI18nTyped();
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -283,6 +292,7 @@ const insightsAccess = computed(() =>
   checkFeatureAccess("alertInsights", buildFeatureGateContext(store.state.zoConfig)),
 );
 const LOCKED_TAB_NAMES = ["frequency", "correlation"];
+const INSIGHT_TABS = ["overview", ...LOCKED_TAB_NAMES, "quality"];
 
 // Composable
 const {
@@ -680,6 +690,22 @@ watch(currentTab, async () => {
   isLoading.value = false;
 });
 
+// A tab picked from Command K while this page is open arrives as a new `?tab=`; dropping it means Overview.
+watchPaletteOption(
+  router,
+  () => route.query,
+  "tab",
+  (picked, previous) => {
+    if (route.name !== "alertInsights") return;
+    const next = picked === undefined && previous !== undefined ? "overview" : picked;
+    if (typeof next !== "string" || !INSIGHT_TABS.includes(next) || next === currentTab.value)
+      return;
+    if (LOCKED_TAB_NAMES.includes(next) && !insightsAccess.value.allowed) return;
+    currentTab.value = next;
+  },
+  { routeName: () => route.name },
+);
+
 // Lifecycle
 onMounted(async () => {
   // Check if there's a tab in query params. Defense in depth: a locked tab
@@ -691,6 +717,7 @@ onMounted(async () => {
   if (queryTab && !isLockedTab) {
     currentTab.value = queryTab;
   }
+  clearPaletteIntent(router, () => route.query);
 
   // Fetch alerts list once on mount
   await fetchAlerts();

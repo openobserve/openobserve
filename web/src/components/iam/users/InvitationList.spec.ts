@@ -149,11 +149,6 @@ afterEach(() => {
 
 // 1. Rendering
 describe("InvitationList - rendering", () => {
-  it("mounts without errors", async () => {
-    const wrapper = await mountInvitationList();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("titles the page with its menu label", async () => {
     const wrapper = await mountInvitationList();
     expect(wrapper.text()).toContain(i18n.global.t("iam.invitations"));

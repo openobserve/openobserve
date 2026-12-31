@@ -440,7 +440,6 @@ export function useCorrelatedLogs(props: CorrelatedLogsProps, t: TranslateFn) {
     currentFilters: computed(() => currentFilters.value),
     currentTimeRange: computed(() => currentTimeRange.value),
     currentPage: computed(() => currentPage.value),
-    pageSize: computed(() => pageSize.value),
     displayPageSize,
     totalPages,
     logStreamsCount: computed(() => logStreamsCount.value),

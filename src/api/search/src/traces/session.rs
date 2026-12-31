@@ -26,6 +26,7 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
+use search::datafusion::udf::json_array_udf::JSON_ARRAY_FIND_UDF_NAME;
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
@@ -37,6 +38,10 @@ use crate::{
     },
     search::error_utils::map_error_to_http_response,
 };
+
+/// Spans that tie on `start_time` fall back to `span_id`, so every read of a trace's first
+/// prompt, cut or whole, takes it from the same span.
+const FIRST_SPAN_ORDER: &str = "ORDER BY start_time ASC, span_id ASC";
 
 /// Session-list pagination deliberately avoids an exact count query because
 /// counting every distinct session is more expensive than fetching one page.
@@ -54,6 +59,9 @@ struct LatestSessionsResponse {
     trace_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     function_error: String,
+    /// The hits lack the rows of a node that failed or timed out; `function_error` says why.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_partial: bool,
     has_more: bool,
 }
 
@@ -67,7 +75,7 @@ struct LatestSessionsResponse {
     tag = "Traces",
     operation_id = "GetLatestSessions",
     summary = "Get recent session data",
-    description = "Retrieves the most recent LLM session data from a specific trace stream within a time range. Sessions group multiple traces that share the same session ID. Returns session summaries including session IDs, trace counts, LLM usage statistics, cost, and timing information.",
+    description = "Retrieves the most recent LLM session data from a specific trace stream within a time range. Sessions group multiple traces that share the same session ID. Returns session summaries including session IDs, trace counts, LLM usage statistics, cost, and timing information. failed_turns counts the turns whose root span or last LLM call failed; failed_calls counts every other failed span; error_count counts all failed spans.",
     security(
         ("Authorization"= [])
     ),
@@ -82,7 +90,7 @@ struct LatestSessionsResponse {
         ("start_time" = i64, Query, description = "start time"),
         ("end_time" = i64, Query, description = "end time"),
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
-        ("sort_by" = Option<String>, Query, description = "Session field to sort by: end_time, user_id, trace_count, duration, gen_ai_usage_total_tokens, gen_ai_usage_cost, status (default: end_time)"),
+        ("sort_by" = Option<String>, Query, description = "Session field to sort by: end_time, user_id, trace_count, duration, gen_ai_usage_total_tokens, gen_ai_usage_cost, status (failed sessions, then sessions with failed calls only, then clean ones) (default: end_time)"),
         ("sort_order" = Option<String>, Query, description = "Sort order: asc or desc (default: desc)"),
     ),
     responses(
@@ -103,7 +111,9 @@ struct LatestSessionsResponse {
                     "gen_ai_usage_output_tokens": 50,
                     "gen_ai_usage_total_tokens": 150,
                     "gen_ai_usage_cost": 0.005,
-                    "error_count": 1
+                    "error_count": 1,
+                    "failed_turns": 0,
+                    "failed_calls": 1
                 }
             ]
         })),
@@ -111,7 +121,7 @@ struct LatestSessionsResponse {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent LLM sessions from a trace stream: session_id, trace count, token usage, cost, error count. An optional keyword narrows the list by matching either the user id or conversation text; user_id keeps only one user's sessions.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent LLM sessions from a trace stream: session_id, trace count, token usage, cost, failed turns (root span or last LLM call failed) and failed calls (other failed spans). An optional keyword narrows the list by matching either the user id or conversation text; user_id keeps only one user's sessions.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -230,6 +240,7 @@ pub async fn get_latest_sessions(
                         hits: vec![],
                         trace_id,
                         function_error: String::new(),
+                        is_partial: false,
                         has_more: false,
                     });
                 }
@@ -250,149 +261,136 @@ pub async fn get_latest_sessions(
                 hits: vec![],
                 trace_id,
                 function_error: String::new(),
+                is_partial: false,
                 has_more: false,
             });
         }
     };
-    let query_sql =
-        build_latest_session_page_sql(&stream_name, &filter, &search, &sort, &validated);
+    let no_rank = StatusRank::Failed(Vec::new());
+    let mut query_sql =
+        build_latest_session_page_sql(&stream_name, &filter, &search, &sort, &no_rank, &validated);
     if let Some(response) =
         super::check_sql_permissions(&org_id, user_id, &query_sql, &trace_id).await
     {
         return response;
     }
-    let user_id_opt = Some(user_id.to_string());
-
-    let mut req = Request::new(query_sql, start_time, end_time)
-        .with_from(from)
-        // Fetch one extra grouped session to determine whether a next page
-        // exists without running a full distinct-session count query.
-        .with_size(size.saturating_add(1))
-        .with_timeout(timeout);
-    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
-
-    let resp_page = match search_service::search(
-        SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
-            .with_cache(cache)
-            .with_user_id(user_id_opt.as_deref())
-            .with_range_limit(RangeLimit::Skip),
-    )
-    .instrument(http_span.clone())
-    .await
-    {
-        Ok(res) => res,
-        Err(err) => {
-            let time = start.elapsed().as_secs_f64();
-            metrics::HTTP_RESPONSE_TIME
-                .with_label_values(&[
-                    "/api/org/traces/session",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .observe(time);
-            metrics::HTTP_INCOMING_REQUESTS
-                .with_label_values(&[
-                    "/api/org/traces/session",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .inc();
-            log::error!("get sessions latest page error: {err:?}");
-            return map_error_to_http_response(&err, Some(trace_id));
-        }
+    let mut searcher = SessionSearch {
+        endpoint: "/api/org/traces/session",
+        trace_id: &trace_id,
+        org_id: &org_id,
+        user_id,
+        cache: CacheMode::from_flags(get_use_cache_from_request(&query), false),
+        http_span,
+        start,
+        missing: Missing::default(),
     };
-    let mut session_ids: Vec<String> = resp_page
-        .hits
-        .iter()
-        .filter_map(|hit| hit.get("session_id").and_then(|value| value.as_str()))
-        .map(String::from)
-        .collect();
-    let has_more = session_ids.len() > size as usize;
-    session_ids.truncate(size as usize);
-    let pagination_total = from as usize + session_ids.len() + usize::from(has_more);
-    if session_ids.is_empty() {
-        return MetaHttpResponse::json(LatestSessionsResponse {
+    let empty_page = |missing: &Missing| {
+        MetaHttpResponse::json(LatestSessionsResponse {
             took: start.elapsed().as_millis() as usize,
-            total: pagination_total,
+            total: from as usize,
             from,
             size,
             hits: vec![],
-            trace_id,
-            function_error: range_error,
-            has_more,
-        });
+            trace_id: trace_id.clone(),
+            function_error: missing.function_error(&range_error),
+            is_partial: missing.partial,
+            has_more: false,
+        })
+    };
+    if sort.field == LatestSessionSortField::Status {
+        let window = Request::new(String::new(), start_time, end_time).with_timeout(timeout);
+        let status = match read_status_rank(&mut searcher, &window, &stream_name, &validated).await
+        {
+            Ok(status) => status,
+            Err(response) => return response,
+        };
+        query_sql = build_latest_session_page_sql(
+            &stream_name,
+            &filter,
+            &search,
+            &sort,
+            &status,
+            &validated,
+        );
     }
 
+    // Fetch one extra grouped session to determine whether a next page
+    // exists without running a full distinct-session count query.
+    let mut req = Request::new(query_sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size.saturating_add(1))
+        .with_timeout(timeout);
+    let resp_page = match searcher.run(&req, "get sessions latest page").await {
+        Ok(res) => res,
+        Err(response) => return response,
+    };
+    let mut page: Vec<PageSession> = resp_page.hits.iter().filter_map(page_session).collect();
+    let has_more = page.len() > size as usize;
+    page.truncate(size as usize);
+    let pagination_total = from as usize + page.len() + usize::from(has_more);
+    if page.is_empty() {
+        return empty_page(&searcher.missing);
+    }
+    // The page's spans lie between its first and its last one; the summary skips the rest
+    // of the window.
+    let first_ts = page.iter().map(|session| session.first_ts).min();
+    let last_ts = page.iter().map(|session| session.last_ts).max();
+    if let (Some(first_ts), Some(last_ts)) = (first_ts, last_ts)
+        && first_ts > 0
+        && last_ts >= first_ts
+    {
+        req.query.start_time = first_ts.max(start_time);
+        req.query.end_time = last_ts.saturating_add(1).min(end_time);
+    }
+    let session_ids: Vec<String> = page.into_iter().map(|session| session.session_id).collect();
+
+    let read_rules = SessionReadRules::for_org(&org_id).await;
     req.query.sql = build_latest_sessions_sql(&stream_name, &session_ids, &validated);
     req.query.from = 0;
     req.query.size = session_ids.len() as i64;
-    let resp_summary = match search_service::search(
-        SearchInput::new(&trace_id, &org_id, stream_type, req)
-            .with_cache(cache)
-            .with_user_id(user_id_opt.as_deref())
-            .with_range_limit(RangeLimit::Skip),
+    let mut hits = match searcher.run(&req, "get sessions latest summary").await {
+        Ok(res) => res.hits,
+        Err(response) => return response,
+    };
+    let window = (start_time, end_time);
+    if let Err(response) = add_turn_verdicts(
+        &mut searcher,
+        &req,
+        window,
+        &stream_name,
+        &validated,
+        &mut hits,
     )
-    .instrument(http_span.clone())
     .await
     {
-        Ok(res) => res,
-        Err(err) => {
-            let time = start.elapsed().as_secs_f64();
-            metrics::HTTP_RESPONSE_TIME
-                .with_label_values(&[
-                    "/api/org/traces/session",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .observe(time);
-            metrics::HTTP_INCOMING_REQUESTS
-                .with_label_values(&[
-                    "/api/org/traces/session",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .inc();
-            log::error!("get sessions latest summary error: {err:?}");
-            return map_error_to_http_response(&err, Some(trace_id));
+        return response;
+    }
+    // A first user message that holds no text (an image, a tool result) hides a later one
+    // that does, so those sessions' first prompts are read whole.
+    let textless: Vec<String> = hits
+        .iter()
+        .filter(|hit| {
+            hit.get("gen_ai_input_messages")
+                .is_some_and(cut_lost_the_text)
+        })
+        .filter_map(|hit| Some(hit.get("session_id")?.as_str()?.to_string()))
+        .collect();
+    if !textless.is_empty() {
+        req.query.sql = build_session_first_prompts_sql(&stream_name, &textless, &validated);
+        req.query.size = textless.len() as i64;
+        match searcher
+            .run(&req, "get sessions latest whole prompts")
+            .await
+        {
+            Ok(res) => replace_prompts(&mut hits, res.hits),
+            Err(response) => return response,
         }
-    };
-    let read_rules = SessionReadRules::for_org(&org_id).await;
-    let sessions_data = normalize_latest_session_hits(resp_summary.hits, &session_ids, &read_rules);
+    }
+    let sessions_data = normalize_latest_session_hits(hits, &session_ids, &read_rules);
 
-    let time = start.elapsed().as_secs_f64();
-    metrics::HTTP_RESPONSE_TIME
-        .with_label_values(&[
-            "/api/org/traces/session",
-            "200",
-            &org_id,
-            stream_type.as_str(),
-            "",
-            "",
-        ])
-        .observe(time);
-    metrics::HTTP_INCOMING_REQUESTS
-        .with_label_values(&[
-            "/api/org/traces/session",
-            "200",
-            &org_id,
-            stream_type.as_str(),
-            "",
-            "",
-        ])
-        .inc();
-
+    let time = searcher.record("200");
+    let function_error = searcher.missing.function_error(&range_error);
+    let is_partial = searcher.missing.partial;
     MetaHttpResponse::json(LatestSessionsResponse {
         took: (time * 1000.0) as usize,
         total: pagination_total,
@@ -400,20 +398,234 @@ pub async fn get_latest_sessions(
         size,
         hits: sessions_data,
         trace_id,
-        function_error: range_error,
+        function_error,
+        is_partial,
         has_more,
     })
+}
+
+/// The searches of one sessions request: a failed one is logged, counted and answered.
+struct SessionSearch<'a> {
+    endpoint: &'static str,
+    trace_id: &'a str,
+    org_id: &'a str,
+    user_id: &'a str,
+    cache: CacheMode,
+    http_span: Span,
+    start: std::time::Instant,
+    missing: Missing,
+}
+
+impl SessionSearch<'_> {
+    /// Runs one search and notes a response that lacks some node's rows.
+    async fn run(
+        &mut self,
+        req: &config::meta::search::Request,
+        step: &str,
+    ) -> Result<config::meta::search::Response, Response> {
+        let response = search_service::search(
+            SearchInput::new(self.trace_id, self.org_id, StreamType::Traces, req.clone())
+                .with_cache(self.cache)
+                .with_user_id(Some(self.user_id))
+                .with_range_limit(RangeLimit::Skip),
+        )
+        .instrument(self.http_span.clone())
+        .await
+        .map_err(|err| {
+            self.record("500");
+            log::error!("{step} error: {err:?}");
+            map_error_to_http_response(&err, Some(self.trace_id.to_string()))
+        })?;
+        self.missing.note(&response);
+        Ok(response)
+    }
+
+    /// Counts the request under `status` and returns its duration in seconds.
+    fn record(&self, status: &str) -> f64 {
+        let seconds = self.start.elapsed().as_secs_f64();
+        let labels = [
+            self.endpoint,
+            status,
+            self.org_id,
+            StreamType::Traces.as_str(),
+            "",
+            "",
+        ];
+        metrics::HTTP_RESPONSE_TIME
+            .with_label_values(&labels)
+            .observe(seconds);
+        metrics::HTTP_INCOMING_REQUESTS
+            .with_label_values(&labels)
+            .inc();
+        seconds
+    }
+}
+
+/// What a response lacks: the notices of its searches that not every node answered.
+#[derive(Default)]
+struct Missing {
+    partial: bool,
+    notices: Vec<String>,
+}
+
+impl Missing {
+    fn note(&mut self, response: &config::meta::search::Response) {
+        if response.is_partial {
+            self.add(&response.function_error);
+        }
+    }
+
+    fn note_index(&mut self, index: &super::time_index::SessionTimeIndexResult) {
+        if index.partial {
+            self.add(&index.notices);
+        }
+    }
+
+    fn add(&mut self, notices: &[String]) {
+        self.partial = true;
+        for notice in notices {
+            if !self.notices.contains(notice) {
+                self.notices.push(notice.clone());
+            }
+        }
+    }
+
+    /// The response's `function_error`: the range notice, then each search's notices.
+    fn function_error(&self, range_notice: &str) -> String {
+        let mut notices: Vec<&str> = Vec::with_capacity(self.notices.len() + 1);
+        for notice in std::iter::once(range_notice).chain(self.notices.iter().map(String::as_str)) {
+            if !notice.is_empty() && !notices.contains(&notice) {
+                notices.push(notice);
+            }
+        }
+        notices.join("; ")
+    }
 }
 
 /// Same bound the time index applies to its trace lists.
 const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
 
+/// Most traces the Status sort judges; their sessions' ids go into the page query.
+const STATUS_SORT_CANDIDATE_LIMIT: i64 = 5_000;
+
+/// Most traces one verdict query names.
+const VERDICT_TRACE_CHUNK: usize = 1_000;
+
+/// A session of the page query and the time range its spans cover.
+struct PageSession {
+    session_id: String,
+    first_ts: i64,
+    last_ts: i64,
+}
+
+fn page_session(hit: &json::Value) -> Option<PageSession> {
+    let timestamp = |key: &str| json::get_int_value(hit.get(key).unwrap_or(&json::Value::Null));
+    Some(PageSession {
+        session_id: hit.get("session_id")?.as_str()?.to_string(),
+        first_ts: timestamp("first_ts"),
+        last_ts: timestamp("last_ts"),
+    })
+}
+
+/// Sets each session's `failed_turns` and `failed_calls` from its turns judged on all their
+/// spans: the summary reads only spans that carry the session id, a plain HTTP root does not.
+async fn add_turn_verdicts(
+    searcher: &mut SessionSearch<'_>,
+    summary: &Request,
+    window: (i64, i64),
+    stream_name: &str,
+    validated: &super::schema_compat::ValidatedLlmSchema,
+    hits: &mut [json::Value],
+) -> Result<(), Response> {
+    let outcome = TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name);
+    let trace_ids: Vec<String> = hits
+        .iter()
+        .filter_map(|hit| hit.get("trace_ids")?.as_array())
+        .flatten()
+        .filter_map(|id| id.as_str().map(String::from))
+        .collect();
+    let mut verdicts = HashMap::with_capacity(trace_ids.len());
+    let mut req = summary.clone();
+    // A root without the session id may start before the page's first session span.
+    (req.query.start_time, req.query.end_time) = window;
+    req.query.from = 0;
+    for chunk in trace_ids.chunks(VERDICT_TRACE_CHUNK) {
+        req.query.sql = build_trace_verdicts_sql(stream_name, chunk, outcome);
+        req.query.size = chunk.len() as i64;
+        for row in searcher.run(&req, "get sessions turn verdicts").await?.hits {
+            if let Some(trace_id) = row.get("trace_id").and_then(json::Value::as_str) {
+                verdicts.insert(trace_id.to_string(), TraceVerdict::from_row(&row));
+            }
+        }
+    }
+    apply_turn_verdicts(hits, &verdicts);
+    Ok(())
+}
+
+/// Replaces each hit's `trace_ids` with the failed turns and failed calls of those traces.
+fn apply_turn_verdicts(hits: &mut [json::Value], verdicts: &HashMap<String, TraceVerdict>) {
+    for hit in hits.iter_mut().filter_map(json::Value::as_object_mut) {
+        let trace_ids = hit.remove("trace_ids");
+        let turns = trace_ids
+            .iter()
+            .filter_map(json::Value::as_array)
+            .flatten()
+            .filter_map(|id| verdicts.get(id.as_str()?));
+        let (failed_turns, failed_calls) = turns.fold((0i64, 0i64), |(t, c), verdict| {
+            (t + i64::from(verdict.turn_failed), c + verdict.failed_calls)
+        });
+        hit.insert("failed_turns".to_string(), json::json!(failed_turns));
+        hit.insert("failed_calls".to_string(), json::json!(failed_calls));
+    }
+}
+
+/// The Status sort's rank over `window`: the traces with a span that may have failed their
+/// turn, then the sessions of those that failed. Past the limit such a span ranks a session.
+async fn read_status_rank(
+    searcher: &mut SessionSearch<'_>,
+    window: &Request,
+    stream_name: &str,
+    validated: &super::schema_compat::ValidatedLlmSchema,
+) -> Result<StatusRank, Response> {
+    let outcome = TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name);
+    let Some(may_fail) = outcome.may_fail_turn() else {
+        return Ok(StatusRank::Failed(Vec::new()));
+    };
+    let session_id_col = validated.columns.session_id;
+    let mut req = window.clone();
+    req.query.sql = build_status_candidates_sql(stream_name, &may_fail);
+    req.query.from = 0;
+    req.query.size = STATUS_SORT_CANDIDATE_LIMIT + 1;
+    let values = |hits: Vec<json::Value>, key: &str| -> Vec<String> {
+        hits.iter()
+            .filter_map(|hit| Some(hit.get(key)?.as_str()?.to_string()))
+            .collect()
+    };
+    let candidates = values(
+        searcher
+            .run(&req, "get sessions status candidates")
+            .await?
+            .hits,
+        "trace_id",
+    );
+    if candidates.len() as i64 > STATUS_SORT_CANDIDATE_LIMIT {
+        return Ok(StatusRank::MayFail(may_fail));
+    }
+    if candidates.is_empty() {
+        return Ok(StatusRank::Failed(candidates));
+    }
+    req.query.sql = build_failed_sessions_sql(stream_name, session_id_col, &candidates, outcome);
+    req.query.size = candidates.len() as i64;
+    let failed = searcher.run(&req, "get sessions failed").await?.hits;
+    Ok(StatusRank::Failed(values(failed, "session_id")))
+}
+
 /// GetSessionDetails
 ///
 /// Returns per-trace turn summaries for one LLM session. Session membership is
 /// selected by the session id column, then each returned trace is aggregated by
-/// `trace_id` across all spans so child/tool error spans are reflected in the
-/// turn status even when they do not carry the session id attribute.
+/// `trace_id` across all spans, so child/tool spans count even when they do not
+/// carry the session id attribute.
 ///
 /// #{"ratelimit_module":"Traces", "ratelimit_module_operation":"list"}#
 #[utoipa::path(
@@ -423,7 +635,7 @@ const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
     tag = "Traces",
     operation_id = "GetSessionDetails",
     summary = "Get session turn details",
-    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans so turn status reflects child span errors.",
+    description = "Retrieves per-turn trace summaries for a single LLM session. The response uses the same trace-summary hit shape as the trace latest endpoint, but aggregates each matched trace across all spans. turn_failed is true when the turn's root span or its last LLM call failed (last_call_failed tells the second); failed_calls counts its other failed spans. Each turn's gen_ai_input_messages holds only its last user message, not the whole conversation. is_partial is true when a node or the session time index answered incompletely, so some turns may be missing.",
     security(
         ("Authorization"= [])
     ),
@@ -433,7 +645,7 @@ const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
         ("session_id" = String, Query, description = "Session/conversation id"),
         ("from" = i64, Query, description = "from"),
         ("size" = i64, Query, description = "size"),
-        ("start_time" = Option<i64>, Query, description = "Caller range start in microseconds; optional, must be supplied together with end_time. The effective range is the union of this range and the indexed session range — it is never narrowed."),
+        ("start_time" = Option<i64>, Query, description = "Caller range start in microseconds; optional, must be supplied together with end_time. Turns are found in the union of this range and the indexed session range, which is never narrowed; each returned turn's spans may be read from that turn's own indexed range."),
         ("end_time" = Option<i64>, Query, description = "Caller range end in microseconds; optional, must be supplied together with start_time"),
         ("hint_ts" = Option<i64>, Query, description = "Optional time hint in microseconds for the session time index lookup"),
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
@@ -444,7 +656,7 @@ const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get per-turn trace summaries for a single LLM session by session_id.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get per-turn trace summaries for a single LLM session by session_id. Each turn's prompt is its last user message; check is_partial for incomplete results.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -539,6 +751,7 @@ pub async fn get_session_details(
                         hits: vec![],
                         trace_id,
                         function_error: String::new(),
+                        is_partial: Some(false),
                     });
                 }
                 (v, session_id_columns)
@@ -551,8 +764,16 @@ pub async fn get_session_details(
             (validated, session_id_columns)
         }
     };
-    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
-    let user_id_opt = Some(user_id.to_string());
+    let mut searcher = SessionSearch {
+        endpoint: "/api/org/traces/session/details",
+        trace_id: &trace_id,
+        org_id: &org_id,
+        user_id,
+        cache: CacheMode::from_flags(get_use_cache_from_request(&query), false),
+        http_span,
+        start,
+        missing: Missing::default(),
+    };
 
     // Resolve the session through the time index first: it yields the
     // session's full range plus its member traces, independent of the
@@ -585,20 +806,18 @@ pub async fn get_session_details(
         }
     };
 
-    // The legacy source-stream scan covers what the index cannot: traces
-    // ingested before index coverage. It is skipped only when the index
-    // resolved the session and the caller range lies entirely inside
-    // coverage — there the index is authoritative.
-    let legacy_needed = match (caller_range, index_result.as_ref()) {
-        (None, _) => false,
-        (Some(_), None) => true,
-        (Some(caller), Some(_)) => {
-            match infra::db::trace_time_index::get_or_create_coverage_start().await {
-                Ok(coverage_start) => caller.start_time < coverage_start,
-                Err(_) => true,
-            }
+    if let Some(index) = &index_result {
+        searcher.missing.note_index(index);
+    }
+    let coverage_start = match (caller_range, index_result.as_ref()) {
+        (Some(_), Some(index)) if !index.partial => {
+            infra::db::trace_time_index::get_or_create_coverage_start()
+                .await
+                .ok()
         }
+        _ => None,
     };
+    let legacy_needed = legacy_scan_needed(caller_range, index_result.as_ref(), coverage_start);
 
     let mut req = Request::new(
         String::new(),
@@ -627,41 +846,9 @@ pub async fn get_session_details(
         req.query.start_time = caller.start_time;
         req.query.end_time = caller.end_time;
 
-        let resp_search = match search_service::search(
-            SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
-                .with_cache(cache)
-                .with_user_id(user_id_opt.as_deref())
-                .with_range_limit(RangeLimit::Skip),
-        )
-        .instrument(http_span.clone())
-        .await
-        {
+        let resp_search = match searcher.run(&req, "get session details trace ids").await {
             Ok(res) => res,
-            Err(err) => {
-                let time = start.elapsed().as_secs_f64();
-                metrics::HTTP_RESPONSE_TIME
-                    .with_label_values(&[
-                        "/api/org/traces/session/details",
-                        "500",
-                        &org_id,
-                        stream_type.as_str(),
-                        "",
-                        "",
-                    ])
-                    .observe(time);
-                metrics::HTTP_INCOMING_REQUESTS
-                    .with_label_values(&[
-                        "/api/org/traces/session/details",
-                        "500",
-                        &org_id,
-                        stream_type.as_str(),
-                        "",
-                        "",
-                    ])
-                    .inc();
-                log::error!("get session details trace ids error: {err:?}");
-                return map_error_to_http_response(&err, Some(trace_id));
-            }
+            Err(response) => return response,
         };
 
         for hit in &resp_search.hits {
@@ -678,6 +865,8 @@ pub async fn get_session_details(
 
     let (total, trace_ids) = session_trace_page(ordering, from, size);
     if trace_ids.is_empty() {
+        let function_error = searcher.missing.function_error("");
+        let is_partial = searcher.missing.partial;
         return MetaHttpResponse::json(PaginatedResponse {
             took: 0,
             total,
@@ -685,7 +874,8 @@ pub async fn get_session_details(
             size,
             hits: vec![],
             trace_id,
-            function_error: String::new(),
+            function_error,
+            is_partial: Some(is_partial),
         });
     }
 
@@ -701,75 +891,34 @@ pub async fn get_session_details(
         })
         .unwrap_or(false);
 
-    let hits = match fetch_session_trace_hits(
+    let page_range = session_page_range(
+        effective_range,
+        index_result.as_ref(),
+        legacy_needed,
         &trace_ids,
-        &mut req,
-        cache,
-        &trace_id,
-        &org_id,
-        stream_type,
-        user_id_opt,
+    );
+    req.query.start_time = page_range.start_time;
+    // The index range is a closed interval; searches are half-open.
+    req.query.end_time = page_range.end_time.saturating_add(1);
+
+    let hits = match fetch_session_trace_hits(
+        &mut searcher,
+        &req,
+        &trace_ids,
         &stream_name,
         &validated,
         has_ref_parent_id,
         has_infer,
-        effective_range.start_time,
-        // The index range is a closed interval; searches are half-open.
-        effective_range.end_time.saturating_add(1),
     )
-    .instrument(http_span.clone())
     .await
     {
         Ok(hits) => hits,
-        Err(err) => {
-            let time = start.elapsed().as_secs_f64();
-            metrics::HTTP_RESPONSE_TIME
-                .with_label_values(&[
-                    "/api/org/traces/session/details",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .observe(time);
-            metrics::HTTP_INCOMING_REQUESTS
-                .with_label_values(&[
-                    "/api/org/traces/session/details",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .inc();
-            log::error!("get session details trace aggregates error: {err:?}");
-            return map_error_to_http_response(&err, Some(trace_id));
-        }
+        Err(response) => return response,
     };
 
-    let time = start.elapsed().as_secs_f64();
-    metrics::HTTP_RESPONSE_TIME
-        .with_label_values(&[
-            "/api/org/traces/session/details",
-            "200",
-            &org_id,
-            stream_type.as_str(),
-            "",
-            "",
-        ])
-        .observe(time);
-    metrics::HTTP_INCOMING_REQUESTS
-        .with_label_values(&[
-            "/api/org/traces/session/details",
-            "200",
-            &org_id,
-            stream_type.as_str(),
-            "",
-            "",
-        ])
-        .inc();
-
+    let time = searcher.record("200");
+    let function_error = searcher.missing.function_error("");
+    let is_partial = searcher.missing.partial;
     MetaHttpResponse::json(PaginatedResponse {
         took: (time * 1000.0) as usize,
         total,
@@ -780,8 +929,46 @@ pub async fn get_session_details(
             .map(|v| json::to_value(v).unwrap())
             .collect(),
         trace_id,
-        function_error: String::new(),
+        function_error,
+        is_partial: Some(is_partial),
     })
+}
+
+/// The legacy scan covers what the index cannot: traces ingested before coverage, or missed by
+/// a partial index read. Only a complete index read over a range inside coverage replaces it.
+fn legacy_scan_needed(
+    caller_range: Option<super::time_index::TraceTimeRange>,
+    index: Option<&super::time_index::SessionTimeIndexResult>,
+    coverage_start: Option<i64>,
+) -> bool {
+    match (caller_range, index) {
+        (None, _) => false,
+        (Some(caller), Some(index)) if !index.partial => {
+            coverage_start.is_none_or(|start| caller.start_time < start)
+        }
+        (Some(_), _) => true,
+    }
+}
+
+/// Where the index alone answered the session it holds each turn's own range, so the spans are
+/// read from the range of this page's turns instead of the whole effective range.
+fn session_page_range(
+    effective_range: super::time_index::TraceTimeRange,
+    index: Option<&super::time_index::SessionTimeIndexResult>,
+    legacy_needed: bool,
+    trace_ids: &[String],
+) -> super::time_index::TraceTimeRange {
+    index
+        .filter(|index| !legacy_needed && !index.partial)
+        .and_then(|index| {
+            let none = None::<super::time_index::TraceTimeRange>;
+            trace_ids.iter().try_fold(none, |range, trace_id| {
+                let turn = *index.traces.get(trace_id)?;
+                Some(super::time_index::union_ranges(range, Some(turn)))
+            })
+        })
+        .flatten()
+        .unwrap_or(effective_range)
 }
 
 fn session_trace_page(
@@ -801,116 +988,133 @@ fn session_trace_page(
     (total, page)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `req` carries the time range and options every query of the page runs with.
 async fn fetch_session_trace_hits(
+    searcher: &mut SessionSearch<'_>,
+    req: &config::meta::search::Request,
     trace_ids: &[String],
-    req: &mut Request,
-    cache: CacheMode,
-    req_trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id_opt: Option<String>,
     stream_name: &str,
     validated: &super::schema_compat::ValidatedLlmSchema,
     has_ref_parent_id: bool,
     has_infer: bool,
-    start_time: i64,
-    end_time: i64,
-) -> Result<Vec<SessionTraceResponseItem>, infra::errors::Error> {
+) -> Result<Vec<SessionTraceResponseItem>, Response> {
     let trace_id_predicate = traces::session::trace_id_predicate(trace_ids);
     let service_key_expr = if has_infer {
         "COALESCE(infer_service_name, service_name)"
     } else {
         "service_name"
     };
-    req.query.sql = build_session_trace_details_sql(
+    let mut details_req = req.clone();
+    details_req.query.sql = build_session_trace_details_sql(
         stream_name,
         validated,
         has_ref_parent_id,
         service_key_expr,
         &trace_id_predicate,
     );
-    req.query.from = 0;
-    req.query.size = trace_ids.len() as i64;
-    req.query.start_time = start_time;
-    req.query.end_time = end_time;
-
-    let resp = search_service::search(
-        SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
-            .with_cache(cache)
-            .with_user_id(user_id_opt.as_deref())
-            .with_range_limit(RangeLimit::Skip),
-    )
-    .await?;
+    details_req.query.from = 0;
+    details_req.query.size = trace_ids.len() as i64;
+    let details = searcher
+        .run(&details_req, "get session details trace aggregates")
+        .await?;
 
     let mut traces_data: HashMap<String, SessionTraceResponseItem> =
-        HashMap::with_capacity(resp.hits.len());
-    let mut multi_service_tids: Vec<String> = Vec::new();
-    let mut multi_service_total = 0;
-
-    for item in resp.hits {
+        HashMap::with_capacity(details.hits.len());
+    // A single-service trace already lists its service from the aggregates.
+    let mut multi_service_traces: Vec<String> = Vec::new();
+    let mut multi_service_rows = 0;
+    for item in details.hits {
         let Some((tid, service_count, hit)) = build_session_trace_response_item(&item) else {
             continue;
         };
         if service_count > 1 {
-            multi_service_tids.push(tid.clone());
-            multi_service_total += service_count;
+            multi_service_traces.push(tid.clone());
+            multi_service_rows += service_count;
         }
         traces_data.insert(tid, hit);
     }
-
-    if !multi_service_tids.is_empty() {
-        let multi_trace_id_predicate = traces::session::trace_id_predicate(&multi_service_tids);
+    let services = if multi_service_traces.is_empty() {
+        Vec::new()
+    } else {
         let svc_type_select = if has_infer {
             ", max(infer_service_type) AS service_type"
         } else {
             ""
         };
-        let svc_sql = build_session_service_breakdown_sql(
+        let mut services_req = req.clone();
+        services_req.query.sql = build_session_service_breakdown_sql(
             stream_name,
             service_key_expr,
             svc_type_select,
-            &multi_trace_id_predicate,
+            &traces::session::trace_id_predicate(&multi_service_traces),
         );
-        req.query.sql = svc_sql;
-        req.query.from = 0;
-        req.query.size = multi_service_total;
-        req.query.start_time = start_time;
-        req.query.end_time = end_time;
+        services_req.query.from = 0;
+        services_req.query.size = multi_service_rows;
+        searcher
+            .run(&services_req, "get session details services")
+            .await?
+            .hits
+    };
 
-        let svc_res = search_service::search(
-            SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
-                .with_cache(cache)
-                .with_user_id(user_id_opt.as_deref())
-                .with_range_limit(RangeLimit::Skip),
-        )
-        .await?;
+    for item in services {
+        let Some(trace) = item
+            .get("trace_id")
+            .and_then(|v| v.as_str())
+            .and_then(|tid| traces_data.get_mut(tid))
+        else {
+            continue;
+        };
+        let svc_name = item
+            .get("service_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let svc_count = json::get_int_value(item.get("svc_count").unwrap_or_default());
+        let svc_duration = json::get_int_value(item.get("svc_duration").unwrap_or_default());
+        let svc_type = item
+            .get("service_type")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        trace.service_name.push(SessionTraceServiceNameItem {
+            service_name: svc_name,
+            count: svc_count.try_into().unwrap_or_default(),
+            duration: svc_duration,
+            service_type: svc_type,
+        });
+    }
 
-        for item in svc_res.hits {
-            let tid = item
-                .get("trace_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            let svc_name = item
-                .get("service_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            let svc_count = json::get_int_value(item.get("svc_count").unwrap_or_default());
-            let svc_duration = json::get_int_value(item.get("svc_duration").unwrap_or_default());
-            let svc_type = item
-                .get("service_type")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(String::from);
-            if let Some(trace) = traces_data.get_mut(&tid) {
-                trace.service_name.push(SessionTraceServiceNameItem {
-                    service_name: svc_name,
-                    count: svc_count.try_into().unwrap_or_default(),
-                    duration: svc_duration,
-                    service_type: svc_type,
-                });
+    // A turn whose last user message holds no text (a tool result, an image) was cut past
+    // its request, so its prompt is read whole.
+    let textless: Vec<String> = trace_ids
+        .iter()
+        .filter(|tid| {
+            let turn = traces_data.get(*tid);
+            let prompt = turn.and_then(|turn| turn.gen_ai_input_messages.as_ref());
+            prompt.is_some_and(cut_lost_the_text)
+        })
+        .cloned()
+        .collect();
+    if !textless.is_empty() {
+        let mut prompts_req = req.clone();
+        prompts_req.query.sql = build_session_trace_prompts_sql(
+            stream_name,
+            validated,
+            &traces::session::trace_id_predicate(&textless),
+        );
+        prompts_req.query.from = 0;
+        prompts_req.query.size = textless.len() as i64;
+        let prompts = searcher
+            .run(&prompts_req, "get session details whole prompts")
+            .await?;
+        for mut hit in prompts.hits {
+            let prompt = hit.get_mut("gen_ai_input_messages").map(json::Value::take);
+            let turn = hit.get("trace_id").and_then(json::Value::as_str);
+            let turn = turn.and_then(|tid| traces_data.get_mut(tid));
+            if let (Some(turn), Some(prompt)) = (turn, prompt)
+                && !prompt.is_null()
+            {
+                turn.gen_ai_input_messages = Some(prompt);
             }
         }
     }
@@ -936,6 +1140,22 @@ fn build_session_service_breakdown_sql(
     )
 }
 
+/// Each named trace's first prompt, whole, picked as the details query picks the one it cuts.
+fn build_session_trace_prompts_sql(
+    stream_name: &str,
+    validated: &super::schema_compat::ValidatedLlmSchema,
+    trace_id_predicate: &str,
+) -> String {
+    let column = input_messages_column(validated);
+    format!(
+        "SELECT trace_id, FIRST_VALUE({column} {FIRST_SPAN_ORDER}) \
+         FILTER (WHERE {column} IS NOT NULL AND {column} != '') as gen_ai_input_messages \
+         FROM {} WHERE {trace_id_predicate} \
+         GROUP BY trace_id",
+        traces::session::quote_identifier(stream_name)
+    )
+}
+
 fn build_session_trace_details_sql(
     stream_name: &str,
     validated: &super::schema_compat::ValidatedLlmSchema,
@@ -952,9 +1172,12 @@ fn build_session_trace_details_sql(
     } else {
         ("null", "null")
     };
+    let outcome_selects =
+        TurnOutcome::new(has_ref_parent_id, validated.has_operation_name).trace_selects();
     let trace_selects = format!(
         "count(*) AS span_count, \
          sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS error_count, \
+         {outcome_selects}, \
          max(duration) AS max_duration, \
          approx_distinct({service_key_expr}) AS service_count, \
          {root_service_name_expr} AS root_service_name, \
@@ -970,8 +1193,10 @@ fn build_session_trace_details_sql(
         let (first_msg_clause, agent_clause) = if validated.has_input_messages {
             let present = "gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != ''";
             (
+                // Cut at the scan: a turn's prompt carries the whole conversation so far.
                 format!(
-                    "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC) FILTER (WHERE {present})"
+                    "FIRST_VALUE({} {FIRST_SPAN_ORDER}) FILTER (WHERE {present})",
+                    turn_request_expr("gen_ai_input_messages")
                 ),
                 // The page picks the session agent's harness patterns from its turns' agents.
                 format!("{} as agent_name, ", trace_agent_expr(present)),
@@ -979,62 +1204,58 @@ fn build_session_trace_details_sql(
         } else {
             ("''".to_string(), String::new())
         };
-        let usage = |column: &str| usage_rule(column, validated.has_operation_name);
-        let optional_usage =
-            |has_field: bool, column: &str| optional_usage_expr(has_field, &usage(column), column);
-        let input_tokens_expr = usage("gen_ai_usage_input_tokens");
-        let output_tokens_expr = usage("gen_ai_usage_output_tokens");
-        let cost_expr = usage("gen_ai_usage_cost");
-        let total_tokens_expr = optional_usage_expr(
-            validated.has_total_tokens,
-            &usage("gen_ai_usage_total_tokens"),
-            "gen_ai_usage_details_total",
-        );
-        let cache_read_tokens_expr = optional_usage(
-            validated.has_cache_read_input_tokens,
-            "gen_ai_usage_cache_read_input_tokens",
-        );
-        let cache_creation_tokens_expr = optional_usage(
-            validated.has_cache_creation_input_tokens,
-            "gen_ai_usage_cache_creation_input_tokens",
-        );
-        let cost_cache_read_expr = optional_usage(
-            validated.has_cost_cache_read_input,
-            "gen_ai_usage_cost_cache_read_input",
-        );
-        let cost_cache_creation_expr = optional_usage(
-            validated.has_cost_cache_creation_input,
-            "gen_ai_usage_cost_cache_creation_input",
-        );
-        let cost_estimated_without_cache_expr = optional_usage(
-            validated.has_cost_estimated_without_cache,
-            "gen_ai_usage_cost_estimated_without_cache",
-        );
-        let cost_cache_read_savings_expr = optional_usage(
-            validated.has_cost_cache_read_savings,
-            "gen_ai_usage_cost_cache_read_savings",
-        );
-        let cost_net_cache_impact_expr = optional_usage(
-            validated.has_cost_net_cache_impact,
-            "gen_ai_usage_cost_net_cache_impact",
-        );
+        let usage_selects = TraceUsage::new(validated.has_operation_name)
+            .sum("gen_ai_usage_input_tokens", "gen_ai_usage_details_input")
+            .sum("gen_ai_usage_output_tokens", "gen_ai_usage_details_output")
+            .optional_sum(
+                validated.has_total_tokens,
+                "gen_ai_usage_total_tokens",
+                "gen_ai_usage_details_total",
+            )
+            .sum("gen_ai_usage_cost", "gen_ai_usage_cost_details")
+            .optional_sum(
+                validated.has_cache_read_input_tokens,
+                "gen_ai_usage_cache_read_input_tokens",
+                "gen_ai_usage_cache_read_input_tokens",
+            )
+            .optional_sum(
+                validated.has_cache_creation_input_tokens,
+                "gen_ai_usage_cache_creation_input_tokens",
+                "gen_ai_usage_cache_creation_input_tokens",
+            )
+            .optional_sum(
+                validated.has_cost_cache_read_input,
+                "gen_ai_usage_cost_cache_read_input",
+                "gen_ai_usage_cost_cache_read_input",
+            )
+            .optional_sum(
+                validated.has_cost_cache_creation_input,
+                "gen_ai_usage_cost_cache_creation_input",
+                "gen_ai_usage_cost_cache_creation_input",
+            )
+            .optional_sum(
+                validated.has_cost_estimated_without_cache,
+                "gen_ai_usage_cost_estimated_without_cache",
+                "gen_ai_usage_cost_estimated_without_cache",
+            )
+            .optional_sum(
+                validated.has_cost_cache_read_savings,
+                "gen_ai_usage_cost_cache_read_savings",
+                "gen_ai_usage_cost_cache_read_savings",
+            )
+            .optional_sum(
+                validated.has_cost_net_cache_impact,
+                "gen_ai_usage_cost_net_cache_impact",
+                "gen_ai_usage_cost_net_cache_impact",
+            )
+            .selects();
         let unpriced_selects = validated.unpriced_selects();
         format!(
             "SELECT trace_id, min({TIMESTAMP_COL_NAME}) as zo_sql_timestamp, \
             min(start_time) as trace_start_time, max(end_time) as trace_end_time, \
             (max(end_time) - min(start_time)) as zo_sql_duration, \
-            {input_tokens_expr} as gen_ai_usage_details_input, \
-            {output_tokens_expr} as gen_ai_usage_details_output, \
-            {total_tokens_expr}, \
-            {cost_expr} as gen_ai_usage_cost_details, \
+            {usage_selects}, \
             {unpriced_selects}, \
-            {cache_read_tokens_expr}, \
-            {cache_creation_tokens_expr}, \
-            {cost_cache_read_expr}, \
-            {cost_cache_creation_expr}, \
-            {cost_estimated_without_cache_expr}, \
-            {cost_cache_read_savings_expr}, \
-            {cost_net_cache_impact_expr}, \
             array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_response_models, \
             {first_msg_clause} as gen_ai_input_messages, \
             {agent_clause}\
@@ -1045,7 +1266,11 @@ fn build_session_trace_details_sql(
         )
     } else {
         let first_msg_clause = if validated.has_input_messages {
-            "FIRST_VALUE(llm_input ORDER BY start_time ASC) FILTER (WHERE llm_input IS NOT NULL AND llm_input != '')".to_string()
+            format!(
+                "FIRST_VALUE({} {FIRST_SPAN_ORDER}) \
+                 FILTER (WHERE llm_input IS NOT NULL AND llm_input != '')",
+                turn_request_expr("llm_input")
+            )
         } else {
             "''".to_string()
         };
@@ -1094,6 +1319,11 @@ fn build_session_trace_response_item(
     let trace_end_time = json::get_int_value(item.get("trace_end_time").unwrap_or_default());
     let span_count = json::get_int_value(item.get("span_count").unwrap_or_default());
     let error_count = json::get_int_value(item.get("error_count").unwrap_or_default());
+    let TraceVerdict {
+        turn_failed,
+        last_call_failed,
+        failed_calls,
+    } = TraceVerdict::from_row(item);
     let max_duration = json::get_int_value(item.get("max_duration").unwrap_or_default());
     let service_count = json::get_int_value(item.get("service_count").unwrap_or_default());
     let root_service_name = item
@@ -1155,6 +1385,9 @@ fn build_session_trace_response_item(
             span_count.try_into().unwrap_or_default(),
             error_count.try_into().unwrap_or_default(),
         ],
+        turn_failed,
+        last_call_failed,
+        failed_calls,
         service_name: svc_list,
         first_event: json::json!({
             "service_name": event_service_name,
@@ -1226,21 +1459,67 @@ fn build_session_trace_response_item(
 fn trace_agent_expr(message_present: &str) -> String {
     format!(
         "COALESCE(\
-             FIRST_VALUE(NULLIF(gen_ai_agent_name, '') ORDER BY start_time ASC) \
+             FIRST_VALUE(NULLIF(gen_ai_agent_name, '') {FIRST_SPAN_ORDER}) \
              FILTER (WHERE {message_present}), \
-             FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC) \
+             FIRST_VALUE(gen_ai_agent_name {FIRST_SPAN_ORDER}) \
              FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '')\
              )"
     )
 }
 
-/// `<sum_expr> as <alias>` when the column exists, else `0 as <alias>`.
-fn optional_usage_expr(has_field: bool, sum_expr: &str, alias: &str) -> String {
-    if has_field {
-        format!("{sum_expr} as {alias}")
-    } else {
-        format!("0 as {alias}")
-    }
+/// The roles a user's message carries; LangChain names it `human`.
+const USER_ROLES: [&str; 2] = ["user", "human"];
+
+/// The prompt's first user message as a one-message prompt, or the prompt whole when it has
+/// none: readers parse the shape they already know, and no prompt shape loses its text.
+fn first_user_message_expr(column: &str) -> String {
+    user_message_expr(column, 0)
+}
+
+/// The prompt's last user message, shaped like [`first_user_message_expr`]. A turn's first
+/// prompt carries the conversation so far; its last user message is the turn's request.
+fn turn_request_expr(column: &str) -> String {
+    user_message_expr(column, -1)
+}
+
+/// [`turn_request_expr`] without the whole-prompt fallback: NULL when the prompt has no user
+/// message, so a list of traces never carries a whole prompt.
+pub(super) fn turn_request_or_null_expr(column: &str) -> String {
+    user_message_match_expr(column, -1)
+}
+
+fn user_message_expr(column: &str, index: i64) -> String {
+    format!(
+        "COALESCE({}, {column})",
+        user_message_match_expr(column, index)
+    )
+}
+
+/// One scan matches any user role, in any case, in array order; NULL when none matches.
+fn user_message_match_expr(column: &str, index: i64) -> String {
+    let roles = USER_ROLES.map(|role| format!("'{role}'")).join(", ");
+    format!("'[' || {JSON_ARRAY_FIND_UDF_NAME}({column}, 'role', array[{roles}], {index}) || ']'")
+}
+
+/// Whether a prompt cut at a user message lost the text it was cut for: the message it
+/// starts at holds none (an image, a tool result), so one outside the cut may hold it.
+fn cut_lost_the_text(prompt: &json::Value) -> bool {
+    let parsed = match prompt {
+        json::Value::String(text) => json::from_str::<json::Value>(text).ok(),
+        _ => None,
+    };
+    let messages = parsed.as_ref().unwrap_or(prompt);
+    let starts_at_user = messages
+        .as_array()
+        .and_then(|messages| messages.first())
+        .and_then(|message| message.get("role"))
+        .and_then(json::Value::as_str)
+        .is_some_and(|role| {
+            USER_ROLES
+                .iter()
+                .any(|user| role.eq_ignore_ascii_case(user))
+        });
+    starts_at_user && extract_first_user_message(messages, 1).is_none()
 }
 
 /// A trace's usage: the sum over its LLM-call spans, or over its agent spans when those
@@ -1256,6 +1535,154 @@ pub(super) fn usage_rule(column: &str, has_operation_name: bool) -> String {
 
 /// The spans the usage rule falls back to.
 const AGENT_SPAN: &str = "gen_ai_operation_name = 'invoke_agent'";
+
+/// The usage columns of a per-trace query, each read by [`usage_rule`].
+struct TraceUsage {
+    has_operation_name: bool,
+    /// `(source column, output alias)` of each usage sum.
+    sums: Vec<(&'static str, &'static str)>,
+    /// Aliases of the usage columns the stream lacks, read as zero.
+    missing: Vec<&'static str>,
+}
+
+impl TraceUsage {
+    fn new(has_operation_name: bool) -> Self {
+        Self {
+            has_operation_name,
+            sums: Vec::new(),
+            missing: Vec::new(),
+        }
+    }
+
+    fn sum(mut self, column: &'static str, alias: &'static str) -> Self {
+        self.sums.push((column, alias));
+        self
+    }
+
+    /// A column the stream may lack; its alias then reads zero.
+    fn optional_sum(mut self, present: bool, column: &'static str, alias: &'static str) -> Self {
+        if present {
+            self.sums.push((column, alias));
+        } else {
+            self.missing.push(alias);
+        }
+        self
+    }
+
+    /// The select list: each column's usage as its alias.
+    fn selects(&self) -> String {
+        let sums = self.sums.iter().map(|(column, alias)| {
+            format!("{} as {alias}", usage_rule(column, self.has_operation_name))
+        });
+        let zeros = self.missing.iter().map(|alias| format!("0 as {alias}"));
+        sums.chain(zeros).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// A turn failed when its root span or its last LLM call failed; every other failed span
+/// is a failed call. Each read is one aggregate over the trace's spans.
+#[derive(Debug, Clone, Copy)]
+struct TurnOutcome {
+    has_ref_parent_id: bool,
+    has_operation_name: bool,
+}
+
+impl TurnOutcome {
+    const fn new(has_ref_parent_id: bool, has_operation_name: bool) -> Self {
+        Self {
+            has_ref_parent_id,
+            has_operation_name,
+        }
+    }
+
+    fn root(self) -> Option<&'static str> {
+        self.has_ref_parent_id
+            .then_some("(reference_parent_span_id IS NULL OR reference_parent_span_id = '')")
+    }
+
+    /// Without a parent column no span is known to be the root.
+    fn not_root(self) -> &'static str {
+        if self.has_ref_parent_id {
+            "(reference_parent_span_id IS NOT NULL AND reference_parent_span_id != '')"
+        } else {
+            "TRUE"
+        }
+    }
+
+    /// Spans with no operation name are tools or plain spans here, never LLM calls.
+    fn llm_call(self) -> Option<String> {
+        self.has_operation_name.then(|| {
+            let ops = config::meta::traces::GENERATION_GEN_AI_OPERATIONS
+                .iter()
+                .map(|op| format!("'{op}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("gen_ai_operation_name IN ({ops})")
+        })
+    }
+
+    /// `root_failed` and `last_call_failed`, 1 or 0, of one trace. A root that is itself the
+    /// LLM call counts only as the root, so it is never subtracted from the failed calls.
+    fn failure_selects(self) -> String {
+        let root_failed = match self.root() {
+            Some(root) => {
+                format!("max(CASE WHEN span_status = 'ERROR' AND {root} THEN 1 ELSE 0 END)")
+            }
+            None => "0".to_string(),
+        };
+        let last_call_failed = match self.llm_call() {
+            Some(llm) => format!(
+                "COALESCE(FIRST_VALUE(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END \
+                 ORDER BY end_time DESC, span_id DESC) FILTER (WHERE {llm} AND {}), 0)",
+                self.not_root()
+            ),
+            None => "0".to_string(),
+        };
+        format!("{root_failed} AS root_failed, {last_call_failed} AS last_call_failed")
+    }
+
+    /// [`Self::failure_selects`] plus `non_root_errors`; failed calls are
+    /// `non_root_errors - last_call_failed`.
+    fn trace_selects(self) -> String {
+        format!(
+            "{}, sum(CASE WHEN span_status = 'ERROR' AND {} THEN 1 ELSE 0 END) AS non_root_errors",
+            self.failure_selects(),
+            self.not_root()
+        )
+    }
+
+    /// A failed span that may have failed its turn; `None` when no span can.
+    fn may_fail_turn(self) -> Option<String> {
+        let spans: Vec<String> = self
+            .root()
+            .map(str::to_string)
+            .into_iter()
+            .chain(self.llm_call())
+            .collect();
+        (!spans.is_empty()).then(|| format!("span_status = 'ERROR' AND ({})", spans.join(" OR ")))
+    }
+}
+
+/// One trace's turn, read from the columns of [`TurnOutcome::trace_selects`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TraceVerdict {
+    turn_failed: bool,
+    last_call_failed: bool,
+    /// Failed spans other than the one that failed the turn.
+    failed_calls: i64,
+}
+
+impl TraceVerdict {
+    fn from_row(row: &json::Value) -> Self {
+        let flag = |key: &str| json::get_int_value(row.get(key).unwrap_or_default());
+        let last_call_failed = flag("last_call_failed");
+        Self {
+            turn_failed: flag("root_failed") == 1 || last_call_failed == 1,
+            last_call_failed: last_call_failed == 1,
+            failed_calls: (flag("non_root_errors") - last_call_failed).max(0),
+        }
+    }
+}
 
 /// Older clients wrapped the agent predicate in a same-stream session
 /// membership subquery. Inside the grouped page query that becomes an
@@ -1410,6 +1837,32 @@ impl LatestSessionSort {
     }
 }
 
+/// The Status sort's rank: 2 failed, 1 failed calls only, 0 clean. A last-call failure needs
+/// per-trace grouping, which the page query lacks, so the failed sessions are read first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StatusRank {
+    /// The window's failed sessions.
+    Failed(Vec<String>),
+    /// Too many sessions to read: one with a span that may have failed a turn ranks as failed.
+    MayFail(String),
+}
+
+impl StatusRank {
+    fn sql(&self, session_id_col: &str) -> String {
+        const ANY_ERROR: &str = "max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)";
+        match self {
+            Self::Failed(failed) if failed.is_empty() => ANY_ERROR.to_string(),
+            Self::Failed(failed) => format!(
+                "CASE WHEN {session_id_col} IN ({}) THEN 2 ELSE {ANY_ERROR} END",
+                quoted_list(failed)
+            ),
+            Self::MayFail(may_fail) => format!(
+                "max(CASE WHEN {may_fail} THEN 2 WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)"
+            ),
+        }
+    }
+}
+
 impl LatestSessionSearch {
     fn from_query(query: &HashMap<String, String>) -> Self {
         Self {
@@ -1461,7 +1914,9 @@ fn message_search_predicate(
 }
 
 /// Stored column holding the prompt text for the stream's schema generation.
-fn input_messages_column(validated: &super::schema_compat::ValidatedLlmSchema) -> &'static str {
+pub(super) fn input_messages_column(
+    validated: &super::schema_compat::ValidatedLlmSchema,
+) -> &'static str {
     if validated.has_gen_ai {
         "gen_ai_input_messages"
     } else {
@@ -1483,6 +1938,7 @@ fn build_latest_session_page_sql(
     filter: &str,
     search: &LatestSessionSearch,
     sort: &LatestSessionSort,
+    status: &StatusRank,
     validated: &super::schema_compat::ValidatedLlmSchema,
 ) -> String {
     let session_id_col = validated.columns.session_id;
@@ -1499,23 +1955,26 @@ fn build_latest_session_page_sql(
         format!(" HAVING {}", checks.join(" AND "))
     };
     let direction = sort.order.sql();
-    let (sort_projection, order_by) = match latest_session_sort_expression(sort.field, validated) {
-        None => (
-            String::new(),
-            format!("session_last_activity {direction}, session_id {direction}"),
-        ),
-        Some(expression) => (
-            format!(", {expression} as session_sort_value"),
-            format!(
-                "session_sort_value {direction} NULLS LAST, \
-                 session_last_activity DESC, session_id DESC"
+    let (sort_projection, order_by) =
+        match latest_session_sort_expression(sort.field, status, validated) {
+            None => (
+                String::new(),
+                format!("session_last_activity {direction}, session_id {direction}"),
             ),
-        ),
-    };
+            Some(expression) => (
+                format!(", {expression} as session_sort_value"),
+                format!(
+                    "session_sort_value {direction} NULLS LAST, \
+                 session_last_activity DESC, session_id DESC"
+                ),
+            ),
+        };
     let stream_ident = traces::session::quote_identifier(stream_name);
+    // `first_ts`/`last_ts` hand the time range of the page's spans to the summary query.
     format!(
         "SELECT {session_id_col} as session_id, \
-         max(end_time) as session_last_activity{sort_projection} \
+         max(end_time) as session_last_activity{sort_projection}, \
+         min({TIMESTAMP_COL_NAME}) as first_ts, max({TIMESTAMP_COL_NAME}) as last_ts \
          FROM {stream_ident} \
          WHERE {session_id_col} IS NOT NULL AND {session_id_col} != '' \
          GROUP BY {session_id_col}{membership_filter} \
@@ -1544,6 +2003,7 @@ fn latest_session_usage_sort_column(
 /// The session-level value a sort ranks by; `None` ranks by last activity alone.
 fn latest_session_sort_expression(
     field: LatestSessionSortField,
+    status: &StatusRank,
     validated: &super::schema_compat::ValidatedLlmSchema,
 ) -> Option<String> {
     if let Some(column) = latest_session_usage_sort_column(field, validated) {
@@ -1564,10 +2024,57 @@ fn latest_session_sort_expression(
         ),
         // Only a stream without a total-tokens column lands here.
         LatestSessionSortField::TotalTokens | LatestSessionSortField::Cost => Some("0".to_string()),
-        LatestSessionSortField::Status => {
-            Some("max(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END)".to_string())
-        }
+        LatestSessionSortField::Status => Some(status.sql(validated.columns.session_id)),
     }
+}
+
+/// The window's traces with a failed span that may have failed their turn, with or without
+/// the session id; only those spans are scanned into groups.
+fn build_status_candidates_sql(stream_name: &str, may_fail: &str) -> String {
+    format!(
+        "SELECT trace_id FROM {} WHERE {may_fail} GROUP BY trace_id",
+        traces::session::quote_identifier(stream_name)
+    )
+}
+
+/// The sessions of the named traces whose turn failed, judged on all spans of each trace.
+fn build_failed_sessions_sql(
+    stream_name: &str,
+    session_id_col: &str,
+    trace_ids: &[String],
+    outcome: TurnOutcome,
+) -> String {
+    format!(
+        "SELECT session_id FROM (SELECT trace_id, max(NULLIF({session_id_col}, '')) AS session_id, {} \
+         FROM {} WHERE {} GROUP BY trace_id) \
+         WHERE session_id IS NOT NULL AND (root_failed = 1 OR last_call_failed = 1) \
+         GROUP BY session_id",
+        outcome.failure_selects(),
+        traces::session::quote_identifier(stream_name),
+        traces::session::trace_id_predicate(trace_ids)
+    )
+}
+
+/// Each named trace's verdict, read over all of its spans.
+fn build_trace_verdicts_sql(
+    stream_name: &str,
+    trace_ids: &[String],
+    outcome: TurnOutcome,
+) -> String {
+    format!(
+        "SELECT trace_id, {} FROM {} WHERE {} GROUP BY trace_id",
+        outcome.trace_selects(),
+        traces::session::quote_identifier(stream_name),
+        traces::session::trace_id_predicate(trace_ids)
+    )
+}
+
+fn quoted_list(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| config::utils::sql::quote_sql_string(value))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn build_latest_sessions_sql(
@@ -1601,64 +2108,64 @@ fn build_latest_sessions_sql(
         )
     };
 
-    let usage = |column: &str| usage_rule(column, validated.has_operation_name);
-    let optional_usage =
-        |has_field: bool, column: &str| optional_usage_expr(has_field, &usage(column), column);
-    let input_tokens_expr = usage(input_tokens_col);
-    let output_tokens_expr = usage(output_tokens_col);
-    let cost_expr = usage(cost_col);
-    let total_tokens_expr = optional_usage_expr(
-        validated.has_total_tokens,
-        &usage(total_tokens_col),
-        "gen_ai_usage_total_tokens",
-    );
+    let usage_selects = TraceUsage::new(validated.has_operation_name)
+        .sum(input_tokens_col, "gen_ai_usage_input_tokens")
+        .sum(output_tokens_col, "gen_ai_usage_output_tokens")
+        .optional_sum(
+            validated.has_total_tokens,
+            total_tokens_col,
+            "gen_ai_usage_total_tokens",
+        )
+        .sum(cost_col, "gen_ai_usage_cost")
+        .optional_sum(
+            validated.has_cache_read_input_tokens,
+            "gen_ai_usage_cache_read_input_tokens",
+            "gen_ai_usage_cache_read_input_tokens",
+        )
+        .optional_sum(
+            validated.has_cache_creation_input_tokens,
+            "gen_ai_usage_cache_creation_input_tokens",
+            "gen_ai_usage_cache_creation_input_tokens",
+        )
+        .optional_sum(
+            validated.has_cost_cache_read_input,
+            "gen_ai_usage_cost_cache_read_input",
+            "gen_ai_usage_cost_cache_read_input",
+        )
+        .optional_sum(
+            validated.has_cost_cache_creation_input,
+            "gen_ai_usage_cost_cache_creation_input",
+            "gen_ai_usage_cost_cache_creation_input",
+        )
+        .optional_sum(
+            validated.has_cost_estimated_without_cache,
+            "gen_ai_usage_cost_estimated_without_cache",
+            "gen_ai_usage_cost_estimated_without_cache",
+        )
+        .optional_sum(
+            validated.has_cost_cache_read_savings,
+            "gen_ai_usage_cost_cache_read_savings",
+            "gen_ai_usage_cost_cache_read_savings",
+        )
+        .optional_sum(
+            validated.has_cost_net_cache_impact,
+            "gen_ai_usage_cost_net_cache_impact",
+            "gen_ai_usage_cost_net_cache_impact",
+        )
+        .selects();
+    // Only the prompt's first user message is aggregated: the prompt whole would hold
+    // megabytes of conversation per trace in the hash table.
     let (first_message_expr, session_first_message_expr) = if validated.has_input_messages {
-        let present = format!("{input_messages_col} IS NOT NULL AND {input_messages_col} != ''");
-        (
-            format!(
-                "FIRST_VALUE({input_messages_col} ORDER BY start_time ASC) \
-                 FILTER (WHERE {present}) as gen_ai_input_messages, \
-                 min(start_time) FILTER (WHERE {present}) as first_message_time"
-            ),
-            "FIRST_VALUE(gen_ai_input_messages ORDER BY first_message_time ASC) \
-             FILTER (WHERE gen_ai_input_messages IS NOT NULL) as gen_ai_input_messages"
-                .to_string(),
+        first_prompt_selects(
+            input_messages_col,
+            &first_user_message_expr(input_messages_col),
         )
     } else {
         (
             "'' as gen_ai_input_messages".to_string(),
-            "'' as gen_ai_input_messages".to_string(),
+            "'' as gen_ai_input_messages",
         )
     };
-
-    let cache_read_tokens_expr = optional_usage(
-        validated.has_cache_read_input_tokens,
-        "gen_ai_usage_cache_read_input_tokens",
-    );
-    let cache_creation_tokens_expr = optional_usage(
-        validated.has_cache_creation_input_tokens,
-        "gen_ai_usage_cache_creation_input_tokens",
-    );
-    let cost_cache_read_expr = optional_usage(
-        validated.has_cost_cache_read_input,
-        "gen_ai_usage_cost_cache_read_input",
-    );
-    let cost_cache_creation_expr = optional_usage(
-        validated.has_cost_cache_creation_input,
-        "gen_ai_usage_cost_cache_creation_input",
-    );
-    let cost_estimated_without_cache_expr = optional_usage(
-        validated.has_cost_estimated_without_cache,
-        "gen_ai_usage_cost_estimated_without_cache",
-    );
-    let cost_cache_read_savings_expr = optional_usage(
-        validated.has_cost_cache_read_savings,
-        "gen_ai_usage_cost_cache_read_savings",
-    );
-    let cost_net_cache_impact_expr = optional_usage(
-        validated.has_cost_net_cache_impact,
-        "gen_ai_usage_cost_net_cache_impact",
-    );
     let unpriced_selects = validated.unpriced_selects();
     let session_unpriced_models = if validated.has_gen_ai && validated.has_cost_status {
         "array_distinct(flatten(array_agg(gen_ai_unpriced_models))) as gen_ai_unpriced_models, "
@@ -1690,8 +2197,8 @@ fn build_latest_sessions_sql(
         let present = format!("{input_messages_col} IS NOT NULL AND {input_messages_col} != ''");
         (
             format!("{} as agent_name, ", trace_agent_expr(&present)),
-            "FIRST_VALUE(agent_name ORDER BY first_message_time ASC) \
-                 FILTER (WHERE gen_ai_input_messages IS NOT NULL) as agent_name, "
+            "FIRST_VALUE(agent_name ORDER BY first_message_time ASC, trace_id ASC) \
+                 FILTER (WHERE first_message_time IS NOT NULL) as agent_name, "
                 .to_string(),
         )
     } else {
@@ -1701,6 +2208,20 @@ fn build_latest_sessions_sql(
 
     // The session filter sits in the scan, so only the page's sessions are grouped.
     // Each inner row is one session and trace, so count(*) is the trace count.
+    let per_trace = format!(
+        "SELECT {session_id_col} as session_id, trace_id, {agent_name_expr}\
+         min(start_time) as start_time, \
+         max(end_time) as end_time, \
+         {usage_selects}, \
+         {unpriced_selects}, \
+         sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) as error_count, \
+         array_agg(DISTINCT {user_id_col}) \
+             FILTER (WHERE {user_id_col} IS NOT NULL AND {user_id_col} != '') as user_ids, \
+         {first_message_expr} \
+         FROM {stream_ident} \
+         WHERE {session_id_col} IN ({session_ids_sql}) \
+         GROUP BY {session_id_col}, trace_id"
+    );
     format!(
         "SELECT session_id, {session_agent_name_expr}\
          min(start_time) as start_time, \
@@ -1711,32 +2232,74 @@ fn build_latest_sessions_sql(
          {session_usage}\
          {session_unpriced_models}\
          sum(error_count) as error_count, \
+         array_agg(trace_id) as trace_ids, \
          array_distinct(flatten(array_agg(user_ids))) as user_ids, \
          {session_first_message_expr} \
-         FROM (SELECT {session_id_col} as session_id, trace_id, {agent_name_expr}\
-         min(start_time) as start_time, \
-         max(end_time) as end_time, \
-         {input_tokens_expr} as gen_ai_usage_input_tokens, \
-         {output_tokens_expr} as gen_ai_usage_output_tokens, \
-         {total_tokens_expr}, \
-         {cost_expr} as gen_ai_usage_cost, \
-         {unpriced_selects}, \
-         {cache_read_tokens_expr}, \
-         {cache_creation_tokens_expr}, \
-         {cost_cache_read_expr}, \
-         {cost_cache_creation_expr}, \
-         {cost_estimated_without_cache_expr}, \
-         {cost_cache_read_savings_expr}, \
-         {cost_net_cache_impact_expr}, \
-         sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) as error_count, \
-         array_agg(DISTINCT {user_id_col}) \
-             FILTER (WHERE {user_id_col} IS NOT NULL AND {user_id_col} != '') as user_ids, \
-         {first_message_expr} \
-         FROM {stream_ident} \
-         WHERE {session_id_col} IN ({session_ids_sql}) \
-         GROUP BY {session_id_col}, trace_id) \
+         FROM ({per_trace}) \
          GROUP BY session_id"
     )
+}
+
+/// The per-trace and the per-session select of a session's first prompt; `prompt` is what
+/// each trace keeps of it.
+fn first_prompt_selects(column: &str, prompt: &str) -> (String, &'static str) {
+    let present = format!("{column} IS NOT NULL AND {column} != ''");
+    (
+        format!(
+            "FIRST_VALUE({prompt} {FIRST_SPAN_ORDER}) \
+             FILTER (WHERE {present}) as gen_ai_input_messages, \
+             min(start_time) FILTER (WHERE {present}) as first_message_time"
+        ),
+        // A first message span without a user message still names the session's first.
+        "FIRST_VALUE(gen_ai_input_messages ORDER BY first_message_time ASC, trace_id ASC) \
+         FILTER (WHERE first_message_time IS NOT NULL) as gen_ai_input_messages",
+    )
+}
+
+/// Each named session's first prompt, whole, picked as the summary query picks the one it
+/// cuts.
+fn build_session_first_prompts_sql(
+    stream_name: &str,
+    session_ids: &[String],
+    validated: &super::schema_compat::ValidatedLlmSchema,
+) -> String {
+    let session_id_col = validated.columns.session_id;
+    let column = input_messages_column(validated);
+    let (trace_prompt, session_prompt) = first_prompt_selects(column, column);
+    let session_ids_sql = session_ids
+        .iter()
+        .map(|session_id| config::utils::sql::quote_sql_string(session_id))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "SELECT session_id, {session_prompt} \
+         FROM (SELECT {session_id_col} as session_id, trace_id, {trace_prompt} \
+         FROM {} \
+         WHERE {session_id_col} IN ({session_ids_sql}) \
+         GROUP BY {session_id_col}, trace_id) \
+         GROUP BY session_id",
+        traces::session::quote_identifier(stream_name)
+    )
+}
+
+/// Puts each whole prompt in place of the cut one of the hit with the same session id.
+fn replace_prompts(hits: &mut [json::Value], whole: Vec<json::Value>) {
+    let mut prompts: HashMap<String, json::Value> = whole
+        .into_iter()
+        .filter_map(|mut hit| {
+            let prompt = hit.get_mut("gen_ai_input_messages")?.take();
+            Some((hit.get("session_id")?.as_str()?.to_string(), prompt))
+        })
+        .collect();
+    for hit in hits {
+        let session = hit.get("session_id").and_then(json::Value::as_str);
+        let whole = session.and_then(|session| prompts.remove(session));
+        if let (Some(whole), Some(hit)) = (whole, hit.as_object_mut())
+            && !whole.is_null()
+        {
+            hit.insert("gen_ai_input_messages".to_string(), whole);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1861,6 +2424,12 @@ struct SessionTraceResponseItem {
     end_time: i64,
     duration: i64,
     spans: [u16; 2],
+    /// The root span or the last LLM call failed.
+    turn_failed: bool,
+    /// The last LLM call that is not the root failed.
+    last_call_failed: bool,
+    /// Failed spans other than the one that failed the turn.
+    failed_calls: i64,
     service_name: Vec<SessionTraceServiceNameItem>,
     first_event: json::Value,
     gen_ai_usage_input_tokens: i64,
@@ -1927,7 +2496,8 @@ fn content_value_to_text(value: &json::Value) -> Option<String> {
         }
         json::Value::Object(value) => {
             if let Some(part_type) = value.get("type").and_then(|value| value.as_str()) {
-                if part_type == "text" {
+                // OpenAI Responses names a user's text part `input_text`.
+                if part_type == "text" || part_type == "input_text" {
                     return value
                         .get("content")
                         .or_else(|| value.get("text"))
@@ -1955,7 +2525,7 @@ fn any_value_to_text(value: &json::Value) -> Option<String> {
 }
 
 /// Extract the first user message from an OTEL `gen_ai_input_messages` AnyValue.
-fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
+pub(super) fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
     match value {
         json::Value::Null => None,
         json::Value::String(value) => match json::from_str::<json::Value>(value) {
@@ -2029,11 +2599,12 @@ mod tests {
     #[test]
     fn session_hits_hide_the_agents_harness_text_and_take_a_title() {
         let wrapper = format!("<system-reminder>{}</system-reminder>", "x".repeat(600));
-        let messages = json!([{"role": "user", "content": format!("{wrapper}\nFix the Thread durations in the trace view please")}]);
+        // The summary query hands over the first user message as a one-message prompt.
+        let messages = json!([{"role": "user", "content": format!("{wrapper}\nFix the Thread durations in the trace view please")}]).to_string();
         let hits = vec![
             json!({"session_id": "a", "agent_name": "omp", "gen_ai_input_messages": messages.clone()}),
             json!({"session_id": "b", "agent_name": "support-bot", "gen_ai_input_messages": messages}),
-            json!({"session_id": "c", "agent_name": "omp", "gen_ai_input_messages": [{"role": "user", "content": "<job>nightly</job>"}]}),
+            json!({"session_id": "c", "agent_name": "omp", "gen_ai_input_messages": r#"[{"role":"user","content":"<job>nightly</job>"}]"#}),
         ];
         let mut rules = SessionReadRules {
             title: config::meta::gen_ai::SessionTitleMode::FirstRequest,
@@ -2148,9 +2719,10 @@ mod tests {
         let sql = details(true, true);
         assert!(
             sql.contains(
-                "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') ORDER BY start_time ASC) \
+                "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') \
+                 ORDER BY start_time ASC, span_id ASC) \
                  FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != ''), \
-                 FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC) \
+                 FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC, span_id ASC) \
                  FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '')) \
                  as agent_name"
             ),
@@ -2232,6 +2804,7 @@ mod tests {
             filter,
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         let sql = build_latest_sessions_sql(
@@ -2258,10 +2831,14 @@ mod tests {
         assert!(sql.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_input_tokens"));
         assert!(sql.contains("sum(gen_ai_usage_total_tokens) as gen_ai_usage_total_tokens"));
         assert!(sql.contains("array_agg(DISTINCT user_id)"));
-        assert!(sql.contains("FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC)"));
+        // Only the prompt's first user message is aggregated, wrapped as a one-message prompt.
+        assert!(sql.contains(
+            "FIRST_VALUE(COALESCE(\
+             '[' || json_array_find(gen_ai_input_messages, 'role', array['user', 'human'], 0) \
+             || ']', \
+             gen_ai_input_messages) ORDER BY start_time ASC, span_id ASC)"
+        ));
         assert!(!sql.contains("array_agg(DISTINCT trace_id)"));
-        // Trace ids are never materialized into the query text.
-        assert!(!sql.contains("trace_id IN ('"));
     }
 
     #[test]
@@ -2272,6 +2849,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
 
@@ -2293,6 +2871,7 @@ mod tests {
             filter,
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
 
@@ -2343,6 +2922,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         assert!(default_sql.contains("ORDER BY session_last_activity DESC, session_id DESC"));
@@ -2353,6 +2933,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &sort(LatestSessionSortField::EndTime, LatestSessionSortOrder::Asc),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         assert!(ascending_sql.contains("ORDER BY session_last_activity ASC, session_id ASC"));
@@ -2394,6 +2975,7 @@ mod tests {
                 "",
                 &LatestSessionSearch::default(),
                 &sort(field, LatestSessionSortOrder::Asc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
             );
             let (head, tail) = sql
@@ -2403,7 +2985,8 @@ mod tests {
                 head,
                 format!(
                     "SELECT gen_ai_conversation_id as session_id, \
-                     max(end_time) as session_last_activity, {value} as session_sort_value"
+                     max(end_time) as session_last_activity, {value} as session_sort_value, \
+                     min(_timestamp) as first_ts, max(_timestamp) as last_ts"
                 ),
                 "{field:?}"
             );
@@ -2422,7 +3005,11 @@ mod tests {
         let mut legacy = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
         legacy.has_total_tokens = true;
         assert_eq!(
-            latest_session_sort_expression(LatestSessionSortField::UserId, &legacy),
+            latest_session_sort_expression(
+                LatestSessionSortField::UserId,
+                &StatusRank::Failed(Vec::new()),
+                &legacy
+            ),
             Some("min(NULLIF(llm_user_id, ''))".to_string())
         );
         assert_eq!(
@@ -2447,20 +3034,43 @@ mod tests {
                 LatestSessionSortField::TotalTokens,
                 LatestSessionSortOrder::Desc,
             ),
+            &StatusRank::Failed(Vec::new()),
             &legacy,
         );
         assert!(page.contains(", 0 as session_sort_value"), "{page}");
     }
 
-    // Splits the summary SQL into the session rollup, the per-trace select and the scan's WHERE.
-    fn split_per_trace(sql: &str) -> (&str, &str, &str) {
+    /// The layers of a summary query, outermost first.
+    struct SessionSql<'a> {
+        /// The per-session select list.
+        per_session: &'a str,
+        /// The per-trace select list with its FROM: all that is read from spans.
+        per_trace: &'a str,
+        /// The scan's WHERE: the spans that are grouped.
+        kept: &'a str,
+        /// What follows the per-trace rows.
+        tail: &'a str,
+    }
+
+    fn split_per_trace(sql: &str) -> SessionSql<'_> {
         let (per_session, rest) = sql
             .split_once(" FROM (SELECT ")
             .unwrap_or_else(|| panic!("no per-trace subquery: {sql}"));
-        let scan = rest
-            .rfind(" WHERE ")
+        let close = rest
+            .rfind(") GROUP BY session_id")
+            .unwrap_or_else(|| panic!("no session grouping: {sql}"));
+        let (per_trace, scan) = rest[..close]
+            .rsplit_once(" WHERE ")
             .unwrap_or_else(|| panic!("no scan filter: {sql}"));
-        (per_session, &rest[..scan], &rest[scan + 1..])
+        let (kept, _) = scan
+            .rsplit_once(" GROUP BY ")
+            .unwrap_or_else(|| panic!("no per-trace grouping: {sql}"));
+        SessionSql {
+            per_session,
+            per_trace,
+            kept,
+            tail: &rest[close + 2..],
+        }
     }
 
     #[test]
@@ -2470,14 +3080,12 @@ mod tests {
         validated.has_input_messages = true;
         validated.has_cost_status = true;
         let sql = build_latest_sessions_sql("bench_traces", &["sA".to_string()], &validated);
-        let (per_session, per_trace, tail) = split_per_trace(&sql);
+        let parts = split_per_trace(&sql);
+        let (per_session, per_trace) = (parts.per_session, parts.per_trace);
 
         assert!(per_trace.starts_with("gen_ai_conversation_id as session_id, trace_id, "));
-        assert_eq!(
-            tail,
-            "WHERE gen_ai_conversation_id IN ('sA') \
-             GROUP BY gen_ai_conversation_id, trace_id) GROUP BY session_id"
-        );
+        assert_eq!(parts.kept, "gen_ai_conversation_id IN ('sA')");
+        assert_eq!(parts.tail, "GROUP BY session_id");
         assert!(
             !per_session.contains("gen_ai_operation_name"),
             "{per_session}"
@@ -2489,6 +3097,7 @@ mod tests {
             "gen_ai_usage_cost",
             "gen_ai_usage_cache_read_input_tokens",
         ] {
+            // Each trace's usage is one aggregate over its spans; the session sums its traces.
             assert!(
                 per_trace.contains(&format!("{} as {column}", usage_rule(column, true))),
                 "{column}: {per_trace}"
@@ -2508,9 +3117,9 @@ mod tests {
             "array_distinct(flatten(array_agg(gen_ai_unpriced_models))) as gen_ai_unpriced_models",
             "array_distinct(flatten(array_agg(user_ids))) as user_ids",
             // The agent of the trace the first message came from.
-            "FIRST_VALUE(agent_name ORDER BY first_message_time ASC) \
-             FILTER (WHERE gen_ai_input_messages IS NOT NULL) as agent_name",
-            "FIRST_VALUE(gen_ai_input_messages ORDER BY first_message_time ASC)",
+            "FIRST_VALUE(agent_name ORDER BY first_message_time ASC, trace_id ASC) \
+             FILTER (WHERE first_message_time IS NOT NULL) as agent_name",
+            "FIRST_VALUE(gen_ai_input_messages ORDER BY first_message_time ASC, trace_id ASC)",
         ] {
             assert!(per_session.contains(rollup), "{rollup}: {per_session}");
         }
@@ -2518,9 +3127,10 @@ mod tests {
             "sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) as error_count",
             "array_agg(DISTINCT user_id)",
             "as first_message_time",
-            "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') ORDER BY start_time ASC) \
+            "COALESCE(FIRST_VALUE(NULLIF(gen_ai_agent_name, '') \
+             ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != ''), \
-             FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC) \
+             FIRST_VALUE(gen_ai_agent_name ORDER BY start_time ASC, span_id ASC) \
              FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '')) \
              as agent_name",
         ] {
@@ -2550,6 +3160,23 @@ mod tests {
     }
 
     #[test]
+    fn session_first_message_and_agent_come_from_the_same_trace() {
+        // Two traces can share a first-message time; the trace id then picks one for both.
+        let mut validated = with_operation_name();
+        validated.has_input_messages = true;
+        let sql = build_latest_sessions_sql("bench_traces", &["sA".to_string()], &validated);
+        let per_session = split_per_trace(&sql).per_session;
+        let of_first_trace = "ORDER BY first_message_time ASC, trace_id ASC) \
+                              FILTER (WHERE first_message_time IS NOT NULL)";
+        for value in ["agent_name", "gen_ai_input_messages"] {
+            assert!(
+                per_session.contains(&format!("FIRST_VALUE({value} {of_first_trace} as {value}")),
+                "{value}: {per_session}"
+            );
+        }
+    }
+
+    #[test]
     fn session_usage_sort_ranks_by_session_usage_and_keeps_membership() {
         // The Tokens/Cost sort applies the usage rule once over the session's spans.
         let filter = "gen_ai_agent_id = 'agent-1'";
@@ -2571,6 +3198,7 @@ mod tests {
                 filter,
                 &search(Some("refund")),
                 &sort(field, LatestSessionSortOrder::Desc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
             );
             let usage = usage_rule(column, true);
@@ -2583,7 +3211,8 @@ mod tests {
                 format!(
                     "SELECT gen_ai_conversation_id as session_id, \
                      max(end_time) as session_last_activity, \
-                     COALESCE({usage}, 0) as session_sort_value \
+                     COALESCE({usage}, 0) as session_sort_value, \
+                     min(_timestamp) as first_ts, max(_timestamp) as last_ts \
                      FROM \"bench_traces\" \
                      WHERE gen_ai_conversation_id IS NOT NULL AND gen_ai_conversation_id != '' \
                      GROUP BY gen_ai_conversation_id \
@@ -2634,6 +3263,7 @@ mod tests {
                         filter,
                         search,
                         &sort(field, LatestSessionSortOrder::Desc),
+                        &StatusRank::Failed(Vec::new()),
                         validated,
                     );
                     assert!(!sql.contains("FROM (SELECT"), "{sql}");
@@ -2689,12 +3319,13 @@ mod tests {
     }
 
     #[test]
-    fn usage_rule_falls_back_to_every_agent_span_of_the_trace() {
+    fn usage_rule_falls_back_to_the_agent_spans_of_the_trace() {
         assert_eq!(
             usage_rule("gen_ai_usage_cost", true),
             format!(
                 "COALESCE(NULLIF(sum(CASE WHEN {LLM_CALL} THEN gen_ai_usage_cost ELSE 0 END), 0), \
-                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage_cost END), 0)"
+                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' \
+                 THEN gen_ai_usage_cost END), 0)"
             )
         );
         // Without the operation name the rule is a plain sum and reads no agent span.
@@ -2705,7 +3336,8 @@ mod tests {
     }
 
     #[test]
-    fn session_queries_read_usage_in_one_aggregate_without_a_join() {
+    fn session_queries_read_usage_without_a_join() {
+        // A join ahead of the grouping sends every span of the window to one node.
         let validated = with_operation_name();
         let details = build_session_trace_details_sql(
             "s",
@@ -2714,46 +3346,40 @@ mod tests {
             "service_name",
             "trace_id IN ('t1')",
         );
-        assert!(
-            details.ends_with("FROM \"s\" WHERE trace_id IN ('t1') GROUP BY trace_id"),
-            "{details}"
-        );
-        assert!(
-            details.contains("approx_distinct(service_name) AS service_count"),
-            "{details}"
-        );
         let sessions = build_latest_sessions_sql("s", &["s1".to_string()], &validated);
-        assert!(
-            sessions.contains(
-                "FROM \"s\" WHERE gen_ai_conversation_id IN ('s1') \
-                 GROUP BY gen_ai_conversation_id, trace_id)"
-            ),
-            "{sessions}"
-        );
-        let mut pages = Vec::new();
-        for field in [
-            LatestSessionSortField::TotalTokens,
-            LatestSessionSortField::Cost,
-        ] {
-            let sql = build_latest_session_page_sql(
+        let page = |field| {
+            build_latest_session_page_sql(
                 "s",
                 "",
                 &LatestSessionSearch::default(),
                 &sort(field, LatestSessionSortOrder::Desc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
-            );
-            assert!(!sql.contains("GROUP BY trace_id"), "{sql}");
-            pages.push(sql);
-        }
-        for sql in [&details, &sessions].into_iter().chain(&pages) {
+            )
+        };
+        let by_tokens = page(LatestSessionSortField::TotalTokens);
+        let by_cost = page(LatestSessionSortField::Cost);
+        for sql in [&details, &sessions, &by_tokens, &by_cost] {
             assert!(!sql.contains(" JOIN "), "{sql}");
+            assert!(
+                sql.contains("gen_ai_operation_name = 'invoke_agent'"),
+                "{sql}"
+            );
+        }
+        // Sorts that read no usage read no agent span.
+        for field in [
+            LatestSessionSortField::EndTime,
+            LatestSessionSortField::TraceCount,
+        ] {
+            assert!(!page(field).contains("invoke_agent"));
         }
     }
 
     #[test]
     fn session_usage_sums_count_only_llm_call_spans() {
         let validated = with_operation_name();
-        let llm_sum = |column: &str| {
+        // LLM calls first; agent spans only when those report nothing.
+        let rule = |column: &str| {
             format!(
                 "COALESCE(NULLIF(sum(CASE WHEN {LLM_CALL} THEN {column} ELSE 0 END), 0), \
                  sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN {column} END), 0)"
@@ -2776,7 +3402,7 @@ mod tests {
                 "gen_ai_usage_cache_read_input_tokens",
             ),
         ] {
-            let expected = format!("{} as {alias}", llm_sum(column));
+            let expected = format!("{} as {alias}", rule(column));
             assert!(details.contains(&expected), "{alias}: {details}");
         }
         assert!(details.contains("0 as gen_ai_usage_cache_creation_input_tokens"));
@@ -2789,7 +3415,7 @@ mod tests {
             "gen_ai_usage_total_tokens",
             "gen_ai_usage_cost",
         ] {
-            let expected = format!("{} as {column}", llm_sum(column));
+            let expected = format!("{} as {column}", rule(column));
             assert!(sessions.contains(&expected), "{column}: {sessions}");
         }
 
@@ -2805,9 +3431,10 @@ mod tests {
                 "",
                 &LatestSessionSearch::default(),
                 &sort(field, LatestSessionSortOrder::Desc),
+                &StatusRank::Failed(Vec::new()),
                 &validated,
             );
-            let expected = format!("COALESCE({}, 0) as session_sort_value", llm_sum(column));
+            let expected = format!("COALESCE({}, 0) as session_sort_value", rule(column));
             assert!(page.contains(&expected), "{page}");
         }
     }
@@ -2830,6 +3457,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &sort(LatestSessionSortField::Cost, LatestSessionSortOrder::Desc),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         for sql in [&sessions, &details, &page] {
@@ -2864,6 +3492,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -2887,6 +3516,7 @@ mod tests {
             filter,
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -2909,6 +3539,7 @@ mod tests {
             filter,
             &search(Some("luis")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -2932,6 +3563,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
 
@@ -2971,6 +3603,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &input_only,
         );
         assert!(input_sql.contains("str_match_ignore_case(user_id, 'refund') OR"));
@@ -2983,6 +3616,7 @@ mod tests {
             "",
             &search(Some("refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &user_only,
         );
         assert!(user_sql.contains(
@@ -3005,6 +3639,7 @@ mod tests {
             filter,
             &user,
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
         assert!(sql.contains(
@@ -3023,6 +3658,7 @@ mod tests {
             "",
             &both,
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
         // User and messages may sit on different spans, so each is its own session-level condition.
@@ -3084,6 +3720,7 @@ mod tests {
             "gen_ai_agent_id = 'agent-1'",
             &search(Some("100% refund")),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &gen_ai_with_messages(),
         );
 
@@ -3113,10 +3750,7 @@ mod tests {
                 "start_time": 100,
                 "end_time": 300,
                 "zo_sql_timestamp": 300,
-                "gen_ai_input_messages": [
-                    {"role": "assistant", "content": "hi"},
-                    {"role": "user", "content": "show me the weather"}
-                ],
+                "gen_ai_input_messages": r#"[{"role":"user","content":"show me the weather"}]"#,
                 "user_ids": ["zeta", "alpha", "zeta", ""]
             }),
             json!({
@@ -3124,7 +3758,7 @@ mod tests {
                 "start_time": 200,
                 "end_time": 250,
                 "zo_sql_timestamp": 200,
-                "gen_ai_input_messages": [],
+                "gen_ai_input_messages": null,
                 "user_ids": []
             }),
         ];
@@ -3233,6 +3867,76 @@ mod tests {
     }
 
     #[test]
+    fn partial_searches_reach_the_response_once_each() {
+        let partial = |notices: &[&str]| config::meta::search::Response {
+            is_partial: true,
+            function_error: notices.iter().map(|notice| notice.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut missing = Missing::default();
+        // A search every node answered adds nothing, whatever notice it carries.
+        missing.note(&config::meta::search::Response {
+            function_error: vec!["function warning".to_string()],
+            ..Default::default()
+        });
+        assert!(!missing.partial);
+        assert_eq!(missing.function_error("range clamped"), "range clamped");
+
+        missing.note(&partial(&["node-2: timeout", "partial data"]));
+        missing.note(&partial(&["partial data"]));
+        assert!(missing.partial);
+        assert_eq!(
+            missing.function_error("range clamped"),
+            "range clamped; node-2: timeout; partial data"
+        );
+        assert_eq!(missing.function_error(""), "node-2: timeout; partial data");
+    }
+
+    #[test]
+    fn page_session_reads_the_span_range_of_a_page_row() {
+        let hit = json!({
+            "session_id": "s1",
+            "session_last_activity": 30,
+            "first_ts": 10,
+            "last_ts": 20,
+        });
+        let session = page_session(&hit).unwrap();
+        assert_eq!(session.session_id, "s1");
+        assert_eq!((session.first_ts, session.last_ts), (10, 20));
+        assert!(page_session(&json!({"first_ts": 10})).is_none());
+    }
+
+    #[test]
+    fn session_details_cut_each_turns_prompt_to_its_request() {
+        let mut validated = super::super::schema_compat::ValidatedLlmSchema::fallback(true);
+        validated.has_input_messages = true;
+        let details = |validated: &super::super::schema_compat::ValidatedLlmSchema| {
+            build_session_trace_details_sql(
+                "bench_traces",
+                validated,
+                false,
+                "service_name",
+                "trace_id IN ('t1')",
+            )
+        };
+        assert!(details(&validated).contains(
+            "FIRST_VALUE(COALESCE(\
+             '[' || json_array_find(gen_ai_input_messages, 'role', array['user', 'human'], -1) \
+             || ']', \
+             gen_ai_input_messages) ORDER BY start_time ASC, span_id ASC) \
+             FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') \
+             as gen_ai_input_messages"
+        ));
+        let mut legacy = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
+        legacy.has_input_messages = true;
+        assert!(details(&legacy).contains(
+            "FIRST_VALUE(COALESCE(\
+             '[' || json_array_find(llm_input, 'role', array['user', 'human'], -1) || ']', \
+             llm_input) ORDER BY start_time ASC, span_id ASC)"
+        ));
+    }
+
+    #[test]
     fn session_sql_quotes_a_stream_name_that_contains_a_quote() {
         let validated = super::super::schema_compat::ValidatedLlmSchema::fallback(true);
         let page = build_latest_session_page_sql(
@@ -3240,6 +3944,7 @@ mod tests {
             "",
             &LatestSessionSearch::default(),
             &LatestSessionSort::default(),
+            &StatusRank::Failed(Vec::new()),
             &validated,
         );
         let summary =
@@ -3261,5 +3966,636 @@ mod tests {
             assert!(sql.contains("FROM \"bench\"\"traces\""), "{sql}");
             assert!(!sql.contains("FROM \"bench\"traces\""), "{sql}");
         }
+    }
+
+    const IMAGE_MESSAGE: &str =
+        r#"{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}"#;
+
+    #[test]
+    fn a_cut_prompt_lost_its_text_only_when_it_starts_at_a_textless_user_message() {
+        let tool_result = r#"[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t",
+            "content":[{"type":"text","text":"18C"}]}]},{"role":"assistant","content":"18C."}]"#;
+        let cases = [
+            // The cut starts at a tool result or an image: the request sits before it.
+            (tool_result.to_string(), true),
+            (format!("[{IMAGE_MESSAGE}]"), true),
+            (r#"[{"role":"human","content":""}]"#.to_string(), true),
+            // The cut starts at the request.
+            (r#"[{"role":"user","content":"hello"}]"#.to_string(), false),
+            (
+                r#"[{"role":"user","parts":[{"type":"text","content":"hello"}]}]"#.to_string(),
+                false,
+            ),
+            // Not cut: a prompt without a user message, or one that is no message array.
+            (
+                r#"[{"role":"system","content":"be brief"}]"#.to_string(),
+                false,
+            ),
+            ("plain prompt".to_string(), false),
+            (String::new(), false),
+        ];
+        for (prompt, lost) in cases {
+            assert_eq!(cut_lost_the_text(&json!(prompt)), lost, "{prompt}");
+        }
+        // A prompt already parsed reads the same.
+        assert!(cut_lost_the_text(&json!([{"role": "user", "content": []}])));
+    }
+
+    #[test]
+    fn a_textless_first_user_message_gives_way_to_a_later_one_of_the_whole_prompt() {
+        let whole = format!(
+            r#"[{IMAGE_MESSAGE},{{"role":"assistant","content":"I see a chart."}},
+            {{"role":"user","content":"Describe the chart"}}]"#
+        );
+        let mut hits = vec![
+            json!({"session_id": "s1", "gen_ai_input_messages": format!("[{IMAGE_MESSAGE}]")}),
+            json!({"session_id": "s2",
+                   "gen_ai_input_messages": r#"[{"role":"user","content":"hello"}]"#}),
+        ];
+        replace_prompts(
+            &mut hits,
+            vec![json!({"session_id": "s1", "gen_ai_input_messages": whole})],
+        );
+        let page = ["s1".to_string(), "s2".to_string()];
+        let hits = normalize_latest_session_hits(hits, &page, &SessionReadRules::default());
+        assert_eq!(hits[0]["first_user_message"], "Describe the chart");
+        assert_eq!(hits[1]["first_user_message"], "hello");
+    }
+
+    #[test]
+    fn whole_prompt_queries_pick_the_prompt_the_cut_ones_picked() {
+        let validated = gen_ai_with_messages();
+        assert_eq!(
+            build_session_trace_prompts_sql("bench_traces", &validated, "trace_id IN ('t1')"),
+            "SELECT trace_id, FIRST_VALUE(gen_ai_input_messages \
+             ORDER BY start_time ASC, span_id ASC) \
+             FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') \
+             as gen_ai_input_messages \
+             FROM \"bench_traces\" WHERE trace_id IN ('t1') \
+             GROUP BY trace_id"
+        );
+
+        let sessions = ["s1".to_string()];
+        let whole = build_session_first_prompts_sql("bench_traces", &sessions, &validated);
+        let summary = build_latest_sessions_sql("bench_traces", &sessions, &validated);
+        let (whole, summary) = (split_per_trace(&whole), split_per_trace(&summary));
+        // Same spans, same sessions, and the same trace's prompt for each session.
+        assert!(whole.per_trace.ends_with(" FROM \"bench_traces\""));
+        assert_eq!(whole.kept, summary.kept);
+        let session_pick = "FIRST_VALUE(gen_ai_input_messages \
+                            ORDER BY first_message_time ASC, trace_id ASC)";
+        assert!(
+            whole.per_session.contains(session_pick),
+            "{}",
+            whole.per_session
+        );
+        assert!(summary.per_session.contains(session_pick));
+        // Whole, not cut to its first user message.
+        assert!(whole.per_trace.contains(
+            "FIRST_VALUE(gen_ai_input_messages ORDER BY start_time ASC, span_id ASC) \
+             FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') \
+             as gen_ai_input_messages, min(start_time)"
+        ));
+    }
+
+    #[test]
+    fn a_partial_index_read_keeps_the_legacy_scan_and_the_whole_range() {
+        use super::super::time_index::{SessionTimeIndexResult, TraceTimeRange, union_ranges};
+
+        let range = |start_time, end_time| TraceTimeRange {
+            start_time,
+            end_time,
+        };
+        let index = |partial: bool| SessionTimeIndexResult {
+            range: range(100, 400),
+            traces: HashMap::from_iter([
+                ("t1".to_string(), range(100, 150)),
+                ("t2".to_string(), range(300, 400)),
+            ]),
+            partial,
+            notices: vec!["node-2: timeout".to_string()],
+        };
+        let page = ["t1".to_string()];
+        let coverage_start = Some(50);
+        let inside_coverage = range(80, 500);
+        for caller_range in [None, Some(inside_coverage)] {
+            let effective = union_ranges(caller_range, Some(range(100, 400))).unwrap();
+            let complete = index(false);
+            let legacy = legacy_scan_needed(caller_range, Some(&complete), coverage_start);
+            assert!(!legacy, "{caller_range:?}");
+            let narrowed = session_page_range(effective, Some(&complete), legacy, &page);
+            assert_eq!(narrowed, range(100, 150), "{caller_range:?}");
+
+            let partial = index(true);
+            let legacy = legacy_scan_needed(caller_range, Some(&partial), coverage_start);
+            assert_eq!(legacy, caller_range.is_some(), "{caller_range:?}");
+            let whole = session_page_range(effective, Some(&partial), legacy, &page);
+            assert_eq!(whole, effective, "{caller_range:?}");
+
+            // The detail reads that follow answer fully; the response still lacks turns.
+            let mut missing = Missing::default();
+            missing.note_index(&complete);
+            assert!(!missing.partial);
+            missing.note_index(&partial);
+            missing.note(&config::meta::search::Response::default());
+            assert!(missing.partial, "{caller_range:?}");
+            assert_eq!(missing.function_error(""), "node-2: timeout");
+        }
+        // A complete read still needs the legacy scan before coverage or without a known start.
+        assert!(legacy_scan_needed(
+            Some(range(10, 500)),
+            Some(&index(false)),
+            coverage_start
+        ));
+        assert!(legacy_scan_needed(
+            Some(inside_coverage),
+            Some(&index(false)),
+            None
+        ));
+        assert!(legacy_scan_needed(
+            Some(inside_coverage),
+            None,
+            coverage_start
+        ));
+    }
+
+    /// Runs `sql` over a `bench_traces` table of `columns`; each row maps a column to its text.
+    async fn run_on_spans(
+        columns: Vec<(&str, datafusion::arrow::array::ArrayRef)>,
+        sql: &str,
+    ) -> Vec<HashMap<String, String>> {
+        use std::sync::Arc;
+
+        use datafusion::{
+            arrow::{
+                datatypes::{Field, Schema},
+                record_batch::RecordBatch,
+                util::display::array_value_to_string,
+            },
+            datasource::MemTable,
+            prelude::SessionContext,
+        };
+        use search::datafusion::udf::json_array_udf::JSON_ARRAY_FIND_UDF;
+
+        let fields: Vec<Field> = columns
+            .iter()
+            .map(|(name, values)| Field::new(*name, values.data_type().clone(), true))
+            .collect();
+        let schema = Arc::new(Schema::new(fields));
+        let values = columns.into_iter().map(|(_, values)| values).collect();
+        let batch = RecordBatch::try_new(schema.clone(), values).unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(JSON_ARRAY_FIND_UDF.clone());
+        let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("bench_traces", Arc::new(table)).unwrap();
+        let batches = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+        let mut rows = Vec::new();
+        for batch in &batches {
+            let schema = batch.schema();
+            for row in 0..batch.num_rows() {
+                let names = schema.fields().iter().map(|field| field.name().clone());
+                let texts = batch
+                    .columns()
+                    .iter()
+                    .map(|column| array_value_to_string(column, row).unwrap());
+                rows.push(names.zip(texts).collect());
+            }
+        }
+        rows
+    }
+
+    #[tokio::test]
+    async fn prompt_cuts_take_the_first_and_the_last_user_message_in_array_order() {
+        use std::sync::Arc;
+
+        use datafusion::arrow::array::StringArray;
+
+        let cases = [
+            ("human", "user"),
+            ("user", "human"),
+            ("USER", "user"),
+            ("Human", "uSeR"),
+        ];
+        let prompts: Vec<String> = cases
+            .iter()
+            .map(|(first, second)| {
+                json!([
+                    {"role": "system", "content": "s"},
+                    {"role": first, "content": "first"},
+                    {"role": "assistant", "content": "a"},
+                    {"role": second, "content": "second"},
+                    {"role": "assistant", "content": "b"},
+                ])
+                .to_string()
+            })
+            .collect();
+        let column = Arc::new(StringArray::from(prompts)) as datafusion::arrow::array::ArrayRef;
+        let sql = format!(
+            "SELECT {} AS title, {} AS request FROM bench_traces",
+            first_user_message_expr("c"),
+            turn_request_expr("c")
+        );
+        let rows = run_on_spans(vec![("c", column)], &sql).await;
+        assert_eq!(rows.len(), cases.len());
+        for ((first, second), row) in cases.iter().zip(&rows) {
+            let title: json::Value = json::from_str(&row["title"]).unwrap();
+            let request: json::Value = json::from_str(&row["request"]).unwrap();
+            assert_eq!(
+                title,
+                json!([{"role": first, "content": "first"}]),
+                "{first} then {second}"
+            );
+            assert_eq!(
+                request,
+                json!([{"role": second, "content": "second"}]),
+                "{first} then {second}"
+            );
+        }
+    }
+
+    // Partitions can hand a trace's spans over in any order.
+    #[tokio::test]
+    async fn cut_and_whole_prompt_queries_break_a_start_time_tie_alike() {
+        use std::sync::Arc;
+
+        use datafusion::arrow::array::{ArrayRef, Int64Array, StringArray};
+
+        let validated = gen_ai_with_messages();
+        let sessions = ["s1".to_string()];
+        let queries = [
+            build_session_trace_details_sql(
+                "bench_traces",
+                &validated,
+                false,
+                "service_name",
+                "trace_id IN ('t1')",
+            ),
+            build_session_trace_prompts_sql("bench_traces", &validated, "trace_id IN ('t1')"),
+            build_latest_sessions_sql("bench_traces", &sessions, &validated),
+            build_session_first_prompts_sql("bench_traces", &sessions, &validated),
+        ];
+        let prompt = |span: &str| json!([{"role": "user", "content": span}]).to_string();
+        for spans in [["a", "b"], ["b", "a"]] {
+            let strings =
+                |values: [String; 2]| Arc::new(StringArray::from(values.to_vec())) as ArrayRef;
+            let same = |value: &str| strings([value.to_string(), value.to_string()]);
+            let ints = |value: i64| Arc::new(Int64Array::from(vec![value; 2])) as ArrayRef;
+            let columns = || {
+                vec![
+                    ("trace_id", same("t1")),
+                    ("span_id", strings(spans.map(str::to_string))),
+                    ("gen_ai_conversation_id", same("s1")),
+                    ("gen_ai_input_messages", strings(spans.map(prompt))),
+                    ("gen_ai_agent_name", same("agent")),
+                    ("gen_ai_response_model", same("model")),
+                    ("span_status", same("OK")),
+                    ("user_id", same("u")),
+                    ("service_name", same("svc")),
+                    ("operation_name", same("chat")),
+                    ("start_time", ints(10)),
+                    ("end_time", ints(20)),
+                    (TIMESTAMP_COL_NAME, ints(10)),
+                    ("duration", ints(10)),
+                    ("gen_ai_usage_input_tokens", ints(1)),
+                    ("gen_ai_usage_output_tokens", ints(1)),
+                    ("gen_ai_usage_cost", ints(1)),
+                ]
+            };
+            for sql in &queries {
+                let rows = run_on_spans(columns(), sql).await;
+                let picked: json::Value =
+                    json::from_str(&rows[0]["gen_ai_input_messages"]).unwrap();
+                assert_eq!(
+                    picked,
+                    json!([{"role": "user", "content": "a"}]),
+                    "{spans:?}: {sql}"
+                );
+            }
+        }
+    }
+
+    /// `(session, trace, span, parent, gen_ai_operation_name, span_status, end_time)`.
+    type OutcomeSpan = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        &'static str,
+        i64,
+    );
+
+    /// One trace per case of the turn rule, in two sessions plus a clean one.
+    const OUTCOME_SPANS: [OutcomeSpan; 23] = [
+        // Answered after a failed tool and a failed tool child that has no operation name.
+        (
+            "s_ok",
+            "recovered",
+            "r",
+            "",
+            Some("invoke_agent"),
+            "OK",
+            100,
+        ),
+        ("s_ok", "recovered", "c1", "r", Some("chat"), "OK", 10),
+        (
+            "s_ok",
+            "recovered",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "ERROR",
+            20,
+        ),
+        ("s_ok", "recovered", "t2", "t1", None, "ERROR", 30),
+        ("s_ok", "recovered", "c2", "r", Some("chat"), "OK", 90),
+        // An LLM call failed, was retried, and the turn answered.
+        ("s_ok", "retried", "r", "", Some("invoke_agent"), "OK", 100),
+        ("s_ok", "retried", "c1", "r", Some("chat"), "ERROR", 10),
+        ("s_ok", "retried", "c2", "r", Some("chat"), "OK", 90),
+        // The turn ended on a failed tool after its last LLM call answered.
+        ("s_ok", "ended", "r", "", Some("invoke_agent"), "OK", 100),
+        ("s_ok", "ended", "c1", "r", Some("chat"), "OK", 50),
+        (
+            "s_ok",
+            "ended",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "ERROR",
+            99,
+        ),
+        // The last LLM call failed after a failed tool.
+        ("s_fail", "final", "r", "", Some("invoke_agent"), "OK", 100),
+        (
+            "s_fail",
+            "final",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "ERROR",
+            20,
+        ),
+        ("s_fail", "final", "c1", "r", Some("chat"), "ERROR", 90),
+        // The root span is the LLM call, and it failed.
+        ("s_fail", "single", "c", "", Some("chat"), "ERROR", 10),
+        // The root span failed.
+        (
+            "s_root",
+            "root",
+            "r",
+            "",
+            Some("invoke_agent"),
+            "ERROR",
+            100,
+        ),
+        ("s_root", "root", "c1", "r", Some("chat"), "OK", 90),
+        ("s_clean", "clean", "r", "", Some("invoke_agent"), "OK", 100),
+        ("s_clean", "clean", "c1", "r", Some("chat"), "OK", 40),
+        (
+            "s_clean",
+            "clean",
+            "t1",
+            "r",
+            Some("execute_tool"),
+            "OK",
+            60,
+        ),
+        ("s_clean", "clean", "c2", "r", Some("chat"), "OK", 90),
+        // A plain HTTP root without the session id failed; its chat child carries the id.
+        ("", "http", "h", "", None, "ERROR", 100),
+        ("s_http", "http", "c1", "h", Some("chat"), "OK", 90),
+    ];
+
+    fn outcome_columns() -> Vec<(&'static str, datafusion::arrow::array::ArrayRef)> {
+        use std::sync::Arc;
+
+        use datafusion::arrow::array::{ArrayRef, Int64Array, StringArray};
+
+        let text = |pick: fn(&OutcomeSpan) -> Option<&'static str>| {
+            Arc::new(StringArray::from(
+                OUTCOME_SPANS.iter().map(pick).collect::<Vec<_>>(),
+            )) as ArrayRef
+        };
+        let int = |pick: fn(&OutcomeSpan) -> i64| {
+            Arc::new(Int64Array::from(
+                OUTCOME_SPANS.iter().map(pick).collect::<Vec<_>>(),
+            )) as ArrayRef
+        };
+        vec![
+            (
+                "gen_ai_conversation_id",
+                text(|s| (!s.0.is_empty()).then_some(s.0)),
+            ),
+            ("trace_id", text(|s| Some(s.1))),
+            ("span_id", text(|s| Some(s.2))),
+            ("reference_parent_span_id", text(|s| Some(s.3))),
+            ("gen_ai_operation_name", text(|s| s.4)),
+            ("span_status", text(|s| Some(s.5))),
+            ("end_time", int(|s| s.6)),
+            ("start_time", int(|s| s.6 - 5)),
+            (TIMESTAMP_COL_NAME, int(|s| s.6 - 5)),
+            ("duration", int(|_| 5)),
+            ("gen_ai_input_messages", text(|_| None)),
+            ("gen_ai_agent_name", text(|_| Some("omp"))),
+            ("gen_ai_response_model", text(|_| Some("m"))),
+            ("user_id", text(|_| Some("u"))),
+            ("service_name", text(|_| Some("omp"))),
+            ("operation_name", text(|_| Some("op"))),
+            ("gen_ai_usage_input_tokens", int(|_| 1)),
+            ("gen_ai_usage_output_tokens", int(|_| 1)),
+            ("gen_ai_usage_cost", int(|_| 1)),
+        ]
+    }
+
+    fn outcome_schema() -> super::super::schema_compat::ValidatedLlmSchema {
+        let mut validated = gen_ai_with_messages();
+        validated.has_operation_name = true;
+        validated.has_ref_parent_id = true;
+        validated
+    }
+
+    #[tokio::test]
+    async fn a_turn_fails_only_on_its_root_or_its_last_llm_call() {
+        let validated = outcome_schema();
+        let sql = build_session_trace_details_sql(
+            "bench_traces",
+            &validated,
+            true,
+            "service_name",
+            "trace_id IS NOT NULL",
+        );
+        let rows = run_on_spans(outcome_columns(), &sql).await;
+        let mut turns: Vec<(String, bool, i64)> = rows
+            .iter()
+            .map(|row| {
+                let item = json::Value::Object(
+                    row.iter()
+                        .map(|(key, value)| {
+                            let value = value
+                                .parse::<i64>()
+                                .map_or_else(|_| json!(value), |number| json!(number));
+                            (key.clone(), value)
+                        })
+                        .collect(),
+                );
+                let (tid, _, hit) = build_session_trace_response_item(&item).unwrap();
+                (tid, hit.turn_failed, hit.failed_calls)
+            })
+            .collect();
+        turns.sort();
+        assert_eq!(
+            turns,
+            [
+                ("clean", false, 0),
+                ("ended", false, 1),
+                ("final", true, 1),
+                ("http", true, 0),
+                ("recovered", false, 2),
+                ("retried", false, 1),
+                ("root", true, 0),
+                ("single", true, 0),
+            ]
+            .map(|(tid, failed, calls)| (tid.to_string(), failed, calls))
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_parent_column_the_lone_llm_call_fails_its_turn_once() {
+        let validated = super::super::schema_compat::ValidatedLlmSchema {
+            has_ref_parent_id: false,
+            ..outcome_schema()
+        };
+        let sql = format!(
+            "SELECT trace_id, {} FROM bench_traces WHERE trace_id = 'single' GROUP BY trace_id",
+            TurnOutcome::new(validated.has_ref_parent_id, validated.has_operation_name)
+                .trace_selects()
+        );
+        let rows = run_on_spans(outcome_columns(), &sql).await;
+        assert_eq!(rows[0]["root_failed"], "0");
+        assert_eq!(rows[0]["last_call_failed"], "1");
+        assert_eq!(rows[0]["non_root_errors"], "1");
+    }
+
+    #[tokio::test]
+    async fn session_list_judges_each_turn_on_all_spans_of_its_trace() {
+        let sessions = ["s_ok", "s_fail", "s_root", "s_clean", "s_http"].map(String::from);
+        let validated = outcome_schema();
+        let summary = build_latest_sessions_sql("bench_traces", &sessions, &validated);
+        let rows = run_on_spans(outcome_columns(), &summary).await;
+        let mut hits: Vec<json::Value> = rows
+            .iter()
+            .map(|row| {
+                let trace_ids: Vec<&str> = row["trace_ids"]
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(", ")
+                    .collect();
+                json!({"session_id": row["session_id"], "error_count": row["error_count"], "trace_ids": trace_ids})
+            })
+            .collect();
+        let trace_ids: Vec<String> = hits
+            .iter()
+            .flat_map(|hit| hit["trace_ids"].as_array().unwrap().clone())
+            .map(|id| id.as_str().unwrap().to_string())
+            .collect();
+        let outcome = TurnOutcome::new(true, true);
+        let verdict_sql = build_trace_verdicts_sql("bench_traces", &trace_ids, outcome);
+        let verdicts = run_on_spans(outcome_columns(), &verdict_sql)
+            .await
+            .into_iter()
+            .map(|row| {
+                let row: serde_json::Map<String, json::Value> = row
+                    .into_iter()
+                    .map(|(key, value)| {
+                        let value = value
+                            .parse::<i64>()
+                            .map_or_else(|_| json!(value), |number| json!(number));
+                        (key, value)
+                    })
+                    .collect();
+                let row = json::Value::Object(row);
+                (
+                    row["trace_id"].as_str().unwrap().to_string(),
+                    TraceVerdict::from_row(&row),
+                )
+            })
+            .collect();
+        apply_turn_verdicts(&mut hits, &verdicts);
+        let mut summary: Vec<(String, i64, i64, String)> = hits
+            .iter()
+            .map(|hit| {
+                assert!(hit.get("trace_ids").is_none(), "{hit}");
+                (
+                    hit["session_id"].as_str().unwrap().to_string(),
+                    hit["failed_turns"].as_i64().unwrap(),
+                    hit["failed_calls"].as_i64().unwrap(),
+                    hit["error_count"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        summary.sort();
+        // `error_count` still counts the session's own spans; the HTTP root carries no id.
+        assert_eq!(
+            summary,
+            [
+                ("s_clean", 0, 0, "0"),
+                ("s_fail", 2, 1, "3"),
+                ("s_http", 1, 0, "0"),
+                ("s_ok", 0, 4, "4"),
+                ("s_root", 1, 0, "1"),
+            ]
+            .map(|(s, turns, calls, errors)| (
+                s.to_string(),
+                turns,
+                calls,
+                errors.to_string()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn status_sort_ranks_failed_then_failed_calls_then_clean_as_the_badge_reads() {
+        let validated = outcome_schema();
+        let outcome = TurnOutcome::new(true, true);
+        let may_fail = outcome.may_fail_turn().unwrap();
+        let candidates_sql = build_status_candidates_sql("bench_traces", &may_fail);
+        let mut candidates: Vec<String> = run_on_spans(outcome_columns(), &candidates_sql)
+            .await
+            .into_iter()
+            .map(|row| row["trace_id"].clone())
+            .collect();
+        candidates.sort();
+        // The retried LLM error makes its trace a candidate; the HTTP root counts without an id.
+        assert_eq!(candidates, ["final", "http", "retried", "root", "single"]);
+
+        let failed_sql = build_failed_sessions_sql(
+            "bench_traces",
+            "gen_ai_conversation_id",
+            &candidates,
+            outcome,
+        );
+        let mut failed: Vec<String> = run_on_spans(outcome_columns(), &failed_sql)
+            .await
+            .into_iter()
+            .map(|row| row["session_id"].clone())
+            .collect();
+        failed.sort();
+        assert_eq!(failed, ["s_fail", "s_http", "s_root"]);
+
+        let page = build_latest_session_page_sql(
+            "bench_traces",
+            "",
+            &LatestSessionSearch::default(),
+            &sort(LatestSessionSortField::Status, LatestSessionSortOrder::Desc),
+            &StatusRank::Failed(failed),
+            &validated,
+        );
+        let order: Vec<String> = run_on_spans(outcome_columns(), &page)
+            .await
+            .into_iter()
+            .map(|row| row["session_id"].clone())
+            .collect();
+        // Failed sessions share rank 2 and break the tie on last activity, then id.
+        assert_eq!(order, ["s_root", "s_fail", "s_http", "s_ok", "s_clean"]);
     }
 }

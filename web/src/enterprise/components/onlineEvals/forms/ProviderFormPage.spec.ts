@@ -161,6 +161,27 @@ describe("ProviderFormPage", () => {
     expect(oform(wrapper).form.state.isValid).toBe(true);
   });
 
+  describe("opened on a provider type from Command K", () => {
+    it("starts a new provider on the named type", () => {
+      wrapper = createWrapper({ providerType: "ollama" });
+      expect(oform(wrapper).form.state.values.providerType).toBe("ollama");
+    });
+
+    it("falls back to OpenAI for a type the form does not offer", () => {
+      wrapper = createWrapper({ providerType: "nope" });
+      expect(oform(wrapper).form.state.values.providerType).toBe("openai");
+    });
+
+    it("leaves an edited record on its own type", () => {
+      wrapper = createWrapper({
+        mode: "edit",
+        providerType: "ollama",
+        row: { id: "p", name: "Existing", provider_type: "anthropic", default_model: "m" },
+      });
+      expect(oform(wrapper).form.state.values.providerType).toBe("anthropic");
+    });
+  });
+
   describe("edit mode", () => {
     const row: any = {
       id: "prov-1",

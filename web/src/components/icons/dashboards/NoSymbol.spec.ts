@@ -12,11 +12,6 @@ describe("NoSymbol.vue", () => {
   const createWrapper = () => mount(NoSymbol, { global: { plugins: [] } });
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("NoSymbol");
@@ -62,11 +57,6 @@ describe("NoSymbol.vue", () => {
   });
 
   describe("Vue 3 Integration", () => {
-    it("uses defineComponent correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("has no reactive state", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$data).toEqual({});

@@ -228,12 +228,6 @@ describe("AlertsDestinationList", () => {
   // ── rendering ──────────────────────────────────────────────────────────────
 
   describe("initial rendering", () => {
-    it("renders the component root", async () => {
-      wrapper = mountComponent();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("titles itself with the SECTION, so the peer tabs never move", async () => {
       // Identical on all four alerting pages — see TemplateList.spec.ts.
       wrapper = mountComponent();

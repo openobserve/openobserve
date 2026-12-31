@@ -306,7 +306,7 @@ pub async fn validate_native_session(
 ) -> Result<TokenValidationResponse, AuthError> {
     let path = path.strip_prefix('/').unwrap_or(path);
     let path_columns = request_path_columns(path);
-    let Some(user) = lookup_request_user(user_id, path, &path_columns).await else {
+    let Some(user) = lookup_session_user(user_id, path, &path_columns).await else {
         return Ok(TokenValidationResponse::default());
     };
     #[cfg(feature = "enterprise")]
@@ -342,7 +342,7 @@ async fn support_session_validator(
     let uri_path = req_data.uri.path();
     let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
     let path_columns = request_path_columns(path);
-    let res = match lookup_request_user(&root, path, &path_columns).await {
+    let res = match lookup_session_user(&root, path, &path_columns).await {
         Some(user) => user_route_response(user, &root, path)?,
         None => TokenValidationResponse::default(),
     };
@@ -962,27 +962,7 @@ fn request_path_columns(path: &str) -> Vec<&str> {
 /// The account a path-scoped credential acts as: its membership in the path's org.
 async fn lookup_request_user(user_id: &str, path: &str, path_columns: &[&str]) -> Option<User> {
     let mut user = if is_top_level_org_route(path_columns) {
-        let db_user = db::user::get_db_user(user_id).await;
-        match db_user {
-            Ok(user) => {
-                let all_users = user.get_all_users();
-                if all_users.is_empty() {
-                    None
-                } else {
-                    // For organizations endpoint, specifically look for user in _meta org
-                    // since permission check at line 966 expects the user to be in _meta
-                    all_users
-                        .iter()
-                        .find(|u| u.org == config::META_ORG_ID)
-                        .cloned()
-                        .or_else(|| all_users.first().cloned())
-                }
-            }
-            Err(e) => {
-                log::debug!("Error getting user in validate_credentials: {e}");
-                None
-            }
-        }
+        prefer_meta(list_memberships(user_id).await)
     } else {
         match path.find('/') {
             Some(_) => {
@@ -1026,6 +1006,40 @@ async fn lookup_request_user(user_id: &str, path: &str, path_columns: &[&str]) -
     user
 }
 
+/// The account a login session acts as. A session holds no token that could prove a service
+/// account row, so where the path names no org it acts as root or as a normal membership.
+async fn lookup_session_user(user_id: &str, path: &str, path_columns: &[&str]) -> Option<User> {
+    if !is_top_level_org_route(path_columns) {
+        return lookup_request_user(user_id, path, path_columns).await;
+    }
+    if is_root_user(user_id) {
+        return users::get_user(Some(DEFAULT_ORG), user_id).await;
+    }
+    let mut memberships = list_memberships(user_id).await;
+    memberships.retain(|user| !user.role.is_service_account());
+    prefer_meta(memberships)
+}
+
+/// The account once per org it belongs to, newest membership first.
+async fn list_memberships(user_id: &str) -> Vec<User> {
+    match db::user::get_db_user(user_id).await {
+        Ok(user) => user.get_all_users(),
+        Err(e) => {
+            log::debug!("Error listing the memberships of a user: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// Creating an org is authorized in `_meta`, so a membership there speaks for the account.
+fn prefer_meta(memberships: Vec<User>) -> Option<User> {
+    memberships
+        .iter()
+        .find(|user| user.org == config::META_ORG_ID)
+        .or_else(|| memberships.first())
+        .cloned()
+}
+
 fn native_login_refused(user_id: &str, user: &User) -> bool {
     #[cfg(feature = "enterprise")]
     {
@@ -1037,6 +1051,27 @@ fn native_login_refused(user_id: &str, user: &User) -> bool {
     {
         let _ = (user_id, user);
         false
+    }
+}
+
+/// Whether the login switches end `email`'s app sessions; SSO people keep theirs. [strong: reads]
+pub async fn app_session_refused(email: &str) -> Result<bool, infra::errors::Error> {
+    #[cfg(feature = "enterprise")]
+    {
+        let dex = get_dex_config();
+        if dex.native_login_enabled && !dex.root_only_login {
+            return Ok(false);
+        }
+        let user = infra::table::users::find_by_email(email).await?;
+        Ok(user.is_some_and(|user| {
+            !user.user_type.is_external()
+                && (!dex.native_login_enabled || !is_root_user(&user.email.to_lowercase()))
+        }))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = email;
+        Ok(false)
     }
 }
 
@@ -4444,6 +4479,81 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
     }
 
+    #[tokio::test]
+    async fn org_list_session_is_the_person_not_their_service_account_row() {
+        use UserRole::{Admin, Editor, Root, ServiceAccount, Viewer};
+        let other = "orglist-other";
+        let _ = get_orm_client_rw().await;
+        let _ = infra_db::create_table().await;
+        let _ = infra_table::create_user_tables().await;
+        for org in [DEFAULT_ORG, other, config::META_ORG_ID] {
+            let _ = organization::check_and_create_org_without_ofga(org).await;
+        }
+        let meta = config::META_ORG_ID;
+        // Memberships are oldest first, so the last one is the newest row.
+        let accounts = [
+            (
+                "orglist-root@example.com",
+                vec![(DEFAULT_ORG, Root), (meta, Admin), (other, ServiceAccount)],
+                Some(Root),
+            ),
+            (
+                "orglist-member@example.com",
+                vec![(DEFAULT_ORG, Editor), (other, ServiceAccount)],
+                Some(Editor),
+            ),
+            (
+                "orglist-meta@example.com",
+                vec![(meta, Viewer), (DEFAULT_ORG, Editor)],
+                Some(Viewer),
+            ),
+            (
+                "orglist-meta-sa@example.com",
+                vec![(DEFAULT_ORG, Editor), (meta, ServiceAccount)],
+                Some(Editor),
+            ),
+            (
+                "orglist-sa@example.com",
+                vec![(DEFAULT_ORG, ServiceAccount), (other, ServiceAccount)],
+                None,
+            ),
+        ];
+        for (email, memberships, _) in &accounts {
+            for (org, role) in memberships {
+                let token = format!("{org}-{email}");
+                seed_user_without_password_ext(org, email, role.clone(), "Pass#123", &token).await;
+            }
+        }
+        let _ = db::user::cache().await;
+        let _ = db::org_users::cache().await;
+
+        let req_data = RequestData {
+            route: None,
+            uri: "/organizations".parse().unwrap(),
+            method: Method::GET,
+            headers: HeaderMap::new(),
+        };
+        let now = Utc::now().timestamp_micros();
+        for (email, _, role) in accounts {
+            let text = format!("Native {email}");
+            db::session::cache_session(email, &text, now + 3_600_000_000, now);
+            let auth = format!("{SESSION_AUTH_MARKER}{email}::{text}");
+            let auth = AuthExtractor::bypass(auth, String::new());
+            let result = oo_validator(&req_data, &auth).await;
+            assert_eq!(result.ok().and_then(|r| r.user_role), role, "{email}");
+        }
+
+        // Basic auth proves the row itself, so a service account token still lists orgs.
+        for email in ["orglist-member@example.com", "orglist-sa@example.com"] {
+            let token = format!("{other}-{email}");
+            let basic = base64::encode(&format!("{email}:{token}"));
+            let auth = AuthExtractor::bypass(format!("Basic {basic}"), String::new());
+            let result = oo_validator(&req_data, &auth).await;
+            let role = result.ok().and_then(|r| r.user_role);
+            assert_eq!(role, Some(ServiceAccount), "{email} token");
+        }
+    }
+
     /// A live root session for `root`, who is the configured root user, and its id.
     #[cfg(feature = "enterprise")]
     async fn root_session(root: &str, id: &str) -> String {
@@ -4516,6 +4626,14 @@ CN5lTowpVXP2OIiiNTGa75Fj
                 "{org}"
             );
         }
+
+        db::org_users::add("sst-second", root, UserRole::ServiceAccount, "sa", None)
+            .await
+            .unwrap();
+        let mut org_list = request_to(DEFAULT_ORG);
+        org_list.uri = "/organizations".parse().unwrap();
+        let result = oo_validator(&org_list, &auth).await;
+        assert_eq!(result.ok().and_then(|r| r.user_role), Some(UserRole::Root));
     }
 
     #[cfg(feature = "enterprise")]

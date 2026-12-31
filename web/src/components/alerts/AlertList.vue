@@ -27,10 +27,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :subtitle="t('alerts.subtitle')"
       tabs-below
     >
-      <!-- The header names the GROUP the four tabs form — "Alerts" — not the
-           page; the active tab says which sibling you are on. Same title,
-           subtitle and icon on all four (PipelineSectionTabs makes the same
-           trade). -->
+      <!-- The header names the group ("Alerts"), not the page: the active tab says which sibling
+           you are on, so title, subtitle and icon match on all five. -->
       <template #header-tabs>
         <AlertSectionTabs />
       </template>
@@ -161,34 +159,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #toolbar>
                 <!-- Children of the toolbar row, so the chips can wrap below them; label queries read the table column. -->
                 <div class="contents">
-                  <OToggleGroup
-                    mobile-dropdown
-                    :model-value="activeTab"
-                    data-test="alert-list-tabs"
-                    @update:model-value="(v) => onAlertTabChange(v as string)"
+                  <div
+                    class="flex shrink-0 md:contents"
+                    :class="availableTags.length ? 'max-md:order-1' : ''"
                   >
-                    <template v-for="tab in alertTabs" :key="tab.value">
-                      <OToggleGroupItem
-                        :value="tab.value"
-                        size="sm"
-                        :icon-left="tab.icon"
-                        :icon-right="tab.locked ? 'lock' : undefined"
-                        :tooltip="tab.locked ? anomalyLockedReason : undefined"
-                        :title="lgUp || tab.locked ? undefined : tab.label"
-                        :aria-label="tab.label"
-                        :data-test="`alert-list-tab-${tab.value}`"
-                      >
-                        <span
-                          :class="
-                            tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
-                          "
-                          >{{ tab.label }}</span
+                    <OToggleGroup
+                      mobile-dropdown
+                      :model-value="activeTab"
+                      data-test="alert-list-tabs"
+                      @update:model-value="(v) => onAlertTabChange(v as string)"
+                    >
+                      <template v-for="tab in alertTabs" :key="tab.value">
+                        <OToggleGroupItem
+                          :value="tab.value"
+                          size="sm"
+                          :icon-left="tab.icon"
+                          :icon-right="tab.locked ? 'lock' : undefined"
+                          :tooltip="tab.locked ? anomalyLockedReason : undefined"
+                          :title="lgUp || tab.locked ? undefined : tab.label"
+                          :aria-label="tab.label"
+                          :data-test="`alert-list-tab-${tab.value}`"
                         >
-                      </OToggleGroupItem>
-                    </template>
-                  </OToggleGroup>
+                          <span
+                            :class="
+                              tab.value === activeTab ? '' : '@max-[52rem]/alert-toolbar:hidden'
+                            "
+                            >{{ tab.label }}</span
+                          >
+                        </OToggleGroupItem>
+                      </template>
+                    </OToggleGroup>
+                  </div>
                   <!-- flex-1 is basis-0, so below lg the full-width basis is what wraps the input before its scope chips spill. -->
-                  <div class="min-w-0 flex-1 md:min-w-48 md:max-lg:basis-full">
+                  <div
+                    class="min-w-0 flex-1 md:min-w-72 md:max-lg:basis-full"
+                    :class="availableTags.length ? 'max-md:basis-[calc(100%-5.5rem)]' : ''"
+                  >
                     <OInput
                       v-model="dynamicQueryModel"
                       :placeholder="
@@ -241,7 +247,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :options="availableTags"
                     :placeholder="t('alerts.tagFilter')"
                     data-test="alert-list-tag-filter"
-                    class="min-w-0 md:w-52"
+                    class="min-w-0 max-md:order-1 max-md:flex-1 md:w-52"
                   />
                   <OStatStrip
                     :items="summaryStats"
@@ -652,7 +658,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
 
               <template #cell-folder_name="{ row }">
-                <div @click.stop="updateActiveFolderId(row.folder_name.id)">
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="focus-visible:ring-focus-ring-accent focus-visible:ring-2 focus-visible:ring-inset"
+                  @click.stop="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.enter.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                  @keydown.space.stop.prevent="updateActiveFolderId(row.folder_name.id)"
+                >
                   {{ row.folder_name.name }}
                 </div>
               </template>
@@ -1308,6 +1321,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @click="bulkToggleAlerts('resume')"
                   >{{ t("alerts.resume") }}</OButton
                 >
+                <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- swallows pointer and key activation of the button inside while a bulk write runs; it has no action of its own -->
                 <span
                   v-if="downtimesEnabled"
                   class="contents"
@@ -1594,8 +1608,7 @@ import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
 import ImportAlert from "@/components/alerts/ImportAlert.vue";
-import { getImageURL, getUUID, verifyOrganizationStatus } from "@/utils/zincutils";
-import { copyToClipboard } from "@/utils/clipboard";
+import { getUUID } from "@/utils/zincutils";
 import { useReo } from "@/services/reodotdev_analytics";
 import type { Alert } from "@/ts/interfaces/index";
 import type { OnCallTeam } from "@/ts/interfaces/oncall";
@@ -1661,6 +1674,7 @@ import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { blockPaletteCreateWhile } from "@/utils/paletteIntent";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
@@ -1888,7 +1902,6 @@ export default defineComponent({
       isLowerBound ? `≥${count}` : String(count);
 
     const confirmDelete = ref<boolean>(false);
-    const splitterModel = ref(200);
     const showForm = ref(false);
     const indexOptions = ref([]);
     const schemaList = ref([]);
@@ -1939,9 +1952,6 @@ export default defineComponent({
     );
 
     const showImportAlertDialog = ref(false);
-    const showHistoryDrawer = ref(false);
-    const selectedHistoryAlertId = ref("");
-    const selectedHistoryAlertName = ref("");
     const referenceDrawerOpen = ref(false);
     const referenceAlertId = ref("");
     const referenceRows = ref<CompositeAlertReference[]>([]);
@@ -1994,7 +2004,6 @@ export default defineComponent({
     const toBeClonestreamType = ref("");
     const toBeClonestreamName = ref("");
     const streamTypes = ref(["logs", "metrics", "traces"]);
-    const streamNames: Ref<string[]> = ref([]);
     const alertStateLoadingMap: Ref<{ [key: string]: boolean }> = ref({});
     const folders = ref([
       {
@@ -3713,6 +3722,12 @@ export default defineComponent({
         if (!props.row) {
           isUpdated.value = false;
           action = "Add Alert";
+          const requestedType = router.currentRoute.value.query.alert_type;
+          const keepRequested =
+            props.fromQuery &&
+            (requestedType === "scheduled" ||
+              requestedType === "realTime" ||
+              requestedType === "composite");
           await router.push({
             name: "alertList",
             query: {
@@ -3720,7 +3735,7 @@ export default defineComponent({
               action: "add",
               org_identifier: store.state.selectedOrganization.identifier,
               folder: activeFolderId.value,
-              alert_type: activeTab.value,
+              alert_type: keepRequested ? requestedType : activeTab.value,
             },
           });
         } else {
@@ -3752,6 +3767,11 @@ export default defineComponent({
         console.error("Navigation failed:", error);
       }
     };
+    const noTemplatesKnown = () =>
+      !templates.value.length ||
+      queryClient.getQueryData<unknown[]>(
+        templatesQuery(store.state.selectedOrganization.identifier).queryKey,
+      )?.length === 0;
     // The one handler for `?action=…` deep links (hard reload, bookmark, Back).
     // Named so tests can drive it without racing the router.
     const handleActionQuery = async (action: unknown) => {
@@ -3809,9 +3829,9 @@ export default defineComponent({
         }
       }
 
-      // Handle add action
-      if (action === "add") {
-        showAddUpdateFn({ row: undefined });
+      // A link cannot open the form its disabled New alert button refuses, and the list may not have read templates yet.
+      if (action === "add" && !noTemplatesKnown()) {
+        showAddUpdateFn({ row: undefined, fromQuery: true });
       }
 
       // Handle import action
@@ -3819,6 +3839,14 @@ export default defineComponent({
         showImportAlertDialog.value = true;
       }
     };
+    onBeforeUnmount(
+      blockPaletteCreateWhile(
+        router,
+        () => showAddAlertDialog.value || showImportAlertDialog.value,
+        () => toast({ variant: "info", message: t("toastMessages.alerts.closeOpenFormFirst") }),
+        { routeName: () => router.currentRoute.value.name },
+      ),
+    );
     let consumedAlertIntent = "";
     let consumingAlertIntent = false;
     watch(
@@ -4433,20 +4461,6 @@ export default defineComponent({
       selectedDelete.value = props.row;
       confirmDelete.value = true;
     };
-    const filterColumns = (options: any[], val: String, update: Function) => {
-      let filteredOptions: any[] = [];
-      if (val === "") {
-        update(() => {
-          filteredOptions = [...options];
-        });
-        return filteredOptions;
-      }
-      update(() => {
-        const value = val.toLowerCase();
-        filteredOptions = options.filter((column: any) => column.toLowerCase().indexOf(value) > -1);
-      });
-      return filteredOptions;
-    };
     const updateStreamName = (selectedOption: any) => {
       toBeClonestreamName.value = selectedOption;
     };
@@ -4477,9 +4491,6 @@ export default defineComponent({
         })
         .catch(() => Promise.reject())
         .finally(() => (isFetchingStreams.value = false));
-    };
-    const filterStreams = (val: string, update: any) => {
-      streamNames.value = filterColumns(indexOptions.value, val, update);
     };
 
     // Confirmed writes only, found by id at settle time, since a refresh mid-write replaces the row objects.
@@ -4698,28 +4709,6 @@ export default defineComponent({
       router.push({
         name: "alertLibrary",
         query: { org_identifier: store.state.selectedOrganization.identifier },
-      });
-    };
-
-    const goToAlertInsights = () => {
-      router.push({
-        name: "alertInsights",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
-      });
-    };
-
-    const goToAlertHistory = () => {
-      router.push({
-        name: "alertHistory",
-        query: {
-          org_identifier: store.state.selectedOrganization.identifier,
-          folder: activeFolderId.value,
-          tab: activeTab.value,
-        },
       });
     };
 
@@ -4957,11 +4946,6 @@ export default defineComponent({
       activeFolderToMove.value = rowFolderId(row);
     };
 
-    // A delete inside the dependency popover — reload the current folder's alerts
-    // so the table drops the removed row.
-    // Forced: a cached reload would paint the deleted alert straight back.
-    const onDependencyDeleted = () => getAlertsFn(store, activeFolderId.value, "", true, "", true);
-
     const updateAcrossFolders = async (activeFolderId: any, selectedFolderId: any) => {
       //here we are fetching the alerts of the selected folder first and then fetching the alerts of the active folder
       // A post-write reload, so both folders force past staleTime.
@@ -5117,6 +5101,24 @@ export default defineComponent({
       selectedAlerts.value = [];
       allSelectedAlerts.value = false;
     });
+    // A tab picked from Command K arrives as a new `?tab=`; dropping it means the default.
+    watch(
+      () => router.currentRoute.value.query.tab,
+      (picked, previous) => {
+        // Another page's navigation must not make this list write its own tab into that URL.
+        if (router.currentRoute.value.name !== "alertList") return;
+        const tab = picked === undefined && previous !== undefined ? "all" : picked;
+        if (typeof tab !== "string" || tab === activeTab.value) return;
+        if (!alertTabs.value.some((candidate) => candidate.value === tab)) return;
+        if (
+          tab === "anomalyDetection" &&
+          !anomalyLicenseLocked.value &&
+          !isAnomalyDetectionEnabled.value
+        )
+          return;
+        void onAlertTabChange(tab);
+      },
+    );
     watch(activeTab, async (newVal) => {
       if (tagFilter.value.length) tagFilter.value = [];
       //here we are resetting the filterQuery when the activeTab is changed
@@ -5537,15 +5539,11 @@ export default defineComponent({
       muteDialogOpen,
       muteSelection,
       muteAndRefresh,
-      openMuteDialog,
-      oncallEnabled,
       oncallTeamName,
       lgUp,
-      raw,
       t,
       store,
       router,
-      onDependencyDeleted,
       columns,
       recencyLevel,
       alertRowClass,
@@ -5599,10 +5597,8 @@ export default defineComponent({
       oTableRef,
       addAlert,
       isUpdated,
-      showAddUpdateFn,
       alertStarterRef,
       openNewAlertForm,
-      startNewAlert,
       startFromEmptyState,
       editFolderId,
       editorKey,
@@ -5622,14 +5618,9 @@ export default defineComponent({
       toBeClonestreamType,
       toBeClonestreamName,
       streamTypes,
-      filterColumns,
-      filterStreams,
-      streamNames,
       submitForm,
-      schemaList,
       indexOptions,
       streams,
-      isFetchingStreams,
       loading,
       fetching,
       tableKeepsRows,
@@ -5637,12 +5628,9 @@ export default defineComponent({
       forbidden,
       isSubmitting,
       filterQuery,
-      getImageURL,
       activeTab,
       destinations,
-      verifyOrganizationStatus,
       folders,
-      splitterModel,
       alertStateLoadingMap,
       showRunOutcome,
       realtimeChipOf,
@@ -5676,8 +5664,6 @@ export default defineComponent({
       importAlert,
       showAlertLibrary,
       goToAlertLibrary,
-      goToAlertInsights,
-      goToAlertHistory,
       getTemplates,
       refreshTemplates,
       exportAlert,
@@ -5709,7 +5695,6 @@ export default defineComponent({
       triggerExpand,
       formatGroupCount,
       allSelectedAlerts,
-      copyToClipboard,
       openMenu,
       getAlertsFn,
       multipleExportAlert,
@@ -5717,9 +5702,6 @@ export default defineComponent({
       tabs,
       alertTabs,
       filterAlertsByTab,
-      showHistoryDrawer,
-      selectedHistoryAlertId,
-      selectedHistoryAlertName,
       refreshImportedAlerts,
       folderIdToBeCloned,
       updateFolderIdToBeCloned,

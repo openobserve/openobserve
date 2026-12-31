@@ -13,10 +13,19 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { Router } from "vue-router";
+import type { Router, RouterHistory } from "vue-router";
 
-import { isStreamPick } from "@/components/commandPalette/resourceRoutes";
+import { isStreamPick } from "@/components/commandPalette/streamPick";
 import { changedParams, VIEW_STATE_PARAMS } from "@/composables/useLogs/useLogsUrl";
+
+// vue-router keeps every listener after teardown, so this one must not share a scope with the page's callbacks.
+const trackPops = (history: RouterHistory) => {
+  const pops = { pending: false };
+  const stop = history.listen((_to, _from, info) => {
+    pops.pending = info.type === "pop";
+  });
+  return { pops, stop };
+};
 
 /** Calls `onRestore` when Back/Forward, or a link to a stream Logs does not show, changes the search. */
 export function useLogsHistoryRestore(
@@ -24,13 +33,10 @@ export function useLogsHistoryRestore(
   onRestore: () => void,
   shownStreams: () => string = () => "",
 ): () => void {
-  let popPending = false;
-  const stopListen = router.options.history.listen((_to, _from, info) => {
-    popPending = info.type === "pop";
-  });
+  const { pops, stop: stopListen } = trackPops(router.options.history);
   const stopAfter = router.afterEach((to, from, failure) => {
-    const isPop = popPending;
-    popPending = false;
+    const isPop = pops.pending;
+    pops.pending = false;
     if (failure || to.name !== "logs" || from.name !== "logs") return;
     if (!isPop) {
       // A typed target and the stream explorer's exit have their own handlers in Logs.

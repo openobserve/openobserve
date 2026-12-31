@@ -13,8 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use config::utils::str::is_valid_email;
 use infra::table::org_storage_providers::{
-    AwsCredentials, AwsRoleArn, AzureCredentials, GcpCredentials, ProviderType,
+    AwsCredentials, AwsRoleArn, AzureCredentials, GcpServiceAccount, ProviderType,
 };
 
 pub struct StorageProviderPolicy<'a> {
@@ -67,9 +68,11 @@ pub fn enforce_checks(
             }
             Ok(serde_json::to_string(&creds)?)
         }
-        ProviderType::GcpCredentials => {
-            let mut creds: GcpCredentials = serde_json::from_str(&data)?;
-            creds.server_url = policy.server_url.to_string();
+        ProviderType::GcpServiceAccount => {
+            let creds: GcpServiceAccount = serde_json::from_str(&data)?;
+            // for gcp we do not allow specifying the server url or region
+            // so nothing to enforce here, we simply do a parse check to
+            // make sure the shape is ok
             Ok(serde_json::to_string(&creds)?)
         }
         ProviderType::AzureCredentials => {
@@ -78,6 +81,19 @@ pub fn enforce_checks(
             Ok(serde_json::to_string(&creds)?)
         }
     }
+}
+
+/// Field checks that hold on every install, whether or not its policy is enabled.
+pub fn validate_fields(provider: ProviderType, data: &str) -> Result<(), anyhow::Error> {
+    if provider == ProviderType::GcpServiceAccount {
+        let creds: GcpServiceAccount = serde_json::from_str(data)?;
+        if !is_valid_email(&creds.service_account_name) {
+            return Err(anyhow::anyhow!(
+                "service_account_name must be a valid service account email"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -110,13 +126,13 @@ mod tests {
     #[test]
     fn rejects_provider_outside_allowlist() {
         let error = enforce_checks(
-            ProviderType::GcpCredentials,
+            ProviderType::GcpServiceAccount,
             "{}".to_string(),
             &policy("AwsCredentials"),
         )
         .unwrap_err();
 
-        assert!(error.to_string().contains("provider GcpCredentials"));
+        assert!(error.to_string().contains("provider GcpServiceAccount"));
     }
 
     #[test]
@@ -159,5 +175,31 @@ mod tests {
 
         assert!(error.to_string().contains("eu-west-1"));
         assert!(error.to_string().contains("us-east-1"));
+    }
+
+    #[test]
+    fn a_gcp_service_account_must_be_a_literal_email() {
+        let check = |service_account_name: &str| {
+            let creds = GcpServiceAccount {
+                bucket_name: "bucket".to_string(),
+                project_name: "project".to_string(),
+                service_account_name: service_account_name.to_string(),
+            };
+            let data = serde_json::to_string(&creds).unwrap();
+            validate_fields(ProviderType::GcpServiceAccount, &data)
+        };
+
+        assert!(check("sa@my-project.iam.gserviceaccount.com").is_ok());
+        assert!(check("123-compute@developer.gserviceaccount.com").is_ok());
+        for bad in [
+            "",
+            "not-an-email",
+            "{{secrets.gcp_sa}}",
+            "{{secrets.gcp_sa}}@my-project.iam.gserviceaccount.com",
+            "sa@my-project.iam.gserviceaccount.com/../other",
+        ] {
+            let error = check(bad).unwrap_err().to_string();
+            assert!(error.contains("service_account_name"), "{bad}: {error}");
+        }
     }
 }

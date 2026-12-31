@@ -272,7 +272,7 @@ describe("AssistantToolsetForm", () => {
       },
       region_only: false,
     });
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Toolset updated" }));
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Integration updated" }));
   });
 
   it("sends only the replaced plaintext after Replace", async () => {
@@ -386,7 +386,7 @@ describe("AssistantToolsetForm", () => {
     await editDescription(w);
     await save(w);
     expect(aiToolsets.update).toHaveBeenCalledTimes(1);
-    expect(w.text()).not.toContain("Another toolset already reaches the assistant");
+    expect(w.text()).not.toContain("Another integration already reaches");
     expect(
       w.find('[data-test="ai-toolset-name-input"] input').attributes("disabled"),
     ).toBeDefined();
@@ -566,13 +566,15 @@ describe("AssistantToolsetForm", () => {
     expect(aiToolsets.get).not.toHaveBeenCalled();
   });
 
-  it("names the Toolsets permission after a 403 and reports it to the list", async () => {
+  it("names the Integrations permission after a 403 and reports it to the list", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
     vi.mocked(aiToolsets.update).mockRejectedValue({ response: { status: 403 } });
     const w = (wrapper = await mountForm({ editId: "ts_1" }));
     await editDescription(w);
     await save(w);
-    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain("Toolsets permission");
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain(
+      "Integrations permission",
+    );
     expect(w.emitted("forbidden")).toHaveLength(1);
   });
 
@@ -613,7 +615,7 @@ describe("AssistantToolsetForm", () => {
     );
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: "Toolset added",
+        message: "Integration added",
       }),
     );
   });
@@ -912,7 +914,7 @@ describe("AssistantToolsetForm", () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({
       data: { ...STORED, updated_at: 1_700_000_000_123_456 },
     } as never);
-    const message = "This toolset was changed by someone else. Reload it and try again.";
+    const message = "This integration was changed by someone else. Reload it and try again.";
     vi.mocked(aiToolsets.update).mockRejectedValue({
       response: { status: 409, data: { code: 409, message } },
     });
@@ -1238,7 +1240,7 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     expect(v.find('[data-test="ai-toolset-oauth-connect"]').exists()).toBe(false);
   });
 
-  it("names the Toolsets permission after a 403 on Connect, not the app settings", async () => {
+  it("names the Integrations permission after a 403 on Connect, not the app settings", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: NOT_CONNECTED } as never);
     const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { href: "" } };
     vi.spyOn(window, "open").mockReturnValue(popup as never);
@@ -1247,20 +1249,24 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     await w.find('[data-test="ai-toolset-oauth-connect"]').trigger("click");
     await settle();
     expect(popup.close).toHaveBeenCalled();
-    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain("Toolsets permission");
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain(
+      "Integrations permission",
+    );
     expect(w.emitted("forbidden")).toHaveLength(1);
     expect(toast).not.toHaveBeenCalledWith(
       expect.objectContaining({ message: en.aiToolset.oauth.startFailed }),
     );
   });
 
-  it("names the Toolsets permission after a 403 on Disconnect", async () => {
+  it("names the Integrations permission after a 403 on Disconnect", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
     vi.mocked(aiToolsets.oauthDisconnect).mockRejectedValue({ response: { status: 403 } });
     const w = (wrapper = await mountForm({ editId: "ts_1" }));
     await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
     await settle();
-    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain("Toolsets permission");
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain(
+      "Integrations permission",
+    );
     expect(w.emitted("forbidden")).toHaveLength(1);
     expect(toast).not.toHaveBeenCalledWith(
       expect.objectContaining({ message: en.aiToolset.oauth.disconnectFailed }),

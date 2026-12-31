@@ -654,4 +654,40 @@ describe("SearchBar — adding a filter term to the query", () => {
       );
     });
   });
+
+  describe("removing a field's filter in SQL mode", () => {
+    const removeField = async (query: string, field: string) => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.query = query;
+      wrapper.vm.searchObj.data.editorValue = query;
+      wrapper.vm.searchObj.data.stream.removeFilterField = field;
+      await nextTick();
+      return wrapper.vm.searchObj.data.query;
+    };
+
+    it("removes it from every UNION branch and keeps the other conditions", async () => {
+      expect(
+        await removeField(
+          `SELECT * FROM "a" WHERE level = 'x' UNION ALL SELECT * FROM "b" WHERE code = 1 AND level = 'x' UNION SELECT * FROM "c" WHERE level = 'x'`,
+          "level",
+        ),
+      ).toBe(
+        `SELECT * FROM "a" UNION ALL SELECT * FROM "b" WHERE code = 1 UNION SELECT * FROM "c"`,
+      );
+    });
+
+    it("removes it from a later branch when the first has no WHERE", async () => {
+      expect(
+        await removeField(
+          `SELECT * FROM "a" UNION ALL SELECT * FROM "b" WHERE level = 'x'`,
+          "level",
+        ),
+      ).toBe(`SELECT * FROM "a" UNION ALL SELECT * FROM "b"`);
+    });
+
+    it("leaves a query without a WHERE as typed", async () => {
+      const query = `select * from "a" union all select * from "b"`;
+      expect(await removeField(query, "level")).toBe(query);
+    });
+  });
 });

@@ -29,6 +29,8 @@ const {
   mockServiceCreate,
   mockServiceUpdate,
   mockServiceGet,
+  mockServiceListEnvironments,
+  mockServiceListGlobalVariables,
   mockRouterPush,
   mockToast,
 } = vi.hoisted(() => ({
@@ -38,6 +40,8 @@ const {
   mockServiceCreate: vi.fn().mockResolvedValue({ data: { id: "proto-check-1" } }),
   mockServiceUpdate: vi.fn().mockResolvedValue({}),
   mockServiceGet: vi.fn().mockResolvedValue({ data: {} }),
+  mockServiceListEnvironments: vi.fn().mockResolvedValue({ data: [] }),
+  mockServiceListGlobalVariables: vi.fn().mockResolvedValue({ data: [] }),
   mockRouterPush: vi.fn(),
   mockToast: vi.fn(),
 }));
@@ -67,6 +71,8 @@ vi.mock("@/services/synthetics", async (importOriginal) => {
       create: mockServiceCreate,
       update: mockServiceUpdate,
       get: mockServiceGet,
+      listEnvironments: mockServiceListEnvironments,
+      listGlobalVariables: mockServiceListGlobalVariables,
     },
   });
 });
@@ -90,7 +96,9 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 
 vi.mock("@/utils/synthetics/buildPayload", () => ({
   buildCreateProtocolCheckPayload: vi.fn((data: any) => data),
-  defaultProtocolConfig: vi.fn(() => ({})),
+  defaultProtocolConfig: vi.fn((type: string) => ({
+    [type]: { port: 443, username: "", secret: "", timeout_ms: 10000 },
+  })),
   mapResponseToProtocolCheck: vi.fn((data: any) => data),
 }));
 
@@ -136,6 +144,7 @@ const baseStubs = {
       "folders",
       "class",
       "validationErrors",
+      "knownVariables",
     ],
   },
   CreateBrowserTestSkeleton: {
@@ -144,19 +153,19 @@ const baseStubs = {
   },
   CheckHttpConfig: {
     template: '<div data-test="synthetics-http-config" />',
-    props: ["check"],
+    props: ["check", "validationErrors"],
   },
   CheckTcpConfig: {
     template: '<div data-test="synthetics-tcp-config" />',
-    props: ["check"],
+    props: ["check", "validationErrors"],
   },
   CheckTlsConfig: {
     template: '<div data-test="synthetics-tls-config" />',
-    props: ["check"],
+    props: ["check", "validationErrors"],
   },
   CheckSshConfig: {
     template: '<div data-test="synthetics-ssh-config" />',
-    props: ["check"],
+    props: ["check", "validationErrors"],
   },
 };
 
@@ -171,6 +180,26 @@ function mountPage(checkType: "http" | "tcp" | "tls" | "ssh" = "http", editId?: 
       stubs: baseStubs,
     },
   });
+}
+
+/** Fields that satisfy the save rules, whatever the type. */
+const validFields = (type = "http") => ({
+  name: "Health",
+  url: type === "http" ? "https://app.test" : "app.test",
+  locations: ["us-east"],
+  schedule: { type: "interval", intervalValue: 5, intervalUnit: "minutes" },
+  [type]: { port: 443, username: "probe", secret: "", timeout_ms: 10000 },
+});
+
+async function edit(wrapper: VueWrapper, patch: Record<string, unknown>) {
+  const configure = wrapper.findComponent({ name: "CheckConfigure" });
+  configure.vm.$emit("update:check", { ...configure.props("check"), ...patch });
+  await flushPromises();
+}
+
+async function save(wrapper: VueWrapper) {
+  await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
+  await flushPromises();
 }
 
 describe("CreateProtocolCheck", () => {
@@ -295,10 +324,96 @@ describe("CreateProtocolCheck", () => {
     });
   });
 
+  it("passes the names the target may use, and still saves with an undefined one", async () => {
+    mockToast.mockReturnValue(() => {});
+    mockServiceListGlobalVariables.mockResolvedValueOnce({ data: [{ name: "HOST" }] });
+    wrapper = mountPage("tcp");
+    await flushPromises();
+    await edit(wrapper, { ...validFields("tcp"), url: "{{NOPE}}:443" });
+    const configure = wrapper.findComponent({ name: "CheckConfigure" });
+    expect(configure.props("knownVariables")).toEqual(new Set(["HOST"]));
+
+    await save(wrapper);
+    expect(configure.props("validationErrors")).toEqual({});
+    expect(mockServiceCreate).toHaveBeenCalledTimes(1);
+  });
+
   describe("save functionality", () => {
+    it.each(["http", "tcp", "tls", "ssh"] as const)(
+      "marks every blank %s field at once instead of sending the check",
+      async (type) => {
+        wrapper = mountPage(type);
+        await flushPromises();
+        await save(wrapper);
+
+        expect(mockServiceCreate).not.toHaveBeenCalled();
+        expect(mockToast).toHaveBeenCalledTimes(1);
+        expect(mockToast).toHaveBeenCalledWith({
+          variant: "error",
+          message: "synthetics.validation.fixHighlightedFields",
+        });
+        const errors = wrapper.findComponent({ name: "CheckConfigure" }).props("validationErrors");
+        expect(Object.keys(errors)).toEqual(expect.arrayContaining(["name", "url", "locations"]));
+        expect(wrapper.find(`[data-test="synthetics-${type}-config"]`).exists()).toBe(true);
+        expect(
+          wrapper
+            .findComponent(`[data-test="synthetics-${type}-config"]`)
+            .props("validationErrors"),
+        ).toEqual(errors);
+      },
+    );
+
+    it("clears only the error of the field the user edits", async () => {
+      wrapper = mountPage("ssh");
+      await flushPromises();
+      await save(wrapper);
+      const errors = () =>
+        wrapper.findComponent({ name: "CheckConfigure" }).props("validationErrors");
+      expect(errors()).toHaveProperty(["ssh.username"]);
+
+      await edit(wrapper, { ssh: { ...(validFields("ssh") as any).ssh } });
+      expect(errors()).not.toHaveProperty(["ssh.username"]);
+      expect(errors()).toHaveProperty("name");
+
+      await edit(wrapper, { name: "Health" });
+      expect(errors()).not.toHaveProperty("name");
+      expect(errors()).toHaveProperty("url");
+    });
+
+    it("drops a refused schedule's error when the schedule type changes", async () => {
+      wrapper = mountPage("tcp");
+      await flushPromises();
+      const errors = () =>
+        wrapper.findComponent({ name: "CheckConfigure" }).props("validationErrors");
+      const cron = { type: "cron", cron: "" };
+      const interval = { type: "interval", intervalValue: 0, intervalUnit: "minutes", cron: "" };
+      await edit(wrapper, { ...validFields("tcp"), schedule: cron });
+      await save(wrapper);
+      expect(errors()).toHaveProperty(["schedule.cron"]);
+
+      await edit(wrapper, { schedule: interval });
+      await edit(wrapper, { schedule: cron });
+      expect(errors()).toEqual({});
+
+      await edit(wrapper, { schedule: interval });
+      await save(wrapper);
+      expect(errors()).toEqual({ schedule: "synthetics.validation.wholeNumberMin" });
+      expect(mockServiceCreate).not.toHaveBeenCalled();
+    });
+
+    it("saves an SSH check with no password", async () => {
+      mockToast.mockReturnValue(() => {});
+      wrapper = mountPage("ssh");
+      await flushPromises();
+      await edit(wrapper, validFields("ssh"));
+      await save(wrapper);
+      expect(mockServiceCreate).toHaveBeenCalledTimes(1);
+    });
+
     it("should call syntheticsService.create on save when not editing", async () => {
       wrapper = mountPage("http");
       await flushPromises();
+      await edit(wrapper, validFields());
 
       const saveBtn = wrapper.find('[data-test="synthetics-create-save-btn"]');
       await saveBtn.trigger("click");
@@ -309,7 +424,9 @@ describe("CreateProtocolCheck", () => {
 
     it("should call syntheticsService.update on save when editing", async () => {
       // A direct grant reaches the check, so its unlisted folder stays its folder.
-      mockServiceGet.mockResolvedValue({ data: { folder: "direct-grant-folder" } });
+      mockServiceGet.mockResolvedValue({
+        data: { ...validFields(), folder: "direct-grant-folder" },
+      });
       vi.mocked(getFoldersListByType).mockResolvedValueOnce([{ folderId: "team", name: "Team" }]);
       wrapper = mountPage("http", "edit-id-123");
       await flushPromises();
@@ -357,6 +474,7 @@ describe("CreateProtocolCheck", () => {
       mockToast.mockReturnValue(() => {});
       wrapper = mountPage("http");
       await flushPromises();
+      await edit(wrapper, validFields());
       const configure = wrapper.findComponent({ name: "CheckConfigure" });
       await configure.vm.$emit("update:check", {
         ...configure.props("check"),
@@ -379,6 +497,7 @@ describe("CreateProtocolCheck", () => {
       });
       wrapper = mountPage("http");
       await flushPromises();
+      await edit(wrapper, validFields());
       await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
       await flushPromises();
       const saveLog = log.mock.calls.find((c) => c[0] === "[synthetics] save failed");
@@ -396,6 +515,7 @@ describe("CreateProtocolCheck", () => {
       mockServiceCreate.mockImplementation(reply as any);
       wrapper = mountPage("http");
       await flushPromises();
+      await edit(wrapper, validFields());
       const configure = wrapper.findComponent({ name: "CheckConfigure" });
       await configure.vm.$emit("update:check", {
         ...configure.props("check"),
@@ -426,6 +546,7 @@ describe("CreateProtocolCheck", () => {
       });
       wrapper = mountPage("http");
       await flushPromises();
+      await edit(wrapper, validFields());
       await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
       await flushPromises();
 
@@ -456,6 +577,7 @@ describe("CreateProtocolCheck", () => {
       mockServiceCreate.mockRejectedValue({ response: { status: 400, data } });
       wrapper = mountPage("http");
       await flushPromises();
+      await edit(wrapper, validFields());
       await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
       await flushPromises();
       expect(mockToast).toHaveBeenCalledWith({ variant: "error", message: expected });

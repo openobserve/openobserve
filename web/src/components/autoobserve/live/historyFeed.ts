@@ -18,7 +18,7 @@ import type { AutoObserveIncidentItem } from "@/services/autoobserve";
 import type { DecisionAction, DecisionView } from "@/services/autoobserveDecisions";
 import type { Incident } from "@/services/incidents";
 import { dayKey, formatWhen } from "./liveCopy";
-import { statusLabel } from "./incidentsCopy";
+import { pageTeam, pageUnsentLine, statusLabel } from "./incidentsCopy";
 import { dayLabel } from "../v2/changes";
 
 export type LiveHistoryKind = "incident" | "decision" | "change";
@@ -76,11 +76,24 @@ const timeOf = (zone: Zone, at: number) =>
   );
 
 const incidentRow = (t: TranslateFn, zone: Zone, item: AutoObserveIncidentItem): LiveHistoryRow => {
-  const at = item.incident.created_at / 1000;
   const title = raw(item.incident.title);
   const page = item.page;
+  const at = (page?.raise?.at ?? item.incident.created_at) / 1000;
+  const unsent = page && pageUnsentLine(t, page);
   let text: I18nText;
-  if (page?.outcome !== "paged") text = t("autoobserve.activityLive.history.opened", { title });
+  if (unsent && page.severity)
+    text = t("autoobserve.activityLive.history.raised", {
+      title,
+      severity: raw(page.severity),
+      what: unsent,
+    });
+  else if (page?.outcome !== "paged")
+    text = t("autoobserve.activityLive.history.opened", { title });
+  else if (page.contact === "emailed" || page.contact === "notified")
+    text = t(`autoobserve.activityLive.history.${page.contact}`, {
+      title,
+      team: pageTeam(t, page),
+    });
   else if (page.team_name)
     text = t("autoobserve.activityLive.history.paged", { title, team: raw(page.team_name) });
   else text = t("autoobserve.activityLive.history.pagedOnCall", { title });

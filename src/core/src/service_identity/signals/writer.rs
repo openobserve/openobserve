@@ -28,7 +28,7 @@ use o2_enterprise::enterprise::service_identity::signals::{
 };
 use tokio::sync::Mutex;
 
-use super::processor::{Ownership, SignalStep, measured};
+use super::processor::{SignalStep, measured};
 use crate::{
     ingestion::feature_writer::{self, FeatureWriter, GrpcTransport, WriteError, WriterTransport},
     traces::service_graph::v4::writer::{chunk, max_request_bytes},
@@ -111,20 +111,18 @@ pub(super) async fn write_window(
     end: i64,
     rows: &[&[SignalRow]],
     pods: &[PodRow],
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
     measured(SignalStep::Write, async {
         let written = before_backlog_edge(end, config::utils::time::now_micros(), async {
             let state = state(org);
             let mut series = state.lock().await;
             let (_, records) = apply_window(org, &mut series, start, end, rows, pods);
-            ownership.check().await?;
             let written = deliver(&GrpcTransport, org, &records).await?;
             series.mark_written();
             Ok(written)
         })
         .await?;
-        seed_retention(org, &written, ownership).await
+        seed_retention(org, &written).await
     })
     .await
 }
@@ -188,11 +186,7 @@ async fn before_backlog_edge<T>(
     })?
 }
 
-async fn seed_retention(
-    org: &str,
-    written: &BTreeSet<String>,
-    ownership: &Ownership<'_>,
-) -> anyhow::Result<()> {
+async fn seed_retention(org: &str, written: &BTreeSet<String>) -> anyhow::Result<()> {
     let default = config::get_config().compact.data_retention_days;
     seed_streams(|stream, days| async move {
         // only a stream this window wrote is read, so a missing one costs no schema lookup
@@ -209,7 +203,6 @@ async fn seed_retention(
             .map(|s| (*s).clone())
             .unwrap_or_default();
         if seed_retention_settings(&mut settings, days, default) {
-            ownership.check().await?;
             schema::save_stream_settings(org, stream, StreamType::Metrics, settings).await?;
         }
         Ok(())

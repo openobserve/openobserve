@@ -351,11 +351,6 @@ describe("TraceDetails - Missing span_kind Field", () => {
       const errorMessages = wrapper.findAll('[role="alert"]');
       expect(errorMessages.length).toBe(0);
     });
-
-    it("should render trace content area", () => {
-      // Component should handle missing data gracefully
-      expect(wrapper.vm).toBeDefined();
-    });
   });
 
   describe("Critical: Data processing with missing span_kind", () => {
@@ -457,14 +452,6 @@ describe("TraceDetails - Missing span_kind Field", () => {
 
     it("should have valid service map data", () => {
       expect(wrapper.vm.traceServiceMap).toBeDefined();
-    });
-
-    it("should toggle timeline without errors", async () => {
-      const toggleBtn = wrapper.find('[data-test="trace-details-toggle-timeline-btn"]');
-      if (toggleBtn.exists()) {
-        await toggleBtn.trigger("click");
-        expect(wrapper.vm.isTimelineExpanded).toBe(true);
-      }
     });
   });
 

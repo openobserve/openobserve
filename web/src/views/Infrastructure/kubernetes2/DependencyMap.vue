@@ -474,6 +474,7 @@ function onKeydown(event: KeyboardEvent) {
 
 <template>
   <div class="flex h-full w-full min-w-0 flex-col gap-2">
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- it only listens to focus and keys bubbling from the cards, which hold the focus -->
     <div
       ref="pane"
       class="dependency-map bg-surface-panel border-border-default rounded-default relative min-h-0 w-full flex-1 overflow-hidden border"
@@ -567,6 +568,7 @@ function onKeydown(event: KeyboardEvent) {
            is part of its edge: hovering or clicking it does what the edge does, not what the pane does. -->
       <Teleport v-if="labelLayer" :to="labelLayer">
         <div class="absolute top-0 left-0" aria-hidden="true">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/mouse-events-have-key-events -- an aria-hidden repeat of its edge; the page's connections list selects edges by keyboard -->
           <div
             v-for="[id, pill] in pills"
             :key="id"

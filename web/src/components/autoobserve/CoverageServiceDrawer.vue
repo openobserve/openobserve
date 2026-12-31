@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     size="lg"
     seamless
     :modal="false"
-    :anchor="anchor"
+    :anchor="isMobile ? undefined : anchor"
     :title="raw(row.service)"
     data-test="autoobserve-coverage-drawer"
     @update:open="(open: boolean) => !open && emit('close')"
@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="outline"
               size="sm-action"
+              class="max-md:min-w-0"
               :icon-left="tracesLock.locked.value ? 'lock' : 'timeline'"
               :disabled="tracesLock.locked.value"
               :aria-label="t('autoobserve.coverage.openTraces')"
@@ -67,6 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           variant="outline"
           size="sm-action"
+          class="max-md:min-w-0"
           icon-left="search"
           :aria-label="t('autoobserve.coverage.openLogs')"
           data-test="autoobserve-coverage-drawer-logs"
@@ -82,6 +84,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="outline"
               size="sm-action"
+              class="max-md:min-w-0"
               :icon-left="tracesLock.locked.value ? 'lock' : 'hub'"
               :disabled="tracesLock.locked.value"
               :aria-label="t('autoobserve.coverage.openCatalog')"
@@ -327,6 +330,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -393,6 +397,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const router = useRouter();
 const tracesLock = useLicenseLock("traces");
 const store = useStore();
@@ -488,13 +493,14 @@ const subTitle = computed(() => {
       detectors: detectorText.value,
       library: props.row.where ?? raw(library.value),
     });
-  const watched = LIVE_CHECKS.filter((check) => checks[check].state !== "gap").length;
+  const measured = LIVE_CHECKS.filter((check) => checks[check].state !== "na");
+  const watched = measured.filter((check) => checks[check].state !== "gap").length;
   const parts = [
     props.row.stream,
     String(
       t("autoobserve.coverageLive.checksWatched", {
         count: watched,
-        total: LIVE_CHECKS.length,
+        total: measured.length,
       }),
     ),
     props.row.where ? String(props.row.where) : "",
@@ -555,13 +561,14 @@ const addedChecks = computed(
 
 const liveChips = computed(() =>
   LIVE_CHECKS.map((check) => {
-    const stateKey = liveChecks.value?.[check].engine?.stateKey ?? "none";
+    const engine = liveChecks.value?.[check].engine;
+    const stateKey = engine?.stateKey ?? "none";
     const added = addedChecks.value.has(check);
     return {
       check,
       look: liveCellLook(stateKey, added, isLearning.value),
       open: props.expanded === check,
-      text: liveCheckText(t, check, stateKey, added, isLearning.value),
+      text: liveCheckText(t, check, stateKey, added, isLearning.value, engine?.alertsOff),
     };
   }),
 );
@@ -647,9 +654,13 @@ watch(
 );
 // The CTA counts only drafts the stream fields allow, so it never promises a list of alerts it can't build.
 const cant = shallowRef<Set<BulkKind>>(new Set());
-const cantKey = computed(() =>
-  state.value === "gap" ? `${orgId.value}|${props.row.service}` : "",
-);
+// The service's own name fields can arrive after the row, and they change what can be built.
+const cantKey = computed(() => {
+  const own = props.row.identity?.streams.map((s) => s.serviceFields ?? []);
+  return state.value === "gap"
+    ? `${orgId.value}|${props.row.service}|${JSON.stringify(own ?? [])}`
+    : "";
+});
 watch(
   cantKey,
   async (key) => {

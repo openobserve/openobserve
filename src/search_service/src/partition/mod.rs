@@ -63,10 +63,10 @@ impl PartitionPlan {
         }
     }
 
-    /// Whether partition `idx` sends a chunk; only a streaming aggregation skips some.
-    pub(crate) fn sends(&self, idx: usize) -> bool {
+    /// Whether partition `idx` returns rows; only some slices of a streaming aggregation do not.
+    pub(crate) fn returns_rows(&self, idx: usize) -> bool {
         match self {
-            Self::Aggregate(run) => run.answers(idx),
+            Self::Aggregate(run) => run.returns_rows(idx),
             Self::Whole(_) | Self::ByTime { .. } => true,
         }
     }
@@ -87,7 +87,7 @@ impl PartitionPlan {
         }
     }
 
-    /// The streaming aggregation this plan runs; each of its answers holds every row so far.
+    /// The streaming aggregation this plan runs; each of its results holds every row so far.
     pub(crate) fn streaming_aggs(&self) -> Option<&StreamingAggsRun> {
         match self {
             Self::Aggregate(run) => Some(run),

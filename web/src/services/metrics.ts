@@ -72,28 +72,6 @@ const labelValues = ({
   return signal ? http().get(url, { signal }) : http().get(url);
 };
 
-/**
- * Prometheus metadata: `{ metric: [{ type, help, unit }] }`.
- *
- * The streams response already carries `metrics_meta`, so the explorer's
- * landing path does not need this. Kept for refresh/repair paths.
- */
-const metadata = ({
-  org_identifier,
-  metric,
-  limit,
-}: {
-  org_identifier: string;
-  metric?: string;
-  limit?: number;
-}) => {
-  const params = new URLSearchParams();
-  if (metric) params.set("metric", metric);
-  if (limit != null) params.set("limit", String(limit));
-  const qs = params.toString();
-  return http().get(`/api/${org_identifier}/prometheus/api/v1/metadata${qs ? `?${qs}` : ""}`);
-};
-
 /** One object that uses a metric; `match` is "text" when only a name match found it. */
 export interface MetricUsageEntry {
   id: string;
@@ -153,5 +131,4 @@ export default {
   get_promql_series,
   labels,
   labelValues,
-  metadata,
 };

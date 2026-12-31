@@ -139,10 +139,6 @@ describe("ImportDestination", () => {
 
   // ─── Renders with minimum props ────────────────────────────────────────────
   describe("renders with minimum props", () => {
-    it("mounts without throwing", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("accepts default empty-array props", () => {
       const w = shallowMount(ImportDestination, {
         global: {

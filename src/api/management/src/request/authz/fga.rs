@@ -2450,7 +2450,7 @@ mod tests {
         assert_eq!(ai["group"], "assistant");
         assert!(ai["description"].as_str().is_some_and(|d| !d.is_empty()));
         for (key, label) in [
-            ("ai_toolsets", "Toolsets"),
+            ("ai_toolsets", "Integrations"),
             ("ai_chat_share", "Chat sharing"),
             ("mcp", "MCP access"),
         ] {

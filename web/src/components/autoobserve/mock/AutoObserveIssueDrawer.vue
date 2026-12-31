@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <ODrawer
     :open="open"
-    :width="85"
+    :width="isMobile ? 100 : 85"
     :title="issue?.title"
     :sub-title="issue ? raw(`${issue.id} · ${issue.started}`) : undefined"
     bleed
@@ -325,6 +325,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useTheme } from "@/composables/useTheme";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
@@ -369,6 +370,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const { isDark } = useTheme();
 
 const tab = ref("overview");
