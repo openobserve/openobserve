@@ -21,21 +21,23 @@
       dataTest: 'ai-remote-task-detail-back-btn',
     }"
     bleed
+    trail-below
     :scroll="false"
   >
     <template #title>
-      <span class="flex flex-wrap items-center gap-2">
-        <span class="font-mono" data-test="ai-remote-task-detail-title">{{ title }}</span>
-        <template v-if="task">
-          <OTag v-if="versionLabel(task)" variant="default-soft" shape="rounded">
-            {{ versionLabel(task) }}
-          </OTag>
-          <OTag type="remoteTaskAuth" :value="task.auth.type" />
-          <OTag v-if="task.signing.enabled" variant="success-soft" icon="lock">
-            {{ t("aiObservability.remoteTasks.signingOn") }}
-          </OTag>
-          <OTag type="remoteTaskStatus" :value="state" data-test="ai-remote-task-detail-state" />
-        </template>
+      <span class="font-mono" data-test="ai-remote-task-detail-title">{{ title }}</span>
+    </template>
+
+    <template v-if="task" #title-trail>
+      <span class="flex shrink-0 flex-wrap items-center gap-2 max-lg:shrink @max-4xl/page:shrink">
+        <OTag v-if="versionLabel(task)" variant="default-soft" shape="rounded">
+          {{ versionLabel(task) }}
+        </OTag>
+        <OTag type="remoteTaskAuth" :value="task.auth.type" />
+        <OTag v-if="task.signing.enabled" variant="success-soft" icon="lock">
+          {{ t("aiObservability.remoteTasks.signingOn") }}
+        </OTag>
+        <OTag type="remoteTaskStatus" :value="state" data-test="ai-remote-task-detail-state" />
       </span>
     </template>
 
@@ -97,25 +99,35 @@
       </OTabs>
     </template>
 
-    <div v-if="task" class="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div v-if="task" class="flex min-h-0 flex-1 flex-col overflow-hidden max-md:overflow-y-auto">
       <!-- What the task IS, in one line: the call it makes, and why it exists. -->
       <div
-        class="border-border-default px-page-edge flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b py-2.5 text-xs"
+        class="border-border-default px-page-edge flex shrink-0 flex-wrap items-baseline gap-x-2 gap-y-1 border-b py-2.5 text-xs"
         data-test="ai-remote-task-detail-meta"
       >
         <span class="text-text-secondary">
           {{ t("aiObservability.remoteTasks.detail.endpointPrefix") }}
         </span>
-        <span class="text-text-body font-mono">{{ task.httpMethod }} {{ task.endpoint }}</span>
+        <span class="text-text-body min-w-0 font-mono wrap-anywhere"
+          >{{ task.httpMethod }} {{ task.endpoint }}</span
+        >
         <span class="text-text-secondary">{{ separator }}</span>
         <span class="text-text-secondary italic">
           {{ task.description || t("aiObservability.remoteTasks.detail.noDescription") }}
         </span>
       </div>
 
-      <OStatStrip :items="stats" :loading="loading" row data-test="ai-remote-task-detail-stats" />
+      <OStatStrip
+        :items="stats"
+        :loading="loading"
+        row
+        class="shrink-0"
+        data-test="ai-remote-task-detail-stats"
+      />
 
-      <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
+      <div
+        class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 max-md:flex-none max-md:overflow-visible"
+      >
         <template v-if="currentTab === 'configuration'">
           <OFormSection
             :title="t('aiObservability.remoteTasks.detail.sections.identity')"
@@ -265,8 +277,8 @@
             :info="t('aiObservability.remoteTasks.detail.taskRefHint')"
             data-test="ai-remote-task-detail-reference"
           >
-            <div v-if="task.taskRef" class="flex flex-wrap items-center gap-2">
-              <OCode>{{ task.taskRef }}</OCode>
+            <div v-if="task.taskRef" class="flex items-center gap-2">
+              <OCode truncate>{{ task.taskRef }}</OCode>
               <OButton
                 variant="ghost"
                 size="icon-sm"
@@ -318,7 +330,9 @@
               {{ t("aiObservability.remoteTasks.detail.discardDraft") }}
             </OButton>
           </div>
-          <div class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            class="card-container flex min-h-0 flex-1 flex-col overflow-hidden max-md:h-104 max-md:flex-none"
+          >
             <OTable
               :data="versions"
               :columns="versionColumns"
@@ -366,7 +380,10 @@
             data-test="ai-remote-task-detail-used-by-empty"
             :title="t('aiObservability.remoteTasks.detail.usedByEmpty')"
           />
-          <div v-else class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            v-else
+            class="card-container flex min-h-0 flex-1 flex-col overflow-hidden max-md:h-104 max-md:flex-none"
+          >
             <OTable
               :data="usedBy"
               :columns="usedByColumns"

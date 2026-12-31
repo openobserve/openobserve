@@ -143,11 +143,6 @@ describe("SelectDashboardDropdown", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = mountComponent({}, store);
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render dashboard dropdown", () => {
     const wrapper = mountComponent({}, store);
     const dropdown = wrapper.find('[data-test="dashboard-dropdown-dashboard-selection"]');

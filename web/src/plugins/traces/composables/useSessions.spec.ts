@@ -138,10 +138,11 @@ describe("useSessions — fetchPage: field mapping", () => {
     expect(row.estimatedCostWithoutCache).toBeCloseTo(0.0012);
     expect(row.cacheReadSavings).toBeCloseTo(0.00063);
     expect(row.netCacheImpact).toBeCloseTo(0.00061);
-    expect(row.errorCount).toBe(0);
+    expect(row.failedTurns).toBe(0);
+    expect(row.failedCalls).toBe(0);
   });
 
-  it("status='error' when error_count > 0", async () => {
+  it("status='error' only when a turn failed; other failed spans are failed calls", async () => {
     const hit = {
       session_id: "s1",
       start_time: 1000,
@@ -153,6 +154,8 @@ describe("useSessions — fetchPage: field mapping", () => {
       gen_ai_usage_total_tokens: 0,
       gen_ai_usage_cost: 0,
       error_count: 3,
+      failed_turns: 1,
+      failed_calls: 2,
     };
     mockSessionsList.mockResolvedValue({ data: { hits: [hit], total: 1 } });
 
@@ -160,10 +163,11 @@ describe("useSessions — fetchPage: field mapping", () => {
     await fetchPage("stream", 1000, 2000, 0, 25);
 
     expect(sessions.value[0].status).toBe("error");
-    expect(sessions.value[0].errorCount).toBe(3);
+    expect(sessions.value[0].failedTurns).toBe(1);
+    expect(sessions.value[0].failedCalls).toBe(2);
   });
 
-  it("status='ok' when error_count is 0", async () => {
+  it("status='ok' when no turn failed, however many spans failed", async () => {
     const hit = {
       session_id: "s2",
       start_time: 1000,
@@ -174,7 +178,9 @@ describe("useSessions — fetchPage: field mapping", () => {
       gen_ai_usage_output_tokens: 0,
       gen_ai_usage_total_tokens: 0,
       gen_ai_usage_cost: 0,
-      error_count: 0,
+      error_count: 4,
+      failed_turns: 0,
+      failed_calls: 4,
     };
     mockSessionsList.mockResolvedValue({ data: { hits: [hit], total: 1 } });
 
@@ -557,20 +563,23 @@ describe("useSessions — fetchSession: trace row mapping", () => {
     expect(traces[0].turnUserMessage).toBe("hello");
   });
 
-  it("status='error' when spans[1] (error_count) > 0", async () => {
-    setupDetailsMock([makeStreamHit({ spans: [5, 2] })]);
+  it("status='error' when the turn failed, with its last LLM call named", async () => {
+    setupDetailsMock([
+      makeStreamHit({ spans: [5, 2], turn_failed: true, last_call_failed: true, failed_calls: 1 }),
+    ]);
     const { fetchSession } = useSessions();
     const { traces } = await fetchSession("stream", "sess-1", 1000, 2000);
     expect(traces[0].status).toBe("error");
-    expect(traces[0].errorCount).toBe(2);
+    expect(traces[0].lastCallFailed).toBe(true);
+    expect(traces[0].failedCalls).toBe(1);
   });
 
-  it("status='ok' when spans[1] is 0", async () => {
-    setupDetailsMock([makeStreamHit({ spans: [5, 0] })]);
+  it("status='ok' when only calls failed", async () => {
+    setupDetailsMock([makeStreamHit({ spans: [5, 2], turn_failed: false, failed_calls: 2 })]);
     const { fetchSession } = useSessions();
     const { traces } = await fetchSession("stream", "sess-1", 1000, 2000);
     expect(traces[0].status).toBe("ok");
-    expect(traces[0].errorCount).toBe(0);
+    expect(traces[0].failedCalls).toBe(2);
   });
 });
 
@@ -653,13 +662,15 @@ describe("useSessions — fetchSession: SessionDetail derivation", () => {
     expect(detail!.cost).toBeCloseTo(0.003);
   });
 
-  it("detail status='error' when any trace has errorCount > 0", async () => {
+  it("detail status='error' when any turn failed; failed calls add up", async () => {
     const hits = [
       {
         trace_id: "t1",
         start_time: "1000",
         end_time: "2000",
-        spans: [1, 2], // error
+        spans: [1, 2],
+        turn_failed: true,
+        failed_calls: 1,
         service_name: [],
         gen_ai_usage_input_tokens: 0,
         gen_ai_usage_output_tokens: 0,
@@ -670,7 +681,8 @@ describe("useSessions — fetchSession: SessionDetail derivation", () => {
         trace_id: "t2",
         start_time: "2000",
         end_time: "3000",
-        spans: [1, 0],
+        spans: [1, 2],
+        failed_calls: 2,
         service_name: [],
         gen_ai_usage_input_tokens: 0,
         gen_ai_usage_output_tokens: 0,
@@ -684,16 +696,17 @@ describe("useSessions — fetchSession: SessionDetail derivation", () => {
     const { detail } = await fetchSession("stream", "sess-1", 1000, 5000);
 
     expect(detail!.status).toBe("error");
-    expect(detail!.errorCount).toBe(2);
+    expect(detail!.failedCalls).toBe(3);
   });
 
-  it("detail status='ok' when no traces have errors", async () => {
+  it("detail status='ok' when no turn failed", async () => {
     const hits = [
       {
         trace_id: "t1",
         start_time: "1000",
         end_time: "2000",
-        spans: [1, 0],
+        spans: [1, 1],
+        failed_calls: 1,
         service_name: [],
         gen_ai_usage_input_tokens: 0,
         gen_ai_usage_output_tokens: 0,
@@ -876,6 +889,7 @@ describe("useSessions — fetchSession: paging long sessions", () => {
     start_time: String(n * 1000),
     end_time: String(n * 1000 + 10),
     spans: [2, n % 2],
+    failed_calls: n % 2,
     service_name: [],
     user_ids: [],
   });
@@ -915,8 +929,8 @@ describe("useSessions — fetchSession: paging long sessions", () => {
     expect(older.traces).toHaveLength(SESSION_TURNS_PAGE_SIZE + 100);
     expect(older.traces[0].traceId).toBe("trace-1");
     expect(older.hasOlder).toBe(false);
-    // Odd-numbered turns carry one error span.
-    expect(older.detail!.errorCount).toBe((SESSION_TURNS_PAGE_SIZE + 100) / 2);
+    // Odd-numbered turns carry one failed call.
+    expect(older.detail!.failedCalls).toBe((SESSION_TURNS_PAGE_SIZE + 100) / 2);
     expect(older.detail!.firstSeenMicros).toBe(1000);
   });
 
@@ -984,5 +998,29 @@ describe("useSessions — cancelAll", () => {
     const { cancelAll } = useSessions();
     cancelAll();
     expect(mockCancelAll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useSessions — fetchTurnFailedSpans", () => {
+  it("reads every failed span of a long session, a failed root and LLM call counted twice", async () => {
+    // 300 turns whose root and last LLM call both failed: 600 rows, more than one query's floor.
+    const turns = Array.from({ length: 300 }, (_, i) => ({
+      traceId: `t${String(i).padStart(3, "0")}`,
+      errorSpans: 2,
+    }));
+    mockExecuteQuery.mockImplementation(async (sql: string) => {
+      const ids = [...sql.matchAll(/'(t\d{3})'/g)].map((m) => m[1]);
+      expect(ids.length * 2).toBeLessThanOrEqual(Number(/LIMIT (\d+)/.exec(sql)![1]));
+      return ids.flatMap((id) => [
+        { trace_id: id, span_id: `${id}-root` },
+        { trace_id: id, span_id: `${id}-chat` },
+      ]);
+    });
+
+    const { fetchTurnFailedSpans } = useSessions();
+    const spans = await fetchTurnFailedSpans("llm", turns, 1000, 2000, new Set());
+
+    expect(mockExecuteQuery.mock.calls.length).toBeGreaterThan(1);
+    expect(spans).toHaveLength(600);
   });
 });

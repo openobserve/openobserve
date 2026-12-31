@@ -20,7 +20,7 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "alert_incident_alerts")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(primary_key, auto_increment = false, save_as = "bpchar")]
     pub incident_id: String,
     #[sea_orm(primary_key, auto_increment = false)]
     pub alert_id: String,

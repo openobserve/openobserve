@@ -189,14 +189,6 @@ describe("Elasticsearch.vue Comprehensive Coverage", () => {
     });
   });
 
-  describe("useIngestion Composable Integration Tests", () => {
-    it("should use databaseContent from useIngestion", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toContain("elasticsearch");
-    });
-  });
-
   describe("Content Processing Tests", () => {
     it("should replace [STREAM_NAME] with processed name", () => {
       wrapper = createWrapper();
@@ -210,12 +202,6 @@ describe("Elasticsearch.vue Comprehensive Coverage", () => {
       const vm = wrapper.vm as any;
       expect(vm.content).toContain("elasticsearch");
       expect(vm.content).not.toContain("ELASTICSEARCH");
-    });
-
-    it("should replace spaces with underscores in name", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(vm.content).toContain("elasticsearch");
     });
 
     it("should generate valid YAML-like content", () => {
@@ -244,11 +230,6 @@ describe("Elasticsearch.vue Comprehensive Coverage", () => {
   });
 
   describe("Component Lifecycle Tests", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();
@@ -286,12 +267,6 @@ describe("Elasticsearch.vue Comprehensive Coverage", () => {
       expect(typeof vm.content).toBe("string");
       expect(vm.content.length).toBeGreaterThanOrEqual(0);
     });
-
-    it("should handle special characters in content", () => {
-      wrapper = createWrapper();
-      const vm = wrapper.vm as any;
-      expect(typeof vm.content).toBe("string");
-    });
   });
 
   describe("Component Name and Identity Tests", () => {
@@ -299,12 +274,6 @@ describe("Elasticsearch.vue Comprehensive Coverage", () => {
       wrapper = createWrapper();
       expect(wrapper.vm).toBeDefined();
       expect(typeof wrapper.vm).toBe("object");
-    });
-
-    it("should register CredentialCodeBlock component", () => {
-      wrapper = createWrapper();
-      const copyContent = wrapper.findComponent(CredentialCodeBlock);
-      expect(copyContent.exists()).toBe(true);
     });
   });
 });

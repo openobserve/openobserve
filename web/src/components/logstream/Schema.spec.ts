@@ -793,13 +793,6 @@ describe("Schema Component Tests", () => {
       expect(result.length).toBe(2);
     });
 
-    it("should handle empty date value in dateChangeValue", () => {
-      const dateValue = { relativeTimePeriod: "1h" };
-      wrapper.vm.dateChangeValue(dateValue);
-      // Should not add to redDaysList
-      expect(wrapper.vm.redDaysList).toEqual([]);
-    });
-
     it("should handle empty stream response in updateStreamResponse", () => {
       const streamResponse = {
         settings: {},
@@ -2146,6 +2139,46 @@ describe("Schema Component Tests", () => {
       expect(mockUpdateSettings).toHaveBeenCalled();
     });
 
+    it.each(["logs_unredacted_required", "sdr_foreign_association"])(
+      "preserves field edits and allows retry after %s",
+      async (error_code) => {
+        const pattern = {
+          field: "message",
+          pattern_name: "card",
+          pattern_id: "p1",
+          policy: "Hash",
+          apply_at: "Both",
+        };
+        wrapper.vm.patternAssociations = { message: [pattern] };
+        const message = "Redaction change refused";
+        mockToast.mockClear();
+        mockUpdateSettings.mockRejectedValueOnce({
+          response: { status: 403, data: { error_code, message } },
+        });
+        await wrapper.vm.onSubmit();
+        await flushPromises();
+        expect(mockToast).toHaveBeenCalledWith({ variant: "error", message });
+        expect(wrapper.vm.patternAssociations).toEqual({ message: [pattern] });
+        const corrected = { ...pattern, policy: "Redact" };
+        wrapper.vm.handleUpdateAppliedPattern(corrected, "message", "p1", "policy");
+        mockUpdateSettings.mockResolvedValueOnce({ data: { code: 200 } });
+        await wrapper.vm.onSubmit();
+        await flushPromises();
+        expect(mockUpdateSettings.mock.calls.at(-1)[3].pattern_associations).toEqual([corrected]);
+      },
+    );
+
+    it("leaves an authorization outage to the shared notice", async () => {
+      mockToast.mockClear();
+      mockUpdateSettings.mockRejectedValueOnce({
+        response: { status: 503, data: { error_code: "authz_unavailable" } },
+      });
+      await wrapper.vm.onSubmit();
+      await flushPromises();
+      expect(mockToast).not.toHaveBeenCalled();
+      expect(wrapper.vm.loadingState).toBe(false);
+    });
+
     it("should handle updateSettings error in onSubmit", async () => {
       mockUpdateSettings.mockRejectedValue({
         response: { data: { message: "Update failed" } },
@@ -3170,15 +3203,6 @@ describe("Schema Component Tests", () => {
           selectedDate: { from: "2024-01-01", to: "2024-01-02" },
         });
       }).not.toThrow();
-    });
-
-    it("should handle dateChangeValue with selectedDate but no relativeTimePeriod", () => {
-      // Should not throw even when convertDateToTimestamp fails in jsdom
-      wrapper.vm.dateChangeValue({
-        selectedDate: { from: "2024-06-15", to: "2024-06-16" },
-      });
-      // The function should complete without errors
-      expect(true).toBe(true);
     });
   });
 

@@ -21,9 +21,11 @@ import AddAlert from "@/components/alerts/AddAlert.vue";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import alertsService from "@/services/alerts";
+import anomalyDetectionService from "@/services/anomaly_detection";
 import { normalizePrefill } from "@/utils/alerts/alertPrefill";
 import { ALERT_PREFILL_KEY } from "@/utils/alerts/alertPrefillStorage";
 import config from "@/aws-exports";
+import { contextRegistry } from "@/composables/contextProviders";
 import { buildPrefillFromAssistant } from "@/utils/alerts/prefill/fromAssistant";
 
 const SERDE_COLUMN = "cost___serde_json__private__number";
@@ -43,13 +45,13 @@ vi.mock("@/composables/useStreams", () => ({
 vi.mock("@/composables/useFunctions", () => ({
   default: () => ({ getAllFunctions: vi.fn().mockResolvedValue({ functions: [] }) }),
 }));
+const sqlParser = vi.hoisted(() => ({ ready: Promise.resolve() }));
 vi.mock("@/composables/useParser", () => ({
   default: () => ({
-    sqlParser: async () => ({
-      astify: vi.fn(() => ({ columns: [] })),
-      parse: vi.fn(),
-      sqlify: vi.fn(),
-    }),
+    sqlParser: async () => {
+      await sqlParser.ready;
+      return { astify: vi.fn(() => ({ columns: [] })), parse: vi.fn(), sqlify: vi.fn() };
+    },
   }),
 }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn(() => vi.fn()) }));
@@ -162,6 +164,7 @@ describe("useAlertForm in the alert page", () => {
   beforeEach(() => {
     route.value.query = {};
     streamList.ready = Promise.resolve();
+    sqlParser.ready = Promise.resolve();
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -377,6 +380,111 @@ describe("useAlertForm in the alert page", () => {
       await (await editName("typed_alert_2")).trigger("keydown", { key: "Escape" });
       await finish();
       expect(wrapper.vm.formData.name).toBe("typed_alert");
+    });
+  });
+
+  describe("a prefill that finishes loading", () => {
+    const hold = (gate: { ready: Promise<void> }) => {
+      let settle!: { resolve: () => void; reject: (reason: unknown) => void };
+      gate.ready = new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
+      return settle;
+    };
+    // Only a threshold on raw SQL waits for the parser too.
+    const openPrefilled = (needsParser = false) => {
+      route.value.query = { prefill: "panel" };
+      sessionStorage.setItem(
+        ALERT_PREFILL_KEY,
+        JSON.stringify(
+          normalizePrefill({
+            source: "panel",
+            sourceLabel: "Unnamed Panel",
+            streamType: "logs",
+            streamName: "app_logs",
+            queryType: "sql",
+            sql: 'SELECT count(*) AS "zo_sql_val" FROM "app_logs"',
+            meta: needsParser
+              ? { sqlHaving: { column: "zo_sql_val", operator: ">", value: 5 } }
+              : undefined,
+          } as any),
+        ),
+      );
+      return open();
+    };
+    const watchContext = () => {
+      const register = vi.spyOn(contextRegistry, "register");
+      const setActive = vi.spyOn(contextRegistry, "setActive");
+      onTestFinished(() => {
+        register.mockRestore();
+        setActive.mockRestore();
+      });
+      return { register, setActive };
+    };
+
+    describe.each([
+      ["the stream list", streamList, "resolve", "success"],
+      ["the SQL parser", sqlParser, "resolve", "success"],
+      ["the SQL parser, which fails,", sqlParser, "reject", "error"],
+    ] as const)("after waiting for %s", (_, gate, how, variant) => {
+      it("toasts and offers the alert to the assistant while the page is open", async () => {
+        const { setActive } = watchContext();
+        const wait = hold(gate);
+        await openPrefilled(gate === sqlParser);
+        expect(wrapper.vm.isLoadingPrefill).toBe(true);
+        expect(toast).not.toHaveBeenCalled();
+        expect(setActive).not.toHaveBeenCalledWith("alerts");
+        wait[how](new Error("late") as never);
+        await vi.waitFor(() =>
+          expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant })),
+        );
+        await vi.waitFor(() => expect(setActive).toHaveBeenCalledWith("alerts"));
+      });
+
+      it("does neither once the user has left", async () => {
+        const { register, setActive } = watchContext();
+        const wait = hold(gate);
+        await openPrefilled(gate === sqlParser);
+        expect(wrapper.vm.isLoadingPrefill).toBe(true);
+        wrapper.unmount();
+        register.mockClear();
+        setActive.mockClear();
+        wait[how](new Error("late") as never);
+        await flushPromises();
+        await flushPromises();
+        expect(toast).not.toHaveBeenCalled();
+        expect(register).not.toHaveBeenCalled();
+        expect(setActive).not.toHaveBeenCalled();
+      });
+    });
+
+    it("does not load the anomaly the user moved on to", async () => {
+      const get = vi.spyOn(anomalyDetectionService, "get").mockResolvedValue({ data: {} } as any);
+      onTestFinished(() => {
+        get.mockRestore();
+        route.value.params = {};
+      });
+      const wait = hold(streamList);
+      await openPrefilled();
+      wrapper.unmount();
+      route.value.params = { anomaly_id: "anom-1" };
+      wait.resolve();
+      await flushPromises();
+      await flushPromises();
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it("leaves the assistant with the form that replaced it", async () => {
+      const { setActive } = watchContext();
+      const wait = hold(streamList);
+      await openPrefilled();
+      wrapper.unmount();
+      route.value.query = {};
+      await open();
+      wait.resolve();
+      await vi.waitFor(() => expect(setActive).toHaveBeenCalledWith("alerts"));
+      await flushPromises();
+      expect(setActive.mock.calls.filter(([key]) => key === "alerts")).toHaveLength(1);
+      expect(setActive).toHaveBeenLastCalledWith("alerts");
+      expect(toast).not.toHaveBeenCalled();
     });
   });
 

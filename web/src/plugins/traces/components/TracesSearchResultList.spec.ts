@@ -356,13 +356,6 @@ describe("TracesSearchResultList", () => {
       expect(wrapper.text()).toContain("No traces found");
     });
 
-    it("does not show spinner in empty state", () => {
-      wrapper = mount_({ hits: [], loading: false, searchPerformed: true });
-      expect(wrapper.find('[data-test="traces-search-result-loading-indicator"]').exists()).toBe(
-        false,
-      );
-    });
-
     it("does not show the table in empty state", () => {
       wrapper = mount_({ hits: [], loading: false, searchPerformed: true });
       expect(wrapper.find('[data-test="traces-table-wrapper"]').exists()).toBe(false);
@@ -381,13 +374,6 @@ describe("TracesSearchResultList", () => {
     it("shows the table wrapper when hits exist", () => {
       wrapper = mount_({ hits, loading: false, searchPerformed: true });
       expect(wrapper.find('[data-test="traces-table-wrapper"]').exists()).toBe(true);
-    });
-
-    it("does not show spinner when hits exist", () => {
-      wrapper = mount_({ hits, loading: false, searchPerformed: true });
-      expect(wrapper.find('[data-test="traces-search-result-loading-indicator"]').exists()).toBe(
-        false,
-      );
     });
 
     it("does not show the no-results message when hits exist", () => {

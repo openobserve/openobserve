@@ -2191,28 +2191,6 @@ describe("Dashboard Data Conversion Utils", () => {
       expect(errors).toContain("Add at least one field on First Column or Other Columns");
     });
 
-    it("should handle table chart for currentYLabel calculation", () => {
-      // Test to cover line 1096-1100 for table type currentYLabel calculation
-      const panelData = {
-        data: {
-          type: "table",
-          queries: [
-            {
-              fields: {
-                x: [],
-                y: [],
-              },
-            },
-          ],
-        },
-        layout: { currentQueryIndex: 0 },
-      };
-      const errors = [];
-      validatePanel(gt, panelData, errors, true, [], "dashboard", mockStore, checkTimestampAlias);
-      // Should use "Other Columns" as label - this is covered by the error message
-      expect(errors).toContain("Add at least one field on First Column or Other Columns");
-    });
-
     it("should handle validateDashboardJson with panel validation exception", () => {
       // Test to cover lines 1346-1353 - error handling in validateDashboardJson
       const dashboard = {

@@ -47,7 +47,7 @@ static CACHE: Lazy<RwLock<HashMap<String, Option<OrgStorageProvider>>>> =
 pub enum ProviderType {
     AwsCredentials,
     AwsRoleArn,
-    GcpCredentials,
+    GcpServiceAccount,
     AzureCredentials,
 }
 
@@ -61,12 +61,7 @@ impl ProviderType {
                 creds.secret_key = masked(&creds.secret_key);
                 serde_json::to_string(&creds)?
             }
-            Self::AwsRoleArn => data.to_string(),
-            Self::GcpCredentials => {
-                let mut creds: GcpCredentials = serde_json::from_str(data)?;
-                creds.access_key = masked(&creds.access_key);
-                serde_json::to_string(&creds)?
-            }
+            Self::AwsRoleArn | Self::GcpServiceAccount => data.to_string(),
             Self::AzureCredentials => {
                 let mut creds: AzureCredentials = serde_json::from_str(data)?;
                 creds.secret_key = masked(&creds.secret_key);
@@ -92,10 +87,10 @@ impl ProviderType {
                 keep_or_set(&mut old.external_id, new.external_id);
                 serde_json::to_string(&old)?
             }
-            Self::GcpCredentials => {
-                let mut old: GcpCredentials = serde_json::from_str(existing)?;
-                let new: GcpCredentials = serde_json::from_str(new)?;
-                keep_or_set(&mut old.access_key, new.access_key);
+            Self::GcpServiceAccount => {
+                let mut old: GcpServiceAccount = serde_json::from_str(existing)?;
+                let new: GcpServiceAccount = serde_json::from_str(new)?;
+                keep_or_set(&mut old.service_account_name, new.service_account_name);
                 serde_json::to_string(&old)?
             }
             Self::AzureCredentials => {
@@ -104,6 +99,24 @@ impl ProviderType {
                 keep_or_set(&mut old.secret_key, new.secret_key);
                 serde_json::to_string(&old)?
             }
+        })
+    }
+
+    /// `data` with surrounding whitespace removed from the fields a user types; GCP only for now.
+    pub fn trim(self, data: &str) -> Result<String, serde_json::Error> {
+        Ok(match self {
+            Self::GcpServiceAccount => {
+                let mut creds: GcpServiceAccount = serde_json::from_str(data)?;
+                for field in [
+                    &mut creds.bucket_name,
+                    &mut creds.project_name,
+                    &mut creds.service_account_name,
+                ] {
+                    *field = field.trim().to_string();
+                }
+                serde_json::to_string(&creds)?
+            }
+            Self::AwsCredentials | Self::AwsRoleArn | Self::AzureCredentials => data.to_string(),
         })
     }
 }
@@ -127,10 +140,10 @@ pub struct AwsCredentials {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub struct GcpCredentials {
+pub struct GcpServiceAccount {
     pub bucket_name: String,
-    pub server_url: String,
-    pub access_key: String,
+    pub project_name: String,
+    pub service_account_name: String,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -153,7 +166,7 @@ impl From<String> for ProviderType {
     fn from(value: String) -> Self {
         match value.as_str() {
             "AwsCredentials" => Self::AwsCredentials,
-            "GcpCredentials" => Self::GcpCredentials,
+            "GcpServiceAccount" => Self::GcpServiceAccount,
             "AzureCredentials" => Self::AzureCredentials,
             "AwsRoleArn" => Self::AwsRoleArn,
             _ => Self::AwsCredentials,
@@ -167,7 +180,7 @@ impl std::fmt::Display for ProviderType {
             Self::AwsCredentials => write!(f, "AwsCredentials"),
             Self::AwsRoleArn => write!(f, "AwsRoleArn"),
             Self::AzureCredentials => write!(f, "AzureCredentials"),
-            Self::GcpCredentials => write!(f, "GcpCredentials"),
+            Self::GcpServiceAccount => write!(f, "GcpServiceAccount"),
         }
     }
 }
@@ -421,11 +434,6 @@ mod tests {
         assert!(!leaks(&redacted, ACCESS), "{redacted}");
         assert!(!leaks(&redacted, SECRET), "{redacted}");
         assert!(redacted.contains(MASK));
-        let gcp = serde_json::json!({"bucket_name": "b", "server_url": "", "access_key": SECRET});
-        let redacted = ProviderType::GcpCredentials
-            .redact(&gcp.to_string())
-            .unwrap();
-        assert!(!leaks(&redacted, SECRET), "{redacted}");
         let azure = serde_json::json!({
             "bucket_name": "b", "server_url": "", "storage_account": "acct", "secret_key": SECRET,
         });
@@ -434,6 +442,27 @@ mod tests {
             .unwrap();
         assert!(!leaks(&redacted, SECRET), "{redacted}");
         assert!(redacted.contains("acct"));
+    }
+
+    #[test]
+    fn gcp_fields_are_trimmed_and_other_providers_left_as_sent() {
+        let gcp = serde_json::json!({
+            "bucket_name": " b ", "project_name": "\tp\n", "service_account_name": " sa@p.iam ",
+        });
+        let trimmed = ProviderType::GcpServiceAccount
+            .trim(&gcp.to_string())
+            .unwrap();
+        let trimmed: GcpServiceAccount = serde_json::from_str(&trimmed).unwrap();
+        assert_eq!(
+            (
+                trimmed.bucket_name.as_str(),
+                trimmed.project_name.as_str(),
+                trimmed.service_account_name.as_str()
+            ),
+            ("b", "p", "sa@p.iam")
+        );
+        let data = aws(" AKIA ", SECRET);
+        assert_eq!(ProviderType::AwsCredentials.trim(&data).unwrap(), data);
     }
 
     #[test]

@@ -33,6 +33,9 @@ import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 /** A `(` opening a nested SELECT — subquery, derived table, or CTE body. */
 const SUBQUERY = /\(\s*SELECT\b/i;
 
+/** Swapping this SELECT list would leave a GROUP BY without its columns, or change which rows come back. */
+const GROUPED_OR_DISTINCT = /\bGROUP\s+BY\b|\bSELECT\s+DISTINCT\b/i;
+
 /** The table right after a FROM: a quoted identifier (group 1, `""` escaped) or a bare name (group 2). */
 const FROM_TABLE = /\s*(?:"((?:[^"]|"")*)"|([^\s,;()]+))/;
 
@@ -122,14 +125,14 @@ const tableAfter = (query: string, at: number): string => {
 
 /**
  * Replace each top-level projection with `fieldList`, or with `fieldList(table)` for the table its
- * FROM names, unless the query nests a SELECT — in which case the query is returned unchanged.
+ * FROM names. A query that nests a SELECT, groups, or computes a column is returned unchanged.
  */
 export const replaceSelectFieldList = (
   query: string,
   fieldList: string | ((table: string) => string),
 ): string => {
   const masked = maskLiteralsAndComments(query);
-  if (SUBQUERY.test(masked)) return query;
+  if (SUBQUERY.test(masked) || GROUPED_OR_DISTINCT.test(masked)) return query;
 
   // Matched against the mask but spliced into the original, so a projection is
   // replaced with the real text around it left byte-for-byte intact.
@@ -139,6 +142,7 @@ export const replaceSelectFieldList = (
   let match: RegExpExecArray | null = pattern.exec(masked);
 
   while (match !== null) {
+    if (match[0].includes("(")) return query;
     const end = match.index + match[0].length;
     const list = typeof fieldList === "string" ? fieldList : fieldList(tableAfter(query, end));
     rewritten += query.slice(cursor, match.index) + `SELECT ${list} FROM`;

@@ -670,11 +670,7 @@ pub async fn authentication(
     let native_login_enabled = true;
 
     if !native_login_enabled {
-        return Response::builder()
-            .status(StatusCode::FORBIDDEN)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from("\"Not Supported\""))
-            .unwrap();
+        return native_login_off();
     }
 
     // Until decoding the token or body, we can not know the user_email
@@ -812,6 +808,10 @@ pub async fn authentication(
     }
 }
 
+fn native_login_off() -> Response {
+    (StatusCode::FORBIDDEN, axum::Json("Not Supported")).into_response()
+}
+
 pub async fn get_auth(
     headers: http::HeaderMap,
     #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
@@ -821,6 +821,10 @@ pub async fn get_auth(
     {
         use o2_dex::service::auth::get_user_from_token;
         use openobserve_api_common::auth::validator::{ID_TOKEN_HEADER, validate_user};
+
+        if !get_dex_config().native_login_enabled {
+            return native_login_off();
+        }
 
         let mut resp = SignInResponse::default();
         let expires_in = 300;
@@ -874,6 +878,15 @@ pub async fn get_auth(
             return unauthorized_error(resp);
         };
         audit_message.user_email = name.clone();
+        if get_dex_config().root_only_login && !db::user::is_root_user(&name) {
+            audit_login_failure(
+                audit_message,
+                LoginFailure::LoginPolicyDenied,
+                StatusCode::UNAUTHORIZED,
+            )
+            .await;
+            return unauthorized_error(resp);
+        }
         let validated = match validate_user(&name, &password).await {
             Ok(v) if v.is_valid => Ok(v.user_email),
             Err(AuthError::Locked { .. }) => Err(LoginFailure::AccountLocked),

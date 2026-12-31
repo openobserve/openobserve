@@ -458,6 +458,15 @@ test.describe('RUM Product Analytics schema-state regressions', () => {
       }
     });
 
+    test('titles the RUM onboarding page with its only h1', {
+      tag: [...tags('@P2'), '@bug-16147'],
+    }, async ({ page }) => {
+      const pm = new PageManager(page);
+      await pm.rumSessionsPage.gotoSessionsList({ org: state.org });
+      await expect(pm.rumPage.onboardingHeading()).toBeVisible({ timeout: 30000 });
+      await expect(pm.rumPage.pageHeadings()).toHaveCount(1);
+    });
+
     test('sends no Trends query while no app is known (ENT#3262)', {
       tag: [...tags('@P1'), '@bug-3262'],
     }, async ({ page }) => {

@@ -575,4 +575,15 @@ describe("OEmptyState", () => {
     expect(wrapper.classes()).toContain("min-h-0");
     expect(wrapper.classes()).toContain("py-4");
   });
+
+  describe("headingTag prop", () => {
+    it("renders the title as an h2 by default and as an h1 on request", () => {
+      wrapper = buildWrapper({ title: "Nothing here" });
+      expect(wrapper.find("h2").text()).toBe("Nothing here");
+      wrapper.unmount();
+      wrapper = buildWrapper({ title: "Nothing here", headingTag: "h1" });
+      expect(wrapper.find("h1").text()).toBe("Nothing here");
+      expect(wrapper.find("h2").exists()).toBe(false);
+    });
+  });
 });

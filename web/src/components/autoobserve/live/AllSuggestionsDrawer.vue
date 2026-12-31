@@ -103,11 +103,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @pagination-change="(p) => (page = p.page)"
       >
         <template #cell-headline="{ row }">
-          <div class="py-1.5" :data-test="`autoobserve2-suggestions-row-${row.id}`">
-            <span class="text-text-heading block text-pretty">{{ row.headline }}</span>
+          <div class="py-1.5 max-md:min-w-46" :data-test="`autoobserve2-suggestions-row-${row.id}`">
+            <span class="text-text-heading block text-pretty wrap-anywhere">{{
+              row.headline
+            }}</span>
             <span
               v-if="row.note"
-              class="text-text-secondary mt-0.5 block text-xs leading-snug text-pretty"
+              class="text-text-secondary mt-0.5 block text-xs leading-snug text-pretty wrap-anywhere"
               :data-test="`autoobserve2-suggestions-note-${row.id}`"
               >{{ row.note }}</span
             >
@@ -126,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="row.insight.cta"
             variant="outline"
             size="xs"
-            class="max-w-full"
+            class="h-auto max-w-full py-1 text-left whitespace-normal"
             :title="row.insight.cta.label"
             :loading="pendingId === row.id"
             :data-test="`autoobserve2-suggestions-next-${row.id}`"
@@ -212,6 +214,9 @@ import AlertCalibrationDismissDialog from "@/components/alert_calibration/AlertC
 import LiveNoticeState from "./LiveNoticeState.vue";
 import LiveRefreshFailed from "./LiveRefreshFailed.vue";
 import { suggestionKindLabel, toSuggestionRows, type SuggestionRow } from "./liveAdapter";
+import { servicesListQuery } from "@/services/service_streams.queries";
+import config from "@/aws-exports";
+import { serviceFieldsOf } from "../insight/bulk/bulkTargets";
 import { DRAWER_PAGE, liveLoadText, liveNotice } from "./liveCopy";
 import {
   keepSameOrg,
@@ -282,6 +287,11 @@ const coverage = useQuery(() => ({
   ...autoobserveCoverageQuery(org.value, "strict"),
   enabled: props.open && !!org.value,
 }));
+// The cards read the Home probes' counts, which filter on each service's own name field.
+const services = useQuery(() => ({
+  ...servicesListQuery(org.value),
+  enabled: props.open && !!org.value && config.isEnterprise === "true",
+}));
 
 const state = useKeptFailure(
   () => stateOf(query, refetch),
@@ -296,6 +306,8 @@ const notice = computed(() =>
 const rows = computed<SuggestionRow[]>(() =>
   toSuggestionRows(t, zone.value, query.data.value?.suggestions ?? [], Date.now(), {
     rows: coverage.data.value?.rows,
+    quality: coverage.data.value?.quality,
+    serviceFields: serviceFieldsOf(services.data.value ?? []),
   }),
 );
 const clampTotal = ref<number | null>(null);
@@ -401,6 +413,6 @@ const columns = computed<OTableColumnDef<SuggestionRow>[]>(() => [
     size: 150,
   },
   { id: "kind", header: t("autoobserveLive.suggestions.columns.kind"), size: 150 },
-  { id: "next", header: t("insight.labels.nextStep"), size: 190 },
+  { id: "next", header: t("insight.labels.nextStep"), size: 220 },
 ]);
 </script>

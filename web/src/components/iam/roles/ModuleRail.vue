@@ -18,24 +18,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <nav
     data-test="edit-role-module-rail"
-    class="bg-surface-panel border-border-default flex h-full min-h-0 w-60 shrink-0 flex-col border-e"
+    class="bg-surface-panel border-border-default flex h-full min-h-0 w-60 shrink-0 flex-col border-e @max-3xl/page:h-2/5 @max-3xl/page:min-h-48 @max-3xl/page:w-full @max-3xl/page:border-e-0 @max-3xl/page:border-b"
     :aria-label="t('iam.editRole.modulesTitle')"
   >
-    <div class="ps-page-edge flex shrink-0 items-center gap-1.5 pe-1.5 pt-3 pb-1">
+    <div
+      class="ps-page-edge flex shrink-0 items-center gap-1.5 pe-1.5 pt-3 pb-1 @max-3xl/page:hidden"
+    >
       <span class="text-text-heading min-w-0 flex-1 truncate text-sm font-semibold">
         {{ t("iam.editRole.modulesTitle") }}
       </span>
     </div>
 
-    <div class="flex shrink-0 flex-col gap-1.5 px-1 pt-1 pb-1">
+    <div
+      class="flex shrink-0 flex-col gap-1.5 px-1 pt-1 pb-1 @max-3xl/page:flex-row @max-3xl/page:items-center"
+    >
       <OSearchInput
         v-model="query"
         clearable
-        class="w-full"
+        class="w-full min-w-0 @max-3xl/page:flex-1"
         :placeholder="t('iam.editRole.filterModulesTasks')"
         data-test="edit-role-module-rail-search"
       />
-      <OToggleGroup v-model="scope" class="w-full">
+      <OToggleGroup v-model="scope" class="w-full @max-3xl/page:w-auto @max-3xl/page:shrink-0">
         <OToggleGroupItem
           value="all"
           size="sm"
@@ -77,10 +81,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <template v-for="group in visibleGroups" :key="group.id">
           <!-- Header behaviour mirrors GroupedFieldList (logs/traces IndexList): click to fold, chevron shows state. -->
+          <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- the toggle button inside raises this click from the keyboard; the header click is a mouse shortcut -->
           <div
             class="text-text-secondary bg-surface-subtle rounded-default hover:text-text-heading mt-3 flex items-center justify-between py-1 ps-1.5 pe-0.5 text-xs font-semibold transition-colors select-none"
             :class="term ? 'cursor-default' : 'cursor-pointer'"
-            :aria-expanded="isExpanded(group.id)"
             :data-test="`edit-role-module-rail-group-${group.id}`"
             @click="toggleGroup(group.id)"
           >
@@ -91,6 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost"
               size="icon-xs"
               class="shrink-0"
+              :aria-expanded="isExpanded(group.id)"
               :aria-label="
                 isExpanded(group.id)
                   ? t('iam.editRole.collapseModuleGroup')

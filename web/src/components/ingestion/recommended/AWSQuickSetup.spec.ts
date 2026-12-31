@@ -170,11 +170,6 @@ describe("AWSQuickSetup.vue", () => {
     });
 
   describe("Component Rendering", () => {
-    it("should mount without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should unmount without errors", () => {
       wrapper = createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();
@@ -252,6 +247,17 @@ describe("AWSQuickSetup.vue", () => {
       wrapper = createWrapper();
       expect((wrapper.vm as any).showServices).toBe(false);
     });
+
+    it.each(["keydown.enter", "keydown.space", "click"])(
+      "toggles services on %s",
+      async (event) => {
+        wrapper = createWrapper();
+        const title = wrapper.get('[role="button"][aria-expanded]');
+        await title.trigger(event);
+        expect((wrapper.vm as any).showServices).toBe(true);
+        expect(title.attributes("aria-expanded")).toBe("true");
+      },
+    );
   });
 
   describe("StackSets Mode", () => {

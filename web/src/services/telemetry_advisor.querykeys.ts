@@ -16,7 +16,6 @@
 import { orgKey } from "@/composables/query/keys";
 
 export const telemetryAdvisorKeys = {
-  all: (org: string) => orgKey(org, "telemetryAdvisor"),
   config: (org: string) => orgKey(org, "telemetryAdvisor", "config"),
   /** Everything a run or an ignore changes: every read but the config. */
   results: (org: string) => orgKey(org, "telemetryAdvisor", "results"),

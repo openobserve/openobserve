@@ -141,11 +141,6 @@ describe("useIngestion Composable Comprehensive Coverage", () => {
       expect(result.databaseContent).toContain("stream-name: default");
     });
 
-    it("should include organization identifier in database content", () => {
-      const result = useIngestion();
-      expect(result.databaseContent).toContain("test_org_123");
-    });
-
     it("should include endpoint URL in database content", () => {
       const result = useIngestion();
       expect(result.databaseContent).toContain("http://localhost:5080/api/test_org_123/");

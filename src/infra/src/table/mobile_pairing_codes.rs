@@ -23,7 +23,7 @@ use config::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, TransactionTrait, sea_query::Expr,
+    QueryFilter, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 
 use super::entity::mobile_pairing_codes::{self, Column, Entity};
@@ -205,6 +205,22 @@ async fn burn_in<C: ConnectionTrait>(conn: &C, id: &str, now: i64) -> Result<boo
     Ok(burned == 1)
 }
 
+/// Burns every code of `user_email` no phone has picked up, approved ones too. [strong]
+pub(crate) async fn burn_unspent_for_user_in<C: ConnectionTrait>(
+    conn: &C,
+    user_email: &str,
+    now: i64,
+) -> Result<u64, sea_orm::DbErr> {
+    Ok(Entity::update_many()
+        .col_expr(Column::BurnedAt, Expr::value(Some(now)))
+        .filter(Column::UserEmail.eq(user_email.to_lowercase()))
+        .filter(Column::SpentAt.is_null())
+        .filter(Column::BurnedAt.is_null())
+        .exec(conn)
+        .await?
+        .rows_affected)
+}
+
 async fn spend_into_session_in<C: TransactionTrait>(
     db: &C,
     code_id: &str,
@@ -212,7 +228,9 @@ async fn spend_into_session_in<C: TransactionTrait>(
     now: i64,
 ) -> Result<Option<String>, errors::Error> {
     let txn = db.begin().await?;
+    // The code's row first, as a password change takes them, so the two cannot deadlock.
     let earlier = Entity::find_by_id(code_id)
+        .lock_exclusive()
         .one(&txn)
         .await?
         .and_then(|code| code.spent_by_session);

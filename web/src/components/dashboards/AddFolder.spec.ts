@@ -101,12 +101,6 @@ describe("AddFolder", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = createWrapper();
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render name input field", () => {
     const wrapper = createWrapper();
 

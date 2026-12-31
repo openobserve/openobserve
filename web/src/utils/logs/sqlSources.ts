@@ -28,6 +28,7 @@ export interface SqlSources {
 interface Walk {
   out: Set<string>;
   truncated: boolean;
+  streamType?: string;
 }
 
 const MAX_DEPTH = 200;
@@ -78,7 +79,11 @@ function collect(node: unknown, scope: ReadonlySet<string>, walk: Walk, depth: n
   const inner = Array.isArray(node.with) ? collectCtes(node.with, scope, walk, depth) : scope;
   if (node.type === "select" && Array.isArray(node.from)) {
     for (const item of node.from) {
-      if (isObject(item) && typeof item.table === "string" && !inner.has(item.table)) {
+      if (!isObject(item)) continue;
+      // With a stream type given, another type's or an enrichment table is not one of its streams.
+      const schema = item.db ?? item.schema;
+      if (walk.streamType && schema && String(schema).toLowerCase() !== walk.streamType) continue;
+      if (typeof item.table === "string" && !inner.has(item.table)) {
         walk.out.add(item.table);
       }
     }
@@ -101,8 +106,8 @@ function parseableText(text: string): string | null {
   return lexicalParenDepth(stripped) <= SQL_PARSE_MAX_DEPTH ? stripped : null;
 }
 
-export function sqlSourcesFromAst(ast: unknown): SqlSources {
-  const walk: Walk = { out: new Set<string>(), truncated: false };
+export function sqlSourcesFromAst(ast: unknown, streamType?: string): SqlSources {
+  const walk: Walk = { out: new Set<string>(), truncated: false, streamType };
   collect(ast, new Set<string>(), walk, 0);
   const sources = [...walk.out];
   return { sources, resolved: sources.length > 0 && !walk.truncated };

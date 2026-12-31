@@ -18,6 +18,11 @@ use config::meta::stream::StreamType;
 pub mod delete;
 pub mod rows;
 
+/// How long after a window ends its rows may be cached; rows ingested later can be missing.
+pub fn settle_micros() -> i64 {
+    config::utils::time::second_micros(config::get_config().limit.cache_delay_secs)
+}
+
 pub fn is_time_range_cacheable(stream_type: StreamType) -> bool {
     // Enrichment tables ignore the time range, so a cached result or aggregate plus its delta
     // repeats rows; neither the result cache nor the aggregation cache may read one.

@@ -167,10 +167,6 @@ describe("SearchHistory Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("mounts successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("initializes with correct default state", () => {
       expect(wrapper.vm.wrapText).toBe(true);
       expect(wrapper.vm.dataToBeLoaded).toEqual([]);
@@ -227,6 +223,15 @@ describe("SearchHistory Component", () => {
       await flushPromises();
       await new Promise((resolve) => setTimeout(resolve, 150)); // Wait for async operations
       expect(wrapper.vm.isLoading).toBe(false);
+    });
+  });
+
+  describe("Organization", () => {
+    it("loads the selected org's history while the URL still names the previous org", async () => {
+      mockStore.state.selectedOrganization = { identifier: "new-org" };
+      searchService.get_history.mockClear();
+      await wrapper.vm.fetchSearchHistory();
+      expect(searchService.get_history.mock.calls.map(([org]) => org)).toEqual(["new-org"]);
     });
   });
 

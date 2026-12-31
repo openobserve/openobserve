@@ -19,7 +19,6 @@ import type {
   SegmentedBarVariant,
 } from "@/lib/data/SegmentedBar/OSegmentedBar.types";
 import type {
-  OrgOverview,
   OverviewAlertLevel,
   OverviewAlertsData,
   OverviewFiringAlert,

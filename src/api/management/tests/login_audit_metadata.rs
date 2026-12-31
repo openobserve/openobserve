@@ -195,6 +195,59 @@ async fn initialize(directory: &Path) {
     .await;
 }
 
+/// `GET /auth/login` obeys the switches the POST obeys, whether or not the password is right.
+async fn assert_get_login_obeys_the_switches(server: &LoginServer) {
+    let email = "switches@example.com";
+    let salt = "switches-salt";
+    let user = DBUser {
+        email: email.to_string(),
+        first_name: String::new(),
+        last_name: String::new(),
+        password: get_hash(PASSWORD, salt),
+        salt: salt.to_string(),
+        organizations: Vec::new(),
+        is_external: false,
+        password_ext: Some("existing-derived-hash".to_string()),
+    };
+    infra::table::users::add((&user).into()).await.unwrap();
+    let (forbidden, denied) = (StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED);
+    // (native login on, root only, right password, wrong password)
+    for (native_on, root_only, right, wrong) in [
+        ("true", "false", StatusCode::FOUND, denied),
+        ("false", "false", forbidden, forbidden),
+        ("true", "true", denied, denied),
+    ] {
+        // SAFETY: this binary has one test, so nothing else reads the environment.
+        unsafe {
+            std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", native_on);
+            std::env::set_var("O2_DEX_ROOT_ONLY_LOGIN", root_only);
+        }
+        o2_dex::config::refresh_config().unwrap();
+        for (password, want) in [("Wrong-password#123", wrong), (PASSWORD, right)] {
+            let response = server
+                .client
+                .get(format!("{}/auth/login", server.url))
+                .basic_auth(email, Some(password))
+                .send()
+                .await
+                .unwrap();
+            let case = format!("native login {native_on}, root only {root_only}, {password}");
+            assert_eq!(response.status(), want, "{case}");
+            assert_eq!(
+                response.headers().contains_key("set-cookie"),
+                want == StatusCode::FOUND,
+                "{case}"
+            );
+        }
+    }
+    let url = format!("{}/auth/login", server.url);
+    let request = server.client.get(url).basic_auth(email, Some(PASSWORD));
+    audit::flush().await;
+    let row = audit_of(request, denied).await;
+    assert_eq!(row["error_msg"], "login_policy_denied");
+    assert_eq!(row["user_email"], email);
+}
+
 #[tokio::test]
 async fn login_attempts_retain_request_metadata_and_do_not_panic_on_headers() {
     let directory = TestDirectory::new();
@@ -315,5 +368,6 @@ async fn login_attempts_retain_request_metadata_and_do_not_panic_on_headers() {
     .await;
     assert!(row.get("login_ip").is_none());
     assert!(row.get("user_agent").is_none());
+    assert_get_login_obeys_the_switches(&server).await;
     drop((server, proxied, no_ip));
 }

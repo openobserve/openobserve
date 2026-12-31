@@ -508,7 +508,7 @@ describe("DashboardMetricsExplorer", () => {
     await row().find(".dld-expand-btn").trigger("click");
     expect(wrapper.find("[data-test='metrics-explorer-detail']").exists()).toBe(false);
     expect(wrapper.vm.expanded.has(0)).toBe(true);
-    await row().trigger("click");
+    await row().find(".dld-result-row").trigger("click");
     await new Promise((r) => setTimeout(r, 300));
     await flushPromises();
     expect(wrapper.find("[data-test='metrics-explorer-detail']").exists()).toBe(true);
@@ -519,7 +519,7 @@ describe("DashboardMetricsExplorer", () => {
     await flushPromises();
     const rows = wrapper.findAllComponents(ExplorerResultRow);
     expect(rows).toHaveLength(2);
-    expect(rows[0].classes()).toEqual(
+    expect(rows[0].find(".dld-result-row").classes()).toEqual(
       expect.arrayContaining(["dld-result-row", "py-1", "px-2", "gap-2", "border-b"]),
     );
     expect(rows[0].find(".dld-expand-btn").exists()).toBe(true);

@@ -909,6 +909,22 @@ pub async fn count_forks_with<C: ConnectionTrait>(
         .map_err(db_err)
 }
 
+/// Chats started since `since`, across orgs, without `except_agent_types` and without chats made
+/// from another one: imports, branches and forks.
+pub async fn count_started_since(
+    db: &sea_orm::DatabaseConnection,
+    since: i64,
+    except_agent_types: &[&str],
+) -> Result<u64, sea_orm::DbErr> {
+    let started = Condition::all()
+        .add(Column::CreatedAt.gte(since))
+        .add(Column::AgentType.is_not_in(except_agent_types.iter().copied()))
+        .add(Column::ImportClientId.is_null())
+        .add(Column::BranchedFrom.is_null())
+        .add(Column::ForkedFromShare.is_null());
+    super::count_rows::<Entity>(db, started).await
+}
+
 /// The rows of `session_ids` in `org_id` that exist, in no particular order.
 pub async fn get_many(org_id: &str, session_ids: &[String]) -> Result<Vec<Model>, errors::Error> {
     get_many_with(get_orm_client_ro().await, org_id, session_ids).await
@@ -3536,5 +3552,52 @@ mod tests {
             assert_eq!(asked().await, vec!["4".to_string()], "a fenced batch");
             assert_eq!(version(&db, ALICE).await, before + 1);
         }
+    }
+
+    #[tokio::test]
+    async fn started_chats_leave_out_system_agents_and_chats_made_from_another() {
+        let db = db().await;
+        let first = chat(&db, "first", ALICE, 100).await;
+        let row = |id: &str| Model {
+            session_id: id.into(),
+            ..first.clone()
+        };
+        for row in [
+            Model {
+                status: STATUS_DELETED.into(),
+                ..row("deleted")
+            },
+            Model {
+                created_at: 99,
+                ..row("early")
+            },
+            Model {
+                agent_type: "sre-rca".into(),
+                ..row("rca")
+            },
+            Model {
+                agent_type: "autoresolve".into(),
+                ..row("run")
+            },
+            Model {
+                import_client_id: Some("c1".into()),
+                ..row("import")
+            },
+            Model {
+                branched_from: Some("{}".into()),
+                ..row("branch")
+            },
+            Model {
+                forked_from_share: Some("share-1".into()),
+                ..row("fork")
+            },
+        ] {
+            Entity::insert(ActiveModel::from(row))
+                .exec_without_returning(&db)
+                .await
+                .unwrap();
+        }
+        let started = count_started_since(&db, 100, &["sre-rca", "autoresolve"]).await;
+        assert_eq!(started.unwrap(), 2);
     }
 }

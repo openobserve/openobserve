@@ -22,13 +22,13 @@ use axum::{
 };
 use config::{
     meta::{
-        search::Request as SearchRequest, self_reporting::usage::TRIGGERS_STREAM,
+        search::Request as SearchRequest, self_reporting::usage::SIEM_TRIGGERS_STREAM,
         stream::StreamType,
     },
     utils::sql::quote_like_pattern,
 };
 use o2_enterprise::enterprise::security::sigma::{
-    self, ApplicableRule, CatalogRule,
+    self, ApplicableRule, CatalogRule, MitreCoverage,
     attack::{MatrixDetection, matrix_detection},
     catalog::{self, SourceLogsource},
     compile::{CompiledSigma, UnseenField},
@@ -267,6 +267,24 @@ pub async fn compile(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/{org_id}/security/mitre/coverage",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "GetMitreCoverage",
+    summary = "ATT&CK coverage of the catalog and the org's detections",
+    description = "The ATT&CK Enterprise matrix with the shipped Sigma rules (correlations included) and the org's SIEM detections placed on it, and the coverage summary; firing counts are not included",
+    security(("Authorization" = [])),
+    params(("org_id" = String, Path, description = "Organization name")),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = MitreCoverage),
+        (status = 403, description = "Forbidden", content_type = "application/json"),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "security", "description": "MITRE ATT&CK coverage: which tactics and techniques the shipped Sigma rules and the org's SIEM detections cover, with a summary"}))
+    ),
+)]
 pub async fn get_mitre_coverage(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -470,15 +488,16 @@ async fn guard_schema_read(
         .map_err(|denied| stream_access_forbidden(org_id, &denied))
 }
 
-/// The trigger row of this firing, the one claimed nearest its time within
-/// [`FIRING_TOLERANCE_US`]; `None` when the triggers stream is unreadable or holds no such row.
+/// The run row of this firing, the one claimed nearest its time within
+/// [`FIRING_TOLERANCE_US`]; `None` when the SIEM run stream is unreadable or holds no such row.
 async fn stored_firing(
     org_id: &str,
     user_id: &str,
     alert_id: &str,
     firing_time: i64,
 ) -> Result<Option<StoredFiring>, AuthzUnavailable> {
-    let Ok(schema) = infra::schema::get(org_id, TRIGGERS_STREAM, StreamType::Logs).await else {
+    let Ok(schema) = infra::schema::get(org_id, SIEM_TRIGGERS_STREAM, StreamType::Logs).await
+    else {
         return Ok(None);
     };
     let optional: String = ["siem_groups", "status", "time_in_queue_ms"]
@@ -488,12 +507,12 @@ async fn stored_firing(
         .collect();
     let pattern = quote_like_pattern("%", alert_id, "%");
     let sql = format!(
-        "SELECT _timestamp, start_time, end_time{optional} FROM \"{TRIGGERS_STREAM}\" WHERE key LIKE {pattern}"
+        "SELECT _timestamp, start_time, end_time{optional} FROM \"{SIEM_TRIGGERS_STREAM}\" WHERE key LIKE {pattern}"
     );
     let rows = try_search_rows(
         org_id,
         user_id,
-        TRIGGERS_STREAM,
+        SIEM_TRIGGERS_STREAM,
         sql,
         firing_time - FIRING_TOLERANCE_US,
         firing_time + MAX_QUEUE_US + 1,

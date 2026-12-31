@@ -58,6 +58,15 @@ const byTest = (wrapper: ReturnType<typeof mountCard>, id: string) =>
   wrapper.find(`[data-test="${id}"]`);
 
 describe("ExemplarCard", () => {
+  it("stays open while focus is inside and closes once it leaves", async () => {
+    const wrapper = mountCard();
+    const card = byTest(wrapper, "dashboard-panel-exemplar-tooltip");
+    await card.trigger("focusin");
+    expect(wrapper.emitted("enter")).toHaveLength(1);
+    await card.trigger("focusout");
+    expect(wrapper.emitted("leave")).toHaveLength(1);
+  });
+
   it("formats the value with the panel unit and decimals", () => {
     const text = byTest(mountCard(), "dashboard-panel-exemplar-value").text();
     expect(text).toContain("0.123");

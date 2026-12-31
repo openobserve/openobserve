@@ -80,7 +80,13 @@
               tabindex="0"
               data-test="dashboards-public-dashboard-updated"
             >
-              <i18n-t keypath="dashboard.publicDashboard.lastUpdatedAgo" tag="span" scope="global">
+              <span v-if="isMobile" class="text-text-body tabular-nums">{{ updatedAge }}</span>
+              <i18n-t
+                v-else
+                keypath="dashboard.publicDashboard.lastUpdatedAgo"
+                tag="span"
+                scope="global"
+              >
                 <template #time>
                   <span class="text-text-body tabular-nums">{{ updatedAge }}</span>
                 </template>
@@ -242,6 +248,7 @@ import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import ThemeSwitcher from "@/components/ThemeSwitcher.vue";
 import { CUSTOM_VALUE, SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import publicDashboardsService from "@/services/public_dashboards";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { formatInTimeZone } from "date-fns-tz";
 import { durationFormatter } from "@/utils/formatters";
 import type { PublicLinkRange } from "@/services/public_dashboards_admin";
@@ -319,6 +326,7 @@ const route = useRoute();
 const router = useRouter();
 const store = useStore();
 const { t } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const slug = String(route.params.slug || "");
 
 // A shared or reloaded link reopens on its range and tab; an unknown value falls back once the config loads.

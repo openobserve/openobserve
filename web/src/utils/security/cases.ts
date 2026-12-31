@@ -55,6 +55,9 @@ export type CaseVerdict = (typeof CASE_VERDICTS)[number];
 /** The account the server closes cases as when no person did. */
 export const SYSTEM_USER = "system@openobserve.ai";
 
+/** Closed cases with a verdict a detection needs before its false-positive rate is shown. */
+export const MIN_FP_SAMPLE = 5;
+
 export interface IncidentEventRaw {
   timestamp: number;
   type?: string;
@@ -473,6 +476,17 @@ export function activitySpan(c: {
   const first = Number(c.first_alert_at) || 0;
   const last = Number(c.last_alert_at) || 0;
   return first && last > first ? last - first : null;
+}
+
+/** A detection's false-positive rate, or `null` when too few of its cases were closed to tell. */
+export function fpRateOf(v: { fp: number; total: number } | null | undefined): number | null {
+  if (!v || v.total < MIN_FP_SAMPLE) return null;
+  return v.fp / v.total;
+}
+
+/** Sorts shown rates by value, then detections with too few verdicts, then those with none. */
+export function fpRateSortValue(v: { fp: number; total: number } | null | undefined): number {
+  return fpRateOf(v) ?? (v?.total ? -1 : -2);
 }
 
 /** How long the case stayed open before it was closed, in microseconds. */

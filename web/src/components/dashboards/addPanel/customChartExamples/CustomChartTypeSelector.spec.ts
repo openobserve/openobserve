@@ -79,10 +79,6 @@ describe("CustomChartTypeSelector", () => {
 
   // ── rendering ──────────────────────────────────────────────────────────────
 
-  it("mounts without errors", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders chart category sections", () => {
     const categories = wrapper.findAll('[data-test="chart-category-section"]');
     expect(categories.length).toBeGreaterThan(0);
@@ -126,14 +122,6 @@ describe("CustomChartTypeSelector", () => {
     const chart = { label: "Basic Line Chart", value: "line-simple", asset: "" };
     wrapper.vm.selectChart(chart);
     await flushPromises();
-    expect(wrapper.vm.confirmChartSelectionDialog).toBe(true);
-  });
-
-  it("opens confirm dialog when selectChart is called (dialog flag is true)", async () => {
-    const chart = { label: "Basic Line Chart", value: "line-simple", asset: "" };
-    wrapper.vm.selectChart(chart);
-    await flushPromises();
-    // dialog opens — confirmChartSelectionDialog becomes true
     expect(wrapper.vm.confirmChartSelectionDialog).toBe(true);
   });
 

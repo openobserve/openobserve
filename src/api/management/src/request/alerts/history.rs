@@ -24,12 +24,14 @@ use chrono::{Duration, Utc};
 use config::{
     meta::{
         search::Request as SearchRequest,
-        self_reporting::usage::{TRIGGERS_STREAM, TriggerDataType, normalize_outcome},
+        self_reporting::usage::{
+            SIEM_TRIGGERS_STREAM, TRIGGERS_STREAM, TriggerDataType, normalize_outcome,
+        },
         stream::StreamType,
     },
     utils::{
         sql::{quote_like_pattern, quote_sql_string},
-        time::now_micros,
+        time::{now_micros, validate_time_range},
     },
 };
 use openobserve_api_common::extractors::Headers;
@@ -53,9 +55,6 @@ use crate::common::{
 const MAX_ALERT_IDS: usize = 500;
 /// Longer id lists become one regex, since each leading-wildcard LIKE is a separate scan.
 const LIKE_PREDICATE_MAX_IDS: usize = 20;
-
-/// Latest accepted end time (9999-12-31); search adds offsets to it and overflows near `i64::MAX`.
-const MAX_END_TIME_MICROS: i64 = 253_402_300_799_999_999;
 
 /// Read after [HISTORY_COLUMNS], each only once the stream has it.
 const ALERT_HISTORY_COLUMNS: [&str; 19] = [
@@ -97,7 +96,7 @@ pub struct AlertHistoryQuery {
     pub alert_ids: Option<String>,
     /// Comma-separated run outcomes (`firing`, `normal`, `error`, ...), legacy values included.
     pub outcome: Option<String>,
-    /// Only the org's SIEM detections, resolved server-side (ignored when ids are given).
+    /// SIEM detection runs, from their own stream, instead of the ordinary run history.
     #[cfg(feature = "enterprise")]
     pub siem: Option<bool>,
     /// Filter by anomaly detection config ID (mutually exclusive with alert_id).
@@ -227,7 +226,7 @@ pub struct AlertHistoryResponse {
         ("alert_id" = Option<String>, Query, description = "Filter by specific alert id"),
         ("alert_ids" = Option<String>, Query, description = "Comma-separated alert ids to include, at most 500; ignored when alert_id is set"),
         ("outcome" = Option<String>, Query, description = "Comma-separated outcomes to include: firing, normal, error, skipped, succeeded, notify_failed"),
-        ("siem" = Option<bool>, Query, description = "Only SIEM detections, resolved by the server; ignored when alert_id or alert_ids is set"),
+        ("siem" = Option<bool>, Query, description = "Read SIEM detection runs, which need the Security read permission, instead of the ordinary run history; alert_id and alert_ids filter them too"),
         ("anomaly_id" = Option<String>, Query, description = "Return history for this anomaly detection config"),
         ("start_time" = Option<i64>, Query, description = "Start time in Unix timestamp microseconds"),
         ("end_time" = Option<i64>, Query, description = "End time in Unix timestamp microseconds"),
@@ -264,10 +263,17 @@ pub async fn get_alert_history(
         .start_time
         .unwrap_or_else(|| (Utc::now() - Duration::try_days(7).unwrap()).timestamp_micros());
 
-    // Check the max query range allowed on the triggers stream
-    if let Some(settings) =
-        infra::schema::get_settings(&org_id, TRIGGERS_STREAM, StreamType::Logs).await
-    {
+    #[cfg(feature = "enterprise")]
+    let siem = query.siem == Some(true);
+    #[cfg(not(feature = "enterprise"))]
+    let siem = false;
+    let runs = match run_stream(&org_id, &user_email.user_id, siem).await {
+        Ok(stream) => stream,
+        Err(response) => return response,
+    };
+
+    // Check the max query range allowed on the run stream
+    if let Some(settings) = infra::schema::get_settings(&org_id, runs, StreamType::Logs).await {
         let max_query_range = get_settings_max_query_range(
             settings.max_query_range,
             &org_id,
@@ -285,7 +291,7 @@ pub async fn get_alert_history(
     }
 
     // Validate time range
-    if let Err(msg) = validate_history_range(start_time, end_time) {
+    if let Err(msg) = validate_time_range(start_time, end_time) {
         return MetaHttpResponse::bad_request(msg);
     }
 
@@ -420,7 +426,7 @@ pub async fn get_alert_history(
             });
         }
 
-        let schema = match read_triggers_schema(&org_id).await {
+        let schema = match read_triggers_schema(&org_id, TRIGGERS_STREAM).await {
             Ok(schema) => schema,
             Err(response) => return response,
         };
@@ -603,7 +609,7 @@ pub async fn get_alert_history(
         false
     };
     let modules = history_modules(query.downtime_id.is_some(), synthetics_readable);
-    let triggers_schema = match read_triggers_schema(&org_id).await {
+    let triggers_schema = match read_triggers_schema(&org_id, runs).await {
         Ok(schema) => schema,
         Err(response) => return response,
     };
@@ -636,13 +642,6 @@ pub async fn get_alert_history(
             hits: vec![],
         })
     };
-    #[cfg(feature = "enterprise")]
-    let (siem_rows, siem_only) = (
-        o2_enterprise::enterprise::security::history_summary::siem_rows_predicate(&triggers_schema),
-        query.siem == Some(true),
-    );
-    #[cfg(not(feature = "enterprise"))]
-    let (siem_rows, siem_only): (Option<String>, bool) = (None, false);
     // Add alert ID filter if provided
     // The key field contains the alert ID in the format "alert_name/alert_id"
     if let Some(ref alert_id) = query.alert_id {
@@ -657,17 +656,6 @@ pub async fn get_alert_history(
             return empty();
         }
         where_clause.push_str(&format!(" AND ({})", alert_ids_predicate(&ids)));
-    } else if siem_only {
-        let Some(siem_rows) = siem_rows.as_deref() else {
-            return empty();
-        };
-        if let Some(permitted_ids) = permitted_alert_ids.as_deref() {
-            if permitted_ids.is_empty() {
-                return empty();
-            }
-            where_clause.push_str(&format!(" AND ({})", alert_ids_predicate(permitted_ids)));
-        }
-        where_clause.push_str(&format!(" AND {siem_rows}"));
     } else if let Some(permitted_ids) = permitted_alert_ids {
         let Some(readable) = readable_rows_predicate(&permitted_ids, synthetics_readable) else {
             return empty();
@@ -676,20 +664,6 @@ pub async fn get_alert_history(
     }
     // If permitted_alert_ids is None, user has access to all alerts
     // No additional filter needed in WHERE clause
-    if let Some(siem_rows) = siem_rows.as_deref() {
-        match crate::request::security::try_security_allowed(&org_id, &user_email.user_id, "GET")
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => where_clause.push_str(&format!(" AND NOT {siem_rows}")),
-            Err(err) => {
-                return openobserve_core::authz::unavailable::unavailable_response(
-                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                    err,
-                );
-            }
-        }
-    }
     if let Some(raw) = query.outcome.as_deref() {
         match outcome_predicate(raw) {
             Ok(predicate) => where_clause.push_str(&format!(" AND {predicate}")),
@@ -702,7 +676,7 @@ pub async fn get_alert_history(
 
     // Step 1: Get the total count of matching records
     // Build count query (no LIMIT/OFFSET, will be rewritten to COUNT(*) by track_total_hits)
-    let count_sql = format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
+    let count_sql = format!("SELECT _timestamp FROM \"{runs}\" WHERE {where_clause}");
 
     let count_req = SearchRequest::new(count_sql, start_time, end_time)
         .with_size(1)
@@ -746,7 +720,7 @@ pub async fn get_alert_history(
     let columns = history_columns(&triggers_schema);
     let sort_column = trigger_stream::sortable_column(sort_column, &triggers_schema);
     let data_sql = format!(
-        "SELECT {columns} FROM \"{TRIGGERS_STREAM}\" \
+        "SELECT {columns} FROM \"{runs}\" \
          WHERE {where_clause} \
          ORDER BY {sort_column} {sort_order} LIMIT {size} OFFSET {from}"
     );
@@ -962,8 +936,35 @@ async fn every_synthetic_readable(
     }
 }
 
-async fn read_triggers_schema(org_id: &str) -> Result<Schema, Response> {
-    triggers_schema(trigger_stream::get(org_id).await)
+async fn read_triggers_schema(org_id: &str, stream: &str) -> Result<Schema, Response> {
+    triggers_schema(infra::schema::get(org_id, stream, StreamType::Logs).await)
+}
+
+/// The run stream a history read covers: SIEM runs need Security read, all else is `triggers`.
+pub(crate) async fn run_stream(
+    org_id: &str,
+    user_id: &str,
+    siem: bool,
+) -> Result<&'static str, Response> {
+    if !siem {
+        return Ok(TRIGGERS_STREAM);
+    }
+    siem_run_access(crate::request::security::try_security_allowed(org_id, user_id, "GET").await)
+}
+
+fn siem_run_access(
+    security_read: Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable>,
+) -> Result<&'static str, Response> {
+    match security_read {
+        Ok(true) => Ok(SIEM_TRIGGERS_STREAM),
+        Ok(false) => Err(MetaHttpResponse::forbidden(format!(
+            "Stream '{SIEM_TRIGGERS_STREAM}' holds Security detection runs: reading it needs the Security read permission (security GET)"
+        ))),
+        Err(err) => Err(openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            err,
+        )),
+    }
 }
 
 /// The triggers stream's schema; a failed read is a server error, never an empty stream.
@@ -1053,7 +1054,7 @@ pub async fn get_all_anomaly_history(
         .start_time
         .unwrap_or_else(|| (Utc::now() - Duration::try_days(7).unwrap()).timestamp_micros());
 
-    if let Err(msg) = validate_history_range(start_time, end_time) {
+    if let Err(msg) = validate_time_range(start_time, end_time) {
         return MetaHttpResponse::bad_request(msg);
     }
 
@@ -1084,7 +1085,7 @@ pub async fn get_all_anomaly_history(
     // Fetch more rows than limit*max_configs so we have headroom to fill each config bucket.
     // We cap at 5000 to avoid oversized responses.
     let fetch_size = (limit * 200).min(5000);
-    let schema = match read_triggers_schema(&org_id).await {
+    let schema = match read_triggers_schema(&org_id, TRIGGERS_STREAM).await {
         Ok(schema) => schema,
         Err(response) => return response,
     };
@@ -1183,15 +1184,6 @@ pub struct AnomalyBulkHistoryQuery {
     pub limit: Option<i64>,
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
-}
-
-/// Like `validate_time_range`, but also rejects end times too large for search to offset.
-pub(crate) fn validate_history_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
-    openobserve_api_common::request::validate_time_range(start_time, end_time)?;
-    if end_time > MAX_END_TIME_MICROS {
-        return Err("end_time is out of range");
-    }
-    Ok(())
 }
 
 /// 503 for a permission-service outage, which is retryable; 500 for any other search failure.
@@ -1421,16 +1413,6 @@ mod tests {
     use svix_ksuid::KsuidLike as _;
 
     use super::*;
-
-    #[test]
-    fn test_validate_history_range_rejects_out_of_range_times() {
-        assert!(validate_history_range(1, MAX_END_TIME_MICROS).is_ok());
-        assert!(validate_history_range(1, i64::MAX).is_err());
-        assert!(validate_history_range(1, MAX_END_TIME_MICROS + 1).is_err());
-        assert!(validate_history_range(i64::MIN, 2).is_err());
-        assert!(validate_history_range(0, 2).is_err());
-        assert!(validate_history_range(5, 5).is_err());
-    }
 
     #[test]
     fn test_parse_alert_ids_accepts_ksuids_and_rejects_others() {
@@ -2071,6 +2053,25 @@ mod tests {
         );
         let missing = triggers_schema(Ok(Schema::empty())).unwrap();
         assert!(missing.field_with_name("downtime_id").is_err());
+    }
+
+    #[tokio::test]
+    async fn siem_runs_come_from_their_own_stream_and_need_security_read() {
+        assert_eq!(
+            run_stream("acme", "u", false).await.ok(),
+            Some(TRIGGERS_STREAM)
+        );
+        assert_eq!(siem_run_access(Ok(true)).ok(), Some(SIEM_TRIGGERS_STREAM));
+        let refused = siem_run_access(Ok(false)).unwrap_err();
+        assert_eq!(refused.status(), axum::http::StatusCode::FORBIDDEN);
+        let outage = openobserve_core::authz::unavailable::AuthzUnavailable::from(
+            openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        );
+        let unanswered = siem_run_access(Err(outage)).unwrap_err();
+        assert_eq!(
+            unanswered.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[test]

@@ -17,6 +17,7 @@ import type { StreamInfo, FieldAlias } from "@/services/service_streams";
 import type { I18nKey, TranslateFn } from "@/types/i18n";
 import { correlatedStreamsTitle } from "@/plugins/correlation/correlationHeader";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
+import { countsObservations, familyMemberSuffixOf } from "@/utils/metrics/metricDefaults";
 import {
   applyDimensionEditsToFilters,
   buildFieldToGroupIdMap,
@@ -160,7 +161,9 @@ export function useMetricsCorrelationDashboard(t: TranslateFn) {
     // Get schema information for this metric stream
     const schema = config.metricSchemas?.[stream.stream_name];
     const metricsMeta = schema?.metrics_meta;
-    const rawUnit = metricsMeta?.unit || "";
+    const rawUnit = countsObservations(stream.stream_name, metricsMeta)
+      ? ""
+      : metricsMeta?.unit || "";
     const metricType = (metricsMeta?.metric_type || "").toLowerCase();
 
     // Map OpenTelemetry/Prometheus units to dashboard units
@@ -180,7 +183,8 @@ export function useMetricsCorrelationDashboard(t: TranslateFn) {
     // Counter: sum to see total increase over time buckets
     // Gauge: avg or latest value
     // Histogram/Summary: need special handling
-    const isCounter = metricType === "counter";
+    const isCounter =
+      metricType === "counter" || !!familyMemberSuffixOf(stream.stream_name, metricsMeta);
     const aggregationFunc = isCounter ? "sum" : "avg";
 
     const whereConditions = metricWhereConditions(stream, config);

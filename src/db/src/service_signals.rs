@@ -17,109 +17,87 @@ use bytes::Bytes;
 
 use crate::service_graph::{missing_as_none, parse_v4_offset};
 
-/// Also the claim lock key.
+/// How far the processor reached. This key and the next one are also the claim lock keys.
 pub const OFFSET_KEY: &str = "/service_signals/offset";
+/// When the resync of the identity tables last ran.
+pub const RESYNC_KEY: &str = "/service_signals/resync_offset";
 
 /// Value is `<micros>;<node_uuid>`; a missing key is unset, any other read error propagates.
-pub async fn get_offset() -> Result<(i64, String), anyhow::Error> {
-    offset_from_read(infra::db::get_db().await.get(OFFSET_KEY).await)
+pub async fn get_offset(key: &str) -> Result<(i64, String), anyhow::Error> {
+    offset_from_read(infra::db::get_db().await.get(key).await)
 }
 
-pub async fn set_offset(offset: i64, node: &str) -> Result<(), anyhow::Error> {
-    let val = format!("{offset};{node}");
-    Ok(infra::db::get_db()
-        .await
-        .put(OFFSET_KEY, val.into(), infra::db::NO_NEED_WATCH, None)
-        .await?)
+/// For the claim, as a replica can miss the claim another node has just written.
+pub async fn get_offset_primary(key: &str) -> Result<(i64, String), anyhow::Error> {
+    offset_from_read(infra::db::get_db().await.get_primary(key).await)
 }
 
+/// Moves the cursor only while it holds `expected`, so a node that lost it cannot write it back.
 pub async fn compare_set_offset(
+    key: &str,
     expected: (i64, String),
     offset: i64,
     node: &str,
 ) -> Result<(), anyhow::Error> {
-    compare_set_offset_with(infra::db::get_db().await.as_ref(), expected, offset, node).await
+    let store = infra::db::get_db().await;
+    let stored = store.get_with_revision_primary(key).await?;
+    let actual = stored
+        .as_ref()
+        .map(|(value, _)| parse_v4_offset(&String::from_utf8_lossy(value)))
+        .unwrap_or_default();
+    let revision = stored.map(|(_, revision)| revision);
+    let value = Bytes::from(format!("{offset};{node}"));
+    anyhow::ensure!(
+        actual == expected
+            && offset >= actual.0
+            && store.put_if_revision(key, value, revision).await?,
+        "the owner or the offset of {key} changed"
+    );
+    Ok(())
 }
 
 /// One cursor per org, so a light org never waits behind a heavy org's backlog.
 pub async fn get_org_offset(org: &str) -> Result<Option<i64>, anyhow::Error> {
-    org_offset_from(
-        infra::db::get_db()
-            .await
-            .get_with_revision(&org_offset_key(org))
-            .await?,
-    )
+    let stored = infra::db::get_db()
+        .await
+        .get_if_exists(&org_offset_key(org))
+        .await?;
+    stored.as_ref().map(parse_org_offset).transpose()
+}
+
+/// Not `put`, which commits an empty value first: no tick can start while an org has that value.
+pub async fn advance_org_offset(org: &str, offset: i64) -> Result<(), anyhow::Error> {
+    let key = org_offset_key(org);
+    let store = infra::db::get_db().await;
+    let stored = store.get_with_revision_primary(&key).await?;
+    let actual = stored
+        .as_ref()
+        .map(|(value, _)| parse_org_offset(value))
+        .transpose()?;
+    let revision = stored.map(|(_, revision)| revision);
+    let value = Bytes::from(offset.to_string());
+    anyhow::ensure!(
+        actual.is_none_or(|actual| offset >= actual)
+            && store.put_if_revision(&key, value, revision).await?,
+        "{key} is already past {offset} or changed"
+    );
+    Ok(())
 }
 
 /// How far the org's rollup reached; an org without its own cursor still follows the shared one.
 pub async fn rolled_offset(org: &str) -> Result<i64, anyhow::Error> {
     match get_org_offset(org).await? {
         Some(offset) => Ok(offset),
-        None => Ok(get_offset().await?.0),
+        None => Ok(get_offset(OFFSET_KEY).await?.0),
     }
-}
-
-pub async fn advance_org_offset(org: &str, offset: i64) -> Result<(), anyhow::Error> {
-    advance_org_offset_with(infra::db::get_db().await.as_ref(), org, offset).await
-}
-
-async fn compare_set_offset_with(
-    store: &dyn infra::db::Db,
-    expected: (i64, String),
-    offset: i64,
-    node: &str,
-) -> Result<(), anyhow::Error> {
-    let current = store.get_with_revision(OFFSET_KEY).await?;
-    let actual = current
-        .as_ref()
-        .map(|(value, _)| parse_v4_offset(&String::from_utf8_lossy(value)))
-        .unwrap_or_default();
-    anyhow::ensure!(
-        actual == expected && offset >= actual.0,
-        "service signals offset ownership changed"
-    );
-    let revision = current.map(|(_, revision)| revision);
-    let value = Bytes::from(format!("{offset};{node}"));
-    anyhow::ensure!(
-        store.put_if_revision(OFFSET_KEY, value, revision).await?,
-        "service signals offset ownership changed"
-    );
-    Ok(())
 }
 
 fn org_offset_key(org: &str) -> String {
     format!("/service_signals/org_offset/{org}")
 }
 
-async fn advance_org_offset_with(
-    store: &dyn infra::db::Db,
-    org: &str,
-    offset: i64,
-) -> Result<(), anyhow::Error> {
-    let key = org_offset_key(org);
-    let current = store.get_with_revision(&key).await?;
-    let actual = org_offset_from(current.clone())?;
-    anyhow::ensure!(
-        actual.is_none_or(|actual| offset >= actual),
-        "service signals org offset regressed"
-    );
-    anyhow::ensure!(
-        store
-            .put_if_revision(
-                &key,
-                Bytes::from(offset.to_string()),
-                current.map(|(_, revision)| revision),
-            )
-            .await?,
-        "service signals org offset changed"
-    );
-    Ok(())
-}
-
-fn org_offset_from(value: Option<(Bytes, u64)>) -> Result<Option<i64>, anyhow::Error> {
-    value
-        .map(|(value, _)| Ok(String::from_utf8_lossy(&value).parse::<i64>()?))
-        .transpose()
+fn parse_org_offset(value: &Bytes) -> Result<i64, anyhow::Error> {
+    Ok(String::from_utf8_lossy(value).parse()?)
 }
 
 /// A failed read must not look like a fresh install, which would jump the cursor to the present.
@@ -132,65 +110,72 @@ fn offset_from_read(ret: infra::errors::Result<Bytes>) -> Result<(i64, String), 
 
 #[cfg(test)]
 mod tests {
+    use std::task::Poll;
+
     use infra::errors::{DbError, Error};
 
     use super::*;
 
     #[tokio::test]
     async fn stale_owner_cannot_claim_or_regress_offset_after_takeover() {
-        use infra::db::{Db, sqlite::SqliteDb};
         infra::db::create_table().await.unwrap();
-        let store = SqliteDb::default();
-        store
-            .put(OFFSET_KEY, Bytes::from("100;old"), false, None)
+        let key = format!("/service_signals/takeover_{}", config::ider::uuid());
+        let owned = |offset: i64, node: &str| (offset, node.to_string());
+        compare_set_offset(&key, owned(0, ""), 100, "old")
             .await
             .unwrap();
-        compare_set_offset_with(&store, (100, "old".into()), 200, "new")
+        compare_set_offset(&key, owned(100, "old"), 200, "new")
             .await
             .unwrap();
         for (expected, target) in [
-            ((100, "old".into()), 100),
-            ((100, "old".into()), 150),
-            ((200, "new".into()), 150),
+            (owned(0, ""), 300),
+            (owned(100, "old"), 100),
+            (owned(100, "old"), 300),
+            (owned(200, "new"), 150),
         ] {
-            assert!(
-                compare_set_offset_with(&store, expected, target, "old")
-                    .await
-                    .is_err()
-            );
-            assert_eq!(store.get(OFFSET_KEY).await.unwrap(), Bytes::from("200;new"));
+            let stale = compare_set_offset(&key, expected, target, "old").await;
+            assert!(stale.is_err());
+            assert_eq!(get_offset(&key).await.unwrap(), owned(200, "new"));
         }
     }
 
     #[tokio::test]
     async fn org_offsets_advance_independently_and_never_regress() {
-        use infra::db::{Db, sqlite::SqliteDb};
         infra::db::create_table().await.unwrap();
-        let store = SqliteDb::default();
-        let (heavy, light) = (
-            format!("heavy_{}", config::utils::time::now_micros()),
-            format!("light_{}", config::utils::time::now_micros()),
-        );
-        assert_eq!(
-            org_offset_from(
-                store
-                    .get_with_revision(&org_offset_key(&heavy))
-                    .await
-                    .unwrap()
-            )
-            .unwrap(),
-            None
-        );
-        advance_org_offset_with(&store, &heavy, 100).await.unwrap();
-        advance_org_offset_with(&store, &light, 900).await.unwrap();
-        advance_org_offset_with(&store, &light, 900).await.unwrap();
-        assert!(advance_org_offset_with(&store, &heavy, 50).await.is_err());
-        for (org, expected) in [(&heavy, 100), (&light, 900)] {
-            assert_eq!(
-                org_offset_from(store.get_with_revision(&org_offset_key(org)).await.unwrap())
-                    .unwrap(),
-                Some(expected)
-            );
+        let [heavy, light] =
+            ["heavy", "light"].map(|org| format!("{org}_{}", config::ider::uuid()));
+        assert_eq!(get_org_offset(&heavy).await.unwrap(), None);
+        advance_org_offset(&heavy, 100).await.unwrap();
+        advance_org_offset(&light, 900).await.unwrap();
+        advance_org_offset(&light, 900).await.unwrap();
+        assert!(advance_org_offset(&heavy, 50).await.is_err());
+        assert_eq!(get_org_offset(&heavy).await.unwrap(), Some(100));
+        assert_eq!(get_org_offset(&light).await.unwrap(), Some(900));
+    }
+
+    #[tokio::test]
+    async fn the_next_tick_recovers_from_an_interrupted_first_org_write() {
+        infra::db::create_table().await.unwrap();
+        let mut finished = false;
+        let mut polls = 0;
+        // Each round stops the write one step later, until a round lets it finish.
+        while !finished {
+            let org = format!("interrupted_{}", config::ider::uuid());
+            let mut write = Box::pin(advance_org_offset(&org, 100));
+            for _ in 0..polls {
+                let step = std::future::poll_fn(|cx| Poll::Ready(write.as_mut().poll(cx)));
+                finished = step.await.is_ready();
+                if finished {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            drop(write);
+            let stored = get_org_offset(&org).await.unwrap();
+            assert!(matches!(stored, None | Some(100)), "{polls}: {stored:?}");
+            advance_org_offset(&org, 200).await.unwrap();
+            assert_eq!(get_org_offset(&org).await.unwrap(), Some(200));
+            polls += 1;
         }
     }
 

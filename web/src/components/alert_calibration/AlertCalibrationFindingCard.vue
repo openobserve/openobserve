@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OIcon :name="meta.icon" size="sm" />
       </span>
       <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <OText variant="body-strong" as="div">{{ finding.title }}</OText>
+        <OText variant="body-strong" as="div" class="wrap-anywhere">{{ finding.title }}</OText>
         <div class="flex flex-wrap items-center gap-1.5">
           <OBadge :variant="SEVERITY_BADGE[finding.severity]" size="sm" shape="rounded">
             {{ t(SEVERITY_LABEL[finding.severity]) }}
@@ -165,7 +165,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ul>
       </div>
 
-      <div v-if="lagLists.length" class="grid gap-3 lg:grid-cols-2">
+      <div v-if="lagLists.length" class="grid gap-3 lg:grid-cols-2 lg:@max-4xl/page:grid-cols-1">
         <div
           v-for="list in lagLists"
           :key="list.column"

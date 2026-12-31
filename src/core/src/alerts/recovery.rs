@@ -315,7 +315,7 @@ fn failed_recovery_record(alert: &Alert, event: &RecoveryEvent, error: String) -
 
 /// The history record of one recovery.
 fn recovery_record(alert: &Alert, event: &RecoveryEvent) -> TriggerData {
-    TriggerData {
+    let row = TriggerData {
         _timestamp: event.emitted_at,
         org: event.org_id.clone(),
         module: TriggerDataType::Alert,
@@ -324,7 +324,9 @@ fn recovery_record(alert: &Alert, event: &RecoveryEvent) -> TriggerData {
         end_time: event.emitted_at,
         is_realtime: alert.is_real_time,
         ..Default::default()
-    }
+    };
+    let siem = config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref());
+    crate::alerts::scheduler::handlers::siem_marked(row, siem)
 }
 
 /// Asked at `recovered_at`, so a `keep_firing_for` hold that outlasts the window still mutes.
@@ -828,6 +830,42 @@ mod tests {
             closed_at,
             incident_id: None,
             updated_at: 0,
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn every_recovery_row_of_a_siem_detection_is_a_siem_run() {
+        let mut alert = Alert::default();
+        alert.name = "rule".to_string();
+        let event = RecoveryEvent {
+            org_id: "o".to_string(),
+            alert_id: "id".to_string(),
+            group_key: String::new(),
+            episode_id: "ep".to_string(),
+            incident_id: None,
+            opened_at: 1,
+            recovered_at: 5,
+            emitted_at: 7,
+            last_notified_level: None,
+            group_labels: None,
+            firing_started_at: None,
+            reason: Default::default(),
+            group_label_set: None,
+            value: None,
+        };
+        assert_eq!(recovery_record(&alert, &event).siem, None);
+        alert.context_attributes = Some(
+            [("siem".to_string(), "true".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        for row in [
+            recovery_record(&alert, &event),
+            failed_recovery_record(&alert, &event, "gone".to_string()),
+            suppressed_recovery_record(&alert, &event, "dt".to_string()),
+        ] {
+            assert_eq!(row.siem, Some(true));
         }
     }
 }

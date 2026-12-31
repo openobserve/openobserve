@@ -67,6 +67,24 @@ limit 10`;
     });
   });
 
+  describe("a grouped, distinct or computed projection is left alone", () => {
+    it.each([
+      `SELECT level, count(*) as cnt FROM "app" GROUP BY level`,
+      `SELECT level FROM "app" group\n by level`,
+      `SELECT count(*) FROM "app"`,
+      `SELECT DISTINCT level FROM "app"`,
+      `SELECT * FROM "a" UNION ALL SELECT level, max(code) FROM "b" GROUP BY level`,
+    ])("keeps %s", (sql) => {
+      expect(replaceSelectFieldList(sql, "x,y")).toBe(sql);
+    });
+
+    it("still swaps the list when group by or a bracket is only in a value or the WHERE", () => {
+      expect(
+        replaceSelectFieldList(`SELECT * FROM t WHERE m = 'group by' AND match_all('a')`, "x"),
+      ).toBe(`SELECT x FROM t WHERE m = 'group by' AND match_all('a')`);
+    });
+  });
+
   describe("a comment cannot hide a subquery from the check", () => {
     it("sees through a block comment before the nested SELECT", () => {
       const sql = "select a from t where x in (/* pick them */ select b from t2)";

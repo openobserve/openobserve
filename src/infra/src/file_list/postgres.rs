@@ -27,11 +27,11 @@ use config::{
     utils::{
         hash::Sum64,
         parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
+        time::{DAY_MICRO_SECS, now_micros},
     },
 };
 use hashbrown::{HashMap, HashSet};
-use sqlx::{Executor, PgConnection, Postgres, QueryBuilder, Row};
+use sqlx::{Executor, FromRow, PgConnection, Postgres, QueryBuilder, Row, postgres::PgRow};
 
 use crate::{
     coordinator::org_status::{STATUS_DELETED, STATUS_DELETING},
@@ -677,7 +677,7 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
 
     async fn query_by_ids(
         &self,
-        ids: &[i64],
+        ids: &[super::FileId],
         time_range: Option<(i64, i64)>,
     ) -> Result<Vec<FileKey>> {
         if ids.is_empty() {
@@ -686,45 +686,27 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         let mut ret = Vec::new();
         let pool = CLIENT_RO.clone();
 
-        // Derive a date filter from the time range to enable partition pruning.
-        // Without it, planning must open and lock every partition and execution
-        // probes every partition's id index. Measured on 2.7B rows / 384 daily
-        // partitions: ~110ms per call without the filter vs 1.2~2.9ms with it.
-        let date_filter = match time_range {
-            Some((time_start, time_end)) if time_start > 0 && time_end >= time_start => {
-                let (date_from, date_to) = derive_date_range(time_start, time_end);
-                format!(" AND date >= '{date_from}' AND date < '{date_to}'")
-            }
-            _ => String::new(),
-        };
-
+        // sorted by day, each statement covers the fewest partitions
+        let mut ids = ids.iter().map(|f| (f.day, f.id)).collect::<Vec<_>>();
+        ids.sort_unstable();
         for chunk in ids.chunks(get_config().compact.file_list_deleted_batch_size) {
-            if chunk.is_empty() {
-                continue;
-            }
-            let ids = chunk
-                .iter()
-                .map(|id| id.to_string())
-                .collect::<Vec<String>>()
-                .join(",");
-            let query_str = format!(
-                "SELECT id, account, stream, date, file, min_ts, max_ts, records, original_size, compressed_size, index_size, mindex_size, bloom_ver FROM file_list WHERE id IN ({ids}){date_filter}"
-            );
+            let query_str = build_query_by_ids_statement(chunk, time_range);
             DB_QUERY_NUMS
                 .with_label_values(&["query_by_ids", "file_list"])
                 .inc();
             let start = std::time::Instant::now();
-            let res = sqlx::query_as::<_, super::FileRecord>(&query_str)
-                .fetch_all(&pool)
-                .await;
+            // the text is unique: a cached statement is never reused, only evicts others
+            let res = sqlx::raw_sql(&query_str).fetch_all(&pool).await;
             let time = start.elapsed().as_secs_f64();
             DB_QUERY_TIME
                 .with_label_values(&["query_by_ids", "file_list"])
                 .observe(time);
-            ret.extend_from_slice(&res?);
+            for row in res? {
+                ret.push((&super::FileRecord::from_row(&row)?).into());
+            }
         }
 
-        Ok(ret.iter().map(|r| r.into()).collect())
+        Ok(ret)
     }
 
     async fn query_ids(
@@ -735,24 +717,10 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         time_range: (i64, i64),
     ) -> Result<Vec<super::FileId>> {
         let start = std::time::Instant::now();
-        let (time_start, time_end) = time_range;
         let stream_key = format!("{org_id}/{stream_type}/{stream_name}");
 
-        let day_partitions = if time_end - time_start <= DAY_MICRO_SECS
-            || time_end - time_start > DAY_MICRO_SECS * 30
-            || !get_config().compact.file_list_multi_thread
-        {
-            vec![(time_start, time_end)]
-        } else {
-            let mut partitions = Vec::new();
-            let mut start = time_start;
-            while start < time_end {
-                let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
-                partitions.push((start, end_of_day));
-                start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
-            }
-            partitions
-        };
+        let by_day = get_config().compact.file_list_multi_thread;
+        let day_partitions = super::day_partitions(time_range, by_day);
         log::debug!("file_list day_partitions: {day_partitions:?}");
 
         let mut tasks = Vec::with_capacity(day_partitions.len());
@@ -769,14 +737,15 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
                 let max_ts_upper_bound =
                     super::calculate_max_ts_upper_bound(time_end, max_ts_level);
                 let (date_from, date_to) = derive_date_range(time_start, time_end);
-                let query = "SELECT id, records, original_size FROM file_list WHERE stream = $1 AND max_ts >= $2 AND max_ts <= $3 AND min_ts < $4 AND date >= $5 AND date < $6;";
-                sqlx::query_as::<_, super::FileId>(query)
+                let query = "SELECT id, date, records, original_size FROM file_list WHERE stream = $1 AND max_ts >= $2 AND max_ts <= $3 AND min_ts < $4 AND date >= $5 AND date < $6;";
+                sqlx::query(query)
                 .bind(stream_key)
                 .bind(time_start)
                 .bind(max_ts_upper_bound)
                 .bind(time_end)
                 .bind(date_from)
                 .bind(date_to)
+                .try_map(file_id_from_row)
                 .fetch_all(&pool)
                 .await
             }));
@@ -2413,12 +2382,51 @@ fn chunked_pruned_delete_statements(
         .collect()
 }
 
+fn file_id_from_row(row: PgRow) -> sqlx::Result<super::FileId> {
+    Ok(super::FileId {
+        id: row.try_get("id")?,
+        records: row.try_get("records")?,
+        original_size: row.try_get("original_size")?,
+        deleted: false,
+        day: super::date_key_to_day(row.try_get("date")?),
+    })
+}
+
+/// One SELECT per day over `(day, id)` pairs sorted by day, so an id is only looked up in its own
+/// partition. Ids without a day are looked up in the whole `time_range`.
+fn build_query_by_ids_statement(ids: &[(i32, i64)], time_range: Option<(i64, i64)>) -> String {
+    ids.chunk_by(|a, b| a.0 == b.0)
+        .map(|same_day| {
+            let day_start = same_day[0].0 as i64 * DAY_MICRO_SECS;
+            let range = if day_start > 0 {
+                Some((day_start, day_start))
+            } else {
+                time_range.filter(|(start, end)| *start > 0 && end >= start)
+            };
+            let date_filter = range.map_or_else(String::new, |(start, end)| {
+                let (date_from, date_to) = derive_date_range(start, end);
+                format!(" AND date >= '{date_from}' AND date < '{date_to}'")
+            });
+            let ids = same_day
+                .iter()
+                .map(|(_, id)| id.to_string())
+                .collect::<Vec<String>>()
+                .join(",");
+            format!(
+                "SELECT id, account, stream, date, file, min_ts, max_ts, records, original_size, compressed_size, index_size, mindex_size, bloom_ver FROM file_list WHERE id IN ({ids}){date_filter}"
+            )
+        })
+        .collect::<Vec<String>>()
+        .join(" UNION ALL ")
+}
+
 /// Derive date range for partition pruning from microsecond timestamps.
 /// Returns (date_from, date_to) in "YYYY/MM/DD/HH" format suitable for `WHERE date >= $from AND
 /// date < $to`.
 fn derive_date_range(time_start: i64, time_end: i64) -> (String, String) {
-    let start_dt = chrono::Utc.timestamp_nanos(time_start * 1_000);
-    let end_dt = chrono::Utc.timestamp_nanos(time_end * 1_000);
+    // past what nanoseconds hold, the furthest day still bounds every stored file
+    let start_dt = chrono::Utc.timestamp_nanos(time_start.saturating_mul(1_000));
+    let end_dt = chrono::Utc.timestamp_nanos(time_end.saturating_mul(1_000));
     // date_from: start of the day of time_start
     let date_from = format!(
         "{}/{}/{}/00",
@@ -3801,6 +3809,20 @@ mod tests {
 
     static _INIT: Once = Once::new();
     static DB_POOL: OnceCell<PgPool> = OnceCell::const_new();
+
+    #[test]
+    fn test_derive_date_range_covers_the_days_up_to_the_i64_limits() {
+        let range = |start, end| derive_date_range(start, end);
+        assert_eq!(
+            range(1_790_640_000_000_005, 1_790_640_000_000_005),
+            ("2026/09/29/00".to_string(), "2026/09/30/00".to_string())
+        );
+        // the furthest days an i64 of nanoseconds holds, past every stored file
+        assert_eq!(
+            range(i64::MIN, i64::MAX),
+            ("1677/09/21/00".to_string(), "2262/04/12/00".to_string())
+        );
+    }
 
     // Mock database setup for testing
     async fn setup_test_db() -> PgPool {
@@ -5820,7 +5842,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(files.iter().map(|f| f.meta.mindex_size).sum::<i64>(), 4000);
-        let files = list.query_by_ids(&[id], Some(range)).await.unwrap();
+        let file = crate::file_list::FileId {
+            id,
+            ..Default::default()
+        };
+        let files = list.query_by_ids(&[file], Some(range)).await.unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].meta.mindex_size, 1700);
         let dumped = list

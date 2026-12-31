@@ -383,34 +383,6 @@ impl OnlineEvalJob {
         })
     }
 
-    /// Names the first set condition this version cannot parse; an unparsed filter would match all.
-    pub fn unreadable_condition(&self) -> Option<&'static str> {
-        let end_signal = |signal: Option<&serde_json::Value>| {
-            signal.is_some_and(|signal| !is_readable_condition(signal))
-        };
-        if !is_readable_condition(&self.filter_condition) {
-            Some("filter condition")
-        } else if end_signal(
-            self.trace_config
-                .as_ref()
-                .and_then(|c| c.end_signal.as_ref()),
-        ) || end_signal(
-            self.session_config
-                .as_ref()
-                .and_then(|c| c.end_signal.as_ref()),
-        ) {
-            Some("end signal")
-        } else if self
-            .span_selectors
-            .iter()
-            .any(|selector| !is_readable_condition(&selector.filter_condition))
-        {
-            Some("span selector filter")
-        } else {
-            None
-        }
-    }
-
     pub fn validate_for_activation(&self) -> Result<(), &'static str> {
         self.validate()?;
         if !matches!(self.target_scope, TargetScope::Trace) {
@@ -739,34 +711,6 @@ pub async fn get_by_status(
     Ok(records)
 }
 
-/// Skips jobs of an org that is being deleted or has no organizations row, and jobs with a
-/// condition this version cannot read, which would otherwise run unfiltered.
-pub async fn get_active_trace_session() -> Result<Vec<OnlineEvalJob>, errors::Error> {
-    use sea_orm::sea_query::{Expr, Query};
-
-    use crate::{coordinator::org_status::STATUS_ACTIVE, table::entity::organizations};
-
-    let client = get_orm_client_ro().await;
-
-    let records = Entity::find()
-        .filter(Column::Status.eq("active"))
-        .filter(Column::TargetScope.is_in(["trace", "session"]))
-        .filter(
-            Column::OrgId.in_subquery(
-                Query::select()
-                    .column(organizations::Column::Identifier)
-                    .from(organizations::Entity)
-                    .and_where(Expr::col(organizations::Column::Status).eq(STATUS_ACTIVE))
-                    .to_owned(),
-            ),
-        )
-        .order_by(Column::CreatedAt, Order::Desc)
-        .all(client)
-        .await?;
-
-    Ok(runnable_jobs(records))
-}
-
 /// Jobs the health pass measures, across all orgs; paused ones settle to "no recent runs".
 pub async fn get_running_or_paused() -> Result<Vec<OnlineEvalJob>, errors::Error> {
     let client = get_orm_client_ro().await;
@@ -819,21 +763,6 @@ fn is_readable_condition(condition: &serde_json::Value) -> bool {
         || serde_json::from_value::<ConditionParams>(condition.clone()).is_ok()
         || serde_json::from_value::<ConditionGroup>(condition.clone()).is_ok()
         || serde_json::from_value::<ConditionList>(condition.clone()).is_ok()
-}
-
-fn runnable_jobs(models: Vec<Model>) -> Vec<OnlineEvalJob> {
-    crate::table::convert_skipping_unreadable(
-        "online_eval_jobs",
-        models,
-        |m| format!("org={} id={}", m.org_id, m.id),
-        |m| {
-            let job = OnlineEvalJob::from(m);
-            match job.unreadable_condition() {
-                Some(what) => Err(format!("its {what} cannot be read by this version")),
-                None => Ok(job),
-            }
-        },
-    )
 }
 
 pub async fn has_non_archived_by_scorer_ref(
@@ -984,7 +913,6 @@ mod tests {
         job.span_selectors[0].filter_condition = with_operator("re_match");
         job.span_selectors[0].filter_condition["conditions"]["conditions"][0]["case_insensitive"] =
             serde_json::json!(true);
-        assert_eq!(job.unreadable_condition(), None);
         assert!(job.validate().is_ok());
     }
 
@@ -998,14 +926,12 @@ mod tests {
         ] {
             job.filter_condition = unset;
             assert!(job.validate().is_ok());
-            assert_eq!(job.unreadable_condition(), None);
         }
         job.filter_condition = end_signal();
         assert!(job.validate().is_ok());
 
         job.filter_condition = future_operator(end_signal());
         assert!(job.validate().is_err());
-        assert_eq!(job.unreadable_condition(), Some("filter condition"));
 
         job.filter_condition = serde_json::json!({"filterType": "group", "logicalOperator": "AND",
             "conditions": [{"filterType": "condition", "column": "span_id",
@@ -1015,42 +941,6 @@ mod tests {
         job.filter_condition =
             serde_json::json!({"type": "condition", "field": "span_id", "operator": "exists"});
         assert!(job.validate().is_err());
-    }
-
-    #[test]
-    fn test_unreadable_end_signal_and_selector_filters_are_named() {
-        let mut model = make_model();
-        model.target_scope = "trace".to_string();
-        model.trace_config = Some(serde_json::json!({"endSignal": future_operator(end_signal())}));
-        let job = OnlineEvalJob::from(model);
-        assert_eq!(job.unreadable_condition(), Some("end signal"));
-
-        let mut job = trace_job_with_selector();
-        assert_eq!(job.unreadable_condition(), None);
-        job.span_selectors[0].filter_condition = future_operator(end_signal());
-        assert_eq!(job.unreadable_condition(), Some("span selector filter"));
-    }
-
-    #[test]
-    fn test_runnable_jobs_skip_and_log_jobs_with_unreadable_conditions() {
-        crate::table::testing::capture_error_logs();
-        let mut good = make_model();
-        good.id = "job-good".to_string();
-        let mut bad = make_model();
-        bad.id = "job-in-filter".to_string();
-        bad.filter_condition = future_operator(end_signal());
-
-        let ids: Vec<String> = runnable_jobs(vec![good, bad])
-            .into_iter()
-            .map(|job| job.id)
-            .collect();
-
-        assert_eq!(ids, ["job-good"]);
-        let logged = crate::table::testing::logged_errors_containing("id=job-in-filter");
-        assert!(
-            logged.iter().any(|l| l.contains("filter condition")),
-            "{logged:?}"
-        );
     }
 
     #[test]
