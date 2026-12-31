@@ -1223,15 +1223,17 @@ describe("option rows", () => {
       ).toContain(id);
   });
 
-  it("lists the toolset presets and the custom kinds under New toolset", () => {
+  it("lists the presets and the custom kinds under New integration", () => {
     const pages = optionPages();
     const github = byId(pages, "aiToolsets:action=add&preset=github");
-    expect(github?.name).toBe("New toolset › GitHub");
+    expect(github?.name).toBe("New integration › GitHub");
     expect(github?.sub).toBe("Settings");
     expect(query(github)).toEqual({ org_identifier: "acme", action: "add", preset: "github" });
-    expect(byId(pages, "aiToolsets:action=add&kind=mcp")?.name).toBe("New toolset › Custom MCP");
+    expect(byId(pages, "aiToolsets:action=add&kind=mcp")?.name).toBe(
+      "New integration › Custom MCP",
+    );
     expect(byId(pages, "aiToolsets:action=add&kind=skill")?.name).toBe(
-      "New toolset › Custom Skill",
+      "New integration › Custom Skill",
     );
   });
 

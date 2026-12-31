@@ -91,21 +91,21 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING_LINE: usize = 1 << 20;
 // A toolset used many times in a turn is written once a minute unless its state changes.
 const HEALTH_WRITE_INTERVAL: Duration = Duration::from_secs(60);
-const CALL_FAILED: &str = "The last call through this toolset failed";
+const CALL_FAILED: &str = "The last call through this integration failed";
 /// The agent reads a toolset as failing only this long after its last failure; the page keeps
 /// showing it until a call succeeds.
 const AGENT_FAILING_WINDOW_US: i64 = 60 * 1_000_000;
-const STALE_EDIT: &str = "This toolset was changed by someone else. Reload it and try again.";
+const STALE_EDIT: &str = "This integration was changed by someone else. Reload it and try again.";
 // One sentence for every network outcome, so a test never tells hosts or ports apart.
-const TEST_FAILED: &str = "The toolset's server did not list its tools";
-const TEST_INVALID: &str = "The toolset's configuration is not valid";
-const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
+const TEST_FAILED: &str = "The integration's server did not list its tools";
+const TEST_INVALID: &str = "The integration's configuration is not valid";
+const URL_REFUSED: &str = "The integration URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
-const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
+const URL_UNRESOLVED: &str = "The integration URL's host can't be resolved";
 const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, link-local or \
                                  metadata address, or a private one the operator has not allowed";
 const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
-const TEST_SECRET: &str = "A secret the toolset names could not be used";
+const TEST_SECRET: &str = "A secret the integration names could not be used";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static LAST_HEALTH: LazyLock<Mutex<HealthWrites>> = LazyLock::new(Mutex::default);
@@ -332,7 +332,7 @@ impl From<CodeError> for DiscoverFailure {
     fn from(e: CodeError) -> Self {
         match e {
             CodeError::Token(e) => e.into(),
-            CodeError::NotFound => Self::not_found("the toolset is not connected"),
+            CodeError::NotFound => Self::not_found("the integration is not connected"),
             other => Self::refused(other.to_string()),
         }
     }
@@ -602,12 +602,12 @@ struct UpdatedData {
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
-    summary = "Create an Autobot toolset",
-    description = "Creates a new Autobot toolset (MCP server, skill, or generic config). \
+    summary = "Create an Autobot integration",
+    description = "Creates a new Autobot integration (MCP server, skill, or generic config). \
                    The name must match `^[a-z0-9]+(-[a-z0-9]+)*$` and be at most 64 characters; \
-                   a new MCP toolset's may not be the first word of one of the AI assistant's own \
+                   a new MCP integration's may not be the first word of one of the AI assistant's own \
                    tools. The `data` field is encrypted at rest using per-org envelope encryption. \
-                   An MCP toolset's `data` may limit what the agent calls: `allowed_tools`, \
+                   An MCP integration's `data` may limit what the agent calls: `allowed_tools`, \
                    `blocked_tools`, `write_tools` and `destructive_tools` (tool name globs, `*` = \
                    any characters); an omitted key keeps the agent's default, so an omitted \
                    `allowed_tools` means `[\"*\"]` and an omitted `destructive_tools` makes every \
@@ -619,15 +619,15 @@ struct UpdatedData {
                    Only available in enterprise deployments.",
     request_body(
         content = inline(ToolsetCreateRequest),
-        description = "Toolset configuration",
+        description = "Integration configuration",
         content_type = "application/json",
     ),
     security(("Authorization" = [])),
     responses(
-        (status = 200, description = "Toolset created", content_type = "application/json", body = ToolsetResponse),
+        (status = 200, description = "Integration created", content_type = "application/json", body = ToolsetResponse),
         (status = 400, description = "Invalid request, or a `{{secrets.NAME}}` reference the store refuses (`secret_error` names the code)", content_type = "application/json"),
         (status = 403, description = "No use of a referenced secret, or the secret store is off (`secret_error`: `use_denied`, `store_disabled`)", content_type = "application/json"),
-        (status = 409, description = "A toolset with this name, or one that normalizes to it, already exists", content_type = "application/json"),
+        (status = 409, description = "An integration with this name, or one that normalizes to it, already exists", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "create"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
@@ -658,7 +658,7 @@ pub(crate) async fn create_toolset(
     // On create only: a toolset that already has such a name keeps working.
     if kind == ToolsetKind::Mcp && collides_with_first_party_tools(&body.name) {
         return MetaHttpResponse::bad_request(format!(
-            "toolset name '{}' can't be used: its tools could be named like the AI assistant's own \
+            "integration name '{}' can't be used: its tools could be named like the AI assistant's own \
              tools or permissions; choose another name",
             body.name
         ));
@@ -722,7 +722,7 @@ pub(crate) async fn create_toolset(
     let primary = infra::db::get_orm_client_rw().await;
     let saved = match infra::table::org_ai_toolsets::get_with(primary, &org_id, &id).await {
         Ok(Some(t)) => t,
-        Ok(None) => return MetaHttpResponse::internal_error("toolset not found after insert"),
+        Ok(None) => return MetaHttpResponse::internal_error("integration not found after insert"),
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
     db::ai_toolsets::published_put(&saved).await;
@@ -743,16 +743,16 @@ pub(crate) async fn create_toolset(
     context_path = "/api",
     tag = "AI",
     operation_id = "GetAiToolset",
-    summary = "Get an Autobot toolset",
-    description = "Retrieves a single Autobot toolset by its id. Only available in enterprise deployments.",
+    summary = "Get an Autobot integration",
+    description = "Retrieves a single Autobot integration by its id. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
+        ("id" = String, Path, description = "Integration id (KSUID)"),
     ),
     security(("Authorization" = [])),
     responses(
-        (status = 200, description = "Toolset details", content_type = "application/json", body = ToolsetResponse),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
+        (status = 200, description = "Integration details", content_type = "application/json", body = ToolsetResponse),
+        (status = 404, description = "Integration not found", content_type = "application/json"),
         (status = 403, description = "Feature not supported", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "get"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -785,7 +785,7 @@ pub async fn get(
             let [toolset] = toolsets;
             Json(toolset).into_response()
         }
-        Ok(None) => MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Ok(None) => MetaHttpResponse::not_found(format!("integration '{id}' not found")),
         Err(e) => MetaHttpResponse::internal_error(e),
     }
 }
@@ -814,22 +814,22 @@ pub struct ListQuery {
     context_path = "/api",
     tag = "AI",
     operation_id = "ListAiToolsets",
-    summary = "List Autobot toolsets",
-    description = "Lists the org's Autobot toolsets the caller may list (or update, or delete), with optional \
-                   filtering. Org admins get every toolset; a caller with no grant gets an empty list. \
+    summary = "List Autobot integrations",
+    description = "Lists the org's Autobot integrations the caller may list (or update, or delete), with optional \
+                   filtering. Org admins get every integration; a caller with no grant gets an empty list. \
                    Without role-based access only org admins and root may call this (403 otherwise). \
-                   `can_create` says whether the caller may create toolsets. \
+                   `can_create` says whether the caller may create integrations. \
                    Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("name"   = Option<String>, Query, description = "Substring filter on name (case-insensitive)"),
         ("kind"   = Option<String>, Query, description = "Exact filter on kind: mcp | skill | generic"),
         ("limit"  = Option<u64>,   Query, description = "Maximum number of results, counted after the permission filter"),
-        ("permission" = Option<String>, Query, description = "list (default): toolsets the caller may list; update: toolsets the caller may update; delete: toolsets the caller may delete"),
+        ("permission" = Option<String>, Query, description = "list (default): integrations the caller may list; update: integrations the caller may update; delete: integrations the caller may delete"),
     ),
     security(("Authorization" = [])),
     responses(
-        (status = 200, description = "List of toolsets", content_type = "application/json", body = ToolsetListResponse),
+        (status = 200, description = "List of integrations", content_type = "application/json", body = ToolsetListResponse),
         (status = 400, description = "Invalid query parameters, such as a negative limit or an unknown permission"),
         (status = 403, description = "Feature not supported, or the permissions could not be read", content_type = "application/json"),
     ),
@@ -864,7 +864,7 @@ pub async fn list(
         true
     };
     if list_refused(permission, permitted.as_deref(), can_create) {
-        return error::permission_denied("No permission to list toolsets");
+        return error::permission_denied("No permission to list integrations");
     }
     let filter = infra::table::org_ai_toolsets::ListFilter {
         name: params.name,
@@ -916,10 +916,10 @@ impl AgentListQuery {
     context_path = "/api",
     tag = "AI",
     operation_id = "list_toolsets",
-    summary = "List Autobot toolsets for the agent",
-    description = "Lists each Autobot toolset the caller holds Get on, with its tool limits, credential \
+    summary = "List Autobot integrations for the agent",
+    description = "Lists each Autobot integration the caller holds Get on, with its tool limits, credential \
                    type and health status, without \
-                   URLs, credentials, skill content or error texts; a turned-off toolset is \
+                   URLs, credentials, skill content or error texts; a turned-off integration is \
                    `unavailable`. \
                    Only available in enterprise deployments.",
     params(
@@ -929,7 +929,7 @@ impl AgentListQuery {
     ),
     security(("Authorization" = [])),
     responses(
-        (status = 200, description = "List of toolsets", content_type = "application/json", body = AgentToolsetList),
+        (status = 200, description = "List of integrations", content_type = "application/json", body = AgentToolsetList),
         (status = 403, description = "Feature not supported", content_type = "application/json"),
     ),
     extensions(
@@ -937,7 +937,7 @@ impl AgentListQuery {
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "List the org's Autobot toolsets (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether a toolset connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
+            "description": "List the org's Autobot integrations (external MCP servers and skills) and which tools each one allows, blocks or treats as writes; a missing allowed_tools allows all, unless unavailable says why the agent gets none. It shows configuration, not whether an integration connected on this turn, and leaves out the MCP servers of an operator's own config.yaml.",
             "category": "ai",
             "pinned": true
         }))
@@ -978,8 +978,8 @@ pub async fn list_for_agent(
     context_path = "/api",
     tag = "AI",
     operation_id = "UpdateAiToolset",
-    summary = "Update an Autobot toolset",
-    description = "Updates the description and/or data of an existing Autobot toolset. \
+    summary = "Update an Autobot integration",
+    description = "Updates the description and/or data of an existing Autobot integration. \
                    `data` is merged over the stored config, keeping top-level keys it omits, \
                    unless it carries `\"schema\": 2`, which replaces the config wholesale. \
                    A secret value of `***` keeps the stored value; when the MCP URL \
@@ -996,7 +996,7 @@ pub async fn list_for_agent(
                    Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
+        ("id" = String, Path, description = "Integration id (KSUID)"),
     ),
     request_body(
         content = inline(ToolsetUpdateBody),
@@ -1005,11 +1005,11 @@ pub async fn list_for_agent(
     ),
     security(("Authorization" = [])),
     responses(
-        (status = 200, description = "Toolset updated", content_type = "application/json", body = ToolsetResponse),
+        (status = 200, description = "Integration updated", content_type = "application/json", body = ToolsetResponse),
         (status = 400, description = "Invalid request, a `***` secret kept while the URL, the OAuth app or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`), or a `{{secrets.NAME}}` reference the store refuses (`secret_error` names the code)", content_type = "application/json"),
         (status = 403, description = "No use of a referenced secret, or the secret store is off (`secret_error`: `use_denied`, `store_disabled`)", content_type = "application/json"),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
-        (status = 409, description = "`base_updated_at` no longer matches the stored toolset's `updated_at`", content_type = "application/json"),
+        (status = 404, description = "Integration not found", content_type = "application/json"),
+        (status = 409, description = "`base_updated_at` no longer matches the stored integration's `updated_at`", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
@@ -1053,20 +1053,20 @@ pub async fn update(
     context_path = "/api",
     tag = "AI",
     operation_id = "PatchAiToolset",
-    summary = "Turn an Autobot toolset on or off",
-    description = "Body `{enabled}` only. A disabled toolset is not given to Autobot or \
+    summary = "Turn an Autobot integration on or off",
+    description = "Body `{enabled}` only. A disabled integration is not given to Autobot or \
                    incident analysis from their next turn on; its status reads `disabled`. \
                    Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
+        ("id" = String, Path, description = "Integration id (KSUID)"),
     ),
     request_body(content = ToolsetPatch, content_type = "application/json"),
     security(("Authorization" = [])),
     responses(
-        (status = 200, description = "The toolset", body = ToolsetResponse, content_type = "application/json"),
+        (status = 200, description = "The integration", body = ToolsetResponse, content_type = "application/json"),
         (status = 400, description = "A field other than `enabled`", content_type = "application/json"),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
+        (status = 404, description = "Integration not found", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
@@ -1086,7 +1086,7 @@ pub async fn patch(
     match infra::table::org_ai_toolsets::set_enabled(&org_id, &id, body.enabled, now_micros()).await
     {
         Ok(true) => {}
-        Ok(false) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Ok(false) => return MetaHttpResponse::not_found(format!("integration '{id}' not found")),
         Err(e) => return MetaHttpResponse::internal_error(e),
     }
     log::info!("[org_id:{org_id}] toolset {id} enabled={}", body.enabled);
@@ -1099,7 +1099,7 @@ pub async fn patch(
             let [toolset] = toolsets;
             Json(toolset).into_response()
         }
-        Ok(None) => MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Ok(None) => MetaHttpResponse::not_found(format!("integration '{id}' not found")),
         Err(e) => MetaHttpResponse::internal_error(e),
     }
 }
@@ -1107,9 +1107,9 @@ pub async fn patch(
 /// Names what blocked a Test: this toolset's own recent one, or the caller's of another toolset.
 fn test_wait_message(blocked: &capabilities::TestWait) -> &'static str {
     if blocked.by_user {
-        "You tested a toolset moments ago; please wait"
+        "You tested an integration moments ago; please wait"
     } else {
-        "This toolset was tested moments ago; please wait"
+        "This integration was tested moments ago; please wait"
     }
 }
 
@@ -1133,7 +1133,7 @@ pub async fn test(
     }
     let toolset = match infra::table::org_ai_toolsets::get(&org_id, &id).await {
         Ok(Some(t)) => t,
-        Ok(None) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Ok(None) => return MetaHttpResponse::not_found(format!("integration '{id}' not found")),
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
     let started = Instant::now();
@@ -1171,9 +1171,9 @@ pub async fn test(
     context_path = "/api",
     tag = "AI",
     operation_id = "ListPrebuiltAiToolsets",
-    summary = "List Autobot toolset presets",
+    summary = "List Autobot integration presets",
     description = "Returns the presets shipped with this server (Datadog, Dynatrace, Grafana): \
-                   URL template, `auth_options` (the ways to authenticate: header names and OAuth defaults), tool lists and tool classes. A toolset saved from a \
+                   URL template, `auth_options` (the ways to authenticate: header names and OAuth defaults), tool lists and tool classes. An integration saved from a \
                    preset stores `preset: {id, revision}` in its `data`. \
                    Only available in enterprise deployments.",
     params(
@@ -1239,16 +1239,16 @@ pub async fn discover(
     context_path = "/api",
     tag = "AI",
     operation_id = "DeleteAiToolset",
-    summary = "Delete an Autobot toolset",
-    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset now has the same agent name. Only available in enterprise deployments.",
+    summary = "Delete an Autobot integration",
+    description = "Permanently deletes an Autobot integration and an MCP one's Autobot memory, which stays while another MCP integration now has the same agent name. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Toolset id (KSUID)"),
+        ("id" = String, Path, description = "Integration id (KSUID)"),
     ),
     security(("Authorization" = [])),
     responses(
-        (status = 200, description = "Toolset deleted", content_type = "application/json", body = MetaHttpResponse),
-        (status = 404, description = "Toolset not found", content_type = "application/json"),
+        (status = 200, description = "Integration deleted", content_type = "application/json", body = MetaHttpResponse),
+        (status = 404, description = "Integration not found", content_type = "application/json"),
         (status = 403, description = "Feature not supported", content_type = "application/json"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
@@ -1268,14 +1268,14 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
     // Read first: the replication tombstone needs the row's name and "this region only" switch.
     let row = match infra::table::org_ai_toolsets::get(&org_id, &id).await {
         Ok(Some(row)) => row,
-        Ok(None) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
+        Ok(None) => return MetaHttpResponse::not_found(format!("integration '{id}' not found")),
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
     // Deletes an MCP toolset's AI memory too, which stays while another MCP one now has its name.
     match ::db::ai_memory::delete_toolset(&org_id, &id, agent_names).await {
         Ok(ToolsetDelete::Deleted { .. }) => {}
         Ok(ToolsetDelete::NotFound) => {
-            return MetaHttpResponse::not_found(format!("toolset '{id}' not found"));
+            return MetaHttpResponse::not_found(format!("integration '{id}' not found"));
         }
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
@@ -1298,7 +1298,7 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
         StatusCode::OK,
         Json(MetaHttpResponse::message(
             StatusCode::OK,
-            "toolset deleted successfully",
+            "integration deleted successfully",
         )),
     )
         .into_response()
@@ -1461,7 +1461,7 @@ fn oauth_status(error: &CodeError) -> (StatusCode, &'static str) {
     context_path = "/api",
     tag = "AI",
     operation_id = "ListAiToolsetSharedApps",
-    summary = "List the installation's OAuth apps for AI toolsets",
+    summary = "List the installation's OAuth apps for Autobot integrations",
     description = "Meta organization admins and root only; any other org is a 404. One entry per \
                    preset that can use an installation-level app, configured or not, with the \
                    preset's URLs and scope as defaults. The client secret is only ever `***`. \
@@ -1550,10 +1550,10 @@ pub async fn delete_shared_app(
     operation_id = "SetAiToolsetSharedAppsSettings",
     summary = "Allow or refuse an org's own OAuth app",
     description = "Meta organization admins and root only; any other org is a 404. With \
-                   `allow_org_override` off, saving a toolset on its own app for a preset that \
+                   `allow_org_override` off, saving an integration on its own app for a preset that \
                    can share an app, at its default MCP URL, is refused whether or not the \
-                   shared app is configured yet, and so is any later save of such a toolset; a \
-                   custom MCP URL, and Test, Discover, Connect and refresh of toolsets already \
+                   shared app is configured yet, and so is any later save of such an integration; a \
+                   custom MCP URL, and Test, Discover, Connect and refresh of integrations already \
                    saved, are not refused. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
@@ -1778,12 +1778,12 @@ fn is_stale_edit(base_updated_at: Option<i64>, stored_updated_at: i64) -> bool {
 }
 
 fn name_taken(name: &str) -> String {
-    format!("a toolset named '{name}' already exists")
+    format!("an integration named '{name}' already exists")
 }
 
 fn name_clash(existing: &str, name: &str) -> String {
     format!(
-        "toolset '{existing}' already has the name '{name}' once normalized; a second one would \
+        "integration '{existing}' already has the name '{name}' once normalized; a second one would \
          disable both"
     )
 }
@@ -1804,7 +1804,7 @@ async fn write_update(
             Ok(Some(t)) => t,
             Ok(None) => {
                 return Err(MetaHttpResponse::not_found(format!(
-                    "toolset '{id}' not found"
+                    "integration '{id}' not found"
                 )));
             }
             Err(e) => return Err(MetaHttpResponse::internal_error(e)),
@@ -1892,7 +1892,7 @@ async fn write_update(
             Ok(Some(None)) => continue,
             Ok(None) => {
                 return Err(MetaHttpResponse::not_found(format!(
-                    "toolset '{id}' not found"
+                    "integration '{id}' not found"
                 )));
             }
             Err(SaveError::Secret(e)) => return Err(secret_refused(e)),
@@ -1900,7 +1900,7 @@ async fn write_update(
         }
     }
     Err(MetaHttpResponse::conflict(format!(
-        "toolset '{id}' kept changing while it was being updated; reload it and retry"
+        "integration '{id}' kept changing while it was being updated; reload it and retry"
     )))
 }
 
@@ -2040,7 +2040,7 @@ async fn rename_refused(
         .map_err(MetaHttpResponse::internal_error)?;
     if !rename_needed(&rows, &agent_names(&rows)).contains(&existing.id) {
         return Err(MetaHttpResponse::bad_request(
-            "only a toolset whose name collides with another can be renamed",
+            "only an integration whose name collides with another can be renamed",
         ));
     }
     Ok(())
@@ -2166,7 +2166,7 @@ async fn run_discovery(
                     return Err(DiscoverFailure {
                         status: StatusCode::INTERNAL_SERVER_ERROR,
                         code: "internal_error",
-                        message: "the toolset could not be read".to_string(),
+                        message: "the integration could not be read".to_string(),
                     });
                 }
             }
@@ -2262,7 +2262,7 @@ async fn authorize_discovery(
         }
         (McpAuth::OauthAuthorizationCode(_), None) => {
             return Err(DiscoverFailure::refused(
-                "Save the toolset and connect it before listing its tools",
+                "Save the integration and connect it before listing its tools",
             ));
         }
         (McpAuth::Headers, _) => {}
@@ -2317,13 +2317,13 @@ fn discover_entry(
     let data = match (body.id.as_deref(), stored) {
         (Some(id), None) => {
             return Err(DiscoverFailure::not_found(format!(
-                "toolset '{id}' not found"
+                "integration '{id}' not found"
             )));
         }
         (Some(id), Some(row)) => {
             if row.kind.parse::<ToolsetKind>() != Ok(ToolsetKind::Mcp) {
                 return Err(DiscoverFailure::not_found(format!(
-                    "toolset '{id}' is not an MCP toolset"
+                    "integration '{id}' is not an MCP integration"
                 )));
             }
             let saved = row
@@ -2734,7 +2734,7 @@ fn presets() -> Response {
 }
 
 fn manage_refused() -> Response {
-    error::permission_denied("Only organization administrators can manage toolsets")
+    error::permission_denied("Only organization administrators can manage integrations")
 }
 
 /// `_discover` has no route check: a saved toolset needs Update on it, an unsaved config needs
@@ -2845,7 +2845,7 @@ async fn discover_refused(org_id: &str, user_id: &str, id: Option<&str>) -> Opti
         return Some(manage_refused());
     }
     Some(error::permission_denied(
-        "Listing a saved toolset's tools needs Update on it; a new one's needs Create",
+        "Listing a saved integration's tools needs Update on it; a new one's needs Create",
     ))
 }
 
@@ -3017,7 +3017,7 @@ mod tests {
         for (body, needle) in [
             (
                 json!({"name": "gh", "kind": "cli", "data": {"command": "gh"}}),
-                "unknown toolset kind 'cli'",
+                "unknown integration kind 'cli'",
             ),
             (
                 json!({"name": "record", "kind": "mcp", "data": {"url": "https://x.example/mcp"}}),
@@ -3685,7 +3685,7 @@ mod tests {
         let mut failing = row("mcp", json!({"url": "https://mcp.example.com/mcp"}));
         failing.status_state = Some("failing".to_string());
         failing.status_since = Some(now - 3);
-        failing.last_error = Some("The last call through this toolset failed".to_string());
+        failing.last_error = Some("The last call through this integration failed".to_string());
         failing.last_used_at = Some(now - 1);
         let item = agent_view(failing.clone());
         assert_eq!(
@@ -4141,11 +4141,11 @@ mod tests {
         };
         assert_eq!(
             test_wait_message(&blocked(false)),
-            "This toolset was tested moments ago; please wait"
+            "This integration was tested moments ago; please wait"
         );
         assert_eq!(
             test_wait_message(&blocked(true)),
-            "You tested a toolset moments ago; please wait"
+            "You tested an integration moments ago; please wait"
         );
     }
 
@@ -5035,13 +5035,13 @@ mod tests {
                 CodeError::NotFound,
                 StatusCode::NOT_FOUND,
                 "not_found",
-                "the toolset's connection is not available",
+                "the integration's connection is not available",
             ),
             (
                 CodeError::NotAuthorizationCode,
                 StatusCode::BAD_REQUEST,
                 "not_oauth",
-                "the toolset's connection is not available",
+                "the integration's connection is not available",
             ),
             (
                 CodeError::InvalidState,

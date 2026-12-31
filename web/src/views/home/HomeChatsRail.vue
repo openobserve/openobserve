@@ -36,6 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </template>
     </AssistantHistoryList>
+    <AiMemoryPanel row />
     <AssistantShareManager v-model:open="sharesOpen" initial-scope="mine" />
   </div>
 </template>
@@ -48,6 +49,7 @@ import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconB
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantHistoryList from "@/components/ai-assistant/history/AssistantHistoryList.vue";
 import AssistantShareManager from "@/components/ai-assistant/share/AssistantShareManager.vue";
+import AiMemoryPanel from "@/components/ai_memory/AiMemoryPanel.vue";
 import { useAssistantStore } from "@/composables/assistant";
 import { startOverOnHost } from "@/composables/assistant/pure";
 import { requestOverviewFocus } from "@/composables/goto/goToRequests";

@@ -1370,7 +1370,7 @@ describe("IncidentRCAAnalysis", () => {
         expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Blocked");
         expect(byTest(wrapper, "rca-verdict-below").text()).toBe("Needs: Change history");
         expect(byTest(wrapper, "rca-blind-spot-action").text()).toBe(
-          `Connect ${en.brand.autobot} Toolset`,
+          `Connect ${en.brand.autobot} Integration`,
         );
       } finally {
         delete store.state.zoConfig.is_org_admin;

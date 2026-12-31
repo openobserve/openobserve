@@ -207,10 +207,10 @@
       "actionDesc": "お知らせを作成してスケジュールを設定"
     },
     "noAiToolsets": {
-      "title": "@:{'brand.autobot'} ツールセットはまだありません",
-      "description": "@:{'brand.autobot'} ツールセットは、組織を外部 AI 機能に接続します。",
-      "action": "新しいツールセット",
-      "actionDesc": "@:{'brand.autobot'} ツールセットの追加"
+      "title": "@:{'brand.autobot'} の連携はまだありません",
+      "description": "@:{'brand.autobot'} 連携は、組織を外部の AI 機能に接続します。",
+      "action": "新規連携",
+      "actionDesc": "@:{'brand.autobot'} 連携を追加"
     },
     "noLlmProviders": {
       "title": "LLM プロバイダーは設定されていません",
@@ -499,7 +499,7 @@
       "enrichmentTables": "エンリッチメントテーブル",
       "cipherKeys": "暗号化キー",
       "announcementBanners": "お知らせバナー",
-      "aiToolsets": "@:{'brand.autobot'} ツールセット",
+      "aiToolsets": "@:{'brand.autobot'} 連携",
       "llmProviders": "LLMプロバイダー",
       "sourceMaps": "ソースマップ",
       "backfillJobs": "バックフィルジョブ",
@@ -1199,7 +1199,7 @@
         "experiment": "実験",
         "dashboard_settings": "ダッシュボード",
         "cipher_key": "暗号化キー",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "@:{'brand.autobot'} 連携",
         "announcement_banner": "お知らせバナー",
         "status_page": "ステータスページ",
         "rum_named_event": "名前付きイベント",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "@:{'brand.autobot'} とのチャット、AI クエリヘルプの利用、インシデント分析の実行を行います。",
         "ai_chat_share": "組織内でチャットを共有し、他のユーザーが共有したチャットを開きます。許可されるまでは管理者専用です。",
-        "ai_memory": "@:{'brand.autobot'} が使用する組織とツールセットのメモリを読み取ります。作成は承認待ちの編集を提案し、更新は編集の適用と提案の承認を行います。",
+        "ai_memory": "@:{'brand.autobot'} が使用する組織と連携のメモリを読み取ります。作成は承認用の編集を提案し、更新は編集を適用して提案を承認します。",
         "ai_toolsets": "@:{'brand.autobot'} が使用できるツールを追加、変更します。",
         "autoobserve": "List と Get でロールは AutoObserve を閲覧できます。Create で承認、却下、元に戻す、一時停止ができます。",
         "llmObservability": "独自の LLM アプリケーション向けのトレース、評価、プロンプト。{product} ではありません。",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "チャット共有",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "ツールセット",
+        "ai_toolsets": "連携",
         "mcp": "MCP アクセス"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "オンコール",
       "onCallState": "状態",
-      "onCallTeam": "呼び出し先チーム",
+      "onCallTeam": "オンコールチーム",
       "onCallPriority": "優先度",
-      "onCallOpened": "呼び出し済み",
+      "onCallOpened": "オープン",
       "onCallUnanswered": "未確認",
       "onCallSnoozedUntil": "スヌーズ期限",
       "onCallResolved": "クローズ済み",
       "onCallLadderRun": "エスカレーション実行",
-      "onCallAlsoPaged": "追加の呼び出し先",
+      "onCallAlsoPaged": "他のオンコールチーム",
       "onCallAckedBy": "確認者",
       "openPage": "呼び出しを開く",
       "activityTab": "アクティビティ",
@@ -13227,10 +13227,10 @@
         "contextUsed": "使用したコンテキスト",
         "pastCauses": "{count} 件の過去の原因 | {count} 件の過去の原因",
         "skills": "{count} スキル | {count} スキル",
-        "toolsets": "{count} ツールセット | {count} ツールセット",
+        "toolsets": "{count} 件の連携 | {count} 件の連携",
         "contextPastCause": "過去の原因",
         "contextSkill": "スキル",
-        "contextToolset": "@:{'brand.autobot'} ツールセット",
+        "contextToolset": "@:{'brand.autobot'} 連携",
         "leadsNotEvidence": "手がかりであり、証拠ではありません",
         "working": "処理中です。今送信したメッセージは、このターンの終了後に読み取られます。",
         "resumableNote": "この実行は完了前に停止しました。「実行を再開」で最後に完了したステップから続行します。",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "ありません。エージェントはギャップを報告していません。",
         "noBlindSpotsLive": "現時点ではありません。チェックの実行に伴い、ギャップがここに表示されます。",
         "fix": {
-          "connectToolset": "@:{'brand.autobot'} ツールセットを接続",
+          "connectToolset": "@:{'brand.autobot'} 連携を接続",
           "ingestData": "データを取り込む",
           "openPipeline": "パイプラインを開く",
           "samplingRules": "サンプリングルール",
@@ -19116,6 +19116,14 @@
     "success": "成功",
     "applyPendingFilters": "保留中のフィルターを適用してトレースを検索",
     "backToTraces": "トレースに戻る",
+    "traceNotFoundState": {
+      "title": "トレースが見つかりません",
+      "description": "このストリームと時間範囲でトレース {traceId} のスパンが見つかりませんでした。"
+    },
+    "traceLoadErrorState": {
+      "title": "このトレースを読み込めませんでした",
+      "description": "トレース {traceId} の読み込み中に問題が発生しました。しばらくしてから再試行してください。"
+    },
     "loadingTrace": "読み込み中...",
     "traceId": "トレースID",
     "copyTraceId": "トレースIDをコピー",
@@ -19147,10 +19155,13 @@
     "applyAndSearchNotEquals": "適用して検索 (等しくない)",
     "timestamp": "タイムスタンプ",
     "noErrorPresent": "このスパンにはエラーがありません",
+    "noErrorMessageRecorded": "このスパンのエラーメッセージは記録されていません",
     "noEventsPresent": "このスパンにはイベントがありません",
     "noLinksPresent": "このスパンにはリンクがありません",
     "loadingTraceDag": "トレースDAGを読み込んでいます...",
     "exceptionsWithCount": "例外 ({count})",
+    "errorEventsWithCount": "エラーイベント ({count})",
+    "eventLabel": "イベント",
     "typeLabel": "タイプ:",
     "messageLabel": "メッセージ:",
     "escapedLabel": "エスケープ:",
@@ -19627,7 +19638,7 @@
       "filterAdded": "フィルター追加: {field} {operator} '{value}'",
       "timeline": "タイムライン",
       "serviceMap": "サービスマップ",
-      "traceNotFound": "トレース {traceId} が見つかりません",
+      "traceNotFound": "トレースが見つかりません: {traceId}",
       "spanNotFound": "トレース内にスパン {spanId} が見つかりません",
       "unknownOperation": "不明な操作",
       "unknownService": "不明なサービス",
@@ -19766,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "@:{'brand.autobot'} ツールセット",
+    "header": "@:{'brand.autobot'} 連携",
     "name": "名前",
     "nameRequired": "名前が必要です",
     "nameInvalid": "小文字、数字、単一のハイフンのみ使用できます。先頭と末尾には使用できません（例: search-prod）",
     "nameTooLong": "名前は64文字以内で入力してください",
     "kind": "タイプ",
     "chooseTypeTitle": "タイプを選択",
-    "selectType": "ツールセットのタイプ",
+    "selectType": "連携タイプ",
     "configureStepTitle": "構成",
     "mcpUrl": "エンドポイント URL",
     "mcpUrlRequired": "エンドポイント URL が必要です",
@@ -19809,7 +19820,7 @@
     "presetReviewHint": "適用する変更を選択してください。認証情報は変更されません。",
     "presetApplySelected": "選択項目を適用",
     "presetDismiss": "更新を却下",
-    "presetNothingChanged": "この更新に、このツールセットと異なる内容はありません。",
+    "presetNothingChanged": "この更新内容は、この連携と何ら変わりません。",
     "presetReviewFailed": "プリセットの更新を適用できませんでした。",
     "tools": "ツール",
     "refreshTools": "ツールを再読み込み",
@@ -19881,7 +19892,7 @@
       "oauthCode": "OAuth（{vendor} でサインイン）",
       "oauthClientCredentials": "OAuth クライアント認証情報",
       "clientCredentialsHint": "エージェントはこのクライアント ID とシークレットでサインインし、トークンを自動的に更新します。",
-      "reconnectHint": "ベンダーが保存されたリフレッシュトークンを拒否すると、ツールセットは再度接続するまで「再接続が必要です」と表示します。"
+      "reconnectHint": "ベンダーが保存済みのリフレッシュトークンを拒否すると、連携は再接続するまで「再接続が必要」と表示されます。"
     },
     "oauth": {
       "title": "OAuth 接続",
@@ -19904,29 +19915,29 @@
       "reconnectRequired": "再接続が必要です：ベンダーが保存された接続を拒否しました。",
       "appChanged": "このインストールのアプリが変更または削除されました。再度接続してください。",
       "regionNote": "接続状態はリージョンごとに異なります。接続と切断はこのリージョンにのみ適用されます。各リージョンを個別に接続してください。",
-      "changeDisconnects": "別の MCP URL、クライアント ID、スコープ、認可 URL、トークン URL を保存するか、共有アプリと独自のアプリを切り替えると、このツールセットの接続が切断されます。",
-      "saveFirst": "ツールセットを保存してから、再度開いて接続してください。",
+      "changeDisconnects": "MCP URL、クライアント ID、スコープ、認可 URL、トークン URL を別の値で保存するか、共有アプリと独自アプリを切り替えると、この連携は切断されます。",
+      "saveFirst": "連携を保存してから、再度開いて接続してください。",
       "saveChangesFirst": "接続する前に変更を保存してください。",
       "popupBlocked": "ブラウザーが認可ウィンドウをブロックしました。このサイトのポップアップを許可して、もう一度試してください。",
       "startFailed": "接続を開始できませんでした。認可 URL、クライアント ID、シークレットを確認して、もう一度試してください。",
       "authorizationDenied": "アクセスは許可されませんでした。「接続」を選択して再試行してください。",
       "exchangeFailed": "認可を完了できませんでした。もう一度お試しください。",
-      "connectedToast": "ツールセットが接続されました",
-      "disconnectedToast": "このリージョンでツールセットが切断されました",
-      "reloadFailed": "変更は行われましたが、ツールセットを再読み込みできませんでした。ページを更新してください。",
-      "disconnectFailed": "ツールセットを切断できませんでした。もう一度お試しください。",
-      "callbackTitle": "ツールセットを接続中",
+      "connectedToast": "連携を接続しました",
+      "disconnectedToast": "このリージョンで連携を切断しました",
+      "reloadFailed": "変更は完了しましたが、連携を再読み込みできませんでした。ページを更新してください。",
+      "disconnectFailed": "連携を切断できませんでした。もう一度お試しください。",
+      "callbackTitle": "連携を接続中",
       "callbackWorking": "接続を完了しています…",
       "callbackError": "この接続を完了できません。このウィンドウを閉じて、もう一度試してください。"
     },
     "sharedApps": {
       "tab": "共有 OAuth アプリ",
-      "tabToolsets": "ツールセット",
+      "tabToolsets": "連携",
       "description": "インストール全体でベンダーごとに 1 つの OAuth アプリを登録します。その後、各組織は独自のアプリを登録せずに、それを通じて自身のワークスペースを接続できます。トークンは各組織内に保持されます。",
       "redirectUri": "このリージョンのリダイレクト URI",
       "regionNote": "この URL を各ベンダーアプリのリダイレクト（コールバック）URL として登録してください。各リージョンは個別に設定されます。各リージョンで、そのリージョンの URL を使ってアプリを保存してください。",
       "allowOverride": "組織が独自のアプリを使用することを許可",
-      "allowOverrideHint": "オフの場合、ここにリストされているベンダーのデフォルトのアドレスでは、そのベンダーのアプリが設定される前であっても、組織は独自のアプリでツールセットを保存できません。カスタムアドレスでは引き続き独自のアプリを使用できます。接続済みのツールセットは動作を継続します。",
+      "allowOverrideHint": "オフの場合、ここに一覧表示されているベンダーの既定アドレスでは、そのベンダーのアプリが設定される前であっても、組織は独自アプリで連携を保存できません。カスタムアドレスでは引き続き独自アプリを使用できます。接続済みの連携は引き続き動作します。",
       "configured": "設定済み",
       "notConfigured": "未設定",
       "setUp": "セットアップ",
@@ -19935,7 +19946,7 @@
       "saveFailed": "アプリを保存できませんでした。もう一度お試しください。",
       "changedSinceEdit": "このアプリは開いた後に変更されました。キャンセルして再度編集し、最新の値を読み込んでください。",
       "deleteTitle": "{name} アプリを削除しますか？",
-      "deleteMessage": "このアプリを使用するツールセットは再接続が必要と表示され、アプリが再設定されて再接続されるまで、ベンダーへの呼び出しを行いません。",
+      "deleteMessage": "このアプリを使用する連携は「再接続が必要」と表示され、アプリが再設定されて再接続されるまで、ベンダーへの呼び出しを行いません。",
       "deleted": "{name} アプリを削除しました",
       "deleteFailed": "アプリを削除できませんでした。もう一度お試しください。",
       "settingFailed": "設定を変更できませんでした。もう一度お試しください。",
@@ -19967,10 +19978,10 @@
     "authorizationWithOauth": "Authorization ヘッダーを削除してください。クライアント認証情報が設定します",
     "reenterSecretForUrl": "これを再入力してください: 関連する複数の入力が変更されました",
     "regionOnly": "このリージョンのみ",
-    "regionOnlyHint": "このツールセットを他のリージョンにコピーしたり、他のリージョンの変更を取り込んだりしないでください",
+    "regionOnlyHint": "この連携を他のリージョンにコピーしたり、他のリージョンの変更を取り込んだりしないでください",
     "setupGuide": "セットアップガイド",
     "resync": "AI 設定を再同期",
-    "resyncMessage": "この組織の @:{'brand.autobot'} ツールセットと最近の削除を他のリージョンに再度送信しますか？他のリージョンにまだ存在するものが削除されることはありません。",
+    "resyncMessage": "この組織の @:{'brand.autobot'} 連携と最近の削除を、他のリージョンにもう一度送信しますか？ 他のリージョンにまだ存在するものは削除されません。",
     "resynced": "他のリージョンに {count} 件の更新を送信しました",
     "resyncFailed": "AI 設定を再同期できませんでした",
     "skillContent": "スキル定義 (マークダウン)",
@@ -25708,7 +25719,7 @@
       "scoreConfigs": "オンライン評価 — スコア構成",
       "actions": "アクション",
       "llmProviders": "LLM プロバイダー",
-      "aiToolsets": "@:{'brand.autobot'} ツールセット",
+      "aiToolsets": "@:{'brand.autobot'} 連携",
       "aiMemory": "@:{'brand.autobot'} メモリ",
       "orgManagement": "組織管理",
       "userManagement": "ユーザー管理",
@@ -27528,7 +27539,7 @@
     "dashboardTvPlaylist": "TV プレイリスト",
     "loginCallback": "ログインコールバック",
     "slackOAuthCallback": "Slackに接続中",
-    "aiToolsetOAuthCallback": "ツールセットを接続中",
+    "aiToolsetOAuthCallback": "連携を接続中",
     "searchScheduler": "検索スケジューラ",
     "traceDetails": "トレース詳細",
     "sessionDetails": "セッション詳細",
@@ -31264,7 +31275,7 @@
       "leads": {
         "coverage": "サービスに、監視すべきシグナルに対するアラートがない場合に AutoObserve が実行する内容。",
         "alerts": "アラートの設定により通知が多すぎる、またはまったく通知されない場合に AutoObserve が実行する内容。",
-        "investigation": "監視対象のストリームが停止したとき、またはサービスのエラー率が急上昇したときに誰が呼び出されるか、およびインシデントがどのように分析されるか。",
+        "investigation": "監視対象のストリームが停止した場合やサービスのエラー率が急上昇した場合に誰に通知されるか、またインシデントがどのように分析されるか。",
         "channels": "AutoObserve が検出結果を通知する場所。"
       },
       "modes": {
@@ -31372,6 +31383,7 @@
         "opened": "インシデントを起票しました: {title}。",
         "paged": "{title} について {team} を呼び出しました。",
         "pagedOnCall": "{title} についてオンコールを呼び出しました。",
+        "raised": "インシデントを {severity} に昇格しました: {title}。{what}",
         "dismissed": "{actor} が私の提案を却下しました: {title}。",
         "accepted": "{actor} が {title} に関する私のレポートを意図どおりとマークしました。",
         "applied": "{actor} が {title} への私の変更を適用しました。",
@@ -31379,7 +31391,9 @@
         "you": "あなた",
         "reason": "理由: {reason}",
         "seeChange": "変更を表示",
-        "openIssue": "課題を開く"
+        "openIssue": "課題を開く",
+        "emailed": "{title} について {team} にメールしました。",
+        "notified": "{title} について {team} に通知しました。"
       },
       "showMore": "さらに {count} 件の変更を表示 | さらに {count} 件の変更を表示",
       "whoUndone": "{actor} により取り消されました",
@@ -31803,7 +31817,20 @@
         "unrouted": "誰も呼び出されていません",
         "failed": "呼び出しに失敗しました",
         "pending": "呼び出しはまだ確認されていません",
-        "budgeted": "呼び出しなし"
+        "budgeted": "呼び出しなし",
+        "paged": "オンコールを呼び出し済み",
+        "emailed": "オンコールにメール済み",
+        "notified": "オンコールに通知済み",
+        "covered": "通知済み",
+        "noSteps": "オンコール未通知",
+        "raiseAcknowledged": "すでに引き受け済み",
+        "raiseAcknowledgedLater": "引き受け済み",
+        "raiseSending": "現在連絡中",
+        "raiseSnoozed": "スヌーズ済み",
+        "raiseWaiting": "誰も連絡されていません",
+        "mayRise": "30 分以内に 3 つ以上のストリームが停止すると、P2 になり {team} に通知されます。",
+        "raised": "{opened} に {from} としてオープンしました。{raised} に昇格しました。",
+        "raisedByStreams": "{opened} に {from} としてオープンしました。AutoObserve がさらに停止したストリームを検出したため、{raised} に昇格しました。"
       },
       "logs": {
         "title": "{stream} の行をログで表示",
@@ -31870,7 +31897,19 @@
         "by": "{user} による",
         "now": "現在",
         "analyzedRuns": "分析完了 · {count} 回の実行 | 分析完了 · {count} 回の実行",
-        "runsFirstLast": "最初: {first}、最後: {last}"
+        "runsFirstLast": "最初: {first}、最後: {last}",
+        "raised": "{from} から {to} に昇格",
+        "wasPaged": "{team} を呼び出しました。",
+        "wasEmailed": "{team} にメールしました。",
+        "wasNotified": "{team} に通知しました。",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "どのストリームからもデータが届いていません。",
+          "org_stopped": "この組織のすべてのストリームが停止しました。",
+          "streams_stopped": "{count} 個のストリームが 30 分以内に停止しました。 | {count} 個のストリームが 30 分以内に停止しました。",
+          "alert_uses": "有効なアラートがこのストリームを使用しています。 | 有効なアラートがこれらのストリームのいずれかを使用しています。",
+          "alert_unknown": "アラートがこのストリームを使用しているか確認できませんでした。 | アラートがこれらのストリームを使用しているか確認できませんでした。"
+        }
       },
       "unfold": {
         "back": "データを再送信中",
@@ -32133,7 +32172,7 @@
       "what": {
         "coverage": "カバレッジ",
         "suggestions": "提案",
-        "incidents": "呼び出された検出結果",
+        "incidents": "インシデント",
         "issues": "問題",
         "history": "履歴"
       },
@@ -32175,12 +32214,12 @@
         "failedDesc": "読み込み中に問題が発生しました。しばらくしてからもう一度お試しください。"
       },
       "incidents": {
-        "deniedTitle": "呼び出しが発生した検出結果を表示する権限がありません",
-        "deniedDesc": "呼び出しが発生した検出結果はインシデントを作成するため、表示するにはこの組織でインシデントを一覧表示する権限が必要です。組織の管理者に依頼してください。",
-        "offDesc": "呼び出しが発生した検出結果は、管理者がこのデプロイメントで有効にするとここに表示されます。",
-        "unavailableTitle": "呼び出しが発生した検出結果は一時的に利用できません",
+        "deniedTitle": "インシデントを表示する権限がありません",
+        "deniedDesc": "表示するには、この組織でインシデントを一覧表示する権限が必要です。組織の管理者に権限を依頼してください。",
+        "offDesc": "管理者がこのデプロイで有効にすると、AutoObserve のインシデントがここに表示されます。",
+        "unavailableTitle": "インシデントは一時的に利用できません",
         "unavailableDesc": "AutoObserve が現在応答していません。通常は 1〜2 分以内に解消します。",
-        "failedTitle": "呼び出しが発生した検出結果を読み込めませんでした",
+        "failedTitle": "インシデントを読み込めませんでした",
         "failedDesc": "読み込み中に問題が発生しました。しばらくしてからもう一度お試しください。"
       },
       "issues": {
@@ -32213,7 +32252,7 @@
       "loaded": "履歴を読み込みました"
     },
     "incidents": {
-      "title": "呼び出しが発生した検出結果",
+      "title": "インシデント",
       "pagingNote": "この組織では呼び出しが無効なため、AutoObserve はインシデントを作成しません。",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32245,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "まだ誰も呼び出されていません",
+        "title": "オープンされたインシデントはありません",
         "desc": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときに、そのインシデントと分析がここに表示されます。"
       },
       "emptyOff": {
         "title": "呼び出しがオフになっています",
         "desc": "AutoObserve はこの組織のストリームの検出事項を記録しますが、インシデントは作成しません。呼び出しは管理者が有効にします。"
       },
-      "loading": "呼び出しが発生した検出事項を読み込み中…",
-      "loaded": "呼び出しが発生した検出事項を読み込みました",
-      "subtitleWho": "インシデントになった検出結果、呼び出された相手、およびその分析です。",
+      "loading": "インシデントを読み込み中…",
+      "loaded": "インシデントを読み込みました",
+      "subtitleWho": "インシデントをオープンした検出結果、通知先、およびその分析。",
       "routing": "オンコールルーティングを設定",
       "started": "開始 {when}",
-      "openedLater": "インシデントは {gap} 後に開始されました"
+      "openedLater": "インシデントは {gap} 後に開始されました",
+      "openCovering": "他のインシデントを開く"
     },
     "issues": {
       "searchPlaceholder": "発生した事象またはストリームを検索",
@@ -32268,7 +32308,7 @@
         "stream": "ストリーム",
         "opened": "開始",
         "analysis": "分析",
-        "page": "呼び出し先"
+        "page": "通知先"
       },
       "count": "問題なし | {count} 件の問題 | {count} 件の問題",
       "capNote": "最新の {count} 件の問題を表示しています。範囲を絞り込むと古いものを表示できます。",
@@ -32282,7 +32322,15 @@
         "unrouted": "呼び出しなし",
         "failed": "呼び出しに失敗しました",
         "pending": "未確認",
-        "budgeted": "呼び出しなし: 1日の呼び出し上限に達しました"
+        "budgeted": "呼び出しなし: 1日の呼び出し上限に達しました",
+        "covered": "通知済み",
+        "noSteps": "未通知: {team} には {severity} のステップがありません",
+        "noStepsUnknown": "未通知: オンコールのステップがありません",
+        "raiseAcknowledged": "{severity} に引き上げ: 既に確認済み",
+        "raiseAcknowledgedLater": "{severity} に引き上げ: 確認済み",
+        "raiseSending": "{severity} に引き上げ: 連絡中",
+        "raiseSnoozed": "{severity} に引き上げ: スヌーズ中",
+        "raiseWaiting": "{severity} に引き上げ: 誰にも連絡していません"
       },
       "today": "今日",
       "yesterday": "昨日",
@@ -32326,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにオンコールを呼び出す",
-      "description": "呼び出しは、サービスを所有するオンコールチームに送信され、ない場合は組織のデフォルトチームに送信されます。ストリームのボリュームの減少や増加は AutoObserve ホームに検出事項として表示され、呼び出しは行われません。",
+      "label": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにオンコールへ通知する",
+      "description": "すべてのデータが停止したとき、1つの組織が沈黙したとき、30分以内に3つ以上のストリームが停止したとき、アラートが停止したストリームを使用しているとき、またはサービスのエラーが急上昇したときは、電話を鳴らします（P1 または P2）。",
+      "descriptionQuiet": "その他の停止したストリームが1つまたは2つの場合はメールを送信します（P3）。停止ストリームに対する P2 の呼び出しには1日の上限があり、複数の組織が同時に沈黙しても誰も呼び出されません。",
+      "descriptionWho": "各チームのオンコールポリシーで連絡方法を変更できます。呼び出しはサービスを所有するオンコールチームに送信され、ない場合は組織のデフォルトチームに送信されます。ストリームのボリュームの減少や増加は AutoObserve ホームに検出事項として表示され、呼び出しは行われません。",
       "routing": "オンコールルーティング",
       "unavailable": "このデプロイメントでは呼び出しがオフになっています。",
       "denied": "{denied} {askAdmin}",
@@ -32484,8 +32534,8 @@
       "s1": "送信済みのデータを調べて、その中のサービスを見つけます。新しいサービスは次回のチェック後に表示されます。追加する必要はありません。",
       "s2Title": "正常な状態を学習します",
       "s2": "各ストリームが通常どれくらいのデータを送信するかを、14 日間の履歴から学習します。ストリームにその履歴がそろうまでは学習中と表示し、判定は行いません。",
-      "s3Title": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにのみ呼び出します",
-      "s3": "ストリームがデータ送信を停止したとき、またはサービスのエラー率が急上昇したときに、私はインシデントを起票し、呼び出しがオンの場合はサービスを所有するオンコールチームを呼び出します。ストリームのボリュームの急な減少や増加は検出事項として表示され、呼び出しは行われません。より小さな事項は日次ダイジェストまで待ちます。",
+      "s3Title": "ストリームが停止したとき、またはサービスのエラー率が急上昇したときにのみ、オンコールへ通知します",
+      "s3": "ストリームがデータ送信を停止したとき、またはサービスのエラー率が急上昇したとき、インシデントを作成し、呼び出しが有効な場合はサービスを所有するオンコールチームに通知します。デフォルトでは、エラーの急上昇や複数のストリームの停止は電話を鳴らし、アラートが使用していない停止したストリームが1つまたは2つの場合はメールを送信します。ストリームのボリュームの急減や急増は検出事項として表示され、呼び出しは行われません。より小さなものは日次ダイジェストを待ちます。",
       "s4Title": "何が起きたかをお伝えします",
       "s4": "各インシデントには、何が停止したか、またはどのサービスのエラーが増加したか、そしていつからかが示されます。AI 分析がオンの場合、その原因についての最善の見立ても含まれます。",
       "s5Title": "何を変更するかはあなたが決めます",
@@ -35621,9 +35671,36 @@
           "unrouted": "誰も呼び出されませんでした。このサービスを所有するオンコールチームがなく、組織にデフォルトチームもありませんでした。",
           "failed": "呼び出しに失敗しました: オンコールサービスが呼び出しを受け付けませんでした。インシデントを開いて手動で呼び出してください。",
           "pending": "オンコールを呼び出し中: オンコールサービスがまだ呼び出しを確認していません。",
-          "budgeted": "呼び出しなし: 1 日の呼び出し上限に達しました。AutoObserve は誰も呼び出さずにこの問題を作成して分析しました。"
+          "budgeted": "呼び出しなし: 1 日の呼び出し上限に達しました。AutoObserve は誰も呼び出さずにこの問題を作成して分析しました。",
+          "emailed": "{team} にメール送信済み",
+          "notified": "{team} に通知済み",
+          "someTeam": "オンコールチーム",
+          "withReason": "{who}（{severity}）: {reason}",
+          "covered": "{team} にはこれらの停止について既に通知済みです。",
+          "noSteps": "未通知: {team} のオンコールポリシーには {severity} のステップがありません。",
+          "noStepsUnknown": "未通知: オンコールポリシーにはこの重大度のステップがありません。",
+          "raise": {
+            "sentence": "{severity} に引き上げました。{what}",
+            "acknowledged": "{team} は既に確認済みだったため、誰にも再連絡していません。",
+            "acknowledgedLater": "{team} は引き上げ後、呼び出しが送信される前に確認しました。",
+            "sending": "現在 {team} に連絡中です。",
+            "snoozedPaged": "スヌーズが終了すると {team} が呼び出されます。",
+            "snoozedEmailed": "スヌーズが終了すると {team} にメールが送信されます。",
+            "snoozedNotified": "スヌーズが終了すると {team} に通知されます。",
+            "waiting": "{severity} では誰にも連絡していません。"
+          },
+          "reason": {
+            "whole_deployment": "どのストリームからもデータが届いていません。",
+            "service_errors": "エラー率が急上昇しました。",
+            "streams_stopped": "30分以内に {count} 個のストリームが停止しました。 | 30分以内に {count} 個のストリームが停止しました。",
+            "org_stopped": "この組織のすべてのストリームが停止しました。",
+            "alert_uses": "有効なアラートがこのストリームを使用しています。 | 有効なアラートがこれらのストリームの1つを使用しています。",
+            "alert_unknown": "アラートがこのストリームを使用しているか確認できませんでした。 | アラートがこれらのストリームを使用しているか確認できませんでした。",
+            "no_alert_uses": "1つのストリームが停止し、どのアラートも使用していません。 | {count} 個のストリームが停止し、どのアラートも使用していません。"
+          },
+          "someTeamStart": "オンコールチーム"
         },
-        "nextRouting": "次のインシデントで誰かが呼び出されるように、オンコールルーティングを設定してください。",
+        "nextRouting": "次のインシデントで誰かに通知されるように、オンコールルーティングを設定してください。",
         "recoveredAt": "{time} に復旧しました。",
         "stream_silence": {
           "headline": "{count} 件のストリームがデータ送信を停止しました",
@@ -36832,13 +36909,13 @@
       "connectionsLabel": "この実行で使用できる MCP"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
-      "docs": "ツールセットの仕組み",
-      "addToolset": "ツールセットを追加",
+      "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続する連携で、AutoResolve がそのシステムを読み取り、変更を加えられるようにします。",
+      "docs": "連携の仕組み",
+      "addToolset": "連携を追加",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
-      "noneYet": "この組織にはまだ MCP がありません。先に 設定 › @:{'brand.autobot'} ツールセット で追加してください。"
+      "noneYet": "この組織にはまだ MCP がありません。先に 設定 › @:{'brand.autobot'} 連携 で追加してください。"
     },
     "runs": {
       "regionNote": "実行と保存された AutoResolve は、作成されたリージョンに属します。",
@@ -36933,7 +37010,7 @@
         "refusedReason": "前回のプランが拒否された理由: {reason}",
         "causeFound": "エージェントが特定した原因: {cause}",
         "unreachableNext": "次:",
-        "checkToolsets": "@:{'brand.autobot'} ツールセットで MCP を確認",
+        "checkToolsets": "@:{'brand.autobot'} 連携で MCP を確認してください",
         "startNew": "新しい実行を開始"
       },
       "timeline": {
@@ -37859,10 +37936,10 @@
       "plus": "メッセージに追加",
       "connectors": {
         "on": "{count} 件オン",
-        "empty": "この組織ではツールセットが有効になっていません。",
-        "failed": "ツールセットを読み込めませんでした。",
-        "add": "ツールセットを追加",
-        "noPermission": "ツールセットを変更できるのは管理者のみです。",
+        "empty": "この組織で有効になっている連携はありません。",
+        "failed": "連携を読み込めませんでした。",
+        "add": "連携を追加",
+        "noPermission": "連携を変更できるのは管理者のみです。",
         "toggleFailed": "{name} を切り替えられませんでした。もう一度お試しください。"
       },
       "inert": "続行するには上で選択してください",
@@ -39336,9 +39413,9 @@
       "copyForAgentBusy": "回答が終わるまでお待ちください"
     },
     "toolsets": {
-      "add": "新しいツールセット",
+      "add": "新規連携",
       "clash": "名前の衝突",
-      "clashTip": "ツールセット名が衝突しています。ツールセット名を変更してください。解決するまで、エージェントから @:{'brand.autobot'} のメモリを更新できません",
+      "clashTip": "連携名が重複しています。連携名を変更してください。解決するまで、エージェントから @:{'brand.autobot'} のメモリを更新できません。",
       "columns": {
         "actions": "操作",
         "kind": "種類",
@@ -39351,43 +39428,43 @@
       "deleteTitle": "{name} を削除しますか？",
       "deleted": "{name} を削除しました",
       "empty": "@:{'brand.autobot'} が使用できる MCP サーバーまたはスキルを追加してください。",
-      "emptyTitle": "ツールセットはまだありません",
+      "emptyTitle": "連携はまだありません",
       "enableFailed": "{name} を更新できませんでした。",
       "form": {
-        "added": "ツールセットを追加しました",
+        "added": "連携を追加しました",
         "agentName": "@:{'brand.autobot'} はこれを {agent} と呼びます",
-        "back": "ツールセットに戻る",
+        "back": "インテグレーションに戻る",
         "descriptionHelp": "何をするか、いつ使うかを記述してください。",
         "descriptionLabel": "@:{'brand.autobot'} がこのツールを使う目的",
-        "editTitle": "ツールセットを編集",
+        "editTitle": "インテグレーションを編集",
         "enterAgain": "値を再入力してください",
         "wholeNumber": "0 より大きい整数を入力してください",
         "insertTemplate": "テンプレートを挿入",
         "kindLocked": "種類は作成後に変更できません。",
         "leaveName": "{org} で {name} に変更されます",
-        "loadFailed": "このツールセットを読み込めませんでした。",
+        "loadFailed": "このインテグレーションを読み込めませんでした。",
         "maskValue": "*** は保持済みシークレットの送信時の表記です。実際の値を入力してください。",
         "mcpSection": "MCP サーバー",
-        "nameClash": "別のツールセットがすでに {agent} として @:{'brand.autobot'} に接続されています",
-        "renameWarning": "名前を変更すると、このツールセットの @:{'brand.autobot'} メモリは新しい名前に移動します。古い名前への参照が機能しなくなる可能性があるため、メモリの更新が必要になる場合があります。",
-        "newTitle": "新規ツールセット",
+        "nameClash": "別のインテグレーションがすでに {agent} として @:{'brand.autobot'} に接続しています",
+        "renameWarning": "名前を変更すると、このインテグレーションの @:{'brand.autobot'} メモリが新しい名前に移動します。古い名前への参照が壊れている可能性があるため、メモリの更新が必要になる場合があります。",
+        "newTitle": "新しいインテグレーション",
         "reenterDestination": "URL を変更して保存する前に、すべてのシークレットを再入力してください。",
         "reenterRefused": "サーバーがこの変更のために保存済みのシークレットを破棄しました。すべてのシークレットを再入力してから保存してください。",
         "reenterSecret": "保存済みのシークレットは、新規または置き換えたシークレットと同時に保持できません。保存する前にすべてのシークレットを再入力してください。",
         "retypeNotice": "このサーバーバージョンでは、保存時にすべてのシークレットを再入力する必要があります。",
-        "saveFailed": "ツールセットを保存できませんでした。",
+        "saveFailed": "インテグレーションを保存できませんでした。",
         "skillTemplate": "## 使用する場面\n\n## 手順\n\n## 例\n",
-        "updated": "ツールセットを更新しました",
-        "viewTitle": "ツールセットを表示"
+        "updated": "インテグレーションを更新しました",
+        "viewTitle": "インテグレーションを表示"
       },
-      "healthUnsupported": "ステータス、最終使用日時、ツールセットごとの有効化には、より新しいサーバーバージョンが必要です。",
+      "healthUnsupported": "ステータス、最終使用日時、インテグレーションごとの有効化には新しいサーバーバージョンが必要です。",
       "kinds": {
         "generic": "汎用",
         "mcp": "MCP サーバー",
         "skill": "スキル"
       },
-      "loadFailed": "ツールセットを読み込めませんでした。",
-      "search": "ツールセットを検索",
+      "loadFailed": "インテグレーションを読み込めませんでした。",
+      "search": "インテグレーションを検索",
       "secret": {
         "hide": "値を非表示",
         "keep": "現在の値を保持",
@@ -39420,7 +39497,7 @@
       "testPassed": "{name} のテストが {ms} ms で成功しました",
       "testUnsupported": "テストにはより新しいサーバーバージョンが必要です",
       "testing": "テスト中",
-      "viewOnly": "表示のみ。編集にはツールセットの権限が必要です。"
+      "viewOnly": "表示のみ。編集にはインテグレーションの権限が必要です。"
     },
     "transcript": {
       "answerName": "{agent}、{prompt} への回答",
@@ -39849,7 +39926,7 @@
     "colReason": "理由",
     "none": "—",
     "noMemories": "メモリはまだありません",
-    "noMemoriesHint": "組織メモリと各 MCP ツールセットのメモリがここに表示されます。",
+    "noMemoriesHint": "組織メモリと各 MCP インテグレーションのメモリがここに表示されます。",
     "noPendingHint": "AI が提案した変更は、レビュー用にここに表示されます。",
     "noHistory": "履歴はまだありません",
     "noHistoryHint": "このメモリに対する保存済みの変更と提案された変更がここに表示されます。",
@@ -39880,7 +39957,7 @@
       "auto": "AI が承認なしで変更をすぐに保存します。",
       "off": "AI はこのメモリを変更できません。"
     },
-    "notesHint": "AI は、ツールセットを使用しない場合でも、すべてのチャットで組織メモリと各ツールセットのメモリを読み取ります。",
+    "notesHint": "AI は、そのインテグレーションを使用しない場合でも、すべてのチャットで組織メモリとすべてのインテグレーションのメモリを読み取ります。",
     "about": "メモリについて",
     "authorAgent": "AI エージェント"
   },

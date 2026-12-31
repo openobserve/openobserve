@@ -29,17 +29,6 @@ pub struct BulkDeleteResponse {
     pub err: Option<String>,
 }
 
-/// Rejects ranges the file_list layer refuses, which would otherwise surface as a search 500.
-pub fn validate_time_range(start_time: i64, end_time: i64) -> Result<(), &'static str> {
-    if start_time <= 0 {
-        return Err("start_time must be a positive Unix timestamp in microseconds");
-    }
-    if start_time >= end_time {
-        return Err("start_time must be before end_time");
-    }
-    Ok(())
-}
-
 /// Records one change row per object a bulk request changed; the mark it returns leaves the
 /// request row without an action, so each change counts once.
 pub fn bulk_change<S: AsRef<str>>(
@@ -123,15 +112,6 @@ mod tests {
             mark.unchanged,
             "the request row must not count the change again"
         );
-    }
-
-    #[test]
-    fn test_validate_time_range() {
-        assert!(validate_time_range(1, 2).is_ok());
-        assert!(validate_time_range(0, 2).is_err());
-        assert!(validate_time_range(-5, 2).is_err());
-        assert!(validate_time_range(2, 2).is_err());
-        assert!(validate_time_range(3, 2).is_err());
     }
 
     #[test]
