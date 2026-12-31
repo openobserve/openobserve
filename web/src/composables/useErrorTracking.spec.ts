@@ -138,27 +138,6 @@ describe("useErrorTracking", () => {
       expect(errorTrackingInstance.errorTrackingState.config.splitterModel).not.toBe(originalValue);
     });
 
-    it("should be reactive when modifying data properties", () => {
-      errorTrackingInstance.errorTrackingState.data.errorMsg = "Test error message";
-      errorTrackingInstance.errorTrackingState.data.errorCode = 404;
-
-      expect(errorTrackingInstance.errorTrackingState.data.errorMsg).toBe("Test error message");
-      expect(errorTrackingInstance.errorTrackingState.data.errorCode).toBe(404);
-    });
-
-    it("should be reactive when modifying nested objects", () => {
-      errorTrackingInstance.errorTrackingState.data.parsedQuery = { sql: "SELECT * FROM logs" };
-      errorTrackingInstance.errorTrackingState.data.selectedError = { id: 1, message: "Error" };
-
-      expect(errorTrackingInstance.errorTrackingState.data.parsedQuery).toEqual({
-        sql: "SELECT * FROM logs",
-      });
-      expect(errorTrackingInstance.errorTrackingState.data.selectedError).toEqual({
-        id: 1,
-        message: "Error",
-      });
-    });
-
     it("should be reactive when modifying array properties", () => {
       errorTrackingInstance.errorTrackingState.data.errors.push({ id: 1, error: "Test error" });
       errorTrackingInstance.errorTrackingState.data.streamResults.push({ result: "Test result" });

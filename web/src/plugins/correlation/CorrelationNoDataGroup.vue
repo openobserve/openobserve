@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <p class="text-text-secondary m-0 px-2 ps-7 pb-1 text-xs">
           {{ t("correlation.noDataInScopeReason") }}
         </p>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the row click is a mouse shortcut; the checkbox inside is the keyboard control -->
         <div
           v-for="stream in streams"
           :key="stream.stream_name"
@@ -47,6 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <div class="flex shrink-0 items-center">
             <OCheckbox
+              :aria-label="raw(stream.stream_name)"
               :model-value="selectedNames.has(stream.stream_name)"
               size="xs"
               @update:model-value="emit('toggle', stream)"
@@ -68,7 +70,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useId } from "vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import type { StreamInfo } from "@/services/service_streams";
 
 defineProps<{

@@ -68,11 +68,6 @@ describe("NodePalette - mounting", () => {
     vi.clearAllMocks();
   });
 
-  it("mounts without errors when items is empty", async () => {
-    wrapper = await mountComp({ items: [] });
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders the docked sidebar with no header of its own", async () => {
     wrapper = await mountComp({ items: [] });
     expect(wrapper.find(".np-sidebar").exists()).toBe(true);

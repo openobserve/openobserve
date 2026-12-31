@@ -242,6 +242,18 @@ describe("SecuritySources", () => {
     });
   });
 
+  it("names the stream columns the pack writes over and where their values move", async () => {
+    api.plan.mockResolvedValue({
+      plan: { ...entityPlan, overwrites: [{ column: "severity", moves_to: "unmapped_severity" }] },
+      dry_run: true,
+    });
+    const w = await mountView();
+    await rowOf(w, "linux_auth").find('[data-test="security-sources-attach"]').trigger("click");
+    await flushPromises();
+    const row = document.querySelector('[data-test="security-sources-plan-overwrites"]');
+    expect(row?.textContent?.trim()).toBe("severity → unmapped_severity");
+  });
+
   it("shows the attach running on the row and in the preview until the server answers", async () => {
     let finish: (v: unknown) => void = () => {};
     api.attach.mockReturnValue(new Promise((resolve) => (finish = resolve)));

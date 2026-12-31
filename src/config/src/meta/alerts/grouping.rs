@@ -1161,6 +1161,10 @@ pub fn plan_group_updates(
         // someone raises it.
         state.groups_observed_is_lower_bound = Some(classification.page.observed_is_lower_bound());
         state.groups_firing_is_lower_bound = Some(classification.page.firing_is_lower_bound());
+        // No rows prove no recovery, so the cycle ends only once M-7 has resolved every group.
+        if classification.rollup.is_none() && !any_group_firing(prev) {
+            state.firing_started_at = None;
+        }
     }
     updates.push(rollup);
 
@@ -1305,6 +1309,13 @@ pub fn plan_sweep(
         }
     }
     plan
+}
+
+/// Whether any tracked group row, the rollup aside, still has an open firing cycle. [pure]
+fn any_group_firing(tracked: &HashMap<String, AlertState>) -> bool {
+    tracked
+        .iter()
+        .any(|(key, state)| key != ROLLUP_GROUP_KEY && state.firing_started_at.is_some())
 }
 
 #[cfg(test)]
@@ -4841,6 +4852,11 @@ mod tests {
             row.silenced_until = Some(at + 3_600 * SEC);
         }
 
+        fn resolve(db: &mut HashMap<String, AlertState>, host: &str, at: i64) {
+            let update = resolve_group_update("alert-1", &key(host), &db[&key(host)], at);
+            db.insert(key(host), update.state.unwrap());
+        }
+
         fn key(host: &str) -> String {
             group_key(&labels(&[("host", host)]))
         }
@@ -4940,6 +4956,41 @@ mod tests {
             assert_eq!(row.group_label_set, Some(labels(&[("host", "a")])));
             let resolved = resolve_group_update("alert-1", &key("a"), &row, 500 * SEC);
             assert_eq!(resolved.state.unwrap().group_label_set, row.group_label_set);
+        }
+
+        #[test]
+        fn a_run_with_no_rows_ends_the_rollup_cycle_only_once_every_group_resolved() {
+            let mut db = HashMap::new();
+            let rollup_start = |db: &HashMap<String, AlertState>| {
+                (
+                    db[ROLLUP_GROUP_KEY].firing_started_at,
+                    db[ROLLUP_GROUP_KEY].level,
+                )
+            };
+            let critical = Some(AlertLevel::Critical);
+            evaluate(&mut db, &[("a", 0.0), ("b", 0.0)], 10 * SEC, 0);
+
+            evaluate(&mut db, &[], 20 * SEC, 0);
+            assert_eq!(rollup_start(&db), (Some(10 * SEC), critical));
+
+            resolve(&mut db, "a", 30 * SEC);
+            evaluate(&mut db, &[], 40 * SEC, 0);
+            assert_eq!(
+                rollup_start(&db),
+                (Some(10 * SEC), critical),
+                "b is still open"
+            );
+
+            resolve(&mut db, "b", 50 * SEC);
+            evaluate(&mut db, &[], 60 * SEC, 0);
+            assert_eq!(
+                rollup_start(&db),
+                (None, critical),
+                "the cycle ends, the level stays unknown"
+            );
+
+            evaluate(&mut db, &[("a", 0.0)], 70 * SEC, 0);
+            assert_eq!(rollup_start(&db).0, Some(70 * SEC), "a new cycle");
         }
 
         #[test]

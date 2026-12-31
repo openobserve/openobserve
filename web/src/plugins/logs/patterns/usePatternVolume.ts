@@ -391,7 +391,7 @@ export function usePatternVolumeCache(ctx: Ref<PatternVolumeContext | null>) {
   const get = (pattern: any): PatternVolumeEntry | undefined =>
     entries.value[patternVolumeKey(pattern)];
 
-  return { entries, request, retry, get };
+  return { request, retry, get };
 }
 
 export const PATTERN_VOLUME_CACHE = Symbol("pattern-volume-cache");

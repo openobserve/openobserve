@@ -1878,14 +1878,6 @@ describe("ServiceGraphNodeSidePanel", () => {
       const configs = wrapper.vm.activeResourceTabConfigs;
       expect(configs).toEqual([]);
     });
-
-    it("should return empty array when service_type is not set", () => {
-      wrapper = mountPanel({ selectedNode: baseNode });
-      // Without service_type, inferredTabConfigs returns []
-      // and availableResourceTabConfigs (user-selected) defaults to []
-      // because no workload fields are selected
-      expect(wrapper.vm.isInferred).toBe(false);
-    });
   });
 
   // ---------------------------------------------------------------------------

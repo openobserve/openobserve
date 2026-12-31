@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :aria-label="label"
     data-test="ai-toolset-type-tiles"
   >
+    <!-- eslint-disable-next-line vuejs-accessibility/interactive-supports-focus -- the bound tabindex is the group's roving tab stop -->
     <div
       v-for="(tile, index) in tiles"
       :key="tile.id"

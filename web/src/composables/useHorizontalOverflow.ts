@@ -68,5 +68,5 @@ export function useHorizontalOverflow(elRef: Ref<HTMLElement | null>) {
     mo?.disconnect();
   });
 
-  return { hasOverflow, canScrollLeft, canScrollRight, scrollByStep, update };
+  return { canScrollLeft, canScrollRight, scrollByStep };
 }

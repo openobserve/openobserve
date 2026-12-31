@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             dataTest: 'add-alert-back-btn',
           }"
           title-overflow="visible"
+          :trail-below="isEditing"
         >
           <!-- The one place the name is set; a saved alert keeps its name. -->
           <template #title>
@@ -252,8 +253,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         :key="draftFormKey"
         class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto"
-        :inert="isLoadingPrefill || undefined"
-        :aria-busy="isLoadingPrefill ? 'true' : undefined"
+        :inert="isFormLocked || undefined"
+        :aria-busy="isFormLocked ? 'true' : undefined"
         data-test="add-alert-form-body"
       >
         <div
@@ -1076,6 +1077,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :expected-every-minutes="recentChecksExpectedEvery"
                 :saved-at="recentChecksSince"
                 :is-real-time="formData.is_real_time === 'true'"
+                :is-siem="!!siemDetectionId"
               />
             </div>
           </Teleport>
@@ -1083,10 +1085,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div
-        class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5"
+        class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5 max-md:flex-wrap"
         data-test="add-alert-footer"
       >
-        <div class="me-auto flex min-w-0 flex-1 items-center gap-4">
+        <div
+          class="me-auto flex min-w-0 flex-1 items-center gap-4 max-md:basis-full max-md:empty:hidden"
+        >
           <AlertUnsavedChanges
             v-if="isEditingAlert"
             :changes="unsavedChanges"
@@ -1191,6 +1195,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OInlineNotice
           v-else-if="nobodyTold && !silentAutoObserveDraft"
           variant="warning"
+          class="max-md:basis-full"
           :text="t('alertStarter.whoToTell.nobodyTold')"
           data-test="add-alert-nobody-told"
         />
@@ -1207,7 +1212,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="primary"
           size="sm-action"
           :loading="
-            isSubmitting || saveAwaitsCheck || isLoadingPrefill || (isAnomalyMode && anomalySaving)
+            isSubmitting || saveAwaitsCheck || isFormLocked || (isAnomalyMode && anomalySaving)
           "
           :disabled="silentAutoObserveDraft"
           class="min-w-28"
@@ -1727,7 +1732,11 @@ export default defineComponent({
     };
     // The handoff waits for the restore choice, so a draft decides before any patch lands.
     onMounted(async () => {
-      await alertEditorDraft.start({ keepStored: props.draftKept });
+      try {
+        await alertEditorDraft.start({ keepStored: props.draftKept });
+      } finally {
+        isLoadingAnomaly.value = false;
+      }
       // Its patch is an unsaved change, so the values before it are what Discard goes back to.
       await calibrationHandoff.run(() => {
         if (!unsaved.baseline.value) unsaved.takeBaseline();
@@ -1946,7 +1955,7 @@ export default defineComponent({
     const libraryScopePick = ref<StarterScope | null>(null);
     watch(libraryOpen, () => (libraryScopePick.value = null));
     const libraryDetail = ref<AlertLibraryEntry | null>(null);
-    const libraryPane = ref<{ apply: () => Promise<void>; hasNote: boolean } | null>(null);
+    const libraryPane = ref<{ apply: () => Promise<void> } | null>(null);
     const libraryNote = ref<HTMLElement | null>(null);
     watch(libraryOpen, (open) => {
       if (!open) libraryDetail.value = null;
@@ -2111,8 +2120,12 @@ export default defineComponent({
       visitedSections.value = new Set([...visitedSections.value, left, ...passed.map((x) => x.id)]);
     });
 
+    // Unlike a prefill, a saved anomaly replaces its name and folder too, so it reads as an edit from first paint.
+    const isLoadingAnomaly = ref(!!alertForm.router.currentRoute.value.params?.anomaly_id);
+    const isFormLocked = computed(() => alertForm.isLoadingPrefill.value || isLoadingAnomaly.value);
     const isEditing = computed(
-      () => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value,
+      () =>
+        alertForm.beingUpdated.value || alertForm.anomalyEditMode.value || isLoadingAnomaly.value,
     );
 
     // Filled by template refs after mount; until then every step renders its slices inline.
@@ -2236,10 +2249,21 @@ export default defineComponent({
         // A failed read keeps the old version; Save then offers the conflict reload.
       }
     };
+    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
+    const siemDetectionId = computed(() => {
+      const attrs = props.modelValue?.context_attributes;
+      const marker = Array.isArray(attrs)
+        ? attrs.find((a: { key?: string }) => a?.key === "siem")?.value
+        : attrs?.siem;
+      return props.isUpdated && String(marker) === "true"
+        ? String(props.modelValue?.id ?? props.modelValue?.alert_id ?? "")
+        : "";
+    });
     const editHeader = useAlertEditHeader({
       alertId: () => (isEditingAlert.value ? editAlertId.value : ""),
       name: () => String(unsaved.baseline.value?.name ?? alertForm.formData.value?.name ?? ""),
       folderId: () => editFolderId.value,
+      isSiem: () => !!siemDetectionId.value,
       onEnabledSaving,
       onEnabledSaved,
     });
@@ -2714,7 +2738,7 @@ export default defineComponent({
 
     // Saving a nameless alert names it from what it watches instead of stopping on the name.
     const saveAlert = async () => {
-      if (alertForm.isLoadingPrefill.value) return;
+      if (isFormLocked.value) return;
       nameDue.value = true;
       await nextTick();
       if (!String(alertForm.form.state.values.name ?? "").trim()) alertAutoName.resetToAuto();
@@ -2743,16 +2767,6 @@ export default defineComponent({
       void showNameError();
     };
 
-    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
-    const siemDetectionId = computed(() => {
-      const attrs = props.modelValue?.context_attributes;
-      const marker = Array.isArray(attrs)
-        ? attrs.find((a: { key?: string }) => a?.key === "siem")?.value
-        : attrs?.siem;
-      return props.isUpdated && String(marker) === "true"
-        ? String(props.modelValue?.id ?? props.modelValue?.alert_id ?? "")
-        : "";
-    });
     const openInSecurity = () =>
       alertForm.router.push({
         path: "/security/detections",
@@ -3316,7 +3330,6 @@ export default defineComponent({
       jsonDock,
       onStarterCreated,
       confirmLeave: () => alertEditorDraft.draft.confirmLeave(),
-      alertAutoName,
       headerModeLabel,
       isAnomalyDetectionEnabled,
       anomalyNoticeBadge,
@@ -3344,6 +3357,7 @@ export default defineComponent({
       sectionScrollRef,
       activeSection,
       isEditing,
+      isFormLocked,
       sectionLockedText,
       watchRows,
       showSql,

@@ -100,7 +100,7 @@ impl Feature {
             Feature::Reports => "Reports",
             Feature::Alerts => "Alerts",
             Feature::Pipelines => "Pipelines",
-            Feature::AiToolsets => "AI Toolsets",
+            Feature::AiToolsets => "Autobot Integrations",
             Feature::Mcp => "MCP Server",
             Feature::Ratelimit => "Rate Limiting",
             Feature::AnomalyDetection => "Anomaly Detection",

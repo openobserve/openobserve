@@ -83,6 +83,10 @@ impl Channel {
         }
     }
 
+    pub fn rings_a_phone(&self) -> bool {
+        matches!(self, Self::Sms | Self::Voice | Self::Push)
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Email => "email",
@@ -660,6 +664,19 @@ impl EscalationPolicy {
         self.rung(priority).is_some_and(|r| !r.steps.is_empty())
     }
 
+    pub fn contact_at(&self, priority: AlertPriority) -> PageContact {
+        let Some(rung) = self.rung(priority).filter(|r| !r.steps.is_empty()) else {
+            return PageContact::NoSteps;
+        };
+        if rung.channels.iter().any(Channel::rings_a_phone) {
+            PageContact::Paged
+        } else if rung.channels.iter().all(|c| *c == Channel::Email) {
+            PageContact::Emailed
+        } else {
+            PageContact::Notified
+        }
+    }
+
     /// How many passes of the ladder this policy runs, bounded. Read through
     /// here rather than off the field: the field can hold anything a replicated
     /// row or a hand-edit put in it, and the engine must not be where a ladder
@@ -792,6 +809,18 @@ pub enum AfterRung {
     /// its configured pace, so a dead provider ends at `Exhausted` rather than
     /// looping or collapsing.
     GiveUpRung,
+}
+
+/// What a policy does for one priority, as the messages about its page say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageContact {
+    /// A phone, push or text channel.
+    Paged,
+    Emailed,
+    Notified,
+    /// The level has no steps, so nobody hears of it.
+    NoSteps,
 }
 
 /// How long to wait before sending a lost rung again: 30 s → 1 m → 2 m → 4 m.
@@ -1410,6 +1439,28 @@ mod tests {
             assert!(p.rung(pr).unwrap().channels.is_empty());
         }
         p.validate().unwrap();
+    }
+
+    #[test]
+    fn test_a_level_says_how_it_contacts_the_team() {
+        use Channel::*;
+        for (channels, want) in [
+            (vec![Email, Push], PageContact::Paged),
+            (vec![Slack, Voice], PageContact::Paged),
+            (vec![Email, Sms], PageContact::Paged),
+            (vec![Email], PageContact::Emailed),
+            (vec![Email, Slack], PageContact::Notified),
+            (vec![Webhook], PageContact::Notified),
+        ] {
+            let mut p = policy();
+            p.rungs
+                .iter_mut()
+                .find(|r| r.priority == AlertPriority::P3)
+                .unwrap()
+                .channels = channels.clone();
+            assert_eq!(p.contact_at(AlertPriority::P3), want, "{channels:?}");
+        }
+        assert_eq!(policy().contact_at(AlertPriority::P4), PageContact::NoSteps);
     }
 
     #[test]

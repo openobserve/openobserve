@@ -316,7 +316,5 @@ export function useScorerRuns(
     runs,
     refresh,
     cancel,
-    refreshKpis,
-    refreshRuns,
   };
 }

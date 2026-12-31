@@ -469,9 +469,7 @@ export function useFleetSummary(pollMs?: number) {
   return {
     summary: computed(() => (isForbidden(query.error.value) ? null : (query.data.value ?? null))),
     loading: query.isPending,
-    fetching: query.isFetching,
     error: query.error,
-    lastUpdatedAt: query.dataUpdatedAt,
     refetch: () => query.refetch(),
   };
 }
@@ -489,7 +487,6 @@ export function useFleetCollector(id: () => string | null, active: () => boolean
         ? toCollectorDetail(query.data.value)
         : null,
     ),
-    loading: query.isPending,
     error: query.error,
     refetch: () => query.refetch(),
   };
@@ -724,7 +721,6 @@ export function usePlanPreview(
   );
   return {
     preview: computed(() => (body() ? (query.data.value ?? null) : null)),
-    fetching: query.isFetching,
     error: query.error,
   };
 }

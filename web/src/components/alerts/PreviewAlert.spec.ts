@@ -217,10 +217,6 @@ describe("PreviewAlert - rendering", () => {
 
   afterEach(() => wrapper?.unmount());
 
-  it("renders without errors", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("renders the preview chart container", () => {
     expect(wrapper.find('[data-test="alert-preview-chart"]').exists()).toBe(true);
   });

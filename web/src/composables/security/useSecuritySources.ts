@@ -130,7 +130,6 @@ export function useSecuritySources() {
     streamsReadable: computed(() => query.data.value?.streams_readable !== false),
     loading,
     classifying,
-    canWrite,
     error,
     load,
     refetch: () => query.refetch(),

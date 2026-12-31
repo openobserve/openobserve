@@ -97,9 +97,12 @@ pub const HISTORY_COLUMNS: [&str; 9] = [
     "retries",
 ];
 
-/// Tracks which organizations have had their triggers stream schema initialized.
+/// The run-history streams that share the `TriggerData` schema.
+const RUN_STREAMS: [&str; 2] = [usage::TRIGGERS_STREAM, usage::SIEM_TRIGGERS_STREAM];
+
+/// Tracks which (organization, run stream) pairs have had their schema initialized.
 /// Uses a lock-free DashSet for better concurrency and bounded memory usage.
-static INITIALIZED_ORGS: Lazy<DashSet<String>> = Lazy::new(DashSet::new);
+static INITIALIZED_ORGS: Lazy<DashSet<(String, &'static str)>> = Lazy::new(DashSet::new);
 
 /// Ensures the triggers stream schema is initialized for a given organization.
 /// This function uses a per-org Once pattern to ensure initialization happens only once
@@ -116,17 +119,21 @@ static INITIALIZED_ORGS: Lazy<DashSet<String>> = Lazy::new(DashSet::new);
 /// - Creates schema directly without ingesting sample data
 /// - Does NOT manipulate defined_schema_fields (no UDS filtering for system streams)
 /// - Never blocks ingestion even if initialization fails
-pub async fn ensure_triggers_stream_initialized(org_id: &str) -> Result<()> {
+pub async fn ensure_triggers_stream_initialized(
+    org_id: &str,
+    stream_name: &'static str,
+) -> Result<()> {
+    let key = (org_id.to_string(), stream_name);
     // Check if already initialized (lock-free read)
-    if INITIALIZED_ORGS.contains(org_id) {
+    if INITIALIZED_ORGS.contains(&key) {
         return Ok(());
     }
 
     // Attempt initialization
-    match initialize_triggers_stream_schema(org_id).await {
+    match initialize_triggers_stream_schema(org_id, stream_name).await {
         Ok(_) => {
             // Mark as initialized (lock-free insert)
-            INITIALIZED_ORGS.insert(org_id.to_string());
+            INITIALIZED_ORGS.insert(key);
             Ok(())
         }
         Err(e) => {
@@ -136,7 +143,7 @@ pub async fn ensure_triggers_stream_initialized(org_id: &str) -> Result<()> {
             // Mark as initialized even on failure to prevent retry storms.
             // Schema will be created naturally on first actual trigger ingestion through
             // OpenObserve's auto-schema evolution.
-            INITIALIZED_ORGS.insert(org_id.to_string());
+            INITIALIZED_ORGS.insert(key);
             Ok(())
         }
     }
@@ -144,13 +151,18 @@ pub async fn ensure_triggers_stream_initialized(org_id: &str) -> Result<()> {
 
 /// Forget that the org's triggers stream was set up, so a reused org id is set up again.
 pub(crate) fn forget_org(org_id: &str) {
-    INITIALIZED_ORGS.remove(org_id);
+    for stream in RUN_STREAMS {
+        INITIALIZED_ORGS.remove(&(org_id.to_string(), stream));
+    }
 }
 
-/// Forget the org's setup mark when its triggers stream is deleted, so the next write sets it up.
+/// Forget the org's setup mark when a run stream is deleted, so the next write sets it up.
 pub fn forget_deleted_stream(org_id: &str, stream_type: StreamType, stream_name: &str) {
-    if stream_type == StreamType::Logs && stream_name == usage::TRIGGERS_STREAM {
-        forget_org(org_id);
+    if stream_type != StreamType::Logs {
+        return;
+    }
+    if let Some(stream) = RUN_STREAMS.into_iter().find(|s| *s == stream_name) {
+        INITIALIZED_ORGS.remove(&(org_id.to_string(), stream));
     }
 }
 
@@ -187,8 +199,7 @@ fn is_present(column: &str, schema: &Schema) -> bool {
 /// Creates the triggers stream schema directly when the stream doesn't exist.
 /// Uses reflection to get all TriggerData fields and creates an Arrow schema,
 /// ensuring all fields are present from the start to prevent schema divergence.
-async fn initialize_triggers_stream_schema(org_id: &str) -> Result<()> {
-    let stream_name = usage::TRIGGERS_STREAM;
+async fn initialize_triggers_stream_schema(org_id: &str, stream_name: &str) -> Result<()> {
     let stream_type = StreamType::Logs;
 
     // Stream doesn't exist or has no fields - create schema using reflection
@@ -336,11 +347,11 @@ mod tests {
         let test_org = "test_org_unique_456";
 
         // First call should attempt initialization
-        let result = ensure_triggers_stream_initialized(test_org).await;
-        assert!(result.is_ok());
-
-        // Verify it's marked as initialized
-        assert!(INITIALIZED_ORGS.contains(test_org));
+        for stream in RUN_STREAMS {
+            let result = ensure_triggers_stream_initialized(test_org, stream).await;
+            assert!(result.is_ok());
+            assert!(INITIALIZED_ORGS.contains(&(test_org.to_string(), stream)));
+        }
     }
 
     #[test]
@@ -423,20 +434,31 @@ mod tests {
     #[test]
     fn deleting_the_triggers_stream_forgets_only_that_orgs_mark() {
         let (gone, kept) = ("deleted_triggers_org", "kept_triggers_org");
-        INITIALIZED_ORGS.insert(gone.to_string());
-        INITIALIZED_ORGS.insert(kept.to_string());
+        let mark = |org: &str, stream: &'static str| (org.to_string(), stream);
+        for stream in RUN_STREAMS {
+            INITIALIZED_ORGS.insert(mark(gone, stream));
+            INITIALIZED_ORGS.insert(mark(kept, stream));
+        }
         forget_deleted_stream(kept, StreamType::Metrics, usage::TRIGGERS_STREAM);
         forget_deleted_stream(kept, StreamType::Logs, usage::USAGE_STREAM);
         forget_deleted_stream(gone, StreamType::Logs, usage::TRIGGERS_STREAM);
-        assert!(!INITIALIZED_ORGS.contains(gone));
-        assert!(INITIALIZED_ORGS.contains(kept));
+        assert!(!INITIALIZED_ORGS.contains(&mark(gone, usage::TRIGGERS_STREAM)));
+        assert!(INITIALIZED_ORGS.contains(&mark(gone, usage::SIEM_TRIGGERS_STREAM)));
+        forget_deleted_stream(gone, StreamType::Logs, usage::SIEM_TRIGGERS_STREAM);
+        assert!(!INITIALIZED_ORGS.contains(&mark(gone, usage::SIEM_TRIGGERS_STREAM)));
+        assert!(INITIALIZED_ORGS.contains(&mark(kept, usage::TRIGGERS_STREAM)));
         forget_org(kept);
     }
 
     #[test]
     fn test_forget_org_drops_the_setup_mark() {
-        INITIALIZED_ORGS.insert("forget_org_triggers".to_string());
-        forget_org("forget_org_triggers");
-        assert!(!INITIALIZED_ORGS.contains("forget_org_triggers"));
+        let org = "forget_org_triggers";
+        for stream in RUN_STREAMS {
+            INITIALIZED_ORGS.insert((org.to_string(), stream));
+        }
+        forget_org(org);
+        for stream in RUN_STREAMS {
+            assert!(!INITIALIZED_ORGS.contains(&(org.to_string(), stream)));
+        }
     }
 }

@@ -51,6 +51,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Test the translation script
+        run: cd scripts/translations && python3 -m unittest test_translator
+
       - name: Check for untranslated strings
         run: |
           cd scripts/translations

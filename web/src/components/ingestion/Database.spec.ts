@@ -69,14 +69,6 @@ describe("Database Component", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should have correct props", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should initialize with correct data", () => {
       expect(wrapper.vm.currentUserEmail).toBeDefined();
       expect(wrapper.vm.tabs).toBeDefined();
@@ -431,10 +423,6 @@ describe("Database Component", () => {
       // Since router-view is stubbed, we'll test if the properties exist on the component
       expect(wrapper.vm.currentOrgIdentifier).toBeDefined();
       expect(wrapper.vm.currentUserEmail).toBeDefined();
-    });
-
-    it("should bind ingestTabType to the sidebar layout", () => {
-      expect(wrapper.vm.ingestTabType).toBe("sqlserver");
     });
   });
 

@@ -935,7 +935,6 @@ export function useTextHighlighter() {
     extractHighlightPatterns,
     splitTextByKeywords,
     getSingleSemanticColor,
-    getSemanticCSSClass,
     isFTSColumn,
   };
 }

@@ -169,14 +169,6 @@ const useSearchWebSocket = () => {
     traces[response.content.trace_id]?.error?.forEach((handler: any) => handler(response));
     closeSearchTrace(response.content.trace_id, response);
   };
-  // const closeDrainingSocket = () => {
-  //   const areAllTraceIdsActive = Object.keys(traces).every((traceId) => traces[traceId].isActive);
-  //   // close the inactive socket if there are no any traces with isActive false
-  //   if(areAllTraceIdsActive && inactiveSocketId.value) {
-  //     _webSocket!.closeSocket(inactiveSocketId.value as string);
-  //     inactiveSocketId.value = null;
-  //   }
-  // }
   const createSocketConnection = (org_id: string) => {
     isCreatingSocket.value = true;
 

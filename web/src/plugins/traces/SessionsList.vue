@@ -302,18 +302,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </template>
 
-        <!-- Status (derived from error_count) -->
+        <!-- Failed only when a turn failed; other failed spans are a neutral count. -->
         <template #cell-status="{ row }">
-          <OTag
-            type="sessionStatus"
-            :value="row.status"
-            :label="
-              isAiMode && row.errorCount > 0
-                ? t('traces.sessionsList.errorCount', { n: row.errorCount }, row.errorCount)
-                : undefined
-            "
-            :data-test="`sessions-list-status-${row.sessionId}`"
-          />
+          <span class="inline-flex min-w-0 items-center gap-1.5">
+            <OTag
+              type="sessionStatus"
+              :value="row.status"
+              :data-test="`sessions-list-status-${row.sessionId}`"
+            />
+            <OBadge
+              v-if="isAiMode && row.failedCalls > 0"
+              variant="default-soft"
+              size="sm"
+              :data-test="`sessions-list-failed-calls-${row.sessionId}`"
+            >
+              {{ t("traces.sessionsList.failedCalls", { n: row.failedCalls }, row.failedCalls) }}
+            </OBadge>
+          </span>
         </template>
 
         <template #cell-actions="{ row }">
@@ -377,6 +382,7 @@ import type { SessionSortField, SessionSortOrder } from "@/services/sessions";
 import { buildAgentSessionFilter } from "./llmAgentFilter";
 import { splitDuration } from "./llmInsightsDashboard.utils";
 import LLMCostCell from "./LLMCostCell.vue";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
 import { useAiViewKey } from "@/enterprise/composables/useAiCancelView";
@@ -720,8 +726,8 @@ const aiTableColumns = computed(() => [
     id: "status",
     header: t("traces.sessionsList.columns.status"),
     accessorKey: "status",
-    // Fits the "<n> error spans" badge.
-    size: 140,
+    // Fits the "Failed" badge beside a "<n> failed calls" pill.
+    size: 190,
     sortable: true,
     hideable: true,
     meta: { align: "left" as const, disableCellAction: true },

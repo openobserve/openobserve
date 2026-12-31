@@ -9,7 +9,7 @@ import type {
   CheckboxModelValue,
 } from "./OCheckbox.types";
 import { CHECKBOX_GROUP_KEY } from "./OCheckbox.types";
-import { computed, inject } from "vue";
+import { computed, inject, useId } from "vue";
 import { useLockedDisabled } from "@/composables/useFeatureLock";
 
 const props = withDefaults(defineProps<CheckboxProps>(), {
@@ -21,6 +21,9 @@ const props = withDefaults(defineProps<CheckboxProps>(), {
 const emit = defineEmits<CheckboxEmits>();
 
 defineSlots<CheckboxSlots>();
+
+const autoId = useId();
+const buttonId = computed(() => props.id ?? autoId);
 
 // ── Group context ──────────────────────────────────────────────────────────
 const groupContext = inject(CHECKBOX_GROUP_KEY, null);
@@ -115,6 +118,7 @@ const boxSizeClasses: Record<NonNullable<CheckboxProps["size"]>, string> = {
 
 <template>
   <label
+    :for="buttonId"
     :class="[
       'inline-flex items-center gap-2',
       isDisabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
@@ -123,7 +127,7 @@ const boxSizeClasses: Record<NonNullable<CheckboxProps["size"]>, string> = {
   >
     <!-- Plain button — avoids reka-ui controlled-component timing issues -->
     <button
-      :id="id"
+      :id="buttonId"
       :name="name"
       type="button"
       role="checkbox"

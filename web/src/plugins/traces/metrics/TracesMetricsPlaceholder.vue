@@ -29,7 +29,7 @@ const { t } = useI18nTyped();
     class="flex h-auto min-h-[8.5rem] flex-col md:h-40 md:flex-row"
     data-test="traces-metrics-placeholder"
   >
-    <div class="h-40 min-w-0 md:h-auto md:flex-2">
+    <div class="min-w-0 md:flex-2">
       <TracesRedPlaceholder />
     </div>
     <div class="h-37 min-w-0 px-1 py-0.5 md:h-[9.5625rem] md:flex-1 md:pt-1.5 md:pb-0.5">

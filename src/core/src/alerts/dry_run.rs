@@ -19,24 +19,27 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_trait::async_trait;
-use config::meta::{
-    alerts::{
-        FrequencyType, Operator, QueryType, TriggerEvalResults,
-        alert::Alert,
-        dispatch::{
-            alert_level_delivery_applies, delivery_success_update, evaluates_through_silence,
-            plan_dispatch, rows_by_group_key, rows_by_series_key,
+use config::{
+    meta::{
+        alerts::{
+            FrequencyType, Operator, QueryType, TriggerEvalResults,
+            alert::Alert,
+            dispatch::{
+                alert_level_delivery_applies, delivery_success_update, evaluates_through_silence,
+                plan_dispatch, rows_by_group_key, rows_by_series_key,
+            },
+            grouping::{ClassifiedGroup, group_key, plan_group_updates},
+            level::{
+                AlertLevel, DeliveryDecision, delivery_decision, is_multi_level,
+                level_for_successful_evaluation, threshold_context,
+            },
+            recovery::{EpisodeInput, apply_episode, hold_firing_cycle, single_row_clear},
+            state::{AlertState, ROLLUP_GROUP_KEY, apply_outcome},
         },
-        grouping::{ClassifiedGroup, group_key, plan_group_updates},
-        level::{
-            AlertLevel, DeliveryDecision, delivery_decision, is_multi_level,
-            level_for_successful_evaluation, threshold_context,
-        },
-        recovery::{EpisodeInput, apply_episode, hold_firing_cycle, single_row_clear},
-        state::{AlertState, ROLLUP_GROUP_KEY, apply_outcome},
+        search::{SearchEventContext, SearchEventType},
+        self_reporting::usage::RunOutcome,
     },
-    search::{SearchEventContext, SearchEventType},
-    self_reporting::usage::RunOutcome,
+    utils::time::micros_to_datetime,
 };
 use futures::StreamExt;
 use serde::Serialize;
@@ -661,9 +664,25 @@ pub fn check_times(
     schedule: &Schedule,
     now: i64,
 ) -> Result<(Vec<i64>, bool), DryRunError> {
+    let check_time = |time: i64| {
+        micros_to_datetime(time)
+            .map(drop)
+            .map_err(|e| DryRunError::InvalidSchedule(e.to_string()))
+    };
+    let period = alert.trigger_condition.period;
+    if period.checked_mul(MINUTE_MICROS).is_none() {
+        return Err(DryRunError::InvalidSchedule(
+            "period is out of range".to_string(),
+        ));
+    }
+    let window = window_minutes(alert) * MINUTE_MICROS;
     let mut times = match schedule {
-        Schedule::Times(times) => times.clone(),
+        Schedule::Times(times) => {
+            times.iter().copied().try_for_each(check_time)?;
+            times.clone()
+        }
         Schedule::Range { start, end, step } => {
+            start.iter().chain(end).copied().try_for_each(check_time)?;
             let end = end.unwrap_or(now);
             let start = start.unwrap_or(end - DAY_MICROS);
             if start > end {
@@ -679,6 +698,9 @@ pub fn check_times(
     let truncated = times.len() > MAX_CHECKS;
     if truncated {
         times.drain(..times.len() - MAX_CHECKS);
+    }
+    if let Some(first) = times.first() {
+        check_time(first.saturating_sub(window))?;
     }
     Ok((times, truncated))
 }
@@ -700,7 +722,7 @@ pub fn as_scheduled(alert: &Alert) -> Alert {
     alert.trigger_condition.threshold = 1;
     alert.trigger_condition.warning_threshold = None;
     alert.trigger_condition.period = window_minutes(&alert);
-    alert.trigger_condition.frequency = alert.trigger_condition.period * 60;
+    alert.trigger_condition.frequency = alert.trigger_condition.period.saturating_mul(60);
     alert.trigger_condition.frequency_type = FrequencyType::Minutes;
     // Real-time silence has a floor; rounded up so a held check is never sent early.
     let silence = alert.trigger_condition.effective_silence_micros();
@@ -1909,6 +1931,55 @@ mod tests {
         );
         let bad = check_times(&alert, &range(Some(T0), Some(T0 - 1), None), T0);
         assert!(matches!(bad, Err(DryRunError::InvalidSchedule(_))));
+    }
+
+    #[tokio::test]
+    async fn times_and_periods_near_the_i64_limits_are_refused() {
+        let range = |start, end| Schedule::Range {
+            start,
+            end,
+            step: None,
+        };
+        let mut cron = Alert::default();
+        cron.trigger_condition.frequency_type = FrequencyType::Cron;
+        cron.trigger_condition.cron = "0 * * * * *".into();
+        let refused = |alert: &Alert, schedule: &Schedule| {
+            let times = check_times(alert, schedule, T0);
+            assert!(
+                matches!(times, Err(DryRunError::InvalidSchedule(_))),
+                "{schedule:?} {times:?}"
+            );
+        };
+        for limit in [i64::MIN, i64::MAX] {
+            for schedule in [
+                range(None, Some(limit)),
+                range(Some(limit), Some(limit)),
+                Schedule::Times(vec![T0, limit]),
+            ] {
+                refused(&Alert::default(), &schedule);
+                refused(&cron, &schedule);
+            }
+        }
+        refused(&Alert::default(), &range(Some(i64::MIN), None));
+
+        let limit = i64::MAX / 1000;
+        let mut long = Alert::default();
+        long.trigger_condition.period = i64::MIN;
+        refused(&long, &Schedule::Times(vec![T0]));
+        for period in [i64::MAX, i64::MAX / MINUTE_MICROS] {
+            long.trigger_condition.period = period;
+            for time in [T0, -limit] {
+                refused(&long, &Schedule::Times(vec![time]));
+            }
+        }
+        long.is_real_time = true;
+        refused(&as_scheduled(&long), &Schedule::Times(vec![T0]));
+
+        // The furthest times accepted can be evaluated.
+        let schedule = Schedule::Times(vec![MIN - limit, limit]);
+        let (times, _) = check_times(&Alert::default(), &schedule, T0).unwrap();
+        let results = times.into_iter().map(|t| (t, count(0, 1.0))).collect();
+        assert_eq!(run(&Alert::default(), results).await.checks.len(), 2);
     }
 
     fn rule_alert(pending: i64, keep: i64) -> Alert {

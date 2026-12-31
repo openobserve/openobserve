@@ -161,6 +161,27 @@ test("globs with ? or [...] over files outside web/ run everything", () => {
   }
 });
 
+test("a glob-like string that no repo file can match does not run everything", () => {
+  git("checkout", "-q", base);
+  write({ "web/src/utils/url.spec.ts": `const hostile = "../../../config/logout?";` });
+  const b2 = commit();
+  write({ "src/config/parity.json": `{"e":1}`, "web/.prettierignore": "u" });
+  const r = select({ repo, base: b2, head: commit() });
+  assert.equal(r.mode, "picked", r.reason);
+  assert.deepEqual(graphSpecs(r), ["src/utils/parity.spec.ts"]);
+});
+
+test("a glob whose only outside match was deleted runs everything", () => {
+  git("checkout", "-q", base);
+  write({
+    "src/gone/a.json": "{}",
+    "web/src/utils/gone.spec.ts": `const all = import.meta.glob("../../../src/gone/*.json");`,
+  });
+  const b2 = commit();
+  write({ "src/gone/a.json": null, "web/.prettierignore": "g" });
+  assert.equal(select({ repo, base: b2, head: commit() }).mode, "full");
+});
+
 test("outside JSON re-exported by unchanged outside code runs everything", () => {
   git("checkout", "-q", base);
   write({

@@ -40,7 +40,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use super::{
     api::{self, Aggregate, Selection},
     deploys::{self, Ring},
-    processor::{Ownership, SignalStep, measured},
+    processor::{SignalStep, measured},
 };
 
 const DAY: i64 = 86_400_000_000;
@@ -304,7 +304,6 @@ pub(super) async fn evaluate(
     org: &str,
     ring: &Ring,
     due: Option<&BTreeSet<String>>,
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
     let conn = infra::db::get_orm_client_rw().await;
     let region = config::get_cluster_name();
@@ -365,23 +364,18 @@ pub(super) async fn evaluate(
     let items: Vec<Work> = work.into_values().collect();
     let judged = judge_many(org, ring, &items, None).await?;
     for (item, judged) in items.iter().zip(judged) {
-        ownership.check().await?;
         if let Some(key) = &item.0.verdict_key
             && let Some(current) = table::get(conn, org, key).await?
             && current.last_evaluated_at >= ring.end
         {
             continue;
         }
-        conclude(org, ring, item, judged, ownership).await?;
+        conclude(org, ring, item, judged).await?;
     }
     Ok(())
 }
 
-pub(super) async fn emit_pending(
-    org: &str,
-    ring: &Ring,
-    ownership: &Ownership<'_>,
-) -> anyhow::Result<()> {
+pub(super) async fn emit_pending(org: &str, ring: &Ring) -> anyhow::Result<()> {
     use infra::table::entity::{
         service_version_deploys as deploys, service_version_verdicts as verdicts,
     };
@@ -395,14 +389,7 @@ pub(super) async fn emit_pending(
         .all(conn)
         .await?
     {
-        emit(
-            org,
-            ring,
-            serde_json::to_value(row)?,
-            "deploy_detected",
-            ownership,
-        )
-        .await?;
+        emit(org, ring, serde_json::to_value(row)?, "deploy_detected").await?;
     }
     for row in verdicts::Entity::find()
         .filter(verdicts::Column::OrgId.eq(org))
@@ -411,7 +398,7 @@ pub(super) async fn emit_pending(
         .all(conn)
         .await?
     {
-        emit_changes(org, ring, &row, ownership).await?;
+        emit_changes(org, ring, &row).await?;
     }
     Ok(())
 }
@@ -421,7 +408,6 @@ pub(super) async fn emit(
     ring: &Ring,
     mut row: serde_json::Value,
     event: &str,
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
     let deploy = row["deploy_key"]
         .as_str()
@@ -432,7 +418,8 @@ pub(super) async fn emit(
         return Ok(());
     }
     row["event_key"] = serde_json::json!(key);
-    row["generation"] = serde_json::json!(ownership.generation);
+    // v1.3.0 ranks events by this column, and its read fails on a stream that never had it.
+    row["generation"] = serde_json::json!(0);
     row["written_at"] = serde_json::json!(config::utils::time::now_micros());
     row["event"] = serde_json::json!(event);
     row["_timestamp"] = serde_json::json!(ring.end);
@@ -453,7 +440,7 @@ pub(super) async fn emit(
         .map_or(serde_json::Value::Null, |previous| {
             previous["verdict"].clone()
         });
-    super::aggregator::write(org, vec![row.clone()], ownership).await?;
+    super::aggregator::write(org, vec![row.clone()]).await?;
     super::deploys::remember_event(org, ring.end, &row);
     Ok(())
 }
@@ -729,16 +716,10 @@ fn previous_window(transition: &Transition, window: ArmWindow) -> ArmWindow {
 }
 
 /// Judges one deploy from its batched reads: the not-serving check, the verdict and its admission.
-async fn conclude(
-    org: &str,
-    ring: &Ring,
-    item: &Work,
-    judged: Judged,
-    ownership: &Ownership<'_>,
-) -> anyhow::Result<()> {
+async fn conclude(org: &str, ring: &Ring, item: &Work, judged: Judged) -> anyhow::Result<()> {
     // A loop, not recursion: a self-containing future cannot be proved Send for the jobs runner.
     let mut judged = judged;
-    while let Some(again) = conclude_once(org, ring, item, judged, ownership).await? {
+    while let Some(again) = conclude_once(org, ring, item, judged).await? {
         judged = again;
     }
     Ok(())
@@ -750,7 +731,6 @@ async fn conclude_once(
     ring: &Ring,
     item: &Work,
     judged: Judged,
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<Option<Judged>> {
     let (transition, stored, overflow) = (&item.0, item.1.as_ref(), item.2);
     let conn = infra::db::get_orm_client_rw().await;
@@ -927,7 +907,7 @@ async fn conclude_once(
     row.source_streams_overflow |= overflow;
     row.baseline_fanout_complete = fanout_complete;
     judged_windows(&mut row, stored, a.window, b.window);
-    persist(org, row, metrics, eviction, ownership).await?;
+    persist(org, row, metrics, eviction).await?;
     Ok(None)
 }
 
@@ -1010,13 +990,11 @@ async fn persist(
     row: Model,
     metrics: Vec<MetricRow>,
     eviction: Option<(Model, Vec<MetricRow>)>,
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
     let conn = infra::db::get_orm_client_rw().await;
     let key = row.verdict_key.clone();
-    ownership.check().await?;
     let evicted_key = eviction.as_ref().map(|(row, _)| row.verdict_key.clone());
-    table::put_admitted_fenced(conn, ownership.generation, row, metrics, eviction).await?;
+    table::put_admitted(conn, row, metrics, eviction).await?;
     if let Some(evicted_key) = evicted_key {
         publish_persisted(org, &evicted_key).await?;
     }
@@ -1640,12 +1618,7 @@ fn fallback_from(
     candidates
 }
 
-async fn emit_changes(
-    org: &str,
-    ring: &Ring,
-    row: &Model,
-    ownership: &Ownership<'_>,
-) -> anyhow::Result<()> {
+async fn emit_changes(org: &str, ring: &Ring, row: &Model) -> anyhow::Result<()> {
     let previous = ring
         .events
         .iter()
@@ -1655,7 +1628,7 @@ async fn emit_changes(
         .max_by_key(|previous| previous["_timestamp"].as_i64());
     let value = serde_json::to_value(row)?;
     if previous.is_none_or(|previous| previous["verdict"] != row.verdict) {
-        emit(org, ring, value.clone(), "verdict_changed", ownership).await?;
+        emit(org, ring, value.clone(), "verdict_changed").await?;
     }
     for (at, event) in [
         (row.frozen_at, "frozen"),
@@ -1663,7 +1636,7 @@ async fn emit_changes(
         (row.baseline_switched_at, "baseline_changed"),
     ] {
         if at == Some(ring.end) {
-            emit(org, ring, value.clone(), event, ownership).await?;
+            emit(org, ring, value.clone(), event).await?;
         }
     }
     Ok(())

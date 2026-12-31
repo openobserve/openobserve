@@ -276,14 +276,6 @@ describe("PipelineHistory.vue", () => {
       const searchSelect = wrapper.find('[data-test="pipeline-history-search-select"]');
       expect(searchSelect.exists()).toBe(true);
     });
-
-    it("should have searchable select for pipeline search", async () => {
-      const wrapper = mountComponent();
-      await flushPromises();
-
-      const searchSelect = wrapper.find('[data-test="pipeline-history-search-select"]');
-      expect(searchSelect.exists()).toBe(true);
-    });
   });
 
   describe("date time updates", () => {

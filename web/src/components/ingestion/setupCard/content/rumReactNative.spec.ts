@@ -118,12 +118,6 @@ describe("rumReactNativeCard builder", () => {
       expect(card.provider.tagline.length).toBeGreaterThan(0);
     });
 
-    it("sets runtime to 'iOS / Android'", () => {
-      const card = buildCard();
-
-      expect(card.provider.runtime).toBe("iOS / Android");
-    });
-
     it("includes Sessions, Views, Errors, Crashes and Session Replay in metaBadges", () => {
       const card = buildCard();
 

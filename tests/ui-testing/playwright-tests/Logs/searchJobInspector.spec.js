@@ -141,7 +141,7 @@ test.describe("Search Job Inspector", { tag: ["@enterprise", "@searchJobInspecto
       await inspector.expectNoErrorBanner();
       await inspector.expectStatValue("Results", "NA");
       await inspector.expectViewQueryDisabled();
-      await inspector.openViewQuery();
+      await inspector.viewQueryTrigger().click({ force: true });
       await inspector.expectSqlDrawerStaysClosed();
     },
   );

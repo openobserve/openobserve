@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { BrowserCheck } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -36,6 +36,9 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const templateLabelId = useId();
+const thresholdId = useId();
+const cooldownId = useId();
 const prefill = useSyntheticPrefillView();
 const prefillView = computed(() => prefill?.value ?? null);
 
@@ -113,11 +116,15 @@ const silenceMinutes = computed({
         class="flex flex-wrap items-start gap-2"
         data-test="synthetics-check-alerts-template"
       >
-        <label class="text-text-heading flex h-9 w-47.5 items-center font-semibold">{{
-          t("alerts.templateOverride.label")
-        }}</label>
+        <span
+          :id="templateLabelId"
+          class="text-text-heading text-compact flex h-9 w-47.5 items-center font-semibold"
+          >{{ t("alerts.templateOverride.label") }}</span
+        >
         <div class="min-w-0 flex-1 basis-60">
           <TemplateOverridePicker
+            role="group"
+            :aria-labelledby="templateLabelId"
             kind="synthetics"
             :model-value="templateOverride"
             :destinations="localDestinations"
@@ -130,10 +137,12 @@ const silenceMinutes = computed({
       <!-- ── Alert threshold ──────────────────────────────────────────── -->
       <div class="flex flex-nowrap items-center gap-2">
         <label
+          :for="thresholdId"
           class="text-text-heading flex h-7 w-47.5 items-center font-semibold whitespace-nowrap"
           >{{ t("synthetics.scheduleAlert.alertedIfFails") }}</label
         >
         <OInput
+          :id="thresholdId"
           v-model="failureThreshold"
           type="number"
           class="w-25!"
@@ -154,12 +163,16 @@ const silenceMinutes = computed({
 
       <!-- ── Cooldown Period ────────────────────────────────────────────── -->
       <div class="flex items-center gap-2">
-        <label class="text-text-heading flex h-7 w-47.5 items-center font-semibold">
+        <label
+          :for="cooldownId"
+          class="text-text-heading flex h-7 w-47.5 items-center font-semibold"
+        >
           {{ t("synthetics.scheduleAlert.cooldownPeriod") }}
         </label>
         <div class="flex items-center">
           <div class="w-21.75">
             <OInput
+              :id="cooldownId"
               v-model="silenceMinutes"
               type="number"
               min="0"

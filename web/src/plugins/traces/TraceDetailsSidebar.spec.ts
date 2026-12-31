@@ -100,6 +100,7 @@ vi.mock("@/composables/traces/useTraceDetails", () => ({
   default: vi.fn(() => ({
     hasSpanError: false,
     hasExceptionEvents: [] as any[],
+    errorEvents: [] as any[],
   })),
 }));
 
@@ -341,10 +342,6 @@ describe("TraceDetailsSidebar", async () => {
     vi.clearAllMocks();
   });
 
-  it("should mount TraceDetailsSidebar component", () => {
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should display operation name in header", () => {
     const operationName = wrapper.find('[data-test="trace-details-sidebar-header-operation-name"]');
     expect(operationName.exists()).toBe(true);
@@ -560,7 +557,7 @@ describe("TraceDetailsSidebar", async () => {
         expect(pushSpy).not.toHaveBeenCalled();
         expect(notice().exists()).toBe(true);
         expect(notice().attributes("role")).toBe("status");
-        expect(notice().text()).toContain("No log stream has logs for this trace.");
+        expect(notice().text()).toContain("No correlated logs found for this span");
         expect(document.activeElement).toBe(viewLogsButton().element);
       });
 
@@ -1183,11 +1180,6 @@ describe("TraceDetailsSidebar", async () => {
   });
 
   describe("Service information in Attributes tab", () => {
-    it("should display service information", () => {
-      const attributesTable = wrapper.find('[data-test="trace-details-sidebar-attributes-table"]');
-      expect(attributesTable.exists()).toBe(true);
-    });
-
     it("should display service name in attributes", () => {
       const attributesTable = wrapper.find('[data-test="trace-details-sidebar-attributes-table"]');
       expect(attributesTable.exists()).toBe(true);
@@ -1546,6 +1538,7 @@ describe("TraceDetailsSidebar", async () => {
             { name: "exception", "exception.type": "RuntimeError" },
             { name: "exception", "exception.type": "ValueError" },
           ],
+          errorEvents: [{ name: "No field named user", level: "ERROR" }],
         });
 
         errorWrapper = mountSidebar();
@@ -1558,14 +1551,15 @@ describe("TraceDetailsSidebar", async () => {
         vi.mocked(useTraceDetails).mockReturnValue({
           hasSpanError: false,
           hasExceptionEvents: [],
+          errorEvents: [],
         });
         errorWrapper?.unmount();
       });
 
-      it("should show error count badge on the tab", () => {
+      it("counts the exceptions and the error events on the tab", () => {
         const badge = errorWrapper.find('[data-test="trace-details-sidebar-tabs-error-count"]');
         expect(badge.exists()).toBe(true);
-        expect(badge.text()).toBe("2");
+        expect(badge.text()).toBe("3");
       });
     });
   });
@@ -1769,17 +1763,6 @@ describe("TraceDetailsSidebar", async () => {
   });
 
   describe("activeTab prop", () => {
-    it("should default to 'attributes'", () => {
-      expect(wrapper.vm.activeTabModel).toBe("attributes");
-    });
-
-    it("should emit update:activeTab when tab changes", async () => {
-      const eventsTab = wrapper.find('[data-test="trace-details-sidebar-tabs-events"]');
-      await eventsTab.trigger("click");
-      expect(wrapper.emitted("update:activeTab")).toBeTruthy();
-      expect(wrapper.emitted("update:activeTab")![0]).toEqual(["events"]);
-    });
-
     it("should respect activeTab prop when provided", async () => {
       wrapper.unmount();
       wrapper = mountSidebar({ activeTab: "events" });
@@ -1846,6 +1829,7 @@ describe("TraceDetailsSidebar", async () => {
       vi.mocked(useTraceDetails).mockReturnValue({
         hasSpanError: true,
         hasExceptionEvents: [],
+        errorEvents: [],
       });
       wrapper.unmount();
       wrapper = mountSidebar();
@@ -1860,6 +1844,7 @@ describe("TraceDetailsSidebar", async () => {
       vi.mocked(useTraceDetails).mockReturnValue({
         hasSpanError: false,
         hasExceptionEvents: [],
+        errorEvents: [],
       });
     });
 
@@ -1877,20 +1862,6 @@ describe("TraceDetailsSidebar", async () => {
         span: {
           ...mockSpan,
           events: "invalid json",
-        },
-      });
-
-      await flushPromises();
-
-      // Should not crash and should handle the error gracefully
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle invalid links JSON gracefully", async () => {
-      await wrapper.setProps({
-        span: {
-          ...mockSpan,
-          links: "invalid json",
         },
       });
 

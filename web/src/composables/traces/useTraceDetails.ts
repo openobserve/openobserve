@@ -15,6 +15,7 @@
 
 import { computed, type ComputedRef, type Ref } from "vue";
 import { SpanStatus } from "@/ts/interfaces/traces/span.types";
+import { errorEventText, isErrorEvent } from "@/composables/traces/useSpanEvents";
 import { gt, raw, type TranslateFn } from "@/types/i18n";
 
 const GRPC_STATUS_MAP: Record<string, string> = {
@@ -61,7 +62,8 @@ const HTTP_STATUS_MAP: Record<string, string> = {
 const useTraceDetails = (span: Ref<any> | ComputedRef<any>, t: TranslateFn = gt) => {
   const parsedEvents = computed(() => {
     try {
-      return JSON.parse(span.value?.events || "[]");
+      const events = JSON.parse(span.value?.events || "[]");
+      return Array.isArray(events) ? events.filter(Boolean) : [];
     } catch {
       return [];
     }
@@ -69,6 +71,13 @@ const useTraceDetails = (span: Ref<any> | ComputedRef<any>, t: TranslateFn = gt)
 
   const hasExceptionEvents = computed(() =>
     parsedEvents.value.filter((event: any) => event.name === "exception"),
+  );
+
+  // Exceptions have their own list, with the type and stack trace; an event without text says nothing.
+  const errorEvents = computed(() =>
+    parsedEvents.value.filter(
+      (event: any) => event.name !== "exception" && isErrorEvent(event) && errorEventText(event),
+    ),
   );
 
   const spanStatusCode = computed(() => {
@@ -142,16 +151,19 @@ const useTraceDetails = (span: Ref<any> | ComputedRef<any>, t: TranslateFn = gt)
   });
 
   const errorBannerMessage = computed(() => {
-    if (hasExceptionEvents.value.length > 0) {
-      const firstExc = hasExceptionEvents.value[0];
-      return firstExc["exception.message"] || "";
-    }
-    return span.value?.status_message || spanGrpcErrorMessage.value || "";
+    const messages = [
+      ...hasExceptionEvents.value.map((event: any) => event["exception.message"]),
+      span.value?.status_message,
+      spanGrpcErrorMessage.value,
+    ];
+    // A blank message must not hide the next one.
+    return messages.find((message) => String(message ?? "").trim()) ?? "";
   });
 
   return {
     hasSpanError,
     hasExceptionEvents,
+    errorEvents,
     spanStatusCode,
     spanGrpcStatusCode,
     spanGrpcErrorName,

@@ -211,12 +211,6 @@ describe("ModelPricingEditor.vue", () => {
   });
 
   describe("Mounting", () => {
-    it("mounts successfully", async () => {
-      const wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the New title when not in edit mode", async () => {
       const wrapper = createWrapper();
       await flushPromises();
@@ -1558,6 +1552,18 @@ describe("ModelPricingEditor.vue", () => {
       await nextTick();
       const prices = (wrapper.vm as any).formTiers[0].prices;
       expect(prices.map((r: any) => r.key)).toEqual(["foo"]);
+    });
+
+    it("Delete on an active template chip clears that template", async () => {
+      const wrapper = createWrapper();
+      await flushPromises();
+      await wrapper.find('[data-test^="model-pricing-tier-template-btn-0-"]').trigger("click");
+      const active = () =>
+        wrapper.find('[data-test^="model-pricing-tier-template-btn-0-"][aria-keyshortcuts]');
+      expect(active().exists()).toBe(true);
+      await active().trigger("keydown", { key: "Delete" });
+      expect((wrapper.vm as any).formTiers[0].prices).toEqual([]);
+      expect(active().exists()).toBe(false);
     });
 
     it("isTemplateActive returns true when rows match the template keys exactly", async () => {

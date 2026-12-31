@@ -407,6 +407,7 @@ describe("SearchResult", () => {
       delete (mockSearchObj.meta as any).groupBy;
       delete (mockSearchObj.data.stream as any).hasParentColumn;
       delete (mockSearchObj.data.stream as any).selectedStreamFields;
+      delete (mockSearchObj.data.stream as any).fieldsInAll;
       (mockSearchObj.data as any).groupsRequest = null;
     });
 
@@ -424,6 +425,33 @@ describe("SearchResult", () => {
         fields: ["service_name", "http_method"],
         count: null,
       });
+    });
+
+    it("offers no internal field to group by, and keeps one already grouped", async () => {
+      (mockSearchObj.data.stream as any).selectedStreamFields = [
+        { name: "_timestamp" },
+        { name: "_all" },
+        { name: "_o2_ingest_ts" },
+        { name: "service_name" },
+        { name: "trace_id" },
+        { name: "start_time" },
+      ];
+      (mockSearchObj.meta as any).groupBy = "_o2_ingest_ts";
+      await remount();
+      expect(groupBy().props()).toMatchObject({
+        modelValue: "_o2_ingest_ts",
+        fields: ["service_name", "trace_id", "start_time"],
+      });
+    });
+
+    it("offers no field stored only in the _all column to group by", async () => {
+      (mockSearchObj.data.stream as any).selectedStreamFields = [
+        { name: "service_name" },
+        { name: "folder_type" },
+      ];
+      (mockSearchObj.data.stream as any).fieldsInAll = { folder_type: "Utf8" };
+      await remount();
+      expect(groupBy().props("fields")).toEqual(["service_name"]);
     });
 
     it("are hidden in SQL mode and in the Traces view", async () => {
@@ -537,10 +565,6 @@ describe("SearchResult", () => {
       await flushPromises();
       expect(countText()).toContain("Spans Found");
     });
-  });
-
-  it("should mount SearchResult component", () => {
-    expect(wrapper.exists()).toBe(true);
   });
 
   it("should render the main container with correct data-test attribute", () => {
@@ -815,10 +839,6 @@ describe("SearchResult", () => {
     it("should have getDashboardData method", () => {
       expect(wrapper.vm.getDashboardData).toBeDefined();
       expect(typeof wrapper.vm.getDashboardData).toBe("function");
-    });
-
-    it("should have metricsDashboardRef available", () => {
-      expect(wrapper.vm.metricsDashboardRef).toBeDefined();
     });
   });
 

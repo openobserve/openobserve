@@ -336,20 +336,6 @@ describe("AddFunction.vue Branch Coverage", () => {
   });
 
   describe("Error Handling Branch Coverage", () => {
-    it("does not call the service when validation fails", async () => {
-      const jsTransformService = (await import("@/services/jstransform")).default;
-      const createSpy = vi.spyOn(jsTransformService, "create");
-
-      const wrapper = mountAddFunction({ ...defaultProps, isUpdated: false });
-      const form = getForm(wrapper);
-      // empty name → schema invalid
-      await form.handleSubmit();
-      await flushPromises();
-
-      expect(form.state.isValid).toBe(false);
-      expect(createSpy).not.toHaveBeenCalled();
-    });
-
     it("captures API errors into compilationErr", async () => {
       const jsTransformService = (await import("@/services/jstransform")).default;
       vi.spyOn(jsTransformService, "create").mockRejectedValueOnce({

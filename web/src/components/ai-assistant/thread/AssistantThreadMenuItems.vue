@@ -71,8 +71,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
     <slot name="menu-layout" />
   </ODropdownSub>
-  <ODropdownSeparator v-if="hasExtra && (chatActions || foldedLayout)" />
-  <slot name="menu-extra" :after-close="afterClose" />
   <template v-if="deleteAction">
     <ODropdownSeparator />
     <ODropdownItem
@@ -113,8 +111,6 @@ const props = defineProps<{
   saveTagShown: boolean;
   foldedLayout: boolean;
   layoutDirect?: boolean;
-  hasExtra: boolean;
-  afterClose: (run: () => void) => void;
 }>();
 
 const emit = defineEmits<{
@@ -127,7 +123,6 @@ const emit = defineEmits<{
 defineSlots<{
   "menu-layout"?: () => unknown;
   "menu-share"?: () => unknown;
-  "menu-extra"?: (props: { afterClose: (run: () => void) => void }) => unknown;
 }>();
 
 const { t } = useI18nTyped();

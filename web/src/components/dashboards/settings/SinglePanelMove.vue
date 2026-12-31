@@ -90,7 +90,6 @@ export default defineComponent({
     const { t } = useI18nTyped();
     const store = useStore();
     const route = useRoute();
-    const action = ref("delete");
     const selectedMoveTabId = ref<string | null>(null);
     const showAddTabDialog = ref(false);
     const isTabEditMode = ref(false);
@@ -164,7 +163,6 @@ export default defineComponent({
       open,
       onCancel,
       onConfirm,
-      action,
       selectedMoveTabId,
       moveTabOptions,
       currentDashboardData,
@@ -172,7 +170,6 @@ export default defineComponent({
       isTabEditMode,
       selectedTabIdToEdit,
       refreshRequired,
-      store,
     };
   },
 });

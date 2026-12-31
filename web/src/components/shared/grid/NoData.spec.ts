@@ -39,11 +39,6 @@ describe("NoData.vue", () => {
   };
 
   describe("Component Rendering", () => {
-    it("should render the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should display the no data message by default", () => {
       wrapper = createWrapper();
       expect(wrapper.text()).toContain("ticket.noDataErrorMsg");
@@ -85,13 +80,6 @@ describe("NoData.vue", () => {
     });
   });
 
-  describe("Internationalization", () => {
-    it("should display the translated message key", () => {
-      wrapper = createWrapper();
-      expect(wrapper.text()).toContain("ticket.noDataErrorMsg");
-    });
-  });
-
   describe("Accessibility", () => {
     it("should provide meaningful content for screen readers", () => {
       wrapper = createWrapper();
@@ -99,46 +87,8 @@ describe("NoData.vue", () => {
     });
   });
 
-  describe("Vue 3 Composition API Integration", () => {
-    it("should use Vue 3 script setup correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm).toBeTruthy();
-    });
-
-    it("should render without errors", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-  });
-
-  describe("Edge Cases", () => {
-    it("should handle missing title prop gracefully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
-    it("should handle i18n key that might not exist", () => {
-      wrapper = createWrapper();
-      expect(wrapper.text()).toContain("ticket.noDataErrorMsg");
-    });
-  });
-
-  describe("Component Performance", () => {
-    it("should render efficiently", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-  });
-
   describe("Integration with Parent Components", () => {
     it("should be usable as a placeholder in tables", () => {
-      wrapper = createWrapper();
-      const container = wrapper.find('[data-test="no-data-message"]');
-      expect(container.exists()).toBe(true);
-      expect(container.classes()).toContain("w-full");
-    });
-
-    it("should maintain consistent styling across different contexts", () => {
       wrapper = createWrapper();
       const container = wrapper.find('[data-test="no-data-message"]');
       expect(container.exists()).toBe(true);

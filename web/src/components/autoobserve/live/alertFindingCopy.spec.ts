@@ -117,6 +117,10 @@ describe("alert_not_working cards", () => {
       [{ pattern: "ignored_matcher" }, "“checkout-errors” is not working"],
       [{ pattern: "empty_scope" }, "“checkout-errors” filters to rows that never arrive"],
       [
+        { pattern: "empty_scope", last_fired_at: 1_700_000_000_000_000 },
+        "“checkout-errors” matched no rows lately",
+      ],
+      [
         { pattern: "source_inactive", stream: "logs/payments" },
         "“checkout-errors” reads logs/payments, which has no recent data",
       ],

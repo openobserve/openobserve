@@ -16,8 +16,6 @@ import http from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
 
-const STREAM_NAME = "synthetics_results";
-
 /**
  * The API origin, for URLs that do NOT go through the axios wrapper.
  *
@@ -57,26 +55,6 @@ export interface SyntheticsEnvironmentPayload {
   description?: string;
 }
 
-export interface ListRunsPayload {
-  query: {
-    sql: string;
-    start_time: number;
-    end_time: number;
-    from: number;
-    size: number;
-  };
-}
-
-export interface GetRunPayload {
-  query: {
-    sql: string;
-    start_time: number;
-    end_time: number;
-    from: number;
-    size: number;
-  };
-}
-
 const syntheticsService = {
   create: (orgIdentifier: string, payload: unknown, folderId?: string) => {
     const params = folderId ? `?folder=${folderId}` : "";
@@ -110,8 +88,6 @@ const syntheticsService = {
     const params = folderId ? `?folder=${folderId}` : "";
     return http().get(`/api/${orgIdentifier}/synthetics/${id}${params}`);
   },
-
-  list: (orgIdentifier: string) => http().get(`/api/${orgIdentifier}/synthetics`),
 
   listByFolderId: (orgIdentifier: string, folderId?: string) => {
     const params = folderId && folderId !== "all" ? `?folder=${folderId}` : "";
@@ -147,11 +123,6 @@ const syntheticsService = {
     http().get(`/api/${orgIdentifier}/synthetics/${id}/runs`, {
       params: folderId ? { ...(params ?? {}), folder: folderId } : params,
     }),
-
-  getRun: (orgIdentifier: string, id: string, runId: string, folderId?: string) => {
-    const params = folderId ? `?folder=${folderId}` : "";
-    return http().get(`/api/${orgIdentifier}/synthetics/${id}/runs/${runId}${params}`);
-  },
 
   /** Checks that reference `id` as a subtest — used to warn before deleting or unpublishing it. */
   referencedBy: (orgIdentifier: string, id: string, placeholders?: string[]) => {
@@ -312,14 +283,6 @@ const syntheticsService = {
       `/api/${orgIdentifier}/synthetics/environments/${encodeURIComponent(env)}/variables/${id}?force=${force}`,
     ),
 
-  /** The merged set for one check, with the scope each name comes from. */
-  resolvedVariables: (orgIdentifier: string, checkId: string) =>
-    http().get(`/api/${orgIdentifier}/synthetics/${checkId}/resolved-variables`),
-
-  /** Every environment's resolved set in one call, keyed by environment name. */
-  resolvedVariablesGrouped: (orgIdentifier: string, checkId: string) =>
-    http().get(`/api/${orgIdentifier}/synthetics/${checkId}/resolved-variables?envs=all`),
-
   promoteCheckVariable: (
     orgIdentifier: string,
     checkId: string,
@@ -342,37 +305,6 @@ const syntheticsService = {
     id: string,
     targets: { environment: string; value: string }[],
   ) => http().post(`/api/${orgIdentifier}/synthetics/variables/${id}/split`, { targets }),
-
-  listRunsPayload(monitorId: string, startTime: number, endTime: number): ListRunsPayload {
-    const sql = `SELECT * FROM "${STREAM_NAME}" WHERE synthetics_id = '${monitorId}' ORDER BY _timestamp DESC LIMIT 500`;
-    return {
-      query: {
-        sql,
-        start_time: startTime,
-        end_time: endTime,
-        from: 0,
-        size: 500,
-      },
-    };
-  },
-
-  getRunPayload(
-    monitorId: string,
-    runId: string,
-    startTime: number,
-    endTime: number,
-  ): GetRunPayload {
-    const sql = `SELECT * FROM "${STREAM_NAME}" WHERE synthetics_id = '${monitorId}' AND run_id = '${runId}' LIMIT 1`;
-    return {
-      query: {
-        sql,
-        start_time: startTime,
-        end_time: endTime,
-        from: 0,
-        size: 1,
-      },
-    };
-  },
 };
 
 export default syntheticsService;

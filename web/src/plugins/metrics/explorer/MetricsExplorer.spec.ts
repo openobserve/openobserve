@@ -22,6 +22,7 @@ import {
   decodeMetricsConfig,
 } from "@/composables/metrics/metricsUrlState";
 import { b64EncodeUnicode } from "@/utils/formatters";
+import en from "@/locales/languages/en-US.json";
 
 /**
  * These test the EXPLORER'S WIRING, not the grid's logic.
@@ -259,6 +260,13 @@ const CARD = { name: "http_requests_total", unsupported: false, cardKind: "count
  *  visualize mode instead of sweeping the Explore grid. */
 const visualizeRunQuery = vi.fn();
 /** The pane's explicit-run (records history) and live-apply entry points. */
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useBreakpoint")>();
+  const useMocked = () => ({ ...actual.default(), isMobile: computed(() => viewport.mobile) });
+  return { ...actual, default: useMocked, useBreakpoint: useMocked };
+});
+
 const visualizeOnUserRun = vi.fn();
 const visualizeApplyPanelData = vi.fn();
 
@@ -358,6 +366,28 @@ describe("MetricsExplorer wiring", () => {
     expect(wrapper.get('[data-test="metrics-explorer-filter-bar"]').classes()).toContain(
       "min-h-toolbar-row",
     );
+  });
+
+  it("folds the filter panel behind a button on a phone", async () => {
+    viewport.mobile = true;
+    onTestFinished(() => {
+      viewport.mobile = false;
+    });
+    const wrapper = mountExplorer({
+      OButton: { template: "<button type='button'><slot /></button>" },
+    });
+    const panel = () => wrapper.findComponent({ name: "PrefixFilterPanel" });
+
+    expect(panel().exists()).toBe(false);
+    await wrapper.get('[data-test="metrics-explorer-rails-toggle"]').trigger("click");
+    expect(panel().exists()).toBe(true);
+  });
+
+  it("has no filter-panel button on a laptop, where the panel is always open", () => {
+    const wrapper = mountExplorer();
+
+    expect(wrapper.find('[data-test="metrics-explorer-rails-toggle"]').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: "PrefixFilterPanel" }).exists()).toBe(true);
   });
 
   describe("a label filter must not leave the visible cards on skeletons", () => {
@@ -3694,5 +3724,13 @@ describe("MetricsExplorer wiring", () => {
       expect((wrapper.vm as any).isWorkspace).toBe(true);
       expect(wrapper.find('[data-test="metrics-explorer-mode"]').exists()).toBe(true);
     });
+  });
+});
+
+describe("Favorites empty-state copy (en-US)", () => {
+  // vue-i18n is faked to echo keys in this spec, so the sentence is pinned on the message itself.
+  it("reads the convert hint as a sentence, not a mid-sentence capitalised fragment", () => {
+    const desc = en.metrics.explorer.workspace.emptyScratchpadDesc;
+    expect(desc).toContain("To keep them, convert them to a dashboard.");
   });
 });

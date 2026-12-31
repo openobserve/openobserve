@@ -164,11 +164,6 @@ describe("QueryTypeSelector", () => {
   });
 
   describe("Component Initialization", () => {
-    it("should render the component", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBeTruthy();
-    });
-
     it("should have correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("QueryTypeSelector");
@@ -759,11 +754,6 @@ describe("QueryTypeSelector", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.store).toBeTruthy();
       expect(wrapper.vm.store.state.theme).toBe("light");
-    });
-
-    it("should integrate with dashboard panel composable correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm.dashboardPanelData).toBeTruthy();
     });
 
     it("should provide correct dashboard panel data key", () => {

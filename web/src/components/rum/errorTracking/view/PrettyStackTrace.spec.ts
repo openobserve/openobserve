@@ -182,3 +182,34 @@ describe("PrettyStackTrace highlighted line", () => {
     expectErrorLineHighlighted(wrapper.findAllComponents(EditorStub)[1].props("query") as string);
   });
 });
+
+describe("PrettyStackTrace frame headers", () => {
+  it("collapses the open first frame on the first key press and leaves a frame without source plain", async () => {
+    const source_info = { source: "a.ts", stack_line: 1, stack_col: 1, source_line_start: 1 };
+    translateStackTrace.mockReset();
+    translateStackTrace.mockResolvedValue({
+      data: {
+        stacktrace: [
+          {
+            error: "boom",
+            stack: [
+              { line: "a", source_info },
+              { line: "b", source_info: null },
+            ],
+          },
+        ],
+      },
+    });
+    const wrapper = mountPretty("web");
+    await flushPromises();
+
+    const header = wrapper.get(".frame-header");
+    expect(header.attributes("aria-expanded")).toBe("true");
+    await header.trigger("keydown.enter");
+    expect(header.attributes("aria-expanded")).toBe("false");
+    for (const plain of wrapper.findAll(".collapsed-frame-header")) {
+      expect(plain.attributes("role")).toBeUndefined();
+      expect(plain.attributes("tabindex")).toBeUndefined();
+    }
+  });
+});

@@ -187,24 +187,6 @@ describe("DashboardSankeyChartBuilder", () => {
       expect(wrapper.vm.dashboardPanelData.data.type).toBe("sankey");
     });
 
-    it("should have target layout data attributes defined", () => {
-      mockDashboardPanelData.data.type = "sankey";
-      mockUseDashboardPanelData.promqlMode = false;
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData.data.type).toBe("sankey");
-    });
-
-    it("should have value layout data attributes defined", () => {
-      mockDashboardPanelData.data.type = "sankey";
-      mockUseDashboardPanelData.promqlMode = false;
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.dashboardPanelData).toBeDefined();
-      expect(wrapper.vm.dashboardPanelData.data.type).toBe("sankey");
-    });
-
     it("should render filters option component", () => {
       mockDashboardPanelData.data.type = "sankey";
       mockUseDashboardPanelData.promqlMode = false;
@@ -216,12 +198,6 @@ describe("DashboardSankeyChartBuilder", () => {
 
   describe("Component Name and Setup", () => {
     it("should have correct component name", () => {
-      wrapper = createWrapper();
-
-      expect(wrapper.vm.$options.name).toBe("DashboardSankeyChartBuilder");
-    });
-
-    it("should have component name defined", () => {
       wrapper = createWrapper();
 
       expect(wrapper.vm.$options.name).toBe("DashboardSankeyChartBuilder");
@@ -995,17 +971,6 @@ describe("DashboardSankeyChartBuilder", () => {
   });
 
   describe("Error Handling", () => {
-    it("should handle missing query fields", () => {
-      mockDashboardPanelData.data.queries[0].fields = {
-        source: null,
-        target: null,
-        value: null,
-      };
-      wrapper = createWrapper();
-
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should handle null drag element gracefully", () => {
       mockDashboardPanelData.meta.dragAndDrop.dragElement = null;
       wrapper = createWrapper();
