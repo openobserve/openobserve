@@ -16,14 +16,13 @@
 use std::{collections::HashSet, time::Duration};
 
 use config::{
-    cluster::LOCAL_NODE,
     get_config,
     meta::stream::{StreamStats, StreamType},
     metrics,
     utils::time::{HourFormat, day_micros, get_ymdh_from_micros, now_micros},
 };
-use db;
-use infra::{cluster::get_node_by_uuid, dist_lock, file_list as infra_file_list};
+use db::{self, compact::stats::OFFSET_KEY};
+use infra::{cluster::cursor, file_list as infra_file_list};
 
 const STATS_SCAN_MAX_ATTEMPTS: u32 = 3;
 const STATS_SCAN_RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -38,20 +37,9 @@ pub async fn update_stats_from_file_list() -> Result<(), anyhow::Error> {
         return Ok(());
     }
 
-    // get last offset
-    let (mut last_updated_at, node) = db::compact::stats::get_offset().await;
-    if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
+    let Some((last_updated_at, _)) = cursor::claim(OFFSET_KEY).await? else {
         return Ok(());
-    }
-
-    // before starting, set current node to lock the job
-    if node.is_empty() || LOCAL_NODE.uuid.ne(&node) {
-        last_updated_at = match update_stats_lock_node().await {
-            Ok(Some(v)) => v,
-            Ok(None) => return Ok(()),
-            Err(e) => return Err(e),
-        }
-    }
+    };
 
     // no more data to update
     if last_updated_at >= latest_updated_at {
@@ -130,8 +118,7 @@ pub async fn update_stats_from_file_list() -> Result<(), anyhow::Error> {
         .with_label_values::<&str>(&[])
         .set(now_micros());
 
-    // update offset to current time
-    db::compact::stats::set_offset(latest_updated_at, Some(&LOCAL_NODE.uuid.clone()))
+    cursor::advance(OFFSET_KEY, last_updated_at, latest_updated_at)
         .await
         .map_err(|e| anyhow::anyhow!("set offset error: {e}"))?;
 
@@ -189,28 +176,6 @@ async fn stats_with_dump(
         stats.merge(&dump_stats);
     }
     Ok(stats)
-}
-
-async fn update_stats_lock_node() -> Result<Option<i64>, anyhow::Error> {
-    let lock_key = "/compact/stream_stats/offset".to_string();
-    let locker = dist_lock::lock(&lock_key, 0).await?;
-    // check the working node for the organization again, maybe other node locked it
-    // first
-    let (offset, node) = db::compact::stats::get_offset().await;
-    if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
-        dist_lock::unlock(&locker).await?;
-        return Ok(None);
-    }
-
-    // bind the job to this node
-    let ret = db::compact::stats::set_offset(offset, Some(&LOCAL_NODE.uuid.clone())).await;
-    // already bind to this node, we can unlock now
-    dist_lock::unlock(&locker).await?;
-    if let Err(e) = ret {
-        Err(e)
-    } else {
-        Ok(Some(offset))
-    }
 }
 
 async fn update_stream_stats_ranges(

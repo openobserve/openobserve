@@ -304,7 +304,7 @@ pub async fn cli() -> Result<bool, anyhow::Error> {
                         super::stream::reset_stream_stats(stream).await?;
                     } else {
                         // reset stream stats update offset
-                        db::compact::stats::set_offset(0, None).await?;
+                        db::compact::stats::reset_offset().await?;
                         // reset stream stats table data
                         infra_file_list::reset_stream_stats().await?;
                         // load stream list
