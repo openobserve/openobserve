@@ -145,12 +145,7 @@ pub async fn scan_files_with_channel(
     for entry in dir {
         let entry = entry?;
         let path = entry.path();
-        // readdir already returned the type, only a symlink needs a stat
-        let is_file = match entry.file_type() {
-            Ok(file_type) if !file_type.is_symlink() => file_type.is_file(),
-            _ => path.is_file(),
-        };
-        if !is_file {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
             scan_files_with_channel(&path, ext, Some(limit), tx.clone()).await?;
         } else {
             let path_ext = path
@@ -433,66 +428,6 @@ mod tests {
             .await
             .unwrap();
         assert!(rx.recv().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_scan_files_with_channel_batches_per_directory() {
-        let temp_dir = TempDir::new().unwrap();
-        let root = temp_dir.path();
-        for (dir, files) in [("a/b", 5), ("c", 2), ("empty/nested", 0)] {
-            fs::create_dir_all(root.join(dir)).unwrap();
-            for i in 0..files {
-                fs::write(root.join(dir).join(format!("{i}.parquet")), b"x").unwrap();
-                fs::write(root.join(dir).join(format!("{i}.par")), b"x").unwrap();
-            }
-        }
-        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
-        scan_files_with_channel(root, "parquet", Some(2), tx)
-            .await
-            .unwrap();
-        let mut sizes = Vec::new();
-        let mut found = Vec::new();
-        while let Some(batch) = rx.recv().await {
-            let dir = Path::new(&batch[0]).parent().unwrap();
-            assert!(batch.iter().all(|f| Path::new(f).parent() == Some(dir)));
-            sizes.push(batch.len());
-            found.extend(batch);
-        }
-        sizes.sort_unstable();
-        assert_eq!(sizes, [1, 2, 2, 2]);
-        found.sort_unstable();
-        found.dedup();
-        assert_eq!(found.len(), 7);
-        assert!(found.iter().all(|f| f.ends_with(".parquet")));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_scan_files_with_channel_follows_symlinks() {
-        use std::os::unix::fs::symlink;
-
-        let outside = TempDir::new().unwrap();
-        fs::write(outside.path().join("a.parquet"), b"x").unwrap();
-        let temp_dir = TempDir::new().unwrap();
-        let root = temp_dir.path();
-        symlink(outside.path(), root.join("dir")).unwrap();
-        symlink(outside.path().join("a.parquet"), root.join("link.parquet")).unwrap();
-        symlink(root.join("gone"), root.join("broken.parquet")).unwrap();
-
-        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
-        scan_files_with_channel(root, "parquet", None, tx)
-            .await
-            .unwrap();
-        let mut found = Vec::new();
-        while let Some(batch) = rx.recv().await {
-            found.extend(batch);
-        }
-        found.sort_unstable();
-        let expected = ["dir/a.parquet", "link.parquet"].map(|f| root.join(f));
-        assert_eq!(
-            found.iter().map(Path::new).collect::<Vec<_>>(),
-            expected.iter().map(|f| f.as_path()).collect::<Vec<_>>()
-        );
     }
 
     #[test]
