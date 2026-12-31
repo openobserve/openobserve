@@ -480,10 +480,14 @@ fn to_stream_schema(
     StreamSchema {
         stream_name,
         stream_type,
-        // The metadata always survives: callers read settings such as `is_llm_stream` from it.
         schema: if fetch_schema {
             stored.clone()
         } else {
+            // Even when the caller did not ask for the full schema,
+            // preserve the metadata (which carries `settings`,
+            // `created_at`, etc.) so downstream consumers can read
+            // properties like `is_llm_stream` from the cached
+            // schema. The fields list itself is omitted.
             Schema::empty().with_metadata(stored.metadata().clone())
         },
         has_fields: !stored.fields().is_empty(),

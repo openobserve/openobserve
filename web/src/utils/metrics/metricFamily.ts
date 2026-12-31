@@ -223,7 +223,8 @@ export function buildMetricFamilies(streams: MetricStream[]): {
     }
 
     // Metadata comes from the base stream when it has any, else from whichever
-    // member carries real metadata (a histogram has no base stream of its own).
+    // member carries real metadata (a histogram has no base stream of its own,
+    // partial ingestion, RBAC-hidden base, ...).
     const baseStream = members.find((s) => s.name === slots.base);
     const authoritative =
       (baseStream && isAuthoritative(baseStream) ? baseStream : undefined) ??

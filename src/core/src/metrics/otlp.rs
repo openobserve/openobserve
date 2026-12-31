@@ -434,6 +434,8 @@ pub async fn handle_otlp_request(
                         &mut streams_need_all_values_map,
                     )
                     .await;
+
+                    // update schema metadata
                     // a histogram's `_min` and `_max` are gauges, which its metadata would mistype
                     if (stream_name == metric_name || family.is_family_of(&stream_name))
                         && (!schema_exists.has_metrics_metadata
@@ -901,15 +903,21 @@ async fn load_stream_lookups(
     need_original: &mut HashMap<String, bool>,
     need_all_values: &mut HashMap<String, bool>,
 ) {
+    // get partition keys
     if !partitioning.contains_key(stream_name) {
         let partition_det =
             crate::ingestion::get_stream_partition_keys(org_id, &StreamType::Metrics, stream_name)
                 .await;
         partitioning.insert(stream_name.to_string(), partition_det);
     }
+
+    // Start get stream alerts
     let stream_param = StreamParams::new(org_id, stream_name, StreamType::Metrics);
     let stream_params = std::slice::from_ref(&stream_param);
     crate::ingestion::get_stream_alerts(stream_params, alerts).await;
+    // End get stream alert
+
+    // get user defined schema
     crate::ingestion::get_uds_and_original_data_streams(
         stream_params,
         defined_schemas,

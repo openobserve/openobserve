@@ -781,6 +781,11 @@ pub async fn get_metadata(
         if let Some(source) = sources.iter().find(|stream| readable(stream)) {
             let schema = infra::schema::get(org_id, source, stream_type).await?;
             if schema != Schema::empty() {
+                // delegate rather than parse the blob a second time. The duplicate parse this
+                // replaces had its own `panic!("BUG: failed to parse ...")`, so one corrupt schema
+                // entry took the process down; and a second parser is a second thing to keep in
+                // step with the shared reader, which is where a historically JSON-quoted family
+                // name gets normalised.
                 let metadata = super::get_prom_metadata_from_schema(&schema)
                     .filter(|metadata| !metadata.is_family_of(&metric_name));
                 resp.insert(metric_name, metadata.into_iter().map(Into::into).collect());
@@ -853,7 +858,8 @@ pub async fn metadata_streams(org_id: &str, metric: &str) -> Vec<String> {
     streams
 }
 
-/// The streams a histogram or summary may have: its plain name, then the suffixed ones.
+/// The streams a histogram or summary may have: its plain name, where a summary's quantile rows
+/// live, then the suffixed ones. A source whose sum is always NaN writes no `_sum` stream.
 fn family_streams(metric: &str) -> [String; 4] {
     let [bucket, count, sum] = CLASSIC_HISTOGRAM_SUFFIXES;
     ["", bucket, count, sum].map(|suffix| format!("{metric}{suffix}"))
@@ -1180,6 +1186,7 @@ async fn store_metadata(
     schemas: &HashMap<String, SchemaCache>,
     stream_key_checks: &mut ingest::StreamKeyChecks,
 ) {
+    // parse metadata
     for item in metadata_items {
         let metric_name = format_stream_name(item.metric_family_name.to_string());
         if stream_key_checks.violation(org_id, &metric_name).is_some() {
@@ -1217,6 +1224,7 @@ async fn store_metadata(
             };
             let has_no_rows = schema.fields().is_empty();
             if schema.metadata().contains_key(METADATA_LABEL) || (is_family && has_no_rows) {
+                // already has metadata, or would be created empty, skip
                 continue;
             }
             let mut extra_metadata: HashMap<String, String> = HashMap::new();
