@@ -325,7 +325,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, nextTick, computed } from "vue";
+import { ref, watch, onMounted, nextTick, computed, type PropType } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { useI18nTyped } from "@/types/i18n";
@@ -333,11 +333,6 @@ import sourcemapsService from "@/services/sourcemaps";
 import CodeQueryEditor from "@/components/CodeQueryEditor.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 
-import {
-  generateCacheKey,
-  getCachedTranslation,
-  setCachedTranslation,
-} from "@/utils/stackTraceCache";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -362,6 +357,10 @@ const props = defineProps({
   },
   error: {
     type: Object,
+    required: true,
+  },
+  translations: {
+    type: Map as PropType<Map<string, any[]>>,
     required: true,
   },
 });
@@ -503,17 +502,7 @@ const translateStackTrace = async () => {
     const version = props.error.version;
     const env = props.error.env;
 
-    // Generate cache key
-    const cacheKey = generateCacheKey(
-      stacktraceString,
-      store.state.selectedOrganization.identifier,
-      service,
-      version,
-      env,
-    );
-
-    // Check cache first
-    const cachedTranslation = getCachedTranslation(cacheKey);
+    const cachedTranslation = props.translations.get(stacktraceString);
     if (cachedTranslation) {
       translatedStackTrace.value = cachedTranslation;
       isLoadingTranslation.value = false;
@@ -560,8 +549,7 @@ const translateStackTrace = async () => {
 
       translatedStackTrace.value = translatedData;
 
-      // Store in cache
-      setCachedTranslation(cacheKey, translatedData);
+      if (!allSourceInfoNull.value) props.translations.set(stacktraceString, translatedData);
 
       // Highlight the first frame after the editors are mounted
       await nextTick();

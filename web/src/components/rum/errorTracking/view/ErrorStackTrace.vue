@@ -70,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="activeTab === 'pretty'"
             :error_stack="error_stack"
             :error="error"
+            :translations="translations"
           />
         </OTabPanel>
       </OTabPanels>
@@ -87,7 +88,6 @@ import { useI18nTyped } from "@/types/i18n";
 import { ref, watch } from "vue";
 import PrettyStackTrace from "./PrettyStackTrace.vue";
 import analytics from "@/services/product_analytics";
-import { clearCache } from "@/utils/stackTraceCache";
 
 const { t } = useI18nTyped();
 
@@ -102,8 +102,8 @@ defineProps({
   },
 });
 
-// Source maps can be replaced or deleted between visits, so the cache only serves tab switches.
-clearCache();
+// Source maps can change between visits, so translations are only kept for this page.
+const translations = new Map<string, any[]>();
 
 const activeTab = ref("raw");
 
