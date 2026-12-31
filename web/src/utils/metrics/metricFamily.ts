@@ -17,12 +17,10 @@
  * The metric-family model.
  *
  * OpenObserve ingestion writes Prometheus/OTLP metadata (help, unit, type) to
- * the *base* family stream, while histogram/summary records go to the derived
- * `X_bucket` / `X_sum` / `X_count` streams. The derived streams therefore
- * usually carry only fallback metadata — `help` equal to their own name, an
- * empty `unit`, and a type coerced to `counter` (src/service/stream.rs:198) —
- * while the rich metadata sits on a base stream that may itself hold no data
- * at all.
+ * the `X_bucket` / `X_sum` / `X_count` streams that hold a family's records.
+ * Data from before that has it on the *base* stream only, which may itself hold
+ * no data at all, and its derived streams carry fallback metadata — `help` equal
+ * to their own name, an empty `unit`, and a type coerced to `counter`.
  *
  * So the explorer joins family metadata to sub-streams client-side: group the
  * flat stream list into OpenMetrics families, propagate the family's help/unit/
@@ -225,7 +223,8 @@ export function buildMetricFamilies(streams: MetricStream[]): {
     }
 
     // Metadata comes from the base stream when it has any, else from whichever
-    // member carries real metadata (partial ingestion, RBAC-hidden base, ...).
+    // member carries real metadata (a histogram has no base stream of its own,
+    // partial ingestion, RBAC-hidden base, ...).
     const baseStream = members.find((s) => s.name === slots.base);
     const authoritative =
       (baseStream && isAuthoritative(baseStream) ? baseStream : undefined) ??

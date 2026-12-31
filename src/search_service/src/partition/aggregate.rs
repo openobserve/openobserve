@@ -28,10 +28,7 @@ use ::search::datafusion::{
 use config::{
     TIMESTAMP_COL_NAME, ider,
     meta::search::{self, CardinalityLevel, Interval, generate_aggregation_search_interval},
-    utils::{
-        sql::is_explain_query,
-        time::{now_micros, second_micros},
-    },
+    utils::{sql::is_explain_query, time::now_micros},
 };
 use infra::errors::Error;
 
@@ -228,7 +225,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     let cached_files = cache_files.len();
 
     // A window still taking late data must not be cached for other queries.
-    let settled_before = now_micros() - second_micros(config::get_config().limit.cache_delay_secs);
+    let settled_before = now_micros() - crate::cache::settle_micros();
     let slices = plan_slices(
         cache_files,
         [req.query.start_time, req.query.end_time],

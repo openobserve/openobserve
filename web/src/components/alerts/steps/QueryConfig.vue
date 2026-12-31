@@ -1213,7 +1213,7 @@ import { groupRanking } from "@/composables/alerts/groupRanking";
 import { ratioThresholdFix, type ValueRange } from "@/utils/alerts/ratioThreshold";
 import { checkGapNote, cronRuns, cronTimelineWords } from "@/utils/alerts/scheduleOverlap";
 import { promqlByLabels, sqlGroupByLabels } from "@/utils/alerts/queryGroupLabels";
-import { normalizeDeclaredUnit } from "@/utils/metrics/metricDefaults";
+import { countsObservations, normalizeDeclaredUnit } from "@/utils/metrics/metricDefaults";
 import { groupByChoices } from "@/utils/alerts/alertQueryBuilder";
 
 /** Group labels as prose in the reader's language ("service, region and pod"). */
@@ -2261,12 +2261,13 @@ export default defineComponent({
           try {
             const stream: any = await getStream(name, "metrics", true);
             if (!stream?.schema?.length) continue;
+            const meta = countsObservations(name, stream.metrics_meta) ? {} : stream.metrics_meta;
             metricInfo.value = {
               ...metricInfo.value,
               [name]: {
                 labels: stream.schema.map((f: any) => String(f.name)),
-                unit: stream.metrics_meta?.unit ?? "",
-                help: stream.metrics_meta?.help ?? "",
+                unit: meta?.unit ?? "",
+                help: meta?.help ?? "",
               },
             };
           } catch {
