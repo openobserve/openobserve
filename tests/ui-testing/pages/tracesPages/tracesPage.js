@@ -533,6 +533,10 @@ export class TracesPage {
     await this.page.locator(this.traceDetailsViewSessionReplayButton).click();
   }
 
+  async clickTraceDetailsBack() {
+    await this.page.locator(this.traceDetailsBackButton).click();
+  }
+
   async navigateBackFromTraceDetails() {
     // Try to click back button if visible
     const backButton = this.page.locator(this.traceDetailsBackButton);
@@ -639,6 +643,11 @@ export class TracesPage {
   // The active search-mode toggle carries data-state="on" (OToggleGroupItem).
   async expectSpansModeActive() {
     await expect(this.page.locator(this.spansToggle))
+      .toHaveAttribute('data-state', 'on', { timeout: 10000 });
+  }
+
+  async expectTracesModeActive() {
+    await expect(this.page.locator(this.searchToggle))
       .toHaveAttribute('data-state', 'on', { timeout: 10000 });
   }
 
