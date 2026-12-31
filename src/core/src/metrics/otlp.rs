@@ -139,18 +139,28 @@ impl MetricRecords<'_> {
         }
     }
 
-    /// The streams the metric's sample rows are written to.
+    /// The streams the metric's sample and exemplar rows are written to.
     fn stream_names(&self, metric_name: &str) -> BTreeSet<String> {
-        match self {
-            Self::Json { records, .. } => records
-                .iter()
-                .filter_map(|record| record.get(NAME_LABEL)?.as_str())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .map(|name| format_stream_name(name.to_string()))
-                .collect(),
-            Self::NumberPoints(_) => BTreeSet::from([metric_name.to_string()]),
+        let (mut names, has_exemplars) = match self {
+            Self::Json { records, exemplars } => (
+                records
+                    .iter()
+                    .filter_map(|record| record.get(NAME_LABEL)?.as_str())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .map(|name| format_stream_name(name.to_string()))
+                    .collect(),
+                !exemplars.is_empty(),
+            ),
+            Self::NumberPoints(points) => (
+                BTreeSet::from([metric_name.to_string()]),
+                points.iter().any(|point| !point.exemplars.is_empty()),
+            ),
+        };
+        if has_exemplars {
+            names.insert(exemplars_stream_name(metric_name));
         }
+        names
     }
 
     /// Whether every row the metric writes is a stale marker.
@@ -496,29 +506,6 @@ pub async fn handle_otlp_request(
 
                 // process data points; exemplar rows land in the metric's exemplar stream
                 let exemplars_stream = exemplars_stream_name(&metric_name);
-                if !exemplars.is_empty()
-                    && stream_key_checks
-                        .violation(org_id, &exemplars_stream)
-                        .is_none()
-                {
-                    stream_schema_exists(
-                        org_id,
-                        &exemplars_stream,
-                        StreamType::Metrics,
-                        &mut metric_schema_map,
-                    )
-                    .await;
-                    load_stream_lookups(
-                        org_id,
-                        &exemplars_stream,
-                        &mut stream_partitioning_map,
-                        &mut stream_alerts_map,
-                        &mut user_defined_schema_map,
-                        &mut streams_need_original_map,
-                        &mut streams_need_all_values_map,
-                    )
-                    .await;
-                }
                 let routed = records.into_iter().map(|rec| (rec, None)).chain(
                     exemplars
                         .into_iter()
