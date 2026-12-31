@@ -19,6 +19,7 @@ import {
   toO2Unit,
   type O2Unit,
 } from "@/utils/metrics/metricDefaults";
+import { alertMetricType } from "./promqlSamples";
 
 /** Functions that keep the unit of the values they read. */
 const KEEPS_UNIT = new Set([
@@ -96,7 +97,7 @@ export function promqlValueUnit(query: string, meta: MetricMeta): string | null 
     else if (!KEYWORDS.has(match[1].toLowerCase())) metrics.add(match[1]);
   }
   if (metrics.size !== 1 || !metrics.has(meta.name)) return null;
-  const defaults = getMetricDefaults(meta.name, meta.type, meta.unit);
+  const defaults = getMetricDefaults(meta.name, alertMetricType(meta.type), meta.unit);
   const rest = [...functions].filter((fn) => !KEEPS_UNIT.has(fn));
   let unit: string | null = null;
   if (rest.includes("histogram_quantile")) {
