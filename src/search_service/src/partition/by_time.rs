@@ -88,7 +88,6 @@ pub(crate) async fn time_ordered_partitions(
         return (row_partitions(window, step, order, None), None);
     };
 
-    // Ingestion takes rows this far in the past, and a cached cell must not miss them.
     let cacheable_before = now_micros() - crate::cache::settle_micros();
     let parts = row_partitions(window, step, order, Some((&cached, cacheable_before)));
     let hits = parts
