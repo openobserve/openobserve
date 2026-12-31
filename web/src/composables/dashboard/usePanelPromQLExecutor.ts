@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { markRaw } from "vue";
+import { markRaw, type Ref } from "vue";
 import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { generateTraceContext } from "@/utils/zincutils";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
@@ -84,6 +84,7 @@ export const usePanelPromQLExecutor = (ctx: {
   state: any;
   panelSchema: any;
   store: any;
+  shouldRefreshWithoutCache?: Ref<boolean>;
   dashboardId?: any;
   dashboardName?: any;
   folderId?: any;
@@ -104,6 +105,7 @@ export const usePanelPromQLExecutor = (ctx: {
     state,
     panelSchema,
     store,
+    shouldRefreshWithoutCache,
     dashboardId,
     dashboardName,
     folderId,
@@ -363,6 +365,8 @@ export const usePanelPromQLExecutor = (ctx: {
                 type: "promql" as const,
                 traceId: traceId,
                 org_id: store.state.selectedOrganization.identifier,
+                // PromQL has no clear_cache: a read without the cache recomputes and overwrites it.
+                use_cache: shouldRefreshWithoutCache?.value ? false : undefined,
                 meta: {
                   dashboard_id: dashboardId?.value,
                   dashboard_name: dashboardName?.value,

@@ -172,7 +172,7 @@ export const usePanelRefreshAfterRestore = <S extends PanelLoaderState>({
     { flush: "sync" },
   );
 
-  // "Refresh cache & reload" stays set for the visit, but this refresh must read the server cache.
+  // "Refresh cache & reload" stays set until the panel loads, but this refresh must read the server cache.
   const clearCacheUnlessHolding = (shouldRefreshWithoutCache?: Ref<any>) =>
     computed(() => heldResult.value === null && !!shouldRefreshWithoutCache?.value);
 
@@ -183,7 +183,9 @@ export const usePanelRefreshAfterRestore = <S extends PanelLoaderState>({
       !state.isPartialData &&
       !state.isOperationCancelled &&
       !state.errorDetail?.message;
-    if (isComplete) freshOnOpen?.markRefreshed(panelKey());
+    if (!isComplete) return;
+    freshOnOpen?.markRefreshed(panelKey());
+    freshOnOpen?.onLoadCompleted?.(panelSchema.value?.id);
   };
 
   const writeTarget = () => (heldResult.value && !handedOver.value ? heldResult.value : state);
