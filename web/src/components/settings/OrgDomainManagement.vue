@@ -121,6 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
       <div v-else class="px-page-edge h-full overflow-y-auto py-4">
         <OrgDomainRestrictions
+          ref="restrictions"
           :key="`access-${orgId}`"
           :org-id="orgId"
           :config="settingsData.domain_management_config"
@@ -131,7 +132,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import { useI18nTyped } from "@/types/i18n";
@@ -142,6 +143,7 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import { useOrgId } from "@/composables/query";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { orgSettingsQuery } from "@/services/organizations.queries";
 import analytics from "@/services/product_analytics";
@@ -162,6 +164,7 @@ const { isMetaOrg } = useIsMetaOrg();
 
 const linkedDomains = ref<InstanceType<typeof OrgLinkedDomains> | null>(null);
 const mappings = ref<InstanceType<typeof OrgDomainMappings> | null>(null);
+const restrictions = ref<InstanceType<typeof OrgDomainRestrictions> | null>(null);
 
 const settings = useQuery(() => orgSettingsQuery(orgId.value));
 const settingsData = computed<Record<string, any>>(() => settings.data.value?.data ?? {});
@@ -176,4 +179,34 @@ function setTab(tab: string | number) {
   analytics.track("org_domain_tab_switched", { tab: String(tab) });
   router.replace({ query: { ...route.query, tab: String(tab) } });
 }
+
+// A Command K add pick names its tab; the dialog opens once that tab's child has mounted.
+const pickedAdd = ref<DomainTab | null>(null);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (pickedAdd.value = activeTab.value),
+  { routeName: () => route.name },
+);
+watch(
+  [pickedAdd, linkedDomains, mappings, restrictions],
+  () => {
+    const picked = pickedAdd.value;
+    if (!picked) return;
+    const openers: Partial<Record<DomainTab, (() => void) | undefined>> = {
+      linked: linkedDomains.value ? () => linkedDomains.value?.openLink() : undefined,
+      mappings: mappings.value ? () => mappings.value?.openAdd() : undefined,
+      access: restrictions.value ? () => restrictions.value?.openPickedAdd() : undefined,
+    };
+    if (picked !== activeTab.value || !(picked in openers)) {
+      pickedAdd.value = null;
+      return;
+    }
+    const open = openers[picked];
+    if (!open) return;
+    pickedAdd.value = null;
+    open();
+  },
+  { flush: "post" },
+);
 </script>

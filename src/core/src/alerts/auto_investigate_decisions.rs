@@ -26,7 +26,7 @@ use config::{
         search::{Request as SearchRequest, SearchEventType},
         stream::StreamType,
     },
-    utils::json,
+    utils::{json, time::validate_time_range},
 };
 
 use crate::search::{self as SearchService, input::SearchInput};
@@ -53,10 +53,8 @@ impl DecisionFilter {
         let end_time = query.end_time.unwrap_or(now);
         let start_time = query
             .start_time
-            .unwrap_or(end_time - GATE_WINDOW_SECS * MICROS_PER_SEC);
-        if start_time >= end_time {
-            return Err("start_time must be before end_time".to_string());
-        }
+            .unwrap_or_else(|| end_time.saturating_sub(GATE_WINDOW_SECS * MICROS_PER_SEC));
+        validate_time_range(start_time, end_time)?;
         let alert_id = match query.alert_id.as_deref() {
             None | Some("") => None,
             Some(id) => Some(safe_token("alert_id", id)?.to_string()),
@@ -333,6 +331,19 @@ mod tests {
             ..query()
         };
         assert!(DecisionFilter::from_query(&backwards, NOW).is_err());
+    }
+
+    #[test]
+    fn out_of_range_times_return_error_instead_of_overflowing() {
+        let (min, max) = (Some(i64::MIN), Some(i64::MAX));
+        for (start_time, end_time) in [(min, min), (None, min), (min, None), (None, max)] {
+            let q = DecisionsQuery {
+                start_time,
+                end_time,
+                ..query()
+            };
+            assert!(DecisionFilter::from_query(&q, NOW).is_err(), "{q:?}");
+        }
     }
 
     #[test]

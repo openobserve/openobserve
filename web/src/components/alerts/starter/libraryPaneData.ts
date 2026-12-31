@@ -301,5 +301,5 @@ export function useLibraryDryRun(org: ComputedRef<string>, folder: () => string 
   };
   onBeforeUnmount(cancelAll);
 
-  return { verdicts, request, keepQueued, cancelAll };
+  return { verdicts, request, keepQueued };
 }

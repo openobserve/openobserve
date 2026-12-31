@@ -116,14 +116,20 @@ const jstransform = {
       `/api/${org_identifier}/streams/${stream_name}/functions/${function_name}?type=${stream_type}`,
     );
   },
+  /** `securityList` records a threat-intel table as a Security list, so the list rules apply. */
   create_enrichment_table: (
     org_identifier: string,
     table_name: string,
     data: any,
     append: boolean,
+    securityList: boolean = false,
   ) => {
+    const marker = securityList ? "&security_list=true" : "";
     return http({ headers: { "Content-Type": "multipart/form-data" } })
-      .post(`/api/${org_identifier}/enrichment_tables/${table_name}?append=${append}`, data)
+      .post(
+        `/api/${org_identifier}/enrichment_tables/${table_name}?append=${append}${marker}`,
+        data,
+      )
       .then((res) => {
         analytics.track("enrichment_table_uploaded", { source: "file", append, reload: false });
         return res;
@@ -137,10 +143,12 @@ const jstransform = {
     resume: boolean = false,
     retry: boolean = false,
     replace_failed: boolean = false,
+    securityList: boolean = false,
   ) => {
+    const marker = securityList ? "&security_list=true" : "";
     return http()
       .post(
-        `/api/${org_identifier}/enrichment_tables/${table_name}/url?append=${append_data}&resume=${resume}&retry=${retry}`,
+        `/api/${org_identifier}/enrichment_tables/${table_name}/url?append=${append_data}&resume=${resume}&retry=${retry}${marker}`,
         { url, replace_failed },
       )
       .then((res) => {

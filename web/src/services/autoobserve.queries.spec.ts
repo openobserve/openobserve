@@ -15,14 +15,18 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/vue-query";
-import autoobserve, { type AutoObserveIncidentList } from "./autoobserve";
+import autoobserve, { type AutoObserveIncidentList, type AutoObserveModeView } from "./autoobserve";
 import http from "./http";
 import {
   autoobserveGapSuggestionsQuery,
   autoobserveIncidentItemQuery,
   autoobserveIncidentsPageQuery,
   autoobserveSuggestionsPageQuery,
+  pauseAutoobserveMutation,
+  setAutoobserveModeMutation,
 } from "./autoobserve.queries";
+import { autoobserveKeys } from "./autoobserve.querykeys";
+import { queryClient } from "@/composables/query/queryClient";
 import { orgKey } from "@/composables/query/keys";
 import { RAIL_CAP } from "@/components/autoobserve/live/liveCopy";
 import fixture from "@/components/autoobserve/live/__fixtures__/autoobserveIncidents.json";
@@ -148,5 +152,20 @@ describe("autoobserveIncidentsPageQuery (D9-web)", () => {
 
     incidents.mockResolvedValueOnce(page([]) as never);
     expect(await new QueryClient().fetchQuery(options)).toEqual({ item: null });
+  });
+});
+
+describe("AutoObserve mode writes", () => {
+  it("keep the newest revision when an older write answers last", () => {
+    const key = autoobserveKeys.modeSettings("o1");
+    const view = (revision: number, mode: string) => ({ revision, mode }) as AutoObserveModeView;
+    const land = (options: { onSuccess?: unknown }, answer: AutoObserveModeView) =>
+      (options.onSuccess as (_view: AutoObserveModeView) => void)(answer);
+    queryClient.setQueryData(key, view(1, "auto"));
+    land(pauseAutoobserveMutation("o1"), view(3, "auto"));
+    land(setAutoobserveModeMutation("o1"), view(2, "ask"));
+    expect(queryClient.getQueryData<AutoObserveModeView>(key)?.revision).toBe(3);
+    land(setAutoobserveModeMutation("o1"), view(4, "ask"));
+    expect(queryClient.getQueryData<AutoObserveModeView>(key)?.mode).toBe("ask");
   });
 });

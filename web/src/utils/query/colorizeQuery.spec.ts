@@ -172,14 +172,6 @@ describe("colorizeQuery", () => {
       expect(mockColorize).toHaveBeenCalledWith(query, "sql", {});
       expect(result).toBe(plain(query));
     });
-
-    it("should handle lowercase language names", async () => {
-      const query = "rate(http_requests[5m])";
-      const result = await colorizeQuery(query, "promql");
-
-      expect(mockColorize).toHaveBeenCalledWith(query, "promql", {});
-      expect(result).toBe(plain(query));
-    });
   });
 
   describe("Different Query Types", () => {

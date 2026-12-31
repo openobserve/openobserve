@@ -13,11 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::utils::json;
+use config::{meta::search::Response as SearchResponse, utils::json};
 use hashbrown::HashMap;
+use search::utils::is_permissable_function_error;
+use search_service::streaming::collect::merge_function_errors;
 use serde::Serialize;
 
 use super::plan::TraceSort;
+use crate::traces::session::extract_first_user_message;
+
+/// Characters of a trace's request the list returns; whole prompts stay on the detail endpoints.
+const INPUT_PREVIEW_LEN: usize = 400;
 
 #[derive(Debug, Serialize)]
 pub struct TraceResponseItem {
@@ -32,7 +38,10 @@ pub struct TraceResponseItem {
     gen_ai_usage_output_tokens: i64,
     gen_ai_usage_total_tokens: i64,
     gen_ai_usage_cost: f64,
+    /// The request's text as a one-message prompt, cut to [`INPUT_PREVIEW_LEN`] characters.
     gen_ai_input_messages: Option<serde_json::Value>,
+    /// Whether any span stored a prompt, even one whose preview is null.
+    has_input_messages: bool,
     models: Vec<String>,
     /// Tokens of this trace's spans that no price matched; their cost is missing.
     gen_ai_unpriced_tokens: i64,
@@ -54,6 +63,7 @@ pub struct TraceBatch {
     pub multi_service_ids: Vec<String>,
     pub multi_service_total: i64,
     pub range: (i64, i64),
+    pub is_partial: bool,
 }
 
 impl TraceBatch {
@@ -63,6 +73,7 @@ impl TraceBatch {
             multi_service_ids: Vec::new(),
             multi_service_total: 0,
             range,
+            is_partial: false,
         };
         for item in hits {
             let trace_id = item
@@ -125,6 +136,47 @@ impl TraceBatch {
         }
         if end > 0 && end / 1000 + 1 > self.range.1 {
             self.range.1 = end / 1000 + 1;
+        }
+    }
+}
+
+/// The messages one list's searches answered with, each sent on a single page.
+#[derive(Default)]
+pub struct ListNotices {
+    range_error: Option<String>,
+    failures: Vec<String>,
+    sent: usize,
+}
+
+impl ListNotices {
+    pub(super) fn new(range_error: &str) -> Self {
+        Self {
+            range_error: (!range_error.is_empty()).then(|| range_error.to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// Keeps what the plain span search would show for `response`.
+    pub(super) fn collect(&mut self, response: &mut SearchResponse) {
+        if is_permissable_function_error(&response.function_error) {
+            return;
+        }
+        merge_function_errors(
+            &mut self.failures,
+            std::mem::take(&mut response.function_error),
+        );
+    }
+
+    pub(super) fn has_unsent_failure(&self) -> bool {
+        self.failures.len() > self.sent
+    }
+
+    pub(super) fn attach(&mut self, page: &mut SearchResponse) {
+        page.function_error.extend(self.range_error.take());
+        if self.has_unsent_failure() {
+            page.function_error
+                .extend_from_slice(&self.failures[self.sent..]);
+            self.sent = self.failures.len();
         }
     }
 }
@@ -240,7 +292,11 @@ fn insert_summary(
             gen_ai_usage_cost: json::get_float_value(
                 item.get("gen_ai_usage_cost_details").unwrap_or_default(),
             ),
-            gen_ai_input_messages: item.get("gen_ai_input_messages").cloned(),
+            gen_ai_input_messages: item.get("gen_ai_input_messages").and_then(input_preview),
+            has_input_messages: item
+                .get("has_input_messages")
+                .and_then(json::Value::as_bool)
+                .unwrap_or_default(),
             models: item
                 .get("gen_ai_response_models")
                 .and_then(|v| v.as_array())
@@ -256,9 +312,98 @@ fn insert_summary(
     );
 }
 
+fn input_preview(prompt: &json::Value) -> Option<json::Value> {
+    let text = extract_first_user_message(prompt, INPUT_PREVIEW_LEN + 1)?;
+    let mut chars = text.chars();
+    let mut preview: String = chars.by_ref().take(INPUT_PREVIEW_LEN).collect();
+    if chars.next().is_some() {
+        preview.push('…');
+    }
+    let message = json::json!([{"role": "user", "content": preview}]);
+    Some(json::Value::String(message.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
+    use config::meta::search::{CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE};
+
     use super::*;
+
+    fn answer(is_partial: bool, messages: &[&str]) -> SearchResponse {
+        SearchResponse {
+            is_partial,
+            function_error: messages.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn page_with_hit() -> SearchResponse {
+        let mut page = SearchResponse::default();
+        page.add_hit(json::json!({"trace_id": "a"}));
+        page
+    }
+
+    #[test]
+    fn a_failure_repeated_by_every_partition_reaches_one_page_beside_the_range_notice() {
+        let mut notices = ListNotices::new("range cut");
+        for _ in 0..3 {
+            notices.collect(&mut answer(
+                true,
+                &["cast failed", PARTIAL_ERROR_RESPONSE_MESSAGE],
+            ));
+        }
+        assert!(notices.has_unsent_failure());
+
+        let mut page = SearchResponse::default();
+        notices.attach(&mut page);
+        assert_eq!(
+            page.function_error,
+            ["range cut", "cast failed", PARTIAL_ERROR_RESPONSE_MESSAGE]
+        );
+        assert!(!notices.has_unsent_failure());
+    }
+
+    #[test]
+    fn a_later_page_carries_only_the_failures_not_sent_yet() {
+        let mut notices = ListNotices::new("");
+        notices.collect(&mut answer(true, &["cast failed"]));
+        notices.attach(&mut SearchResponse::default());
+
+        notices.collect(&mut answer(true, &["cast failed", "shard timed out"]));
+        let mut page = page_with_hit();
+        notices.attach(&mut page);
+        assert_eq!(page.function_error, ["shard timed out"]);
+        assert_eq!(page.hits, page_with_hit().hits);
+    }
+
+    #[test]
+    fn a_clean_run_leaves_its_pages_as_they_were() {
+        let mut notices = ListNotices::new("");
+        notices.collect(&mut answer(false, &[]));
+        // A span search shows neither the row cap nor a bare partial notice as an error.
+        notices.collect(&mut answer(
+            true,
+            &[CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE],
+        ));
+        assert!(!notices.has_unsent_failure());
+
+        let mut page = page_with_hit();
+        let before = json::to_string(&page).unwrap();
+        notices.attach(&mut page);
+        assert_eq!(json::to_string(&page).unwrap(), before);
+    }
+
+    #[test]
+    fn a_cut_range_without_a_failure_adds_no_page_of_its_own() {
+        let mut notices = ListNotices::new("range cut");
+        assert!(!notices.has_unsent_failure());
+        let mut page = page_with_hit();
+        notices.attach(&mut page);
+        assert_eq!(page.function_error, ["range cut"]);
+        let mut next = page_with_hit();
+        notices.attach(&mut next);
+        assert!(next.function_error.is_empty());
+    }
 
     #[test]
     fn test_trace_service_name_item_default() {
@@ -315,7 +460,8 @@ mod tests {
             "first_service_name": "api", "first_operation_name": "request",
             "gen_ai_usage_details_input": 10, "gen_ai_usage_details_output": 20,
             "gen_ai_usage_details_total": 30, "gen_ai_usage_cost_details": 0.5,
-            "gen_ai_input_messages": "hello", "gen_ai_response_models": ["model", null],
+            "gen_ai_input_messages": "hello", "has_input_messages": true,
+            "gen_ai_response_models": ["model", null],
             "gen_ai_unpriced_tokens": 12, "gen_ai_unpriced_models": ["acme-internal-llm"]
         })
     }
@@ -333,10 +479,57 @@ mod tests {
                 "first_event": {"service_name": "gateway", "operation_name": "request"},
                 "gen_ai_usage_input_tokens": 10, "gen_ai_usage_output_tokens": 20,
                 "gen_ai_usage_total_tokens": 30, "gen_ai_usage_cost": 0.5,
-                "gen_ai_input_messages": "hello", "models": ["model"],
+                "gen_ai_input_messages": json::json!([{"role": "user", "content": "hello"}]).to_string(),
+                "has_input_messages": true,
+                "models": ["model"],
                 "gen_ai_unpriced_tokens": 12, "gen_ai_unpriced_models": ["acme-internal-llm"]
             })
         );
+    }
+
+    #[test]
+    fn input_messages_are_a_bounded_preview_of_the_request() {
+        let request = format!("Fix the trace list {}", "é".repeat(200_000));
+        let prompt =
+            json::json!([{"role": "user", "parts": [{"type": "text", "content": request}]}]);
+        let mut hit = summary("a", 1);
+        hit["gen_ai_input_messages"] = prompt.to_string().into();
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let item = json::to_value(&batch.traces["a"]).unwrap();
+        let preview: json::Value =
+            json::from_str(item["gen_ai_input_messages"].as_str().unwrap()).unwrap();
+        let expected: String = request
+            .chars()
+            .take(INPUT_PREVIEW_LEN)
+            .chain(['…'])
+            .collect();
+        assert_eq!(
+            preview,
+            json::json!([{"role": "user", "content": expected}])
+        );
+        assert!(json::to_string(&item).unwrap().len() < 2_048);
+
+        for empty in [json::json!(""), json::Value::Null] {
+            let mut hit = summary("b", 1);
+            hit["gen_ai_input_messages"] = empty;
+            let batch = TraceBatch::from_hits(&[hit], (100, 150));
+            assert_eq!(batch.traces["b"].gen_ai_input_messages, None);
+        }
+        let mut hit = summary("d", 1);
+        let responses = json::json!([{"role": "user", "content": [{"type": "input_text", "text": "Find LCEL docs"}]}]);
+        hit["gen_ai_input_messages"] = responses.to_string().into();
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let preview = batch.traces["d"].gen_ai_input_messages.as_ref().unwrap();
+        assert_eq!(
+            json::from_str::<json::Value>(preview.as_str().unwrap()).unwrap(),
+            json::json!([{"role": "user", "content": "Find LCEL docs"}])
+        );
+
+        let mut hit = summary("c", 1);
+        hit.as_object_mut().unwrap().remove("gen_ai_input_messages");
+        let batch = TraceBatch::from_hits(&[hit], (100, 150));
+        let item = json::to_value(&batch.traces["c"]).unwrap();
+        assert_eq!(item["gen_ai_input_messages"], json::Value::Null);
     }
 
     #[test]

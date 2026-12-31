@@ -328,7 +328,6 @@ export interface AssistantSessionView {
   turn: ComputedRef<TurnState | null>;
   messages: ComputedRef<ChatMessage[]>;
   entryNotice: ComputedRef<I18nKey | null>;
-  storageBlocked: Readonly<Ref<boolean>>;
   send(opts?: Parameters<AssistantStoreApi["send"]>[1]): Promise<TurnTerminal>;
   stop(): Promise<void>;
   retry(): Promise<TurnTerminal>;
@@ -504,7 +503,6 @@ export function useAssistantSession(
     turn: computed(() => session.value?.turn ?? null),
     messages: computed(() => session.value?.messages ?? []),
     entryNotice: computed(() => call(null, (id) => store.entryNotice(id))),
-    storageBlocked: store.drafts.storageBlocked,
     send: (opts) => call(refused(), (id) => store.send(id, opts)),
     stop: () => call(Promise.resolve(), (id) => store.stop(id)),
     retry: () => call(refused(), (id) => store.retry(id)),

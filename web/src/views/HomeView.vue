@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          a padded root insets the header and makes it read as a floating bar.
          Padding is reintroduced on the body wrapper below the header instead. -->
     <OPageLayout :title="t('menu.home')" icon="home" :tabs-below="tabOrder.length > 1" bleed>
+      <template v-if="memoryInHeader" #actions><AiMemoryPanel /></template>
       <!-- Top-level page header: module icon + "Home" title, with the home tabs
            rendered as a full-width strip below (tabsBelow). The header owns its
            own bottom divider when tabs are present; when only a single tab
@@ -954,6 +955,10 @@ export default defineComponent({
     const { lgUp } = useBreakpoint();
     // Below lg the hero draws no rail either, so the chat's own New Chat icon stands in for it.
     const threadRail = computed(() => lgUp.value && railGate(aiGate.value, aiReadsHistory.value));
+    // With no rail to pin it under, the start screen's memory entry sits in the page header; an open chat has its own.
+    const memoryInHeader = computed(
+      () => !lgUp.value && aiHome.value && threadId.value === null && railGate(aiGate.value),
+    );
     const threadView = ref<{ focusEntry(): void } | null>(null);
 
     // the first-data takeover replaces Overview and Usage only behind the empty-data flag; flag off is BASE Home
@@ -982,6 +987,7 @@ export default defineComponent({
       threadAskedOnHome,
       threadHandoff,
       threadRail,
+      memoryInHeader,
       threadView,
       HOME_RAIL_CLASS,
       aiHome,
@@ -994,7 +1000,6 @@ export default defineComponent({
       pinnedTabPending,
       tabOrder,
       onTabReorder,
-      isEnterpriseOrCloud,
       packsEnabled,
       homePacks,
       hideOverviewPanel,
@@ -1017,6 +1022,7 @@ export default defineComponent({
   components: {
     HomeNoDataContext,
     HomeThreadContext,
+    AiMemoryPanel: defineAsyncComponent(() => import("@/components/ai_memory/AiMemoryPanel.vue")),
     AssistantView: defineAsyncComponent(() => import("@/views/AssistantView.vue")),
     HomeChatsRail: defineAsyncComponent(() => import("@/views/home/HomeChatsRail.vue")),
     AssistantHomeTab: defineAsyncComponent(() => import("@/views/home/AssistantHomeTab.vue")),
@@ -1041,92 +1047,3 @@ export default defineComponent({
   },
 });
 </script>
-
-<style scoped>
-/*
- * HomeView Styles — Tab bar and page layout only.
- * Usage-tab-specific styles live in UsageTab.vue.
- */
-
-/* Home tab bar now uses the shared OTabs component (see template). */
-
-/* keep(lib-override): every selector below reaches into the AI chat component's own DOM
-   (.chat-container / .chat-content / .messages-container / .chat-header /
-   .unified-input-box), so none of it is addressable from this template's utilities.
-   The brand ribbon gradient + accent glow use the --color-gradient-brand-ribbon and
-   --color-ai-accent tokens. */
-
-/* Chat fills remaining width and height */
-.home-ai-panel :deep(.chat-container) {
-  flex: 1;
-  height: 100%;
-  box-shadow: none;
-  border-radius: 0;
-  min-width: 0;
-  overflow: visible;
-}
-
-/* Allow the input's gradient glow + shadow to spill outside the container.
-   messages-container has its own overflow-y, so the page itself won't grow. */
-.home-ai-panel :deep(.chat-content-wrapper),
-.home-ai-panel :deep(.chat-content) {
-  overflow: visible;
-}
-
-/* The home tab sets chat-content to overflow:visible (above) so the input's
-   glow can spill — but that removes the clip that normally bounds the message
-   list. Without min-height:0, the flex:1 chat-content + messages-container grow
-   to their content height and push the input bar off the bottom. min-height:0
-   lets them shrink within their flex columns so the message list scrolls and
-   the input stays pinned at the bottom. */
-.home-ai-panel :deep(.chat-content),
-.home-ai-panel :deep(.messages-container) {
-  min-height: 0;
-}
-
-/* Hide the entire chat header + its separator — sidebar owns this UI */
-.home-ai-panel :deep(.chat-header),
-.home-ai-panel :deep(.chat-content-wrapper > [role="separator"]) {
-  display: none;
-}
-
-/* Gradient border on the prompt input — home tab only.
-   Uses the dual-background trick: bg color for padding-box, gradient for border-box.
-   Heavier border for stronger presence + layered shadows for depth. */
-.home-ai-panel :deep(.unified-input-box) {
-  --color-ai-input-bg: var(--color-white);
-  position: relative;
-  border: 0.125rem solid transparent !important;
-  background:
-    linear-gradient(var(--color-ai-input-bg), var(--color-ai-input-bg)) padding-box,
-    var(--color-gradient-brand-ribbon) border-box !important;
-  box-shadow: var(--shadow-ai-composer) !important;
-}
-
-.dark .home-ai-panel :deep(.unified-input-box) {
-  /* Only the fill flips here — --shadow-ai-composer carries its own dark values. */
-  --color-ai-input-bg: var(--color-surface-panel);
-}
-
-/* Soft ambient glow behind the input */
-.home-ai-panel :deep(.unified-input-box::before) {
-  content: "";
-  position: absolute;
-  inset: -0.625rem;
-  border-radius: inherit;
-  background: var(--color-gradient-brand-ribbon);
-  opacity: 0.22;
-  filter: blur(1.375rem);
-  z-index: -1;
-  pointer-events: none;
-}
-
-/* Stronger glow + shadow on focus, no harsh ring */
-.home-ai-panel :deep(.unified-input-box:focus-within) {
-  box-shadow: var(--shadow-ai-focus) !important;
-}
-
-.home-ai-panel :deep(.unified-input-box:focus-within::before) {
-  opacity: 0.4;
-}
-</style>

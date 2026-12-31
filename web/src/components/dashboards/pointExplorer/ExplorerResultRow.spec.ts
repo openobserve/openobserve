@@ -32,9 +32,11 @@ const mountRow = (expanded = false, attach = false) =>
     global: { plugins: [i18n, store] },
   });
 
+const rootOf = (row: ReturnType<typeof mountRow>) => row.find(".dld-result-row");
+
 // A real click with its click count: test-utils cannot set a MouseEvent detail.
-const click = (row: { element: Element }, detail: number) =>
-  row.element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+const click = (row: ReturnType<typeof mountRow>, detail: number) =>
+  rootOf(row).element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
 
 describe("ExplorerResultRow", () => {
   // jsdom computes no Tailwind, so the row's look is pinned by its classes. The chevron must carry
@@ -57,7 +59,7 @@ describe("ExplorerResultRow", () => {
   });
 
   it("keeps the Logs Explorer's row spacing and hover", () => {
-    expect(mountRow().classes()).toEqual(
+    expect(rootOf(mountRow()).classes()).toEqual(
       expect.arrayContaining([
         "dld-result-row",
         "px-2",
@@ -112,7 +114,7 @@ describe("ExplorerResultRow", () => {
       click(row, 1);
       vi.advanceTimersByTime(100);
       click(row, 2);
-      await row.trigger("dblclick");
+      await rootOf(row).trigger("dblclick");
       vi.advanceTimersByTime(1000);
       expect(row.emitted("open")).toBeUndefined();
       // A later single click still opens it.
@@ -139,8 +141,8 @@ describe("ExplorerResultRow", () => {
 
   it("Enter on the focused row opens the detail; Enter on the chevron does not", async () => {
     const row = mountRow();
-    expect(row.attributes("tabindex")).toBe("0");
-    await row.trigger("keydown", { key: "Enter" });
+    expect(rootOf(row).attributes("tabindex")).toBe("0");
+    await rootOf(row).trigger("keydown", { key: "Enter" });
     await row.find("button").trigger("keydown", { key: "Enter" });
     expect(row.emitted("open")).toHaveLength(1);
   });
@@ -153,7 +155,7 @@ describe("ExplorerResultRow", () => {
     const selection = window.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
-    await row.trigger("click");
+    await rootOf(row).trigger("click");
     expect(row.emitted("open")).toBeUndefined();
 
     // With the selection gone, the same click opens the detail (after the double-click gap).

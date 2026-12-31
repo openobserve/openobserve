@@ -26,8 +26,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       title-overflow="visible"
     >
       <template #title>
-        <span class="flex min-w-0 items-center gap-2">
-          <OTruncatedText data-test="error-header-error-type">{{ errorType }}</OTruncatedText>
+        <span class="flex min-w-0 items-center gap-2 max-md:flex-wrap max-md:gap-y-0">
+          <OTruncatedText class="max-w-full" data-test="error-header-error-type">{{
+            errorType
+          }}</OTruncatedText>
           <OTag
             v-if="error.error_handling"
             :label="raw(error.error_handling)"
@@ -43,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="default-soft"
             size="xs"
             shape="rounded"
-            class="shrink-0"
+            class="shrink-0 max-md:hidden"
             data-test="error-header-source-badge"
           />
         </span>
@@ -58,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="error-header-copy-id-btn"
           @click="copyErrorId"
         >
-          {{ t("rum.errorDetail.copyEventId") }}
+          <span class="max-md:sr-only">{{ t("rum.errorDetail.copyEventId") }}</span>
           <OTooltip :content="raw(error.error_id) || t('rum.errorDetail.copyEventId')" />
         </OButton>
         <ShareButton

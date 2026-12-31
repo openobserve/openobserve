@@ -61,6 +61,12 @@ const fallback = (name: string, docs = 100): MetricStream => {
   };
 };
 
+/** Fallback metadata written by the backend as the humanised stream name. */
+const humanisedFallback = (name: string, help = name.replace(/_/g, " ")): MetricStream => ({
+  ...fallback(name),
+  metrics_meta: { ...fallback(name).metrics_meta, help },
+});
+
 const names = (cards: { name: string }[]) => cards.map((c) => c.name).sort();
 
 describe("fixture 1: metadata-only histogram base + real bucket/sum/count", () => {
@@ -439,5 +445,60 @@ describe("the family model is cached per stream list, never across lists", () =>
     expect(buildMetricCardFor(full, "http_duration_seconds_sum")?.cardKind).toBe(
       CARD_KIND.MEAN_PAIR,
     );
+  });
+});
+
+describe("humanised-name fallback help", () => {
+  const name = "traces_service_graph_request_total";
+
+  it("treats help equal to the name with underscores as spaces as no help", () => {
+    expect(buildMetricCardFor([humanisedFallback(name)], name)?.help).toBe("");
+    const [card] = buildMetricCards([humanisedFallback(name)]);
+    expect(card.help).toBe("");
+  });
+
+  it("ignores case and surrounding whitespace when comparing", () => {
+    for (const help of [
+      "Traces Service Graph Request Total",
+      "  TRACES SERVICE GRAPH REQUEST TOTAL ",
+    ]) {
+      const [card] = buildMetricCards([humanisedFallback(name, help)]);
+      expect(card.help).toBe("");
+    }
+  });
+
+  it("keeps humanised-help streams in their own families, as before", () => {
+    const streams = [humanisedFallback("api_requests"), humanisedFallback("api_requests_total")];
+    const cards = buildMetricCards(streams);
+    expect(cards.map((c) => [c.name, c.familyName, c.help]).sort()).toEqual([
+      ["api_requests", "api_requests", ""],
+      ["api_requests_total", "api_requests_total", ""],
+    ]);
+  });
+
+  it("hides the humanised help of the stream that carries a real unit for the whole family", () => {
+    const base = authoritative("lat_seconds", "Histogram", {
+      help: "lat seconds",
+      unit: "s",
+      docs: 0,
+    });
+    const cards = buildMetricCards([base, fallback("lat_seconds_bucket")]);
+    expect(cards.map((c) => c.help)).toEqual([""]);
+  });
+
+  it("hides inherited help that repeats a derived card's own name", () => {
+    const base = authoritative("lat_seconds", "Histogram", {
+      help: "lat_seconds_bucket",
+      unit: "s",
+      docs: 0,
+    });
+    const cards = buildMetricCards([base, fallback("lat_seconds_bucket")]);
+    expect(cards.map((c) => c.help)).toEqual([""]);
+  });
+
+  it("still shows real help text, and still hides the exact-name fallback", () => {
+    const real = authoritative(name, "Counter", { help: "Requests seen by the service graph." });
+    expect(buildMetricCards([real])[0].help).toBe("Requests seen by the service graph.");
+    expect(buildMetricCards([fallback(name)])[0].help).toBe("");
   });
 });

@@ -42,7 +42,7 @@ use o2_enterprise::enterprise::autoobserve::{
     contract::DAY_US,
     engine::MAX_HOOK_TIMEOUT,
     job::MODULE_KEY,
-    names::streams::STREAM_PRESENCE,
+    names::streams::{OUTCOMES, OUTCOMES_RETENTION_DAYS, STREAM_PRESENCE},
     ports::{
         AiPermit, AiUsagePort, ContextReadPort, DbmColumns, DbmEvent, DbmPort, DbmProbes,
         HourRecords, KvWritePort, OssSource, Ports, QueryRejected, SearchPage, SearchPort,
@@ -50,10 +50,17 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
-use search_service::{grpc_search::grpc_search, input::SearchInput};
+use search_service::{
+    grpc_search::grpc_search,
+    input::{CacheMode, SearchInput},
+};
 use serde_json::Value;
 
 use crate::db_monitoring::{server_vantage, views};
+
+tokio::task_local! {
+    static RESULT_CACHED: ();
+}
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
 const STREAM_TYPES: [StreamType; 6] = [
@@ -689,6 +696,11 @@ pub fn ports() -> Ports {
     }
 }
 
+/// Runs `read` with its streamed searches using the result cache, as a dashboard's do.
+pub async fn with_result_cache<F: std::future::Future>(read: F) -> F::Output {
+    RESULT_CACHED.scope((), read).await
+}
+
 pub(crate) async fn org_streams_now(org: &str) -> Vec<(StreamType, String)> {
     let schemas = infra::schema::STREAM_SCHEMAS_LATEST.read().await;
     org_streams(schemas.keys(), org)
@@ -729,7 +741,7 @@ async fn streamed_within(
     };
     let reader = engine_reader(sql)?;
     let req = streamed_request(sql, range, size, timeout, reach);
-    let read = search_streamed(&trace_id, org, stream_type, req, reach);
+    let read = search_streamed(&trace_id, org, stream_type, req, reach, cache_mode());
     let read = tokio::time::timeout(timeout, read);
     let read = match reader {
         Some(reader) => as_reader(reader, read).await,
@@ -752,11 +764,20 @@ async fn search_streamed(
     stream_type: StreamType,
     req: Request,
     reach: Reach,
+    cache: CacheMode,
 ) -> Result<SearchPage, InfraError> {
-    let resp = grpc_search(SearchInput::internal(trace_id, org, stream_type, req))
-        .await?
-        .into_response()?;
+    let input = SearchInput::internal(trace_id, org, stream_type, req).with_cache(cache);
+    let resp = grpc_search(input).await?.into_response()?;
     streamed_page(resp, reach)
+}
+
+/// The engine judges live rows, so only a read inside [with_result_cache] uses the cache.
+fn cache_mode() -> CacheMode {
+    if RESULT_CACHED.try_with(|_| ()).is_ok() {
+        CacheMode::Use
+    } else {
+        CacheMode::Skip
+    }
 }
 
 fn streamed_request(
@@ -859,12 +880,13 @@ fn engine_settings(stream: &str, settings: &mut StreamSettings) -> bool {
     retention || partition
 }
 
-/// The presence rollup holds a quiet stream as long as the stream watch does, past the others.
+/// The presence rollup holds a quiet stream as long as the stream watch does, and outcome
+/// history as long as the longest trust window; both outlast the other engine streams.
 fn retention_days(stream: &str) -> i64 {
-    if stream == STREAM_PRESENCE {
-        PRESENCE_RETENTION_DAYS
-    } else {
-        META_RETENTION_DAYS
+    match stream {
+        STREAM_PRESENCE => PRESENCE_RETENTION_DAYS,
+        OUTCOMES => OUTCOMES_RETENTION_DAYS,
+        _ => META_RETENTION_DAYS,
     }
 }
 
@@ -1045,6 +1067,13 @@ mod tests {
         assert_eq!(req.timeout, 1, "zero would mean the querier's default");
     }
 
+    #[tokio::test]
+    async fn only_a_scoped_read_asks_for_the_result_cache() {
+        assert_eq!(cache_mode(), CacheMode::Skip);
+        let scoped = with_result_cache(async { cache_mode() }).await;
+        assert_eq!(scoped, CacheMode::Use);
+    }
+
     #[test]
     fn engine_streams_get_a_bounded_retention_and_an_org_partition_unless_set() {
         let mut unset = StreamSettings::default();
@@ -1055,6 +1084,9 @@ mod tests {
             vec![StreamPartition::new_hash("org_id", ORG_BUCKETS)]
         );
         assert!(!engine_settings("_o2_autoobserve_x", &mut unset));
+        let mut outcomes = StreamSettings::default();
+        assert!(engine_settings(OUTCOMES, &mut outcomes));
+        assert_eq!(outcomes.data_retention, 180);
         let operator = vec![StreamPartition::new("cluster")];
         let mut chosen = StreamSettings {
             data_retention: 400,
@@ -1514,6 +1546,7 @@ mod tests {
             action: ActionKind::Investigate,
             signal_at: 1,
             peers: Vec::new(),
+            details: std::collections::BTreeMap::new(),
         };
         let e = port.start(&request).await.unwrap_err();
         // ENT defaults incidents on; then the request passes the gate into the incident path.

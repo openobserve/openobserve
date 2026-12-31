@@ -794,6 +794,37 @@ describe("AddDestination - custom Web Hook preview and test", () => {
     expect(hoisted.mockTestPrebuilt).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["custom", {}, () => hoisted.mockTestCustom.mock.calls[0][0].name],
+    ["slack", { prebuilt_type: "slack" }, () => hoisted.mockTestPrebuilt.mock.calls[0][3]],
+  ])(
+    "Test on a saved %s destination names the saved one, not the Name input",
+    async (type, metadata, sentName) => {
+      wrapper = mountComp({
+        templates: [TEMPLATE],
+        destination: {
+          name: "saved-name",
+          url: "https://hooks.example.com/in",
+          type: "http",
+          method: "post",
+          template: "tmpl1",
+          destination_type_name: type,
+          skip_tls_verify: false,
+          headers: {},
+          metadata,
+        },
+      });
+      await flushPromises();
+      getForm(wrapper).setFieldValue("name", "typed-name");
+      await nextTick();
+
+      await wrapper.find(TEST_BTN).trigger("click");
+      await flushPromises();
+
+      expect(sentName()).toBe("saved-name");
+    },
+  );
+
   it("Preview without a template asks for one and does not open the preview", async () => {
     wrapper = mountComp({ templates: [TEMPLATE] });
     await toCustomHttp(wrapper);

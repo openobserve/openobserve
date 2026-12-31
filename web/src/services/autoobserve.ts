@@ -34,12 +34,16 @@ export type AutoObserveSuggestionKind =
   | "alert_no_destination"
   | "alert_notify_failed";
 
+export type AutoObserveQuietReason = "alerting_off" | "no_destination" | "undeliverable";
+
 export interface AutoObserveEvidence {
   monitor_kind: string;
   monitor_id: string;
   monitor_name: string;
   predicate: string;
   last_data_at: number | null;
+  /** Why a silent monitor reaches no one; absent on an older server. */
+  quiet_reason?: AutoObserveQuietReason;
 }
 
 export interface AutoObserveStatedEvidence extends AutoObserveEvidence {
@@ -292,13 +296,41 @@ export interface AutoObserveSuggestionList {
 
 export type AutoObserveFindingKind = "stream_silence" | "stream_drop" | "stream_rise";
 
-export type AutoObservePageOutcome = "paged" | "unrouted" | "failed" | "pending";
+// A traced service's finding; the stream-worded list copy falls back to the server's title for it.
+export type AutoObserveServiceFindingKind = "service_errors";
+
+export type AutoObservePageOutcome =
+  "paged" | "unrouted" | "failed" | "pending" | "budgeted" | "covered" | "no_steps";
+
+export type AutoObservePageReason =
+  | "whole_deployment"
+  | "service_errors"
+  | "org_stopped"
+  | "streams_stopped"
+  | "alert_uses"
+  | "alert_unknown"
+  | "no_alert_uses";
+
+export type AutoObservePageContact = "paged" | "emailed" | "notified";
+
+// Sent once its page went out; the others have no recorded send.
+export type AutoObserveRaiseState =
+  "sent" | "sending" | "acknowledged" | "acknowledged_later" | "snoozed" | "waiting";
 
 // Who a stopped stream paged; absent on a server that does not record it.
 export interface AutoObservePage {
   outcome: AutoObservePageOutcome;
   team_id: string | null;
   team_name: string | null;
+  // The rest is absent on an older incident or one from another region.
+  severity?: "P1" | "P2" | "P3";
+  reason?: AutoObservePageReason;
+  // How many streams stopped together, this incident's included.
+  streams?: number;
+  contact?: AutoObservePageContact;
+  // Only on a raised page: when its page went out, else when it was raised (micros).
+  raise?: { state: AutoObserveRaiseState; at: number };
+  covered_by?: { incident_id: string; title: string };
 }
 
 // One stream grouped into the same incident; the list is omitted when empty.
@@ -319,6 +351,8 @@ export interface AutoObserveIncidentItem {
     kind: AutoObserveFindingKind | string | null;
     stream_type: string | null;
     stream_name: string | null;
+    // Present only on a service finding.
+    service?: string;
     first_seen_at: number;
   };
   incident: {
@@ -341,10 +375,42 @@ export interface AutoObserveIncidentItem {
   context?: AutoObserveIssueContext;
 }
 
+export type NonProductionSourceBy = "cluster" | "namespace" | "workload" | "stream_prefix";
+
+export interface NonProductionSource {
+  by: NonProductionSourceBy;
+  value: string;
+}
+
 // available is false when the deployment turns paging off; the switch then cannot be turned on.
 export interface AutoObservePagingSettings {
   page_on_stop: boolean;
   available: boolean;
+  // Absent from a server that predates the list.
+  non_production_sources?: NonProductionSource[];
+}
+
+// A field left out keeps its stored value.
+export type AutoObservePagingUpdate = Partial<{
+  page_on_stop: boolean;
+  non_production_sources: NonProductionSource[];
+}>;
+
+// source_key is `cluster/namespace/workload`, present only where the workload check read one.
+export interface AutoObserveReviewMember {
+  stream_type: string;
+  stream_name: string;
+  source_key?: string;
+}
+
+// Members are one group's would-page rows, capped by the server.
+export interface AutoObserveReviewCohort {
+  decision_kind: string;
+  members: AutoObserveReviewMember[];
+}
+
+export interface AutoObserveReview {
+  cohorts: AutoObserveReviewCohort[];
 }
 
 // Items come newest first; there is no total, only has_more.
@@ -352,6 +418,37 @@ export interface AutoObserveIncidentList {
   paging: boolean;
   has_more: boolean;
   items: AutoObserveIncidentItem[];
+}
+
+export type AutoObserveMode = "advise" | "ask" | "auto" | "full";
+
+export type AutoObservePauseVia = "web" | "slack" | "api";
+
+// Times are Unix microseconds; names are null when the org knows no name for the person.
+export interface AutoObserveModePause {
+  by: string;
+  by_name: string | null;
+  at: number;
+  via: AutoObservePauseVia;
+  reason: string | null;
+}
+
+// open_asks and applying are null when the answering node cannot count fixes.
+export interface AutoObserveModeView {
+  mode: AutoObserveMode;
+  effective_mode: AutoObserveMode;
+  paused: AutoObserveModePause | null;
+  mode_set_by: string | null;
+  mode_set_by_name: string | null;
+  mode_set_at: number | null;
+  revision: number;
+  available: boolean;
+  spans_regions: boolean;
+  can_change_mode: boolean;
+  can_pause: boolean;
+  open_asks: number | null;
+  applying: number | null;
+  already?: boolean;
 }
 
 const autoobserve = {
@@ -375,9 +472,34 @@ const autoobserve = {
       silentForbidden: true,
       silentAuthzUnavailable: true,
     }),
-  setPagingSettings: (org: string, body: { page_on_stop: boolean }) =>
+  setPagingSettings: (org: string, body: AutoObservePagingUpdate) =>
     http().put<AutoObservePagingSettings>(`/api/v2/${org}/autoobserve/settings/paging`, body, {
       silentForbidden: true,
+    }),
+  modeSettings: (org: string) =>
+    http().get<AutoObserveModeView>(`/api/${org}/settings/autoobserve`, {
+      silentForbidden: true,
+      silentAuthzUnavailable: true,
+    }),
+  // The section prints every write failure itself, a refusal included.
+  setMode: (org: string, body: { mode: AutoObserveMode; revision: number }) =>
+    http().put<AutoObserveModeView>(`/api/${org}/settings/autoobserve`, body, {
+      silentForbidden: true,
+    }),
+  pauseChanges: (org: string, body: { reason?: string }) =>
+    http().post<AutoObserveModeView>(`/api/${org}/settings/autoobserve/pause`, body, {
+      silentForbidden: true,
+    }),
+  resumeChanges: (org: string) =>
+    http().post<AutoObserveModeView>(
+      `/api/${org}/settings/autoobserve/resume`,
+      {},
+      { silentForbidden: true },
+    ),
+  review: (org: string) =>
+    http().get<AutoObserveReview>(`/api/v2/${org}/autoobserve/review`, {
+      silentForbidden: true,
+      silentAuthzUnavailable: true,
     }),
 };
 

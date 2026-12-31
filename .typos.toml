@@ -23,7 +23,6 @@ extend-exclude = [
   "web/sbom.json",
   "web/src/locales/languages/",
   "ua_regex/regexes.yaml",
-  "tests/ui-testing/cypress/fixtures/enrichment_info.csv",
   "web/src/components/rum/dd_events.js",
   "web/src/components/rum/h_events.js",
   "web/src/components/rum/segments.js",

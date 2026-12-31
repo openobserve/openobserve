@@ -551,9 +551,7 @@ export const useRolePresets = (deps: PresetDeps) => {
   return {
     seedReadonlyPreset,
     seedDbmViewerPreset,
-    reportDbmViewerSeeding,
     seedK8sViewerPreset,
-    reportK8sViewerSeeding,
     seedRumPreset,
     applyPreset,
     presets,

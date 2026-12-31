@@ -510,7 +510,6 @@ export default defineComponent({
     const streamList = ref<any>([]);
     const streamData = ref<any>([]);
     const userSelectedStreamName = ref<string[]>([]);
-    const userSelectedDestinationStreamName = ref<string[]>([]);
     const userSelectedStreamType = ref<string[]>([]);
     const touchedStreamType = ref<boolean[]>([]);
     const userSelectedDestinationStreamType = ref<string[]>([]);
@@ -815,29 +814,6 @@ export default defineComponent({
           usedStreamNames.includes(stream),
         );
         return filteredStreamList;
-      }
-    };
-
-    const validateDestinationStream = async (streamType: string, streamName: string) => {
-      try {
-        // Fetch streams
-        const response: any = await getStreams(streamType, false);
-
-        // Ensure response contains the expected data
-        if (response && Array.isArray(response.list)) {
-          const streams = response.list;
-
-          // Check if the stream with the given name exists
-          return streams.some((stream: any) => stream.name === streamName);
-        } else {
-          // If the response structure is not as expected
-          console.error("Invalid response structure", response);
-          return false;
-        }
-      } catch (error) {
-        // Handle error, e.g., if the API call fails
-        console.error("Error fetching streams:", error);
-        return false;
       }
     };
 
@@ -1657,26 +1633,6 @@ export default defineComponent({
       }
     };
 
-    const getOutputStreamsList = async (streamType: string, index: number) => {
-      //update the stream type if user selects a different stream type
-      if (index != -1 && baseImportRef.value?.jsonArrayOfObj[index]) {
-        baseImportRef.value.jsonArrayOfObj[index].nodes.forEach((node: any) => {
-          if (node.io_type == "output") {
-            node.data.stream_type = streamType;
-          }
-        });
-
-        // Directly update jsonStr without triggering editor re-render
-        baseImportRef.value.jsonStr = JSON.stringify(baseImportRef.value.jsonArrayOfObj, null, 2);
-      }
-      try {
-        const streamResponse: any = await getStreams(streamType, false);
-        streamData.value = streamResponse.list.map((stream: any) => stream.name);
-      } catch (error) {
-        console.error("Error fetching streams:", error);
-      }
-    };
-
     const updateTimezone = (timezone: string, index: number) => {
       if (baseImportRef.value?.jsonArrayOfObj[index]) {
         baseImportRef.value.jsonArrayOfObj[index].source.trigger_condition.timezone = timezone;
@@ -1743,7 +1699,6 @@ export default defineComponent({
       jsonArrayOfObj,
       streamList,
       userSelectedStreamName,
-      userSelectedDestinationStreamName,
       updateStreamFields,
       updatePipelineName,
       userSelectedPipelineName,
@@ -1752,13 +1707,11 @@ export default defineComponent({
       userSelectedDestinationStreamType,
       getSourceStreamsList,
       getDestinationStreamsList,
-      getOutputStreamsList,
       updateTimezone,
       userSelectedSqlQuery,
       updateSqlQuery,
       alertDestinations,
       updateDestinationStreamFields,
-      streamData,
       existingFunctions,
       updateFunctionName,
       userSelectedFunctionName,
@@ -1783,19 +1736,13 @@ export default defineComponent({
       store,
       isPipelineImporting,
       // Exposed internal functions for testing
-      processJsonObject,
       validatePipelineInputs,
-      validateSourceStream,
-      validateDestinationStream,
       validateScheduledPipelineNodes,
       validateNodesForOrg,
       validateRemoteDestination,
       createPipeline,
-      resolveBundledFunctions,
-      bundledFunctionsByName,
       sameFunctionLogic,
       normaliseFunctionBody,
-      functionsByName,
       getFunctions,
       getAlertDestinations,
       getScheduledPipelines,

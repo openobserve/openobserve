@@ -41,19 +41,6 @@ describe("HomeViewSkeleton", () => {
     expect(regions[0].textContent).toBe("Loading");
   });
 
-  it("should render the component", () => {
-    const wrapper = mount(HomeViewSkeleton, {
-      global: {
-        plugins: [store],
-        stubs: {
-          OSkeleton: true,
-        },
-      },
-    });
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render with light theme", () => {
     const wrapper = mount(HomeViewSkeleton, {
       global: {

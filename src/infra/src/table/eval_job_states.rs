@@ -18,7 +18,8 @@
 use std::collections::BTreeMap;
 
 use config::meta::eval_job_health::{
-    EvalJobHealth, EvalJobLastError, EvalJobState, EvalJobStateTransition, EvalJobStateUpdate,
+    EvalJobHealth, EvalJobLastError, EvalJobSchedulerFacts, EvalJobState, EvalJobStateTransition,
+    EvalJobStateUpdate,
 };
 use sea_orm::{
     ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
@@ -165,6 +166,12 @@ fn state_from_model(m: eval_job_states::Model) -> Option<EvalJobState> {
         scores_24h: count_from_db(m.scores_24h),
         last_success_at: m.last_success_at,
         last_error,
+        scheduler: EvalJobSchedulerFacts {
+            cursor_at: m.cursor_at,
+            skipped_from: m.skipped_from,
+            skipped_to: m.skipped_to,
+            scheduler_error: m.scheduler_error,
+        },
     })
 }
 
@@ -193,6 +200,10 @@ async fn upsert_states<'a, C: sea_orm::ConnectionTrait>(
         last_error_kind: Set(state.last_error.as_ref().map(|e| e.kind.clone())),
         last_error_message: Set(state.last_error.as_ref().map(|e| e.message.clone())),
         last_error_at: Set(state.last_error.as_ref().map(|e| e.at)),
+        cursor_at: Set(state.scheduler.cursor_at),
+        skipped_from: Set(state.scheduler.skipped_from),
+        skipped_to: Set(state.scheduler.skipped_to),
+        scheduler_error: Set(state.scheduler.scheduler_error.clone()),
     });
     eval_job_states::Entity::insert_many(models)
         .on_conflict(
@@ -208,6 +219,10 @@ async fn upsert_states<'a, C: sea_orm::ConnectionTrait>(
                     eval_job_states::Column::LastErrorKind,
                     eval_job_states::Column::LastErrorMessage,
                     eval_job_states::Column::LastErrorAt,
+                    eval_job_states::Column::CursorAt,
+                    eval_job_states::Column::SkippedFrom,
+                    eval_job_states::Column::SkippedTo,
+                    eval_job_states::Column::SchedulerError,
                 ])
                 .to_owned(),
         )
@@ -273,6 +288,12 @@ mod tests {
                 message: "401 Unauthorized".to_string(),
                 at: 95,
             }),
+            scheduler: EvalJobSchedulerFacts {
+                cursor_at: Some(80),
+                skipped_from: Some(10),
+                skipped_to: Some(20),
+                scheduler_error: Some("filter does not compile".to_string()),
+            },
         }
     }
 
@@ -314,6 +335,10 @@ mod tests {
             observed(EvalJobHealth::Healthy).last_error
         );
         assert_eq!(
+            changed.scheduler,
+            observed(EvalJobHealth::Healthy).scheduler
+        );
+        assert_eq!(
             eval_job_state_transitions::Entity::find()
                 .count(&db)
                 .await
@@ -331,7 +356,7 @@ mod tests {
             "job-1",
             "org",
             None,
-            EvalJobHealthObservation::no_runs(),
+            EvalJobHealthObservation::default(),
             200,
         );
         persist_with(&db, std::slice::from_ref(&update))
@@ -345,6 +370,7 @@ mod tests {
         assert_eq!(row.health, EvalJobHealth::NoRecentRuns);
         assert_eq!(row.last_error, None);
         assert_eq!(row.last_success_at, None);
+        assert_eq!(row.scheduler, EvalJobSchedulerFacts::default());
     }
 
     #[tokio::test]

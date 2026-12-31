@@ -31,9 +31,9 @@
 -->
 <template>
   <div :data-test="dataTest" :data-error="errorMessage ? 'true' : undefined">
-    <label class="text-text-secondary mb-1 block text-xs">
+    <span class="text-text-secondary mb-1 block text-xs font-normal">
       {{ label }}<span v-if="required" class="text-text-body"> *</span>
-    </label>
+    </span>
     <!-- The editor is `h-full` and takes its height from here. SINGLE LINE, at
          exactly `OInput`'s height, so these sit on the same rhythm as the
          plain inputs around them rather than reading as the form's primary

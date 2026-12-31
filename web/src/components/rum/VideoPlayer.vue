@@ -39,6 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </div>
       </div>
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- clicking the picture is a mouse shortcut; the play button below is the keyboard control -->
       <div
         ref="playerRef"
         id="player"
@@ -61,7 +62,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         ref="playbackBarRef"
         data-test="video-player-playback-bar"
-        class="bg-surface-subtle relative mt-2 mb-3 h-[0.3125rem] w-full cursor-pointer"
+        class="bg-surface-subtle focus-visible:ring-accent relative mt-2 mb-3 h-[0.3125rem] w-full cursor-pointer focus-visible:ring-2 focus-visible:outline-none"
+        role="slider"
+        tabindex="0"
+        :aria-label="t('rum.seek')"
+        aria-valuemin="0"
+        :aria-valuemax="Math.round(timelineMs)"
+        :aria-valuenow="Math.round(displayMs)"
+        :aria-valuetext="`${formatReplayTime(displayMs)} / ${formatReplayTime(timelineMs)}`"
+        @keydown="onBarKeydown"
+        @blur="hoverMs = null"
         @click="handlePlaybackBarClick"
         @mousemove="handleBarHover"
         @mouseleave="hoverMs = null"
@@ -90,6 +100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }"
         />
 
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/mouse-events-have-key-events -- a marker is a hair-thin hover label; the events list beside the player names every event by keyboard -->
         <div
           v-for="event in events as any[]"
           :key="event.id"
@@ -121,27 +132,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ hoverLabel }}
         </div>
       </div>
-      <div class="controls flex items-center justify-between">
+      <div class="controls flex flex-wrap items-center justify-between gap-y-2">
         <div class="flex items-center">
           <div>
-            <OIcon
-              name="replay-10"
-              size="md"
-              class="text-icon-color hover:text-button-primary me-2 cursor-pointer"
+            <button
+              type="button"
+              class="focus-visible:ring-accent text-icon-color hover:text-button-primary me-2 inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :aria-label="raw(`${t('rum.seek')}: -${SKIP_SECONDS} s`)"
+              data-test="video-player-back-btn"
               @click="skipTo('backward')"
-            />
-            <OIcon
-              :name="playerState.isPlaying ? 'pause-circle-filled' : 'play-circle-filled'"
-              size="lg"
-              class="text-icon-color hover:text-button-primary cursor-pointer"
+            >
+              <OIcon name="replay-10" size="md" />
+            </button>
+            <button
+              type="button"
+              class="focus-visible:ring-accent text-icon-color hover:text-button-primary inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :aria-label="playerState.isPlaying ? t('common.pause') : t('common.play')"
+              data-test="video-player-play-btn"
               @click="togglePlay"
-            />
-            <OIcon
-              name="forward-10"
-              size="md"
-              class="text-icon-color hover:text-button-primary ms-2 cursor-pointer"
+            >
+              <OIcon
+                :name="playerState.isPlaying ? 'pause-circle-filled' : 'play-circle-filled'"
+                size="lg"
+              />
+            </button>
+            <button
+              type="button"
+              class="focus-visible:ring-accent text-icon-color hover:text-button-primary ms-2 inline-flex shrink-0 cursor-pointer rounded-full align-middle focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :aria-label="raw(`${t('rum.seek')}: +${SKIP_SECONDS} s`)"
+              data-test="video-player-forward-btn"
               @click="skipTo('forward')"
-            />
+            >
+              <OIcon name="forward-10" size="md" />
+            </button>
           </div>
           <div class="ms-4 flex items-center">
             <div data-test="video-player-time">{{ playerState.time }}</div>
@@ -156,7 +179,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @retry="emit('retry')"
           />
         </div>
-        <div class="flex items-center">
+        <div class="ms-auto flex items-center">
           <OSwitch
             class="me-3 whitespace-nowrap"
             :model-value="skipInactivityValue"
@@ -277,6 +300,7 @@ const props = defineProps({
   watermark: { type: Number, default: Number.POSITIVE_INFINITY },
   anchorMovedForTabs: { type: Boolean, default: false },
   viewEnds: { type: Map as PropType<Map<string, number>>, default: () => new Map() },
+  fillHeight: { type: Boolean, default: false },
 });
 
 const emit = defineEmits<{
@@ -657,11 +681,10 @@ function calculatePlayerDimensions(): { width: number; height: number } {
     ? (sessionHeight.value / sessionWidth.value) * playerWidth
     : playerWidth * 0.5625;
 
-  if (
-    playerContainerRef.value.clientHeight &&
-    playerHeight > playerContainerRef.value.clientHeight - 90
-  ) {
-    playerHeight = playerContainerRef.value.clientHeight - 90 || 0;
+  const clientHeight = playerContainerRef.value.clientHeight;
+  const maxHeight = props.fillHeight ? clientHeight : clientHeight - 90;
+  if (clientHeight && playerHeight > maxHeight) {
+    playerHeight = maxHeight || 0;
     playerWidth =
       sessionWidth.value && sessionHeight.value
         ? (sessionWidth.value / sessionHeight.value) * playerHeight
@@ -1091,6 +1114,15 @@ const skipTo = (direction: string) => {
   if (!(timelineMs.value > 0)) return;
   const delta = (direction === "forward" ? 1 : -1) * SKIP_SECONDS * 1000;
   emit("seek-request", Math.max(0, Math.min(timelineMs.value, displayMs.value + delta)));
+};
+
+const onBarKeydown = (event: KeyboardEvent) => {
+  if (event.key === "ArrowLeft" || event.key === "ArrowDown") skipTo("backward");
+  else if (event.key === "ArrowRight" || event.key === "ArrowUp") skipTo("forward");
+  else if (event.key === "Home") emit("seek-request", 0);
+  else if (event.key === "End") emit("seek-request", timelineMs.value);
+  else return;
+  event.preventDefault();
 };
 
 const initializeWorker = () => {

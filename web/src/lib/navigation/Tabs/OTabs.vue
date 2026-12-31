@@ -6,8 +6,10 @@ import type { TabsContext } from "./OTabs.types";
 import { TabsRoot, TabsList } from "reka-ui";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import useNarrowPage from "@/composables/useNarrowPage";
 
 const { lgUp } = useBreakpoint();
+const narrowPage = useNarrowPage();
 
 const scrollRef = ref<HTMLElement | null>(null);
 const tablistRef = ref<HTMLElement | null>(null);
@@ -113,6 +115,34 @@ function onTabDrop(e: DragEvent): void {
     nextTick(() => playFlip());
   }
   clearDrag();
+}
+
+// Shift with an arrow key moves the focused tab one place; a tab that cannot be dragged carries no marker.
+function onTabKeydown(e: KeyboardEvent): void {
+  if (!props.reorderable || !e.shiftKey) return;
+  const el = e.target as HTMLElement;
+  const from = el.dataset.otabName;
+  if (from === undefined || !el.hasAttribute("data-otab-reorderable")) return;
+  const rtl = !isVertical.value && getComputedStyle(el).direction === "rtl";
+  const [back, forward] = isVertical.value
+    ? ["ArrowUp", "ArrowDown"]
+    : rtl
+      ? ["ArrowRight", "ArrowLeft"]
+      : ["ArrowLeft", "ArrowRight"];
+  if (e.key !== back && e.key !== forward) return;
+  e.preventDefault();
+  const tabs = tabButtons();
+  const to = tabs[tabs.indexOf(el) + (e.key === back ? -1 : 1)]?.dataset.otabName;
+  if (to === undefined) return;
+  captureFlipFirst();
+  emit("reorder", { from, to, before: e.key === back });
+  nextTick(() => {
+    playFlip();
+    // Moving the element in the DOM drops its focus.
+    tabButtons()
+      .find((tab) => tab.dataset.otabName === from)
+      ?.focus();
+  });
 }
 
 // ── FLIP reorder animation ─────────────────────────────────────────────────
@@ -257,9 +287,21 @@ function updateScrollState(): void {
   updateIndicator();
 }
 
+// Until the strip is scrolled by hand, the open tab stays in view as the arrows and late tabs take its room.
+let scrolledByHand = false;
+function markScrolledByHand(): void {
+  scrolledByHand = true;
+}
+
+function keepActiveTabInView(): void {
+  updateScrollState();
+  if (narrowPage.value && !scrolledByHand) revealActiveTab("auto");
+}
+
 function scrollTabs(direction: 1 | -1): void {
   const el = scrollRef.value;
   if (!el) return;
+  markScrolledByHand();
   el.scrollBy({ left: direction * 200, behavior: "smooth" });
 }
 
@@ -280,7 +322,9 @@ onMounted(() => {
   const el = scrollRef.value;
   if (!el) return;
   el.addEventListener("scroll", updateScrollState, { passive: true });
-  ro = new ResizeObserver(updateScrollState);
+  el.addEventListener("wheel", markScrolledByHand, { passive: true });
+  el.addEventListener("touchmove", markScrolledByHand, { passive: true });
+  ro = new ResizeObserver(keepActiveTabInView);
   ro.observe(el);
   if (tablistRef.value) ro.observe(tablistRef.value);
   // Reorders and add/removes don't resize the stretched tablist, so the
@@ -307,6 +351,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   scrollRef.value?.removeEventListener("scroll", updateScrollState);
+  scrollRef.value?.removeEventListener("wheel", markScrolledByHand);
+  scrollRef.value?.removeEventListener("touchmove", markScrolledByHand);
   ro?.disconnect();
   mo?.disconnect();
   cancelAnimationFrame(scrollStateRaf);
@@ -335,6 +381,7 @@ watch(
     await nextTick();
     // Slide the shared underline to the newly active tab.
     updateIndicator();
+    scrolledByHand = false;
     revealActiveTab("smooth");
   },
 );
@@ -359,6 +406,7 @@ const alignClasses: Record<NonNullable<OTabsProps["align"]>, string> = {
     @update:model-value="(v) => onTabClick(v as string | number)"
   >
     <TabsList as-child :loop="true">
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag surface; Shift with an arrow key reorders the focused tab -->
       <div
         ref="tablistRef"
         :class="[
@@ -366,6 +414,7 @@ const alignClasses: Record<NonNullable<OTabsProps["align"]>, string> = {
           alignClasses[align],
           { 'border-card-glass-border border-b border-solid': bordered },
         ]"
+        @keydown="onTabKeydown"
         @dragstart="onTabDragStart"
         @dragover="onTabDragOver"
         @drop="onTabDrop"
@@ -399,7 +448,7 @@ const alignClasses: Record<NonNullable<OTabsProps["align"]>, string> = {
         type="button"
         aria-hidden="true"
         tabindex="-1"
-        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30"
+        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30 max-md:w-7"
         @click="scrollTabs(-1)"
       >
         <OIcon name="chevron-left" size="md" />
@@ -411,10 +460,12 @@ const alignClasses: Record<NonNullable<OTabsProps["align"]>, string> = {
         class="relative flex-1 [scrollbar-width:none] overflow-x-auto pt-0.75 [&::-webkit-scrollbar]:hidden"
       >
         <TabsList as-child :loop="true">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- drag surface; Shift with an arrow key reorders the focused tab -->
           <div
             ref="tablistRef"
             :class="['o-tabs relative flex flex-row px-0.75', alignClasses[align]]"
             @focusin="handleFocusin"
+            @keydown="onTabKeydown"
             @dragstart="onTabDragStart"
             @dragover="onTabDragOver"
             @drop="onTabDrop"
@@ -446,7 +497,7 @@ const alignClasses: Record<NonNullable<OTabsProps["align"]>, string> = {
         type="button"
         aria-hidden="true"
         tabindex="-1"
-        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30"
+        class="text-tabs-active-text enabled:hover:text-tabs-indicator flex w-10 shrink-0 cursor-pointer items-center justify-center border-b-2 border-transparent bg-transparent outline-none disabled:cursor-default disabled:opacity-30 max-md:w-7"
         @click="scrollTabs(1)"
       >
         <OIcon name="chevron-right" size="md" />

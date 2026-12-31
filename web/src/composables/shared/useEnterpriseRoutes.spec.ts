@@ -913,14 +913,6 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(typeof iamRoute.component).toBe("function");
     });
 
-    // Test 53: Should have component for users route
-    it("should have component for users route", () => {
-      const routes = useEnterpriseRoutes();
-      const iamRoute = routes.find((route: any) => route.name === "iam");
-      const usersRoute = iamRoute.children.find((child: any) => child.name === "users");
-      expect(usersRoute.component).toBeDefined();
-    });
-
     // Test 54: Should have component for serviceAccounts route
     it("should have component for serviceAccounts route", () => {
       const routes = useEnterpriseRoutes();

@@ -268,7 +268,7 @@ import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useNumberedRows } from "@/enterprise/components/onlineEvals/composables/useNumberedRows";
 import remoteTasksService, { type RemoteTask } from "@/services/remote-tasks.service";
-import { remoteTasksListQuery, experimentsListQuery } from "@/services/llm-experiments.queries";
+import { remoteTasksListQuery, experimentsBareListQuery } from "@/services/llm-experiments.queries";
 import { remoteTaskKeys } from "@/services/llm-experiments.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
 import {
@@ -459,7 +459,7 @@ function onEmptyAction(id?: string) {
  *  better than one that fails because a second, unrelated request did. */
 async function loadReferenceCounts(force = false) {
   try {
-    const options = experimentsListQuery(orgId.value);
+    const options = experimentsBareListQuery(orgId.value);
     if (force) {
       await queryClient.invalidateQueries({
         queryKey: options.queryKey,

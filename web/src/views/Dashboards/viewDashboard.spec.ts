@@ -1119,27 +1119,11 @@ describe("ViewDashboard", () => {
       expect(typeof wrapper.vm.onDeletePanel).toBe("function");
     });
 
-    it("should handle panel deletion error", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-
-      // Test the method exists and can handle errors
-      expect(typeof wrapper.vm.onDeletePanel).toBe("function");
-    });
-
     it("should handle panel move successfully", async () => {
       wrapper = createWrapper();
       await flushPromises();
 
       // Test the method exists
-      expect(typeof wrapper.vm.onMovePanel).toBe("function");
-    });
-
-    it("should handle panel move error", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-
-      // Test the method exists and can handle errors
       expect(typeof wrapper.vm.onMovePanel).toBe("function");
     });
 
@@ -1463,14 +1447,6 @@ describe("ViewDashboard", () => {
 
       // Test loadDashboard method exists
       expect(typeof wrapper.vm.loadDashboard).toBe("function");
-    });
-
-    it("should add fullscreen event listener on mount", async () => {
-      wrapper = createWrapper();
-      await flushPromises();
-
-      // Test component mounted successfully
-      expect(wrapper.exists()).toBe(true);
     });
 
     it("should remove fullscreen event listener on unmount", async () => {

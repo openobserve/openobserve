@@ -405,61 +405,79 @@ describe("AssistantShell states", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("offers memory from the header's menu, not as an always-on button, before a chat exists and in one", async () => {
-    const { wrapper, store } = setup({ placement: "docked" });
+  const MEMORY = '[data-test="ai-memory-panel-btn"]';
+
+  it.each([
+    ["the side panel", { placement: "sidebar" }],
+    ["a phone's sheet", { placement: "sidebar", sheet: true }],
+    ["the docked panel", { placement: "docked" }],
+    ["a floating window", { placement: "window" }],
+  ] as [string, Partial<AssistantShellProps>][])(
+    "offers memory as a header button in %s, before a chat exists and in one, never in the chat's menu",
+    async (_where, props) => {
+      const { wrapper, store } = setup(props);
+      const chrome = wrapper.get("[data-assistant-chrome]");
+      expect(root(wrapper).attributes("data-state")).toBe("empty");
+      expect(chrome.get(MEMORY).attributes("aria-label")).toBe(
+        `${brandLocale.brand.autobot} Memory`,
+      );
+      await chrome.get(MEMORY).trigger("click");
+      await flushPromises();
+      expect(document.body.querySelector('[data-test="ai-memory-panel"]')).not.toBeNull();
+      await chrome.get(MEMORY).trigger("click");
+      const sid = store.createSession({
+        origin: { entryKind: "header_button", objectKind: "none", container: "docked" },
+      });
+      store.state.sessions[sid].messages.push({ role: "user", content: raw("hi") });
+      await flushPromises();
+      expect(chrome.findAll(MEMORY)).toHaveLength(1);
+      await chrome.get('[data-test="assistant-thread-more"]').trigger("click");
+      await flushPromises();
+      const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
+      expect(menu?.textContent).toContain("Rename");
+      expect(menu?.textContent).not.toContain("Memory");
+      wrapper.unmount();
+    },
+  );
+
+  it("gives an empty chat no More menu, since memory no longer needs one", () => {
+    const { wrapper } = setup({ placement: "docked" });
     expect(root(wrapper).attributes("data-state")).toBe("empty");
-    expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
-    await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
-    await flushPromises();
-    const item = document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]');
-    expect(item?.textContent).toContain(`${brandLocale.brand.autobot} Memory`);
-    item!.click();
-    await flushPromises();
-    await new Promise((resolve) => setTimeout(resolve));
-    await flushPromises();
-    expect(document.body.querySelector('[data-test="ai-memory-panel"]')).not.toBeNull();
-    const sid = store.createSession({
-      origin: { entryKind: "header_button", objectKind: "none", container: "docked" },
-    });
-    store.state.sessions[sid].messages.push({ role: "user", content: raw("hi") });
-    await flushPromises();
-    expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(false);
   });
 
-  it("returns focus to the menu's button as memory's popover closes, unless the user moved it (#37)", async () => {
+  it("keeps memory within reach of a chat that could not be found, but not of a closed gate", () => {
+    const missing = setup({ placement: "sidebar" }, "available", {}, "not_found");
+    expect(missing.wrapper.findAll(MEMORY)).toHaveLength(1);
+    missing.wrapper.unmount();
+    const off = setup({ placement: "sidebar" }, "off_for_org");
+    expect(root(off.wrapper).attributes("data-state")).toBe("gate");
+    expect(off.wrapper.find(MEMORY).exists()).toBe(false);
+  });
+
+  it("returns focus to the memory button when Escape closes its panel", async () => {
     const { wrapper } = setup({ placement: "docked" });
-    const button = wrapper.get('[data-test="assistant-thread-more"]');
+    const button = wrapper.get<HTMLElement>(MEMORY);
+    button.element.focus();
     await button.trigger("click");
     await flushPromises();
-    document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve));
+    const panel = document.body.querySelector<HTMLElement>('[data-test="ai-memory-panel"]')!;
+    expect(document.activeElement).toBe(panel);
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flushPromises();
     await new Promise((resolve) => setTimeout(resolve));
-    await flushPromises();
-    const panel = wrapper.findComponent({ name: "AiMemoryPanel" });
-    (document.activeElement as HTMLElement | null)?.blur();
-    const dropped = new Event("focus", { cancelable: true });
-    panel.vm.$emit("close-auto-focus", dropped);
-    expect(dropped.defaultPrevented).toBe(true);
+    expect(document.body.querySelector('[data-test="ai-memory-panel"]')).toBeNull();
     expect(document.activeElement).toBe(button.element);
-    const elsewhere = document.createElement("button");
-    document.body.append(elsewhere);
-    elsewhere.focus();
-    const moved = new Event("focus", { cancelable: true });
-    panel.vm.$emit("close-auto-focus", moved);
-    expect(moved.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(elsewhere);
-    elsewhere.remove();
+    wrapper.unmount();
   });
 
   it.each(["locked", "hidden"] as const)(
-    "leaves memory out while the toolsets license is %s, so an empty chat has no More menu",
-    async (state) => {
+    "leaves memory out while the toolsets license is %s",
+    (state) => {
       toolsets.state = state;
       try {
-        const { wrapper } = setup({ placement: "docked" });
-        await flushPromises();
-        expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(false);
-        expect(document.body.querySelector('[data-test="assistant-shell-memory"]')).toBeNull();
+        expect(setup({ placement: "docked" }).wrapper.find(MEMORY).exists()).toBe(false);
       } finally {
         toolsets.state = "enabled";
       }

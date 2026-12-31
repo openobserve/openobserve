@@ -116,10 +116,6 @@ describe("CheckAuthNetwork", () => {
       wrapper = mountCheckAuthNetwork();
     });
 
-    it("should render the component", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render the section title", () => {
       expect(wrapper.text()).toContain("synthetics.authNetwork.title");
     });

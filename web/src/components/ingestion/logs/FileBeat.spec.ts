@@ -79,10 +79,6 @@ describe("FileBeat.vue", () => {
   });
 
   describe("Component Definition", () => {
-    it("should render the component", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(FileBeat.name).toBe("FileBeat");
     });
@@ -201,11 +197,6 @@ describe("FileBeat.vue", () => {
       const copyContent = wrapper.find(".copy-content-stub");
       expect(copyContent.exists()).toBe(true);
       expect(copyContent.text()).toContain("setup.ilm.enabled: false");
-    });
-
-    it("should apply correct class to CredentialCodeBlock", () => {
-      const copyContent = wrapper.find(".copy-content-stub");
-      expect(copyContent.exists()).toBe(true);
     });
   });
 

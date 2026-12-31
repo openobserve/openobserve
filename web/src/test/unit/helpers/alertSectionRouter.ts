@@ -36,6 +36,7 @@ export const makeAlertSectionRouter = (): Router => {
       { path: "/alert-library", name: "alertLibrary", component: blank },
       { path: "/alert-destinations", name: "alertDestinations", component: blank },
       { path: "/alert-templates", name: "alertTemplates", component: blank },
+      { path: "/alert-sources", name: "alertSources", component: blank },
       { path: "/ingestion", name: "ingestion", component: blank },
     ],
   });

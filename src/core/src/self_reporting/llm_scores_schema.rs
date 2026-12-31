@@ -22,9 +22,9 @@ use anyhow::Result;
 use config::{
     meta::{
         self_reporting::llm_scores::{self, LlmScoreRecord},
-        stream::{StreamSettings, StreamType},
+        stream::StreamType,
     },
-    utils::{schema::schema_eq, time::now_micros},
+    utils::schema::schema_eq,
 };
 use dashmap::DashMap;
 use tokio::sync::OnceCell;
@@ -95,45 +95,17 @@ async fn initialize_llm_scores_stream(org_id: &str) -> Result<()> {
                 "[LLM-SCORES] Failed to initialize _llm_scores stream schema for org {org_id}: {e}"
             );
         })?;
-    initialize_experiment_id_index(org_id)
-        .await
-        .inspect_err(|e| {
-            log::warn!(
-                "[LLM-SCORES] Failed to initialize experiment_id index for org {org_id}: {e}"
-            );
-        })?;
-    Ok(())
-}
-
-async fn initialize_experiment_id_index(org_id: &str) -> Result<()> {
-    let mut settings =
-        infra::schema::get_settings(org_id, llm_scores::LLM_SCORES_STREAM, StreamType::Logs)
-            .await
-            .map(|settings| (*settings).clone())
-            .unwrap_or_default();
-    if !add_experiment_id_index(&mut settings, now_micros()) {
-        return Ok(());
-    }
-    schema::save_stream_settings(
+    super::eval_stream_settings::ensure_run_lookup_settings(
         org_id,
         llm_scores::LLM_SCORES_STREAM,
         StreamType::Logs,
-        settings,
+        "experiment_id",
     )
-    .await?;
+    .await
+    .inspect_err(|e| {
+        log::warn!("[LLM-SCORES] Failed to initialize _llm_scores settings for org {org_id}: {e}");
+    })?;
     Ok(())
-}
-
-fn add_experiment_id_index(settings: &mut StreamSettings, now: i64) -> bool {
-    const FIELD: &str = "experiment_id";
-    if settings.index_fields.iter().any(|field| field == FIELD) {
-        return false;
-    }
-    settings.index_fields.push(FIELD.to_string());
-    settings
-        .index_fields_updated_at
-        .insert(FIELD.to_string(), now);
-    true
 }
 
 async fn initialize_llm_scores_stream_schema(org_id: &str) -> Result<()> {
@@ -393,18 +365,5 @@ mod tests {
                 .is_ok()
         );
         assert!(schema.field_with_name("review_submission_comments").is_ok());
-    }
-
-    #[test]
-    fn experiment_id_index_is_added_once_with_its_update_time() {
-        let mut settings = StreamSettings::default();
-
-        assert!(add_experiment_id_index(&mut settings, 123));
-        assert!(!add_experiment_id_index(&mut settings, 456));
-        assert_eq!(settings.index_fields, vec!["experiment_id"]);
-        assert_eq!(
-            settings.index_fields_updated_at.get("experiment_id"),
-            Some(&123)
-        );
     }
 }

@@ -18,9 +18,14 @@
       bleed
       data-test="prompt-editor-page"
     >
-      <div class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col">
+      <div
+        class="flex min-h-0 flex-1 gap-0 overflow-hidden max-[68.75rem]:flex-col max-[68.75rem]:overflow-y-auto @max-4xl/page:flex-col @max-4xl/page:overflow-y-auto max-[68.75rem]:[&>*]:flex-none max-[68.75rem]:[&>*]:overflow-visible @max-4xl/page:[&>*]:flex-none @max-4xl/page:[&>*]:overflow-visible"
+      >
         <div
-          class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 overflow-auto p-2 max-[68.75rem]:flex-[1_1_auto]"
+          class="flex min-h-0 min-w-0 flex-[6.5] flex-col gap-2 overflow-auto p-2 max-[68.75rem]:flex-[1_1_auto] @max-4xl/page:flex-[1_1_auto]"
+          :inert="isLoadingPrompt || undefined"
+          :aria-busy="isLoadingPrompt ? 'true' : undefined"
+          data-test="prompt-editor-form-body"
         >
           <div
             v-if="prompt && baseVersion"
@@ -208,7 +213,7 @@
         </div>
 
         <aside
-          class="border-border-default min-w-0 flex-[3.5] overflow-auto border-s p-3 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t"
+          class="border-border-default min-w-0 flex-[3.5] overflow-auto border-s p-3 max-[68.75rem]:border-s-0 max-[68.75rem]:border-t @max-4xl/page:border-s-0 @max-4xl/page:border-t"
           data-test="prompt-editor-rail"
         >
           <section class="border-dialog-header-border rounded-default border px-4 py-3.5">
@@ -255,14 +260,14 @@
       </div>
 
       <footer
-        class="bg-surface-base border-border-default sticky bottom-0 z-1 flex shrink-0 items-center justify-end gap-2 border-t px-5.5 py-3"
+        class="bg-surface-base border-border-default sticky bottom-0 z-1 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5.5 py-3"
       >
         <OButton
           v-if="playgroundAvailable"
           type="button"
           variant="outline"
           size="sm-action"
-          :disabled="Boolean(testDisabledReason)"
+          :disabled="isLoadingPrompt || Boolean(testDisabledReason)"
           data-test="prompt-editor-test-btn"
           @click="openPlayground"
         >
@@ -283,7 +288,7 @@
           type="submit"
           variant="primary"
           size="sm-action"
-          :loading="saving"
+          :loading="saving || isLoadingPrompt"
           data-test="prompt-editor-submit-btn"
         >
           {{
@@ -367,6 +372,8 @@ const baseVersionParam = computed(() => Number(route.query.base_version) || null
 // Null on the create route; loaded from the route on the new-version route.
 const prompt = ref<Prompt | null>(null);
 const baseVersion = ref<PromptVersion | null>(null);
+// The load below starts during setup, so a new version is locked from the first render.
+const isLoadingPrompt = ref(false);
 // Set while the leave dialog's Save runs, so a successful save stays on the page.
 let leaveSave: { saved: boolean } | null = null;
 
@@ -602,6 +609,7 @@ async function load() {
   const generation = ++loadGeneration;
   const requestedOrg = orgId.value;
   const entityId = entityIdParam.value;
+  isLoadingPrompt.value = Boolean(entityId && requestedOrg);
   prompt.value = null;
   baseVersion.value = null;
   if (!entityId || !requestedOrg) {
@@ -628,10 +636,13 @@ async function load() {
       message: promptErrorText(error, t("aiObservability.promptManagement.versionLoadError")),
     });
     goBack();
+  } finally {
+    if (generation === loadGeneration) isLoadingPrompt.value = false;
   }
 }
 
 async function save(value: PromptEditorForm) {
+  if (isLoadingPrompt.value) return;
   const requestedOrg = orgId.value;
   const entityId = prompt.value?.entityId;
   const fingerprint = contentFingerprint.value;

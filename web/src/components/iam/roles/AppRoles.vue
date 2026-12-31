@@ -17,12 +17,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OPageLayout :title="t('iam.roles')" icon="shield" bleed>
     <template #subtitle>
-      <span data-test="iam-roles-subtitle">
-        {{ t("iam.rolesPage.subtitle") }}
-      </span>
+      <OTruncatedText data-test="iam-roles-subtitle" class="leading-normal">{{
+        t("iam.rolesPage.subtitle")
+      }}</OTruncatedText>
     </template>
     <template #actions>
-      <OButton data-test="iam-roles-add-role-btn" variant="primary" size="sm" @click="addRole">
+      <OButton
+        v-if="!showLoadError"
+        data-test="iam-roles-add-role-btn"
+        variant="primary"
+        size="sm"
+        @click="addRole"
+      >
         {{ t("iam.addRole") }}
       </OButton>
     </template>
@@ -56,6 +62,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :data="rows"
           :loading="loading"
           :forbidden="forbidden"
+          :load-failed="showLoadError"
           :counts-unavailable="!countsAvailable"
           forbidden-resource="roles"
           :action-loading="bulkDeleteLoading"
@@ -74,6 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @delete="showConfirmDialog"
           @bulk-delete="openBulkDeleteDialog"
           @create="addRole"
+          @retry="retryRoles"
           @assign="assignMemberToRole"
         >
           <template #toolbar-trailing>
@@ -125,6 +133,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { computed, onBeforeMount, ref, watch } from "vue";
 import AddRole from "./AddRole.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -353,6 +362,10 @@ const forbidden = computed(() => {
   const e: any = rolesList.error.value;
   return forbiddenState(e) || e?.status === 403;
 });
+// Without this, a failed read is indistinguishable from "no roles yet" and invites re-creating them.
+const showLoadError = computed(
+  () => !!rolesList.error.value && !forbidden.value && !rows.value.length,
+);
 
 // `GET /roles` returns role NAMES only, so a role row has nothing to show beyond
 // its name. The one fact worth surfacing — is anyone actually in this role — comes
@@ -446,6 +459,11 @@ const applyRoleUserCounts = () => {
 // in `force`.
 const refreshRoles = () => setupRoles(true);
 
+// The data watcher loads the member counts once the list recovers.
+const retryRoles = () => {
+  void rolesList.refetch();
+};
+
 const applyRoles = (res: any) => {
   rolesState.roles = res.map((role: string) => ({
     role_name: role,
@@ -476,7 +494,9 @@ watch(rolesList.error, (err: any) => {
 // invalidation-driven repaints come from the query itself.
 const setupRoles = async (force = false) => {
   if (!force) return;
-  await rolesList.refetch();
+  const res = await rolesList.refetch();
+  // Stale shared rows may belong to another org; repainting them would hide the load error.
+  if (res.isError) return;
   // Members are assigned from the Users page, and an unchanged roles list never re-fires the watcher.
   await loadRoleUserCounts(true);
   applyRoleUserCounts();
@@ -628,7 +648,7 @@ useShortcuts([
   {
     id: "iamRolesAdd",
     handler: () => {
-      if (!isInputFocused()) addRole();
+      if (!isInputFocused() && !showLoadError.value) addRole();
     },
   },
   {
