@@ -137,7 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @retry="retry('kpis')"
         >
           <ul
-            class="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 2xl:grid-cols-4"
+            class="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 2xl:grid-cols-4 2xl:@max-4xl/page:grid-cols-2"
             :aria-label="t('rum.overviewPage.kpiRegion')"
           >
             <li v-for="k in kpis" :key="k.key">

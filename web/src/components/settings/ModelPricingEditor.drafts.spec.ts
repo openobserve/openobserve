@@ -134,7 +134,11 @@ const mountAt = async (name: "modelPricing" | "modelPricingEditor", query = {}) 
 const form = () =>
   (
     wrapper!.findComponent(ModelPricingEditor).vm as unknown as {
-      form: { state: { values: { name: string } } };
+      form: {
+        setFieldValue: (k: string, v: unknown) => void;
+        handleSubmit: () => Promise<void>;
+        state: { values: { name: string } };
+      };
     }
   ).form;
 
@@ -365,5 +369,102 @@ describe("ModelPricingEditor drafts", () => {
     await list.confirmDialogMeta.onConfirm();
     expect(readEditorDraft(editScope)).toBeNull();
     expect(readEditorDraft(duplicateScope)).toBeNull();
+  });
+
+  describe("while the saved model is loading", () => {
+    const body = () => byTest("model-pricing-editor-form-body")!;
+    const saveButton = () => byTest("model-pricing-editor-save-btn")!;
+    const hold = (request: ReturnType<typeof vi.fn>) => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      request.mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })) as never,
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      expect(body().hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+    };
+    const expectUnlocked = () => {
+      expect(body().hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+    };
+
+    it.each([
+      ["an edit", {}, "GPT-4o"],
+      ["a duplicate", { duplicate: "true" }, "GPT-4o (Copy)"],
+    ])("locks %s and Save through both requests, then opens", async (_, query, name) => {
+      const list = hold(service.list);
+      const item = hold(service.get);
+      await mountAt("modelPricingEditor", { id: modelId, ...query });
+      expect(service.get).not.toHaveBeenCalled();
+      expectLocked();
+      for (const field of ["model-pricing-name-input", "model-pricing-add-tier-btn"])
+        expect(body().contains(byTest(field)!)).toBe(true);
+      for (const button of ["model-pricing-editor-back-btn", "model-pricing-editor-cancel-btn"])
+        expect(byTest(button)!.closest("[inert]")).toBeNull();
+
+      list.resolve({ data: [] });
+      await flushPromises();
+      expect(service.get).toHaveBeenCalledTimes(1);
+      expectLocked();
+
+      Object.entries(formDraft("Typed early")).forEach(([key, value]) =>
+        form().setFieldValue(key, value),
+      );
+      await flushPromises();
+      click("model-pricing-editor-save-btn");
+      await form().handleSubmit();
+      await flushPromises();
+      expect(service.update).not.toHaveBeenCalled();
+      expect(service.create).not.toHaveBeenCalled();
+
+      item.resolve({ data: gpt4o() });
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values.name).toBe(name);
+      await form().handleSubmit();
+      expect(service.update.mock.calls.length + service.create.mock.calls.length).toBe(1);
+    });
+
+    it.each([403, 404, 500])("unlocks when the model fails to load with %i", async (status) => {
+      const item = hold(service.get);
+      await mountAt("modelPricingEditor", { id: modelId });
+      expectLocked();
+      item.reject({ response: { status, data: {} } });
+      await flushPromises();
+      expectUnlocked();
+    });
+
+    it("keeps the draft dialog usable and unlocks with the draft in the form", async () => {
+      writeEditorDraft(editScope, { data: formDraft("From draft") });
+      await mountAt("modelPricingEditor", { id: modelId });
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      expectLocked();
+      click("editor-draft-continue");
+      await flushPromises();
+      expectUnlocked();
+      expect(form().state.values.name).toBe("From draft");
+    });
+
+    it("Cancel leaves without asking", async () => {
+      hold(service.get);
+      await mountAt("modelPricingEditor", { id: modelId });
+      expectLocked();
+      click("model-pricing-editor-cancel-btn");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("modelPricing"));
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it.each([
+      ["blank", {}],
+      ["prefilled", { name: "o3", match_pattern: "o3" }],
+    ])("never locks a %s new model", async (_, query) => {
+      hold(service.list);
+      await mountAt("modelPricingEditor", query);
+      expectUnlocked();
+    });
   });
 });

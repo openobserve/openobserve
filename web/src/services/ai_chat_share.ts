@@ -174,12 +174,6 @@ const aiChatShare = {
         return res;
       }),
 
-  /** The whole stored chat; without `limit` the server returns every turn. */
-  chatTurns: (org: string, sessionId: string) =>
-    http().get<{ turns?: unknown; has_more?: unknown }>(
-      `/api/${enc(org)}/ai/chats/${enc(sessionId)}`,
-    ),
-
   /** Titles a fork "(continued)" until the server names forks itself. */
   renameChat: (org: string, sessionId: string, title: string) =>
     http().patch<unknown>(`/api/${enc(org)}/ai/chats/${enc(sessionId)}`, { title }),

@@ -34,7 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="absolute inset-y-0 start-0 w-1" :class="TUNING_LOOK.accent" aria-hidden="true" />
       <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
         <h3
-          class="text-text-heading min-w-0 text-base leading-snug font-semibold text-pretty"
+          class="text-text-heading min-w-0 text-base leading-snug font-semibold text-pretty wrap-anywhere"
           :data-test="`autoobserve2-change-${change.id}-headline`"
         >
           {{ headline }}
@@ -57,11 +57,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="bg-surface-base border-border-subtle rounded-default mt-1 inline-flex max-w-full flex-wrap items-center gap-x-1.5 self-start border px-2 py-0.5 text-xs leading-5"
         :data-test="`autoobserve2-change-${change.id}-shift`"
       >
-        <span class="text-text-secondary line-through">{{ shift.from }}</span>
+        <span class="text-text-secondary min-w-0 wrap-anywhere line-through">{{ shift.from }}</span>
         <OIcon name="arrow-forward" size="xs" class="text-text-muted" aria-hidden="true" />
         <span class="sr-only">{{ t("autoobserve2.needs.shiftTo") }}</span>
-        <span class="text-text-heading font-semibold">{{ shift.to }}</span>
-        <span class="text-text-secondary">· {{ shift.setting }}</span>
+        <span class="text-text-heading min-w-0 font-semibold wrap-anywhere">{{ shift.to }}</span>
+        <span class="text-text-secondary min-w-0 wrap-anywhere">· {{ shift.setting }}</span>
       </p>
       <div class="-ms-2 mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-2">
         <OButton

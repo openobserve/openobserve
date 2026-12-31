@@ -52,8 +52,8 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 // A grant names its toolset's row id: another toolset can later take the same agent key.
 const TOOLSET_OPERATION_PREFIX: &str = "toolset:";
 const TOOL_MAX_CHARS: usize = 256;
-const NO_TOOLSET: &str = "the tool belongs to no toolset this chat may use";
-const TOOLSETS_UNREADABLE: &str = "the toolsets could not be read; please retry";
+const NO_TOOLSET: &str = "the tool belongs to no integration this chat may use";
+const TOOLSETS_UNREADABLE: &str = "the integrations could not be read; please retry";
 // The words o2-ai's approval policy uses for OpenObserve's own tools under these tiers.
 const TIER_READ: &str = "the assistant may only read";
 const TIER_PROPOSE: &str = "the assistant may only propose changes; make this change yourself";

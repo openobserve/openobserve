@@ -41,6 +41,7 @@ use infra::table::{
 use openobserve_api_http::handler::http::router::{
     other_service_routes, proxy_routes, service_routes,
 };
+use openobserve_api_management::request::kv::USER_KEY_PREFIX;
 use tower::ServiceExt;
 
 const MEMBER: &str = "member@kv.io";
@@ -85,7 +86,9 @@ async fn seed() {
     add_member(MEMBER, &["kv", "acme", "default"]).await;
     add_member(OUTSIDER, &["outsider"]).await;
     add_member(V2_MEMBER, &["v2"]).await;
-    kv_store::set("v2", "secret", V2_SECRET).await.unwrap();
+    kv_store::set("v2", &format!("{USER_KEY_PREFIX}secret"), V2_SECRET)
+        .await
+        .unwrap();
     org_ingestion_tokens::add(&OrgIngestionTokenRecord {
         id: "acme-ingest".to_string(),
         org_id: "acme".to_string(),
@@ -168,7 +171,8 @@ fn kv_set(path: &str) -> Request<Body> {
 }
 
 async fn written(org: &str, key: &str) -> bool {
-    kv_store::get(org, key).await.unwrap().is_some()
+    let row = format!("{USER_KEY_PREFIX}{key}");
+    kv_store::get(org, &row).await.unwrap().is_some()
 }
 
 async fn a_member_writes_their_own_org() -> Option<String> {

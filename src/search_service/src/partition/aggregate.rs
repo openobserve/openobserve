@@ -28,10 +28,7 @@ use ::search::datafusion::{
 use config::{
     TIMESTAMP_COL_NAME, ider,
     meta::search::{self, CardinalityLevel, Interval, generate_aggregation_search_interval},
-    utils::{
-        sql::is_explain_query,
-        time::{now_micros, second_micros},
-    },
+    utils::{sql::is_explain_query, time::now_micros},
 };
 use infra::errors::Error;
 
@@ -52,9 +49,9 @@ use crate::{
 pub(crate) struct StreamingAggsRun {
     pub(crate) state: Arc<StreamingAggsState>,
     pub(crate) slices: Vec<([i64; 2], SliceSource)>,
-    /// Per slice: it merges every earlier window and sends the answer so far. Each answer
-    /// re-reads all earlier windows, so a fold answers once and a stream at Fibonacci slices.
-    answers: Vec<bool>,
+    /// Per slice: it merges every earlier window and returns the rows so far. That re-reads all
+    /// earlier windows, so a fold does it once, at the end, and a stream at Fibonacci slices.
+    returns_rows: Vec<bool>,
 }
 
 impl StreamingAggsRun {
@@ -64,19 +61,19 @@ impl StreamingAggsRun {
         folded: bool,
     ) -> Self {
         let count = slices.len();
-        let answers = (1..=count)
+        let returns_rows = (1..=count)
             .map(|n| n == count || (!folded && is_fibonacci(n)))
             .collect();
         Self {
             state: Arc::new(state),
             slices,
-            answers,
+            returns_rows,
         }
     }
 
-    /// Whether slice `idx` sends an answer; the other slices only write their own window.
-    pub(crate) fn answers(&self, idx: usize) -> bool {
-        self.answers[idx]
+    /// Whether slice `idx` returns the rows so far; the other slices only write their own window.
+    pub(crate) fn returns_rows(&self, idx: usize) -> bool {
+        self.returns_rows[idx]
     }
 
     /// The streaming aggregation part of slice `idx`'s request. Call it in slice order: it
@@ -93,7 +90,7 @@ impl StreamingAggsRun {
             state: Arc::clone(&self.state),
             range: *range,
             source: source.clone(),
-            slice_only: !self.answers[idx],
+            slice_only: !self.returns_rows[idx],
         }
     }
 }
@@ -228,7 +225,7 @@ pub(crate) async fn prepare_streaming_aggregate(
     let cached_files = cache_files.len();
 
     // A window still taking late data must not be cached for other queries.
-    let settled_before = now_micros() - second_micros(config::get_config().limit.cache_delay_secs);
+    let settled_before = now_micros() - crate::cache::settle_micros();
     let slices = plan_slices(
         cache_files,
         [req.query.start_time, req.query.end_time],
@@ -341,16 +338,16 @@ mod tests {
         run.slice(1);
         assert_eq!(run.state.files(), ["a.arrow", "b.arrow"]);
 
-        let answering = |folded| {
+        let returning = |folded| {
             let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 120];
             let plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state(), slices, folded));
             (0..120)
-                .filter(|&idx| plan.sends(idx))
+                .filter(|&idx| plan.returns_rows(idx))
                 .map(|idx| idx + 1)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(answering(false), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
-        assert_eq!(answering(true), [120]);
+        assert_eq!(returning(false), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
+        assert_eq!(returning(true), [120]);
         assert!(!run.slice(0).slice_only);
     }
 

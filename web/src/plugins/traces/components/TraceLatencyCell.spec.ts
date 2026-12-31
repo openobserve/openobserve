@@ -34,13 +34,6 @@ describe("TraceLatencyCell", () => {
   });
 
   describe("rendering", () => {
-    it("mounts without errors", () => {
-      wrapper = mount(TraceLatencyCell, {
-        props: { item: { services: {} } },
-      });
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders the latency bar container", () => {
       wrapper = mount(TraceLatencyCell, {
         props: { item: { services: { "service-a": { duration: 100 } } } },

@@ -23,15 +23,19 @@ use config::{
     },
     utils::sql::is_eligible_for_histogram,
 };
+use infra::errors::{Error, ErrorCodes};
 
 use super::apply_range_warning;
 use crate::{
-    input::{SearchInput, SearchMode},
+    input::{SearchInput, SearchMode, check_window},
     query_range::apply_range_limit,
     raw_streams::resolve_input,
     sql::Sql,
     vrl::SearchVrl,
 };
+
+/// The longest timeout a request may ask for, which every clock and gRPC deadline can hold.
+const MAX_TIMEOUT_SECS: i64 = u32::MAX as i64;
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct ResolvedSearch {
@@ -47,7 +51,12 @@ pub(crate) struct ResolvedSearch {
 
 impl ResolvedSearch {
     /// Resolves `input` and rewrites its request into the form every partition runs.
-    pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
+    pub(crate) async fn resolve(input: &mut SearchInput) -> Result<Self, Error> {
+        check_window((input.req.query.start_time, input.req.query.end_time))?;
+        // Refused here because the plan clears a refreshed cache and cached rows skip the leader.
+        let default_timeout = get_config().limit.query_timeout as i64;
+        input.req.timeout = leader_timeout(input.req.timeout, default_timeout)?;
+
         // The histogram interval follows the window, so the max query range cuts it first; SQL
         // that does not parse skips the cut and fails in `resolve_sql`.
         let range_streams = resolve_stream_names(&input.req.query.sql).unwrap_or_default();
@@ -56,19 +65,30 @@ impl ResolvedSearch {
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
-        let (mut sql, row_cap) = resolve_sql(input).await?;
-
-        resolve_input(input).await;
-        sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
+        let mut sql = resolve_sql(input).await?;
 
         let stream_names = sql.stream_names.iter().map(|s| s.stream_name());
         let stream_names = stream_names.collect::<Vec<_>>();
         let streams = stream_names.join(",");
         let query_fn = input.req.query.query_fn.as_deref();
+        let vrl = SearchVrl::new(query_fn, &input.org_id, stream_names);
+
+        // An array VRL runs once, on the complete result.
+        if input.mode == SearchMode::Partitions
+            && vrl.as_ref().is_some_and(SearchVrl::is_result_array)
+        {
+            input.mode = SearchMode::FoldedPartitions;
+        }
+
+        let row_cap = resolve_page(&mut input.req, sql.limit_clause);
+
+        resolve_input(input).await;
+        sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
+
         Ok(Self {
             sql: Arc::new(sql),
             streams,
-            vrl: SearchVrl::new(query_fn, &input.org_id, stream_names),
+            vrl,
             chunk_finish: ChunkFinish {
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
@@ -94,11 +114,19 @@ impl ChunkFinish {
     }
 }
 
-/// Resolves the SQL, filling in the search type, size and histogram interval, and returns it with
-/// the row cap.
-async fn resolve_sql(
-    input: &mut SearchInput,
-) -> Result<(Sql, Option<usize>), infra::errors::Error> {
+/// The seconds a leader search may run: the requested ones, or the default when none are.
+fn leader_timeout(requested: i64, default: i64) -> Result<i64, Error> {
+    match requested {
+        ..=0 => Ok(default),
+        1..=MAX_TIMEOUT_SECS => Ok(requested),
+        _ => Err(Error::ErrorCode(ErrorCodes::InvalidParams(
+            "timeout is out of range".to_string(),
+        ))),
+    }
+}
+
+/// Resolves the SQL, filling in the search type and histogram interval.
+async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = Sql::new(
@@ -114,42 +142,86 @@ async fn resolve_sql(
         req.query.histogram_interval = interval;
     }
 
+    Ok(sql)
+}
+
+/// Fills in the page the search returns, and returns its row cap.
+fn resolve_page(req: &mut Request, sql_limit: Option<i64>) -> Option<usize> {
     // The SQL's own LIMIT or OFFSET pages the result, so the request's page is ignored.
-    if let Some(limit) = sql.limit_clause {
+    if let Some(limit) = sql_limit {
         req.query.from = 0;
         req.query.size = limit;
     }
 
-    let default_limit = get_config().limit.query_default_limit;
-    let whole_window = input.mode == SearchMode::WholeWindow;
-    let reports_cut = input.mode == SearchMode::FoldedPartitions || sql.limit_clause.is_some();
-    let (size, row_cap) = match req.query.size {
-        n if n > 0 || n <= QUERY_WITH_NO_LIMIT => (n, None),
-        // The leader applies the default limit to a whole window and reports the cut itself.
-        n if whole_window => (n, None),
-        // One row past the default limit shows that it cut rows off.
-        _ if reports_cut && default_limit > 0 => (default_limit + 1, Some(default_limit as usize)),
-        0 if !reports_cut => (default_limit, None),
-        n => (n, None),
-    };
-    req.query.size = size;
+    if req.query.size > 0 || req.query.size <= QUERY_WITH_NO_LIMIT {
+        return None;
+    }
 
-    Ok((sql, row_cap))
+    // One row past the default limit shows that it cut rows off.
+    let default_limit = get_config().limit.query_default_limit;
+    req.query.size = default_limit + 1;
+    Some(default_limit as usize)
 }
 
 #[cfg(test)]
 mod tests {
-    use arrow_schema::{DataType, Field, Schema};
     use config::{
-        get_config,
+        QUERY_WITH_NO_LIMIT, get_config,
         meta::{
             search::{Request, Response},
             stream::StreamType,
         },
     };
 
-    use super::{ChunkFinish, resolve_sql};
-    use crate::input::{SearchInput, SearchMode};
+    use super::{
+        ChunkFinish, Error, ErrorCodes, MAX_TIMEOUT_SECS, ResolvedSearch, SearchInput,
+        leader_timeout, resolve_page,
+    };
+
+    #[tokio::test]
+    async fn a_window_near_the_i64_limits_is_refused() {
+        infra::db_init().await.unwrap();
+        for (start, end) in [
+            (i64::MIN, i64::MAX),
+            (i64::MIN, 1),
+            (1, i64::MAX),
+            (i64::MAX - 900_000_000, i64::MAX),
+            // 2026-12-01 to 2026-12-02 sent in nanoseconds
+            (1_796_083_200_000_000_000, 1_796_169_600_000_000_000),
+        ] {
+            let req = Request::new("SELECT * FROM logs", start, end);
+            let mut input = SearchInput::new("t", "org", StreamType::Logs, req);
+            let err = ResolvedSearch::resolve(&mut input).await.err();
+            let err = err.unwrap_or_else(|| panic!("{start}..{end} is searched"));
+            assert_eq!(err.http_status(), 400);
+            assert!(err.to_string().contains("out of range"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_timeout_out_of_range_is_refused_before_the_cache_is_used() {
+        let req = Request::new("SELECT * FROM logs", 1, 2).with_timeout(1 << 32);
+        let mut input = SearchInput::new("t", "org", StreamType::Logs, req);
+        let err = ResolvedSearch::resolve(&mut input).await.err().unwrap();
+        assert_eq!(err.http_status(), 400);
+        assert!(err.to_string().contains("timeout"), "{err}");
+    }
+
+    #[test]
+    fn a_timeout_is_defaulted_when_unset_and_refused_when_no_clock_holds_it() {
+        for (requested, expected) in [(i64::MIN, 600), (-1, 600), (0, 600), (30, 30)] {
+            assert_eq!(leader_timeout(requested, 600).unwrap(), expected);
+        }
+        for requested in [MAX_TIMEOUT_SECS + 1, i64::MAX] {
+            let err = leader_timeout(requested, 600).unwrap_err();
+            assert!(matches!(
+                err,
+                Error::ErrorCode(ErrorCodes::InvalidParams(_))
+            ));
+        }
+        let longest = std::time::Duration::from_secs(MAX_TIMEOUT_SECS as u64);
+        assert!(std::time::Instant::now().checked_add(longest).is_some());
+    }
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
@@ -164,38 +236,27 @@ mod tests {
         assert_eq!(res.new_start_time, Some(5));
     }
 
-    #[tokio::test]
-    async fn a_sql_limit_or_offset_replaces_the_request_page() {
-        infra::db_init().await.unwrap();
-
-        let schema = Schema::new(vec![Field::new("_timestamp", DataType::Int64, false)]);
-        let at = Some(1_700_000_000_000_000);
-        infra::schema::merge("resolve_test", "default", StreamType::Logs, &schema, at)
-            .await
-            .unwrap();
-
-        let resolve = async |page: &str, mode: SearchMode| {
-            let sql = format!(r#"SELECT * FROM "default" {page}"#);
-            let req = Request::new(sql, 1_700_000_000_000_000, 1_700_086_400_000_000)
+    #[test]
+    fn the_page_follows_the_sql_limit_and_else_the_request() {
+        let resolve = |size: i64, sql_limit: Option<i64>| {
+            let mut req = Request::new("SELECT * FROM logs", 1, 2)
                 .with_from(50)
-                .with_size(10);
-
-            let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
-            input.mode = mode;
-            let (_, row_cap) = resolve_sql(&mut input).await.unwrap();
-            (input.req.query.from, input.req.query.size, row_cap)
+                .with_size(size);
+            let row_cap = resolve_page(&mut req, sql_limit);
+            (req.query.from, req.query.size, row_cap)
         };
 
-        let default = get_config().limit.query_default_limit;
-        let capped = (0, default + 1, Some(default as usize));
-        for mode in [SearchMode::Partitions, SearchMode::FoldedPartitions] {
-            assert_eq!(resolve("", mode).await, (50, 10, None));
-            assert_eq!(resolve("LIMIT 100 OFFSET 20", mode).await, (0, 100, None));
-            assert_eq!(resolve("OFFSET 20", mode).await, capped);
-        }
+        assert_eq!(resolve(10, None), (50, 10, None));
+        assert_eq!(resolve(10, Some(100)), (0, 100, None));
 
-        // The leader caps a whole window that asks for no size.
-        let whole = resolve("OFFSET 20", SearchMode::WholeWindow).await;
-        assert_eq!(whole, (0, 0, None));
+        let default = get_config().limit.query_default_limit;
+        let cap = Some(default as usize);
+        assert_eq!(resolve(-1, None), (50, default + 1, cap));
+        assert_eq!(resolve(0, None), (50, default + 1, cap));
+        // An OFFSET alone has a limit of 0.
+        assert_eq!(resolve(10, Some(0)), (0, default + 1, cap));
+
+        let every_row = (50, QUERY_WITH_NO_LIMIT, None);
+        assert_eq!(resolve(QUERY_WITH_NO_LIMIT, None), every_row);
     }
 }

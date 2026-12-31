@@ -35,13 +35,14 @@ use super::{
     ports::{SearchAdapter, ports},
 };
 use crate::alerts::incidents::{
-    FINDING_KIND_DIMENSION, FINDING_STREAM_NAME_DIMENSION, FINDING_STREAM_TYPE_DIMENSION,
+    FINDING_ENTITY_DIMENSION, FINDING_KIND_DIMENSION, FINDING_STREAM_NAME_DIMENSION,
+    FINDING_STREAM_TYPE_DIMENSION,
 };
 
 /// Between reads while the engine has not asked the issue's providers yet.
 const POLL: Duration = Duration::from_secs(5);
 
-/// The finding's decision kind, its stream's entity id and the onset of the firing analysed.
+/// The finding's decision kind, its entity id and the onset of the firing analysed.
 type FindingKey = (String, String, i64);
 
 /// The bundle once the engine has asked, bound to `run_id`; `None` after [BUNDLE_WAIT] and the run
@@ -152,12 +153,19 @@ async fn finding_key(org: &str, incident_id: &str) -> anyhow::Result<Option<Find
     Ok(onset.map(|onset| (kind, entity, onset)))
 }
 
+/// A service finding names its entity; a stream finding's entity is its stream.
 fn finding_of(group_values: &serde_json::Value) -> Option<(String, String)> {
     let dim = |k: &str| group_values.get(k).and_then(|v| v.as_str());
     let kind = dim(FINDING_KIND_DIMENSION)?;
-    let stream_type = dim(FINDING_STREAM_TYPE_DIMENSION)?;
-    let stream_name = dim(FINDING_STREAM_NAME_DIMENSION)?;
-    Some((kind.to_string(), format!("{stream_type}/{stream_name}")))
+    let entity = match dim(FINDING_ENTITY_DIMENSION) {
+        Some(entity) => entity.to_string(),
+        None => format!(
+            "{}/{}",
+            dim(FINDING_STREAM_TYPE_DIMENSION)?,
+            dim(FINDING_STREAM_NAME_DIMENSION)?
+        ),
+    };
+    Some((kind.to_string(), entity))
 }
 
 /// The issue and its stored context once the engine has asked its providers at least once.
@@ -206,8 +214,19 @@ mod tests {
         });
         let alert = json!({"service": "checkout"});
         let no_stream = json!({FINDING_KIND_DIMENSION: "stream_silence"});
+        let service = json!({
+            FINDING_KIND_DIMENSION: "service_errors",
+            FINDING_STREAM_TYPE_DIMENSION: "traces",
+            FINDING_STREAM_NAME_DIMENSION: "default",
+            "service": "gateway",
+            FINDING_ENTITY_DIMENSION: "default/gateway@k8s:prod-eu/shop",
+        });
         let cases = [
             (finding, Some(("stream_silence", "logs/k8s-prod"))),
+            (
+                service,
+                Some(("service_errors", "default/gateway@k8s:prod-eu/shop")),
+            ),
             (alert, None),
             (no_stream, None),
         ];

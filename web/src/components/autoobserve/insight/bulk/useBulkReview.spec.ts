@@ -221,6 +221,20 @@ describe("useBulkReview — thresholds and error fields (F1, F3)", () => {
       ctx(types),
     )[0];
 
+  it("a no-data row's Usually is only its own scope's complete counted rate", () => {
+    const usually = (kind: BulkRow["kind"], rate?: number) =>
+      reviewRowsOf(
+        { kind: kind!, rows: [{ key: "k", kind, scope, usually: 900 } as BulkRow] },
+        { ...ctx(), rate: () => rate },
+      )[0].row.usually;
+    // No rate: the single-scope check, an older saved answer, or a partial count; never other traffic.
+    expect([usually("no_data", 12), usually("no_data"), usually("errors", 12)]).toEqual([
+      12,
+      null,
+      900,
+    ]);
+  });
+
   const latencyRow = {
     scope: { ...scope, stream: { type: "traces", name: "app_traces" } },
     inputs: { durationField: "duration", p95Ms: null },

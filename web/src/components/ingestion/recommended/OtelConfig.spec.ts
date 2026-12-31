@@ -91,11 +91,6 @@ describe("OtelConfig.vue", () => {
   };
 
   describe("Component Initialization", () => {
-    it("should mount successfully", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should render OTLP HTTP and gRPC sections", () => {
       wrapper = createWrapper();
 

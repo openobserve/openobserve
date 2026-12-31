@@ -78,7 +78,7 @@ export class AlertSaveQueryModePage {
     testLogger.info('Opened alert editor', { alertId });
   }
 
-  /** The list's Add opens the starter menu; "The form" row opens the blank editor. */
+  /** The list's Add opens the starter menu; "Create from scratch" row opens the blank editor. */
   async openNewAlert({ folder = 'default' } = {}) {
     await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&folder=${folder}`);
     await openNewAlertForm(this.page);

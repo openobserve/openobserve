@@ -29,6 +29,7 @@ import {
   alertListResponse,
   grantAll,
   incident,
+  incidentGrants,
   makeSecurityRouter,
   nowMicros,
   okResponse,
@@ -478,6 +479,27 @@ describe("SecurityCases", () => {
     expect(w.findComponent({ name: "SecurityCaseEscalateDialog" }).props()).toMatchObject({
       open: true,
       caseId: "inc-svc-deploy",
+    });
+  });
+
+  it("hides Escalate from an analyst who may neither open nor link an incident", async () => {
+    triageOnly();
+    incidentGrants(false, false);
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    expect(w.find('[data-test="security-cases-drawer"]').text()).toContain("svc-deploy");
+    expect(w.find('[data-test="security-cases-drawer-escalate"]').exists()).toBe(false);
+  });
+
+  it("lets an analyst with incidents update only link, not open, an incident", async () => {
+    triageOnly();
+    incidentGrants(false, true);
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    await w.find('[data-test="security-cases-drawer-escalate"]').trigger("click");
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseEscalateDialog" }).props()).toMatchObject({
+      open: true,
+      canOpenNew: false,
+      canLink: true,
     });
   });
 
@@ -1719,5 +1741,65 @@ describe("SecurityCases", () => {
       expect(w.find('[data-test="security-suppression-s1"]').text()).toContain("198.51.100.10");
       expect(w.find('[data-test="security-suppression-end-s1"]').exists()).toBe(false);
     });
+  });
+});
+
+describe("SecurityCases SOC metrics", () => {
+  const span = (median: number | null, p90: number | null, count: number) => ({
+    count,
+    median_seconds: median,
+    p90_seconds: p90,
+    mean_seconds: median,
+  });
+
+  it("shows the server's median MTTA and MTTR over 7 days with p90 in the tooltip, and a dash without cases", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(
+      okResponse({
+        window: "7d",
+        mtta: span(240, 3600, 3),
+        mttr: span(null, null, 0),
+        open: {},
+        closed: {},
+      }) as never,
+    );
+    const w = await mountView();
+    expect(securityCases.stats).toHaveBeenCalledWith("default", "7d", false);
+    const mtta = w.find('[data-test="security-cases-stat-mtta"]');
+    expect(mtta.text()).toContain("MTTA");
+    expect(mtta.text()).toContain("4 min");
+    const tips = mtta
+      .findAllComponents({ name: "OTooltip" })
+      .map((tip) => String(tip.props("content") ?? ""));
+    expect(tips.some((tip) => tip.includes("p90 1 h") && tip.includes("3 cases"))).toBe(true);
+    const mttr = w.find('[data-test="security-cases-stat-mttr"]');
+    expect(mttr.text()).toContain("—");
+  });
+
+  it("reads the metrics again on refresh, as another analyst may have closed cases", async () => {
+    vi.mocked(securityCases.stats).mockResolvedValue(
+      okResponse({ window: "7d", mtta: span(60, 60, 1), mttr: span(60, 60, 1) }) as never,
+    );
+    const w = await mountView();
+    expect(securityCases.stats).toHaveBeenCalledTimes(1);
+    await w.find('[data-test="security-cases-refresh"]').trigger("click");
+    await flushPromises();
+    expect(securityCases.stats).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks every window's stats stale after a comment, the Detections 30 days included", async () => {
+    const { queryClient } = await import("@/composables/query/queryClient");
+    const { securityCaseKeys } = await import("@/services/securityCases.queries");
+    vi.mocked(incidentsService.postComment).mockResolvedValue(okResponse({}) as never);
+    queryClient.setQueryData(securityCaseKeys.stats("default", "30d", true), { window: "30d" });
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    const calls = vi.mocked(securityCases.stats).mock.calls.length;
+    w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "timeline");
+    await flushPromises();
+    await w.find('[data-test="security-cases-drawer-comment-field"]').setValue("Looking");
+    await w.find('[data-test="security-cases-drawer-post-comment"]').trigger("click");
+    await flushPromises();
+    expect(vi.mocked(securityCases.stats).mock.calls.length).toBe(calls + 1);
+    const detections = queryClient.getQueryState(securityCaseKeys.stats("default", "30d", true));
+    expect(detections?.isInvalidated).toBe(true);
   });
 });

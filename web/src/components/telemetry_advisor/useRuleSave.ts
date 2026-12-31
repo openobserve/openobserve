@@ -74,7 +74,9 @@ export function useRuleSave() {
       analytics.track("telemetry_advisor_rule_tracked", { kind: target.kind, path });
       const message =
         path === "fleet"
-          ? t("telemetryAdvisor.rule.draftSaved")
+          ? target.kind === "aggregation"
+            ? t("telemetryAdvisor.merge.draftSaved")
+            : t("telemetryAdvisor.rule.draftSaved")
           : path === "pipeline"
             ? t("telemetryAdvisor.rule.pipelineSaved")
             : t("telemetryAdvisor.rule.tracked");

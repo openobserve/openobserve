@@ -592,5 +592,5 @@ async function focusMenu(): Promise<void> {
   (kebab.value?.$el as HTMLElement | undefined)?.focus();
 }
 
-defineExpose({ focus, focusMenu, startRename });
+defineExpose({ focus, focusMenu });
 </script>

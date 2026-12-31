@@ -160,6 +160,11 @@ export const useRolePermissionTree = (deps: TreeDeps) => {
       resource.permission.AllowGet.show = false;
       resource.permission.AllowPost.show = false;
     }
+    if (resource.resourceName === "autoobserve") {
+      // Every AutoObserve write, PUT and DELETE routes included, is checked as POST.
+      resource.permission.AllowPut.show = false;
+      resource.permission.AllowDelete.show = false;
+    }
     if (resource.resourceName === "prompt") {
       // Prompt deletion is archival and label deletion is a pointer update.
       resource.permission.AllowDelete.show = false;

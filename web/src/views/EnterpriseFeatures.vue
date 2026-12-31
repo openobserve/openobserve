@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :title="t('enterpriseFeature.featuresPageTitle')"
     icon="workspace-premium"
     data-test="enterprise-features-page"
+    scroll
   >
     <div class="flex flex-col gap-8 pt-6 pb-4">
       <div
@@ -47,7 +48,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="on-dark-primary"
             size="cta"
             data-test="enterprise-features-primary-btn"
-            class="text-theme-accent! bg-white!"
             @click="trackCta('primary', handlePrimaryButtonClick)"
           >
             {{ dialogConfig.primaryButtonText }}
@@ -97,7 +97,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div
         data-test="enterprise-features-columns"
-        class="grid grid-cols-1 gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-4"
+        class="grid grid-cols-1 gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-4 xl:@max-4xl/page:grid-cols-2"
       >
         <section v-for="column in columns" :key="column.category" class="flex flex-col gap-2">
           <div
@@ -105,14 +105,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ t(`enterpriseFeature.category.${column.category}`) }}
           </div>
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- mouse shortcut for the stretched button inside, which is a Tab stop -->
           <div
             v-for="feature in column.features"
             :key="feature.name"
             data-test="enterprise-features-item"
-            class="rounded-default hover:bg-surface-hover flex gap-3 p-3 transition-colors"
+            class="rounded-default hover:bg-surface-hover relative flex gap-3 p-3 transition-colors"
             :class="feature.link || feature.to ? 'cursor-pointer' : ''"
             @click="openFeature(feature)"
           >
+            <!-- Stretched over the row for the keyboard only; its click bubbles to the row's own handler. -->
+            <button
+              type="button"
+              class="rounded-default focus-visible:ring-accent pointer-events-none absolute inset-0 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+              :aria-label="feature.name"
+              v-if="feature.link || feature.to"
+              data-test="enterprise-features-item-open"
+            />
             <div
               class="rounded-default bg-theme-accent/10 text-theme-accent flex h-9 w-9 shrink-0 items-center justify-center"
             >
@@ -143,9 +152,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="text-text-secondary text-sm italic">
         {{ t("enterpriseFeature.docsFooter") }}
         <a
+          :href="DOCS_URL"
           class="text-theme-accent cursor-pointer not-italic hover:underline"
           data-test="enterprise-features-docs-link"
-          @click="openFeatureLink(DOCS_URL)"
+          @click.prevent="openFeatureLink(DOCS_URL)"
         >
           {{ t("enterpriseFeature.viewAllDocs") }} →
         </a>

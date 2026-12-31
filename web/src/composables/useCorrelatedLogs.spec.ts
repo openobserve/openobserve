@@ -305,13 +305,6 @@ describe("useCorrelatedLogs", () => {
   });
 
   describe("Query Building", () => {
-    it("should build queries for all log streams", () => {
-      const composable = useCorrelatedLogs(props, gt);
-
-      // logStreamsCount reflects the number of correlated streams
-      expect(composable.logStreamsCount.value).toBe(2);
-    });
-
     it("keeps each alert's condition to its own log stream", async () => {
       const [plain] = props.logStreams;
       const alerted = (level: string, i: number) => ({

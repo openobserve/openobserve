@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+const { holdGet } = require('../../playwright-tests/utils/route-hold.js');
 import { confirmDraftSignOut } from '../generalPages/draftSignOut.js';
 import {
   dateTimeButtonLocator, relative30SecondsButtonLocator, absoluteTabLocator,
@@ -134,6 +135,11 @@ export class ReportsPage {
     this.absoluteTabLocator = page.locator(absoluteTabLocator);
     this.absoluteStartTimeField = page.locator('[data-test="date-time-absolute-start-time-field"]');
     this.absoluteEndTimeField = page.locator('[data-test="date-time-absolute-end-time-field"]');
+
+    // List load-error state
+    this.reportListLoadError = page.locator('[data-test="report-list-load-error"]');
+    this.reportListLoadErrorRetry = this.reportListLoadError.locator('[data-test="o2-empty-state-action-retry"]');
+    this.reportListEmptyState = page.locator('[data-test="o2-empty-state"]').first();
   }
 
   // Returns the search-input locator preferring the inner -field variant when present
@@ -448,6 +454,23 @@ export class ReportsPage {
     await expect(this.reportRow(reportName)).toBeVisible({ timeout: 20000 });
   }
 
+  async expectListLoadError() {
+    // Retries on a 500 delay the error state, hence the long timeout.
+    await expect(this.reportListLoadError).toBeVisible({ timeout: 40000 });
+  }
+
+  async expectNoListLoadError() {
+    await expect(this.reportListLoadError).toHaveCount(0);
+  }
+
+  async retryListLoad() {
+    await this.reportListLoadErrorRetry.click();
+  }
+
+  async expectListEmptyState() {
+    await expect(this.reportListEmptyState).toBeVisible({ timeout: 20000 });
+  }
+
   async expectReportNotListed(reportName) {
     await this.reportSearchInputField.fill(reportName);
     await expect(this.reportRow(reportName)).toHaveCount(0, { timeout: 20000 });
@@ -563,6 +586,46 @@ export class ReportsPage {
     // and assert table contents via toContainText — no hasText filters.
     await this.reportListTable.waitFor({ state: 'visible', timeout: 15000 });
     await expect(this.reportListTable).toContainText('Report Updated', { timeout: 15000 });
+  }
+
+  /** Opens a saved report's edit URL with the call that loads it held; resolves once that call is parked. */
+  async openEditHoldingLoad(reportName) {
+    const org = process.env["ORGNAME"];
+    const hold = await holdGet(this.page, new RegExp(`/api/${org}/reports/${encodeURIComponent(reportName)}(\\?.*)?$`));
+    await this.page.goto(`/web/reports/create?org_identifier=${org}&name=${encodeURIComponent(reportName)}&folder=default`);
+    await hold.requested;
+    return hold;
+  }
+
+  get editFormSection() {
+    return this.page.locator('[data-test="add-report-section"]');
+  }
+
+  async expectEditFormLocked() {
+    await expect(this.editFormSection).toHaveAttribute('inert', '');
+    await expect(this.editFormSection).toHaveAttribute('aria-busy', 'true');
+    await expect(this.saveButton).toHaveAttribute('aria-busy', 'true');
+  }
+
+  async expectEditFormUnlocked() {
+    await expect(this.editFormSection).not.toHaveAttribute('inert');
+    await expect(this.editFormSection).not.toHaveAttribute('aria-busy');
+    await expect(this.saveButton).not.toHaveAttribute('aria-busy');
+  }
+
+  async expectNameLoaded(reportName) {
+    await expect(this.reportNameInputField).toHaveValue(reportName);
+  }
+
+  async setDescriptionAndSave(text) {
+    await this.descriptionInputField.fill(text);
+    await expect(this.descriptionInputField).toHaveValue(text);
+    const updated = this.page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && /\/api\/(?:v2\/)?[^/]+\/reports\/[^/]+(?:\?.*)?$/.test(r.url()),
+      { timeout: 30000 },
+    );
+    await this.saveButton.click();
+    return updated;
   }
 
   // async logedOut() {

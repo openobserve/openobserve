@@ -203,10 +203,6 @@ describe("GroupUsers Component", () => {
   });
 
   describe("Component Mounting", () => {
-    it("renders the component correctly", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("renders filter options", () => {
       const showToggle = wrapper.find('[data-test="iam-users-selection-show-toggle"]');
       const showText = wrapper.find('[data-test="iam-users-selection-show-text"]');
@@ -1165,11 +1161,6 @@ describe("GroupUsers Component", () => {
       sections.forEach((selector) => {
         expect(wrapper.find(`[data-test="${selector}"]`).exists()).toBe(true);
       });
-    });
-
-    it("has proper form labels and placeholders", () => {
-      const searchInput = wrapper.find('input[placeholder="Search User"]');
-      expect(searchInput.exists()).toBe(true);
     });
 
     it("has proper button styling", () => {

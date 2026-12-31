@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use crate::{db::nats, errors::Result};
+use crate::{
+    db::nats,
+    errors::{Error, Result},
+};
 
 pub struct Locker(LockerStore);
 
@@ -28,9 +31,11 @@ enum LockerStore {
 }
 
 impl Locker {
-    pub async fn owned_revision(&self) -> Result<u64> {
+    /// Fails with [`Error::LockLost`] once the lock is released or lost, or its lease has expired.
+    /// It asks no server, so a takeover before the expiry shows only at the next renewal.
+    pub fn check(&self) -> Result<()> {
         match &self.0 {
-            LockerStore::Nats(locker) => locker.owned_revision().await,
+            LockerStore::Nats(locker) => locker.owned_revision().map(|_| ()),
         }
     }
 
@@ -45,6 +50,47 @@ impl Locker {
         match self.0 {
             LockerStore::Nats(ref locker) => locker.lost_signal(),
         }
+    }
+}
+
+impl From<nats::Locker> for Locker {
+    fn from(locker: nats::Locker) -> Self {
+        Self(LockerStore::Nats(locker))
+    }
+}
+
+/// What [`lock`] and [`TryLock::Acquired`] return, where `None` is local mode.
+pub trait LockExt {
+    /// Runs `work`, then releases the lock. A lost lock ends it with [`Error::LockLost`], which
+    /// only drops `work`: writes it already sent and tasks it spawned can still complete.
+    fn run<T, E>(
+        &self,
+        work: impl Future<Output = Result<T, E>> + Send,
+    ) -> impl Future<Output = Result<T, E>> + Send
+    where
+        T: Send,
+        E: From<Error> + Send;
+}
+
+impl LockExt for Option<Locker> {
+    async fn run<T, E>(&self, work: impl Future<Output = Result<T, E>> + Send) -> Result<T, E>
+    where
+        T: Send,
+        E: From<Error> + Send,
+    {
+        let Some(locker) = self else {
+            return work.await;
+        };
+        let mut lost = locker.lost();
+        let result = tokio::select! {
+            biased;
+            _ = lost.wait_for(|lost| *lost) => Err(Error::LockLost(locker.key()).into()),
+            result = while_held(locker, work) => result,
+        };
+        if let Err(e) = unlock(self).await {
+            log::error!("dist_lock unlock err: {e}");
+        }
+        result
     }
 }
 
@@ -92,7 +138,7 @@ pub async fn lock(key: &str, wait_ttl: u64) -> Result<Option<Locker>> {
 
     let mut lock = nats::Locker::new(key);
     lock.lock(wait_ttl).await?;
-    Ok(Some(Locker(LockerStore::Nats(lock))))
+    Ok(Some(lock.into()))
 }
 
 /// Takes the lock without waiting, for periodic jobs that skip a pass another node is running.
@@ -103,7 +149,7 @@ pub async fn try_lock(key: &str) -> Result<TryLock> {
 
     let mut lock = nats::Locker::new(key);
     Ok(if lock.try_lock().await? {
-        TryLock::Acquired(Some(Locker(LockerStore::Nats(lock))))
+        TryLock::Acquired(Some(lock.into()))
     } else {
         TryLock::Held
     })
@@ -117,4 +163,17 @@ pub async fn unlock(locker: &Option<Locker>) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+/// Checks the lock at every resume: a node that stalled can get there before the lost signal.
+async fn while_held<T, E>(locker: &Locker, work: impl Future<Output = Result<T, E>>) -> Result<T, E>
+where
+    E: From<Error>,
+{
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(|cx| match locker.check() {
+        Ok(()) => work.as_mut().poll(cx),
+        Err(e) => std::task::Poll::Ready(Err(e.into())),
+    })
+    .await
 }

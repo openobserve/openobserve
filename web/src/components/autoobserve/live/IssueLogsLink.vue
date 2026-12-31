@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col p-4" data-test="autoobserve-issue-logs">
+  <div class="flex min-h-0 flex-1 flex-col p-4 wrap-anywhere" data-test="autoobserve-issue-logs">
     <OEmptyState
       size="block"
       illustration="logs"

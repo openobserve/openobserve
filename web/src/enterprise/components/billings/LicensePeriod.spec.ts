@@ -120,10 +120,6 @@ describe("LicensePeriod.vue", () => {
       wrapper = createWrapper(makeStore(nowPlusDays(5)));
     });
 
-    it("should mount successfully", () => {
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("should have correct component name", () => {
       expect(wrapper.vm.$options.name).toBe("LicensePeriod");
     });

@@ -37,6 +37,20 @@ pub async fn ensure_evaluator_stream_initialized(org_id: &str) -> Result<()> {
         log::warn!(
             "[EVALUATOR] Failed to initialize _evaluator stream schema for org {org_id}: {e}"
         );
+        return Ok(());
+    }
+    // Experiment lists read LLM-judge cost by run id across every day since the oldest run.
+    if let Err(e) = super::eval_stream_settings::ensure_run_lookup_settings(
+        org_id,
+        evaluator::EVALUATOR_STREAM,
+        StreamType::Traces,
+        "attributes_eval_run_id",
+    )
+    .await
+    {
+        // Released so the org's next span write retries the save.
+        INITIALIZED_ORGS.remove(org_id);
+        log::warn!("[EVALUATOR] Failed to initialize _evaluator settings for org {org_id}: {e}");
     }
 
     Ok(())

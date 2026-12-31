@@ -3231,6 +3231,7 @@ mod tests {
                 stream_name: name.to_string(),
                 stream_type: StreamType::Logs,
                 schema: arrow_schema::Schema::empty(),
+                has_fields: false,
             })
             .collect();
         let first = stream_item_tasks(

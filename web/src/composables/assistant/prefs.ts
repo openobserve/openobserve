@@ -65,7 +65,6 @@ const LOCAL_KEYS = {
   home: (k: string) => `o2.assistant.home:${k}`,
   hints: (k: string) => `o2.assistant.hints:${k}`,
   voice: (k: string) => `o2.assistant.voice:${k}`,
-  creditNotice: (k: string, threshold: number) => `o2.assistant.creditNotice:${k}:${threshold}`,
   importDismissed: (k: string) => `o2.assistant.importDismissed:${k}`,
   importSnoozed: (k: string) => `o2.assistant.importSnoozed:${k}`,
   clearOnSignOut: (userHash: string) => `o2.assistant.clearOnSignOut:${userHash}`,

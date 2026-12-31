@@ -17,7 +17,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/locales";
 import config from "@/aws-exports";
 import { gt } from "@/types/i18n";
-import type { AutoObserveCoverageRow, AutoObserveSuggestion } from "@/services/autoobserve";
+import type {
+  AutoObserveCoverage,
+  AutoObserveCoverageRow,
+  AutoObserveSuggestion,
+} from "@/services/autoobserve";
+import type { ScopeServiceRow } from "@/utils/alerts/starterScope";
+import type { ServiceScope } from "./bulk/bulkTargets";
 
 const api = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("@/composables/useStreamingSearch", () => ({
@@ -27,10 +33,13 @@ vi.mock("@/composables/useStreamingSearch", () => ({
   }),
 }));
 
-const { toRequests, toSuggestionRows } = await import("../live/liveAdapter");
-const { gapDraftScopes } = await import("./kindCopy");
+const { toCoverageSource, toRequests, toSuggestionRows } = await import("../live/liveAdapter");
+const { gapDraftScopes, gapGroupCopy, gapNoDataReview } = await import("./kindCopy");
 const { forgetMatches, probeScopes } = await import("./targets/scopeMatch");
+const { serviceFieldsOf } = await import("./bulk/bulkTargets");
 const { cantBuildKinds } = await import("./coverageCta");
+const { buildPrefill, scopeBlockOf } = await import("./bulk/useBulkReview");
+const { baselineSql } = await import("@/utils/alerts/prefill/fromAutoObserve");
 const { b64DecodeUnicode } = await import("@/utils/zincutils");
 
 const NOW_MS = Date.UTC(2026, 10, 11, 7, 0);
@@ -143,6 +152,100 @@ describe("the home cards never promise an alert that can't match its stream", ()
   it("still offers the drafts before the check answers, as before", () => {
     const rows = toSuggestionRows(gt, zone, [BATCH.gap], NOW_MS, { rows: [BATCH.row] });
     expect(rows[0].insight.cta?.action).toBe("reviewAndAddAlerts");
+  });
+});
+
+describe("a service on a shared stream is counted by its own name field", () => {
+  const NEVER = "No row in default names omp in 7 days, so an alert for it could never fire.";
+  // A week of rows in `default`, 5 an hour of them naming omp in app_name.
+  const answerByField = () =>
+    api.fetch.mockImplementation((req: any, handlers: any) => {
+      const sql = b64DecodeUnicode(req.queryReq.query.sql) ?? "";
+      const m0 = sql.includes(`"app_name" = 'omp'`) ? 5 * 168 : 0;
+      const hits = [{ n: 100_000, m0 }];
+      handlers.data(null, { type: "search_response_hits", content: { results: { hits } } });
+      handlers.complete();
+    });
+  const fields = {
+    names: ["_timestamp", "service_name", "app_name", "level"],
+    types: {},
+    firstAt: 1,
+  };
+  type Streams = Pick<ScopeServiceRow, "logs_streams" | "traces_streams">;
+  const record = (field: string, streams: Streams): ScopeServiceRow => ({
+    service_name: "omp",
+    field_name_mapping: { service: field },
+    ...streams,
+  });
+  const mapped = record("app_name", { logs_streams: ["default"] });
+
+  it.each([
+    ["its record's field", [mapped], fields, "It handles about 5 events an hour.", false],
+    ["no record", [], fields, "It handles about 0 events an hour.", true],
+    [
+      "its record for the stream, when another names it on traces",
+      [mapped, record("service_name", { traces_streams: ["default"] })],
+      fields,
+      "It handles about 5 events an hour.",
+      false,
+    ],
+    [
+      "either field of records that disagree on the stream",
+      [mapped, record("service_name", { logs_streams: ["default"] })],
+      fields,
+      "It handles about 5 events an hour.",
+      false,
+    ],
+    [
+      "a field the stream lacks",
+      [mapped],
+      { ...fields, names: ["_timestamp", "service_name"] },
+      "It handles about 0 events an hour.",
+      true,
+    ],
+  ])("filters on %s", async (_case, records, schema, rate, never) => {
+    answerByField();
+    const omp = { gap: gap("omp"), row: gapRow("omp", "default") };
+    const ctx = { rows: [omp.row], serviceFields: serviceFieldsOf(records) };
+    await probeScopes(ORG, gapDraftScopes(gt, [omp.gap], ctx), async () => schema);
+    const [card] = toRequests(gt, zone, [omp.gap], NOW_MS, ctx);
+    expect(String(card.insight.why)).toContain(rate);
+    expect(String(card.insight.next ?? "").includes(NEVER)).toBe(never);
+  });
+
+  it("offers and builds the same drafts everywhere when only its own field names the service", async () => {
+    answerByField();
+    const omp = { gap: gap("omp"), row: gapRow("omp", "default") };
+    const [other] = others(1);
+    const own = serviceFieldsOf([mapped]);
+    const ctx = { rows: [omp.row, other.row], serviceFields: own };
+    const only = { ...fields, names: SCHEMA.names.with(1, "app_name"), types: SCHEMA.types };
+    await probeScopes(ORG, gapDraftScopes(gt, [omp.gap], ctx), async () => only);
+
+    const [card] = toRequests(gt, zone, [omp.gap], NOW_MS, ctx);
+    expect(bulkRows(card.insight.cta)).toEqual(["id-omp:errors", "id-omp:no_data"]);
+    const data = { rows: ctx.rows, pass_at: null } as unknown as AutoObserveCoverage;
+    const ready = { status: "ready" as const, retry: () => {} };
+    const [drawer] = toCoverageSource(gt, data, ready, "en-US", NOW_MS, own).rows;
+    expect([...(await cantBuildKinds(ORG, drawer, async () => only))]).toEqual([]);
+
+    const review = gapNoDataReview(gt, ORG, ctx.rows, [omp.row], 10, own);
+    if (review?.target.type !== "bulk") throw new Error("expected bulk");
+    const [draft] = review.target.request.rows;
+    const scope = { ...(draft.scope as ServiceScope), schema: only.names };
+    expect(scopeBlockOf(scope, only.names)).toBeNull();
+    const errorField = { name: "level", kind: "level" as const };
+    for (const sql of [
+      buildPrefill("no_data", { ...draft, scope })?.sql,
+      baselineSql(scope, { kind: "errors", errorField }),
+    ])
+      expect(sql).toContain(`"app_name" = 'omp'`);
+
+    // The probe counted 5 rows an hour naming omp; the other service has no count, so its evidence stands.
+    const group = gapGroupCopy(gt, zone, [omp.gap, other.gap], ctx);
+    expect(String(group.why)).toContain(
+      `${5 + Number(other.gap.evidence.traffic_per_hour)} events`,
+    );
   });
 });
 

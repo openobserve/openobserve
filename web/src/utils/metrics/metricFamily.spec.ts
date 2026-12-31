@@ -61,6 +61,12 @@ const fallback = (name: string, docs = 100): MetricStream => {
   };
 };
 
+/** Fallback metadata written by the backend as the humanised stream name. */
+const humanisedFallback = (name: string, help = name.replace(/_/g, " ")): MetricStream => ({
+  ...fallback(name),
+  metrics_meta: { ...fallback(name).metrics_meta, help },
+});
+
 const names = (cards: { name: string }[]) => cards.map((c) => c.name).sort();
 
 describe("fixture 1: metadata-only histogram base + real bucket/sum/count", () => {
@@ -195,6 +201,54 @@ describe("fixture 4: base metadata missing entirely", () => {
     // `_bucket` looks back past the suffix and finds `seconds`.
     expect(bucket.unit).toBe("seconds");
     expect(bucket.help).toBe("");
+  });
+});
+
+describe("family metadata carried by the members, with no base stream", () => {
+  const member = (name: string, type: string, meta: { help?: string; unit?: string } = {}) => ({
+    ...fallback(name),
+    metrics_meta: {
+      metric_type: type,
+      metric_family_name: "lat_seconds",
+      help: meta.help ?? "",
+      unit: meta.unit ?? "",
+    },
+  });
+  const suffixes = ["_bucket", "_sum", "_count"];
+
+  it("gives every card the family's type and help, and the unit only where it fits", () => {
+    const described = { help: "Request latency.", unit: "ms" };
+    const cards = buildMetricCards(
+      suffixes.map((s) => member(`lat_seconds${s}`, "Histogram", described)),
+    );
+    expect(names(cards)).toEqual(["lat_seconds_bucket", "lat_seconds_count", "lat_seconds_sum"]);
+    for (const card of cards) {
+      expect(card.familyName).toBe("lat_seconds");
+      expect(card.familyType).toBe("histogram");
+      expect(card.help).toBe("Request latency.");
+      expect(card.declaredUnit).toBe("ms");
+    }
+    const withBase = buildMetricCards([
+      authoritative("lat_seconds", "Histogram", { ...described, docs: 0 }),
+      ...suffixes.map((s) => fallback(`lat_seconds${s}`)),
+    ]);
+    expect(cards).toEqual(withBase);
+  });
+
+  it("reads the type of a family that declares neither help nor unit", () => {
+    const [card] = buildMetricCards([member("lat_seconds_bucket", "ExponentialHistogram")]);
+    expect(card.cardKind).toBe(CARD_KIND.EXP_HISTOGRAM_FALLBACK);
+  });
+
+  it("prefers a base stream's own metadata", () => {
+    const { families } = buildMetricFamilies([
+      authoritative("lat_seconds", "Gauge", { help: "Its own help." }),
+      member("lat_seconds_count", "Summary", { help: "Another help." }),
+    ]);
+    expect(families.get("lat_seconds")).toMatchObject({
+      familyType: "gauge",
+      help: "Its own help.",
+    });
   });
 });
 
@@ -439,5 +493,60 @@ describe("the family model is cached per stream list, never across lists", () =>
     expect(buildMetricCardFor(full, "http_duration_seconds_sum")?.cardKind).toBe(
       CARD_KIND.MEAN_PAIR,
     );
+  });
+});
+
+describe("humanised-name fallback help", () => {
+  const name = "traces_service_graph_request_total";
+
+  it("treats help equal to the name with underscores as spaces as no help", () => {
+    expect(buildMetricCardFor([humanisedFallback(name)], name)?.help).toBe("");
+    const [card] = buildMetricCards([humanisedFallback(name)]);
+    expect(card.help).toBe("");
+  });
+
+  it("ignores case and surrounding whitespace when comparing", () => {
+    for (const help of [
+      "Traces Service Graph Request Total",
+      "  TRACES SERVICE GRAPH REQUEST TOTAL ",
+    ]) {
+      const [card] = buildMetricCards([humanisedFallback(name, help)]);
+      expect(card.help).toBe("");
+    }
+  });
+
+  it("keeps humanised-help streams in their own families, as before", () => {
+    const streams = [humanisedFallback("api_requests"), humanisedFallback("api_requests_total")];
+    const cards = buildMetricCards(streams);
+    expect(cards.map((c) => [c.name, c.familyName, c.help]).sort()).toEqual([
+      ["api_requests", "api_requests", ""],
+      ["api_requests_total", "api_requests_total", ""],
+    ]);
+  });
+
+  it("hides the humanised help of the stream that carries a real unit for the whole family", () => {
+    const base = authoritative("lat_seconds", "Histogram", {
+      help: "lat seconds",
+      unit: "s",
+      docs: 0,
+    });
+    const cards = buildMetricCards([base, fallback("lat_seconds_bucket")]);
+    expect(cards.map((c) => c.help)).toEqual([""]);
+  });
+
+  it("hides inherited help that repeats a derived card's own name", () => {
+    const base = authoritative("lat_seconds", "Histogram", {
+      help: "lat_seconds_bucket",
+      unit: "s",
+      docs: 0,
+    });
+    const cards = buildMetricCards([base, fallback("lat_seconds_bucket")]);
+    expect(cards.map((c) => c.help)).toEqual([""]);
+  });
+
+  it("still shows real help text, and still hides the exact-name fallback", () => {
+    const real = authoritative(name, "Counter", { help: "Requests seen by the service graph." });
+    expect(buildMetricCards([real])[0].help).toBe("Requests seen by the service graph.");
+    expect(buildMetricCards([fallback(name)])[0].help).toBe("");
   });
 });

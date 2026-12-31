@@ -155,7 +155,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span
                 v-for="(cell, i) in sampleTimeline(idx)"
                 :key="i"
-                class="rounded-default h-8 min-w-0.5 flex-1"
+                class="rounded-default h-8 min-w-0.5 flex-1 @max-4xl/page:min-w-0"
                 :class="cell"
               />
             </div>

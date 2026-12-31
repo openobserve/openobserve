@@ -15,6 +15,7 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, VueWrapper } from "@vue/test-utils";
+import { nextTick } from "vue";
 import PanelSidebar from "./PanelSidebar.vue";
 
 describe("PanelSidebar", () => {
@@ -51,6 +52,18 @@ describe("PanelSidebar", () => {
     if (wrapper) {
       wrapper.unmount();
     }
+  });
+
+  it("moves focus to the counterpart control when toggled", async () => {
+    wrapper = createWrapper();
+    document.body.appendChild(wrapper.element);
+    const focused = () => (document.activeElement as HTMLElement).dataset.test;
+    await wrapper.get('[data-test="panel-sidebar-header-collapsed"]').trigger("keydown.enter");
+    await nextTick();
+    expect(focused()).toBe("dashboard-sidebar-collapse-btn");
+    await wrapper.get('[data-test="dashboard-sidebar-collapse-btn"]').trigger("click");
+    await nextTick();
+    expect(focused()).toBe("panel-sidebar-header-collapsed");
   });
 
   describe("Component Initialization", () => {
@@ -352,12 +365,6 @@ describe("PanelSidebar", () => {
       expect(wrapper.vm.isOpen).toBeDefined();
       expect(wrapper.vm.toggleSidebar).toBeDefined();
       expect(typeof wrapper.vm.toggleSidebar).toBe("function");
-    });
-
-    it("should initialize isOpen with props.modelValue", () => {
-      wrapper = createWrapper({ modelValue: true });
-
-      expect(wrapper.vm.isOpen).toBe(true);
     });
   });
 

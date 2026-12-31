@@ -206,6 +206,8 @@ export interface AttachPlan {
   pipeline_name: string;
   /** The nodes the pack's function will feed. */
   feeds: string[];
+  /** Stream columns the pack writes over; a different value of the stream's own moves to `moves_to`. */
+  overwrites?: { column: string; moves_to: string }[];
 }
 
 export interface AttachResult {

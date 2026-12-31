@@ -101,5 +101,5 @@ export function useLargeStreamGate(org: () => string, threshold: () => number) {
     return bytes !== null && bytes >= threshold() ? bytes : null;
   };
 
-  return { heldBytes, runAnyway, ranAnyway };
+  return { heldBytes, runAnyway };
 }

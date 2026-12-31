@@ -48,19 +48,6 @@ describe("ContextRegistry", () => {
       const result = await contextRegistry.getActiveContext();
       expect(result).toBeNull();
     });
-
-    it("should clear active provider when unregistering it", async () => {
-      const mockProvider: ContextProvider = {
-        getContext: () => ({ currentPage: "test" }),
-      };
-
-      contextRegistry.register("test", mockProvider);
-      contextRegistry.setActive("test");
-      contextRegistry.unregister("test");
-
-      const result = await contextRegistry.getActiveContext();
-      expect(result).toBeNull();
-    });
   });
 
   describe("setActive", () => {

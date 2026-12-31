@@ -77,6 +77,26 @@ describe("convertPromQLData gauge values", () => {
   });
 });
 
+describe("convertPromQLData gauge with a query that has no result", () => {
+  const twoHosts = () => ({
+    resultType: "vector",
+    result: [
+      { metric: { host: "web" }, value: [1_700_000_000, "75"] },
+      { metric: { host: "db" }, value: [1_700_000_000, "25"] },
+    ],
+  });
+
+  it("draws the other query's dials when the first query failed", async () => {
+    const gauges = await gaugesOf([undefined, twoHosts()]);
+    expect(gauges.map((g: any) => g.data[0].value)).toEqual([75, 25]);
+  });
+
+  it("skips a slot that holds no PromQL result, such as rows left from SQL", async () => {
+    const gauges = await gaugesOf([[{ x_axis_1: "a", y_axis_1: 1 }], twoHosts()]);
+    expect(gauges.map((g: any) => g.data[0].value)).toEqual([75, 25]);
+  });
+});
+
 describe("convertPromQLData gauge range", () => {
   it("keeps the fixed range when range_mode is unset", async () => {
     const [gauge] = await gaugesOf([matrix(["5000"])]);
@@ -182,7 +202,8 @@ describe("convertPromQLData gauge display", () => {
       offsetWidth: 800,
       offsetHeight: 600,
     });
-    expect([small.detail.fontSize, small.title.fontSize]).toEqual([12, 10]);
+    // "5.00" is a little wider than a 60px ring at 12px, so it shrinks instead of being cut.
+    expect([small.detail.fontSize, small.title.fontSize]).toEqual([11, 10]);
     expect(large.detail.fontSize).toBeGreaterThan(40);
     expect(large.title.fontSize).toBeGreaterThan(10);
   });

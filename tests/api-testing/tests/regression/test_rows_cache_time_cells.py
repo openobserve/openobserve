@@ -122,17 +122,14 @@ def _rows(server: _Server, window: tuple[int, int], size: int, use_cache: bool) 
 
 def test_rows_from_cached_cells_equal_the_uncached_rows(server: _Server):
     """openobserve#17655: time-ordered rows now come from cached time cells, and must match a fresh search."""
-    # A cell is cached only once older than the ingest window, so rows are seeded under 48 h and read under 1 h.
-    server.start(ZO_INGEST_ALLOWED_UPTO="48")
+    # The rows are inside the 5 h ingest window: only ZO_CACHE_DELAY_SECS decides when a cell is cached.
+    server.start(ZO_INGEST_ALLOWED_UPTO="5", ZO_MAX_FILE_RETENTION_TIME="10", ZO_FILE_PUSH_INTERVAL="2")
     seed_start = (int(time.time()) * 1_000_000 - 3 * HOUR) // MINUTE * MINUTE
     rows = [{"_timestamp": seed_start + k * MINUTE // 2, "k": k} for k in range(ROWS)]
     resp = server.post(f"{STREAM}/_json", json=rows)
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"][0]["successful"] == ROWS, resp.text
-    server.stop()
 
-    # A 1 h ingest window lets every cell that ended over an hour ago be cached; files leave the WAL quickly.
-    server.start(ZO_INGEST_ALLOWED_UPTO="1", ZO_MAX_FILE_RETENTION_TIME="10", ZO_FILE_PUSH_INTERVAL="2")
     now = int(time.time()) * 1_000_000
     window = (seed_start + 10 * MINUTE, now - 75 * MINUTE)
 

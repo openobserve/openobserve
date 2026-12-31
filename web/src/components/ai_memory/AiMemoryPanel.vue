@@ -15,91 +15,100 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OPopover
+  <div
     v-if="available"
-    v-model:open="open"
-    :anchor="anchor ?? undefined"
-    side="bottom"
-    align="end"
-    :aria-label="t('aiMemory.header')"
-    content-class="w-[min(26rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-x-hidden overflow-y-auto p-4"
-    @open-auto-focus="focusBody"
-    @close-auto-focus="(event) => emit('close-auto-focus', event)"
+    :class="row ? 'border-border-subtle shrink-0 border-t p-2' : 'contents'"
+    data-test="ai-memory-panel-entry"
   >
-    <template v-if="anchor === undefined" #trigger>
-      <OButton
-        :variant="triggerVariant"
-        :size="triggerSize"
-        data-test="ai-memory-panel-btn"
-        class="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-        :aria-label="t('aiMemory.header')"
-      >
-        <OIcon name="psychology" size="sm" />
-        <OTooltip :content="t('aiMemory.header')" />
-      </OButton>
-    </template>
-    <div
-      ref="body"
-      tabindex="-1"
-      class="flex min-w-0 flex-col gap-4 outline-none"
-      data-test="ai-memory-panel"
+    <OPopover
+      v-model:open="open"
+      :side="row ? 'top' : 'bottom'"
+      :align="row ? 'start' : 'end'"
+      :aria-label="t('aiMemory.header')"
+      content-class="w-[min(26rem,calc(100vw-1.5rem))] max-h-[70vh] overflow-x-hidden overflow-y-auto p-4"
+      @open-auto-focus="focusBody"
     >
-      <AiMemoryEditor :target="{ scope: 'user' }" :title="t('aiMemory.yourNotes')" compact />
-      <OSeparator />
-      <AiMemoryEditor :target="{ scope: 'org' }" :title="t('aiMemory.orgMemory')" readonly compact>
-        <template v-if="isAdmin" #actions>
-          <OButton
-            variant="ghost"
-            size="icon-xs-sq"
-            icon-left="open-in-new"
-            :aria-label="t('aiMemory.editInSettings')"
-            data-test="ai-memory-panel-link"
-            @click="openPage"
-          >
-            <OTooltip :content="t('aiMemory.editInSettings')" side="bottom" />
-          </OButton>
-        </template>
-      </AiMemoryEditor>
-    </div>
-  </OPopover>
+      <template #trigger>
+        <OButton
+          v-if="row"
+          variant="ghost"
+          size="sm"
+          block
+          :icon-left="assistantGlyph.memory"
+          class="justify-start! ps-3! pe-2! pointer-coarse:min-h-11"
+          data-test="ai-memory-panel-btn"
+        >
+          {{ t("aiMemory.header") }}
+        </OButton>
+        <AssistantIconButton
+          v-else
+          :label="t('aiMemory.header')"
+          :icon="assistantGlyph.memory"
+          data-test="ai-memory-panel-btn"
+        />
+      </template>
+      <div
+        ref="body"
+        tabindex="-1"
+        class="flex min-w-0 flex-col gap-4 outline-none"
+        data-test="ai-memory-panel"
+      >
+        <AiMemoryEditor :target="{ scope: 'user' }" :title="t('aiMemory.yourNotes')" compact />
+        <OSeparator />
+        <AiMemoryEditor
+          :target="{ scope: 'org' }"
+          :title="t('aiMemory.orgMemory')"
+          readonly
+          compact
+        >
+          <template v-if="isAdmin" #actions>
+            <OButton
+              variant="ghost"
+              size="icon-xs-sq"
+              icon-left="open-in-new"
+              :aria-label="t('aiMemory.editInSettings')"
+              data-test="ai-memory-panel-link"
+              @click="openPage"
+            >
+              <OTooltip :content="t('aiMemory.editInSettings')" side="bottom" />
+            </OButton>
+          </template>
+        </AiMemoryEditor>
+      </div>
+    </OPopover>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed, getCurrentInstance, ref } from "vue";
 import { useStore } from "vuex";
+import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
+import { useAssistantCapability } from "@/composables/assistant";
 import { aiToolsetsState } from "@/utils/enterpriseFeatures";
 import { isOrgAdmin } from "@/utils/orgAdmin";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import { useI18nTyped } from "@/types/i18n";
 import AiMemoryEditor from "./AiMemoryEditor.vue";
 
-withDefaults(
-  defineProps<{
-    triggerVariant?: "ghost" | "ghost-muted";
-    triggerSize?: "icon" | "icon-sm" | "icon-xs-sq";
-    /** Opens against this element instead of drawing its own trigger; null while it mounts. */
-    anchor?: Element | null;
-  }>(),
-  { triggerVariant: "ghost", triggerSize: "icon-sm", anchor: undefined },
-);
-
-const open = defineModel<boolean>("open", { default: false });
-
-const emit = defineEmits<{
-  /** The popover is unmounting; a host that opened it from a menu hands focus back there. */
-  (e: "close-auto-focus", event: Event): void;
+defineProps<{
+  /** A labelled row pinned under the Chats rail, instead of the header's icon button. */
+  row?: boolean;
 }>();
 
 const { t } = useI18nTyped();
+const open = ref(false);
 const body = ref<HTMLElement | null>(null);
 const store = useStore();
+const capability = useAssistantCapability();
 const org = computed(() => store.state.selectedOrganization?.identifier);
 // Memory and its settings page ship with toolsets: the same edition gate and `ai_toolsets` license.
-const available = computed(() => aiToolsetsState(store.state.zoConfig) === "enabled");
+const available = computed(
+  () => capability.value.canChat !== "no" && aiToolsetsState(store.state.zoConfig) === "enabled",
+);
 // The settings page is admin only; members keep their own notes and read org memory here.
 const isAdmin = computed(() => isOrgAdmin(store.state));
 const router = getCurrentInstance()?.proxy?.$router;

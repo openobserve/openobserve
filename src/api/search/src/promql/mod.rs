@@ -34,6 +34,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, metrics};
 use promql_parser::parser;
 use promql_service as core_promql;
+use tracing::Instrument;
 #[cfg(feature = "enterprise")]
 use {
     config::meta::stream::StreamType,
@@ -90,29 +91,6 @@ impl MetricGrants {
 
     fn retain_names(&self, names: &mut Vec<String>) {
         names.retain(|name| self.allows(name));
-    }
-
-    /// Applies `limit` after filtering, keeping the alphabetically first metrics as listing does.
-    fn retain_keys<V>(&self, map: &mut hashbrown::HashMap<String, V>, limit: Option<usize>) {
-        map.retain(|name, _| self.allows(name));
-        if let Some(limit) = limit
-            && map.len() > limit
-        {
-            let mut names = map.keys().cloned().collect::<Vec<_>>();
-            names.sort();
-            for name in names.into_iter().skip(limit) {
-                map.remove(&name);
-            }
-        }
-    }
-
-    /// A limit applied before filtering would cut permitted metrics; `0` stays so the read is
-    /// skipped.
-    fn take_limit(&self, limit: &mut Option<usize>) -> Option<usize> {
-        match self {
-            Self::Only(_) if *limit != Some(0) => limit.take(),
-            _ => None,
-        }
     }
 }
 
@@ -356,7 +334,9 @@ async fn query(
         search_event_context: Some(req.search_event_context),
     };
 
-    search(&trace_id, org_id, req, user_email, timeout).await
+    search(&trace_id, org_id, req, user_email, timeout)
+        .instrument(http_span)
+        .await
 }
 
 /// prometheus range queries
@@ -740,9 +720,13 @@ async fn query_range(
         && use_streaming
         && !query_exemplars
     {
-        search_streaming(&trace_id, org_id, search_req, user_email, timeout).await
+        search_streaming(&trace_id, org_id, search_req, user_email, timeout)
+            .instrument(http_span)
+            .await
     } else {
-        search(&trace_id, org_id, search_req, user_email, timeout).await
+        search(&trace_id, org_id, search_req, user_email, timeout)
+            .instrument(http_span)
+            .await
     }
 }
 
@@ -804,39 +788,45 @@ pub async fn metadata(
     Headers(_user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    let mut req = req;
-    #[cfg(feature = "enterprise")]
-    let grants = match req.metric.clone() {
+    let grants = match &req.metric {
         Some(metric) => {
-            if let Some(res) =
-                check_metric_permissions(&org_id, &_user_email.user_id, [metric]).await
-            {
-                return res;
+            // each suffixed stream has the histogram's metadata, so a grant on any one is enough
+            let mut grants = Err(MetaHttpResponse::forbidden("Unauthorized Access"));
+            for stream in metrics::prom::metadata_streams(&org_id, metric).await {
+                let id = config::utils::str::into_ofga_supported_format(&stream);
+                let Some(res) =
+                    check_metric_permissions(&org_id, &_user_email.user_id, [stream]).await
+                else {
+                    grants = Ok(MetricGrants::Only(HashSet::from([id])));
+                    break;
+                };
+                // an authorization outage is not a refusal, so another stream must not mask it
+                let refused = res.status() == StatusCode::FORBIDDEN;
+                grants = Err(res);
+                if !refused {
+                    break;
+                }
             }
-            MetricGrants::All
+            grants
         }
-        None => match metric_grants(&org_id, &_user_email.user_id).await {
-            Ok(grants) => grants,
-            Err(res) => return res,
-        },
+        None => metric_grants(&org_id, &_user_email.user_id).await,
     };
     #[cfg(feature = "enterprise")]
-    let limit = grants.take_limit(&mut req.limit);
+    let grants = match grants {
+        Ok(grants) => grants,
+        Err(res) => return res,
+    };
+    #[cfg(feature = "enterprise")]
+    let readable = |stream: &str| grants.allows(stream);
+    #[cfg(not(feature = "enterprise"))]
+    let readable = |_: &str| true;
 
-    match metrics::prom::get_metadata(&org_id, req).await {
-        Ok(resp) => {
-            #[cfg(feature = "enterprise")]
-            let resp = {
-                let mut resp = resp;
-                grants.retain_keys(&mut resp, limit);
-                resp
-            };
-            (
-                StatusCode::OK,
-                axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
-            )
-                .into_response()
-        }
+    match metrics::prom::get_metadata(&org_id, req, readable).await {
+        Ok(resp) => (
+            StatusCode::OK,
+            axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
+        )
+            .into_response(),
         Err(err) => {
             log::error!("get_metadata failed: {err}");
             (
@@ -1802,7 +1792,7 @@ async fn search_streaming(
     let org_id = org_id.to_string();
     let user_email = user_email.to_string();
     let req_step = req.step;
-    tokio::spawn(async move {
+    let search_task = async move {
         // Send metadata first before any responses
         let promql_metadata = StreamResponses::PromqlMetadata {
             step: req_step,
@@ -1889,7 +1879,8 @@ async fn search_streaming(
                 "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending done event to client",
             );
         }
-    });
+    };
+    tokio::spawn(search_task.instrument(tracing::Span::current()));
 
     // Return streaming response
     let trace_id = trace_id.to_string();
@@ -2181,6 +2172,90 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
+    async fn a_grant_on_any_member_reads_the_family_metadata() {
+        use openobserve_core::authz::{TypedStream, list::UnavailableReason};
+
+        infra::db::create_table().await.unwrap();
+        let org = "promql_authz_family_org";
+        let blob =
+            r#"{"metric_type":"Histogram","metric_family_name":"lat","help":"h","unit":"ms"}"#;
+        for member in ["lat_bucket", "lat_count", "lat_sum"] {
+            let schema = arrow_schema::Schema::empty().with_metadata([(
+                config::meta::promql::METADATA_LABEL.to_string(),
+                blob.to_string(),
+            )]);
+            infra::schema::STREAM_SCHEMAS_LATEST.write().await.insert(
+                format!("{org}/metrics/{member}"),
+                infra::schema::SchemaCache::new(schema),
+            );
+        }
+        let fake = openobserve_core::authz::fake_checker();
+        for (user, granted, outage, status) in [
+            ("member@authz-family.test", "lat_count", false, 200),
+            ("plain@authz-family.test", "lat", false, 403),
+            ("outage@authz-family.test", "lat_count", true, 503),
+        ] {
+            common::infra::config::USERS.insert(
+                user.to_string(),
+                infra::table::users::UserRecord {
+                    email: user.to_string(),
+                    first_name: String::new(),
+                    last_name: String::new(),
+                    password: String::new(),
+                    salt: String::new(),
+                    is_root: false,
+                    password_ext: None,
+                    user_type: config::meta::user::UserType::Internal,
+                    created_at: 0,
+                    updated_at: 0,
+                    must_reset_password: false,
+                    password_reset_reason: None,
+                    flagged_at: None,
+                    password_updated_at: None,
+                },
+            );
+            common::infra::config::ORG_USERS.insert(
+                format!("{org}/{user}"),
+                infra::table::org_users::OrgUserRecord {
+                    role: config::meta::user::UserRole::User,
+                    token: String::new(),
+                    rum_token: None,
+                    org_id: org.to_string(),
+                    email: user.to_string(),
+                    created_at: 0,
+                    allow_static_token: true,
+                },
+            );
+            let stream = TypedStream {
+                org_id: org.to_string(),
+                stream_type: StreamType::Metrics,
+                name: granted.to_string(),
+            };
+            fake.grant_read(user, &stream);
+            if outage {
+                fake.fail_every_call(user, UnavailableReason::Timeout);
+            }
+            let request = config::meta::promql::RequestMetadata {
+                metric: Some("lat".to_string()),
+                limit: None,
+            };
+            let email = UserEmail {
+                user_id: user.to_string(),
+            };
+            let resp = metadata(Path(org.to_string()), Query(request), Headers(email)).await;
+            assert_eq!(resp.status().as_u16(), status, "{user}");
+            if status == 200 {
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["data"]["lat"][0]["type"], "histogram", "{body}");
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
     async fn a_metric_denial_decides_the_query_in_either_completion_order() {
         let outage = (false, Some(unavailable::UnavailableReason::Timeout));
         let denied = (false, None);
@@ -2397,43 +2472,6 @@ mod tests {
         let mut names = objects(&["a", "b", "c"]);
         MetricGrants::All.retain_names(&mut names);
         assert_eq!(names, ["a", "b", "c"]);
-    }
-
-    #[test]
-    fn metadata_limit_counts_only_permitted_metrics_in_name_order() {
-        let grants = MetricGrants::from_objects(
-            "default",
-            "metrics",
-            &objects(&["metrics:d", "metrics:b", "metrics:c"]),
-        );
-        let mut map: hashbrown::HashMap<String, ()> =
-            ["a", "b", "c", "d"].map(|k| (k.to_string(), ())).into();
-        grants.retain_keys(&mut map, Some(2));
-        let mut keys = map.into_keys().collect::<Vec<_>>();
-        keys.sort();
-        assert_eq!(keys, ["b", "c"]);
-
-        let mut map: hashbrown::HashMap<String, ()> =
-            ["a", "b"].map(|k| (k.to_string(), ())).into();
-        MetricGrants::All.retain_keys(&mut map, None);
-        assert_eq!(map.len(), 2);
-    }
-
-    #[test]
-    fn metadata_limit_moves_after_the_filter_except_zero() {
-        let only = MetricGrants::from_objects("default", "metrics", &objects(&["metrics:b"]));
-
-        let mut limit = Some(2);
-        assert_eq!(only.take_limit(&mut limit), Some(2));
-        assert_eq!(limit, None);
-
-        let mut limit = Some(0);
-        assert_eq!(only.take_limit(&mut limit), None);
-        assert_eq!(limit, Some(0));
-
-        let mut limit = Some(2);
-        assert_eq!(MetricGrants::All.take_limit(&mut limit), None);
-        assert_eq!(limit, Some(2));
     }
 
     async fn parse_tree_response(query: &str) -> (StatusCode, serde_json::Value) {

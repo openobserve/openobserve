@@ -31,7 +31,10 @@ use config::{
         SERVICE_SIGNALS_SCAN_RECORDS, SERVICE_SIGNALS_SEARCHES, SERVICE_SIGNALS_STEP_SECONDS,
         SERVICE_SIGNALS_STEPS, SERVICE_SIGNALS_WINDOW_FAILURES,
     },
-    utils::time::{SECOND_MICRO_SECS, now_micros},
+    utils::time::{DAY_MICRO_SECS, SECOND_MICRO_SECS, now_micros},
+};
+use db::service_signals::{
+    OFFSET_KEY, RESYNC_KEY, compare_set_offset, get_offset, get_offset_primary,
 };
 use futures::StreamExt;
 use infra::dist_lock;
@@ -81,8 +84,6 @@ const BACKOFF_MINUTES: [i64; 5] = [1, 2, 4, 8, 16];
 static DIRTY: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new(Default::default);
 // Each skipped org's last logged reason, so info logs only orgs whose reason changed.
 static SKIPPED: LazyLock<Mutex<BTreeMap<String, &'static str>>> = LazyLock::new(Default::default);
-// The live owner a skipped tick last logged, so a long skip logs once.
-static SKIP_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
 // Trace streams logged as lacking span columns, logged again only after they had them.
 static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
@@ -90,27 +91,10 @@ static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
 static FAILURES: LazyLock<Mutex<HashMap<String, Failure>>> = LazyLock::new(Default::default);
 
 #[derive(Default)]
-pub struct WindowOutput {
-    pub signals: Vec<SignalRow>,
-    pub detail: Vec<SignalRow>,
-    pub pods: Vec<PodRow>,
-}
-
-pub(super) struct Ownership<'a> {
-    lock: Option<&'a dist_lock::Locker>,
-    lost: tokio::sync::watch::Receiver<bool>,
-    pub(super) generation: i64,
-    written_at: i64,
-}
-
-impl Ownership<'_> {
-    pub(super) async fn check(&self) -> Result<(), anyhow::Error> {
-        ensure_owned(&self.lost)?;
-        if let Some(lock) = self.lock {
-            lock.owned_revision().await?;
-        }
-        Ok(())
-    }
+struct WindowOutput {
+    signals: Vec<SignalRow>,
+    detail: Vec<SignalRow>,
+    pods: Vec<PodRow>,
 }
 
 /// One org's share of a tick: the window ends it may process, oldest first.
@@ -147,7 +131,7 @@ pub(super) enum SignalStep {
     RollupTraces,
     RollupRum,
     DetectRead,
-    /// Detection's metadata DB reads and writes: epoch, ownership check, first seen, table writes.
+    /// Detection's metadata DB reads and writes: epoch, first seen, table writes.
     DetectMeta,
     DetectMap,
     VerdictRead,
@@ -252,68 +236,37 @@ pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future
     out
 }
 
+/// The node named in the cursor runs every org; the others skip while that node is alive.
 pub async fn process_service_signals() -> Result<(), anyhow::Error> {
-    process_tick_at(now_micros()).await
-}
-
-pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
-    let lock = dist_lock::lock(db::service_signals::OFFSET_KEY, 0).await?;
-    let (_local_guard, local_lost) = tokio::sync::watch::channel(false);
-    let lost = lock.as_ref().map_or(local_lost, dist_lock::Locker::lost);
-    let claim = lost.clone();
-    let result = async {
-        let ownership = Ownership {
-            written_at: now_micros(),
-            lock: lock.as_ref(),
-            lost: lost.clone(),
-            generation: match &lock {
-                Some(lock) => i64::try_from(lock.owned_revision().await?)?,
-                None => now_micros(),
-            },
-        };
-        ownership.check().await?;
-        infra::table::service_name_aliases::put_learned_batch(
-            infra::db::get_orm_client_rw().await,
-            &config::get_cluster_name(),
-            ownership.generation,
-            &[],
-        )
-        .await?;
-        while_owned(lost, tick_locked(now, &ownership)).await
-    }
-    .await;
-    // Another node now writes the windows, so this disk's state is stale from here on.
-    if *claim.borrow() {
+    let Some((offset, owner)) = claim_offset(OFFSET_KEY).await? else {
+        forget_state();
         super::snapshot::forget(|_| false);
-        FAILURES.lock().expect("service signals failures").clear();
+        return Ok(());
+    };
+    // Another node may have written windows since this node kept any state.
+    if owner != LOCAL_NODE.uuid {
+        forget_state();
+        let restored = super::snapshot::restore_all(&owner).await;
+        log::info!("[ServiceSignals] claimed from {owner:?}; {restored} org snapshots restored");
     }
-    let unlock = dist_lock::unlock(&lock).await;
-    result?;
-    unlock?;
-    Ok(())
+    run_tick(now_micros(), offset).await
 }
 
-pub async fn process_org_window(
-    org: &str,
-    streams: &[(String, StreamType)],
-    start: i64,
-    end: i64,
-) -> Result<WindowOutput, anyhow::Error> {
-    let (_guard, lost) = tokio::sync::watch::channel(false);
-    let ownership = Ownership {
-        written_at: now_micros(),
-        lock: None,
-        lost,
-        generation: now_micros(),
+/// Repeats the identity rows to the other regions once a day, to repair a lost publication.
+pub async fn resync_identity() -> Result<(), anyhow::Error> {
+    if !get_o2_config().super_cluster.enabled || config::get_config().common.local_mode {
+        return Ok(());
+    }
+    let Some((last, _)) = claim_offset(RESYNC_KEY).await? else {
+        return Ok(());
     };
-    let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
-    per_window(measured(
-        SignalStep::VerdictEval,
-        super::verdicts::evaluate(org, &ring, None, &ownership),
-    ))
-    .await?;
-    super::verdicts::emit_pending(org, &ring, &ownership).await?;
-    Ok(out)
+    let now = now_micros();
+    if now - last < DAY_MICRO_SECS {
+        return Ok(());
+    }
+    db::service_identity_resync::run(now).await?;
+    let me = LOCAL_NODE.uuid.as_str();
+    compare_set_offset(RESYNC_KEY, (last, me.into()), now, me).await
 }
 
 pub(super) async fn query(
@@ -361,17 +314,51 @@ pub(super) async fn query(
     collect_pages(page_size, |from| fetch(ordered.clone(), from)).await
 }
 
-async fn process_org_window_owned(
+/// The cursor and the node that held it before, or `None` while another live node holds it.
+async fn claim_offset(key: &str) -> Result<Option<(i64, String)>, anyhow::Error> {
+    let (offset, owner) = get_offset(key).await?;
+    match claim_decision(&owner, &LOCAL_NODE.uuid, node_alive(&owner).await) {
+        ClaimDecision::Skip => Ok(None),
+        ClaimDecision::Owned => Ok(Some((offset, owner))),
+        ClaimDecision::Claim => {
+            let locker = dist_lock::lock(key, 0).await?;
+            let claimed = claim_locked(key).await;
+            if let Err(error) = dist_lock::unlock(&locker).await {
+                log::warn!("[ServiceSignals] claim unlock failed: {error}");
+            }
+            claimed
+        }
+    }
+}
+
+/// Decides again on a read under the lock, as another node may have claimed meanwhile.
+async fn claim_locked(key: &str) -> Result<Option<(i64, String)>, anyhow::Error> {
+    let (offset, owner) = get_offset_primary(key).await?;
+    let decision = claim_decision(&owner, &LOCAL_NODE.uuid, node_alive(&owner).await);
+    if decision == ClaimDecision::Skip {
+        return Ok(None);
+    }
+    compare_set_offset(key, (offset, owner.clone()), offset, &LOCAL_NODE.uuid).await?;
+    Ok(Some((offset, owner)))
+}
+
+fn forget_state() {
+    super::deploys::forget_history(|_| false);
+    super::deploys::forget_rings(|_| false);
+    super::writer::forget(|_| false);
+    FAILURES.lock().expect("service signals failures").clear();
+    DIRTY.lock().expect("service signals dirty scopes").clear();
+}
+
+async fn process_org_window(
     org: &str,
     streams: &[(String, StreamType)],
     start: i64,
     end: i64,
-    ownership: &Ownership<'_>,
-) -> anyhow::Result<(WindowOutput, Ring)> {
+) -> anyhow::Result<Ring> {
     QUERY_COUNT
         .scope(Cell::new(0), async {
-            let result =
-                per_window(process_org_window_body(org, streams, start, end, ownership)).await;
+            let result = per_window(process_org_window_body(org, streams, start, end)).await;
             log::info!(
                 "[ServiceSignals] org={org} window_end={end} queries={}",
                 QUERY_COUNT.with(Cell::get)
@@ -386,9 +373,8 @@ async fn process_org_window_body(
     streams: &[(String, StreamType)],
     start: i64,
     end: i64,
-    ownership: &Ownership<'_>,
-) -> Result<(WindowOutput, Ring), anyhow::Error> {
-    ownership.check().await?;
+) -> anyhow::Result<Ring> {
+    let written_at = now_micros();
     let identity = db::service_identity::get_cached_overrides(org).await;
     let mut out = WindowOutput::default();
     for (stream, kind) in streams {
@@ -407,7 +393,7 @@ async fn process_org_window_body(
             source_stream: stream.clone(),
             window_start: start,
             window_secs: (end - start) / SECOND_MICRO_SECS,
-            written_at: ownership.written_at,
+            written_at,
             cluster: config::get_cluster_name(),
         };
         if *kind == StreamType::Traces {
@@ -427,26 +413,23 @@ async fn process_org_window_body(
         } else {
             measured(
                 SignalStep::RollupRum,
-                rum_rows(org, &cols, &ctx, &identity, &mut out, ownership),
+                rum_rows(org, &cols, &ctx, &identity, &mut out),
             )
             .await?;
         }
     }
-    ownership.check().await?;
     super::writer::write_window(
         org,
         start,
         end,
         &[out.signals.as_slice(), out.detail.as_slice()],
         &out.pods,
-        ownership,
     )
     .await?;
-    ownership.check().await?;
-    learn_aliases(org, &out.pods, end, ownership).await?;
+    learn_aliases(org, &out.pods, end).await?;
     let ring = measured(
         SignalStep::DetectMap,
-        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership),
+        super::deploys::detect(org, end, end - start, &out.signals, &out.pods),
     )
     .await?;
     let filled = super::k8s_versions::without_span_texts(
@@ -457,14 +440,10 @@ async fn process_org_window_body(
         ),
     )
     .await?;
-    if !filled.is_empty() {
-        ownership.check().await?;
-        if db::service_versions::queue_observations(org, filled).should_flush {
-            ownership.check().await?;
-            db::service_versions::flush_org(org).await?;
-        }
+    if db::service_versions::queue_observations(org, filled).should_flush {
+        db::service_versions::flush_org(org).await?;
     }
-    Ok((out, ring))
+    Ok(ring)
 }
 
 fn note_missing_columns(org: &str, stream: &str, missing: &[&str]) {
@@ -543,7 +522,6 @@ async fn rum_rows(
     ctx: &WindowCtx,
     identity: &config::meta::service_identity::OrgIdentity,
     out: &mut WindowOutput,
-    ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
     let (start, end) = (
         ctx.window_start,
@@ -563,9 +541,7 @@ async fn rum_rows(
     out.signals.extend(mappers::map_r1(ctx, &hits, identity));
     let observations = bounded_observations(org, mappers::r1_observations(ctx, &hits, identity));
     let handed_off = !observations.is_empty();
-    ownership.check().await?;
     if db::service_versions::queue_observations(org, observations).should_flush {
-        ownership.check().await?;
         db::service_versions::flush_org(org).await?;
     }
     let read_error = |error| later_read_error(handed_off, error);
@@ -592,24 +568,8 @@ async fn rum_rows(
     Ok(())
 }
 
-async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::Error> {
-    let (offset, owner) = db::service_signals::get_offset().await?;
-    let decision = claim_decision(&owner, &LOCAL_NODE.uuid, node_alive(&owner).await);
-    note_skip((decision == ClaimDecision::Skip).then_some(owner.as_str()));
-    if decision == ClaimDecision::Skip {
-        return Ok(());
-    }
-    // Another node may have written windows since this node kept any history.
-    if decision == ClaimDecision::Claim {
-        super::deploys::forget_history(|_| false);
-        super::deploys::forget_rings(|_| false);
-        super::writer::forget(|_| false);
-        FAILURES.lock().expect("service signals failures").clear();
-        let restored = super::snapshot::restore_all(&owner).await;
-        log::info!("[ServiceSignals] claimed from {owner:?}; {restored} org snapshots restored");
-    }
-    ownership.check().await?;
-    db::service_signals::compare_set_offset((offset, owner), offset, &LOCAL_NODE.uuid).await?;
+async fn run_tick(now: i64, offset: i64) -> Result<(), anyhow::Error> {
+    let me = LOCAL_NODE.uuid.as_str();
     let interval = get_o2_config().service_signals.window_secs as i64 * SECOND_MICRO_SECS;
     let horizon = now - config::get_config().limit.cache_delay_secs * SECOND_MICRO_SECS;
     let (planned, jumped) = initial_offset(offset, horizon, interval, MAX_BACKLOG_MICROS);
@@ -617,13 +577,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         log::warn!("[ServiceSignals] skipping backlog from {offset} to {planned}");
     }
     if planned != offset {
-        ownership.check().await?;
-        db::service_signals::compare_set_offset(
-            (offset, LOCAL_NODE.uuid.clone()),
-            planned,
-            &LOCAL_NODE.uuid,
-        )
-        .await?;
+        compare_set_offset(OFFSET_KEY, (offset, me.into()), planned, me).await?;
     }
     let latest = align_down(horizon, interval);
     let (sources, every_org) = service_sources(planned.min(latest - interval), latest).await;
@@ -682,19 +636,13 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
                 .get(&org)
                 .cloned()
                 .unwrap_or_default();
-            async move {
-                ownership.check().await?;
-                let (_, ring) =
-                    process_org_window_owned(&org, &streams, end - interval, end, ownership)
-                        .await?;
-                Ok(ring)
-            }
+            async move { process_org_window(&org, &streams, end - interval, end).await }
         },
         |org: String, end: i64, ring: Ring, step: Step| async move {
             let result = match step {
-                Step::Evaluate => evaluate_dirty(&org, &ring, ownership).await,
+                Step::Evaluate => evaluate_dirty(&org, &ring).await,
                 Step::Window | Step::Last => {
-                    close_window(&org, end, &ring, step == Step::Last, ownership).await
+                    close_window(&org, end, &ring, step == Step::Last).await
                 }
             };
             (ring, result)
@@ -723,13 +671,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         );
     }
     if reached > planned {
-        ownership.check().await?;
-        db::service_signals::compare_set_offset(
-            (planned, LOCAL_NODE.uuid.clone()),
-            reached,
-            &LOCAL_NODE.uuid,
-        )
-        .await?;
+        compare_set_offset(OFFSET_KEY, (planned, me.into()), reached, me).await?;
     }
     let cutoff = now
         - o2_enterprise::enterprise::common::config::SERVICE_VERSIONS_TOMBSTONE_DAYS as i64
@@ -743,7 +685,6 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     let mut purged = every_org;
     purged.extend(orgs.iter().cloned());
     for org in &purged {
-        ownership.check().await?;
         super::purge::daily(org, now).await?;
         if infra::table::service_name_aliases::purge_tombstones(
             infra::db::get_orm_client_rw().await,
@@ -757,17 +698,6 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         }
     }
     failed.map_or(Ok(()), Err)
-}
-
-fn note_skip(owner: Option<&str>) {
-    let mut last = SKIP_OWNER.lock().expect("service signal skip owner");
-    if last.as_deref() == owner {
-        return;
-    }
-    if let Some(owner) = owner {
-        log::info!("[ServiceSignals] tick skipped: node {owner} owns the windows and is alive");
-    }
-    *last = owner.map(str::to_string);
 }
 
 /// Allowed orgs with trace or RUM data since `start` or with verdict work, and every org.
@@ -1013,7 +943,8 @@ where
             async move { due(found.await) }
         },
         |org: String, end: i64| {
-            let attempt = window(org.clone(), end);
+            // Inline, the window and close futures make run_org and run_plans debug frames many MB.
+            let attempt = Box::pin(window(org.clone(), end));
             async move {
                 attempt
                     .await
@@ -1021,7 +952,7 @@ where
             }
         },
         |org: String, end: i64, ring: T, step: Step| {
-            let closing = close(org.clone(), end, ring, step);
+            let closing = Box::pin(close(org.clone(), end, ring, step));
             async move {
                 let (ring, result) = closing.await;
                 if step != Step::Evaluate {
@@ -1149,20 +1080,13 @@ where
 }
 
 // Verdicts read a range of windows, so a tick evaluates each org once, at its newest window.
-async fn close_window(
-    org: &str,
-    end: i64,
-    ring: &Ring,
-    last: bool,
-    ownership: &Ownership<'_>,
-) -> anyhow::Result<()> {
+async fn close_window(org: &str, end: i64, ring: &Ring, last: bool) -> anyhow::Result<()> {
     mark_dirty(org, ring);
     close_in_order(
         last,
-        evaluate_dirty(org, ring, ownership),
-        super::verdicts::emit_pending(org, ring, ownership),
+        evaluate_dirty(org, ring),
+        super::verdicts::emit_pending(org, ring),
         async {
-            ownership.check().await?;
             db::service_signals::advance_org_offset(org, end).await?;
             super::snapshot::maybe_write(org, end, now_micros()).await;
             Ok(())
@@ -1185,7 +1109,7 @@ async fn close_in_order(
     persist.await
 }
 
-async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> anyhow::Result<()> {
+async fn evaluate_dirty(org: &str, ring: &Ring) -> anyhow::Result<()> {
     let due = DIRTY
         .lock()
         .expect("service signals dirty scopes")
@@ -1195,7 +1119,7 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
         .scope(Cell::new(0), async {
             let result = per_window(measured(
                 SignalStep::VerdictEval,
-                super::verdicts::evaluate(org, ring, due.as_ref(), ownership),
+                super::verdicts::evaluate(org, ring, due.as_ref()),
             ))
             .await;
             log::info!(
@@ -1389,73 +1313,19 @@ async fn per_window<T>(work: impl std::future::Future<Output = T>) -> T {
     out
 }
 
-fn ensure_owned(lost: &tokio::sync::watch::Receiver<bool>) -> Result<(), anyhow::Error> {
-    anyhow::ensure!(!*lost.borrow(), "service signals lease lost");
-    Ok(())
-}
-
-async fn while_owned<T>(
-    mut lost: tokio::sync::watch::Receiver<bool>,
-    work: impl std::future::Future<Output = Result<T, anyhow::Error>>,
-) -> Result<T, anyhow::Error> {
-    ensure_owned(&lost)?;
-    tokio::select! {
-        biased;
-        _ = lost.wait_for(|lost| *lost) => anyhow::bail!("service signals lease lost"),
-        result = work => result,
-    }
-}
-
-async fn learn_aliases(
-    org: &str,
-    pods: &[PodRow],
-    observed_at: i64,
-    ownership: &Ownership<'_>,
-) -> Result<(), anyhow::Error> {
-    let states: Vec<_> = if pods.is_empty() {
-        Vec::new()
-    } else {
-        db::service_identity::get_cached_aliases(org)
-            .await?
-            .iter()
-            .filter_map(alias_state)
-            .collect()
-    };
-    publish_alias_rows(
-        alias_rows(org, pods, &states, observed_at),
-        ownership,
-        |rows| async {
-            db::service_identity::put_learned_aliases(
-                org,
-                &config::get_cluster_name(),
-                ownership.generation,
-                rows,
-            )
-            .await?;
-            Ok(())
-        },
-    )
-    .await
-}
-
-async fn publish_alias_rows<F, Fut>(
-    mut rows: Vec<AliasRow>,
-    ownership: &Ownership<'_>,
-    put: F,
-) -> Result<(), anyhow::Error>
-where
-    F: FnOnce(Vec<AliasRow>) -> Fut,
-    Fut: std::future::Future<Output = Result<(), anyhow::Error>>,
-{
-    // The tick's opening fence write already proves ownership, so no rows means no write.
-    if rows.is_empty() {
+async fn learn_aliases(org: &str, pods: &[PodRow], observed_at: i64) -> Result<(), anyhow::Error> {
+    if pods.is_empty() {
         return Ok(());
     }
-    for row in &mut rows {
-        row.fencing_token = ownership.generation;
+    let states: Vec<_> = db::service_identity::get_cached_aliases(org)
+        .await?
+        .iter()
+        .filter_map(alias_state)
+        .collect();
+    let rows = alias_rows(org, pods, &states, observed_at);
+    if !rows.is_empty() {
+        db::service_identity::put_learned_aliases(org, rows).await?;
     }
-    ownership.check().await?;
-    put(rows).await?;
     Ok(())
 }
 
@@ -1584,7 +1454,7 @@ mod tests {
     }
 
     #[test]
-    fn oversized_metadata_does_not_block_postgres_or_offset() {
+    fn oversized_metadata_does_not_block_postgres() {
         TEST_RUNTIME.block_on(async {
         use infra::table::service_versions::{
             create_tables_for_tests, sqlite_and_postgres_for_tests,
@@ -1639,44 +1509,40 @@ mod tests {
                 .await
                 .unwrap();
         }
-        infra::db::create_table().await.unwrap();
-        let expected = db::service_signals::get_offset().await.unwrap();
-        let next = expected.0 + 300 * SECOND_MICRO_SECS;
-        db::service_signals::compare_set_offset(expected, next, "oversized-test")
-            .await
-            .unwrap();
-        assert_eq!(db::service_signals::get_offset().await.unwrap().0, next);
             });
     }
 
     #[test]
-    fn learned_alias_window_uses_one_fenced_batch() {
+    fn the_cursor_is_claimed_unless_another_live_node_holds_it() {
         TEST_RUNTIME.block_on(async {
-            let (_sender, lost) = tokio::sync::watch::channel(false);
-            let ownership = Ownership {
-                lock: None,
-                lost,
-                generation: 42,
-                written_at: 300,
-            };
-            let rows = vec![AliasRow::default(); 8];
-            let mut calls = 0;
-            publish_alias_rows(rows, &ownership, |batch| {
-                calls += 1;
-                assert_eq!(batch.len(), 8);
-                assert!(batch.iter().all(|row| row.fencing_token == 42));
-                async { Ok(()) }
+            infra::db::create_table().await.unwrap();
+            infra::cluster::add_node_to_cache(config::meta::cluster::Node {
+                uuid: "live-peer".into(),
+                name: "peer-host".into(),
+                http_addr: "http://192.0.2.7:15080".into(),
+                grpc_addr: "http://192.0.2.7:15081".into(),
+                status: config::meta::cluster::NodeStatus::Online,
+                ..Default::default()
             })
-            .await
-            .unwrap();
-            assert_eq!(calls, 1);
-            publish_alias_rows(Vec::new(), &ownership, |_| {
-                calls += 1;
-                async { Ok(()) }
-            })
-            .await
-            .unwrap();
-            assert_eq!(calls, 1);
+            .await;
+            let me = LOCAL_NODE.uuid.as_str();
+            for key in [OFFSET_KEY, RESYNC_KEY] {
+                for (owner, holder) in [
+                    ("", me),
+                    (me, me),
+                    ("gone-peer", me),
+                    ("live-peer", "live-peer"),
+                ] {
+                    let stored = get_offset(key).await.unwrap();
+                    compare_set_offset(key, stored, 100, owner).await.unwrap();
+                    let claimed = claim_offset(key).await.unwrap();
+                    assert_eq!(claimed, (holder == me).then(|| (100, owner.to_string())));
+                    let stored = get_offset(key).await.unwrap();
+                    assert_eq!(stored, (100, holder.to_string()));
+                }
+                // The peer claimed while this node waited for the lock.
+                assert_eq!(claim_locked(key).await.unwrap(), None);
+            }
         });
     }
 
@@ -1715,37 +1581,6 @@ mod tests {
                 assert!(rows.iter().all(|row| row.canonical == "new-service"));
             }
         });
-    }
-
-    #[tokio::test]
-    async fn lost_lease_cancels_before_claim_and_mid_tick_writes() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let writes = AtomicUsize::new(0);
-        let (sender, lost) = tokio::sync::watch::channel(true);
-        let result = while_owned(lost, async {
-            writes.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await;
-        assert!(result.is_err());
-        let _guard = sender.subscribe();
-        sender.send(false).unwrap();
-        let lost = sender.subscribe();
-        let (started, processing) = tokio::sync::oneshot::channel();
-        let (_resume, paused) = tokio::sync::oneshot::channel::<()>();
-        let work = async {
-            started.send(()).unwrap();
-            paused.await.unwrap();
-            writes.fetch_add(3, Ordering::SeqCst);
-            Ok(())
-        };
-        let revoke = async {
-            processing.await.unwrap();
-            sender.send(true).unwrap();
-        };
-        let (result, ()) = tokio::join!(while_owned(lost, work), revoke);
-        assert!(result.is_err());
-        assert_eq!(writes.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -2634,6 +2469,48 @@ mod tests {
             FAILURES.lock().unwrap().get(failing).is_none(),
             "the closed window cleared the record"
         );
+    }
+
+    #[test]
+    fn large_window_and_close_futures_fit_a_small_stack() {
+        // Debug frames hold a copy of each by-value future, so an unboxed one repeats per layer.
+        const BUFFER: usize = 256 * 1024;
+        let run = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap();
+                runtime.block_on(run_backed_off(
+                    vec![OrgPlan {
+                        org: "stack_bound_run_org".to_string(),
+                        ends: vec![1, 2],
+                        fresh: false,
+                    }],
+                    RunLimits {
+                        concurrency: 1,
+                        budget: i64::MAX,
+                        rescan: i64::MAX,
+                    },
+                    &|| 0,
+                    std::future::pending::<()>,
+                    |_| async { Vec::new() },
+                    |_: String, end: i64| async move {
+                        let buffer = std::hint::black_box([0u8; BUFFER]);
+                        tokio::task::yield_now().await;
+                        Ok(end + i64::from(buffer[BUFFER - 1]))
+                    },
+                    |_: String, _: i64, ring: i64, _: Step| async move {
+                        let buffer = std::hint::black_box([0u8; BUFFER]);
+                        tokio::task::yield_now().await;
+                        (ring + i64::from(buffer[0]), Ok(()))
+                    },
+                ))
+            })
+            .unwrap();
+        let results = run.join().unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].1.is_ok(), "{:?}", results[0].1);
     }
 
     #[test]

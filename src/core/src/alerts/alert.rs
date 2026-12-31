@@ -1491,6 +1491,17 @@ pub fn update_cron_expression(cron_exp: &str, now: u32) -> String {
 }
 
 /// `zo_alert_runs_suppressed_total`: one per run a downtime kept silent.
+/// The run stream `alert` writes its evaluations to: SIEM detections keep theirs apart.
+pub fn run_stream(alert: &Alert) -> &'static str {
+    use config::meta::self_reporting::usage::{SIEM_TRIGGERS_STREAM, TRIGGERS_STREAM};
+
+    if config::meta::alerts::alert::is_siem_detection(alert.context_attributes.as_ref()) {
+        SIEM_TRIGGERS_STREAM
+    } else {
+        TRIGGERS_STREAM
+    }
+}
+
 pub fn count_suppressed_run(org: &str, module: &str) {
     config::metrics::ALERT_RUNS_SUPPRESSED_TOTAL
         .with_label_values(&[org, module])
@@ -3611,6 +3622,7 @@ async fn build_chart_asset(
         current_value: ctx.alert_agg_value.parse().ok(),
         crit_threshold: ctx.alert_threshold_crit.parse().ok(),
         warn_threshold: ctx.alert_threshold_warn.parse().ok(),
+        runs: run_stream(alert),
     };
     let payload = tokio::time::timeout(
         std::time::Duration::from_secs(5),

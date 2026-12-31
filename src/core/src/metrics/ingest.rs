@@ -23,7 +23,7 @@ use config::{
     get_config,
     meta::{
         alerts::alert,
-        promql::VALUE_LABEL,
+        promql::{VALUE_LABEL, is_metrics_hash_excluded_label},
         self_reporting::{
             error::{ErrorData, ErrorSource, PipelineError},
             usage::{RequestStats, UsageType},
@@ -257,10 +257,14 @@ pub(super) async fn run_pipelines<T: Clone>(
                         None => side_of(&record),
                     };
                     match side {
-                        Ok(side) => outputs
-                            .entry(destination.clone())
-                            .or_default()
-                            .push((trim_to_defined_schema(record, defined_fields), side)),
+                        Ok(side) => {
+                            let mut record = trim_to_defined_schema(record, defined_fields);
+                            stringify_labels(&mut record);
+                            outputs
+                                .entry(destination.clone())
+                                .or_default()
+                                .push((record, side));
+                        }
                         Err(e) => refusals.push(e),
                     }
                 }
@@ -713,6 +717,16 @@ pub(super) fn trim_to_defined_schema(
     }
 }
 
+/// A pipeline can make a label a number or boolean, but PromQL and the series hash read only
+/// strings; a null is an absent label, and a hash-excluded field is no label.
+fn stringify_labels(record: &mut json::Map<String, json::Value>) {
+    for (name, value) in record.iter_mut() {
+        if !value.is_string() && !value.is_null() && !is_metrics_hash_excluded_label(name) {
+            *value = json::Value::String(value.to_string());
+        }
+    }
+}
+
 fn into_record(value: json::Value) -> json::Map<String, json::Value> {
     let json::Value::Object(record) = value else {
         unreachable!("a metric record is always an object")
@@ -758,7 +772,7 @@ mod tests {
                 Pipeline, PipelineKind,
                 components::{Edge, FunctionParams, Node, NodeData, PipelineSource},
             },
-            promql::{HASH_LABEL, NAME_LABEL, VALUE_LABEL},
+            promql::{HASH_LABEL, NAME_LABEL},
             stream::StreamParams,
         },
     };
@@ -844,14 +858,17 @@ mod tests {
         (rows, failures)
     }
 
-    /// Compiles two pipelines on `ra_src`: the identity `#ResultArray#` VRL `function` into
+    /// Compiles two pipelines on `ra_src`: the `#ResultArray#` VRL `function` with `source` into
     /// `ra_dst`, and a plain copy into `ra_copy`.
-    async fn result_array_pipelines(function: &str) -> HashMap<String, Vec<ExecutablePipeline>> {
+    async fn result_array_pipelines(
+        function: &str,
+        source: &str,
+    ) -> HashMap<String, Vec<ExecutablePipeline>> {
         let org = "ra_side_org";
         transform::QUERY_FUNCTIONS.insert(
             format!("{org}/{function}"),
             config::meta::function::Transform {
-                function: "#ResultArray#\n.".to_string(),
+                function: format!("#ResultArray#\n{source}"),
                 name: function.to_string(),
                 params: "row".to_string(),
                 num_args: 1,
@@ -1169,7 +1186,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_result_array_outputs_take_their_side_from_the_record() {
-        let pipelines = result_array_pipelines("ra_side_fn").await;
+        let pipelines = result_array_pipelines("ra_side_fn", ".").await;
         let records = result_array_records();
 
         // json: the copy keeps the input's type; the result-array output reads `__type__`
@@ -1216,8 +1233,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_pipeline_outputs_carry_only_string_labels() {
+        let row = json::json!({"code": 200, "cached": true, "gone": null, "start_time": 3, "value": 1.5, "_timestamp": 7, "__hash__": 9});
+        let (mut outputs, _) = run_pipelines(
+            "ra_side_org",
+            &result_array_pipelines("ra_label_fn", ".").await,
+            HashMap::from([("ra_src".to_string(), vec![(row, ())])]),
+            |_| Ok(()),
+            &HashMap::new(),
+            &mut HashMap::from([
+                ("ra_dst".to_string(), Vec::new()),
+                ("ra_copy".to_string(), Vec::new()),
+            ]),
+        )
+        .await;
+
+        let (record, ()) = outputs.remove("ra_copy").unwrap().remove(0);
+        assert_eq!(
+            json::Value::Object(record),
+            json::json!({"code": "200", "cached": "true", "gone": null, "start_time": 3, "value": 1.5, "_timestamp": 7, "__hash__": 9})
+        );
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_series_a_pipeline_made_numeric_keep_their_own_hash() {
+        use datafusion::arrow::{array::AsArray, datatypes::UInt64Type};
+        use prost::Message;
+        use proto::prometheus_rpc::{Label, Sample, TimeSeries, WriteRequest};
+
+        use crate::cache::STREAM_EXECUTABLE_PIPELINES;
+
+        let org = "ra_side_org";
+        let source = "map_values(array!(.)) -> |row| { row.code = to_int!(row.code); row }";
+        let mut pipelines = result_array_pipelines("ra_hash_fn", source).await;
+        let stream = StreamParams::new(org, "ra_src", StreamType::Metrics);
+        STREAM_EXECUTABLE_PIPELINES
+            .write()
+            .await
+            .insert(stream.clone(), pipelines.remove("ra_src").unwrap());
+        let label = |name: &str, value: &str| Label {
+            name: name.to_string(),
+            value: value.to_string(),
+        };
+        let series = |code: &str| TimeSeries {
+            labels: vec![label(NAME_LABEL, "ra_src"), label("code", code)],
+            samples: vec![Sample {
+                value: 1.0,
+                timestamp: now_micros() / 1000,
+            }],
+            ..Default::default()
+        };
+        let request = WriteRequest {
+            timeseries: vec![series("200"), series("500")],
+            metadata: vec![],
+        };
+        let body = snap::raw::Encoder::new()
+            .compress_vec(&request.encode_to_vec())
+            .unwrap();
+        let user = IngestUser::from_user_email("a@a.com");
+        let written = crate::metrics::prom::remote_write(org, body.into(), user).await;
+        STREAM_EXECUTABLE_PIPELINES.write().await.remove(&stream);
+        written.unwrap();
+
+        let (_, batches) = ingester::read_from_memtable(org, "metrics", "ra_dst", None, &[])
+            .await
+            .unwrap();
+        let hashes: Vec<u64> = batches
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .flat_map(|entry| {
+                let hashes = entry.data[HASH_LABEL].as_primitive::<UInt64Type>();
+                hashes.values().to_vec()
+            })
+            .collect();
+        assert_eq!(hashes.len(), 2);
+        assert_ne!(hashes[0], hashes[1]);
+    }
+
+    #[tokio::test]
     async fn test_a_prom_result_array_drop_is_reported_on_the_pipelines_error_list() {
-        let pipelines = result_array_pipelines("ra_report_fn").await;
+        let pipelines = result_array_pipelines("ra_report_fn", ".").await;
         let inputs = HashMap::from([(
             "ra_src".to_string(),
             result_array_records()

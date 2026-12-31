@@ -40,7 +40,7 @@
       <OButton
         variant="primary"
         size="sm-action"
-        :loading="saving"
+        :loading="saving || isLoadingSlo"
         data-test="slos-addslo-save"
         @click="save()"
       >
@@ -71,6 +71,9 @@
          only the remaining space. -->
     <div
       class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_33rem] lg:@max-4xl/page:grid-cols-2"
+      :inert="isLoadingSlo || undefined"
+      :aria-busy="isLoadingSlo ? 'true' : undefined"
+      data-test="slos-addslo-form-body"
     >
       <!-- `min-w-0` for the same reason as the track above: a flex item's
            default `min-width: auto` would let a wide child (the query
@@ -114,13 +117,15 @@
                  The wrapper is also what stops OTagInput's `h-full` root from
                  stretching and swallowing what follows. -->
             <div class="flex flex-col gap-1">
-              <label
+              <span
+                id="slos-addslo-tags-label"
                 class="o-input-label text-compact text-input-label-text flex items-center gap-1 leading-tight font-medium"
               >
                 {{ t("slos.field.tags") }}
-              </label>
+              </span>
               <OTagInput
                 v-model="form.tags"
+                aria-labelledby="slos-addslo-tags-label"
                 :placeholder="t('slos.field.tagsPlaceholder')"
                 data-test="slos-addslo-tags"
               />
@@ -590,11 +595,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { makeAddSloSchema } from "./AddSlo.schema";
 import { scrollToFirstError } from "@/lib/forms/Form/scrollToFirstError";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -621,7 +627,7 @@ import { useMutation } from "@tanstack/vue-query";
 import { formatTarget, formatWindow, sliTypeLabel } from "@/composables/useSloFormat";
 import { smallestLegalSlice } from "@/utils/slos/alertSource";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import type { SloEligibleAlert } from "@/ts/interfaces/slo";
+import { SLI_TYPES, type SloEligibleAlert } from "@/ts/interfaces/slo";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
@@ -637,13 +643,18 @@ const original = ref<string>("");
 
 const sloId = computed(() => String(route.params.slo_id || ""));
 const isEdit = computed(() => !!sloId.value);
+const isLoadingSlo = ref(isEdit.value);
 const org = computed(() => store.state.selectedOrganization?.identifier);
+
+const isSliType = (type: unknown) => (SLI_TYPES as readonly unknown[]).includes(type);
+const seededType = () =>
+  !isEdit.value && isSliType(route.query.sli_type) ? String(route.query.sli_type) : "count";
 
 const form = reactive<any>({
   name: "",
   description: "",
   tags: [],
-  sli_type: "count",
+  sli_type: seededType(),
   config: { stream_type: "logs", stream: "", scope: "", good_expr: "" },
   target: 99.9,
   window_secs: 30 * 86400,
@@ -1350,6 +1361,7 @@ const saveSlo = useMutation(() =>
 
 /** Resolves true once the SLO is saved; `navigate: false` keeps the user on the page. */
 async function save({ navigate = true }: { navigate?: boolean } = {}): Promise<boolean> {
+  if (isLoadingSlo.value) return false;
   // Block the request outright. Sending a knowingly-invalid definition just to
   // read the server's rejection is what produced "Request failed with status
   // code 422" with no indication of which field was at fault.
@@ -1419,26 +1431,52 @@ const sloDraft = useEditorDraft<SloDraftData>({
     Object.assign(form, JSON.parse(JSON.stringify(data.form)));
     groupByList.value = [...data.groupBy];
     folderPickerKey.value++;
-    await loadStreams(form.config.stream_type);
+    // An edit loads the lists once the form is unlocked, so a slow one cannot hold the lock.
+    if (!isEdit.value) await loadStreams(form.config.stream_type);
   },
   base: () => (isEdit.value ? serverSlo : undefined),
   save: () => save({ navigate: false }),
 });
 
+// A Command K type applies only to a form the user has not edited, or one the last pick left as is.
+let pickedForm: string | null = null;
+async function applyPickedType(type: unknown) {
+  if (isEdit.value || !isSliType(type) || type === form.sli_type) return;
+  const untouched =
+    !sloDraft.hasUnsavedChanges() || JSON.stringify(sloDraftSnapshot()) === pickedForm;
+  if (!untouched) return;
+  form.sli_type = String(type);
+  // The type's own watchers normalise defaults on the next tick; the seed must include them.
+  await nextTick();
+  pickedForm = JSON.stringify(sloDraftSnapshot());
+}
+watchPaletteOption(router, () => route.query, "sli_type", applyPickedType, {
+  immediate: true,
+  routeName: () => route.name,
+});
+
 onMounted(async () => {
+  const editing = isEdit.value;
   // Hydrate the SLO first so an edit reports its stored stream_type, then load
   // that type's streams — otherwise the picker opens empty and the stream the
   // SLO already uses looks unset.
-  await load().catch((e: unknown) => {
-    if ((e as { response?: { status?: number } } | null)?.response?.status === 404) {
-      deleteEditorDraftsFor({ kind: "slo", org: String(org.value ?? ""), entityId: sloId.value });
+  try {
+    await load().catch((e: unknown) => {
+      if ((e as { response?: { status?: number } } | null)?.response?.status === 404) {
+        deleteEditorDraftsFor({ kind: "slo", org: String(org.value ?? ""), entityId: sloId.value });
+      }
+      throw e;
+    });
+    if (editing) {
+      serverSlo = sloDraftSnapshot();
+      await sloDraft.start();
     }
-    throw e;
-  });
+  } finally {
+    isLoadingSlo.value = false;
+  }
   await loadStreams(form.config.stream_type);
   // The stream watcher does not fire for the hydrated value.
   await loadStreamFields(form.config.stream ?? "");
-  if (isEdit.value) serverSlo = sloDraftSnapshot();
-  await sloDraft.start();
+  if (!editing) await sloDraft.start();
 });
 </script>
