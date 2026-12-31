@@ -12,8 +12,9 @@
 
 Read the file before work it covers. Reviewers enforce these rules as strictly as the ones below.
 
-- Scheduled jobs, anything that runs per region or per scheduler node, and code that runs a
-  search: [.agents/rules/deployment.md](.agents/rules/deployment.md)
+- Scheduled jobs and the choice of the node that runs a job, anything that runs per region or per
+  scheduler node, and code that runs a search:
+  [.agents/rules/deployment.md](.agents/rules/deployment.md)
 - UI code that fetches search results: [.agents/rules/ui-search.md](.agents/rules/ui-search.md)
 - New tables or columns (migrations, SeaORM entities):
   [.agents/rules/database-schema.md](.agents/rules/database-schema.md)

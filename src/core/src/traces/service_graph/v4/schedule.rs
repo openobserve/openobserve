@@ -18,12 +18,11 @@
 use std::{path::Path, sync::Arc};
 
 use config::{
-    cluster::LOCAL_NODE,
     meta::stream::StreamType,
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
 use futures::StreamExt;
-use infra::{cluster::get_node_by_uuid, dist_lock};
+use infra::cluster::job_owner;
 use serde_json::Value;
 use tokio::sync::{Mutex, RwLock};
 
@@ -44,17 +43,7 @@ use super::{
     state::{Batch, StreamState},
     stream_concurrency, writer,
 };
-use crate::{
-    db::service_graph::{get_v4_offset, set_v4_offset, v4_offset_key},
-    traces::service_graph::run_graph_search,
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClaimDecision {
-    Skip,
-    Owned,
-    Claim,
-}
+use crate::{db::service_graph::v4_offset_key, traces::service_graph::run_graph_search};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// The two identity-learning passes of design §4.3: self keys (Q1k) and sampled pairing (QL).
@@ -77,31 +66,6 @@ struct WindowRows {
     q4: Vec<Q4Row>,
     q5: Vec<AgentEdgeRow>,
     q6: Vec<AgentEdgeRow>,
-}
-
-/// The four cases of design §8.3: unclaimed, ours, another live node's, a dead node's.
-pub fn claim_decision(node: &str, local: &str, node_alive: bool) -> ClaimDecision {
-    if node.is_empty() {
-        ClaimDecision::Claim
-    } else if node == local {
-        ClaimDecision::Owned
-    } else if node_alive {
-        ClaimDecision::Skip
-    } else {
-        ClaimDecision::Claim
-    }
-}
-
-/// An entry on this process's own http and grpc address is a former incarnation: no live peer can
-/// listen there, and the health check that should drop it is answered by this process.
-pub(crate) async fn node_alive(node: &str) -> bool {
-    !node.is_empty()
-        && node != LOCAL_NODE.uuid
-        && get_node_by_uuid(node).await.is_some_and(|owner| {
-            owner.is_alive()
-                && (owner.http_addr != LOCAL_NODE.http_addr
-                    || owner.grpc_addr != LOCAL_NODE.grpc_addr)
-        })
 }
 
 pub fn align_down(ts: i64, flush: i64) -> i64 {
@@ -244,42 +208,15 @@ async fn discover() -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// A failed claim skips the stream for this tick, as offset 0 would jump to the present.
 async fn claim_stream(org: &str, stream: &str) -> Option<i64> {
-    let (offset, node) = get_v4_offset(org, stream).await;
-    match claim_decision(&node, &LOCAL_NODE.uuid, node_alive(&node).await) {
-        ClaimDecision::Skip => None,
-        ClaimDecision::Owned => Some(offset),
-        ClaimDecision::Claim => claim_under_lock(org, stream).await,
-    }
-}
-
-/// Re-reads the offset inside the lock because another scheduler may have claimed it first.
-async fn claim_under_lock(org: &str, stream: &str) -> Option<i64> {
-    let key = v4_offset_key(org, stream);
-    let locker = match dist_lock::lock(&key, 0).await {
-        Ok(l) => l,
+    match job_owner::take_ownership(&v4_offset_key(org, stream)).await {
+        Ok(claimed) => claimed.map(|(offset, _)| offset),
         Err(e) => {
-            log::warn!("[ServiceGraph] {org}/{stream}: claim lock failed: {e}");
-            return None;
+            log::warn!("[ServiceGraph] {org}/{stream}: claim failed, skipped this tick: {e}");
+            None
         }
-    };
-    let (offset, node) = get_v4_offset(org, stream).await;
-    let decision = claim_decision(&node, &LOCAL_NODE.uuid, node_alive(&node).await);
-    let claimed = if decision == ClaimDecision::Skip {
-        None
-    } else {
-        match set_v4_offset(org, stream, offset, &LOCAL_NODE.uuid).await {
-            Ok(()) => Some(offset),
-            Err(e) => {
-                log::warn!("[ServiceGraph] {org}/{stream}: claim write failed: {e}");
-                None
-            }
-        }
-    };
-    if let Err(e) = dist_lock::unlock(&locker).await {
-        log::warn!("[ServiceGraph] {org}/{stream}: claim unlock failed: {e}");
     }
-    claimed
 }
 
 /// `None` when the org turned blocked while the tick was claiming its streams.
@@ -495,7 +432,8 @@ async fn process_stream(job: StreamJob, settings: &Settings, now: i64) {
                 job.offset
             );
         }
-        if let Err(e) = set_v4_offset(org, stream, offset, &LOCAL_NODE.uuid).await {
+        let key = v4_offset_key(org, stream);
+        if let Err(e) = job_owner::update_offset(&key, job.offset, offset).await {
             log::error!("[ServiceGraph] {org}/{stream}: offset write failed: {e}");
             return;
         }
@@ -563,7 +501,7 @@ async fn process_window(
 ) -> Result<(), anyhow::Error> {
     let (org, stream, table) = (job.org.as_str(), job.stream.as_str(), &job.table);
     let rows = fetch_window(org, stream, cols, start, end).await?;
-    set_v4_offset(org, stream, end, &LOCAL_NODE.uuid)
+    job_owner::update_offset(&v4_offset_key(org, stream), start, end)
         .await
         .map_err(|e| anyhow::anyhow!("offset write failed: {e}"))?;
 
@@ -839,68 +777,6 @@ fn update_retained(org: &str, stream: &str, state: &StreamState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_claim_decision_four_cases() {
-        assert_eq!(claim_decision("", "me", false), ClaimDecision::Claim);
-        assert_eq!(claim_decision("me", "me", true), ClaimDecision::Owned);
-        assert_eq!(claim_decision("other", "me", true), ClaimDecision::Skip);
-        assert_eq!(claim_decision("other", "me", false), ClaimDecision::Claim);
-    }
-
-    #[tokio::test]
-    async fn test_claim_owner_liveness() {
-        let node = |uuid: &str, name: &str, http_addr: &str, grpc_addr: &str| {
-            config::meta::cluster::Node {
-                uuid: uuid.into(),
-                name: name.into(),
-                http_addr: http_addr.into(),
-                grpc_addr: grpc_addr.into(),
-                status: config::meta::cluster::NodeStatus::Online,
-                ..Default::default()
-            }
-        };
-        let me = LOCAL_NODE.name.as_str();
-        let (local_http, local_grpc) = (&LOCAL_NODE.http_addr, &LOCAL_NODE.grpc_addr);
-        let (peer_http, peer_grpc) = ("http://192.0.2.7:15080", "http://192.0.2.7:15081");
-        assert!(!me.is_empty() && local_http != peer_http);
-        let cases = [
-            ("", None, ClaimDecision::Claim),
-            (
-                "former-self",
-                Some(node("former-self", me, local_http, local_grpc)),
-                ClaimDecision::Claim,
-            ),
-            ("gone", None, ClaimDecision::Claim),
-            (
-                "same-name-peer",
-                Some(node("same-name-peer", me, peer_http, peer_grpc)),
-                ClaimDecision::Skip,
-            ),
-            (
-                "peer",
-                Some(node("peer", "peer-host", peer_http, peer_grpc)),
-                ClaimDecision::Skip,
-            ),
-            (
-                "stopped-peer",
-                Some(config::meta::cluster::Node {
-                    status: config::meta::cluster::NodeStatus::Offline,
-                    ..node("stopped-peer", "stopped-host", peer_http, peer_grpc)
-                }),
-                ClaimDecision::Claim,
-            ),
-        ];
-        for (_, entry, _) in &cases {
-            if let Some(entry) = entry {
-                infra::cluster::add_node_to_cache(entry.clone()).await;
-            }
-        }
-        for (owner, _, want) in cases {
-            let got = claim_decision(owner, &LOCAL_NODE.uuid, node_alive(owner).await);
-            assert_eq!(got, want, "owner {owner:?}");
-        }
-    }
 
     #[test]
     fn test_window_arithmetic() {

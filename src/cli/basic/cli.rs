@@ -304,7 +304,7 @@ pub async fn cli() -> Result<bool, anyhow::Error> {
                         super::stream::reset_stream_stats(stream).await?;
                     } else {
                         // reset stream stats update offset
-                        db::compact::stats::set_offset(0, None).await?;
+                        db::compact::stats::reset_offset().await?;
                         // reset stream stats table data
                         infra_file_list::reset_stream_stats().await?;
                         // load stream list
@@ -312,7 +312,11 @@ pub async fn cli() -> Result<bool, anyhow::Error> {
                         // update stats from file list
                         compaction::stats::update_stats_from_file_list()
                             .await
-                            .expect("file list remote calculate stats failed");
+                            .map_err(|e| {
+                                anyhow::anyhow!(
+                                    "calculate stream stats failed: {e}. If a running node took the job over, it calculates the stats again and no rerun is needed"
+                                )
+                            })?;
                     }
                 }
                 "file-list-jobs" => {
