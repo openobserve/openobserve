@@ -37,9 +37,19 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - run: node --test .github/scripts/paired-queue.test.cjs
+      - name: Read Enterprise sister history
+        id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          private-key: ${{ secrets.PRIVATE_KEY }}
+          app-id: ${{ secrets.APP_ID }}
+          owner: openobserve
+          repositories: o2-enterprise
+          permission-pull-requests: read
       - id: group
         env:
           GH_TOKEN: ${{ github.token }}
+          ENT_TOKEN: ${{ steps.reader.outputs.token }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -49,7 +59,7 @@ jobs:
                 entries(first:100) { pageInfo { hasNextPage } nodes {
                   position headCommit { oid }
                   pullRequest {
-                    number headRepository { nameWithOwner } author { login }
+                    number headRefName createdAt headRepository { nameWithOwner } author { login }
                     headRef { target { ... on Commit { status { context(name:"paired-landing") { state } } } } }
                   }
                 } }

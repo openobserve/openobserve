@@ -38,9 +38,8 @@ jobs:
           gh api -X POST "repos/${{ github.repository }}/statuses/$SHA" \
             -f state="$STATE" -f context=ci-gate -f description="$DESC" -f target_url="$RUN_URL" \
             --jq '"\(.context): \(.state)"'
-          # o2-enterprise posts ent-build-status-check on PR heads only; a queue commit never gets one, and
-          # a fork PR cannot be built there. Report it as passed in both cases so a required check cannot deadlock the queue.
-          # The default-branch queue workflow owns this status during the paired pilot.
+          # During the pilot paired-queue.yml owns the final queue status. Forks and non-pilot
+          # queue commits need an explicit pass because Enterprise only reports on internal PR heads.
           if [ "${{ github.event_name }}" = "merge_group" ] && [ "${{ vars.PAIRED_LANDING_ENABLED == 'true' }}" = "true" ]; then
             if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
               gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \

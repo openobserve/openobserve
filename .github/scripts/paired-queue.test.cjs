@@ -9,19 +9,70 @@ const {
 const created = '2026-12-20T00:00:00Z';
 const sister = (b, m, p) => checkSister(b, m, p, created);
 const detect = (b, p) => detectPair(b, p, created);
-const needsBuild = (ref, entries) => select(ref, entries, 'abc');
+const needsBuild = (ref, entries, lookup = () => []) => select(ref, entries, 'abc', lookup);
 const connection = (nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
 const entry = (number, paired = false) => ({
   position: number,
   headCommit: { oid: 'abc' },
   pullRequest: {
     number,
+    headRefName: 'work-' + number,
+    createdAt: created,
     headRepository: { nameWithOwner: 'openobserve/openobserve' },
     author: { login: 'alice' },
     headRef: { target: { status: { context: paired ? { state: 'SUCCESS' } : null } } },
   },
 });
 const branch = 'gh-readonly-queue/main/pr-2-abc123';
+const merged = {
+  state: 'MERGED',
+  createdAt: '2026-12-21T00:00:00Z',
+  closedAt: '2026-12-22T00:00:00Z',
+  headRefName: 'work-1',
+  baseRefName: 'main',
+  headRepository: { nameWithOwner: 'openobserve/o2-enterprise' },
+};
+
+test('queue detects an unmarked sister even when the gate has not published its status', () => {
+  const entries = connection([entry(1), entry(2)]);
+  assert.equal(
+    needsBuild(branch, entries, () => [merged]),
+    true,
+  );
+  assert.equal(
+    needsBuild(branch, entries, () => [{ ...merged, headRefName: 'work-2' }]),
+    true,
+  );
+  assert.equal(
+    needsBuild(branch, entries, () => [{ ...merged, closedAt: '2026-12-01' }]),
+    false,
+  );
+  const unavailable = () => {
+    throw Error('Enterprise lookup failed');
+  };
+  assert.throws(() => needsBuild(branch, entries, unavailable), /lookup failed/);
+  assert.equal(needsBuild(branch, connection([entry(2, true)]), unavailable), true);
+  const fork = entry(2);
+  fork.pullRequest.headRepository = null;
+  assert.equal(needsBuild(branch, connection([fork]), unavailable), false);
+  assert.throws(() => needsBuild(branch, connection([entry(1), fork]), () => [merged]), /external/);
+});
+
+test('a merged replacement supersedes a closed sister, but a newer closed or open PR blocks', () => {
+  const older = { ...merged, state: 'CLOSED', createdAt: created };
+  const newer = { ...older, createdAt: '2026-12-23T00:00:00Z', closedAt: '2026-12-24T00:00:00Z' };
+  for (const prs of [
+    [older, merged],
+    [merged, older],
+  ]) {
+    assert.equal(detect('work-1', prs), true);
+    assert.doesNotThrow(() => sister('work-1', true, prs));
+  }
+  assert.throws(() => sister('work-1', true, [newer, merged]), /must have merged/);
+  assert.throws(() => sister('work-1', true, [merged, { ...older, state: 'OPEN' }]), /open/);
+  assert.throws(() => detect('work-1', [merged, { ...merged }]), /Ambiguous/);
+});
+
 test('regular queue groups keep their existing result', () => {
   assert.equal(needsBuild(branch, connection([entry(1), entry(2)])), false);
 });

@@ -1,13 +1,7 @@
 name: Sister Enterprise Merge Gate
 
-# An OSS PR with an open, same-named o2-enterprise PR must wait: enterprise merges first.
-# Checks on every PR event and again on the merge-queue commit; it never waits. If it fails, merging
-# the enterprise PR re-runs this job via o2-enterprise sister-gate-auto-rerun.yml (or re-run it by hand).
-# A bot push fires no pull_request_target, so re-add a label to re-check the current head.
-# Make the job `Sister Enterprise PR` a required check on main.
-# Not gated on auto-merge: an all-green PR enters the queue without it, so a skip would pass the check.
-#
-# REQUIRED — secrets.ORG_ADMIN_TOKEN: o2-enterprise Pull requests: read.
+# Open Enterprise sisters block OSS. PAIRED_LANDING_ENABLED writes paired-landing on the OSS head
+# so the latest matching Enterprise PR must have merged into main even after its branch disappears.
 
 on:
   # pull_request_target: the base copy of this file runs, and no PR code is checked out.
@@ -25,6 +19,7 @@ permissions:
   pull-requests: read
 
 jobs:
+  # Keep this check required even without auto-merge. The Enterprise merge wakes it again.
   sister-ent:
     name: Sister Enterprise PR
     runs-on: ubuntu-latest
@@ -32,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # Never run the PR or queue copy with a cross-repo token.
+          # Only main's paired-queue.cjs may run with Enterprise PR read and OSS status write access.
           ref: refs/heads/main
           sparse-checkout: .github/scripts/paired-queue.cjs
           sparse-checkout-cone-mode: false
