@@ -182,52 +182,18 @@ impl super::Db for PostgresDb {
         let (module, key1, key2) = super::parse_key(key);
         let pool = CLIENT_RW.clone();
         let local_start_dt = start_dt.unwrap_or_default();
-        let mut tx = pool.begin().await?;
         DB_QUERY_NUMS.with_label_values(&["insert", "meta"]).inc();
         let start = std::time::Instant::now();
-        if let Err(e) = sqlx::query(
-            r#"INSERT INTO meta (module, key1, key2, start_dt, value) VALUES ($1, $2, $3, $4, '') ON CONFLICT DO NOTHING;"#
+        sqlx::query(
+            r#"INSERT INTO meta (module, key1, key2, start_dt, value) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (module, key1, key2, start_dt) DO UPDATE SET value = EXCLUDED.value;"#
         )
         .bind(&module)
         .bind(&key1)
         .bind(&key2)
         .bind(local_start_dt)
-        .execute(&mut *tx)
-        .await
-        {
-            if let Err(e) = tx.rollback().await {
-                log::error!("[POSTGRES] rollback put meta error: {e}");
-            }
-            return Err(e.into());
-        }
-        // need commit it first to avoid the deadlock of insert and update
-        if let Err(e) = tx.commit().await {
-            log::error!("[POSTGRES] commit put meta error: {e}");
-            return Err(e.into());
-        }
-
-        DB_QUERY_NUMS.with_label_values(&["update", "meta"]).inc();
-        let mut tx = pool.begin().await?;
-        if let Err(e) = sqlx::query(
-                r#"UPDATE meta SET value = $1 WHERE module = $2 AND key1 = $3 AND key2 = $4 AND start_dt = $5;"#
-            )
-            .bind(String::from_utf8(value.to_vec()).unwrap_or_default())
-            .bind(&module)
-            .bind(&key1)
-            .bind(&key2)
-            .bind(local_start_dt)
-            .execute(&mut *tx)
-            .await
-            {
-                if let Err(e) = tx.rollback().await {
-                    log::error!("[POSTGRES] rollback put meta error: {e}");
-                }
-                return Err(e.into());
-            }
-        if let Err(e) = tx.commit().await {
-            log::error!("[POSTGRES] commit put meta error: {e}");
-            return Err(e.into());
-        }
+        .bind(String::from_utf8(value.to_vec()).unwrap_or_default())
+        .execute(&pool)
+        .await?;
         let time = start.elapsed().as_secs_f64();
 
         // event watch

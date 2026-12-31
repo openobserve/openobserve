@@ -694,6 +694,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_put_of_a_new_key_stores_the_full_value_or_nothing() {
+        create_table().await.unwrap();
+        let db = get_db().await;
+        for (blocked, stored) in [("UPDATE", Some(Bytes::from("hello"))), ("INSERT", None)] {
+            let org = format!("put_new_key_{}", config::utils::rand::random_hex(6));
+            let key = format!("/foo/{org}/bar");
+            fail_writes_for_test(blocked, "meta", "key1", &org, true).await;
+            let written = db.put(&key, Bytes::from("hello"), false, None).await;
+            fail_writes_for_test(blocked, "meta", "key1", &org, false).await;
+
+            let read = db.get_if_exists(&key).await.unwrap();
+            assert_eq!(read, stored, "{blocked} blocked");
+            assert_eq!(written.is_ok(), stored.is_some(), "{blocked} blocked");
+            db.delete_if_exists(&key, false, false).await.unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_concurrent_puts_on_one_key_and_on_different_keys_all_succeed() {
+        create_table().await.unwrap();
+        let db = get_db().await;
+        let org = format!("put_concurrent_{}", config::utils::rand::random_hex(6));
+        let shared = format!("/foo/{org}/shared");
+        let mut puts = tokio::task::JoinSet::new();
+        for i in 0..32 {
+            for key in [shared.clone(), format!("/foo/{org}/own_{i}")] {
+                let value = Bytes::from(format!("v{i}"));
+                puts.spawn(async move { db.put(&key, value, false, None).await });
+            }
+        }
+        let results = tokio::time::timeout(Duration::from_secs(60), puts.join_all())
+            .await
+            .expect("the puts did not finish");
+        for result in results {
+            result.unwrap();
+        }
+
+        let stored = db.list(&format!("/foo/{org}/")).await.unwrap();
+        assert_eq!(stored.len(), 33);
+        for i in 0..32 {
+            let own = &stored[&format!("/foo/{org}/own_{i}")];
+            assert_eq!(own, &Bytes::from(format!("v{i}")));
+        }
+        let last = &stored[&shared];
+        assert!((0..32).any(|i| last == &Bytes::from(format!("v{i}"))));
+        db.delete(&format!("/foo/{org}/"), true, false, None)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn write_pool_is_single_connection_on_sqlite() {
         // a second write connection reintroduces SQLITE_BUSY_SNAPSHOT (517)
         assert_eq!(sqlite::CLIENT_RW.options().get_max_connections(), 1);
