@@ -139,28 +139,18 @@ impl MetricRecords<'_> {
         }
     }
 
-    /// The streams the metric's sample and exemplar rows are written to.
+    /// The streams the metric's sample rows are written to.
     fn stream_names(&self, metric_name: &str) -> BTreeSet<String> {
-        let (mut names, has_exemplars) = match self {
-            Self::Json { records, exemplars } => (
-                records
-                    .iter()
-                    .filter_map(|record| record.get(NAME_LABEL)?.as_str())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .map(|name| format_stream_name(name.to_string()))
-                    .collect(),
-                !exemplars.is_empty(),
-            ),
-            Self::NumberPoints(points) => (
-                BTreeSet::from([metric_name.to_string()]),
-                points.iter().any(|point| !point.exemplars.is_empty()),
-            ),
-        };
-        if has_exemplars {
-            names.insert(exemplars_stream_name(metric_name));
+        match self {
+            Self::Json { records, .. } => records
+                .iter()
+                .filter_map(|record| record.get(NAME_LABEL)?.as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|name| format_stream_name(name.to_string()))
+                .collect(),
+            Self::NumberPoints(_) => BTreeSet::from([metric_name.to_string()]),
         }
-        names
     }
 
     /// Whether every row the metric writes is a stale marker.
@@ -529,6 +519,27 @@ pub async fn handle_otlp_request(
                         }
                         partial_success.error_message = violation.to_string();
                         continue;
+                    }
+
+                    // exemplars and points with a `__name__` attribute go to other streams
+                    if !stream_partitioning_map.contains_key(&local_metric_name) {
+                        stream_schema_exists(
+                            org_id,
+                            &local_metric_name,
+                            StreamType::Metrics,
+                            &mut metric_schema_map,
+                        )
+                        .await;
+                        load_stream_lookups(
+                            org_id,
+                            &local_metric_name,
+                            &mut stream_partitioning_map,
+                            &mut stream_alerts_map,
+                            &mut user_defined_schema_map,
+                            &mut streams_need_original_map,
+                            &mut streams_need_all_values_map,
+                        )
+                        .await;
                     }
 
                     // get stream pipeline -- for the stream this record actually lands in, which
@@ -4724,6 +4735,60 @@ mod tests {
             )
             .await
         );
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_otlp_name_attribute_uses_the_target_streams_partition_keys() {
+        infra::db::create_table().await.unwrap();
+        let (org, target) = ("test_org_id", "test_otlp_name_attribute_target");
+        let settings = config::meta::stream::StreamSettings {
+            partition_keys: vec![StreamPartition::new("host")],
+            ..Default::default()
+        };
+        let settings = json::to_string(&settings).unwrap();
+        infra::schema::update_setting(
+            org,
+            target,
+            StreamType::Metrics,
+            HashMap::from([("settings".to_string(), settings)]),
+        )
+        .await
+        .unwrap();
+        let now = Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        let point = NumberDataPoint {
+            attributes: vec![string_attr(NAME_LABEL, target), string_attr("host", "a")],
+            ..timed_point(now, &[])
+        };
+        let data = Data::Gauge(Gauge {
+            data_points: vec![point],
+        });
+        let resp = otlp_proto(
+            org,
+            one_metric_request("test_otlp_name_attribute_source", data)
+                .encode_to_vec()
+                .into(),
+            IngestUser::from_user_email("a@a.com"),
+        )
+        .await;
+        assert_eq!(resp.status(), http::StatusCode::OK);
+
+        // a host filter only skips rows that were stored under a host partition
+        for (host, stored) in [("a", 1), ("b", 0)] {
+            let filter = [("host".to_string(), vec![host.to_string()])];
+            let (_, batches) = ingester::read_from_memtable(
+                org,
+                StreamType::Metrics.as_str(),
+                target,
+                None,
+                &filter,
+            )
+            .await
+            .unwrap();
+            let entries = batches.iter().map(|(_, entries)| entries.len());
+            assert_eq!(entries.sum::<usize>(), stored, "host={host}");
+        }
     }
 
     // cloud builds reject the unknown test org at the trial check
