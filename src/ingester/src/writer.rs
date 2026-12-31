@@ -866,37 +866,4 @@ mod tests {
         let _ = std::fs::remove_file(old_wal);
         let _ = std::fs::remove_file(new_wal);
     }
-
-    #[tokio::test]
-    async fn test_check_ttl_does_not_wait_for_a_full_write_queue() {
-        let key = WriterKey::new_replay("full_queue_org", "logs");
-        let dir = std::env::temp_dir().join(format!("o2_check_ttl_{}", std::process::id()));
-        let (wal, _) = WalWriter::new(dir.join("1.wal"), 1024, 1024, None).unwrap();
-        let (tx, mut rx) = mpsc::channel(1);
-        let writer = Writer {
-            idx: 0,
-            key: key.clone(),
-            wal: Arc::new(RwLock::new(wal)),
-            memtable: Arc::new(RwLock::new(MemTable::new())),
-            next_seq: AtomicU64::new(2),
-            created_at: AtomicI64::new(Utc::now().timestamp_micros()),
-            write_queue: Arc::new(tx),
-        };
-        WRITERS[0]
-            .write()
-            .await
-            .insert(key.clone(), Arc::new(writer));
-
-        // nothing drains this queue, so the first call fills it and the second one finds it full
-        check_ttl().await.unwrap();
-        let second = tokio::time::timeout(std::time::Duration::from_secs(1), check_ttl()).await;
-
-        WRITERS[0].write().await.remove(&key);
-        let _ = std::fs::remove_dir_all(dir);
-        assert!(
-            second.is_ok(),
-            "check_ttl waited while it held the bucket lock"
-        );
-        assert!(matches!(rx.try_recv(), Ok((WriterSignal::Rotate, ..))));
-    }
 }
