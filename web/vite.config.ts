@@ -290,12 +290,9 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         plugins: [
           nodePolyfills() as any,
-          visualizer({
-            // Opt in with ANALYZE=true; every build used to pop the report open.
-            open: process.env.ANALYZE === "true",
-            gzipSize: true,
-            brotliSize: true,
-          }),
+          // Compressing every module twice for the report adds over a minute to each build.
+          process.env.ANALYZE === "true" &&
+            visualizer({ open: true, gzipSize: true, brotliSize: true }),
         ],
         output: {
           manualChunks: (() => {
