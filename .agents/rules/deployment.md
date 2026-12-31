@@ -11,6 +11,20 @@
     regions that start together can both claim it, so do not use it as a lock.
   - A job gated only on `LOCAL_NODE.is_scheduler()` runs in every region. If it must run in one
     region, it must read the election claim.
+- A job that repeats and must run on one node at a time selects its node with
+  `infra::cluster::job_owner` (`src/infra/src/cluster/job_owner.rs`). Consider it first; another
+  mechanism needs a reason in the PR.
+  - Each tick calls `take_ownership(key)` and stops on `None`: another live node owns the job. After
+    the work it calls `update_offset(key, from, to)`, which fails if this node lost the job. A job
+    that must not run twice in one interval stores the time of its run before the work.
+  - A new owner repeats the work after the last stored offset, so the work must accept a repeat.
+  - Do not hold a `dist_lock` while the job works; it is for one-time tasks and short critical
+    sections. Do not write another copy of the `<offset>;<node uuid>` logic.
+  - `is_alert_manager_leader` keeps no record, so two nodes can lead at once. It fits only a cleanup
+    that is safe to run twice.
+  - The record covers one region. A job that must run in one region also reads the election claim.
+  - It is not for work that nodes share: rows use `FOR UPDATE SKIP LOCKED`, and the compactor splits
+    streams by consistent hash.
 - A querier always leads a search. Code already on a querier calls the local
   `SearchService::search*`; code on any other node (scheduler jobs included) searches through
   `grpc_search` / `grpc_search_multi` in `src/search_service/src/grpc_search.rs`, which always pick
