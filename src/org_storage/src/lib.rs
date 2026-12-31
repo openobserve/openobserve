@@ -79,12 +79,6 @@ impl Installs {
     }
 }
 
-// A watch payload can be stale if the primary could not confirm it.
-enum InstallSource {
-    Database(Option<u64>),
-    Announcement(u64),
-}
-
 pub(crate) async fn get_provider(
     provider: &OrgStorageProvider,
 ) -> Result<Box<dyn ObjectStore>, anyhow::Error> {
@@ -258,7 +252,7 @@ where
         let task = builds.spawn(async move {
             let _permit = gate.acquire_owned().await;
             let built = build_with_timeout(build(row.clone()), PROVIDER_TIMEOUT).await;
-            install_read(row, InstallSource::Database(None), built).await;
+            install_read(row, None, built).await;
         });
         orgs.insert(task.id(), org_id);
     }
@@ -270,18 +264,14 @@ where
     }
 }
 
-/// A later event, save or delete owns the install. Only a confirmed change can replace a
-/// failed version, even if validation failed while the new client was building.
+/// Installs a row read while the org's last change was `seen`; a later event, save or delete
+/// installs its own read, so this one yields to it.
 async fn install_read(
     row: OrgStorageProvider,
-    source: InstallSource,
+    seen: Option<u64>,
     built: Result<Box<dyn ObjectStore>, anyhow::Error>,
 ) -> bool {
     let mut installs = INSTALLS.lock().await;
-    let (seen, confirmed) = match source {
-        InstallSource::Database(seen) => (seen, true),
-        InstallSource::Announcement(seen) => (Some(seen), false),
-    };
     if !installs.unchanged(&row.org_id, seen) {
         return false;
     }
@@ -291,9 +281,6 @@ async fn install_read(
         if let Ok(store) = built {
             keep_for_reads(&row.org_id, store).await;
         }
-        return false;
-    }
-    if !confirmed && installs.unavailable.contains_key(&row.org_id) {
         return false;
     }
     match built {
@@ -333,30 +320,23 @@ where
     BF: Future<Output = Result<Box<dyn ObjectStore>, anyhow::Error>>,
 {
     let org_id = announced.org_id.clone();
-    let (seen, failed_at) = {
-        let mut installs = INSTALLS.lock().await;
-        (
-            installs.mark(&org_id),
-            installs.unavailable.get(&org_id).copied(),
-        )
-    };
-    let (row, source) = match read(org_id.clone()).await {
-        Ok(Some(row)) => (row, InstallSource::Database(Some(seen))),
+    let seen = INSTALLS.lock().await.mark(&org_id);
+    let row = match read(org_id.clone()).await {
+        Ok(Some(row)) => row,
         Ok(None) => {
             log::warn!("[org_storage] org {org_id}: announced provider is no longer stored");
             return false;
         }
         Err(e) => {
-            log::warn!("[org_storage] org {org_id}: cannot confirm announced provider: {e}");
-            // Recovery can finish while the primary read or client build is in flight.
-            if failed_at.is_some_and(|at| at != announced.updated_at) {
-                return false;
-            }
-            (announced, InstallSource::Announcement(seen))
+            // the storage check installs the stored row if this one has since been replaced
+            log::warn!(
+                "[org_storage] org {org_id}: provider re-read failed, using the announced row: {e}"
+            );
+            announced
         }
     };
     let built = build_with_timeout(build(row.clone()), PROVIDER_TIMEOUT).await;
-    install_read(row, source, built).await
+    install_read(row, Some(seen), built).await
 }
 
 async fn install_newer_with<R, RF, B, BF>(
@@ -393,7 +373,7 @@ where
             continue;
         }
         let built = build_with_timeout(build(row.clone()), PROVIDER_TIMEOUT).await;
-        if install_read(row, InstallSource::Database(seen), built).await {
+        if install_read(row, seen, built).await {
             installed.push(org_id.clone());
         }
     }
@@ -515,8 +495,6 @@ mod tests {
 
     use super::*;
 
-    const STARTUP: InstallSource = InstallSource::Database(None);
-
     fn row(org: &str, updated_at: i64) -> OrgStorageProvider {
         OrgStorageProvider {
             org_id: org.to_string(),
@@ -604,7 +582,7 @@ mod tests {
         let unreadable = row(&format!("osp_unreadable_{}", config::ider::ksuid()), 4);
 
         for provider in [failing, unreadable] {
-            assert!(install_read(row(&provider.org_id, 1), STARTUP, in_memory()).await);
+            assert!(install_read(row(&provider.org_id, 1), None, in_memory()).await);
             assert_eq!(cached(&provider.org_id), Some(1));
             let file = format!("files/{}/logs/test.parquet", provider.org_id);
             let account = infra::storage::org_account(&provider.org_id);
@@ -718,7 +696,7 @@ mod tests {
         let account = infra::storage::org_account(&org);
         let key = "recovered.parquet";
         let data = bytes::Bytes::from_static(b"recovered");
-        install_read(row(&org, 7), STARTUP, Err(anyhow::anyhow!("build failed"))).await;
+        install_read(row(&org, 7), None, Err(anyhow::anyhow!("build failed"))).await;
 
         install_announced_with(
             row(&org, 7),
@@ -751,35 +729,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unverified_watch_cannot_displace_a_failed_version() {
-        for fail_during_build in [false, true] {
-            let org = format!("osp_delayed_{}", config::ider::ksuid());
-            let current = row(&org, 7);
-            assert!(install_read(current.clone(), STARTUP, in_memory()).await);
-            if !fail_during_build {
-                mark_provider_unavailable(&current).await;
-            }
-            install_announced_with(
-                row(&org, 6),
-                |_| ready(Err(infra::errors::Error::Message("primary down".into()))),
-                |_| async {
-                    if fail_during_build {
-                        mark_provider_unavailable(&current).await;
-                    }
-                    in_memory()
-                },
-            )
-            .await;
-            assert_eq!(cached(&org), None);
-            assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&7));
-
-            install_announced_with(current, stored(7), |_| ready(in_memory())).await;
-            assert_eq!(cached(&org), None);
-            assert_eq!(INSTALLS.lock().await.unavailable.get(&org), Some(&7));
-        }
-    }
-
-    #[tokio::test]
     async fn a_stalled_build_is_cancelled() {
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         let result = build_with_timeout(
@@ -800,7 +749,7 @@ mod tests {
         let account = infra::storage::org_account(&org);
         let key = "existing.parquet";
         let node = infra::storage::get_account(&org, key);
-        install_read(row(&org, 3), STARTUP, Err(anyhow::anyhow!("build failed"))).await;
+        install_read(row(&org, 3), None, Err(anyhow::anyhow!("build failed"))).await;
         assert!(!infra::storage::has_account(&account));
 
         let dir = std::env::temp_dir().join(&org);
@@ -974,8 +923,8 @@ mod tests {
             ready(in_memory())
         })
         .await;
-        assert!(!install_read(row(&announced, 5), STARTUP, in_memory()).await);
-        assert!(!install_read(row(&deleted, 5), STARTUP, in_memory()).await);
+        assert!(!install_read(row(&announced, 5), None, in_memory()).await);
+        assert!(!install_read(row(&deleted, 5), None, in_memory()).await);
         let caught_up = install_newer_with(
             &[row(&announced, 9), row(&deleted, 5)],
             |o: String| ready(Ok((o != deleted).then(|| row(&o, 9)))),

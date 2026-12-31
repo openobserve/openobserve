@@ -15,7 +15,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicI64, Ordering},
     },
     time::Duration,
@@ -24,7 +24,7 @@ use std::{
 use infra::table::org_storage_providers::GcpServiceAccount;
 use object_store::gcp::GcpCredential;
 use serde::Deserialize;
-use tokio::sync::{OnceCell, RwLock};
+use tokio::sync::RwLock;
 
 // we buffer and reset session by 1 min
 const EXPIRY_BUFFER_SEC: i64 = 60;
@@ -38,7 +38,12 @@ const SA_TOKEN_BASE_URL: &str =
 // 1hr in sec
 const SA_TOKEN_LIFETIME_STR: &str = "3600s";
 
-static HTTP_CLIENT: OnceCell<reqwest::Client> = OnceCell::const_new();
+static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .expect("gcp token http client")
+});
 
 #[allow(unused)]
 #[derive(Debug)]
@@ -144,15 +149,8 @@ async fn get_sa_credentials(
     org_id: &str,
     service_account: &str,
 ) -> Result<(i64, String), anyhow::Error> {
-    let client = HTTP_CLIENT
-        .get_or_try_init(|| async {
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .build()
-        })
-        .await?;
     // the metadata server refuses any request without this header
-    let response = client
+    let response = HTTP_CLIENT
         .get(SELF_TOKEN_BASE_URL)
         .header("Metadata-Flavor", "Google")
         .send()
@@ -161,7 +159,7 @@ async fn get_sa_credentials(
     let self_token: SelfTokenResponse =
         read_json(org_id, "fetching the node's own GCP token", response).await?;
 
-    let response = client
+    let response = HTTP_CLIENT
         .post(format!(
             "{SA_TOKEN_BASE_URL}/{service_account}:generateAccessToken"
         ))
