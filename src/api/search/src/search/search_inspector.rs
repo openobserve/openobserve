@@ -208,11 +208,13 @@ fn hit_events(hit: &serde_json::Value) -> Vec<SearchInspectorFields> {
         .collect()
 }
 
-fn build_profile(events: Vec<SearchInspectorFields>, org_id: &str) -> SearchInspector {
+/// Builds the profile `org_id` may see. Searches of several orgs can share a trace id, as callers
+/// may set it, so an org gets only its own events and `_meta` gets all of them.
+fn build_profile(mut events: Vec<SearchInspectorFields>, org_id: &str) -> SearchInspector {
+    events.retain(|e| org_id == META_ORG_ID || e.org_id.as_deref() == Some(org_id));
     let is = |e: &SearchInspectorFields, name| e.component.as_deref() == Some(name);
-    let (stream_summary, events): (Vec<_>, Vec<_>) = visible_events(events, org_id)
-        .into_iter()
-        .partition(|e| is(e, "stream_summary"));
+    let (stream_summary, events): (Vec<_>, Vec<_>) =
+        events.into_iter().partition(|e| is(e, "stream_summary"));
     let (search_summary, steps): (Vec<_>, Vec<_>) =
         events.into_iter().partition(|e| is(e, "summary"));
     let summaries = if stream_summary.is_empty() {
@@ -246,29 +248,6 @@ fn build_profile(events: Vec<SearchInspectorFields>, org_id: &str) -> SearchInsp
         profile.data_records += event.data_records.unwrap_or_default();
     }
     profile
-}
-
-/// The events of a trace `org_id` may see. Searches of several orgs can share a trace id, as
-/// callers may set it, so an org gets only its own events and `_meta` gets all of them.
-fn visible_events(
-    mut events: Vec<SearchInspectorFields>,
-    org_id: &str,
-) -> Vec<SearchInspectorFields> {
-    if org_id == META_ORG_ID {
-        return events;
-    }
-    let (own, other): (Vec<_>, Vec<_>) = events
-        .iter()
-        .filter_map(|e| e.org_id.as_deref())
-        .partition(|org| *org == org_id);
-    // Nodes on an older version name the org only in the summary.
-    let keep_unnamed = !own.is_empty() && other.is_empty();
-    events.retain(|e| {
-        e.org_id
-            .as_deref()
-            .map_or(keep_unnamed, |org| org == org_id)
-    });
-    events
 }
 
 /// Organize events by cluster and regions
@@ -539,17 +518,15 @@ mod tests {
         assert_eq!(result[1].timestamp, Some("2000".to_string()));
     }
 
-    fn event(org_id: Option<&str>, component: &str) -> SearchInspectorFields {
+    fn event(org_id: &str, component: &str) -> SearchInspectorFields {
         let summary = component == "stream_summary";
         SearchInspectorFields {
-            org_id: org_id.map(str::to_string),
+            org_id: Some(org_id.to_string()),
             component: Some(component.to_string()),
-            node_name: org_id.map(|org| format!("node-{org}")),
+            node_name: Some(format!("node-{org_id}")),
             search_role: Some("leader".to_string()),
             duration: Some(10),
-            sql: org_id
-                .filter(|_| summary)
-                .map(|org| format!("SELECT {org}")),
+            sql: summary.then(|| format!("SELECT {org_id}")),
             scan_records: summary.then_some(5),
             ..Default::default()
         }
@@ -564,10 +541,9 @@ mod tests {
     fn an_org_sees_only_its_own_events_of_a_shared_trace() {
         let trace = || {
             vec![
-                event(Some("a"), "step a"),
-                event(Some("b"), "step b"),
-                event(Some("b"), "stream_summary"),
-                event(None, "step of an older node"),
+                event("a", "step a"),
+                event("b", "step b"),
+                event("b", "stream_summary"),
             ]
         };
 
@@ -588,25 +564,7 @@ mod tests {
         assert!(build_profile(trace(), "c").events.is_empty());
 
         let meta = build_profile(trace(), META_ORG_ID);
-        assert_eq!(
-            components(&meta),
-            ["step a", "step b", "step of an older node"]
-        );
+        assert_eq!(components(&meta), ["step a", "step b"]);
         assert_eq!(meta.sql, "SELECT b");
-    }
-
-    #[test]
-    fn events_without_an_org_belong_to_the_only_org_of_the_trace() {
-        let trace = || vec![event(None, "old step"), event(Some("a"), "stream_summary")];
-
-        let a = build_profile(trace(), "a");
-        assert_eq!(components(&a), ["old step"]);
-        assert_eq!(a.sql, "SELECT a");
-
-        for (events, org_id) in [(trace(), "b"), (vec![event(None, "old step")], "a")] {
-            let profile = build_profile(events, org_id);
-            assert!(profile.events.is_empty());
-            assert_eq!(profile.sql, "");
-        }
     }
 }

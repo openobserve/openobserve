@@ -663,6 +663,29 @@ describe("SearchJobInspector — ODrawer (SQL) & ODialog (Trace ID) migration", 
     expect(wrapper.find('[data-test="o-drawer-title"]').text()).toBe("SQL Query");
   });
 
+  it("opens the SQL ODrawer from View Query and shows the time range", async () => {
+    const wrapper = await mountWithStubs();
+    setProfileData(wrapper);
+    await flushPromises();
+    expect(wrapper.text()).toContain("3/15/2024");
+
+    await wrapper.find('[data-test="inspector-view-query"]').trigger("click");
+    expect(wrapper.find('[data-test="o-drawer"]').exists()).toBe(true);
+  });
+
+  it("disables View Query and hides the time range for a search without a summary", async () => {
+    const wrapper = await mountWithStubs();
+    setProfileData(wrapper, { sql: "", start_time: "", end_time: "" });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain(store.state.timezone || "UTC");
+
+    const viewQuery = wrapper.find('[data-test="inspector-view-query"]');
+    expect(viewQuery.attributes("aria-disabled")).toBe("true");
+    await viewQuery.trigger("click");
+    await viewQuery.trigger("keydown", { key: "Enter" });
+    expect(wrapper.find('[data-test="o-drawer"]').exists()).toBe(false);
+  });
+
   it("renders the SQL content inside the ODrawer body slot", async () => {
     const wrapper = await mountWithStubs();
     setProfileData(wrapper, { sql: "SELECT id FROM events" });
