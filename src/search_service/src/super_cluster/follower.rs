@@ -54,7 +54,7 @@ use crate::{
         request::{FlightSearchRequest, PartitionRequest},
     },
     inspect,
-    inspector::{SearchRole, inspector_fields},
+    inspector::InspectContext,
 };
 
 /// in cluster search function only single stream take part in
@@ -66,6 +66,7 @@ use crate::{
 // 6. execute physical plan to get stream
 #[tracing::instrument(name = "service:search:grpc:flight:follower:search", skip_all)]
 pub async fn search(
+    inspect_ctx: &InspectContext,
     query_tracker: &QueryTracker,
     flight_request: &FlightSearchRequest,
 ) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, Admission, ScanStats)> {
@@ -123,8 +124,8 @@ pub async fn search(
 
     let file_id_list_took = start.elapsed().as_millis() as usize;
     inspect!(
-        inspector_fields(&trace_id, "super:leader get file id", start)
-            .with_role(SearchRole::Leader)
+        inspect_ctx
+            .step("super:leader get file id", start)
             .with_desc(format!("get files {file_id_list_num} ids")),
         "[trace_id {trace_id}] flight->follower_leader: get file_list time_range: {:?}, files: {file_id_list_num}, took: {file_id_list_took} ms",
         req.time_range,
@@ -163,8 +164,8 @@ pub async fn search(
     }
 
     inspect!(
-        inspector_fields(&trace_id, "super:leader get nodes", get_node_start)
-            .with_role(SearchRole::Leader)
+        inspect_ctx
+            .step("super:leader get nodes", get_node_start)
             .with_desc(format!(
                 "get nodes num: {}, querier num: {querier_num}",
                 nodes.len(),

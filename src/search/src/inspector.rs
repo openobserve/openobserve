@@ -18,13 +18,61 @@ use std::time::Instant;
 use config::{cluster::LOCAL_NODE, get_config, meta::cluster::NodeInfo};
 use serde::{Deserialize, Serialize};
 
-/// Logs the formatted text, followed by its [`inspector_fields`] for the inspector.
-/// A macro so that the log line keeps the caller's module as its target.
+use crate::datafusion::request::FlightSearchRequest;
+
+/// Logs the formatted text, followed by the fields of an [`InspectContext::step`] for the
+/// inspector. A macro so that the log line keeps the caller's module as its target.
 #[macro_export]
 macro_rules! inspect {
     ($step:expr, $($text:tt)+) => {
         log::info!("{}{}", format_args!($($text)+), $step.log_suffix())
     };
+}
+
+/// Which search a step belongs to and the part this node plays in it.
+/// Each node builds its own: the trace id gains a job id and the role changes on every hop.
+#[derive(Clone, Debug)]
+pub struct InspectContext {
+    pub trace_id: String,
+    pub org_id: String,
+    pub role: SearchRole,
+}
+
+impl InspectContext {
+    pub fn new(trace_id: impl Into<String>, org_id: impl Into<String>, role: SearchRole) -> Self {
+        Self {
+            trace_id: trace_id.into(),
+            org_id: org_id.into(),
+            role,
+        }
+    }
+
+    /// The part played by the node that receives `req`.
+    pub fn from_request(req: &FlightSearchRequest) -> Self {
+        let id = &req.query_identifier;
+        // The super leader calls the leader of each cluster, and that leader calls its followers.
+        let role = if req.super_cluster_info.is_super_cluster {
+            SearchRole::Leader
+        } else {
+            SearchRole::Follower
+        };
+        Self::new(format!("{}-{}", id.trace_id, id.job_id), &id.org_id, role)
+    }
+
+    /// A step this node began at `start` and just finished; pass it to [`inspect!`].
+    pub fn step(&self, component: &str, start: Instant) -> SearchInspectorFields {
+        SearchInspectorFields {
+            trace_id: Some(self.trace_id.clone()),
+            org_id: Some(self.org_id.clone()),
+            node_name: Some(LOCAL_NODE.name.clone()),
+            region: Some(LOCAL_NODE.get_region()),
+            cluster: Some(LOCAL_NODE.get_cluster()),
+            search_role: Some(self.role.as_str().to_string()),
+            component: Some(component.to_string()),
+            duration: Some(start.elapsed().as_millis() as usize),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,12 +166,6 @@ impl SearchInspectorFields {
         Self::default()
     }
 
-    /// For a node that leads the search; [`inspector_fields`] names a follower.
-    pub fn with_role(mut self, role: SearchRole) -> Self {
-        self.search_role = Some(role.as_str().to_string());
-        self
-    }
-
     pub fn with_desc(mut self, desc: String) -> Self {
         self.desc = Some(desc);
         self
@@ -145,21 +187,6 @@ impl SearchInspectorFields {
     }
 }
 
-/// The fields of a step this node began at `start` and just finished; pass them to [`inspect!`].
-/// They name no org: the page shows a whole trace to every org that an event of it names.
-pub fn inspector_fields(trace_id: &str, component: &str, start: Instant) -> SearchInspectorFields {
-    SearchInspectorFields {
-        trace_id: Some(trace_id.to_string()),
-        node_name: Some(LOCAL_NODE.name.clone()),
-        region: Some(LOCAL_NODE.get_region()),
-        cluster: Some(LOCAL_NODE.get_cluster()),
-        search_role: Some(SearchRole::Follower.as_str().to_string()),
-        component: Some(component.to_string()),
-        duration: Some(start.elapsed().as_millis() as usize),
-        ..Default::default()
-    }
-}
-
 #[cfg(feature = "enterprise")]
 pub fn extract_search_inspector_fields(msg: &str) -> Option<SearchInspectorFields> {
     if let Some(start) = msg.find(" #{\"")
@@ -175,12 +202,40 @@ pub fn extract_search_inspector_fields(msg: &str) -> Option<SearchInspectorField
 
 #[cfg(test)]
 mod tests {
+    use proto::cluster_rpc::{IndexInfo, QueryIdentifier, SearchInfo, SuperClusterInfo};
+
     use super::*;
 
     fn step() -> SearchInspectorFields {
+        let ctx = InspectContext::new("abc123-7", "org1", SearchRole::Follower);
         SearchInspectorFields {
             duration: Some(12),
-            ..inspector_fields("abc123-7", "storage load files", Instant::now())
+            ..ctx.step("storage load files", Instant::now())
+        }
+    }
+
+    #[test]
+    fn a_node_leads_its_cluster_only_for_a_super_cluster_request() {
+        for (is_super_cluster, role) in [(true, SearchRole::Leader), (false, SearchRole::Follower)]
+        {
+            let ctx = InspectContext::from_request(&FlightSearchRequest {
+                query_identifier: QueryIdentifier {
+                    trace_id: "abc123".to_string(),
+                    org_id: "org1".to_string(),
+                    job_id: "7".to_string(),
+                    ..Default::default()
+                },
+                search_info: SearchInfo::default(),
+                index_info: IndexInfo::default(),
+                super_cluster_info: SuperClusterInfo {
+                    is_super_cluster,
+                    ..Default::default()
+                },
+                raw_streams: vec![],
+            });
+            assert_eq!(ctx.role, role);
+            assert_eq!(ctx.trace_id, "abc123-7");
+            assert_eq!(ctx.org_id, "org1");
         }
     }
 
@@ -188,10 +243,8 @@ mod tests {
     fn a_step_names_its_search_and_this_node() {
         let step = step();
         assert_eq!(step.trace_id.as_deref(), Some("abc123-7"));
-        assert_eq!(step.org_id, None);
+        assert_eq!(step.org_id.as_deref(), Some("org1"));
         assert_eq!(step.search_role.as_deref(), Some("follower"));
-        let step = step.with_role(SearchRole::Super);
-        assert_eq!(step.search_role.as_deref(), Some("super"));
         assert_eq!(step.node_name, Some(LOCAL_NODE.name.clone()));
         assert_eq!(step.region, Some(LOCAL_NODE.get_region()));
         assert_eq!(step.cluster, Some(LOCAL_NODE.get_cluster()));
@@ -203,7 +256,7 @@ mod tests {
         let suffix = step().with_desc("load files 3".to_string()).json_suffix();
         let line = format!("[trace_id abc123-7] load files 3, took: 12 ms{suffix}");
         let fields = extract_search_inspector_fields(&line).unwrap();
-        assert_eq!(fields.trace_id.as_deref(), Some("abc123-7"));
+        assert_eq!(fields.org_id.as_deref(), Some("org1"));
         assert_eq!(fields.component.as_deref(), Some("storage load files"));
         assert_eq!(fields.desc.as_deref(), Some("load files 3"));
         assert_eq!(fields.duration, Some(12));

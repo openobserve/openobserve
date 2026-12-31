@@ -37,7 +37,7 @@ use crate::{
     },
     input::{CacheMode, SearchInput},
     inspect,
-    inspector::{SearchRole, inspector_fields},
+    inspector::{InspectContext, SearchRole},
     partition::aggregate::check_streaming_redaction,
     sql::Sql,
 };
@@ -165,8 +165,9 @@ pub(crate) async fn search(
         .await;
     drop(registration);
 
+    let inspect_ctx = InspectContext::new(trace_id, &input.org_id, leader_role());
     inspect!(
-        inspector_fields(trace_id, "service:search leader finish", start).with_role(search_role()),
+        inspect_ctx.step("service:search leader finish", start),
         "[trace_id {trace_id}] in leader task finish"
     );
 
@@ -220,8 +221,8 @@ pub fn leader_trace_id(trace_id: &str) -> String {
     ider::generate_trace_id()
 }
 
-/// The role a leader's search logs name: "super" when super cluster is on, else "leader".
-pub(crate) fn search_role() -> SearchRole {
+/// The part this node plays in the searches it leads.
+pub(crate) fn leader_role() -> SearchRole {
     #[cfg(feature = "enterprise")]
     if get_o2_config().super_cluster.enabled {
         return SearchRole::Super;

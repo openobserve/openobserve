@@ -91,8 +91,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="flex flex-col gap-1 max-md:max-w-full max-md:min-w-0 max-md:items-center">
                 <div
                   class="text-text-body text-2xl font-bold max-md:max-w-full max-md:truncate max-md:text-sm"
+                  data-test="inspector-stat-results"
                 >
-                  {{ hasNoData ? raw("NA") : (profileData?.data_records || 0).toLocaleString() }}
+                  {{ hasNoStats ? raw("NA") : (profileData?.data_records || 0).toLocaleString() }}
                 </div>
                 <div class="text-3xs text-text-secondary max-md:hidden">
                   {{ t("logs.searchJobInspector.returnedFromQuery") }}
@@ -127,8 +128,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="flex flex-col gap-1 max-md:max-w-full max-md:min-w-0 max-md:items-center">
                 <div
                   class="text-text-body text-2xl font-bold max-md:max-w-full max-md:truncate max-md:text-sm"
+                  data-test="inspector-stat-scanned"
                 >
-                  {{ hasNoData ? raw("NA") : (profileData?.scan_records || 0).toLocaleString() }}
+                  {{ hasNoStats ? raw("NA") : (profileData?.scan_records || 0).toLocaleString() }}
                 </div>
                 <div class="text-3xs text-text-secondary max-md:hidden">
                   {{ t("logs.searchJobInspector.scannedEventsForQuery") }}
@@ -169,9 +171,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="flex flex-col gap-1 max-md:max-w-full max-md:min-w-0 max-md:items-center">
                 <div
                   class="text-text-body text-2xl font-bold max-md:max-w-full max-md:truncate max-md:text-sm"
+                  data-test="inspector-stat-time-taken"
                 >
                   {{
-                    hasNoData
+                    hasNoStats
                       ? raw("NA")
                       : formatDuration(profileData?.time_taken || profileData?.total_duration)
                   }}
@@ -179,14 +182,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   class="text-3xs max-md:hidden"
                   :class="
-                    hasNoData
+                    hasNoStats
                       ? 'text-text-secondary'
                       : getResponseTimeLabel(profileData?.time_taken || profileData?.total_duration)
                           .colorClass
                   "
                 >
                   {{
-                    hasNoData
+                    hasNoStats
                       ? t("logs.searchJobInspector.noData")
                       : getResponseTimeLabel(profileData?.time_taken || profileData?.total_duration)
                           .text
@@ -746,6 +749,9 @@ export default defineComponent({
       );
     });
 
+    // A failed search logs its steps but no summary, which the SQL and the statistics come from.
+    const hasNoStats = computed(() => hasNoData.value || !profileData.value?.sql);
+
     watch(
       () => store.state.selectedOrganization?.identifier,
       (newOrg, oldOrg) => {
@@ -817,6 +823,7 @@ export default defineComponent({
       copySql,
       store,
       hasNoData,
+      hasNoStats,
       isDark,
       t,
     };

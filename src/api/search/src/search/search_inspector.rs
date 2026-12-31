@@ -171,95 +171,8 @@ pub async fn get_search_profile(
     .await;
     match res {
         Ok(res) => {
-            let mut events = Vec::new();
-            let mut si = SearchInspector {
-                sql: "".to_string(),
-                start_time: "".to_string(),
-                end_time: "".to_string(),
-                total_duration: 0,
-                scan_size: 0,
-                scan_records: 0,
-                data_records: 0,
-                events: vec![],
-            };
-
-            let mut search_summary = Vec::new();
-            let mut stream_summary = Vec::new();
-
-            let mut org_verified = org_id == meta_org_id;
-            for hit in res.hits {
-                if let Some(events_str) = hit.get("events")
-                    && let Ok(parsed_events) = serde_json::from_str::<Vec<SearchInspectorEvent>>(
-                        events_str.as_str().unwrap_or("[]"),
-                    )
-                {
-                    let mut inspectors = vec![];
-                    let _: Vec<_> = parsed_events
-                        .into_iter()
-                        .map(|event| {
-                            if let Some(mut fields) =
-                                extract_search_inspector_fields(event.name.as_str())
-                            {
-                                if fields.org_id.as_deref() == Some(org_id.as_str()) {
-                                    org_verified = true;
-                                }
-                                if fields.component == Some("summary".to_string()) {
-                                    search_summary.push(fields);
-                                } else if fields.component == Some("stream_summary".to_string()) {
-                                    stream_summary.push(fields);
-                                } else {
-                                    fields.timestamp = Some(event._timestamp.to_string());
-                                    inspectors.push(fields);
-                                }
-                            }
-                        })
-                        .collect();
-
-                    events.extend(inspectors);
-                }
-            }
-
-            // a trace not owned by the caller's org gets the same empty answer
-            // as a nonexistent trace, so trace ids can't be probed across orgs
-            if !org_verified {
-                return Json(si).into_response();
-            }
-
-            if stream_summary.is_empty() {
-                for event in search_summary {
-                    si.sql = event.sql.unwrap_or_default();
-                    let time_range = event.time_range.unwrap_or_default();
-                    si.start_time = if si.start_time.is_empty() {
-                        time_range.0
-                    } else {
-                        si.start_time.clone().min(time_range.0)
-                    };
-                    si.end_time = si.end_time.clone().max(time_range.1);
-                    si.total_duration += event.duration.unwrap_or_default();
-                    si.scan_size += event.scan_size.unwrap_or_default();
-                    si.scan_records += event.scan_records.unwrap_or_default();
-                    si.data_records += event.data_records.unwrap_or_default();
-                }
-            } else {
-                for event in stream_summary {
-                    si.sql = event.sql.unwrap_or_default();
-                    let time_range = event.time_range.unwrap_or_default();
-                    si.start_time = if si.start_time.is_empty() {
-                        time_range.0
-                    } else {
-                        si.start_time.clone().min(time_range.0)
-                    };
-                    si.end_time = si.end_time.clone().max(time_range.1);
-                    si.total_duration += event.duration.unwrap_or_default();
-                    si.scan_size += event.scan_size.unwrap_or_default();
-                    si.scan_records += event.scan_records.unwrap_or_default();
-                    si.data_records += event.data_records.unwrap_or_default();
-                }
-            }
-
-            si.events = organize_events(events);
-
-            Json(si).into_response()
+            let events = res.hits.iter().flat_map(hit_events).collect();
+            Json(build_profile(events, &org_id)).into_response()
         }
         Err(err) => {
             let search_type = req
@@ -279,6 +192,83 @@ pub async fn get_search_profile(
             error_utils::map_error_to_http_response(&err, Some(trace_id))
         }
     }
+}
+
+/// The inspector events a span of the trace logged.
+fn hit_events(hit: &serde_json::Value) -> Vec<SearchInspectorFields> {
+    let events = hit.get("events").and_then(|v| v.as_str()).unwrap_or("[]");
+    serde_json::from_str::<Vec<SearchInspectorEvent>>(events)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|event| {
+            let mut fields = extract_search_inspector_fields(&event.name)?;
+            fields.timestamp = Some(event._timestamp.to_string());
+            Some(fields)
+        })
+        .collect()
+}
+
+fn build_profile(events: Vec<SearchInspectorFields>, org_id: &str) -> SearchInspector {
+    let is = |e: &SearchInspectorFields, name| e.component.as_deref() == Some(name);
+    let (stream_summary, events): (Vec<_>, Vec<_>) = visible_events(events, org_id)
+        .into_iter()
+        .partition(|e| is(e, "stream_summary"));
+    let (search_summary, steps): (Vec<_>, Vec<_>) =
+        events.into_iter().partition(|e| is(e, "summary"));
+    let summaries = if stream_summary.is_empty() {
+        search_summary
+    } else {
+        stream_summary
+    };
+
+    let mut profile = SearchInspector {
+        sql: "".to_string(),
+        start_time: "".to_string(),
+        end_time: "".to_string(),
+        total_duration: 0,
+        scan_size: 0,
+        scan_records: 0,
+        data_records: 0,
+        events: organize_events(steps),
+    };
+    for event in summaries {
+        profile.sql = event.sql.unwrap_or_default();
+        let (start_time, end_time) = event.time_range.unwrap_or_default();
+        profile.start_time = if profile.start_time.is_empty() {
+            start_time
+        } else {
+            profile.start_time.min(start_time)
+        };
+        profile.end_time = profile.end_time.max(end_time);
+        profile.total_duration += event.duration.unwrap_or_default();
+        profile.scan_size += event.scan_size.unwrap_or_default();
+        profile.scan_records += event.scan_records.unwrap_or_default();
+        profile.data_records += event.data_records.unwrap_or_default();
+    }
+    profile
+}
+
+/// The events of a trace `org_id` may see. Searches of several orgs can share a trace id, as
+/// callers may set it, so an org gets only its own events and `_meta` gets all of them.
+fn visible_events(
+    mut events: Vec<SearchInspectorFields>,
+    org_id: &str,
+) -> Vec<SearchInspectorFields> {
+    if org_id == META_ORG_ID {
+        return events;
+    }
+    let (own, other): (Vec<_>, Vec<_>) = events
+        .iter()
+        .filter_map(|e| e.org_id.as_deref())
+        .partition(|org| *org == org_id);
+    // Nodes on an older version name the org only in the summary.
+    let keep_unnamed = !own.is_empty() && other.is_empty();
+    events.retain(|e| {
+        e.org_id
+            .as_deref()
+            .map_or(keep_unnamed, |org| org == org_id)
+    });
+    events
 }
 
 /// Organize events by cluster and regions
@@ -547,5 +537,76 @@ mod tests {
         let result = sort_events_by_timestamp(vec![e1, e2]);
         assert_eq!(result[0].timestamp, Some("1000".to_string()));
         assert_eq!(result[1].timestamp, Some("2000".to_string()));
+    }
+
+    fn event(org_id: Option<&str>, component: &str) -> SearchInspectorFields {
+        let summary = component == "stream_summary";
+        SearchInspectorFields {
+            org_id: org_id.map(str::to_string),
+            component: Some(component.to_string()),
+            node_name: org_id.map(|org| format!("node-{org}")),
+            search_role: Some("leader".to_string()),
+            duration: Some(10),
+            sql: org_id
+                .filter(|_| summary)
+                .map(|org| format!("SELECT {org}")),
+            scan_records: summary.then_some(5),
+            ..Default::default()
+        }
+    }
+
+    fn components(profile: &SearchInspector) -> Vec<&str> {
+        let events = profile.events.iter();
+        events.filter_map(|e| e.component.as_deref()).collect()
+    }
+
+    #[test]
+    fn an_org_sees_only_its_own_events_of_a_shared_trace() {
+        let trace = || {
+            vec![
+                event(Some("a"), "step a"),
+                event(Some("b"), "step b"),
+                event(Some("b"), "stream_summary"),
+                event(None, "step of an older node"),
+            ]
+        };
+
+        let a = build_profile(trace(), "a");
+        assert_eq!(components(&a), ["step a"]);
+        assert_eq!(
+            (a.sql.as_str(), a.total_duration, a.scan_records),
+            ("", 0, 0)
+        );
+
+        let b = build_profile(trace(), "b");
+        assert_eq!(components(&b), ["step b"]);
+        assert_eq!(
+            (b.sql.as_str(), b.total_duration, b.scan_records),
+            ("SELECT b", 10, 5)
+        );
+
+        assert!(build_profile(trace(), "c").events.is_empty());
+
+        let meta = build_profile(trace(), META_ORG_ID);
+        assert_eq!(
+            components(&meta),
+            ["step a", "step b", "step of an older node"]
+        );
+        assert_eq!(meta.sql, "SELECT b");
+    }
+
+    #[test]
+    fn events_without_an_org_belong_to_the_only_org_of_the_trace() {
+        let trace = || vec![event(None, "old step"), event(Some("a"), "stream_summary")];
+
+        let a = build_profile(trace(), "a");
+        assert_eq!(components(&a), ["old step"]);
+        assert_eq!(a.sql, "SELECT a");
+
+        for (events, org_id) in [(trace(), "b"), (vec![event(None, "old step")], "a")] {
+            let profile = build_profile(events, org_id);
+            assert!(profile.events.is_empty());
+            assert_eq!(profile.sql, "");
+        }
     }
 }

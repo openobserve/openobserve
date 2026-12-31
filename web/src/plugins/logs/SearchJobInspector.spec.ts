@@ -479,6 +479,27 @@ describe("SearchJobInspector — hasNoData", () => {
   });
 });
 
+describe("SearchJobInspector — statistics", () => {
+  const statTexts = async (overrides: object) => {
+    const wrapper = mountComponent();
+    await flushPromises();
+    setProfileData(wrapper, overrides);
+    await flushPromises();
+    return ["results", "scanned", "time-taken"].map((name) =>
+      wrapper.find(`[data-test="inspector-stat-${name}"]`).text(),
+    );
+  };
+
+  it("shows the figures of the search summary", async () => {
+    expect(await statTexts({})).toEqual(["1,000", "50,000", "350ms"]);
+  });
+
+  it("shows NA for a failed search, which has steps but no summary", async () => {
+    const noSummary = { sql: "", total_duration: 0, data_records: 0, scan_records: 0 };
+    expect(await statTexts(noSummary)).toEqual(["NA", "NA", "NA"]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // hierarchicalEvents + tree structure
 // ---------------------------------------------------------------------------

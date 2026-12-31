@@ -47,7 +47,6 @@ use crate::{
     file_match::match_file,
     grpc::{QueryParams, storage, wal},
     inspect,
-    inspector::inspector_fields,
     tantivy::aggregate::{IndexAggregate, prepare_aggregate},
 };
 
@@ -230,16 +229,14 @@ pub(super) async fn split_scan_files(
     if req.search_info.file_id_list.is_empty() {
         return Ok((PrecomputedAggregates::default(), None));
     }
-    let trace_id = query.trace_id.as_str();
+    let trace_id = query.ctx.trace_id.as_str();
     let start = std::time::Instant::now();
     let mut scan_files =
         get_file_list_by_ids(query, settings, &file_ids_with_day(&req.search_info)).await?;
     inspect!(
-        inspector_fields(
-            trace_id,
-            "flight:do_get::search get file_list by ids",
-            start
-        ),
+        query
+            .ctx
+            .step("flight:do_get::search get file_list by ids", start),
         "[trace_id {trace_id}] flight->search in: part_id: {}, get file_list by ids, files: {}, took: {} ms",
         req.query_identifier.partition,
         scan_files.len(),
@@ -271,11 +268,9 @@ pub(super) async fn split_scan_files(
         (index_files, scan_files) =
             split_file_list_by_time_range(scan_files, index_updated_at, distinct_range);
         inspect!(
-            inspector_fields(
-                trace_id,
-                "flight:do_get::search handle tantivy optimize",
-                start
-            ),
+            query
+                .ctx
+                .step("flight:do_get::search handle tantivy optimize", start),
             "[trace_id {trace_id}] flight->search: handle tantivy optimize, tantivy files: {}, datafusion files: {}",
             index_files.len(),
             scan_files.len(),
@@ -320,7 +315,7 @@ pub(super) async fn collect_table_providers(
     scan_files: Option<Vec<FileKey>>,
     scan_stats: &mut ScanStats,
 ) -> Result<Vec<Arc<dyn TableProvider>>, Error> {
-    let trace_id = query.trace_id.as_str();
+    let trace_id = query.ctx.trace_id.as_str();
     let file_stats_cache = ctx.runtime_env().cache_manager.get_file_statistic_cache();
     let mut tables = Vec::new();
 
@@ -341,7 +336,9 @@ pub(super) async fn collect_table_providers(
             log::error!("[trace_id {trace_id}] flight->search: search storage parquet error: {e}")
         })?;
         inspect!(
-            inspector_fields(trace_id, "flight:do_get::search storage search", start),
+            query
+                .ctx
+                .step("flight:do_get::search storage search", start),
             "[trace_id {trace_id}] flight->search: storage search completed, {} files",
             files.len(),
         );
@@ -414,7 +411,7 @@ fn file_ids_with_day(search_info: &SearchInfo) -> Vec<FileId> {
         .collect()
 }
 
-#[tracing::instrument(skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
+#[tracing::instrument(skip_all, fields(org_id = query.ctx.org_id, stream_name = query.stream_name))]
 async fn get_file_list_by_ids(
     query: &QueryParams,
     settings: &StreamSearchSettings,
@@ -426,8 +423,7 @@ async fn get_file_list_by_ids(
         .as_ref()
         .map_or(&[][..], |settings| &settings.partition_keys);
     let file_list = crate::file_list::query_by_ids(
-        &query.trace_id,
-        &query.org_id,
+        &query.ctx,
         query.stream_type,
         &query.stream_name,
         time_range,
@@ -438,7 +434,7 @@ async fn get_file_list_by_ids(
     let mut files = Vec::with_capacity(file_list.len());
     for file in file_list {
         if match_file(
-            &query.org_id,
+            &query.ctx.org_id,
             query.stream_type,
             &query.stream_name,
             time_range,

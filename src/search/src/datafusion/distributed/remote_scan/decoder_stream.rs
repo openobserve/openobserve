@@ -32,7 +32,7 @@ use tonic::Streaming;
 use crate::{
     datafusion::distributed::remote_scan::query_context::{QueryContext, process_partial_err},
     inspect,
-    inspector::{SearchInspectorFields, SearchRole, inspector_fields},
+    inspector::SearchInspectorFields,
 };
 
 #[derive(Debug)]
@@ -115,7 +115,7 @@ impl Stream for FlightDecoderStream {
                     if self.query_context.print_key_event {
                         log::info!(
                             "[trace_id {}] flight->search: stream receive Poll::Ready(None) from node: {}, name: {}, is_super: {}, took: {} ms",
-                            self.query_context.trace_id,
+                            self.query_context.inspect_ctx.trace_id,
                             self.query_context.node.get_grpc_addr(),
                             self.query_context.node.get_name(),
                             self.query_context.is_super,
@@ -128,7 +128,7 @@ impl Stream for FlightDecoderStream {
                 Some(Err(e)) => {
                     log::error!(
                         "[trace_id {}] flight->search: response node: {}, name: {}, is_super: {}, is_querier: {}, err: {e:?}, took: {} ms",
-                        self.query_context.trace_id,
+                        self.query_context.inspect_ctx.trace_id,
                         self.query_context.node.get_grpc_addr(),
                         self.query_context.node.get_name(),
                         self.query_context.is_super,
@@ -153,7 +153,7 @@ impl Stream for FlightDecoderStream {
                             let num_bytes = batch.size();
                             log::info!(
                                 "[trace_id {}] flight->search: stream receive RecordBatch #{} from node: {}, name: {}, is_super: {}, bytes: {num_bytes}, took: {took} ms",
-                                self.query_context.trace_id,
+                                self.query_context.inspect_ctx.trace_id,
                                 self.query_context.req_id,
                                 self.query_context.node.get_grpc_addr(),
                                 self.query_context.node.get_name(),
@@ -173,7 +173,7 @@ impl Stream for FlightDecoderStream {
                         {
                             log::info!(
                                 "[trace_id {}] flight->search: stream receive CustomMessage #{} from node: {}, name: {}, is_super: {}, took: {took} ms",
-                                self.query_context.trace_id,
+                                self.query_context.inspect_ctx.trace_id,
                                 self.query_context.req_id,
                                 self.query_context.node.get_grpc_addr(),
                                 self.query_context.node.get_name(),
@@ -199,7 +199,7 @@ impl Drop for FlightDecoderStream {
             .node_profile
             .finish(&self.metrics, scan_stats);
         let QueryContext {
-            trace_id,
+            inspect_ctx,
             node,
             is_super,
             is_querier,
@@ -208,11 +208,6 @@ impl Drop for FlightDecoderStream {
             ..
         } = &self.query_context;
 
-        let search_role = if *is_super {
-            SearchRole::Leader
-        } else {
-            SearchRole::Follower
-        };
         let batches = self.metrics.batches_received.value();
         let bytes = self.metrics.bytes_received.value();
         let avg_ms = self.metrics.avg_batch_time_ms();
@@ -229,9 +224,10 @@ impl Drop for FlightDecoderStream {
                 region: Some(node.get_region()),
                 cluster: Some(node.get_cluster()),
                 desc: Some(desc),
-                ..inspector_fields(trace_id, "remote scan streaming", *start).with_role(search_role)
+                ..inspect_ctx.step("remote scan streaming", *start)
             },
-            "[trace_id {trace_id}] flight->search: response node: {}, name: {}, is_super: {is_super}, is_querier: {is_querier}, files: {}, scan_size: {} mb, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms, took: {} ms",
+            "[trace_id {}] flight->search: response node: {}, name: {}, is_super: {is_super}, is_querier: {is_querier}, files: {}, scan_size: {} mb, num_rows: {num_rows}, batches: {batches}, bytes: {}, avg_batch_time: {avg_ms} ms, took: {} ms",
+            inspect_ctx.trace_id,
             node.get_grpc_addr(),
             node.get_name(),
             scan_stats.files,

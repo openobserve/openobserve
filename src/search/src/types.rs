@@ -16,10 +16,11 @@
 use config::meta::stream::StreamType;
 use datafusion::common::TableReference;
 
+use crate::inspector::InspectContext;
+
 #[derive(Debug)]
 pub struct QueryParams {
-    pub trace_id: String,
-    pub org_id: String,
+    pub ctx: InspectContext,
     pub stream: TableReference,
     pub stream_type: StreamType,
     pub stream_name: String,

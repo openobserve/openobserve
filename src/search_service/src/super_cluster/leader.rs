@@ -46,7 +46,7 @@ use crate::{
         request::PartitionRequest,
     },
     inspect,
-    inspector::{SearchRole, inspector_fields},
+    inspector::{InspectContext, SearchRole},
     sql::Sql,
     utils::ScanStatsVisitor,
 };
@@ -65,13 +65,13 @@ pub async fn search(
     req_clusters: Vec<String>,
 ) -> Result<SearchResult> {
     let trace_id = query_tracker.trace_id();
+    let inspect_ctx = InspectContext::new(trace_id, &sql.org_id, SearchRole::Super);
     log::info!("[trace_id {trace_id}] super cluster leader: start {sql}");
 
     let get_cluster_start = Instant::now();
     let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, req.role_group()).await?;
     inspect!(
-        inspector_fields(trace_id, "super get clusters", get_cluster_start)
-            .with_role(SearchRole::Super),
+        inspect_ctx.step("super get clusters", get_cluster_start),
         "[trace_id {trace_id}] super get clusters: {}",
         clusters.len(),
     );
@@ -106,9 +106,8 @@ pub async fn search(
         org_id = sql.org_id,
         stream_name = json::to_string(&streams).unwrap_or_default(),
     );
-    let task_trace_id = trace_id.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(
-        async move { run_datafusion(&task_trace_id, req, sql, clusters).await }.instrument(span),
+        async move { run_datafusion(&inspect_ctx, req, sql, clusters).await }.instrument(span),
     );
     tokio::pin!(query_task);
     let res = tokio::select! {
@@ -135,12 +134,13 @@ pub async fn search(
 }
 
 async fn run_datafusion(
-    trace_id: &str,
+    inspect_ctx: &InspectContext,
     req: PartitionRequest,
     sql: Arc<Sql>,
     clusters: Vec<Arc<dyn NodeInfo>>,
 ) -> Result<SearchResult> {
     let cfg = get_config();
+    let trace_id = &inspect_ctx.trace_id;
     let ctx = SearchContextBuilder::new()
         .target_partitions(cfg.limit.cpu_num)
         .add_context(PhysicalOptimizerContext::RemoteScan(RemoteScanContext {
@@ -173,8 +173,7 @@ async fn run_datafusion(
     })?;
 
     inspect!(
-        inspector_fields(trace_id, "super:leader:run_datafusion collect done", start)
-            .with_role(SearchRole::Super),
+        inspect_ctx.step("super:leader:run_datafusion collect done", start),
         "[trace_id {trace_id}] super cluster leader: datafusion collect done"
     );
     visit.scan_stats.peak_memory_usage = peak_memory.max(visit.peak_memory) as i64;

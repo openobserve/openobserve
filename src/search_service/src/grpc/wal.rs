@@ -54,11 +54,10 @@ use crate::{
     file_match::{generate_filter_from_equal_items, match_source},
     index::IndexCondition,
     inspect,
-    inspector::inspector_fields,
 };
 
 /// search in local WAL, which haven't been sync to object storage
-#[tracing::instrument(name = "service:search:wal:parquet", skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
+#[tracing::instrument(name = "service:search:wal:parquet", skip_all, fields(org_id = query.ctx.org_id, stream_name = query.stream_name))]
 #[allow(clippy::too_many_arguments)]
 pub async fn search_parquet(
     query: Arc<super::QueryParams>,
@@ -106,10 +105,10 @@ async fn search_parquet_files(
     memtable_ids: &HashSet<u64>,
 ) -> super::SearchTable {
     let load_start = std::time::Instant::now();
-    let trace_id = &query.trace_id;
+    let trace_id = &query.ctx.trace_id;
     // get file list
     let stream_settings =
-        infra::schema::get_settings(&query.org_id, &query.stream_name, query.stream_type)
+        infra::schema::get_settings(&query.ctx.org_id, &query.stream_name, query.stream_type)
             .await
             .unwrap_or_default();
     let partition_time_level = get_partition_time_level(query.stream_type);
@@ -194,12 +193,15 @@ async fn search_parquet_files(
     };
 
     inspect!(
-        inspector_fields(trace_id, "wal:parquet load", load_start).with_desc(format!(
-            "wal parquet search load files {}, scan_size {}, compressed_size {}",
-            files.len(),
-            bytes_to_human_readable(scan_stats.original_size as f64),
-            bytes_to_human_readable(scan_stats.compressed_size as f64),
-        )),
+        query
+            .ctx
+            .step("wal:parquet load", load_start)
+            .with_desc(format!(
+                "wal parquet search load files {}, scan_size {}, compressed_size {}",
+                files.len(),
+                bytes_to_human_readable(scan_stats.original_size as f64),
+                bytes_to_human_readable(scan_stats.compressed_size as f64),
+            )),
         "[trace_id {trace_id}] wal->parquet->search: load files {}, scan_size {}, compressed_size {}",
         files.len(),
         scan_stats.original_size,
@@ -235,7 +237,7 @@ async fn search_parquet_files(
     locks.into_request();
 
     inspect!(
-        inspector_fields(trace_id, "wal:parquet create tables", start),
+        query.ctx.step("wal:parquet create tables", start),
         "[trace_id {trace_id}] wal->parquet->search: create tables took {} ms",
         start.elapsed().as_millis(),
     );
@@ -244,7 +246,7 @@ async fn search_parquet_files(
 }
 
 /// search in local WAL, which haven't been sync to object storage
-#[tracing::instrument(name = "service:search:wal:memtable", skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
+#[tracing::instrument(name = "service:search:wal:memtable", skip_all, fields(org_id = query.ctx.org_id, stream_name = query.stream_name))]
 pub async fn search_memtable(
     query: Arc<super::QueryParams>,
     schema: Arc<Schema>,
@@ -257,7 +259,7 @@ pub async fn search_memtable(
 
     // format partition keys
     let stream_settings =
-        infra::schema::get_settings(&query.org_id, &query.stream_name, query.stream_type)
+        infra::schema::get_settings(&query.ctx.org_id, &query.stream_name, query.stream_type)
             .await
             .unwrap_or_default();
     let partition_keys = &stream_settings.partition_keys;
@@ -274,7 +276,7 @@ pub async fn search_memtable(
 
     let start = std::time::Instant::now();
     let (mut memtable_ids, mut batches) = ingester::read_from_memtable(
-        &query.org_id,
+        &query.ctx.org_id,
         query.stream_type.as_str(),
         &query.stream_name,
         Some(query.time_range),
@@ -285,8 +287,8 @@ pub async fn search_memtable(
     let memtable_time = start.elapsed().as_millis();
     let start = std::time::Instant::now();
     let (im_ids, im_batches) = ingester::read_from_immutable(
-        &query.trace_id,
-        &query.org_id,
+        &query.ctx.trace_id,
+        &query.ctx.org_id,
         query.stream_type.as_str(),
         &query.stream_name,
         Some(query.time_range),
@@ -301,7 +303,7 @@ pub async fn search_memtable(
 
     log::info!(
         "[trace_id {}] wal->mem->search: read from metable took {memtable_time} ms, immutable took {immutable_time} ms",
-        query.trace_id,
+        query.ctx.trace_id,
     );
 
     scan_stats.files = batches.iter().map(|(_, k)| k.len()).sum::<usize>() as i64;
@@ -321,15 +323,18 @@ pub async fn search_memtable(
     }
 
     inspect!(
-        inspector_fields(&query.trace_id, "wal:memtable load", load_start).with_desc(format!(
-            "wal mem search load groups {}, files {}, scan_size {}, compressed_size {}",
-            batch_groups.len(),
-            scan_stats.files,
-            bytes_to_human_readable(scan_stats.original_size as f64),
-            bytes_to_human_readable(scan_stats.compressed_size as f64),
-        )),
+        query
+            .ctx
+            .step("wal:memtable load", load_start)
+            .with_desc(format!(
+                "wal mem search load groups {}, files {}, scan_size {}, compressed_size {}",
+                batch_groups.len(),
+                scan_stats.files,
+                bytes_to_human_readable(scan_stats.original_size as f64),
+                bytes_to_human_readable(scan_stats.compressed_size as f64),
+            )),
         "[trace_id {}] wal->mem->search: load groups {}, files {}, scan_size {}, compressed_size {}",
-        query.trace_id,
+        query.ctx.trace_id,
         batch_groups.len(),
         scan_stats.files,
         scan_stats.original_size,
@@ -351,9 +356,9 @@ pub async fn search_memtable(
     .await?;
 
     inspect!(
-        inspector_fields(&query.trace_id, "wal:memtable create tables", start),
+        query.ctx.step("wal:memtable create tables", start),
         "[trace_id {}] wal->mem->search: create tables took {} ms",
-        query.trace_id,
+        query.ctx.trace_id,
         start.elapsed().as_millis(),
     );
     Ok((tables, scan_stats, memtable_ids))
@@ -372,7 +377,7 @@ async fn search_pack_segments(
 
     // format partition keys
     let stream_settings =
-        infra::schema::get_settings(&query.org_id, &query.stream_name, query.stream_type)
+        infra::schema::get_settings(&query.ctx.org_id, &query.stream_name, query.stream_type)
             .await
             .unwrap_or_default();
     let partition_keys = &stream_settings.partition_keys;
@@ -388,7 +393,7 @@ async fn search_pack_segments(
     }
 
     let (segment_batches, scan_stats) = ingester::read_from_pack(
-        &query.org_id,
+        &query.ctx.org_id,
         query.stream_type.as_str(),
         &query.stream_name,
         Some(query.time_range),
@@ -420,14 +425,17 @@ async fn search_pack_segments(
     .await?;
 
     inspect!(
-        inspector_fields(&query.trace_id, "wal:pack load", load_start).with_desc(format!(
-            "wal pack search load segments {}, scan_size {}, compressed_size {}",
-            scan_stats.files,
-            bytes_to_human_readable(scan_stats.original_size as f64),
-            bytes_to_human_readable(scan_stats.compressed_size as f64),
-        )),
+        query
+            .ctx
+            .step("wal:pack load", load_start)
+            .with_desc(format!(
+                "wal pack search load segments {}, scan_size {}, compressed_size {}",
+                scan_stats.files,
+                bytes_to_human_readable(scan_stats.original_size as f64),
+                bytes_to_human_readable(scan_stats.compressed_size as f64),
+            )),
         "[trace_id {}] wal->pack->search: load segments {}, scan_size {}, compressed_size {}",
-        query.trace_id,
+        query.ctx.trace_id,
         scan_stats.files,
         scan_stats.original_size,
         scan_stats.compressed_size,
@@ -480,7 +488,7 @@ async fn create_tables_from_batch_groups(
 
         log::info!(
             "[trace_id {}] wal->{source}->search: adapt batches for group {i}, schema fields {latest_schema_fields}, batch fields: {batch_fields}, diff_fields {}, batches {batch_num}, took {} ms",
-            query.trace_id,
+            query.ctx.trace_id,
             diff_fields.len(),
             adapt_start.elapsed().as_millis()
         );
@@ -518,7 +526,7 @@ async fn create_tables_from_batch_groups(
 
         log::info!(
             "[trace_id {}] wal->{source}->search: merge batches for group {i}, batches {batch_num}, took {} ms",
-            query.trace_id,
+            query.ctx.trace_id,
             merge_start.elapsed().as_millis()
         );
 
@@ -536,7 +544,7 @@ async fn create_tables_from_batch_groups(
             Err(e) => {
                 log::error!(
                     "[trace_id {}] wal->{source}->search: create memtable error: {e}",
-                    query.trace_id,
+                    query.ctx.trace_id,
                 );
                 return Err(e.into());
             }
@@ -546,7 +554,7 @@ async fn create_tables_from_batch_groups(
     Ok(tables)
 }
 
-#[tracing::instrument(name = "service:search:grpc:wal:get_file_list", skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
+#[tracing::instrument(name = "service:search:grpc:wal:get_file_list", skip_all, fields(org_id = query.ctx.org_id, stream_name = query.stream_name))]
 async fn get_file_list(
     query: Arc<super::QueryParams>,
     partition_keys: &[StreamPartition],
@@ -565,14 +573,14 @@ async fn get_file_list(
             path
         }
         Err(_) => {
-            return Ok((vec![], wal::SearchingFiles::empty(&query.trace_id)));
+            return Ok((vec![], wal::SearchingFiles::empty(&query.ctx.trace_id)));
         }
     };
 
     // get all files
     let pattern = format!(
         "{}/files/{}/{}/{}/",
-        wal_dir, query.org_id, query.stream_type, query.stream_name
+        wal_dir, query.ctx.org_id, query.stream_type, query.stream_name
     );
     let files = {
         let (start_ts, end_ts) = query.time_range;
@@ -613,7 +621,7 @@ async fn get_file_list(
             if memtable_id > 0 && memtable_ids.contains(&memtable_id) {
                 log::debug!(
                     "[trace_id {}] skip wal parquet file: {f} because memtable id: {memtable_id} already in memtable",
-                    query.trace_id,
+                    query.ctx.trace_id,
                 );
                 return None;
             }
@@ -630,13 +638,13 @@ async fn get_file_list(
         .collect::<Vec<_>>();
 
     if files.is_empty() {
-        return Ok((vec![], wal::SearchingFiles::empty(&query.trace_id)));
+        return Ok((vec![], wal::SearchingFiles::empty(&query.ctx.trace_id)));
     }
 
     // filter by pending delete
     let mut files = infra::file_list::pending_delete::filter(files).await;
     if files.is_empty() {
-        return Ok((vec![], wal::SearchingFiles::empty(&query.trace_id)));
+        return Ok((vec![], wal::SearchingFiles::empty(&query.ctx.trace_id)));
     }
 
     let files_num = files.len();
@@ -645,16 +653,16 @@ async fn get_file_list(
     if files_num != files.len() {
         log::warn!(
             "[trace_id {}] wal->parquet->search: found duplicate files from {files_num} to {}",
-            query.trace_id,
+            query.ctx.trace_id,
             files.len()
         );
     }
 
     // lock theses files
-    let mut locks = wal::SearchingFiles::lock(&query.trace_id, &files);
+    let mut locks = wal::SearchingFiles::lock(&query.ctx.trace_id, &files);
 
     let stream_params = Arc::new(StreamParams::new(
-        &query.org_id,
+        &query.ctx.org_id,
         &query.stream_name,
         query.stream_type,
     ));
@@ -680,7 +688,7 @@ async fn get_file_list(
             {
                 log::debug!(
                     "[trace_id {}] skip wal parquet file: {file} time_range: [{file_min_ts},{file_max_ts}]",
-                    query.trace_id,
+                    query.ctx.trace_id,
                 );
                 locks.release_one(file);
                 continue;
