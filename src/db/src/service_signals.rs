@@ -65,7 +65,7 @@ pub async fn get_org_offset(org: &str) -> Result<Option<i64>, anyhow::Error> {
     stored.as_ref().map(parse_org_offset).transpose()
 }
 
-/// Not `put`, which commits an empty value first: no tick can start while an org has that value.
+/// Compare-and-set, so a late or concurrent writer cannot move the org's cursor back.
 pub async fn advance_org_offset(org: &str, offset: i64) -> Result<(), anyhow::Error> {
     let key = org_offset_key(org);
     let store = infra::db::get_db().await;
