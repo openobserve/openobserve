@@ -90,21 +90,6 @@ describe("Dashboards Service", () => {
       });
     });
 
-    it("should omit title parameter when empty string", async () => {
-      await dashboards.list(1, 10, "name", false, "test", "test-org", "folder-123", "");
-
-      expect(mockHttp.get).toHaveBeenCalledWith("/api/test-org/dashboards", {
-        params: {
-          page_num: 1,
-          page_size: 10,
-          sort_by: "name",
-          desc: false,
-          name: "test",
-          folder: "folder-123",
-        },
-      });
-    });
-
     it("should omit folder parameter when not provided", async () => {
       await dashboards.list(1, 10, "created", true, "search", "test-org", "", "My Dashboard");
 

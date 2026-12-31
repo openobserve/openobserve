@@ -124,7 +124,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OSearchInput
                 data-test="streams-search-stream-input"
                 v-model="filterQuery"
-                class="no-border o2-search-input min-w-0 flex-1 max-md:min-w-40"
+                class="no-border o2-search-input min-w-0 flex-1 max-md:min-w-32"
                 :placeholder="t('logStream.search')"
                 :debounce="300"
               />
@@ -462,7 +462,7 @@ import SchemaIndex from "../components/logstream/schema.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateIngestionChip from "@/lib/core/EmptyState/EmptyStateIngestionChip.vue";
 import analytics from "../services/product_analytics";
-import { getImageURL, verifyOrganizationStatus, formatSizeFromMB } from "../utils/zincutils";
+import { getImageURL, formatSizeFromMB } from "../utils/zincutils";
 import config from "@/aws-exports";
 import useStreams from "@/composables/useStreams";
 import AddStream from "@/components/logstream/AddStream.vue";
@@ -481,6 +481,7 @@ import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
+import { watchPaletteAdd, watchPaletteOption } from "@/utils/paletteIntent";
 export default defineComponent({
   name: "PageLogStream",
   components: {
@@ -517,7 +518,6 @@ export default defineComponent({
     const batchDeleteCount = ref(0);
     const schemaData = ref({ name: "", schema: [Object], stream_type: "" });
     const selectedIds = ref<string[]>([]);
-    const orgData: any = ref(store.state.selectedOrganization);
     const previousOrgIdentifier = ref("");
     const viewState = useListViewState("logStreams", {
       filterQuery: "",
@@ -531,6 +531,13 @@ export default defineComponent({
       useLicenseLock("continuous_profiling");
     // a remembered profiles tab must not reopen a locked feature
     if (profilesLocked.value && viewState.streamType === "profiles") viewState.streamType = "logs";
+    // Command K opens a named type; Profiles only where the toggle is live.
+    const linkedType = (type: unknown) =>
+      ["logs", "metrics", "traces", "metadata"].includes(String(type)) ||
+      (type === "profiles" && !!store.state.zoConfig?.profiling_enabled && !profilesLocked.value)
+        ? String(type)
+        : null;
+    viewState.streamType = linkedType(router.currentRoute.value.query.type) ?? viewState.streamType;
     const filterQuery = ref(viewState.filterQuery);
     const duplicateStreamList: Ref<any[]> = ref([]);
     const selectedStreamType = ref(viewState.streamType);
@@ -540,7 +547,6 @@ export default defineComponent({
     const isRefreshing = ref(false);
     const lastUpdatedAt = ref<number | null>(null);
     const forbidden = ref(false);
-    const searchKeyword = ref("");
     const deleteAssociatedAlertsPipelines = ref(false);
     const streamActiveTab = ref(viewState.streamType);
     const { track } = useReo();
@@ -556,7 +562,6 @@ export default defineComponent({
       logStream.value.filter((s: any) => selectedIds.value.includes(s._rowKey)),
     );
 
-    const streamTabs: never[] = [];
     const { removeStream, getStream, addNewStreams } = useStreams(t);
 
     // Stats are absent until the ingester has flushed a stream, so "no number
@@ -1364,24 +1369,31 @@ export default defineComponent({
       }
     };
 
-    // No reload here: `watch([currentPage, pageSize, sortBy, sortOrder])` above
-    // already loads on these writes, so calling it again would put two identical
-    // requests behind one page or sort change.
-    const onPaginationChange = (params: { page: number; size: number }) => {
-      currentPage.value = params.page;
-      pageSize.value = params.size;
-    };
-
-    const onSortChange = (params: { column: string; order: "asc" | "desc" }) => {
-      sortBy.value = params.column;
-      sortOrder.value = params.order;
-      currentPage.value = 1;
-    };
-
     const filterLogStreamByTab = (tab: string) => {
       streamActiveTab.value = tab;
       onChangeStreamFilter(tab);
     };
+
+    watchPaletteOption(
+      router,
+      () => router.currentRoute.value.query,
+      "type",
+      (type) => {
+        const linked = linkedType(type);
+        if (linked && linked !== selectedStreamType.value) filterLogStreamByTab(linked);
+      },
+      { immediate: true, routeName: () => router.currentRoute.value.name },
+    );
+
+    // The New stream button exists only where the org may define streams, so a pick follows it.
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (isSchemaUDSEnabled.value && !addStreamDialog.value.show) addStream();
+      },
+      { routeName: () => router.currentRoute.value.name },
+    );
 
     // The org config, with its license states, can land after this page mounted.
     watch(profilesLocked, (locked) => {
@@ -1419,8 +1431,6 @@ export default defineComponent({
       logStream: logStream,
       columns,
       selectedIds,
-      selectedItems,
-      orgData,
       getLogStream: getLogStream,
       refreshStreams,
       streamState,
@@ -1447,17 +1457,12 @@ export default defineComponent({
       sortBy,
       sortOrder,
       totalCount,
-      onPaginationChange,
-      onSortChange,
       showIndexSchemaDialog,
       isSchemaUDSEnabled,
       filterQuery,
       getImageURL,
-      verifyOrganizationStatus,
       exploreStream,
       selectedStreamType,
-      streamTabs,
-      onChangeStreamFilter,
       addStreamDialog,
       addStream,
       streamsEmptyActions,
@@ -1467,7 +1472,6 @@ export default defineComponent({
       lastUpdatedAt,
       forbidden,
       isDeleting,
-      searchKeyword,
       deleteAssociatedAlertsPipelines,
       filterLogStreamByTab,
       streamActiveTab,

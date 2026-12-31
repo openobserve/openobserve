@@ -45,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          the panel tall enough to push the trend chart below the fold. -->
     <div
       v-else
-      class="grid max-h-64 grid-cols-1 gap-x-6 gap-y-4 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-3"
+      class="grid max-h-64 grid-cols-1 gap-x-6 gap-y-4 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-3 lg:@max-4xl/page:grid-cols-2"
     >
       <div v-if="errorDiff!.introduced.length" data-test="version-error-diff-group-introduced">
         <div class="border-border-default flex items-baseline gap-1.5 border-b pb-1">

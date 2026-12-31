@@ -275,7 +275,7 @@ const zoneClasses = computed(() => [
 <template>
   <div
     v-bind="rootAttrs"
-    class="flex w-full min-w-0 flex-col gap-1"
+    class="relative flex w-full min-w-0 flex-col gap-1"
     :data-dragging="isDragging || undefined"
   >
     <label
@@ -316,6 +316,7 @@ const zoneClasses = computed(() => [
     />
 
     <div class="flex min-w-0 flex-col gap-2">
+      <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse and drop shortcut for the browse button inside -->
       <div
         :class="zoneClasses"
         :data-test="testId('zone')"

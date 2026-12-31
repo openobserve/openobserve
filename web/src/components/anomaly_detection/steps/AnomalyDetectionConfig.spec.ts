@@ -1151,16 +1151,6 @@ describe("AnomalyDetectionConfig", () => {
           .attributes("aria-label"),
       ).toBe("Bucket size unit");
     });
-
-    it("exposes no mark-line or series-max machinery", async () => {
-      wrapper = mountConfig();
-      await flushPromises();
-
-      // Only symbols actually exposed today are asserted — `updateMarkLines` was
-      // never in the setup() return, so asserting it would pass either way.
-      expect((wrapper.vm as any).onSeriesDataUpdate).toBeUndefined();
-      expect((wrapper.vm as any).previewHasData).toBeUndefined();
-    });
   });
 
   // Rows the user does not touch must be written back exactly as loaded.

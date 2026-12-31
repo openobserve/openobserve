@@ -69,7 +69,7 @@ test.describe("Span View Logs (#12013, #15028)", { tag: "@enterprise" }, () => {
       await pm.tracesPage.clickSpanViewLogs(spanId);
       expect((await correlate).status(), "the correlation lookup must have run").toBe(200);
 
-      await pm.tracesPage.expectSpanNoLogsNotice("No log stream has logs for this trace.");
+      await pm.tracesPage.expectSpanNoLogsNotice("No correlated logs found for this span");
       await expect(page, "View Logs must not leave the trace when nothing is correlated").toHaveURL(
         /\/traces\/trace-details/,
       );

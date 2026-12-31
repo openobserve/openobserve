@@ -42,11 +42,15 @@ import { fillField } from "@/test/unit/helpers/fillField";
 import PipelineEditor from "./PipelineEditor.vue";
 import { projectPipeline, type PipelineDraftData } from "./pipelineDraft";
 
+const flow = vi.hoisted(() => ({
+  selectedEdges: { value: [] as { id: string }[] },
+  removeEdges: vi.fn(),
+}));
 vi.mock("@vue-flow/core", () => ({
   MarkerType: { ArrowClosed: "arrowclosed" },
   useVueFlow: () => ({
-    getSelectedEdges: { value: [] },
-    removeEdges: vi.fn(),
+    getSelectedEdges: flow.selectedEdges,
+    removeEdges: flow.removeEdges,
     screenToFlowCoordinate: (p: { x: number; y: number }) => p,
     onNodesInitialized: () => ({ off: vi.fn() }),
     updateNode: vi.fn(),
@@ -197,6 +201,23 @@ const mountEditor = async (path: string) => {
   return wrapper;
 };
 
+const editorVm = () =>
+  wrapper!.findComponent(PipelineEditor).vm as unknown as {
+    savePipeline: () => Promise<boolean>;
+    showJsonEditorDialog: boolean;
+  };
+
+const resetCanvas = () => {
+  pipelineObj.currentSelectedPipeline = {
+    name: "",
+    description: "",
+    source: { source_type: "realtime" },
+    nodes: [],
+    edges: [],
+    org: "",
+  };
+};
+
 const firstInput = () => window.dispatchEvent(new Event("pointerdown"));
 
 const addValidPipeline = async (name = "my_pipe") => {
@@ -223,6 +244,7 @@ describe("PipelineEditor drafts", () => {
     }
     vi.mocked(pipelineService.createPipeline).mockClear();
     vi.mocked(pipelineService.updatePipeline).mockClear();
+    flow.removeEdges.mockClear();
     vi.mocked(pipelineService.getPipelines).mockImplementation(() =>
       Promise.resolve({ data: { list: [serverPipeline()] } } as never),
     );
@@ -632,5 +654,152 @@ describe("PipelineEditor drafts", () => {
     expect(router.currentRoute.value.name).toBe("pipelines");
     expect(byTest("editor-draft-leave-dialog")).toBeNull();
     expect(readEditorDraft(newScope)).toBeNull();
+  });
+
+  describe("while the saved pipeline is loading", () => {
+    const EDIT = "/pipeline/pipelines/edit?id=p1";
+    const body = () => byTest("pipeline-editor-body")!;
+    const saveButton = () => byTest("add-pipeline-save-btn")!;
+    const jsonButton = () => byTest("pipeline-json-edit-btn") as HTMLButtonElement;
+    const answer = (...list: unknown[]) => ({ data: { list } });
+    const pressDelete = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }));
+    const hold = (request: unknown) => {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+      vi.mocked(request as () => Promise<unknown>).mockReturnValue(
+        new Promise((resolve, reject) => (settle = { resolve, reject })),
+      );
+      return settle;
+    };
+    const expectLocked = () => {
+      expect(body().hasAttribute("inert")).toBe(true);
+      expect(body().getAttribute("aria-busy")).toBe("true");
+      expect(saveButton().getAttribute("aria-disabled")).toBe("true");
+      expect(jsonButton().disabled).toBe(true);
+    };
+    const expectUnlocked = () => {
+      expect(body().hasAttribute("inert")).toBe(false);
+      expect(body().hasAttribute("aria-busy")).toBe(false);
+      expect(saveButton().getAttribute("aria-disabled")).not.toBe("true");
+      expect(jsonButton().disabled).toBe(false);
+    };
+
+    afterEach(() => {
+      flow.selectedEdges.value = [];
+    });
+
+    it.each([
+      ["opened from the list, which already filled the canvas", true],
+      ["opened by its link", false],
+    ])("locks the canvas and Save when %s, then opens", async (_, fromList) => {
+      const saved = hold(pipelineService.getPipelines);
+      resetCanvas();
+      if (fromList)
+        pipelineObj.currentSelectedPipeline = { ...serverPipeline(), name: "list_copy" };
+      pipelineObj.showNodePalette = true;
+      await mountEditor(EDIT);
+      expectLocked();
+      expect(body().querySelector("#pipelineChartContainer")).not.toBeNull();
+      expect(body().querySelector("node-palette-stub")).not.toBeNull();
+      expect(saveButton().closest("[inert]")).toBeNull();
+
+      await addValidPipeline("typed_early");
+      pipelineObj.currentSelectedPipeline.nodes.push(streamNode("n3", "output", "extra"));
+      pipelineObj.currentSelectedPipeline.edges.push({ id: "e3", source: "n1", target: "n3" });
+      flow.selectedEdges.value = [{ id: "en1-n2" }];
+      pressDelete();
+      click("add-pipeline-save-btn");
+      click("pipeline-json-edit-btn");
+      await editorVm().savePipeline();
+      await flushPromises();
+      expect(flow.removeEdges).not.toHaveBeenCalled();
+      expect(pipelineService.updatePipeline).not.toHaveBeenCalled();
+      expect(editorVm().showJsonEditorDialog).toBe(false);
+
+      saved.resolve(answer(serverPipeline()));
+      await flushPromises();
+      expectUnlocked();
+      expect(pipelineObj.currentSelectedPipeline.name).toBe("parse_nginx");
+      expect(pipelineObj.currentSelectedPipeline.nodes).toHaveLength(2);
+      pressDelete();
+      expect(flow.removeEdges).toHaveBeenCalledWith(["en1-n2"]);
+      pipelineObj.currentSelectedPipeline.nodes.push(streamNode("n3", "output", "extra"));
+      pipelineObj.currentSelectedPipeline.edges.push({ id: "e3", source: "n1", target: "n3" });
+      click("add-pipeline-save-btn");
+      await vi.waitFor(() => expect(pipelineService.updatePipeline).toHaveBeenCalledTimes(1));
+    });
+
+    it("locks again for another pipeline, and a late answer for the first does not unlock it", async () => {
+      const first = hold(pipelineService.getPipelines);
+      await mountEditor(EDIT);
+      const second = hold(pipelineService.getPipelines);
+      await router.push("/pipeline/pipelines/edit?id=p2");
+      await flushPromises();
+      const list = answer(serverPipeline(), {
+        ...serverPipeline(),
+        pipeline_id: "p2",
+        name: "two",
+      });
+      first.resolve(list);
+      await flushPromises();
+      expectLocked();
+      second.resolve(list);
+      await flushPromises();
+      expectUnlocked();
+      expect(pipelineObj.currentSelectedPipeline.name).toBe("two");
+    });
+
+    it("opens a new pipeline unlocked while the edit it replaced is still loading", async () => {
+      const first = hold(pipelineService.getPipelines);
+      await mountEditor(EDIT);
+      expectLocked();
+      await router.push("/pipeline/pipelines/add");
+      await flushPromises();
+      expectUnlocked();
+      first.resolve(answer(serverPipeline()));
+      await flushPromises();
+      expect(pipelineObj.currentSelectedPipeline.name).toBe("");
+    });
+
+    it.each([
+      ["fails", (saved: ReturnType<typeof hold>) => saved.reject({ response: { status: 500 } })],
+      ["finds no such pipeline", (saved: ReturnType<typeof hold>) => saved.resolve(answer())],
+    ])("unlocks when the load %s", async (_, settle) => {
+      const saved = hold(pipelineService.getPipelines);
+      await mountEditor(EDIT);
+      expectLocked();
+      // The page goes back to the list on a failure, so keep it here to see that the lock opened.
+      const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined);
+      settle(saved);
+      await flushPromises();
+      expect(replace).toHaveBeenCalledTimes(1);
+      expectUnlocked();
+    });
+
+    it("keeps the draft dialog usable and unlocks with the draft on the canvas", async () => {
+      writeEditorDraft(editScope, { data: draftData() });
+      await mountEditor(EDIT);
+      expect(byTest("editor-draft-restore-dialog")!.closest("[inert]")).toBeNull();
+      expectLocked();
+      click("editor-draft-continue");
+      await flushPromises();
+      expectUnlocked();
+      expect(pipelineObj.currentSelectedPipeline.name).toBe("draft_pipe");
+    });
+
+    it("Cancel leaves without asking", async () => {
+      hold(pipelineService.getPipelines);
+      await mountEditor(EDIT);
+      expectLocked();
+      click("add-pipeline-cancel-btn");
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("pipelines"));
+      expect(byTest("editor-draft-leave-dialog")).toBeNull();
+    });
+
+    it("never locks a new pipeline", async () => {
+      writeEditorDraft(newScope, { data: draftData() });
+      await mountEditor("/pipeline/pipelines/add");
+      expect(byTest("editor-draft-restore-dialog")).not.toBeNull();
+      expectUnlocked();
+    });
   });
 });

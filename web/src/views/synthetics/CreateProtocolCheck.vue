@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { saveMonitorMutation } from "@/services/synthetics.queries";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useMutation } from "@tanstack/vue-query";
+import { get, isEqual } from "lodash-es";
 import { destinationsQuery } from "@/services/alert_destination.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { computed, onMounted, provide, ref, watch, type Component } from "vue";
@@ -61,6 +62,8 @@ import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vu
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import CheckConfigure from "@/components/synthetics/configure/CheckConfigure.vue";
+import { useSharedVariables } from "@/components/synthetics/variables/useSharedVariables";
+import { makeProtocolCheckSaveSchema } from "@/components/synthetics/CreateProtocolCheck.schema";
 import AgentSetupDrawer from "@/components/synthetic-monitoring/AgentSetupDrawer.vue";
 import CreateBrowserTestSkeleton from "@/components/synthetics/CreateBrowserTestSkeleton.vue";
 import CheckHttpConfig from "@/components/synthetics/configure/types/CheckHttpConfig.vue";
@@ -155,9 +158,9 @@ const loadedFolder = ref<string>();
 const pickerFolders = computed(() =>
   withCheckFolder(folders.value, loadedFolder.value, t("dashboard.currentFolderLabel")),
 );
-/** Only ever carries `folder` today — the folder select is the one field this
- *  view can invalidate on its own. */
+/** Keyed by the field's path in the check, so an edit to that field can clear its error. */
 const validationErrors = ref<Record<string, string>>({});
+const saveSchema = computed(() => makeProtocolCheckSaveSchema(t, props.checkType));
 
 const orgIdentifier = computed<string>(
   () => (store.state as any).selectedOrganization?.identifier ?? "",
@@ -286,6 +289,8 @@ async function openAgentSetup(locationId?: string) {
   }
 }
 
+const { refresh: fetchSharedVariables, knownNamesFor } = useSharedVariables();
+
 async function loadDestinations(force = false) {
   try {
     const options = destinationsQuery(
@@ -367,6 +372,12 @@ function applyPrefillChange(next: ProtocolCheck | null) {
 }
 
 function onConfigureUpdate(val: BrowserCheck) {
+  const previous = check.value;
+  validationErrors.value = Object.fromEntries(
+    Object.entries(validationErrors.value).filter(([path]) =>
+      isEqual(get(val, path), get(previous, path)),
+    ),
+  );
   check.value = val as ProtocolCheck;
   isDirty.value = true;
 }
@@ -417,10 +428,20 @@ watch(
   },
 );
 
+// Leaving a schedule type drops its errors, so choosing it again is quiet.
+watch(
+  () => check.value.schedule?.type,
+  () => {
+    const { schedule: _schedule, "schedule.cron": _cron, ...rest } = validationErrors.value;
+    validationErrors.value = rest;
+  },
+);
+
 onMounted(async () => {
   fetchFolders();
   fetchLocations();
   loadDestinations();
+  void waitForOrgIdentifier().then(fetchSharedVariables);
 
   if (props.editId) {
     if (await loadForEdit(props.editId)) await checkDraft.start();
@@ -442,6 +463,18 @@ async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
   // The runner pins no SSH host key yet, so the server refuses a ref in the password or key.
   if (check.value.checkType === "ssh" && hasRef(check.value.ssh?.secret ?? "")) {
     toast({ variant: "error", message: refusedFieldText(t) });
+    return "failed";
+  }
+  validationErrors.value = {};
+  const result = saveSchema.value.safeParse(check.value);
+  if (!result.success) {
+    const errors: Record<string, string> = {};
+    for (const issue of result.error.issues) {
+      const path = issue.path.join(".");
+      if (!errors[path]) errors[path] = issue.message;
+    }
+    validationErrors.value = errors;
+    toast({ variant: "error", message: t("synthetics.validation.fixHighlightedFields") });
     return "failed";
   }
   isSaving.value = true;
@@ -533,6 +566,7 @@ async function saveCheck() {
             :folders="pickerFolders"
             :folders-loading="foldersLoading"
             :validation-errors="{ ...validationErrors, ...reentryErrors }"
+            :known-variables="knownNamesFor(check)"
             :allow-private-locations="privateLocationsEnabled"
             class="w-full!"
             @refresh:destinations="loadDestinations(true)"
@@ -545,11 +579,7 @@ async function saveCheck() {
               <component
                 :is="typeConfigCards[checkType]"
                 :check="check"
-                v-bind="
-                  checkType === 'http'
-                    ? { validationErrors: { ...validationErrors, ...reentryErrors } }
-                    : {}
-                "
+                :validation-errors="{ ...validationErrors, ...reentryErrors }"
                 @update:check="onConfigureUpdate"
               />
             </template>

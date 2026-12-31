@@ -341,11 +341,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </KpiCardRow>
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="panel.id"
-            :class="panel.layout.colSpan === 2 ? 'xl:col-span-2' : ''"
+            :class="panel.layout.colSpan === 2 ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1' : ''"
             class="bg-card-glass-bg rounded-default border-border-default flex h-60 flex-col border px-3.5 py-2.5"
           >
             <OTruncatedText class="text-text-heading text-sm font-medium">{{
@@ -390,6 +390,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <LLMInsightsSkeleton v-if="kpiLoading || !hasLoadedOnce" kpi-only class="mb-2.5" />
         <!-- KPI Cards Row -->
         <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
+          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the stretched button inside is the keyboard control and its click bubbles here -->
           <div
             v-for="card in kpiCards"
             :key="card.id"
@@ -499,12 +500,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            re-querying. Same selection + window → instant cache hit; a new one →
            a clean miss that fetches. -->
         <!-- One column below xl: at 1024 px a half-width panel leaves its table too narrow. -->
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
+        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="`${panel.id}::${panelCacheDashboardId}`"
             class="flex min-w-0 flex-col *:flex-1"
-            :class="panel.layout.colSpan === 2 || tableSpansRow(panel.id) ? 'xl:col-span-2' : ''"
+            :class="
+              panel.layout.colSpan === 2 || tableSpansRow(panel.id)
+                ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1'
+                : ''
+            "
           >
             <!-- Table panels use OTable (interactive, app-navigation) — matches
                the other AI Observability tables; every chart panel renders
@@ -1392,9 +1397,9 @@ function onDrill(d: LLMPanelDrill) {
   const agentOnly = d.panel.id === "cost-trend" && d.series === t("llmAttribution.unattributed");
   // A measure says what its series lists: the OK or the errored part of a bar.
   const measure = d.panel.query.measures?.find((m) => t(m.labelKey) === d.series);
-  // The title names the series; the only empty one is the Top errors row with no message.
-  const series = d.series || t("aiObservability.panels.topErrors.noMessage");
-  const bySeries = !!drill.seriesSql && !agentOnly;
+  const series = d.seriesLabel ?? d.series ?? "";
+  const seriesSql = d.seriesSql || drill.seriesSql;
+  const bySeries = !!seriesSql && !agentOnly;
   const bucket = { from: Math.max(start, props.startTime), to: Math.min(end, props.endTime) };
   // Traces binned by their first span are judged over the whole window, as the chart counted them.
   const byStart = !!drill.byTraceStart && d.atMicros !== null;
@@ -1403,7 +1408,7 @@ function onDrill(d: LLMPanelDrill) {
       startTime: byStart ? props.startTime : bucket.from,
       endTime: byStart ? props.endTime : bucket.to,
       ...(byStart ? { startedFrom: bucket.from, startedTo: bucket.to } : {}),
-      seriesSql: bySeries ? drill.seriesSql : undefined,
+      seriesSql: bySeries ? seriesSql : undefined,
       seriesValue: bySeries ? (d.series ?? undefined) : undefined,
       errored: measure?.errored ?? drill.errored,
       ...(agentOnly ? { agentOnly: true } : {}),

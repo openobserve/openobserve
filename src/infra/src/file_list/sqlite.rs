@@ -21,10 +21,7 @@ use config::{
     meta::stream::{
         FileKey, FileListDeleted, FileMeta, PartitionTimeLevel, StreamStats, StreamType,
     },
-    utils::{
-        parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
-    },
+    utils::{parquet::parse_file_key_columns, time::now_micros},
 };
 use hashbrown::HashMap;
 use sqlx::{Executor, QueryBuilder, Row, Sqlite};
@@ -548,7 +545,7 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
 
     async fn query_by_ids(
         &self,
-        ids: &[i64],
+        ids: &[super::FileId],
         _time_range: Option<(i64, i64)>,
     ) -> Result<Vec<FileKey>> {
         // SQLite backend is not partitioned, the id lookup is already a single
@@ -566,7 +563,7 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
             }
             let ids = chunk
                 .iter()
-                .map(|id| id.to_string())
+                .map(|f| f.id.to_string())
                 .collect::<Vec<String>>()
                 .join(",");
             let query_str = format!(
@@ -588,24 +585,10 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         stream_name: &str,
         time_range: (i64, i64),
     ) -> Result<Vec<super::FileId>> {
-        let (time_start, time_end) = time_range;
         let stream_key = format!("{org_id}/{stream_type}/{stream_name}");
 
-        let day_partitions = if time_end - time_start <= DAY_MICRO_SECS
-            || time_end - time_start > DAY_MICRO_SECS * 30
-            || !get_config().compact.file_list_multi_thread
-        {
-            vec![(time_start, time_end)]
-        } else {
-            let mut partitions = Vec::new();
-            let mut start = time_start;
-            while start < time_end {
-                let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
-                partitions.push((start, end_of_day));
-                start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
-            }
-            partitions
-        };
+        let by_day = get_config().compact.file_list_multi_thread;
+        let day_partitions = super::day_partitions(time_range, by_day);
         log::debug!("file_list day_partitions: {day_partitions:?}");
 
         let mut tasks = Vec::with_capacity(day_partitions.len());
@@ -2734,6 +2717,17 @@ mod tests {
         let _ = result;
     }
 
+    #[tokio::test]
+    async fn test_query_ids_answers_at_the_i64_limits() {
+        std::fs::create_dir_all(&get_config().common.data_db_dir).unwrap();
+        let list = SqliteFileList::new();
+        list.create_table().await.unwrap();
+        for range in [(i64::MIN, i64::MAX), (i64::MIN, i64::MIN), (1, i64::MAX)] {
+            let ids = list.query_ids("i64_limits", StreamType::Logs, "s", range);
+            assert!(ids.await.unwrap().is_empty(), "{range:?}");
+        }
+    }
+
     // ── bloom_ver schema migration + round-trip on a fresh in-memory DB ──────
     //
     // These tests exercise the column add path and the FromRow mapping without
@@ -2941,7 +2935,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(files.iter().map(|f| f.meta.mindex_size).sum::<i64>(), 4000);
-        let files = list.query_by_ids(&[id], Some(range)).await.unwrap();
+        let ids = [crate::file_list::FileId {
+            id,
+            ..Default::default()
+        }];
+        let files = list.query_by_ids(&ids, Some(range)).await.unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].meta.mindex_size, 1700);
         let dumped = list

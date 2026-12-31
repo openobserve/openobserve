@@ -86,12 +86,6 @@ describe("SelectTabDropdown", () => {
     vi.clearAllMocks();
   });
 
-  it("should render the component", () => {
-    const wrapper = mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
-
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should render tab dropdown", () => {
     const wrapper = mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
 

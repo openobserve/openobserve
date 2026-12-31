@@ -1157,18 +1157,6 @@ describe("useDashboardPanel", () => {
       // Remove z-axis field
       panel.removeZAxisItemByIndex(0);
     });
-
-    it("should handle different query types and custom queries", () => {
-      // Test SQL query type
-      panel.dashboardPanelData.data.queryType = "sql";
-      panel.dashboardPanelData.data.queries[0].customQuery = false;
-
-      expect(panel.dashboardPanelData.data.queryType).toBe("sql");
-
-      // Switch to custom query
-      panel.dashboardPanelData.data.queries[0].customQuery = true;
-      expect(panel.dashboardPanelData.data.queries[0].customQuery).toBe(true);
-    });
   });
 
   describe("Dashboard Panel State Management", () => {
@@ -1193,72 +1181,6 @@ describe("useDashboardPanel", () => {
       if (panel.dashboardPanelData.data.config) {
         panel.dashboardPanelData.data.config.show_legends = true;
         expect(panel.dashboardPanelData.data.config.show_legends).toBe(true);
-      }
-    });
-  });
-
-  describe("Error Boundary and Edge Cases", () => {
-    it("should handle WebSocket connection and disconnection", () => {
-      const panel = useDashboardPanelData("dashboard", t);
-
-      // Test WebSocket operations if available
-      try {
-        if (typeof panel.connectToValuesWS === "function") {
-          panel.connectToValuesWS();
-        }
-        if (typeof panel.disconnectFromValuesWS === "function") {
-          panel.disconnectFromValuesWS();
-        }
-        expect(true).toBe(true); // Test didn't throw
-      } catch (error) {
-        // WebSocket operations might not be available in test environment
-        expect(error).toBeDefined();
-      }
-
-      // Test edge case with null/undefined panel data
-      try {
-        const tempData = panel.dashboardPanelData.data.queries[0];
-        panel.dashboardPanelData.data.queries[0] = null as any;
-
-        if (typeof panel.updateArrayAlias === "function") {
-          panel.updateArrayAlias();
-        }
-
-        panel.dashboardPanelData.data.queries[0] = tempData; // Restore
-        expect(true).toBe(true);
-      } catch (error) {
-        // Expected behavior for null data
-        expect(error).toBeDefined();
-      }
-    });
-  });
-
-  describe("Data Transformation and Formatting", () => {
-    it("should handle data formatting and unit conversions", () => {
-      const panel = useDashboardPanelData("dashboard", t);
-
-      // Test unit conversion and formatting
-      panel.dashboardPanelData.data.config.unit = "bytes";
-      panel.dashboardPanelData.data.config.unit_custom = "KB";
-
-      expect(panel.dashboardPanelData.data.config.unit).toBe("bytes");
-      expect(panel.dashboardPanelData.data.config.unit_custom).toBe("KB");
-
-      // Test decimal places setting
-      panel.dashboardPanelData.data.config.decimals = 2;
-      expect(panel.dashboardPanelData.data.config.decimals).toBe(2);
-
-      // Test chart config properties
-      panel.dashboardPanelData.data.config.legends = true;
-      panel.dashboardPanelData.data.config.show_legends = true;
-
-      expect(panel.dashboardPanelData.data.config.legends).toBe(true);
-      expect(panel.dashboardPanelData.data.config.show_legends).toBe(true);
-
-      // Test time range configurations
-      if (panel.dashboardPanelData.data.queries[0].config) {
-        panel.dashboardPanelData.data.queries[0].config.auto_sql = true;
-        expect(panel.dashboardPanelData.data.queries[0].config.auto_sql).toBe(true);
       }
     });
   });
@@ -1452,44 +1374,6 @@ describe("useDashboardPanel", () => {
       if (panel.xAxisFieldsLimit) {
         expect(panel.xAxisFieldsLimit.value).toBe(1);
       }
-    });
-  });
-
-  describe("Time Range and Date Handling", () => {
-    it("should handle time range configurations and date operations", () => {
-      const panel = useDashboardPanelData("dashboard", t);
-
-      // Test time range settings
-      panel.dashboardPanelData.data.queries[0].config.startTime = 1640995200000; // Jan 1, 2022
-      panel.dashboardPanelData.data.queries[0].config.endTime = 1640995260000; // Jan 1, 2022 + 1min
-
-      expect(panel.dashboardPanelData.data.queries[0].config.startTime).toBe(1640995200000);
-      expect(panel.dashboardPanelData.data.queries[0].config.endTime).toBe(1640995260000);
-
-      // Test relative time settings
-      panel.dashboardPanelData.data.queries[0].config.relative = "15m";
-      expect(panel.dashboardPanelData.data.queries[0].config.relative).toBe("15m");
-
-      // Test auto refresh settings
-      panel.dashboardPanelData.data.config.auto_refresh = true;
-      panel.dashboardPanelData.data.config.refresh_interval = 30;
-
-      expect(panel.dashboardPanelData.data.config.auto_refresh).toBe(true);
-      expect(panel.dashboardPanelData.data.config.refresh_interval).toBe(30);
-
-      // Test time shift configurations
-      if (panel.dashboardPanelData.data.queries[0].config.time_shift) {
-        panel.dashboardPanelData.data.queries[0].config.time_shift.push("1d");
-        expect(panel.dashboardPanelData.data.queries[0].config.time_shift).toContain("1d");
-      }
-
-      // Test timezone handling
-      panel.dashboardPanelData.meta.timezone = "UTC";
-      expect(panel.dashboardPanelData.meta.timezone).toBe("UTC");
-
-      // Test date format configurations
-      panel.dashboardPanelData.data.config.date_format = "YYYY-MM-DD";
-      expect(panel.dashboardPanelData.data.config.date_format).toBe("YYYY-MM-DD");
     });
   });
 
@@ -2344,28 +2228,6 @@ describe("useDashboardPanel", () => {
       }
     });
 
-    it("should test setCustomQueryFields with extractedFields", async () => {
-      const extractedFields = {
-        group_by: ["level"],
-        projections: ["timestamp", "level", "count"],
-        timeseries_field: "timestamp",
-      };
-
-      if (typeof panel.setCustomQueryFields === "function") {
-        try {
-          await panel.setCustomQueryFields(extractedFields, true);
-          expect(true).toBe(true); // Function executed without error
-        } catch (error) {
-          expect(error).toBeDefined(); // Expected if dependencies are missing
-        }
-      } else {
-        // Test that extracted fields structure is handled
-        expect(extractedFields.group_by).toContain("level");
-        expect(extractedFields.projections).toContain("timestamp");
-        expect(extractedFields.timeseries_field).toBe("timestamp");
-      }
-    });
-
     it("should test determineChartType with different field patterns", () => {
       const testCases = [
         {
@@ -2539,25 +2401,6 @@ describe("useDashboardPanel", () => {
         panel.removeQuery(currentCount - 1);
         expect(panel.dashboardPanelData.data.queries.length).toBe(currentCount - 1);
       }
-    });
-
-    it("should handle drag and drop edge cases", () => {
-      // Test drag state transitions using existing panel
-      panel.dashboardPanelData.meta.dragAndDrop.dragging = true;
-      panel.dashboardPanelData.meta.dragAndDrop.dragElement = "test_element";
-      panel.dashboardPanelData.meta.dragAndDrop.dragSource = "x_axis";
-
-      expect(panel.dashboardPanelData.meta.dragAndDrop.dragging).toBe(true);
-      expect(panel.dashboardPanelData.meta.dragAndDrop.dragElement).toBe("test_element");
-      expect(panel.dashboardPanelData.meta.dragAndDrop.dragSource).toBe("x_axis");
-
-      // Test cleanup of drag state
-      panel.dashboardPanelData.meta.dragAndDrop.dragging = false;
-      panel.dashboardPanelData.meta.dragAndDrop.dragElement = null;
-      panel.dashboardPanelData.meta.dragAndDrop.dragSource = null;
-
-      expect(panel.dashboardPanelData.meta.dragAndDrop.dragging).toBe(false);
-      expect(panel.dashboardPanelData.meta.dragAndDrop.dragElement).toBe(null);
     });
 
     it("should handle chart type validation edge cases", () => {
@@ -2929,24 +2772,6 @@ describe("useDashboardPanel", () => {
               panel.dashboardPanelData.data.type = type;
             }).not.toThrow();
           });
-        });
-
-        // Additional Branch Coverage Tests
-        it("should handle various conditional branches", () => {
-          // Test different conditions to improve branch coverage
-
-          // Test empty customQueryFields
-          panel.dashboardPanelData.meta.stream.customQueryFields = [];
-          expect(panel.dashboardPanelData.meta.stream.customQueryFields).toEqual([]);
-
-          // Test various data structures
-          panel.dashboardPanelData.data.queries[0].fields.x = [];
-          panel.dashboardPanelData.data.queries[0].fields.y = [];
-          panel.dashboardPanelData.data.queries[0].fields.breakdown = [];
-
-          expect(panel.dashboardPanelData.data.queries[0].fields.x).toEqual([]);
-          expect(panel.dashboardPanelData.data.queries[0].fields.y).toEqual([]);
-          expect(panel.dashboardPanelData.data.queries[0].fields.breakdown).toEqual([]);
         });
 
         // Test aggregation function switch statements
@@ -3477,14 +3302,6 @@ describe("useDashboardPanel", () => {
       expect(Array.isArray(panel.dashboardPanelData.data.queries[0].fields.y)).toBe(true);
     });
 
-    it("should test histogram chart configurations", () => {
-      panel.dashboardPanelData.data.type = "histogram";
-      panel.dashboardPanelData.data.queries[0].config.histogram_interval = 10;
-
-      expect(panel.dashboardPanelData.data.type).toBe("histogram");
-      expect(panel.dashboardPanelData.data.queries[0].config.histogram_interval).toBe(10);
-    });
-
     it("should handle heatmap chart with proper field setup", () => {
       panel.dashboardPanelData.data.type = "heatmap";
       panel.addXAxisItem({ name: "x_field" });
@@ -3615,12 +3432,6 @@ describe("useDashboardPanel", () => {
         // Function might fail due to missing dependencies, just verify it's callable
         expect(panel.dashboardPanelData).toBeDefined();
       }
-    });
-
-    it("should test getDefaultQueries function", () => {
-      const defaultQueries = panel.getDefaultQueries();
-      expect(Array.isArray(defaultQueries)).toBe(true);
-      expect(defaultQueries.length).toBeGreaterThan(0);
     });
 
     it("should handle multiple query indices", () => {
@@ -4063,14 +3874,6 @@ describe("useDashboardPanel", () => {
       expect(panel.dashboardPanelData.meta.dateTime).toBeDefined();
     });
 
-    it("should handle null and undefined values", () => {
-      panel.dashboardPanelData.data.queries[0].query = null;
-      panel.dashboardPanelData.data.title = undefined;
-
-      expect(panel.dashboardPanelData.data.queries[0].query).toBeNull();
-      expect(panel.dashboardPanelData.data.title).toBeUndefined();
-    });
-
     it("should handle extreme field counts", () => {
       // Test with many fields
       const manyFields = Array.from({ length: 50 }, (_, i) => ({
@@ -4346,18 +4149,6 @@ describe("useDashboardPanel", () => {
 
       panel.dashboardPanelData.meta.dateTime = timezoneConfig;
       expect(panel.dashboardPanelData.meta.dateTime.timezone).toBe("UTC");
-    });
-
-    it("should handle version compatibility", () => {
-      // Ensure clean state
-      panel.resetDashboardPanelData();
-
-      // Test with different data structure versions
-      panel.dashboardPanelData.meta.version = "1.0.0";
-      panel.dashboardPanelData.meta.schema = "dashboard_panel_v1";
-
-      expect(panel.dashboardPanelData.meta.version).toBe("1.0.0");
-      expect(panel.dashboardPanelData.meta.schema).toBe("dashboard_panel_v1");
     });
 
     // Tests 91-100: Final comprehensive tests

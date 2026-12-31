@@ -21,6 +21,7 @@ import { labelColorOn } from "./chartLabelContrast";
 import { calculateWidthText } from "./chartDimensionUtils";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { createPieSlicePercent } from "./legendConfiguration";
+import { resizeGaugeDials } from "./gaugeDial";
 
 export const GAUGE_STYLES = ["semi", "arc", "circle"] as const;
 export const DEFAULT_GAUGE_STYLE = "semi";
@@ -56,6 +57,15 @@ const seriesOfType = (options: any, types: string[]): any[] =>
 const gaugeFraction = (value: number, min: number, max: number) =>
   max > min ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
 
+/** Colour stops with `fill` from `from` to `to`; the bands on either side keep their colours. */
+const withNeutralFill = (stops: [number, string][], from: number, to: number, fill: string) => [
+  ...stops
+    .filter((_, index) => (index === 0 ? 0 : stops[index - 1][0]) <= from)
+    .map(([end, color]): [number, string] => [Math.min(end, from), color]),
+  [to, fill],
+  ...stops.filter(([end]) => end >= to),
+];
+
 const applyGaugeNeutral = (gauge: any, neutral: number, index: number) => {
   const item = gauge?.data?.[0];
   const value = toNumber(item?.value);
@@ -64,19 +74,13 @@ const applyGaugeNeutral = (gauge: any, neutral: number, index: number) => {
   const max = toNumber(gauge.max) ?? 100;
   const from = gaugeFraction(Math.min(neutral, value), min, max);
   const to = gaugeFraction(Math.max(neutral, value), min, max);
-  const track = chartColor("--color-border-subtle");
   const fill = item?.itemStyle?.color ?? echartsPaletteColor(index);
+  const bands = gauge.axisLine?.lineStyle?.color;
+  const stops = Array.isArray(bands) ? bands : [[1, chartColor("--color-border-subtle")]];
   gauge.progress = { ...gauge.progress, show: false };
   gauge.axisLine = {
     ...gauge.axisLine,
-    lineStyle: {
-      ...gauge.axisLine?.lineStyle,
-      color: [
-        [from, track],
-        [to, fill],
-        [1, track],
-      ],
-    },
+    lineStyle: { ...gauge.axisLine?.lineStyle, color: withNeutralFill(stops, from, to, fill) },
   };
 };
 
@@ -116,14 +120,15 @@ const gaugeSegmentOverlay = (gauge: any, segments: number) => {
 const isMissingValue = (value: unknown) =>
   value === null || value === undefined || value === "" || String(value) === "NaN";
 
-const applyGaugeNoValue = (gauge: any, text: string) => {
+const applyGaugeNoValue = (gauge: any, text: string): boolean => {
   const item = gauge?.data?.[0];
-  if (!item || !isMissingValue(item.value)) return;
+  if (!item || !isMissingValue(item.value)) return false;
   const base = item.detail?.formatter;
   // A value mapping's text outranks the panel's no-value text; only the bare "-" is replaced.
   const shown = typeof base === "function" ? base(null) : "-";
   const formatter = () => (shown === "-" || shown === "" ? text : shown);
   item.detail = { ...item.detail, formatter };
+  return true;
 };
 
 /** Applies the gauge shape settings to converted gauge options; a no-op while every key is absent. */
@@ -135,10 +140,17 @@ export const applyGaugeOptions = (options: any, panelSchema: any): void => {
   const neutral = toNumber(config.gauge_neutral);
   const noValue = String(config.no_value_replacement ?? "");
   const overlays: any[] = [];
-  seriesOfType(options, ["gauge"]).forEach((gauge: any, index: number) => {
-    if (!Array.isArray(gauge.data) || gauge.data.length === 0) return;
-    if (noValue !== "") applyGaugeNoValue(gauge, noValue);
+  const dials = seriesOfType(options, ["gauge"]);
+  const hasData = (gauge: any) => Array.isArray(gauge.data) && gauge.data.length > 0;
+  let resize = false;
+  for (const gauge of dials.filter(hasData)) {
+    if (noValue !== "" && applyGaugeNoValue(gauge, noValue)) resize = true;
     if (angles) Object.assign(gauge, angles);
+  }
+  // The converters sized each dial for the semicircle and its own text, before these were known.
+  if (resize || angles) resizeGaugeDials(dials.filter(hasData));
+  dials.forEach((gauge: any, index: number) => {
+    if (!hasData(gauge)) return;
     // Rounding the track would round every threshold band end, so only the bar gets caps.
     if (config.gauge_round_cap === true) gauge.progress = { ...gauge.progress, roundCap: true };
     if (neutral !== null) applyGaugeNeutral(gauge, neutral, index);

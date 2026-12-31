@@ -1036,7 +1036,9 @@ describe("DashboardLogDrawer: the drawer's × and Escape from an open log (table
     const drawerEscape = vi.fn();
     window.addEventListener("keydown", drawerEscape);
     const field = document.createElement("input");
-    wrapper.element.appendChild(field);
+    wrapper
+      .find('[data-test="log-explorer-detail-copy-link"]')
+      .element.parentElement!.appendChild(field);
     field.focus();
     field.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),

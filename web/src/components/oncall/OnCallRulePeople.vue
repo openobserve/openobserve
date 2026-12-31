@@ -84,6 +84,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test="`oncall-rule-people-list-${ruleIndex}`"
         @update:model-value="(members: string[]) => setMembers(rule, members)"
       >
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- Alt+Up and Alt+Down reorder the focused row; the row menu inside has Move up and Move down -->
         <div
           v-for="(member, position) in rule.members"
           :key="member"

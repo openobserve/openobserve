@@ -30,6 +30,7 @@ use config::{
 use hashbrown::{HashMap, HashSet};
 use infra::{
     errors::Error,
+    file_list::FileId,
     schema::{
         get_stream_setting_bloom_filter_fields, get_stream_setting_fts_fields,
         get_stream_setting_index_fields, get_stream_setting_index_updated_at_for_fields,
@@ -37,6 +38,7 @@ use infra::{
     },
 };
 use itertools::Itertools;
+use proto::cluster_rpc::SearchInfo;
 use rayon::slice::ParallelSliceMut;
 
 use super::{index::IndexPlan, plan::StreamSource, redaction::ScanRedaction};
@@ -229,7 +231,7 @@ pub(super) async fn split_scan_files(
     }
     let trace_id = query.trace_id.as_str();
     let (mut scan_files, file_list_took) =
-        get_file_list_by_ids(query, settings, &req.search_info.file_id_list).await?;
+        get_file_list_by_ids(query, settings, &file_ids_with_day(&req.search_info)).await?;
     log::info!(
         "{}",
         search_inspector_fields(
@@ -419,11 +421,26 @@ pub(super) fn collect_stats(files: &[FileKey]) -> ScanStats {
     scan_stats
 }
 
+/// Days that do not pair up with the ids, as from an older leader, are left unknown.
+fn file_ids_with_day(search_info: &SearchInfo) -> Vec<FileId> {
+    let ids = &search_info.file_id_list;
+    let days = &search_info.file_day_list;
+    let paired = days.len() == ids.len();
+    ids.iter()
+        .enumerate()
+        .map(|(i, &id)| FileId {
+            id,
+            day: if paired { days[i] } else { 0 },
+            ..Default::default()
+        })
+        .collect()
+}
+
 #[tracing::instrument(skip_all, fields(org_id = query.org_id, stream_name = query.stream_name))]
 async fn get_file_list_by_ids(
     query: &QueryParams,
     settings: &StreamSearchSettings,
-    ids: &[i64],
+    ids: &[FileId],
 ) -> Result<(Vec<FileKey>, usize), Error> {
     let start = std::time::Instant::now();
     let time_range = Some(query.time_range);
@@ -502,6 +519,28 @@ mod tests {
                 ..Default::default()
             },
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_file_ids_with_day_pairs_or_leaves_days_unknown() {
+        for (days, expected) in [
+            (vec![20453, 0, 20454], [20453, 0, 20454]),
+            // an older leader sends no days
+            (vec![], [0, 0, 0]),
+            (vec![20453, 20454], [0, 0, 0]),
+        ] {
+            let files = file_ids_with_day(&SearchInfo {
+                file_id_list: vec![7, 8, 9],
+                file_day_list: days.clone(),
+                ..Default::default()
+            });
+            assert_eq!(files.iter().map(|f| f.id).collect_vec(), [7, 8, 9]);
+            assert_eq!(
+                files.iter().map(|f| f.day).collect_vec(),
+                expected,
+                "{days:?}"
+            );
         }
     }
 

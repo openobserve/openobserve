@@ -98,5 +98,5 @@ export const useIdleReveal = (enabled: Ref<boolean>, timeoutMs = 3000) => {
 
   if (getCurrentInstance()) onBeforeUnmount(detach);
 
-  return { active, poke, stop: detach };
+  return { active, stop: detach };
 };

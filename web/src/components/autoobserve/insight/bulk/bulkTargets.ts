@@ -24,17 +24,13 @@ import {
 import type { I18nText } from "@/types/i18n";
 import { warn } from "@/utils/alerts/alertPrefill";
 import { escapeSingleQuotes } from "@/utils/queryUtils";
-import { ERROR_LEVELS } from "@/utils/alerts/prefill/fromAutoObserve";
+import { STREAM_TYPES, type ScopeServiceRow } from "@/utils/alerts/starterScope";
+import {
+  ERROR_LEVELS,
+  serviceFieldsIn,
+  serviceFilter,
+} from "@/utils/alerts/prefill/fromAutoObserve";
 
-// The identity field names the coverage analyzer joins services on, in the contract's order.
-export const SERVICE_FIELDS = [
-  "service_name",
-  "service",
-  "job",
-  "app",
-  "kubernetes_labels_app",
-  "kubernetes_labels_app_kubernetes_io_name",
-];
 export const CLUSTER_FIELDS = ["k8s_cluster", "cluster", "k8s_cluster_name"];
 export const NAMESPACE_FIELDS = ["k8s_namespace_name", "namespace", "kubernetes_namespace_name"];
 // Traces keep a span's resource attributes under a service_ prefix.
@@ -50,6 +46,8 @@ export interface ServiceScope {
   cluster: string | null;
   namespace: string | null;
   stream: { type: string; name: string };
+  /** The fields the service's own catalogue records name it in on this stream, tried before `SERVICE_FIELDS`. */
+  serviceFields?: readonly string[];
   schema?: string[];
   fieldTypes?: Record<string, string>;
 }
@@ -103,6 +101,28 @@ export const pickField = (candidates: string[], schema?: string[]): string | nul
   return candidates.find((name) => present.has(name)) ?? null;
 };
 
+// `__name__` is a metric's name, not a field a log or span row carries.
+const OWN_FIELD_SKIPPED = new Set(["", "__name__"]);
+
+/** The key `serviceFieldsOf` files one service's fields on one stream under. */
+export const serviceFieldKey = (service: string, stream: { type: string; name: string }): string =>
+  `${service}\n${stream.type}/${stream.name}`;
+
+/** Each service's name fields on each stream its `/service_streams` records list, sorted and distinct. */
+export const serviceFieldsOf = (records: readonly ScopeServiceRow[]): Map<string, string[]> => {
+  const fields = new Map<string, Set<string>>();
+  for (const r of records) {
+    const field = r.field_name_mapping?.service ?? "";
+    if (!r.service_name || OWN_FIELD_SKIPPED.has(field)) continue;
+    const service = r.service_name;
+    const keys = STREAM_TYPES.flatMap((type) =>
+      (r[`${type}_streams`] ?? []).map((name) => serviceFieldKey(service, { type, name })),
+    );
+    for (const key of keys) fields.set(key, (fields.get(key) ?? new Set()).add(field));
+  }
+  return new Map([...fields].map(([key, set]) => [key, [...set].sort()]));
+};
+
 /** The cluster and namespace field names a stream of this type can carry. */
 export const scopeFieldsOf = (streamType?: string): { cluster: string[]; namespace: string[] } =>
   streamType === "traces"
@@ -112,12 +132,12 @@ export const scopeFieldsOf = (streamType?: string): { cluster: string[]; namespa
 /** Service, cluster and namespace filters on the fields the schema has; without a schema only the service. */
 const serviceScope = (s: ServiceScope): Scope => {
   const service = s.service?.trim() ?? "";
-  const serviceField = service ? pickField(SERVICE_FIELDS, s.schema) : null;
-  if (!serviceField) {
+  const named = service ? serviceFieldsIn(s, s.schema) : [];
+  if (!named.length) {
     const key = service ? "autoobserve.noServiceField" : "autoobserve.noService";
     return { where: [], warnings: [warn(key, "blocking", { service })], blocked: true };
   }
-  const where = [`${quoteField(serviceField)} = ${literal(service)}`];
+  const where = [serviceFilter(named, service)];
   const fields = scopeFieldsOf(s.stream?.type);
   const extra: [string | null, string[]][] = [
     [s.cluster, fields.cluster],

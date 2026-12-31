@@ -89,6 +89,7 @@ const accessText = computed(() => {
       variant="primary"
       size="sm-action"
       block
+      class="max-md:h-auto max-md:min-h-9 max-md:py-1.5 max-md:wrap-anywhere max-md:whitespace-normal"
       :loading="busy === 'allow'"
       :disabled="!!busy"
       data-test="mcp-oauth-continue-as"

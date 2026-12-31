@@ -549,8 +549,6 @@ pub struct AliasRow {
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
     pub writer_cluster: String,
-    #[serde(default)]
-    pub fencing_token: i64,
     /// Accepted with `allow_collisions`, so a replicated collision never sends it to review.
     #[serde(default)]
     pub allow_collisions: bool,

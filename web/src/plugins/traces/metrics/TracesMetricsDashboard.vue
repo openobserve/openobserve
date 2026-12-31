@@ -40,10 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else
         class="charts-wrapper dashboard-strip relative flex h-auto min-h-[8.5rem] flex-col overflow-hidden py-0! md:h-40 md:flex-row"
       >
-        <div
-          class="min-w-0 md:h-auto md:flex-2 dark:hover:shadow-sm"
-          :class="sqlSpanSet ? 'h-auto' : 'h-40'"
-        >
+        <div class="min-w-0 md:flex-2 dark:hover:shadow-sm">
           <div
             v-if="sqlSpanSet"
             class="flex h-full min-w-0 flex-col gap-1 px-1 py-0.5 md:flex-row md:py-1"
@@ -414,7 +411,10 @@ const loadDashboard = async () => {
     redRun = null;
     redStream.cancel();
 
-    const baseFilters: string[] = getBaseFilters();
+    const filterTerms: string[] = getBaseFilters();
+    // An OR in one term must not bind past the AND that joins it to the others.
+    const bracketedTerms = filterTerms.map((term) => `(${term})`);
+    const baseFilters = filterTerms.length > 1 ? bracketedTerms : filterTerms;
     const fromClause = `"${streamName}"`;
     heatmapRequest.value = {
       sql: buildLatencyHeatmapSql(streamName, baseFilters, interval.sql, fromClause),
@@ -433,15 +433,7 @@ const loadDashboard = async () => {
 
         // Special handling for "Errors" panel - always filter by error status
         if (panel.title === "Errors") {
-          const errorFilters = ["span_status = 'ERROR'"];
-          const parsedFilter = parseEffectiveFilter();
-          if (parsedFilter) errorFilters.push(parsedFilter);
-
-          if (baseFilters.length) {
-            errorFilters.push(...baseFilters);
-          }
-
-          whereClause = errorFilters.length ? "WHERE " + errorFilters.join(" AND ") : "";
+          whereClause = "WHERE " + ["span_status = 'ERROR'", ...bracketedTerms].join(" AND ");
         } else {
           whereClause = baseFilters.length ? "WHERE " + baseFilters.join(" AND ") : "";
         }
@@ -1213,7 +1205,6 @@ defineExpose({
   },
   loadDashboard,
   getBaseFilters,
-  rangeFiltersVersion,
   openDrillDown,
   closeDrillDown,
   cancelDrillDown,

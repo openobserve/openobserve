@@ -89,6 +89,7 @@ async function callJira<T>(action: JiraSetupAction): Promise<T | null> {
     const res = await destinationService.jiraSetup<T>(
       store.state.selectedOrganization.identifier,
       jiraSetupRequest(credentials.value, action),
+      savedDestination.value ? String(savedDestination.value) : undefined,
     );
     return mine === generation ? res.data : null;
   } catch (e) {

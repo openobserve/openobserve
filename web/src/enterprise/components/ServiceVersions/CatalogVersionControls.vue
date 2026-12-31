@@ -1,6 +1,12 @@
 <template>
-  <div class="flex shrink-0 items-center gap-2" data-test="svcver-catalog-controls">
-    <div class="w-36 shrink-0" data-test="svcver-env-filter-slot">
+  <div
+    class="flex shrink-0 items-center gap-2 @max-2xl/catalog:min-w-0 @max-2xl/catalog:flex-1 @max-2xl/catalog:basis-[calc(100%-2.5rem)]"
+    data-test="svcver-catalog-controls"
+  >
+    <div
+      class="w-36 shrink-0 @max-2xl/catalog:w-auto @max-2xl/catalog:min-w-0 @max-2xl/catalog:flex-2"
+      data-test="svcver-env-filter-slot"
+    >
       <OSelect
         :searchable="false"
         :model-value="envDisabled ? null : env || null"
@@ -80,7 +86,10 @@
       </OSelect>
       <OTooltip v-if="envReason" :content="envReason" />
     </div>
-    <div class="w-64 shrink-0" data-test="svcver-verdict-filter-slot">
+    <div
+      class="w-64 shrink-0 @max-2xl/catalog:w-auto @max-2xl/catalog:min-w-0 @max-2xl/catalog:flex-3"
+      data-test="svcver-verdict-filter-slot"
+    >
       <OSelect
         :searchable="false"
         :model-value="filterDisabled ? null : verdict || null"

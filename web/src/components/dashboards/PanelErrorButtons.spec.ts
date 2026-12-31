@@ -43,11 +43,6 @@ describe("PanelErrorButtons", () => {
     });
   };
 
-  it("should render the component", () => {
-    const wrapper = mountComponent();
-    expect(wrapper.exists()).toBe(true);
-  });
-
   it("should display error button when error prop is provided", () => {
     const wrapper = mountComponent({
       props: {
@@ -656,6 +651,18 @@ describe("PanelErrorButtons", () => {
       const chips = wrapper.findAll('[data-test^="panel-notice-chip-"]');
       expect(chips[0].attributes("data-test")).toBe("panel-notice-chip-function-error");
       expect(chips[0].classes().join(" ")).toContain("badge-error-soft");
+      wrapper.unmount();
+    });
+
+    it("shows a failed query's message in an error chip beside the chart (o2-enterprise#4381)", async () => {
+      const wrapper = mountAttached({ queryFailures: ["invalid promql query"] });
+      const chip = wrapper.find('[data-test="panel-notice-chip-query-failed"]');
+      expect(chip.text()).toBe("1 query failed");
+      expect(chip.classes().join(" ")).toContain("badge-error-soft");
+      await openTooltip(chip.element);
+      expect(inBubble("panel-notice-detail-query-failed")?.textContent).toContain(
+        "invalid promql query",
+      );
       wrapper.unmount();
     });
 

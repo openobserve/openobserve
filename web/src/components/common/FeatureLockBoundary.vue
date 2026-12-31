@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!-- Not `inert`: Chromium stops wheel-scrolling inert scroll containers, so a locked page could not be scrolled. -->
 <!-- pointerdown is left alone: Reka closes header and sidebar popovers on an outside pointerdown. -->
 <template>
+  <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- the capture handlers only block a locked page; nothing here is operated -->
   <div
     class="h-full"
     :class="locked ? 'feature-locked-content' : ''"

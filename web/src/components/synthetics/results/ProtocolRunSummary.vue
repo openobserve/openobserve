@@ -254,6 +254,7 @@ const showAssertions = computed(() => run.value?.type === "http" && assertionRow
       <OPageHeader
         class=""
         :subtitle="raw(run ? fmtTs(run.timestamp) : '')"
+        trail-below
         :back="{
           label: t('synthetics.results.monitors'),
           to: backTo,
@@ -304,7 +305,7 @@ const showAssertions = computed(() => run.value?.type === "http" && assertionRow
               <span class="text-text-secondary text-xs">{{
                 t("synthetics.protocolRun.status")
               }}</span>
-              <span class="flex items-center gap-2">
+              <span class="flex flex-wrap items-center gap-2">
                 <OBadge :variant="statusMeta.variant" size="sm" :icon="statusMeta.icon">{{
                   statusMeta.label
                 }}</OBadge>
@@ -415,7 +416,7 @@ const showAssertions = computed(() => run.value?.type === "http" && assertionRow
             <li
               v-for="(a, i) in assertionRows"
               :key="i"
-              class="flex items-center gap-2 py-1 text-sm"
+              class="flex items-center gap-2 py-1 text-sm max-md:flex-wrap"
               :data-test="`synthetics-protocol-run-assertion-${i}`"
             >
               <OBadge
@@ -424,7 +425,7 @@ const showAssertions = computed(() => run.value?.type === "http" && assertionRow
                 :icon="!assertionsEvaluated ? 'remove' : a.failed ? 'cancel' : 'check-circle'"
               />
               <span
-                class="font-mono text-xs"
+                class="min-w-0 font-mono text-xs wrap-anywhere max-md:flex-1"
                 :class="assertionsEvaluated ? '' : 'text-text-secondary'"
                 >{{ a.field }} {{ a.operator }} {{ a.value }}</span
               >
@@ -433,7 +434,7 @@ const showAssertions = computed(() => run.value?.type === "http" && assertionRow
                    per-assertion results. -->
               <span
                 v-if="a.detail"
-                class="text-status-error-text font-mono text-xs"
+                class="text-status-error-text min-w-0 font-mono text-xs wrap-anywhere max-md:basis-full"
                 :data-test="`synthetics-protocol-run-assertion-detail-${i}`"
                 >— {{ a.detail }}</span
               >

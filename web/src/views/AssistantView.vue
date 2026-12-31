@@ -27,13 +27,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :resizable="view === 'shell'"
   >
     <template v-if="view === 'shell' && lgUp && !bare" #sidebar>
-      <AssistantHistoryList
-        mode="rail"
-        :current-sid="store.state.shell.activeSid"
-        container="full_view"
-        @close="shell?.focusEntry()"
-        @shared-links="shell?.openSharedLinks()"
-      />
+      <div class="bg-surface-panel flex h-full min-h-0 flex-col">
+        <AssistantHistoryList
+          mode="rail"
+          :current-sid="store.state.shell.activeSid"
+          container="full_view"
+          class="min-h-0 flex-1"
+          @close="shell?.focusEntry()"
+          @shared-links="shell?.openSharedLinks()"
+        />
+        <AiMemoryPanel row />
+      </div>
     </template>
     <div class="flex h-full min-h-0 flex-col" data-test="assistant-view" :data-view="view">
       <!-- The chat bar is the page's only header, so the page name is said, not drawn; a host page names itself -->
@@ -153,6 +157,7 @@ import AssistantShell, {
   type ShellRouteState,
 } from "@/components/ai-assistant/shell/AssistantShell.vue";
 import AssistantHistoryList from "@/components/ai-assistant/history/AssistantHistoryList.vue";
+import AiMemoryPanel from "@/components/ai_memory/AiMemoryPanel.vue";
 import { takeLockedMove } from "@/components/ai-assistant/shell/shellHelpers";
 import {
   useAssistantCapability,

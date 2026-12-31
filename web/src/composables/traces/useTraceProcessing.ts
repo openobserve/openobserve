@@ -14,6 +14,7 @@ import {
 import type { ServiceDetectionConfig } from "@/ts/interfaces/traces/serviceDetection.types";
 import { useSpanServiceDetection } from "@/utils/traces/useSpanServiceDetection";
 import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
+import { formatTraceDuration } from "@/utils/formatters";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 
 /**
@@ -313,12 +314,10 @@ export function formatDuration(durationMs: number): string {
     return `${(durationMs * 1000).toFixed(0)}µs`;
   } else if (durationMs < 1000) {
     return `${durationMs.toFixed(2)}ms`;
-  } else if (durationMs < 60000) {
+  } else if (Number((durationMs / 1000).toFixed(2)) < 60) {
     return `${(durationMs / 1000).toFixed(2)}s`;
   } else {
-    const minutes = Math.floor(durationMs / 60000);
-    const seconds = ((durationMs % 60000) / 1000).toFixed(0);
-    return `${minutes}m ${seconds}s`;
+    return formatTraceDuration(durationMs * 1000);
   }
 }
 

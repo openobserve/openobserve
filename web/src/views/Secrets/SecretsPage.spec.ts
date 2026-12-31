@@ -15,6 +15,7 @@
 
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Router } from "vue-router";
 
 import i18n from "@/locales";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -29,6 +30,7 @@ import SecretDeleteDialog from "./SecretDeleteDialog.vue";
 import SecretDrawer from "./SecretDrawer.vue";
 import SecretsPage from "./SecretsPage.vue";
 import { backendItem, secretItem } from "./secretStore.fixtures";
+import { makePaletteRouter } from "@/test/unit/helpers/paletteRouter";
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 vi.mock("@/services/secrets", () => ({
@@ -60,6 +62,7 @@ const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, " ").trim() ?? 
 async function render(
   list: unknown = ok({ secrets: [secretItem()] }),
   backends: unknown = ok({ backends: [backendItem()] }),
+  router?: Router,
 ) {
   if ((list as { response?: unknown }).response) api.list.mockRejectedValue(list);
   else api.list.mockResolvedValue(list as never);
@@ -67,7 +70,7 @@ async function render(
   else api.listBackends.mockResolvedValue(backends as never);
   client = createTestQueryClient();
   const wrapper = mount(SecretsPage, {
-    global: { plugins: [i18n, store, withQueryClient(client)] },
+    global: { plugins: [i18n, store, withQueryClient(client), ...(router ? [router] : [])] },
     attachTo: document.body,
   });
   mounted.push(wrapper);
@@ -736,6 +739,228 @@ describe("SecretsPage", () => {
       (wrapper.vm as any).$.setupState.deletingSecret = s;
       await flushPromises();
       expect(q("secret-delete-platform-note")).not.toBeNull();
+    });
+  });
+
+  describe("Command K picks", () => {
+    const ORG = "default";
+    const vault = (provider: string, intent: string) => ({
+      name: "secrets",
+      query: {
+        org_identifier: ORG,
+        tab: "backends",
+        action: "add",
+        provider,
+        palette_intent: intent,
+      },
+    });
+    const open = async (
+      query: Record<string, string> = { org_identifier: ORG },
+      backends?: unknown,
+    ) => {
+      const router = makePaletteRouter("secrets");
+      await router.push({ name: "secrets", query });
+      const wrapper = await render(undefined, backends, router);
+      return { router, wrapper };
+    };
+
+    it("opens on External vaults for a tab pick, and again after the user left the tab", async () => {
+      const { router, wrapper } = await open();
+      expect((wrapper.vm as any).tab).toBe("secrets");
+      for (const intent of ["a", "b"]) {
+        await router.push({
+          name: "secrets",
+          query: { org_identifier: ORG, tab: "backends", palette_intent: intent },
+        });
+        await flushPromises();
+        expect((wrapper.vm as any).tab).toBe("backends");
+        expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
+        (wrapper.vm as any).tab = "secrets";
+        await flushPromises();
+      }
+    });
+
+    it("opens the new vault drawer on the picked provider and drops the pick from the URL", async () => {
+      const { router, wrapper } = await open();
+      await router.push(vault("gcp", "a"));
+      await flushPromises();
+      expect((wrapper.vm as any).tab).toBe("backends");
+      const drawer = wrapper.findComponent(SecretBackendDrawer).vm as any;
+      expect(drawer.form.state.values.provider).toBe("gcp");
+      const query = router.currentRoute.value.query;
+      expect([query.action, query.provider, query.tab, query.palette_intent]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it("opens the drawer when the page loads with the pick", async () => {
+      const { wrapper } = await open(vault("azure", "a").query);
+      expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(true);
+      expect(
+        (wrapper.findComponent(SecretBackendDrawer).vm as any).form.state.values.provider,
+      ).toBe("azure");
+    });
+
+    it("keeps a half-filled vault form when the same pick arrives again", async () => {
+      const { router, wrapper } = await open();
+      await router.push(vault("gcp", "a"));
+      await flushPromises();
+      const first = wrapper.findComponent(SecretBackendDrawer).vm as any;
+      first.form.setFieldValue("name", "typed");
+      await router.push(vault("gcp", "b"));
+      await flushPromises();
+      expect((wrapper.findComponent(SecretBackendDrawer).vm as any).form.state.values.name).toBe(
+        "typed",
+      );
+    });
+
+    it("opens no drawer when the account may not manage vaults", async () => {
+      const { router, wrapper } = await open(undefined, failure(403, {}));
+      await router.push(vault("aws", "a"));
+      await flushPromises();
+      expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(false);
+    });
+
+    it("ignores a pick that carries the page to another one, and leaves that page's URL alone", async () => {
+      const { router, wrapper } = await open();
+      const query = { org_identifier: ORG, tab: "backends", action: "add", palette_intent: "a" };
+      await router.push({ name: "elsewhere", query });
+      await flushPromises();
+      expect((wrapper.vm as any).tab).toBe("secrets");
+      expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(false);
+      expect(router.currentRoute.value.query).toEqual(query);
+    });
+
+    describe("while the vaults are still loading", () => {
+      const pending = async () => {
+        const router = makePaletteRouter("secrets");
+        await router.push({ name: "secrets", query: { org_identifier: ORG } });
+        let release = () => {};
+        const gate = new Promise((resolve) => {
+          release = () => resolve(ok({ backends: [backendItem()] }));
+        });
+        const wrapper = await render(undefined, gate, router);
+        await router.push(vault("gcp", "a"));
+        await flushPromises();
+        return { router, wrapper, release };
+      };
+
+      it("opens the drawer once they arrive, when the user stayed on the page", async () => {
+        const { wrapper, release } = await pending();
+        expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(false);
+        release();
+        await flushPromises();
+        expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(true);
+      });
+
+      it("keeps the drawer closed when the user left the page meanwhile", async () => {
+        const { router, wrapper, release } = await pending();
+        await router.push({ name: "elsewhere" });
+        release();
+        await flushPromises();
+        expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(false);
+      });
+
+      it("keeps the drawer closed when the organization changed meanwhile", async () => {
+        const { wrapper, release } = await pending();
+        const org = store.state.selectedOrganization;
+        store.state.selectedOrganization = { ...org, identifier: "other_org" };
+        try {
+          await flushPromises();
+          release();
+          await flushPromises();
+          expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(false);
+        } finally {
+          store.state.selectedOrganization = org;
+        }
+      });
+    });
+
+    describe("a New secret pick", () => {
+      const newSecret = (intent: string) => ({
+        name: "secrets",
+        query: { org_identifier: ORG, tab: "secrets", action: "add", palette_intent: intent },
+      });
+
+      it("opens the empty secret drawer on the Secrets tab and drops the pick from the URL", async () => {
+        const { router, wrapper } = await open();
+        (wrapper.vm as any).tab = "backends";
+        await router.push(newSecret("a"));
+        await flushPromises();
+        expect((wrapper.vm as any).tab).toBe("secrets");
+        expect(wrapper.findComponent(SecretDrawer).props("secret")).toBeNull();
+        const query = router.currentRoute.value.query;
+        expect([query.action, query.tab, query.palette_intent]).toEqual([
+          undefined,
+          undefined,
+          undefined,
+        ]);
+      });
+
+      it("opens the drawer when the page loads with the pick", async () => {
+        const { wrapper } = await open(newSecret("a").query);
+        expect(wrapper.findComponent(SecretDrawer).exists()).toBe(true);
+      });
+
+      it("keeps a half-filled secret form when the same pick arrives again", async () => {
+        const { router, wrapper } = await open();
+        await router.push(newSecret("a"));
+        await flushPromises();
+        const first = wrapper.findComponent(SecretDrawer).vm as any;
+        first.form.setFieldValue("name", "TYPED");
+        await router.push(newSecret("b"));
+        await flushPromises();
+        expect((wrapper.findComponent(SecretDrawer).vm as any).form.state.values.name).toBe(
+          "TYPED",
+        );
+      });
+
+      it("opens no drawer when the list answers 403", async () => {
+        const router = makePaletteRouter("secrets");
+        await router.push({ name: "secrets", query: { org_identifier: ORG } });
+        const wrapper = await render(failure(403, {}), undefined, router);
+        await router.push(newSecret("a"));
+        await flushPromises();
+        expect(wrapper.findComponent(SecretDrawer).exists()).toBe(false);
+      });
+
+      it("opens the drawer once the list arrives, when the user stayed on the page", async () => {
+        const router = makePaletteRouter("secrets");
+        await router.push({ name: "secrets", query: { org_identifier: ORG } });
+        let release = () => {};
+        const list = new Promise((resolve) => {
+          release = () => resolve(ok({ secrets: [secretItem()] }));
+        });
+        const wrapper = await render(list, undefined, router);
+        await router.push(newSecret("a"));
+        await flushPromises();
+        expect(wrapper.findComponent(SecretDrawer).exists()).toBe(false);
+        release();
+        await flushPromises();
+        expect(wrapper.findComponent(SecretDrawer).exists()).toBe(true);
+      });
+    });
+
+    it("opens the new vault drawer on its default provider when the pick names none", async () => {
+      const { router, wrapper } = await open();
+      await router.push({
+        name: "secrets",
+        query: { org_identifier: ORG, tab: "backends", action: "add", palette_intent: "a" },
+      });
+      await flushPromises();
+      expect((wrapper.vm as any).tab).toBe("backends");
+      expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(true);
+    });
+
+    it("ignores a pick that carries no tab or action", async () => {
+      const { router, wrapper } = await open();
+      await router.push({ name: "secrets", query: { org_identifier: ORG, palette_intent: "a" } });
+      await flushPromises();
+      expect((wrapper.vm as any).tab).toBe("secrets");
+      expect(wrapper.findComponent(SecretBackendDrawer).exists()).toBe(false);
     });
   });
 });

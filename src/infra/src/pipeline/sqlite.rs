@@ -305,9 +305,8 @@ UPDATE pipeline
         let row = sqlx::query(&query)
             .bind(pipeline_id)
             .fetch_optional(&pool)
-            .await
-            .map_err(|_| Error::from(DbError::KeyNotExists(pipeline_id.to_string())))?;
-        super::decode_row(pipeline_id, row)
+            .await;
+        super::decode_fetched(pipeline_id, row)
     }
 
     async fn get_with_same_source_stream(&self, pipeline: &Pipeline) -> Result<Vec<Pipeline>> {
@@ -724,6 +723,33 @@ mod tests {
             missing,
             Err(Error::DbError(DbError::KeyNotExists(_)))
         ));
+    }
+
+    #[tokio::test]
+    async fn test_a_failed_lookup_is_an_error_and_only_a_missing_row_is_not_found() {
+        let pool = pool_with_unreadable_rows().await;
+        let missing = sqlx::query("SELECT * FROM pipeline WHERE id = $1;")
+            .bind("nope")
+            .fetch_optional(&pool)
+            .await;
+        assert!(matches!(
+            super::super::decode_fetched("nope", missing),
+            Err(Error::DbError(DbError::KeyNotExists(_)))
+        ));
+        sqlx::query("DROP TABLE pipeline;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let failed = sqlx::query("SELECT * FROM pipeline WHERE id = $1;")
+            .bind("p1_good")
+            .fetch_optional(&pool)
+            .await;
+        assert!(failed.is_err(), "the read must fail once the table is gone");
+        let answer = super::super::decode_fetched("p1_good", failed);
+        assert!(
+            answer.is_err() && !matches!(answer, Err(Error::DbError(DbError::KeyNotExists(_)))),
+            "a failed read is not a missing pipeline"
+        );
     }
 
     /// A readable user pipeline, one whose nodes do not decode, a disabled evaluation pipeline in

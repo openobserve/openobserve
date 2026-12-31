@@ -236,7 +236,6 @@ defineExpose({
   streamTypes,
   indexOptions,
   filteredStreams,
-  isFetchingStreams,
   updateStreams,
   filterStreams,
   filterColumns,

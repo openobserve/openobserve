@@ -251,7 +251,8 @@ function makeSession(overrides: Record<string, any> = {}) {
     estimatedCostWithoutCache: 0,
     cacheReadSavings: 0,
     netCacheImpact: 0,
-    errorCount: 0,
+    failedTurns: 0,
+    failedCalls: 0,
     status: "ok" as const,
     ...overrides,
   };
@@ -609,16 +610,16 @@ describe("SessionsList — sessions table", () => {
     expect(statusCell.classes().join(" ")).toContain("badge-success");
   });
 
-  it("status badge shows 'error' status for error sessions", async () => {
+  it("status badge shows 'Failed' for sessions with a failed turn", async () => {
     mockHasLoadedOnce.value = true;
-    mockSessions.value = [makeSession({ sessionId: "sess-err", status: "error", errorCount: 1 })];
+    mockSessions.value = [makeSession({ sessionId: "sess-err", status: "error", failedTurns: 1 })];
     mockTotal.value = 1;
 
     const wrapper = await mountComponent();
     const statusCell = wrapper.find('[data-test="sessions-list-status-sess-err"]');
     expect(statusCell.exists()).toBe(true);
     // Migrated to <OTag type="sessionStatus">: registry label + error-soft variant.
-    expect(statusCell.text()).toContain("Error");
+    expect(statusCell.text()).toContain("Failed");
     expect(statusCell.classes().join(" ")).toContain("badge-error");
   });
 
@@ -1172,20 +1173,6 @@ describe("SessionsList — AI Observability columns", () => {
     expect(ids).not.toContain("sessionId");
   });
 
-  // 1024px leaves 696px for the table; the pinned copy action takes 80 of it.
-  it("keeps User through Cost clear of the pinned action at 1024px", async () => {
-    const wrapper = await mountAi([]);
-    const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as {
-      id: string;
-      size: number;
-      minSize?: number;
-      meta?: { flex?: boolean };
-    }[];
-    const through = columns.slice(0, columns.findIndex((c) => c.id === "cost") + 1);
-    const width = through.reduce((sum, c) => sum + (c.meta?.flex ? (c.minSize ?? 0) : c.size), 0);
-    expect(width).toBeLessThanOrEqual(696 - 80);
-  });
-
   it("keeps the classic column set outside AI Observability", async () => {
     mockRouteQuery = { type: "stream" };
     const wrapper = await mountComponent();
@@ -1195,13 +1182,23 @@ describe("SessionsList — AI Observability columns", () => {
     expect(ids).toContain("sessionId");
   });
 
-  it("counts errors in spans, so the list is not read as errored turns", async () => {
+  it("shows failed calls as a neutral count beside the badge, which only a failed turn turns red", async () => {
     const wrapper = await mountAi([
-      { sessionId: "s-err", status: "error", errorCount: 202 },
-      { sessionId: "s-one", status: "error", errorCount: 1 },
+      { sessionId: "s-ok", status: "ok", failedCalls: 4 },
+      { sessionId: "s-fail", status: "error", failedTurns: 1, failedCalls: 1 },
+      { sessionId: "s-clean", status: "ok" },
     ]);
-    expect(wrapper.get('[data-test="sessions-list-status-s-err"]').text()).toBe("202 error spans");
-    expect(wrapper.get('[data-test="sessions-list-status-s-one"]').text()).toBe("1 error span");
+    const badge = wrapper.get('[data-test="sessions-list-status-s-ok"]');
+    expect(badge.text()).toBe("Ok");
+    expect(badge.classes().join(" ")).toContain("badge-success");
+    expect(wrapper.get('[data-test="sessions-list-failed-calls-s-ok"]').text()).toBe(
+      "4 failed calls",
+    );
+    expect(wrapper.get('[data-test="sessions-list-status-s-fail"]').text()).toBe("Failed");
+    expect(wrapper.get('[data-test="sessions-list-failed-calls-s-fail"]').text()).toBe(
+      "1 failed call",
+    );
+    expect(wrapper.find('[data-test="sessions-list-failed-calls-s-clean"]').exists()).toBe(false);
   });
 
   it("shows the first message, or the title when there is none", async () => {

@@ -432,22 +432,6 @@ const openDeleteDialog = () => {
 };
 
 const deleteRoute = () => {
-  // emit("delete:node", {
-  //   data: {
-  //     ...props.editingRoute,
-  //     name: props.editingRoute.name,
-  //   },
-  //   type: "streamRoute",
-  // });
-
-  // emit("delete:node", {
-  //   data: {
-  //     ...props.editingRoute,
-  //     name: props.editingRoute.name + ":" + "condition",
-  //   },
-  //   type: "condition",
-  // });
-
   deletePipelineNode(pipelineObj.currentSelectedNodeID);
 
   emit("cancel:hideform");

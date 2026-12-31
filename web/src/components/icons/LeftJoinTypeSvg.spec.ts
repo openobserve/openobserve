@@ -12,11 +12,6 @@ describe("LeftJoinTypeSvg.vue", () => {
   const createWrapper = (props = {}) => mount(LeftJoinTypeSvg, { global: { plugins: [] }, props });
 
   describe("Component Rendering", () => {
-    it("renders the component correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.exists()).toBe(true);
-    });
-
     it("has correct component name", () => {
       wrapper = createWrapper();
       expect(wrapper.vm.$options.name).toBe("LeftJoinTypeSvg");
@@ -90,11 +85,6 @@ describe("LeftJoinTypeSvg.vue", () => {
   });
 
   describe("Vue 3 Integration", () => {
-    it("uses defineComponent correctly", () => {
-      wrapper = createWrapper();
-      expect(wrapper.vm).toBeTruthy();
-    });
-
     it("mounts without errors", () => {
       expect(() => {
         wrapper = createWrapper();

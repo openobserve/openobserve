@@ -748,7 +748,6 @@ export default defineComponent({
       getCorrectionRequiredError,
       arrowBackFn,
       isDestinationImporting,
-      store,
       getFormattedTemplates,
       // Exposed validation and helper functions for testing
       validateDestinationInputs,

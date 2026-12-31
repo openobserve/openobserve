@@ -92,6 +92,8 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 
 import ExperimentsPage from "./ExperimentsPage.vue";
 import { queryClient } from "@/composables/query/queryClient";
+import llmDatasetsService from "@/services/llm-datasets.service";
+import llmExperimentsService from "@/services/llm-experiments.service";
 
 beforeEach(() => {
   route.query = { selected: "one" };
@@ -213,6 +215,49 @@ describe("ExperimentsPage loading", () => {
     await flushPromises();
 
     expect((service.list as any).mock.calls.length).toBe(callsBefore + 1);
+  });
+});
+
+describe("ExperimentsPage requests", () => {
+  const mountPage = () =>
+    mount(ExperimentsPage, {
+      global: {
+        stubs: {
+          OPageLayout: { template: `<main><slot /></main>` },
+          ExperimentBrowser: { template: `<div data-test="browser" @click="$emit('refresh')" />` },
+          OEmptyState: true,
+        },
+      },
+    });
+
+  it("asks for each run's summary, which the browse table renders", async () => {
+    route.query = {};
+    const wrapper = mountPage();
+    await flushPromises();
+
+    expect(llmExperimentsService.list).toHaveBeenLastCalledWith("acme", {
+      includeSummary: true,
+      signal: expect.any(AbortSignal),
+    });
+    wrapper.unmount();
+  });
+
+  // The server counts every dataset's items to answer, and the page reads only the names.
+  it("asks for the datasets once across visits, and again on refresh", async () => {
+    vi.mocked(llmDatasetsService.list).mockClear();
+    route.query = {};
+
+    const first = mountPage();
+    await flushPromises();
+    first.unmount();
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(llmDatasetsService.list).toHaveBeenCalledTimes(1);
+
+    await wrapper.get('[data-test="browser"]').trigger("click");
+    await flushPromises();
+    expect(llmDatasetsService.list).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
   });
 });
 

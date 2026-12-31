@@ -85,13 +85,10 @@ impl ClusterScope {
     /// `SEARCH_SERVER` first, as dropping that registration is what cancels it.
     async fn search(
         self,
-        mut req: PartitionRequest,
+        req: PartitionRequest,
         query_tracker: &QueryTracker,
         sql: Arc<Sql>,
     ) -> Result<SearchResult, Error> {
-        if req.timeout <= 0 {
-            req.timeout = get_config().limit.query_timeout as _;
-        }
         if sql.schemas.values().any(|s| s.schema().fields().is_empty()) {
             return Ok(SearchResult::default());
         }
@@ -192,6 +189,9 @@ pub async fn search_batches(
     sql.raw_streams = req.raw_streams.clone();
     req.limit = sql.limit_clause.unwrap_or(query.size as i64);
     req.offset = query.from as i64;
+    if req.timeout <= 0 {
+        req.timeout = get_config().limit.query_timeout as i64;
+    }
 
     let registration = SEARCH_SERVER.register_leader(
         &req.org_id,

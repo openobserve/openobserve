@@ -100,7 +100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-else
         id="billing-plans"
-        class="grid grid-cols-2 gap-x-3 max-lg:grid-cols-1 max-lg:gap-y-3"
+        class="grid grid-cols-2 gap-x-3 max-lg:grid-cols-1 max-lg:gap-y-3 @max-4xl/page:grid-cols-1"
       >
         <ProPlan
           :planType="planType"
@@ -350,13 +350,10 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const store = useStore();
-    const frmPayment = ref();
     const planType = ref("");
     const isActiveSubscription = ref(false);
     const loading = ref(false);
     const hostedResponse: any = ref();
-    const updatePaymentResponse: any = ref();
-    const subscriptionref = ref();
     const listSubscriptionResponse: any = ref({});
     const proLoading: any = ref(false);
     const currentPlanDetail = ref();
@@ -387,14 +384,11 @@ export default defineComponent({
       t,
       store,
       config,
-      frmPayment,
       planType,
       isActiveSubscription,
       loading,
       hostedResponse,
-      subscriptionref,
       listSubscriptionResponse,
-      updatePaymentResponse,
       retrieveHostedPage,
       proLoading,
       currentPlanDetail,

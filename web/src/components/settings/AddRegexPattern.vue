@@ -234,6 +234,8 @@ import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import regexPatternService from "@/services/regex_pattern";
+import { isAuthzOutageError } from "@/utils/authzOutage";
+import { isRedactionRefusal } from "@/utils/unredactErrors";
 import { useRouter } from "vue-router";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -302,8 +304,6 @@ export default defineComponent({
     const router = useRouter();
 
     const testLoading = ref(false);
-
-    const isPatternValid = ref(false);
 
     const queryEditorRef = ref<any>(null);
 
@@ -494,7 +494,7 @@ export default defineComponent({
         }
       } catch (error) {
         const e = error as { response: { status: number; data?: { message?: string } } };
-        if (e.response.status != 403) {
+        if (!isAuthzOutageError(e) && (e.response?.status !== 403 || isRedactionRefusal(error))) {
           toast({
             message:
               raw(e.response?.data?.message) ||
@@ -610,12 +610,9 @@ export default defineComponent({
       expandState,
       testStringValue,
       saveRegexPattern,
-      isPatternValid,
-      queryEditorRef,
       toggleFullScreen,
       outputStringValue,
       testStringOutput,
-      outlinedLightbulb: "lightbulb",
       testLoading,
       closeAddRegexPatternDialog,
       handleClose,

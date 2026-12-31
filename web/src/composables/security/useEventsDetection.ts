@@ -126,5 +126,5 @@ export function useEventsDetection({
     };
   });
 
-  return { classMix, loadClassMix, detectedSummary };
+  return { loadClassMix, detectedSummary };
 }

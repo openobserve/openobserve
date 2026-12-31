@@ -86,7 +86,7 @@ def run_check(locales):
     total = 0
     for locale in locales:
         existing = load_locale(locale)
-        pending = collect_pending_leaves(source, existing, state)
+        pending = collect_pending_leaves(source, existing, state, locale)
         if not pending:
             continue
         total += len(pending)
@@ -110,7 +110,7 @@ def main():
     # `--force` is accepted for backward compatibility but is now a no-op: there
     # is no safety cap to bypass.
     check_only = "--check" in args
-    requested = [a for a in args if not a.startswith("--")]
+    requested = list(dict.fromkeys(a for a in args if not a.startswith("--")))
 
     if requested:
         invalid = [lang for lang in requested if lang not in supported]
@@ -141,7 +141,7 @@ def main():
     locale_targets = {}
     for locale in locales:
         existing = load_locale(locale)
-        pending = collect_pending_leaves(source, existing, state)
+        pending = collect_pending_leaves(source, existing, state, locale)
         print(f"\nTranslating: {locale} ({len(pending)} strings pending)")
 
         try:
@@ -155,7 +155,7 @@ def main():
             set_trace_outcome("error", {"process.exit_code": 4})
             sys.exit(4)
 
-        target = build_locale(source, existing, state, translated, counters)
+        target = build_locale(source, existing, state, translated, counters, locale)
         locale_targets[locale] = target
         # Only rewrite the file when it actually changed. `json.dumps(indent=2)`
         # does not match prettier's formatting (short arrays are written

@@ -22,7 +22,8 @@ function rowGeometry() {
     search: at('search'),
     count: at('count'),
     usage: at('usage-filter'),
-    sort: at('sort'),
+    // A narrow page renders the sort group as its dropdown button.
+    sort: box(row.querySelector('[data-test="metrics-explorer-sort"], [data-test="metrics-explorer-sort-dropdown-btn"]')),
     view: at('view'),
     views: at('views-btn'),
   };

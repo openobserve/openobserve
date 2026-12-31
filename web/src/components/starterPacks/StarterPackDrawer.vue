@@ -829,6 +829,7 @@ const showReady = () => {
               class="border-border-default rounded-default overflow-hidden border"
               :data-test="`starter-pack-drawer-group-${group.id}`"
             >
+              <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the expand button inside -->
               <div
                 :class="[
                   'flex items-center gap-3 px-3 py-2.5',
@@ -932,6 +933,7 @@ const showReady = () => {
                   max-width="17.5rem"
                   :disabled="!row.tip"
                 >
+                  <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- mouse shortcut for the row's checkbox -->
                   <div
                     :tabindex="row.tip ? 0 : undefined"
                     :class="[

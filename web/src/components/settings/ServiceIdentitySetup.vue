@@ -40,8 +40,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Collapsed row -->
             <div
               data-test="service-identity-service-name-header"
-              class="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-opacity hover:opacity-80"
+              class="focus-visible:ring-focus-ring-accent flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset"
               @click="serviceNameExpanded = !serviceNameExpanded"
+              role="button"
+              tabindex="0"
+              :aria-expanded="serviceNameExpanded"
+              @keydown.enter.prevent="serviceNameExpanded = !serviceNameExpanded"
+              @keydown.space.prevent="serviceNameExpanded = !serviceNameExpanded"
             >
               <OIcon
                 :name="serviceNameDetected ? 'check-circle' : 'warning'"
@@ -154,8 +159,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Customize link -->
                   <a
-                    class="config-link-btn rounded-default border-text-link text-text-link bg-badge-blue-soft-bg hover:bg-badge-blue-ol-border/18 inline-flex cursor-pointer items-center gap-1 border px-2 py-0.5 text-xs font-semibold no-underline transition-[background]"
+                    class="focus-visible:ring-focus-ring-accent config-link-btn rounded-default border-text-link text-text-link bg-badge-blue-soft-bg hover:bg-badge-blue-ol-border/18 inline-flex cursor-pointer items-center gap-1 border px-2 py-0.5 text-xs font-semibold no-underline transition-[background] focus-visible:ring-2 focus-visible:ring-inset"
                     @click.prevent="emit('navigate-to-aliases', 'service')"
+                    role="button"
+                    tabindex="0"
+                    @keydown.enter.prevent="emit('navigate-to-aliases', 'service')"
+                    @keydown.space.prevent="emit('navigate-to-aliases', 'service')"
                   >
                     {{ t("settings.correlation.customizeFieldMappings") }}
                   </a>
@@ -422,8 +431,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :class="'bg-banner-info-bg border-banner-info-border'"
           >
             <div
-              class="flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-opacity hover:opacity-80"
+              class="focus-visible:ring-focus-ring-accent flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset"
               @click="trackedAliasExpanded = !trackedAliasExpanded"
+              role="button"
+              tabindex="0"
+              :aria-expanded="trackedAliasExpanded"
+              @keydown.enter.prevent="trackedAliasExpanded = !trackedAliasExpanded"
+              @keydown.space.prevent="trackedAliasExpanded = !trackedAliasExpanded"
             >
               <OIcon name="check-circle" size="sm" />
               <div class="text-compact min-w-0 flex-1 leading-tight">
@@ -547,7 +561,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div
               v-for="env in detectedEnvironments"
               :key="env.key"
-              class="rounded-t-default relative min-w-17.5 cursor-pointer border border-b-0 px-4 py-2 text-center text-xs font-medium transition-all"
+              class="focus-visible:ring-focus-ring-accent rounded-t-default relative min-w-17.5 cursor-pointer border border-b-0 px-4 py-2 text-center text-xs font-medium transition-all focus-visible:ring-2 focus-visible:ring-inset"
               :class="
                 activeEnvironment === env.key
                   ? 'text-text-body'
@@ -559,6 +573,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   : ''
               "
               @click="activeEnvironment = env.key"
+              role="button"
+              tabindex="0"
+              :aria-pressed="activeEnvironment === env.key"
+              @keydown.enter.prevent="activeEnvironment = env.key"
+              @keydown.space.prevent="activeEnvironment = env.key"
             >
               <!-- eslint-enable local/no-hardcoded-px -->
               {{ env.label }}
@@ -602,9 +621,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <span
                       v-for="val in card.values.slice(0, 5)"
                       :key="val"
-                      class="text-2xs box-border inline-flex h-5.5 max-w-[calc(50%-0.25rem)] cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 transition-opacity hover:opacity-70"
+                      class="focus-visible:ring-focus-ring-accent text-2xs box-border inline-flex h-5.5 max-w-[calc(50%-0.25rem)] cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 transition-opacity hover:opacity-70 focus-visible:ring-2 focus-visible:ring-inset"
                       :class="card.theme.pill"
                       :data-test="valuePillTestId(card.dim, val)"
+                      role="button"
+                      tabindex="0"
+                      @keydown.enter.stop.prevent="openInsightDialogForCard(val, card)"
+                      @keydown.space.stop.prevent="openInsightDialogForCard(val, card)"
                       @click.stop="openInsightDialogForCard(val, card)"
                       ><ServiceNameLabel
                         v-if="isServiceGroup(card.dim)"
@@ -632,7 +655,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     >
                       <template #trigger>
                         <span
-                          class="text-2xs box-border h-5.5 max-w-[calc(50%-0.25rem)] cursor-pointer rounded-full px-2 py-0.5 transition-opacity hover:opacity-70"
+                          role="button"
+                          tabindex="0"
+                          class="focus-visible:ring-focus-ring-accent text-2xs box-border h-5.5 max-w-[calc(50%-0.25rem)] cursor-pointer rounded-full px-2 py-0.5 transition-opacity hover:opacity-70 focus-visible:ring-2 focus-visible:ring-inset"
                           :class="'text-text-secondary'"
                           >+{{ card.values.length - 5 }}</span
                         >
@@ -644,9 +669,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         <span
                           v-for="val in card.values.slice(5)"
                           :key="val"
-                          class="text-2xs inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 transition-opacity hover:opacity-70"
+                          class="focus-visible:ring-focus-ring-accent text-2xs inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 transition-opacity hover:opacity-70 focus-visible:ring-2 focus-visible:ring-inset"
                           :class="card.theme.pill"
                           :data-test="valuePillTestId(card.dim, val)"
+                          role="button"
+                          tabindex="0"
+                          @keydown.enter.stop.prevent="
+                            openInsightDialogForCard(val, card);
+                            dimCardMoreMenuOpen[idx] = false;
+                          "
+                          @keydown.space.stop.prevent="
+                            openInsightDialogForCard(val, card);
+                            dimCardMoreMenuOpen[idx] = false;
+                          "
                           @click.stop="
                             openInsightDialogForCard(val, card);
                             dimCardMoreMenuOpen[idx] = false;
@@ -1056,11 +1091,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       selectedFieldAnalytics.sample_values[selectedStreamType],
                     )"
                     :key="streamName"
-                    class="hover:bg-primary/10 cursor-pointer truncate px-4 py-3 font-mono text-sm transition-colors"
+                    class="focus-visible:ring-focus-ring-accent hover:bg-primary/10 cursor-pointer truncate px-4 py-3 font-mono text-sm transition-colors focus-visible:ring-2 focus-visible:ring-inset"
                     :class="{
                       'bg-primary/20 text-primary font-medium': activeStreamId === streamName,
                     }"
                     @click="activeStreamId = streamName"
+                    role="button"
+                    tabindex="0"
+                    :aria-pressed="activeStreamId === streamName"
+                    @keydown.enter.prevent="activeStreamId = streamName"
+                    @keydown.space.prevent="activeStreamId = streamName"
                   >
                     {{ streamName }}
                   </div>
@@ -1085,12 +1125,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         selectedFieldAnalytics.sample_values[typeName],
                       )"
                       :key="typeName + '-' + streamName"
-                      class="hover:bg-primary/10 cursor-pointer truncate px-4 py-3 font-mono text-sm transition-colors"
+                      class="focus-visible:ring-focus-ring-accent hover:bg-primary/10 cursor-pointer truncate px-4 py-3 font-mono text-sm transition-colors focus-visible:ring-2 focus-visible:ring-inset"
                       :class="{
                         'bg-primary/20 text-primary font-medium':
                           activeStreamId === streamName && activeStreamType === typeName,
                       }"
                       @click="
+                        activeStreamId = streamName;
+                        activeStreamType = typeName;
+                      "
+                      role="button"
+                      tabindex="0"
+                      :aria-pressed="activeStreamId === streamName && activeStreamType === typeName"
+                      @keydown.enter.prevent="
+                        activeStreamId = streamName;
+                        activeStreamType = typeName;
+                      "
+                      @keydown.space.prevent="
                         activeStreamId = streamName;
                         activeStreamType = typeName;
                       "
@@ -1119,13 +1170,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div
                     v-for="val in getPopupColumnValues(colIdx)"
                     :key="val"
-                    class="rounded-default cursor-pointer truncate border px-3 py-2 font-mono transition-colors"
+                    class="focus-visible:ring-focus-ring-accent rounded-default cursor-pointer truncate border px-3 py-2 font-mono transition-colors focus-visible:ring-2 focus-visible:ring-inset"
                     :class="
                       popupColumnSelections[colIdx] === val
                         ? 'bg-primary/15 border-primary/40 text-primary ring-primary/30 ring-1'
                         : 'bg-surface-subtle border-border-default'
                     "
                     @click="selectPopupColumnValue(colIdx, val)"
+                    role="button"
+                    tabindex="0"
+                    :aria-pressed="popupColumnSelections[colIdx] === val"
+                    @keydown.enter.prevent="selectPopupColumnValue(colIdx, val)"
+                    @keydown.space.prevent="selectPopupColumnValue(colIdx, val)"
                   >
                     {{ val }}
                   </div>

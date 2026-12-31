@@ -34,9 +34,8 @@ const predicateOf = (filter: { label: string; operator: string; value: string })
   return predicate(`"${filter.label}"`, literal);
 };
 
-/** A full SELECT, not a bare clause: the field-values endpoint picks the WHERE out of a statement. */
-export function labelFiltersToSql(stream: string, filters: LabelFilter[]): string {
-  const base = `SELECT * FROM "${stream}"`;
+export function labelFiltersToSql(stream: string, filters: LabelFilter[], select: string): string {
+  const base = `SELECT ${select} FROM "${stream}"`;
   const compiled = compileLabelFilters(
     filters.map((f) => ({ ...f, label: String(f.label), op: (f.operator ?? "=") as LabelMatchOp })),
   );

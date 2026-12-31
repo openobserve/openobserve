@@ -198,8 +198,8 @@ def test_org_cli_approval_needs_admin_when_openfga_is_off(
     approve = element(json.loads(post["form"]["blocks"]), "o2_approve")
     click(client, inst, team, "U0ANN", channel=CHANNEL, message_ts=post["response"]["ts"], thread_ts=ts,
           action=approve)
-    note = wait_until(lambda: [e for e in ephemerals(ready, "U0ANN") if "AI toolsets access" in e.get("text", "")],
-                      "the toolsets refusal to an editor")
+    note = wait_until(lambda: [e for e in ephemerals(ready, "U0ANN") if "Autobot integrations access" in e.get("text", "")],
+                      "the integrations refusal to an editor")
     assert slack_org in note[-1]["text"]
     assert o2ai_requests(o2ai, "/confirm") == []
     wait_until(lambda: answers_in(ready, ts), "the turn to end once the approval timed out", timeout=30)

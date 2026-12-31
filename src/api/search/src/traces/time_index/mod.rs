@@ -19,7 +19,7 @@ use std::{
     collections::HashSet,
     ops::Range,
     sync::{
-        LazyLock as Lazy,
+        LazyLock as Lazy, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -67,6 +67,8 @@ const MAX_LOOKUP_KEYS: usize = 100;
 const LOOKUP_CONCURRENCY: usize = 8;
 const AFFINITY_STREAMS: usize = 2;
 const LIST_MARGIN: i64 = 60 * 60 * 1_000_000;
+const EXPANSION_TIMEOUT_NOTICE: &str =
+    "session time index lookup timed out; the session may have more turns";
 
 static STREAM_AFFINITY: Lazy<RwHashMap<String, Vec<String>>> = Lazy::new(Default::default);
 
@@ -132,6 +134,10 @@ impl TraceTimeRange {
 pub struct SessionTimeIndexResult {
     pub range: TraceTimeRange,
     pub traces: HashMap<String, TraceTimeRange>,
+    /// A window search lacked some node's rows or the expansion timed out, so `range` and
+    /// `traces` may miss turns; `notices` says why.
+    pub partial: bool,
+    pub notices: Vec<String>,
 }
 
 /// Per-key lookup verdict. `NotFound` means the searched bounds were fully
@@ -199,6 +205,35 @@ struct TimerStats {
     locate_rounds: u64,
     expand_rounds: u64,
     timed_out: bool,
+    partial: bool,
+    notices: Vec<String>,
+}
+
+impl TimerStats {
+    fn note(&mut self, response: &config::meta::search::Response) {
+        if response.is_partial {
+            self.partial = true;
+            self.notices.extend(response.function_error.iter().cloned());
+        }
+    }
+
+    /// Only an expansion can time out here: a timed-out locate finds no session.
+    fn session_result(
+        &mut self,
+        range: TraceTimeRange,
+        traces: HashMap<String, TraceTimeRange>,
+    ) -> SessionTimeIndexResult {
+        let mut notices = std::mem::take(&mut self.notices);
+        if self.timed_out {
+            notices.push(EXPANSION_TIMEOUT_NOTICE.to_string());
+        }
+        SessionTimeIndexResult {
+            range,
+            traces,
+            partial: self.partial || self.timed_out,
+            notices,
+        }
+    }
 }
 
 /// Locate honors the scan bounds (tightened by a caller range); expand honors
@@ -263,6 +298,10 @@ struct LookupRun<'a> {
     bounds: Option<TraceTimeRange>,
     deadline: Instant,
     resolved: Vec<AtomicBool>,
+    /// The user whose permission each hit still needs; `None` when the streams are already
+    /// checked.
+    unchecked_reader: Option<&'a str>,
+    authz_outage: OnceLock<AuthzUnavailable>,
 }
 
 impl<'a> LookupRun<'a> {
@@ -292,6 +331,8 @@ impl<'a> LookupRun<'a> {
             bounds,
             deadline: default_deadline(),
             resolved: (0..keys.len()).map(|_| AtomicBool::new(false)).collect(),
+            unchecked_reader: None,
+            authz_outage: OnceLock::new(),
         }
     }
 
@@ -301,7 +342,21 @@ impl<'a> LookupRun<'a> {
             .all(|flag| flag.load(Ordering::Relaxed))
     }
 
-    /// The bool reports whether any scanned stream lacked index coverage.
+    /// An outage reads as denied here, so the caller must look at `authz_outage` after the scan.
+    async fn may_read(&self, stream_name: &str) -> bool {
+        let Some(user_id) = self.unchecked_reader else {
+            return true;
+        };
+        match crate::traces::try_stream_permitted(self.org_id, stream_name, user_id).await {
+            Ok(permitted) => permitted,
+            Err(outage) => {
+                let _ = self.authz_outage.set(outage);
+                false
+            }
+        }
+    }
+
+    /// The bool reports whether any scan answered `None`, see [`scan_stream`].
     async fn scan(&self, stage: Range<usize>) -> Result<(Vec<LookupOutcome>, bool)> {
         let scans = futures::stream::iter(stage.map(move |stream_index| async move {
             scan_stream(&ScanParams {
@@ -381,7 +436,7 @@ async fn search_index_window(
     start_time: i64,
     end_time: i64,
     deadline: Instant,
-) -> Result<Option<Vec<json::Value>>> {
+) -> Result<Option<config::meta::search::Response>> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Ok(None);
@@ -399,7 +454,7 @@ async fn search_index_window(
     );
     match tokio::time::timeout(remaining, search).await {
         Ok(response) => response
-            .map(|response| Some(response.hits))
+            .map(Some)
             .map_err(|e| Error::Message(format!("query trace time index: {e}"))),
         Err(_) => Ok(None),
     }
@@ -422,6 +477,7 @@ async fn query_window(
     context: &TimerContext<'_>,
     start_time: i64,
     end_time: i64,
+    stats: &mut TimerStats,
 ) -> Result<WindowResult> {
     if start_time >= end_time {
         return Ok(WindowResult::Miss);
@@ -434,14 +490,15 @@ async fn query_window(
         quote_identifier(context.kind.column()),
         quote_sql_string(context.key),
     );
-    let Some(hits) =
+    let Some(response) =
         search_index_window(context.org_id, sql, start_time, end_time, context.deadline).await?
     else {
         return Ok(WindowResult::TimedOut);
     };
+    stats.note(&response);
     let mut range: Option<TraceTimeRange> = None;
-    let mut traces = Vec::with_capacity(hits.len());
-    for hit in &hits {
+    let mut traces = Vec::with_capacity(response.hits.len());
+    for hit in &response.hits {
         let Some((trace_id, trace_range)) = parse_hit_range(hit, "trace_id") else {
             continue;
         };
@@ -473,7 +530,7 @@ async fn query_batch_window(
         column,
         active.iter().map(|&index| params.run.keys[index].as_str()),
     );
-    let Some(hits) = search_index_window(
+    let Some(response) = search_index_window(
         params.run.org_id,
         sql,
         start_time,
@@ -484,8 +541,8 @@ async fn query_batch_window(
     else {
         return Ok(None);
     };
-    let mut rows = Vec::with_capacity(hits.len());
-    for hit in &hits {
+    let mut rows = Vec::with_capacity(response.hits.len());
+    for hit in &response.hits {
         let Some((key, range)) = parse_hit_range(hit, column) else {
             continue;
         };
@@ -549,7 +606,7 @@ async fn locate(
             context.bounds.scan_end,
         );
         stats.locate_rounds += 1;
-        match query_window(context, start, end).await? {
+        match query_window(context, start, end, stats).await? {
             WindowResult::Hit(hit) => {
                 collect_traces(collector, hit.traces);
                 return Ok(Some((hit.range, CoveredRange { start, end })));
@@ -571,7 +628,7 @@ async fn locate(
             .saturating_sub(batch_size)
             .max(context.bounds.scan_start);
         stats.locate_rounds += 1;
-        match query_window(context, start, cursor).await? {
+        match query_window(context, start, cursor, stats).await? {
             WindowResult::Hit(hit) => {
                 collect_traces(collector, hit.traces);
                 return Ok(Some((hit.range, CoveredRange { start, end: cursor })));
@@ -601,7 +658,7 @@ async fn expand(
             break;
         }
         stats.expand_rounds += 1;
-        match query_window(context, target, covered.start).await? {
+        match query_window(context, target, covered.start, stats).await? {
             WindowResult::Hit(hit) => {
                 range = range.merge(hit.range);
                 collect_traces(collector, hit.traces);
@@ -622,7 +679,7 @@ async fn expand(
             break;
         }
         stats.expand_rounds += 1;
-        match query_window(context, covered.end, target).await? {
+        match query_window(context, covered.end, target, stats).await? {
             WindowResult::Hit(hit) => {
                 range = range.merge(hit.range);
                 collect_traces(collector, hit.traces);
@@ -846,7 +903,7 @@ async fn query_inner(
         return Ok(None);
     };
     let range = expand(&context, range, covered, &mut traces, stats).await?;
-    Ok(Some(SessionTimeIndexResult { range, traces }))
+    Ok(Some(stats.session_result(range, traces)))
 }
 
 /// Skipping the second stage is safe: it only happens when every key was found.
@@ -863,7 +920,6 @@ async fn run_staged_lookups(
     Ok((outcomes, coverage_missing))
 }
 
-/// Step order matters: the affinity must not learn a stream the caller was denied.
 async fn run_org_lookups(
     org_id: &str,
     user_id: &str,
@@ -871,7 +927,7 @@ async fn run_org_lookups(
     request: &LookupRequest,
 ) -> Result<std::result::Result<(Vec<TimeRangeResult>, bool), AuthzUnavailable>> {
     let stage_one = order_by_affinity(org_id, request.kind, streams);
-    let run = LookupRun::new(
+    let mut run = LookupRun::new(
         org_id,
         streams,
         request.kind,
@@ -879,18 +935,15 @@ async fn run_org_lookups(
         request.hint_ts,
         request.bounds,
     );
+    run.unchecked_reader = Some(user_id);
     let (outcomes, coverage_missing) = run_staged_lookups(&run, stage_one).await?;
-    let readable: &[String] = streams;
-    let permitted =
-        move |index: usize| crate::traces::try_stream_permitted(org_id, &readable[index], user_id);
-    let (outcomes, denied) = match drop_unpermitted(outcomes, permitted).await {
-        Ok(kept) => kept,
-        Err(outage) => return Ok(Err(outage)),
-    };
+    if let Some(outage) = run.authz_outage.get() {
+        return Ok(Err(*outage));
+    }
     remember_streams(org_id, request.kind, streams, &outcomes);
     Ok(Ok((
         aggregate_outcomes(streams, request.kind, &request.keys, outcomes),
-        coverage_missing || denied,
+        coverage_missing,
     )))
 }
 
@@ -945,41 +998,8 @@ fn affinity_key(org_id: &str, kind: TimeIndexKind) -> String {
     format!("{org_id}/{}", kind.label())
 }
 
-/// A denied stream is reported as missing coverage, never named or ranged; an outage fails it all.
-async fn drop_unpermitted<F, Fut>(
-    outcomes: Vec<LookupOutcome>,
-    permitted: F,
-) -> std::result::Result<(Vec<LookupOutcome>, bool), AuthzUnavailable>
-where
-    F: Fn(usize) -> Fut,
-    Fut: std::future::Future<Output = std::result::Result<bool, AuthzUnavailable>>,
-{
-    let answers: Vec<(usize, bool)> =
-        futures::stream::iter(answering_streams(&outcomes).into_iter().map(|index| {
-            let answer = permitted(index);
-            async move { answer.await.map(|allowed| (index, allowed)) }
-        }))
-        .buffered(LOOKUP_CONCURRENCY)
-        .try_collect()
-        .await?;
-    let denied: Vec<usize> = answers
-        .into_iter()
-        .filter_map(|(index, allowed)| (!allowed).then_some(index))
-        .collect();
-    if denied.is_empty() {
-        return Ok((outcomes, false));
-    }
-    let kept = outcomes
-        .into_iter()
-        .filter(|outcome| !denied.contains(&outcome.stream_index))
-        .collect();
-    Ok((kept, true))
-}
-
-/// Drives one stream's [`BatchScanner`]: asks it for windows, runs them, and
-/// feeds the rows back until the scan finishes or the deadline expires.
-/// None means the stream has no consultable coverage, so its misses are not
-/// proof.
+/// Runs one stream's [`BatchScanner`] until it finishes or the deadline expires. `None` means a
+/// miss is no proof: no consultable coverage, or a hit in a stream the caller may not read.
 async fn scan_stream(params: &ScanParams<'_>) -> Result<Option<Vec<LookupOutcome>>> {
     let result = scan_stream_inner(params).await;
     if result.is_err() {
@@ -1004,6 +1024,7 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
     let mut scanner =
         BatchScanner::new(kind, run.keys.len(), bounds, run.hint_ts, &run.key_uuid_ts);
     let mut windows = 0u64;
+    let mut permitted = false;
     loop {
         if run
             .deadline
@@ -1026,7 +1047,15 @@ async fn scan_stream_inner(params: &ScanParams<'_>) -> Result<Option<Vec<LookupO
         else {
             break;
         };
-        for key in scanner.ingest(rows) {
+        let found = scanner.ingest(rows);
+        // OpenFGA is slow, so only a hit is checked, before it stops the search in other streams.
+        if !found.is_empty() && !permitted {
+            permitted = run.may_read(params.stream_name()).await;
+            if !permitted {
+                return Ok(None);
+            }
+        }
+        for key in found {
             run.resolved[key].store(true, Ordering::Relaxed);
         }
     }
@@ -1877,6 +1906,38 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_window_search_or_an_expansion_timeout_leaves_the_session_partial() {
+        let range = TraceTimeRange {
+            start_time: 1,
+            end_time: 2,
+        };
+        let window = |is_partial: bool| config::meta::search::Response {
+            is_partial,
+            function_error: vec!["node-2: timeout".to_string()],
+            ..Default::default()
+        };
+        let mut complete = TimerStats::default();
+        complete.note(&window(false));
+        let result = complete.session_result(range, HashMap::new());
+        assert!(!result.partial && result.notices.is_empty());
+
+        let mut lacking = TimerStats::default();
+        lacking.note(&window(true));
+        lacking.note(&window(false));
+        let result = lacking.session_result(range, HashMap::new());
+        assert!(result.partial);
+        assert_eq!(result.notices, ["node-2: timeout"]);
+
+        let mut timed_out = TimerStats {
+            timed_out: true,
+            ..Default::default()
+        };
+        let result = timed_out.session_result(range, HashMap::new());
+        assert!(result.partial);
+        assert_eq!(result.notices, [EXPANSION_TIMEOUT_NOTICE]);
+    }
+
+    #[test]
     fn parses_complete_optional_range() {
         let params = HashMap::from_iter([
             ("start_time".to_string(), "10".to_string()),
@@ -2109,46 +2170,5 @@ mod tests {
         );
         let mut next = streams.clone();
         assert_eq!(order_by_affinity(org, TimeIndexKind::Trace, &mut next), 0);
-    }
-
-    fn found_in(streams: &[usize]) -> Vec<LookupOutcome> {
-        let range = TraceTimeRange {
-            start_time: 1,
-            end_time: 2,
-        };
-        streams
-            .iter()
-            .map(|&stream_index| LookupOutcome {
-                key_index: 0,
-                stream_index,
-                range: Some(range),
-                timed_out: false,
-            })
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn a_denied_stream_is_dropped_as_missing_coverage() {
-        let (kept, denied) =
-            drop_unpermitted(found_in(&[0, 1, 2]), |index| async move { Ok(index != 1) })
-                .await
-                .unwrap();
-        assert!(denied);
-        assert_eq!(
-            kept.iter().map(|o| o.stream_index).collect::<Vec<_>>(),
-            [0, 2]
-        );
-    }
-
-    #[tokio::test]
-    async fn an_authz_outage_fails_the_whole_lookup_instead_of_dropping_the_stream() {
-        let outage = AuthzUnavailable {
-            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
-        };
-        let answer = drop_unpermitted(found_in(&[0, 1, 2]), |index| async move {
-            if index == 1 { Err(outage) } else { Ok(true) }
-        })
-        .await;
-        assert_eq!(answer.err(), Some(outage));
     }
 }
