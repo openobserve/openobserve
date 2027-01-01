@@ -870,6 +870,10 @@ describe("buildFilterTerm", () => {
   describe("not-equal operator", () => {
     it("should build a not-equal term for a plain string value", () => {
       expect(buildFilterTerm("status", "error", "!=")).toBe("status != 'error'");
+      expect(buildFilterTerm("status", "error", "!=", true)).toBe(
+        "(status != 'error' or status is null)",
+      );
+      expect(buildFilterTerm("status", "error", "=", true)).toBe("status = 'error'");
     });
 
     it("should escape single quotes in a not-equal term", () => {

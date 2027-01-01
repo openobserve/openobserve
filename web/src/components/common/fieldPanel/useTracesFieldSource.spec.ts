@@ -129,7 +129,7 @@ import useTracesFieldSource, {
 } from "./useTracesFieldSource";
 import DurationPercentilesBody from "./DurationPercentilesBody.vue";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
-import { applyFilterTerm } from "@/utils/traces/filterUtils";
+import { applyFilterTerm, removeFieldCondition } from "@/utils/traces/filterUtils";
 import { MISSING_VALUE_KEY } from "./valueFilterExpression";
 import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 import type { FieldPanelCapabilities, PanelField } from "./fieldPanel.types";
@@ -763,6 +763,31 @@ describe("useTracesFieldSource", () => {
         "((zebra='a' or zebra is null) and (zebra!='c' or zebra is null))";
       expect(harness.source.activeIncludeValues.value).toEqual({ zebra: ["a", NULL_CELL_KEY] });
       expect(harness.source.activeExcludeValues.value).toEqual({ zebra: ["c"] });
+    });
+
+    it.each([[["c"]], [["c", "d"]], [["null"]]])(
+      "excluding %j in the Spans tab keeps spans without the field and reads back as those picks only",
+      (excluded) => {
+        harness = mountSource();
+        harness.searchObj.meta.searchMode = "spans";
+        harness.source.addValueFilters("zebra", [], excluded);
+        const filter = harness.searchObj.data.stream.addToFilter;
+        expect(filter).toContain(`(zebra!='${excluded[0]}' or zebra is null)`);
+        harness.searchObj.data.editorValue = filter;
+        expect(harness.source.activeIncludeValues.value).toEqual({});
+        expect(harness.source.activeExcludeValues.value).toEqual({ zebra: excluded });
+        expect(applyFilterTerm("zebra='x'", `duration > 5 and ${filter}`)).toBe(
+          "duration > 5 and zebra='x'",
+        );
+        expect(removeFieldCondition(`duration > 5 and ${filter}`, "zebra")).toBe("duration > 5");
+      },
+    );
+
+    it("excluding in the Traces tab writes != alone, since any span without the field would bring its trace back", () => {
+      harness = mountSource();
+      harness.searchObj.meta.searchMode = "traces";
+      harness.source.addValueFilters("zebra", [], ["c"]);
+      expect(harness.searchObj.data.stream.addToFilter).toBe("zebra!='c'");
     });
 
     it("reads =, !=, <>, IS NULL and IS NOT NULL through the editor AST", () => {
@@ -1650,6 +1675,10 @@ describe("buildTracesValueFilter", () => {
     );
     expect(buildTracesValueFilter("f", [MISSING_VALUE_KEY], [], "Int64")).toBe("f is null");
     expect(buildTracesValueFilter("f", [], ["c"])).toBe("f!='c'");
+    expect(buildTracesValueFilter("f", [], [""], "Int64", true)).toBe("f is not null");
+    expect(buildTracesValueFilter("f", [], ["c", MISSING_VALUE_KEY], "Int64", true)).toBe(
+      "(f!='c' and f is not null)",
+    );
   });
   it("filters the text null as an ordinary value, not as a missing one", () => {
     expect(applyFilterTerm(buildTracesValueFilter("f", ["null"], []), "")).toBe("f='null'");

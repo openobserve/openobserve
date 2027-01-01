@@ -4627,11 +4627,11 @@ describe("SearchBar", () => {
         await mountTyped(`SELECT * FROM "default"`);
         await tick("service_name", ["a", "b"], true);
         expect(searchObjInstance.data.editorValue).toBe(
-          `SELECT * FROM "default" WHERE service_name NOT IN ('a','b')`,
+          `SELECT * FROM "default" WHERE (service_name NOT IN ('a','b') OR service_name IS NULL)`,
         );
         await tick("service_name", ["a"], true);
         expect(searchObjInstance.data.editorValue).toBe(
-          `SELECT * FROM "default" WHERE service_name != 'a'`,
+          `SELECT * FROM "default" WHERE (service_name != 'a' OR service_name IS NULL)`,
         );
       });
 

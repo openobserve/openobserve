@@ -1133,9 +1133,9 @@ describe("fieldValuesCondition", () => {
     );
   });
 
-  it("writes != and NOT IN for excluded values", () => {
-    expect(fieldValuesCondition("s", ["a"], true)).toBe("s != 'a'");
-    expect(fieldValuesCondition("s", ["a", "b"], true)).toBe("s NOT IN ('a','b')");
+  it("writes != and NOT IN for excluded values, keeping rows without the field", () => {
+    expect(fieldValuesCondition("s", ["a"], true)).toBe("(s != 'a' OR s IS NULL)");
+    expect(fieldValuesCondition("s", ["a", "b"], true)).toBe("(s NOT IN ('a','b') OR s IS NULL)");
   });
 
   it("reads the blank row as IS NULL or '' on a string field, bracketed beside a list", () => {

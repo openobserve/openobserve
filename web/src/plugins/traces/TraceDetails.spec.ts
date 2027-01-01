@@ -3816,6 +3816,18 @@ describe("TraceDetails", () => {
       );
     });
 
+    it("keeps spans without the field when the exclusion goes to the Spans tab, without repeating it", () => {
+      wrapper.vm.searchObj.meta.searchMode = "spans";
+      apply("http_method", "GET", "!=");
+      apply("http_method", "GET", "!=");
+      expect(pushedQueryText()).toBe("(http_method != 'GET' or http_method is null)");
+
+      apply("http_method", "get", "!=");
+      expect(pushedQueryText()).toBe(
+        "(http_method != 'GET' or http_method is null) and (http_method != 'get' or http_method is null)",
+      );
+    });
+
     it("does not repeat an identical != condition", () => {
       apply("service_name", "order-service", "!=");
       apply("service_name", "order-service", "!=");
