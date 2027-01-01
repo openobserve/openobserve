@@ -150,6 +150,8 @@ interface PromQLMetricCell {
   _metricStatName: string;
   _metricSparkData: number[] | null;
   _metricSparkConfig: MetricSparkline["resolved"] | null;
+  _queryIndex?: number;
+  _panelQueryIndex?: number;
   renderItem?: (params: MetricRenderParams) => unknown;
   _metricLayout?: Record<string, number | boolean>;
 }
@@ -247,6 +249,24 @@ const buildPromQLMetricCell = (
       _metricSparkConfig: sparkline?.resolved ?? null,
     },
   };
+};
+
+// Round-robin share of `cap` cells across queries so a large first query cannot hide later ones.
+const allocateMetricCells = (counts: number[], cap: number): number[] => {
+  const alloc = counts.map(() => 0);
+  let remaining = Math.max(0, cap);
+  while (remaining > 0) {
+    let progressed = false;
+    for (let i = 0; i < counts.length && remaining > 0; i++) {
+      if (alloc[i] < counts[i]) {
+        alloc[i]++;
+        remaining--;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return alloc;
 };
 
 const layoutPromQLMetric = (
@@ -1082,14 +1102,34 @@ export const convertPromQLData = async (
   const shiftedTwins: [any, any][] = [];
   // Metric cells past the cap are counted for the notice but never built.
   let metricCellsSeen = 0;
+  const metricCounts =
+    panelSchema.type === "metric"
+      ? limitedSearchQueryData.map((it: any) =>
+          it?.resultType === "vector" || it?.resultType === "matrix"
+            ? (it?.result?.length ?? 0)
+            : 0,
+        )
+      : [];
+  const hasMetricSparkData =
+    panelSchema.type === "metric" &&
+    !!panelSchema.config?.sparkline?.enabled &&
+    panelSchema.config?.sparkline?.layout !== "background" &&
+    limitedSearchQueryData.some(
+      (it: any) =>
+        it?.resultType === "matrix" &&
+        (it?.result ?? []).some((m: PromQLMetricResult) => (m?.values?.length ?? 0) >= 2),
+    );
   const metricCellCap =
     panelSchema.type === "metric" && chartPanelRef?.value
       ? metricCellsThatFit(
           chartPanelRef.value.offsetWidth,
           chartPanelRef.value.offsetHeight,
           METRIC_MAX_CELLS,
+          hasMetricSparkData,
         )
       : METRIC_MAX_CELLS;
+  const metricCellAllocs =
+    panelSchema.type === "metric" ? allocateMetricCells(metricCounts, metricCellCap) : [];
   const metricColors: MetricCellColors =
     panelSchema.type === "metric"
       ? {
@@ -1418,20 +1458,21 @@ export const convertPromQLData = async (
         isTimeSeriesFlag = false;
         // An instant query returns a "vector" (one `value` per series), a range query a "matrix".
         if (it?.resultType !== "vector" && it?.resultType !== "matrix") return [];
-        const room = Math.max(0, metricCellCap - metricCellsSeen);
+        const room = metricCellAllocs[index] ?? 0;
         metricCellsSeen += it?.result?.length ?? 0;
-        return (it?.result ?? [])
-          .slice(0, room)
-          .map((metric: PromQLMetricResult) =>
-            buildPromQLMetricCell(
-              metric,
-              nameOf(seriesNames, metric.metric, index),
-              panelSchema,
-              seriesOverrides,
-              metricColors,
-              legendExprOf(panelSchema.queries, metadata, parentQueryIndex[index]),
-            ),
+        return (it?.result ?? []).slice(0, room).map((metric: PromQLMetricResult) => {
+          const built = buildPromQLMetricCell(
+            metric,
+            nameOf(seriesNames, metric.metric, index),
+            panelSchema,
+            seriesOverrides,
+            metricColors,
+            legendExprOf(panelSchema.queries, metadata, parentQueryIndex[index]),
           );
+          if (!nameSuffixes[index]) built.cell._queryIndex = index;
+          built.cell._panelQueryIndex = parentQueryIndex[index];
+          return built;
+        });
       }
       default: {
         return [];
@@ -1474,8 +1515,12 @@ export const convertPromQLData = async (
     if (built.length === 0 && showsMissingValue(panelSchema.config)) {
       built.push(buildPromQLMetricCell({}, "", panelSchema, seriesOverrides, metricColors));
     }
-    if (metricCellsSeen > metricCellCap) {
-      setSeriesLimit(metricCellCap, extras.seriesLimit?.total ?? metricCellsSeen, metricCellCap);
+    if (totalSeries > metricCellCap || metricCellsSeen > metricCellCap) {
+      setSeriesLimit(
+        built.length,
+        extras.seriesLimit?.total ?? Math.max(totalSeries, metricCellsSeen),
+        metricCellCap,
+      );
     }
     options.series = layoutPromQLMetric(options, built, panelSchema, chartPanelRef?.value);
   }

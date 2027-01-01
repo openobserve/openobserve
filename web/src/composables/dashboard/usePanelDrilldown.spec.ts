@@ -20,6 +20,7 @@ import { mount } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { usePanelDrilldown } from "./usePanelDrilldown";
 import { NULL_BREAKDOWN_VALUE, OTHERS_BREAKDOWN_VALUE } from "@/utils/dashboard/sqlProcessData";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 
 const resultSchemaMock = vi.fn();
 
@@ -684,7 +685,7 @@ describe("usePanelDrilldown", () => {
 
       const url = await clickAndOpen(deps, { seriesIndex: 0, name: "10:01:00", value: [1, 0, 7] });
 
-      expect(url).toBe("https://example.com/?row=svc-a&col=10:01:00&v=7");
+      expect(url).toBe("https://example.com/?row=svc-a&col=10%3A01%3A00&v=7");
     });
 
     it("passes the raw row value, not the label drawn for an empty category", async () => {
@@ -741,7 +742,7 @@ describe("usePanelDrilldown", () => {
 
       const url = await clickAndOpen(deps, { seriesIndex: 0, name: "00:30:00", value: [0, 0, 7] });
 
-      expect(url).toBe("https://example.com/?row=svc-a&col=00:30:00&v=7");
+      expect(url).toBe("https://example.com/?row=svc-a&col=00%3A30%3A00&v=7");
     });
 
     it("reads the row from the clicked grid of a stacked histogram heatmap", async () => {
@@ -756,7 +757,7 @@ describe("usePanelDrilldown", () => {
 
       const url = await clickAndOpen(deps, { seriesIndex: 1, name: "10:00:00", value: [0, 1, 3] });
 
-      expect(url).toBe("https://example.com/?row=5&col=10:00:00&v=3");
+      expect(url).toBe("https://example.com/?row=5&col=10%3A00%3A00&v=3");
     });
 
     it.each([
@@ -1389,7 +1390,7 @@ describe("usePanelDrilldown", () => {
       await api.openDrilldown(0);
 
       expect(open).toHaveBeenCalledWith(
-        "https://example.com/?e=gpu3&v=91.5&g=rack-1/host-7&host=host-7",
+        "https://example.com/?e=gpu3&v=91.5&g=rack-1%2Fhost-7&host=host-7",
         "_blank",
         "noopener,noreferrer",
       );
@@ -2202,6 +2203,124 @@ describe("usePanelDrilldown", () => {
         "var-env": "prod",
       });
       expect(query).not.toHaveProperty("panelId");
+    });
+  });
+
+  describe("metric panel and URL drilldown encoding (#18685)", () => {
+    const metricDeps = (
+      url: string,
+      series: Record<string, unknown>[],
+      queries: string[] = ["up"],
+    ) => {
+      const deps = makeDeps();
+      deps.panelSchema.value.type = "metric";
+      deps.panelSchema.value.queryType = "promql";
+      deps.panelSchema.value.queries = queries.map((query) => ({ query, fields: {} }));
+      deps.panelSchema.value.config.drilldown = [{ name: "Go", type: "byUrl", data: { url } }];
+      deps.metadata.value.queries = queries.map((query, panelQueryIndex) => ({
+        query,
+        panelQueryIndex,
+      }));
+      deps.panelData.value.options.series = series;
+      return deps;
+    };
+
+    it("URL-encodes spaces, quotes, and braces in a series name", async () => {
+      const open = vi.spyOn(window, "open").mockImplementation(() => null);
+      const deps = metricDeps("https://example.com/about?n=${series.__name}&v=${series.__value}", [
+        { _metricName: '{a="x", b="y"}', _metricRaw: "31" },
+      ]);
+      const api = usePanelDrilldown(deps as any);
+
+      await api.onChartClick({ seriesIndex: 0, event: { offsetX: 10, offsetY: 10 } });
+      await api.openDrilldown(0);
+
+      expect(open).toHaveBeenCalledWith(
+        "https://example.com/about?n=%7Ba%3D%22x%22%2C%20b%3D%22y%22%7D&v=31",
+        "_self",
+        "noopener,noreferrer",
+      );
+      open.mockRestore();
+    });
+
+    it("URL-encodes & and = in a series name so parameters cannot be injected", async () => {
+      const open = vi.spyOn(window, "open").mockImplementation(() => null);
+      const deps = metricDeps("https://example.com/about?n=${series.__name}&v=${series.__value}", [
+        { _metricName: "R&v=999", _metricRaw: "31" },
+      ]);
+      const api = usePanelDrilldown(deps as any);
+
+      await api.onChartClick({ seriesIndex: 0, event: { offsetX: 10, offsetY: 10 } });
+      await api.openDrilldown(0);
+
+      expect(open).toHaveBeenCalledWith(
+        "https://example.com/about?n=R%26v%3D999&v=31",
+        "_self",
+        "noopener,noreferrer",
+      );
+      open.mockRestore();
+    });
+
+    it("keeps a variable holding a whole URL unencoded", async () => {
+      const open = vi.spyOn(window, "open").mockImplementation(() => null);
+      const deps = metricDeps("${target}?n=${series.__name}", [
+        { _metricName: "api server", _metricRaw: "1" },
+      ]);
+      deps.variablesData.value.values = [
+        { name: "target", type: "custom", value: "https://other.example/page" },
+      ];
+      const api = usePanelDrilldown(deps as any);
+
+      await api.onChartClick({ seriesIndex: 0, event: { offsetX: 10, offsetY: 10 } });
+      await api.openDrilldown(0);
+
+      expect(open).toHaveBeenCalledWith(
+        "https://other.example/page?n=api%20server",
+        "_self",
+        "noopener,noreferrer",
+      );
+      open.mockRestore();
+    });
+
+    it("shows an error notification when the resolved URL is refused", async () => {
+      const open = vi.spyOn(window, "open").mockImplementation(() => null);
+      const deps = metricDeps("${target}", [{ _metricName: "api", _metricRaw: "1" }]);
+      deps.variablesData.value.values = [
+        { name: "target", type: "custom", value: "javascript:alert(1)" },
+      ];
+      const api = usePanelDrilldown(deps as any);
+
+      await api.onChartClick({ seriesIndex: 0, event: { offsetX: 10, offsetY: 10 } });
+      await api.openDrilldown(0);
+
+      expect(open).not.toHaveBeenCalled();
+      expect(deps.showErrorNotification).toHaveBeenCalledWith(gt("dashboard.invalidUrl"));
+      open.mockRestore();
+    });
+
+    it("passes the clicked cell's own query text for a multi-query panel", async () => {
+      const open = vi.spyOn(window, "open").mockImplementation(() => null);
+      const q1 = "label_replace(up, 'server', 'a', '', '')";
+      const q2 = "sum by (server) (traces_service_graph_request_server_seconds_count)";
+      const deps = metricDeps(
+        "https://example.com/about?q=${query_encoded}&n=${series.__name}&raw=${query}",
+        [
+          { _metricName: "first", _metricRaw: "1", _queryIndex: 0, _panelQueryIndex: 0 },
+          { _metricName: "auth-service", _metricRaw: "2", _queryIndex: 1, _panelQueryIndex: 1 },
+        ],
+        [q1, q2],
+      );
+      const api = usePanelDrilldown(deps as any);
+
+      await api.onChartClick({ seriesIndex: 1, event: { offsetX: 10, offsetY: 10 } });
+      await api.openDrilldown(0);
+
+      expect(open).toHaveBeenCalledTimes(1);
+      const opened = new URL(String(open.mock.calls[0][0]));
+      expect(opened.searchParams.get("n")).toBe("auth-service");
+      expect(opened.searchParams.get("raw")).toBe(q2);
+      expect(opened.searchParams.get("q")).toBe(b64EncodeUnicode(q2));
+      open.mockRestore();
     });
   });
 });
