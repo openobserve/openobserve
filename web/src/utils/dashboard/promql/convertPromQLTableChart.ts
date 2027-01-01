@@ -27,6 +27,12 @@ import {
   lookupValueMapping,
 } from "../tableConfigUtils";
 
+// Keys every row sets itself; a label with one of these names gets its own field instead of overwriting it.
+const ROW_KEYS = new Set(["timestamp", "value"]);
+const labelField = (key: string) => (ROW_KEYS.has(key) ? `label:${key}` : key);
+const rowLabels = (metric: Record<string, string>) =>
+  Object.fromEntries(Object.entries(metric).map(([key, value]) => [labelField(key), value]));
+
 /**
  * Converter for table charts
  * Displays PromQL data in tabular format with metric labels as columns
@@ -131,6 +137,8 @@ export class TableConverter implements PromQLChartConverter {
 
     const makeLabelColumn = (key: string, sticky = false): any => ({
       ...baseColumn(key, key, "left"),
+      name: labelField(key),
+      field: labelField(key),
       ...(sticky ? { pinned: "left" } : {}),
       format: textFormat,
     });
@@ -234,8 +242,7 @@ export class TableConverter implements PromQLChartConverter {
 
       processedData.forEach((queryData) => {
         queryData.series.forEach((seriesData) => {
-          // A drilldown reads the clicked row's labels; `id` stays the table's own row key.
-          const { id: _id, ...labels } = seriesData.metric;
+          const labels = rowLabels(seriesData.metric);
           // Create a row for each data point
           seriesData.values.forEach(([timestamp, value]) => {
             rows.push({
@@ -265,8 +272,8 @@ export class TableConverter implements PromQLChartConverter {
           // Create a row for each data point with all metadata
           seriesData.values.forEach(([timestamp, value]) => {
             const row: any = {
+              ...rowLabels(seriesData.metric),
               timestamp: formatDate(toZonedTime(timestamp * 1000, timezone)),
-              ...seriesData.metric, // Spread all metric labels (job, instance, etc.)
               value: parseFloat(value),
               __legend__: seriesData.name, // Store legend for filtering
             };
@@ -288,7 +295,7 @@ export class TableConverter implements PromQLChartConverter {
       queryData.series.forEach((seriesData) => {
         // Create row with metric labels
         const row: any = {
-          ...seriesData.metric,
+          ...rowLabels(seriesData.metric),
           // Add legend name (series name) for filtering
           __legend__: seriesData.name,
         };

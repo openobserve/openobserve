@@ -345,6 +345,45 @@ describe("TableConverter", () => {
     });
   });
 
+  describe("labels named like a row key", () => {
+    const series = (metric: Record<string, string>): ProcessedPromQLData[] => [
+      {
+        series: [{ metric, name: "s", data: [], values: [[1234567890, "7"]] }],
+        timestamps: [],
+      },
+    ];
+    const convert = (metric: Record<string, string>, mode: string) =>
+      converter.convert(
+        series(metric),
+        { type: "table", config: { promql_table_mode: mode } },
+        mockStore,
+        mockExtras,
+      );
+
+    it("keeps the real time under Timestamp when a label is named timestamp", () => {
+      const result = convert({ job: "api", timestamp: "label-ts-a" }, "expanded_timeseries");
+      const label = result.columns.find((c: any) => c.label === "timestamp");
+
+      expect(result.rows[0].timestamp).toBe(new Date(1234567890 * 1000).toISOString());
+      expect(label.field).toBe("label:timestamp");
+      expect(result.rows[0][label.field]).toBe("label-ts-a");
+      expect(new Set(result.columns.map((c: any) => c.field)).size).toBe(result.columns.length);
+    });
+
+    it("keeps a label named value apart from the value column", () => {
+      const result = convert({ value: "label-v" }, "all");
+
+      expect(result.rows[0].value).toBe(7);
+      expect(result.rows[0]["label:value"]).toBe("label-v");
+    });
+
+    it("keeps a label named id on every mode's rows, for drilldown links", () => {
+      for (const mode of ["single", "expanded_timeseries", "all"]) {
+        expect(convert({ id: "/kubepods/pod11" }, mode).rows[0].id).toBe("/kubepods/pod11");
+      }
+    });
+  });
+
   describe("convert - expanded_timeseries mode", () => {
     it("should convert to timestamp + labels + value in expanded_timeseries mode", () => {
       const processedData: ProcessedPromQLData[] = [
