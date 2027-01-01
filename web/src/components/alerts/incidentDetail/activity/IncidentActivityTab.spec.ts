@@ -142,14 +142,20 @@ describe("IncidentActivityTab", () => {
     expect(find(wrapper, "incident-activity-filter-ai").exists()).toBe(false);
   });
 
-  it("switches every filter on and off at once", async () => {
-    const wrapper = await mountTab({ triggers: [] });
+  it("shows every kind with All, however often it is clicked", async () => {
+    const wrapper = await mountTab();
     const all = find(wrapper, "incident-activity-filter-all");
-    expect(all.attributes("aria-pressed")).toBe("true");
+    const count = () => find(wrapper, "incident-activity-shown").text();
+    expect(all.attributes("aria-pressed")).toBe("false");
+    for (const click of ["first", "second"]) {
+      await all.trigger("click");
+      expect(all.attributes("aria-pressed"), click).toBe("true");
+      expect(count(), click).toContain("5 of 5 shown");
+    }
+    await find(wrapper, "incident-activity-filter-notes").trigger("click");
+    expect(all.attributes("aria-pressed")).toBe("false");
     await all.trigger("click");
-    expect(find(wrapper, "incident-activity-no-match").exists()).toBe(true);
-    await all.trigger("click");
-    expect(titles(wrapper)).toHaveLength(3);
+    expect(count()).toContain("5 of 5 shown");
   });
 
   it("draws 40 rows and more on request", async () => {

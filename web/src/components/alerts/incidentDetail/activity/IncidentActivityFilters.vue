@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="chip"
         :aria-pressed="allShown"
         data-test="incident-activity-filter-all"
-        @click="toggleAll"
+        @click="showAll"
       >
         {{ t("alerts.incidents.filterAll") }}
         <span class="text-text-secondary tabular-nums">{{ number(total) }}</span>
@@ -137,8 +137,8 @@ const total = computed(() =>
 );
 const allShown = computed(() => present.value.every((category) => shown.value.has(category)));
 
-const toggleAll = () => {
-  shown.value = new Set(allShown.value ? [] : ACTIVITY_CATEGORIES);
+const showAll = () => {
+  shown.value = new Set(ACTIVITY_CATEGORIES);
 };
 const toggle = (category: ActivityCategory) => {
   const next = new Set(shown.value);
