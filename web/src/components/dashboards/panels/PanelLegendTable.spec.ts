@@ -42,6 +42,7 @@ describe("PanelLegendTable", () => {
         rows: [row("a", 9), row("b", undefined), row("c", 100)],
         valueKeys: ["max"],
         valueWidth: 80,
+        nameMinWidth: 140,
         hiddenNames: new Set(hidden),
       },
       global: { plugins: [i18n, store] },
@@ -60,6 +61,14 @@ describe("PanelLegendTable", () => {
     expect(wrapper.findAll("thead th").map((th) => th.text())).toEqual(["Name", "Max"]);
     expect(names()).toEqual(["a label", "b label", "c label"]);
     expect(lineOf("c label").text()).toContain("100 GB");
+  });
+
+  it("keeps the names open and in place while the values scroll sideways", () => {
+    mountTable();
+    const name = wrapper.find('[data-test="o2-table-th-label"]').element as HTMLElement;
+    expect(name.style.minWidth).toBe("140px");
+    expect(name.style.position).toBe("sticky");
+    expect(wrapper.findComponent({ name: "OTable" }).props("horizontalScroll")).toBe(true);
   });
 
   it("sorts by number, not by text, with empty series last", async () => {

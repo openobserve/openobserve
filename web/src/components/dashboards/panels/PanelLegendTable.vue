@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- horizontal-scroll: without it the values squeeze the name column to nothing. -->
   <OTable
     :data="rows"
     :columns="columns"
@@ -25,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :show-global-filter="false"
     :default-columns="false"
     :empty-floor="false"
+    horizontal-scroll
     :virtual-scroll="rows.length > VIRTUAL_ROWS"
     :overscan="10"
     pagination="none"
@@ -62,6 +64,7 @@ const props = defineProps<{
   rows: LegendTableRow[];
   valueKeys: LegendTableKey[];
   valueWidth: number;
+  nameMinWidth: number;
   /** Series switched off in the chart; their rows stay listed but dimmed. */
   hiddenNames: ReadonlySet<string>;
   activeName?: string | null;
@@ -88,6 +91,8 @@ const columns = computed<OTableColumnDef<LegendTableRow>[]>(() => {
       header: t("common.name"),
       accessorKey: "label",
       sortable: true,
+      minSize: props.nameMinWidth,
+      pinned: "left",
       meta: { autoWidth: true, fillRemaining: true },
     },
     ...props.valueKeys.map((key) => ({

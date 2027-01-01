@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { usePanelLegendTable } from "./usePanelLegendTable";
 
-const setup = ({ config = {}, colors = true } = {}) => {
+const setup = ({ config = {}, colors = true, names = ["a", "b"] } = {}) => {
   const hasData = ref(true);
   const selected = ref<Record<string, boolean>>({});
   const chart = {
@@ -32,7 +32,7 @@ const setup = ({ config = {}, colors = true } = {}) => {
     }),
     panelData: ref({
       options: {
-        series: ["a", "b"].map((name, index) => ({
+        series: names.map((name, index) => ({
           name,
           itemStyle: { color: colors ? "#123456" : null },
           data: [[0, index + 1]],
@@ -90,6 +90,25 @@ describe("usePanelLegendTable", () => {
       { type: "highlight", seriesName: "b" },
       { type: "downplay", seriesName: "b" },
     ]);
+  });
+
+  it("leaves the chart alone while the pointer is on a hidden series' row", () => {
+    const { table, chart, selected } = setup();
+    selected.value = { a: true, b: false };
+    table.syncWithChart();
+    table.hover("a");
+    table.hover("b");
+    table.hover(null);
+    expect(chart.dispatchAction.mock.calls.map(([action]) => action)).toEqual([
+      { type: "highlight", seriesName: "a" },
+      { type: "downplay", seriesName: "a" },
+    ]);
+  });
+
+  it("asks for room for the names, but never more than they need", () => {
+    const widthFor = (name: string) => setup({ names: [name] }).table.nameMinWidth.value;
+    expect(widthFor("a")).toBeLessThan(widthFor("x".repeat(200)));
+    expect(widthFor("x".repeat(200))).toBe(widthFor("x".repeat(300)));
   });
 
   it("takes the colour the chart painted when the panel leaves it to the chart", () => {

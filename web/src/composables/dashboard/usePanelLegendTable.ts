@@ -28,6 +28,7 @@ const NAME_CHROME = 56;
 const VALUE_CHROME = 28;
 const VALUE_MIN_WIDTH = 76;
 const NAME_MAX_WIDTH = 260;
+const NAME_MIN_WIDTH = 140;
 
 interface PanelLegendTableInput {
   panelSchema: ComputedRef<any> | Ref<any>;
@@ -71,12 +72,11 @@ export const usePanelLegendTable = (input: PanelLegendTableInput) => {
         VALUE_CHROME,
     ),
   );
-  const sideWidth = computed(
-    () =>
-      Math.min(widest(builtRows.value.map((row) => row.label)), NAME_MAX_WIDTH) +
-      NAME_CHROME +
-      valueWidth.value * valueKeys.value.length,
+  const nameWidth = computed(
+    () => Math.min(widest(builtRows.value.map((row) => row.label)), NAME_MAX_WIDTH) + NAME_CHROME,
   );
+  const nameMinWidth = computed(() => Math.min(nameWidth.value, NAME_MIN_WIDTH));
+  const sideWidth = computed(() => nameWidth.value + valueWidth.value * valueKeys.value.length);
   const beside = computed(() => {
     const config = input.panelSchema.value?.config;
     if (config?.legends_position !== "right") return false;
@@ -135,14 +135,16 @@ export const usePanelLegendTable = (input: PanelLegendTableInput) => {
   const hover = (name: string | null) => {
     const chart = input.chart();
     if (highlighted !== null) chart?.dispatchAction({ type: "downplay", seriesName: highlighted });
-    highlighted = name;
-    if (name !== null) chart?.dispatchAction({ type: "highlight", seriesName: name });
+    // Highlighting a hidden series would fade every series that is still drawn.
+    highlighted = name !== null && hiddenNames.value.has(name) ? null : name;
+    if (highlighted !== null) chart?.dispatchAction({ type: "highlight", seriesName: highlighted });
   };
 
   return {
     panelWidth,
     valueKeys,
     valueWidth,
+    nameMinWidth,
     rows,
     visible,
     beside,

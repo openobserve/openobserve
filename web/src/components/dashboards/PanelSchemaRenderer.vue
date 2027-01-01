@@ -467,6 +467,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :rows="legendTable.rows.value"
         :value-keys="legendTable.valueKeys.value"
         :value-width="legendTable.valueWidth.value"
+        :name-min-width="legendTable.nameMinWidth.value"
         :hidden-names="legendTable.hiddenNames.value"
         :active-name="legendTable.activeName.value"
         @toggle="legendTable.toggle"
