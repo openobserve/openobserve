@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="text-text-heading m-0 min-w-0 flex-1 text-sm font-semibold outline-none"
         data-test="incident-list-panel-title"
       >
-        <OTruncatedText>{{ heading }}</OTruncatedText>
+        <OTruncatedText class="block">{{ heading }}</OTruncatedText>
       </h2>
       <IncidentPanelActions :org="org" :incident="incident" />
       <AssistantIconButton
