@@ -575,6 +575,8 @@ impl FileData {
 }
 
 pub async fn init() -> Result<(), anyhow::Error> {
+    // The bucket statics below take their sizes from the config on first use.
+    config::measure_disk_cache_dir();
     let cfg = get_config();
     // clean the tmp dir
     if let Err(e) = std::fs::remove_dir_all(&cfg.common.data_tmp_dir) {
