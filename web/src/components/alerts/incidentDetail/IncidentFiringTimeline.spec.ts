@@ -138,6 +138,15 @@ describe("IncidentFiringTimeline", () => {
     expect(marks()[1].attributes("aria-current")).toBe("true");
   });
 
+  it("keeps a line above the dates for the flag, also while its lane is folded away", () => {
+    show();
+    expect(part("axis").classes()).not.toContain("mt-5");
+    for (const activeMark of ["oom-5", "not-drawn"]) {
+      show({ activeMark });
+      expect(part("axis").classes()).toContain("mt-5");
+    }
+  });
+
   it("offers no range without `brush`", async () => {
     show();
     await pointer("pointerdown", 100);

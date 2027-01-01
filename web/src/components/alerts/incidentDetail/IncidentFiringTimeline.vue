@@ -200,7 +200,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <span aria-hidden="true" />
-      <div dir="ltr" class="relative mx-1 h-6" data-test="incident-firing-timeline-axis">
+      <!-- The chosen firing's date takes the line above, so it never covers one of these. -->
+      <div
+        dir="ltr"
+        class="relative mx-1 h-6"
+        :class="activeMark ? 'mt-5' : ''"
+        data-test="incident-firing-timeline-axis"
+      >
         <span
           v-for="tick in ticks"
           :key="tick.at"
