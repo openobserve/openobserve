@@ -654,7 +654,7 @@ describe("TableRenderer", () => {
         await wrapper.findAll('[data-test="o2-table-expand-cell"] button')[0].trigger("click");
         const detail = wrapper.find('[data-test="dashboard-table-row-detail"]');
         expect(detail.classes()).toEqual(
-          expect.arrayContaining(["sticky", "left-0", "w-(--table-visible-width)"]),
+          expect.arrayContaining(["sticky", "left-0", "w-(--table-visible-width,auto)"]),
         );
       });
     });

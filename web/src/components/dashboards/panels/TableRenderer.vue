@@ -123,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template v-if="rowsExpandable" #expansion="{ row }">
         <!-- The detail cell spans every column; pinning it to the visible width keeps it readable while the table scrolls sideways. -->
         <dl
-          class="text-compact sticky left-0 grid w-(--table-visible-width) grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-1 px-3 py-2"
+          class="text-compact sticky left-0 grid w-(--table-visible-width,auto) grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-1 px-3 py-2"
           data-test="dashboard-table-row-detail"
         >
           <template v-for="col in otableColumns" :key="`detail-${col.id}`">
