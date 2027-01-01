@@ -2,7 +2,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const PageManager = require('../../pages/page-manager.js');
 const testLogger = require('../utils/test-logger.js');
 const { ingestCustomData, waitForStreamData } = require('../utils/data-ingestion.js');
-const { FilterBuilderDriver } = require('../../pages/generalPages/filterBuilderPage.js');
+const { EDITOR_HOSTS, editorText, menuState } = require('../utils/suggest-menu-helpers.js');
 
 // Utility Functions
 
@@ -239,29 +239,25 @@ test.describe("Two streams whose fields differ", () => {
     }
   });
 
-  test.describe("with the filter builder", () => {
+  test.describe("with the filter assist", () => {
     test.beforeEach(async ({ page }) => {
-      await page.addInitScript(() => {
-        try { localStorage.setItem('o2.logs.queryInput', 'builder'); } catch (_) {}
-      });
       await navigateToBase(page);
       pm = new PageManager(page);
     });
 
     for (const order of [[streamA, streamB], [streamB, streamA]]) {
-      test(`builder code = 500 returns both streams' rows (${order[0] === streamA ? 'Int64 first' : 'Utf8 first'})`, {
-        tag: ['@join', '@filterBuilder', '@bug-16941', '@P2'],
+      test(`a picked code = 500 is quoted and returns both streams' rows (${order[0] === streamA ? 'Int64 first' : 'Utf8 first'})`, {
+        tag: ['@join', '@filterAssist', '@bug-16941', '@P2'],
       }, async ({ page }) => {
         await pm.logsPage.selectIndexAndStreamJoinUnion(order[0], order[1]);
         await pm.logsPage.disableSqlModeIfNeeded();
-        const builder = new FilterBuilderDriver(page, 'logs-search-bar-filter-builder-bar');
-        await expect(builder.barInput).toBeVisible({ timeout: 15000 });
-        await builder.addCondition('code', '=', '500');
+        await pm.logsPage.seedQueryEditorForTyping('');
+        await page.keyboard.type('code = ', { delay: 60 });
+        await expect.poll(async () => (await menuState(page)).rows, { timeout: 20000 }).toContain('500');
+        for (let i = 0; i < 12 && (await menuState(page)).focused !== '500'; i++) await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
 
-        const query = await pm.logsPage.getQueryEditorText();
-        testLogger.info(`Builder wrote: ${query}`);
-        expect(query).toBe("code = '500'");
-
+        await expect.poll(() => editorText(page, EDITOR_HOSTS.logs)).toBe("code = '500' ");
         await pm.logsPage.runQueryAndWaitForResults();
         expect(await pm.logsPage.getResultHitsCount()).toBe(CODE_500_TOTAL);
       });

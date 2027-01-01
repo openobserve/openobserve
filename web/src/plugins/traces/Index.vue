@@ -83,7 +83,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :refresh-last-run-at="activeHealthView?.lastRunAt ?? null"
               @service-graph-refresh="serviceGraphRef?.refresh()"
               @services-catalog-refresh="servicesCatalogRef?.refresh()"
-              @filter-builder-growth="filterBuilderGrowth = $event"
               @drill-down="onDrillDownTab"
               :drill-down-analyzing="drillDownAnalyzing"
               :no-streams-in-org="noStreamsInOrg"
@@ -93,6 +92,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @assistant-set-cleared="onAssistantSetCleared"
               @sql-stream-change="onSqlStreamChange"
               @open-spans-sql="onOpenSpansSql"
+              @query-fit-height="queryFitHeight = $event"
             />
           </div>
         </template>
@@ -807,6 +807,7 @@ const activeHealthView = computed(() =>
       : null,
 );
 const splitterModel = ref(90);
+const queryFitHeight = ref(0);
 const fieldValues = ref({});
 
 const { isMobile, isTablet } = useBreakpoint();
@@ -824,16 +825,14 @@ watch(
   },
   { immediate: true },
 );
-// Pixels the filter builder has grown past one line; null while the text editor is shown.
-const filterBuilderGrowth = ref<number | null>(null);
 let autoSplitterHeight = 0;
 // A dragged height that a wrapped toolbar outgrew, for the way back to a wider screen.
 let outgrownHeight: number | null = null;
-// The query pane grows with the builder and shrinks back, but never overrides a larger user-set height.
+// The query pane grows to the query's rows, as on Logs, but never overrides a larger user-set height.
 watch(
-  [filterBuilderGrowth, queryPaneBase],
-  ([growth, base], [, lastBase = base]) => {
-    const target = base + (growth ?? 0);
+  [queryFitHeight, queryPaneBase],
+  ([fit, base], [, lastBase = base]) => {
+    const target = Math.max(base, fit);
     const height = splitterModel.value;
     if (base > lastBase && height > autoSplitterHeight && height < target) outgrownHeight = height;
     const widened = base < lastBase;

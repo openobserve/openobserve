@@ -10,7 +10,6 @@ const {
   waitForSearchable,
   deleteStreamOrFail,
 } = require("../../utils/auto-run-helpers.js");
-const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
@@ -58,7 +57,6 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
     async () => {
       const where = `"limit" > 5 AND note = '${NOTE}'`;
       const sql = `SELECT * FROM "${STREAM}" WHERE ${where}`;
-      await pm.logsPage.setQueryInputModeBeforeLoad("editor");
       await pm.logsPage.openLogsWithSqlQuery(STREAM, sql, "1h");
       expect(await pm.logsPage.runQueryAndReadHitsCount()).toBe(
         ROWS.filter((r) => r.limit > 5 && r.note === NOTE).length,
@@ -76,94 +74,6 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
         ROWS.filter(
           (r) => r.limit > 5 && r.note === NOTE && r.svc_name === "alpha",
         ).length,
-      );
-    },
-  );
-
-  test(
-    "#17052 P3: builder IN list, ticking 500 and 503 with the mouse then Enter applies code IN (500, 503)",
-    { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async ({ page }) => {
-      const builder = await pm.logsPage.openLogsInFilterBuilder(STREAM);
-      await pm.logsPage.waitForStreamFieldsLoaded("code");
-      const sqls = pm.logsPage.trackResultSearchSql();
-      await builder.openForNew();
-      await builder.pickField("code");
-      await builder.pickOperator("IN");
-      for (const value of ["500", "503"]) await builder.pickSuggestion(value);
-      await page.keyboard.press("Enter");
-
-      await builder.expectChipCount(1);
-      await builder.expectValue(0, "500, 503");
-      await builder.close();
-      expect(await pm.logsPage.runQueryAndReadHitsCount()).toBe(
-        ROWS.filter((r) => r.code === 500 || r.code === 503).length,
-      );
-      expect(sqls.at(-1)).toMatch(/code IN \(500, 503\)/);
-    },
-  );
-
-  test(
-    "#17052 P3: dotted shorthand http.req-id=x1 maps to the stored http_req_id and Run filters on it",
-    { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async ({ page }) => {
-      const builder = await pm.logsPage.openLogsInFilterBuilder(STREAM);
-      await pm.logsPage.waitForStreamFieldsLoaded("code");
-      const sqls = pm.logsPage.trackResultSearchSql();
-      await builder.openForNew();
-      await builder.typeInPicker("http.req-id=x1");
-      await page.keyboard.press("Enter");
-
-      await builder.expectChip("http_req_id", "x1");
-      await builder.close();
-      expect(await pm.logsPage.runQueryAndReadHitsCount()).toBe(
-        ROWS.filter((r) => r["http.req-id"] === "x1").length,
-      );
-      expect(sqls.at(-1)).toMatch(/http_req_id = 'x1'/);
-    },
-  );
-
-  test(
-    "#17052 P3: a chip built from an empty-string value reads (empty)",
-    { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async () => {
-      // The builder's value picker offers no empty-string row, so the chip comes from the query text.
-      const builder = await pm.logsPage.openLogsInFilterBuilder(STREAM, {
-        queryText: "path = ''",
-      });
-      await pm.logsPage.waitForStreamFieldsLoaded("code");
-      await builder.expectChipCount(1);
-      await builder.expectValue(0, "(empty)");
-      expect(await pm.logsPage.runQueryAndReadHitsCount()).toBe(
-        ROWS.filter((r) => r.path === "").length,
-      );
-    },
-  );
-
-  test(
-    "#17052 P3: with auto-run off, one Enter turns level=error into a chip and runs the search",
-    { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async ({ page }) => {
-      await pinAutoQuery(page, false);
-      const builder = await pm.logsPage.openLogsInFilterBuilder(STREAM);
-      await pm.logsPage.waitForStreamFieldsLoaded("code");
-      await pm.logsPage.runQueryAndWaitForResults();
-      const sqls = pm.logsPage.trackResultSearchSql();
-
-      await builder.openForNew();
-      await builder.typeInPicker("level=error");
-      await page.keyboard.press("Enter");
-
-      await builder.expectChip("level", "error");
-      await expect
-        .poll(() => sqls.length, {
-          timeout: 15000,
-          message: "one Enter sends a search",
-        })
-        .toBe(1);
-      expect(sqls[0]).toMatch(/level = 'error'/);
-      expect(await pm.logsPage.getResultHitsCount()).toBe(
-        ROWS.filter((r) => r.level === "error").length,
       );
     },
   );
@@ -223,7 +133,6 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
       const sql = `SELECT svc_name, count(*) AS cnt FROM "${STREAM}" GROUP BY svc_name`;
-      await pm.logsPage.setQueryInputModeBeforeLoad("editor");
       await pm.logsPage.openLogsWithSqlQuery(STREAM, sql, "1h");
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.isRunQueryPending()).toBe(false);

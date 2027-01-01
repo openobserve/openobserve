@@ -15,7 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="search-bar-component flex h-full flex-col pb-px" id="searchBarComponent">
+  <div
+    ref="rootRef"
+    class="search-bar-component flex h-full flex-col pb-px"
+    id="searchBarComponent"
+  >
     <div
       class="border-border-default lg:h-toolbar-row m-0! flex w-full items-center justify-between border-b p-1.5 max-lg:flex-wrap max-lg:gap-y-1 max-md:gap-x-2"
       :class="tightToolbar ? 'h-auto! flex-wrap gap-y-1' : ''"
@@ -733,57 +737,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="relative flex h-full w-full flex-col overflow-hidden"
         @keydown.capture="onRecentEditorKeydown"
       >
-        <OButton
-          v-if="!searchObj.meta.sqlMode && !nlpMode"
-          :icon-left="filterBuilderOn ? 'code' : 'filter-list'"
-          data-test="traces-search-bar-filter-builder-toggle"
-          :aria-pressed="filterBuilderOn"
-          variant="ghost"
-          size="icon-xs-sq"
-          class="absolute! top-0.75 z-51"
-          :style="{ right: filterBuilderToggleRight }"
-          @click="toggleFilterBuilder"
-        >
-          <OTooltip
-            :content="filterBuilderOn ? t('filterBar.queryTooltip') : t('filterBar.builderTooltip')"
-          />
-        </OButton>
-        <div
-          v-if="showFilterBuilder"
-          class="h-full overflow-y-auto py-0.75 ps-1.5"
-          :class="isAiEnabled ? 'pe-18' : 'pe-10'"
-          @pointerdown.self.prevent="activateFilterBuilder"
-        >
-          <SqlFilterBuilder
-            ref="filterBuilderRef"
-            :query="searchObj.data.editorValue"
-            :fields="filterBuilderFields"
-            :load-values="loadFilterBuilderValues"
-            :fields-loading="searchObj.loadingStream"
-            :free-text="false"
-            :extra-suggestions="recentFilterSection"
-            data-test="traces-search-bar-filter-builder"
-            @update:query="(sql: string) => onFilterBuilderQuery(sql) && searchData('auto')"
-            @submit="searchData()"
-            @exit="toggleFilterBuilder"
-            @focus="onFilterBuilderFocus"
-            @extra-select="pickRecentFilterRow"
-          />
-        </div>
-        <OButton
-          v-if="showFilterBuilder && isAiEnabled"
-          data-test="traces-search-bar-filter-builder-ai-btn"
-          variant="ai-subtle"
-          size="icon-toolbar"
-          :aria-label="t('search.aiModeIconAlt')"
-          class="rounded-default absolute! top-0.75 right-1 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
-          @click="openAiFromBuilder"
-        >
-          <AssistantSpark :size="16" />
-          <OTooltip :content="t('nlMode.toggle')" />
-        </OButton>
         <UnifiedQueryEditor
-          v-show="!showFilterBuilder"
           ref="queryEditorRef"
           editor-id="traces-query-editor"
           data-test-prefix="traces-search-bar"
@@ -797,12 +751,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :values-time-range="valuesWindow"
           :debounce-time="100"
           :filter-mode="!searchObj.meta.sqlMode"
+          filter-assist
+          :grow-rows="4"
           :hide-nl-toggle="!isAiEnabled"
           :transform-generated-query="toTracesFilter"
           editor-height="100%"
           @update:query="updateQueryValue"
           @user-edit="onRecentEditorEdit"
           @run-query="searchData()"
+          @fit-height="onQueryFitHeight"
           @focus="onQueryEditorFocus"
           @blur="onQueryEditorBlur"
         />
@@ -823,7 +780,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="
             searchObj.data.editorValue === '' &&
             searchObj.meta.queryEditorPlaceholderFlag &&
-            !showFilterBuilder &&
             !searchObj.loadingStream &&
             !recentFocusOpen &&
             !nlpMode
@@ -920,7 +876,6 @@ import DateTime from "@/components/DateTime.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
-import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OPageHeaderStatus from "@/lib/core/PageHeader/OPageHeaderStatus.vue";
@@ -940,7 +895,6 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import useTraces from "@/composables/useTraces";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
@@ -975,10 +929,6 @@ import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { downloadFile } from "@/utils/dom";
 import { toCsv } from "@/utils/csv";
 import { useMutation, useQuery } from "@tanstack/vue-query";
-import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
-import { useFilterBuilderPreference } from "@/components/filterBar/useFilterBuilderPreference";
-import { useFilterBarGrowth } from "@/components/filterBar/useFilterBarGrowth";
-import { toFilterFields } from "@/utils/query/filterBar";
 import { getConsumableRelativeTime } from "@/utils/date";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
@@ -990,7 +940,6 @@ import {
   useRecentSearches,
   useRecentSearchesList,
 } from "@/composables/queryHistory/useRecentSearches";
-import { useRecentFilterSuggestions } from "@/composables/queryHistory/useRecentFilterSuggestions";
 import { useRecentSearchesIntent } from "@/composables/queryHistory/recentSearchesIntent";
 import {
   recentQueryList,
@@ -1018,7 +967,6 @@ export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
     SqlIcon,
-    AssistantSpark,
     OPageHeaderStatus,
     OTag,
     OSeparator,
@@ -1041,7 +989,6 @@ export default defineComponent({
     OSelect,
     OTooltip,
     UnifiedQueryEditor: defineAsyncComponent(() => import("@/components/QueryEditor.vue")),
-    SqlFilterBuilder,
     SyntaxGuide,
     RecentSearchesButton,
     RecentSearchesDrawer,
@@ -1051,7 +998,6 @@ export default defineComponent({
   },
   emits: [
     "searchdata",
-    "filterBuilderGrowth",
     "cancel-query",
     "update:searchMode",
     "error-only-toggled",
@@ -1066,6 +1012,7 @@ export default defineComponent({
     "sql-stream-change",
     "open-spans-sql",
     "cancel-drill-down",
+    "query-fit-height",
   ],
   props: {
     fieldValues: {
@@ -1123,6 +1070,13 @@ export default defineComponent({
     const router = useRouter();
     const { t } = useI18nTyped();
     const store = useStore();
+
+    const rootRef = ref<HTMLElement | null>(null);
+    // The pane also holds the toolbar, so it needs the editor's wanted height plus the rest.
+    const onQueryFitHeight = (fit: number, box: number) => {
+      const pane = rootRef.value?.getBoundingClientRect().height;
+      if (pane) emit("query-fit-height", Math.ceil(pane - box + fit));
+    };
 
     const {
       searchObj,
@@ -1252,22 +1206,6 @@ export default defineComponent({
       setEditorValue(query);
       focusEditor();
     };
-    const { section: recentFilterSection, pick: pickRecentFilterRow } = useRecentFilterSuggestions(
-      "traces",
-      {
-        active: recentListActive,
-        examples: recentExamples,
-        run: (entry, when) => emit("recent-restore", entry, when, true),
-        load: (entry, when) => emit("recent-restore", entry, when, false),
-        viewAll: openRecentSearches,
-        example: applyRecentExample,
-      },
-    );
-
-    const onFilterBuilderFocus = () => {
-      if (recentSearchesEnabled.value) recentListActive.value = true;
-    };
-
     const onQueryEditorBlur = async () => {
       searchObj.meta.queryEditorPlaceholderFlag = true;
       await _sqlOnBlur();
@@ -1284,7 +1222,6 @@ export default defineComponent({
       updateFieldKeywords,
       updateStreamKeywords,
       resolveFieldValues,
-      resolveFieldValuesDetailed,
       setValuesTimeRange,
     } = useSqlSuggestions();
 
@@ -1298,43 +1235,6 @@ export default defineComponent({
     );
     // The editor reads only whether a range is set and whether it was cut, so the clock need not refresh this.
     const valuesWindow = computed(currentValuesWindow);
-
-    const { builderOn: filterBuilderOn, toggle: toggleFilterBuilder } =
-      useFilterBuilderPreference("o2.traces.queryInput");
-    const filterBuilderRef = ref<InstanceType<typeof SqlFilterBuilder> | null>(null);
-    // The query pane grows with the builder's lines (it caps itself at three), so nothing in it is cut.
-    const filterBuilderGrowth = useFilterBarGrowth(filterBuilderRef);
-    // The pane is taller than the bar, so a press on its blank part must still start a filter.
-    const activateFilterBuilder = () => filterBuilderRef.value?.activate();
-    watch(filterBuilderGrowth, (growth) => emit("filterBuilderGrowth", growth), {
-      immediate: true,
-    });
-    const showFilterBuilder = computed(
-      () => filterBuilderOn.value && !searchObj.meta.sqlMode && !nlpMode.value,
-    );
-    // The AI button holds the corner slot in both modes: QueryEditor's own, or the builder's copy.
-    const filterBuilderToggleRight = computed(() => (isAiEnabled.value ? "2.375rem" : "0.25rem"));
-    const aiAccess = computed(() =>
-      checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
-    );
-    // The query editor loads async, so a click that beats it opens AI mode through the v-model the editor reads.
-    const openAiFromBuilder = () => {
-      const editor = queryEditorRef.value as { openAiMode?: () => void } | null;
-      if (editor?.openAiMode) editor.openAiMode();
-      else if (!aiAccess.value.allowed) openUpgradeDialog();
-      else nlpMode.value = true;
-    };
-    const filterBuilderFields = computed(() =>
-      toFilterFields(searchObj.data.stream.selectedStreamFields ?? []),
-    );
-    const loadFilterBuilderValues = (field: string, search: string) =>
-      resolveFieldValuesDetailed(field, { prefix: search });
-    // Returns whether the change should search now, the same rule a field-list click follows.
-    const onFilterBuilderQuery = (sql: string): boolean => {
-      searchObj.data.editorValue = sql;
-      (queryEditorRef.value as { setValue?: (v: string) => void } | null)?.setValue?.(sql);
-      return Boolean(store.state.zoConfig.auto_query_enabled && searchObj.meta.liveMode);
-    };
 
     onActivated(async () => {
       await nextTick();
@@ -2237,6 +2137,8 @@ export default defineComponent({
     const showPinnedSavedViews = computed(() => pinnedFit.value.savedViews);
 
     return {
+      rootRef,
+      onQueryFitHeight,
       t,
       router,
       store,
@@ -2251,9 +2153,6 @@ export default defineComponent({
       recentFocusRef,
       recentDrawerRef,
       recentFocusOpen,
-      recentFilterSection,
-      pickRecentFilterRow,
-      onFilterBuilderFocus,
       showRunQueryPending,
       recentQueries,
       valuesWindow,
@@ -2284,16 +2183,6 @@ export default defineComponent({
       autoCompleteKeywords,
       effectiveKeywords,
       resolveFieldValues,
-      filterBuilderOn,
-      toggleFilterBuilder,
-      showFilterBuilder,
-      filterBuilderToggleRight,
-      openAiFromBuilder,
-      filterBuilderFields,
-      filterBuilderRef,
-      activateFilterBuilder,
-      loadFilterBuilderValues,
-      onFilterBuilderQuery,
       effectiveSuggestions,
       updateTimezone,
       dateTimeRef,

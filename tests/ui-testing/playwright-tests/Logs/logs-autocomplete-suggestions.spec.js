@@ -2172,16 +2172,15 @@ test.describe("Autocomplete — after a complete predicate, AND and OR lead", ()
         return (await waitForMenu(page, 5000)).rows;
     }
 
-    test("in the filter, AND and OR lead after every predicate shape, nothing highlighted", {
+    test("in the filter, AND and OR lead after every predicate shape, AND highlighted", {
         tag: ['@all', '@autosuggestions', '@logs', '@keycontract', '@lead']
     }, async ({ page }) => {
         test.skip(await pm.logsPage.isSqlModeEnabled(), 'the Logs filter is in full SQL mode');
-        for (const predicate of LEAD_PREDICATES) {
+        for (const predicate of [...LEAD_PREDICATES, '(code = 1']) {
             const rows = await leadAfter(page, predicate);
             expect(rows.slice(0, 2), predicate).toEqual(['AND', 'OR']);
-            if (mode !== 'off') expect((await menuState(page)).focused, predicate).toBeNull();
+            expect((await menuState(page)).focused, predicate).toBe('AND');
         }
-        expect((await leadAfter(page, '(code = 1')).slice(0, 3)).toEqual(['AND', 'OR', ')']);
     });
 
     test("in full SQL, AND and OR lead, then the clauses that can follow", {
@@ -2204,7 +2203,7 @@ test.describe("Autocomplete — after a complete predicate, AND and OR lead", ()
         await page.keyboard.press('Tab');
         await expect.poll(() => editorText(page)).toBe("level = 'x' AND ");
         const menu = await waitForMenu(page, 5000);
-        expect(menu.focused).toBeNull();
+        expect(menu.focused).toBe(menu.rows[0]);
         expect(menu.rows.slice(0, 2)).not.toEqual(['AND', 'OR']);
         await page.keyboard.type('lev');
         expect((await waitForMenu(page, 5000)).rows).toContain('level');

@@ -5,9 +5,6 @@ const {
 } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
-const {
-  FilterBuilderDriver,
-} = require("../../../pages/generalPages/filterBuilderPage.js");
 const { ingestRows } = require("../../utils/auto-run-helpers.js");
 const { deleteStream, waitForSearch } = require("../../utils/traces-api.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
@@ -62,24 +59,22 @@ test.describe("Field value list says when only the latest 24 h were searched (#1
     "an empty value list on a range over 24 h shows the capped-window hint",
     { tag: ["@bug-17216", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
-      await pm.logsPage.setQueryInputModeBeforeLoad("builder");
       await pm.logsPage.openLogsWithParams(STREAM, {
         ...RANGE,
         sql_mode: "false",
         quick_mode: "false",
       });
       await pm.logsPage.waitForStreamFieldsLoaded(FIELD);
+      await pm.logsPage.seedQueryEditorForTyping("");
 
-      const builder = new FilterBuilderDriver(
-        page,
-        "logs-search-bar-filter-builder-bar",
-      );
-      await builder.openForNew();
-      await builder.pickField(FIELD);
-      await builder.pickOperator("=");
-      await expect(builder.suggestions).toContainText(
-        "No values in the last 24 h of the selected range",
-      );
+      await page.keyboard.type(`${FIELD} = `, { delay: 30 });
+      // A wrapped line splits the inline hint over several spans.
+      const hint = page.locator(".monaco-editor .o2-suggest-inline-hint");
+      await expect
+        .poll(async () => (await hint.allInnerTexts()).join("").replace(/\s+/g, " ").trim(), {
+          timeout: 15000,
+        })
+        .toBe(`No values for ${FIELD} in the last 24 hours of the selected time range`);
     },
   );
 });

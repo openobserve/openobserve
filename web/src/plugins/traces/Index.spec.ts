@@ -3379,18 +3379,6 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(wrapper.vm.showErrorOnly).toBe(on);
     });
 
-    it("should grow the query pane with the filter builder and shrink it back", async () => {
-      wrapper = mountWithSearchBarStub();
-      await flushPromises();
-      const bar = wrapper.findComponent('[data-test="logs-search-bar"]');
-      bar.vm.$emit("filterBuilderGrowth", 54);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90 + 54);
-      bar.vm.$emit("filterBuilderGrowth", null);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
-    });
-
     describe("query pane height by screen width", () => {
       const showAs = async (width: "phone" | "tablet" | "desktop") => {
         breakpoint.mobile!.value = width === "phone";
@@ -3422,18 +3410,15 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(heights).toEqual([128, 90, 128, 150, 128]);
       });
 
-      it("grows and shrinks with the filter builder from the tablet height", async () => {
+      it("grows to the query's rows and shrinks back to the tablet height", async () => {
         await showAs("tablet");
         wrapper = mountWithSearchBarStub();
         await flushPromises();
         const bar = wrapper.findComponent('[data-test="logs-search-bar"]');
-        bar.vm.$emit("filterBuilderGrowth", 54);
+        bar.vm.$emit("queryFitHeight", 182);
         await flushPromises();
-        expect(wrapper.vm.splitterModel).toBe(128 + 54);
-        await showAs("desktop");
-        expect(wrapper.vm.splitterModel).toBe(90 + 54);
-        await showAs("tablet");
-        bar.vm.$emit("filterBuilderGrowth", null);
+        expect(wrapper.vm.splitterModel).toBe(182);
+        bar.vm.$emit("queryFitHeight", 0);
         await flushPromises();
         expect(wrapper.vm.splitterModel).toBe(128);
       });
@@ -3460,8 +3445,8 @@ describe("Index.vue (Main Traces Page)", () => {
         await flushPromises();
         wrapper.vm.splitterModel = height;
       };
-      const grow = async (px: number | null) => {
-        wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("filterBuilderGrowth", px);
+      const grow = async (px: number) => {
+        wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("queryFitHeight", px);
         await flushPromises();
       };
 
@@ -3493,12 +3478,12 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(wrapper.vm.splitterModel).toBe(after);
       });
 
-      it("still fits a filter builder that grew meanwhile", async () => {
+      it("still fits a query that grew meanwhile", async () => {
         await mountDragged(120);
         await showAs("tablet");
-        await grow(54);
+        await grow(182);
         await showAs("desktop");
-        expect(wrapper.vm.splitterModel).toBe(90 + 54);
+        expect(wrapper.vm.splitterModel).toBe(182);
       });
 
       it("is not brought back by a later round trip", async () => {
@@ -3510,25 +3495,6 @@ describe("Index.vue (Main Traces Page)", () => {
         await showAs("desktop");
         expect(wrapper.vm.splitterModel).toBe(90);
       });
-    });
-
-    it("should keep one pane height when the builder changes in the same tick as leaving the Spans view", async () => {
-      wrapper = mountWithSearchBarStub();
-      await flushPromises();
-      const bar = wrapper.findComponent('[data-test="logs-search-bar"]');
-      bar.vm.$emit("filterBuilderGrowth", 0);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
-      bar.vm.$emit("filterBuilderGrowth", 18);
-      mockSearchObj.meta.searchMode = "traces";
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90 + 18);
-      bar.vm.$emit("filterBuilderGrowth", null);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
-      mockSearchObj.meta.searchMode = "spans";
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
     });
 
     it("should render the drill-down target in the search tab", async () => {

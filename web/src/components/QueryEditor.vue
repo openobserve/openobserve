@@ -108,11 +108,15 @@
         :free-text-decorations="freeTextDecorations ?? null"
         :assistant-chord="assistantChord"
         :filter-mode="filterMode"
+        :filter-assist="filterAssist"
+        :filter-text-fields="filterTextFields ?? []"
         :values-time-range="valuesTimeRange ?? null"
         :recent-queries="recentQueries ?? []"
         :full-text-search="fullTextSearch"
         :transform-generated-query="transformGeneratedQuery ?? undefined"
+        :grow-rows="growRows ?? 0"
         @update:query="handleQueryUpdate"
+        @fit-height="(fit: number, box: number) => emit('fit-height', fit, box)"
         @user-edit="(isBlank: boolean, wasBlank: boolean) => emit('user-edit', isBlank, wasBlank)"
         @run-query="emit('run-query')"
         @focus="handleEditorFocus"
@@ -203,10 +207,13 @@ interface Props {
   debounceTime?: number; // Debounce time for query updates (ms)
   freeTextDecorations?: { ranges: { start: number; end: number }[]; hover: I18nText } | null;
   filterMode?: boolean; // The query is a bare WHERE fragment (Logs without SQL mode)
+  filterAssist?: boolean; // Filter mode gets coloured parts, a list at every step and tick lists
+  filterTextFields?: string[]; // Fields the filter assist quotes, typed differently across the selected streams
   valuesTimeRange?: FieldValuesWindow | null; // Range field values are looked up in (microseconds)
   recentQueries?: string[]; // The user's recent queries, offered as clock rows while typing
   fullTextSearch?: boolean; // False when a selected stream has no full-text search field (no match_all row)
   transformGeneratedQuery?: ((sql: string) => string | null) | null; // Page-specific write of an AI result (null result = keep the editor)
+  growRows?: number; // Above 0: `fit-height` reports the height that shows this many content rows
 
   // NL Mode (optional external control)
   nlpMode?: boolean; // External NLP mode control (undefined = internal control)
@@ -258,6 +265,7 @@ const emit = defineEmits<{
   "language-change": [language: Language];
   "ask-ai": [naturalLanguage: string, language: Language];
   "run-query": [];
+  "fit-height": [fit: number, box: number];
   focus: [];
   blur: [];
   "update:nlpMode": [enabled: boolean];
