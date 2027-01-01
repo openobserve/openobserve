@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, reactive } from "vue";
+import { h, KeepAlive, nextTick, reactive, ref } from "vue";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 
 vi.mock("@/services/incidents", async (importOriginal) => {
@@ -40,6 +40,7 @@ import router from "@/test/unit/helpers/router";
 import store from "@/test/unit/helpers/store";
 import type { IncidentLiveView } from "../composables/useIncidentLive";
 import type { IncidentOnCallView } from "../composables/useIncidentOnCall";
+import { FIRST_FIRING_ANCHOR } from "../types";
 import IncidentActivityTab from "./IncidentActivityTab.vue";
 
 const MINUTE = 60_000_000;
@@ -76,25 +77,25 @@ const onCallView = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as IncidentOnCallView;
 
+const tabProps = () => ({
+  orgId: "default",
+  incident: {
+    id: "i1",
+    title: "OOM",
+    status: "open",
+    severity: "P1",
+    first_alert_at: T0,
+    last_alert_at: T0,
+    group_values: {},
+  } as unknown as IncidentWithAlerts,
+  triggers: [trigger(0), trigger(5), trigger(6)],
+  live,
+  refreshTrigger: 0,
+});
 const mountTab = async (props: Record<string, unknown> = {}) => {
   const wrapper = mount(IncidentActivityTab, {
     attachTo: document.body,
-    props: {
-      orgId: "default",
-      incident: {
-        id: "i1",
-        title: "OOM",
-        status: "open",
-        severity: "P1",
-        first_alert_at: T0,
-        last_alert_at: T0,
-        group_values: {},
-      } as unknown as IncidentWithAlerts,
-      triggers: [trigger(0), trigger(5), trigger(6)],
-      live,
-      refreshTrigger: 0,
-      ...props,
-    },
+    props: { ...tabProps(), ...props },
     global: { plugins: [i18n, store, router] },
   });
   await flushPromises();
@@ -123,6 +124,36 @@ describe("IncidentActivityTab", () => {
 
     await find(wrapper, "incident-activity-order").trigger("click");
     expect(titles(wrapper)).toEqual(["Incident opened", "Comment", "a_future_event"]);
+  });
+
+  it("opens at the first firing when a link asks for it, each time", async () => {
+    const open = ref(true);
+    const anchor = ref<string | undefined>(FIRST_FIRING_ANCHOR);
+    const page = () =>
+      h(KeepAlive, () =>
+        open.value ? h(IncidentActivityTab, { ...tabProps(), anchor: anchor.value }) : null,
+      );
+    const wrapper = mount(page, {
+      attachTo: document.body,
+      global: { plugins: [i18n, store, router] },
+    }) as unknown as Wrapper;
+    const reopen = async (at?: string) => {
+      open.value = false;
+      await nextTick();
+      anchor.value = at;
+      open.value = true;
+      await flushPromises();
+    };
+    await flushPromises();
+    expect(titles(wrapper)[0]).toBe("Incident opened");
+
+    await find(wrapper, "incident-activity-order").trigger("click");
+    await find(wrapper, "incident-activity-filter-status").trigger("click");
+    await find(wrapper, "incident-activity-day-toggle").trigger("click");
+    await reopen();
+    expect(titles(wrapper)).toEqual([]);
+    await reopen(FIRST_FIRING_ANCHOR);
+    expect(titles(wrapper)[0]).toBe("Incident opened");
   });
 
   it("opens a fold, closes a day, and filters by kind", async () => {

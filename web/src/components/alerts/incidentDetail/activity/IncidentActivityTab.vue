@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
-  <div class="px-page-edge relative min-h-0 flex-1 overflow-y-auto pb-6 wrap-anywhere">
+  <div ref="list" class="px-page-edge relative min-h-0 flex-1 overflow-y-auto pb-6 wrap-anywhere">
     <IncidentActivityFilters
       v-model:shown="shown"
       v-model:newest-first="newestFirst"
@@ -193,7 +193,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onActivated, ref, useTemplateRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -208,7 +208,7 @@ import { formatTimestampInTimezone } from "@/utils/date";
 import type { IncidentLiveView } from "../composables/useIncidentLive";
 import type { IncidentOnCallView } from "../composables/useIncidentOnCall";
 import IncidentStatusUpdateDialog from "../header/IncidentStatusUpdateDialog.vue";
-import type { OpenTabEmits } from "../types";
+import { FIRST_FIRING_ANCHOR, type OpenTabEmits } from "../types";
 import {
   activityFeed,
   categoryCounts,
@@ -246,6 +246,8 @@ const props = defineProps<{
   onCall?: IncidentOnCallView;
   /** Goes up when something happened that the events should show. */
   refreshTrigger: number;
+  /** Where to open the list: `FIRST_FIRING_ANCHOR` or as it was left. */
+  anchor?: string;
 }>();
 
 defineEmits<OpenTabEmits>();
@@ -269,6 +271,16 @@ watch(
     closedDays.value = new Set();
   },
 );
+
+const list = useTemplateRef<HTMLElement>("list");
+// The tab is kept alive, so a second click on the same link only activates it again.
+onActivated(() => {
+  if (props.anchor !== FIRST_FIRING_ANCHOR) return;
+  newestFirst.value = false;
+  shown.value = new Set([...shown.value, "status"]);
+  closedDays.value = new Set();
+  if (list.value) list.value.scrollTop = 0;
+});
 
 const counts = computed(() => categoryCounts(activity.entries));
 const feed = computed(() =>

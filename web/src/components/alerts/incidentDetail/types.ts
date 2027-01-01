@@ -67,6 +67,9 @@ export type TelemetryState = "locked" | "loading" | "error" | "empty" | "ready";
 /** The Logs tab's anchor for what the cluster did, beside the names of its streams. */
 export const CLUSTER_EVENTS_ANCHOR = "cluster-events";
 
+/** The Activity tab's anchor for where the incident began. */
+export const FIRST_FIRING_ANCHOR = "first-firing";
+
 /** Asks the page to open a tab, at one of its items when `anchor` names one. */
 export interface OpenTabEmits {
   "open-tab": [tab: IncidentTab, anchor?: string];

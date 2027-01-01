@@ -22,6 +22,7 @@ import streamService from "@/services/stream";
 import { rcaSummary } from "@/test/unit/fixtures/rcaThread";
 import store from "@/test/unit/helpers/store";
 import type { IncidentFindingView } from "../composables/useIncidentFinding";
+import { FIRST_FIRING_ANCHOR } from "../types";
 import IncidentOverviewTab from "./IncidentOverviewTab.vue";
 import {
   analysisOf,
@@ -155,10 +156,10 @@ describe("the facts", () => {
     expect(part("incident-overview-step-first").text()).toContain("Dec 9, 2025, 16:03 UTC");
     for (const name of ["target", "firings-link", "first-link"])
       await part(`incident-fact-${name}`).trigger("click");
-    expect(wrapper.emitted("open-tab")?.map(([tab]) => tab)).toEqual([
-      "serviceGraph",
-      "alertTriggers",
-      "activity",
+    expect(wrapper.emitted("open-tab")).toEqual([
+      ["serviceGraph", undefined],
+      ["alertTriggers", undefined],
+      ["activity", FIRST_FIRING_ANCHOR],
     ]);
   });
 

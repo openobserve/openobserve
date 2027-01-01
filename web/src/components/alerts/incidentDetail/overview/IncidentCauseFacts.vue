@@ -106,7 +106,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="link"
           class="text-start text-base font-semibold whitespace-normal! tabular-nums"
           data-test="incident-fact-first-link"
-          @click="$emit('open-tab', 'activity')"
+          @click="$emit('open-tab', 'activity', FIRST_FIRING_ANCHOR)"
           >{{ zonedTime(zone, incident.first_alert_at) }}</OButton
         >
         <span v-else class="text-text-heading text-base font-semibold">{{
@@ -162,7 +162,7 @@ import {
   incidentTime,
   unfoldDuration,
 } from "@/utils/incidents/incidentUnfold";
-import type { OpenTabEmits } from "../types";
+import { FIRST_FIRING_ANCHOR, type OpenTabEmits } from "../types";
 import type { ChangeRow } from "./changeEvents";
 import { incidentDimensions } from "./dimensions";
 import OverviewFact from "./OverviewFact.vue";

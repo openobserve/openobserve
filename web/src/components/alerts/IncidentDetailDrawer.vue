@@ -190,6 +190,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :live="live"
                 :on-call="onCall"
                 :refresh-trigger="timelineRefreshTrigger"
+                :anchor="tabAnchor"
                 @open-tab="openTab"
               />
               <div v-else-if="activeTab === 'serviceGraph'" class="relative flex-1">
