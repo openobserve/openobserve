@@ -111,6 +111,31 @@ describe("usePanelLegendTable", () => {
     expect(widthFor("x".repeat(200))).toBe(widthFor("x".repeat(300)));
   });
 
+  it.each([
+    ["a roomy legend", { value: 400, unit: "px" }, 1000, true, 140],
+    ["a legend with room once the names give way", { value: 200, unit: "px" }, 1000, true, 124],
+    ["a legend too narrow for both", { value: 120, unit: "px" }, 1000, false, 96],
+    ["a small share of a narrow panel", { value: 30, unit: "%" }, 320, false, 96],
+    ["a width the panel cuts down", { value: 400, unit: "px" }, 180, false, 96],
+  ])("keeps one whole value in reach beside the names in %s", (_n, size, width, pinned, name) => {
+    const { table } = setup({
+      names: ["x".repeat(200)],
+      config: { legends_position: "right", legend_width: size },
+    });
+    table.panelWidth.value = width;
+    expect(table.valueWidth.value).toBe(76);
+    expect(table.pinNames.value).toBe(pinned);
+    expect(table.nameMinWidth.value).toBe(name);
+  });
+
+  it("pins the names by the panel's width when the table is under the chart", () => {
+    const { table } = setup({ names: ["x".repeat(200)] });
+    table.panelWidth.value = 300;
+    expect(table.pinNames.value).toBe(true);
+    table.panelWidth.value = 150;
+    expect(table.pinNames.value).toBe(false);
+  });
+
   it("takes the colour the chart painted when the panel leaves it to the chart", () => {
     const { table } = setup({ colors: false });
     expect(table.rows.value.map((row) => row.color)).toEqual([undefined, undefined]);

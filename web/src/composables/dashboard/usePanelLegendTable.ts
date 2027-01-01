@@ -29,6 +29,8 @@ const VALUE_CHROME = 28;
 const VALUE_MIN_WIDTH = 76;
 const NAME_MAX_WIDTH = 260;
 const NAME_MIN_WIDTH = 140;
+const NAME_FLOOR = 96;
+const MAX_BOX_PERCENT = 80;
 
 interface PanelLegendTableInput {
   panelSchema: ComputedRef<any> | Ref<any>;
@@ -42,6 +44,9 @@ const sizeOf = (size: { value?: unknown; unit?: string } | null | undefined) => 
   const value = parseFloat(String(size?.value ?? ""));
   return Number.isFinite(value) && value > 0 ? `${value}${size?.unit === "%" ? "%" : "px"}` : null;
 };
+
+const toPixels = (size: string, whole: number) =>
+  size.endsWith("%") ? (whole * parseFloat(size)) / 100 : parseFloat(size);
 
 // Text length decides which string is measured, so a long legend costs one canvas measurement.
 const widest = (texts: string[]): number =>
@@ -75,7 +80,6 @@ export const usePanelLegendTable = (input: PanelLegendTableInput) => {
   const nameWidth = computed(
     () => Math.min(widest(builtRows.value.map((row) => row.label)), NAME_MAX_WIDTH) + NAME_CHROME,
   );
-  const nameMinWidth = computed(() => Math.min(nameWidth.value, NAME_MIN_WIDTH));
   const sideWidth = computed(() => nameWidth.value + valueWidth.value * valueKeys.value.length);
   const beside = computed(() => {
     const config = input.panelSchema.value?.config;
@@ -86,13 +90,32 @@ export const usePanelLegendTable = (input: PanelLegendTableInput) => {
       sideWidth.value <= panelWidth.value * MAX_SIDE_SHARE
     );
   });
+  const boxWidth = computed(() => {
+    if (!beside.value) return panelWidth.value;
+    const chosen = sizeOf(input.panelSchema.value?.config?.legend_width);
+    if (!chosen) return sideWidth.value;
+    const most = (panelWidth.value * MAX_BOX_PERCENT) / 100;
+    return Math.min(toPixels(chosen, panelWidth.value), most);
+  });
+  const nameMinWidth = computed(() => {
+    const wanted = Math.min(nameWidth.value, NAME_MIN_WIDTH);
+    if (!panelWidth.value) return wanted;
+    return Math.min(wanted, Math.max(boxWidth.value - valueWidth.value, NAME_FLOOR));
+  });
+  // Pinned names stay on top while the values scroll, so without room for one value they hide them all.
+  const pinNames = computed(
+    () => !panelWidth.value || nameMinWidth.value + valueWidth.value <= boxWidth.value,
+  );
   const boxStyle = computed(() => {
     const config = input.panelSchema.value?.config;
     if (beside.value) {
-      return { width: sizeOf(config?.legend_width) ?? `${sideWidth.value}px`, maxWidth: "80%" };
+      return {
+        width: sizeOf(config?.legend_width) ?? `${sideWidth.value}px`,
+        maxWidth: `${MAX_BOX_PERCENT}%`,
+      };
     }
     const height = sizeOf(config?.legend_height);
-    return height ? { height, maxHeight: "80%" } : {};
+    return height ? { height, maxHeight: `${MAX_BOX_PERCENT}%` } : {};
   });
   const activeName = computed(() => input.hoveredSeriesState?.value?.hoveredSeriesName || null);
 
@@ -145,6 +168,7 @@ export const usePanelLegendTable = (input: PanelLegendTableInput) => {
     valueKeys,
     valueWidth,
     nameMinWidth,
+    pinNames,
     rows,
     visible,
     beside,

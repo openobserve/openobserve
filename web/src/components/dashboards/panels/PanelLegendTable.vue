@@ -65,6 +65,7 @@ const props = defineProps<{
   valueKeys: LegendTableKey[];
   valueWidth: number;
   nameMinWidth: number;
+  pinNames: boolean;
   /** Series switched off in the chart; their rows stay listed but dimmed. */
   hiddenNames: ReadonlySet<string>;
   activeName?: string | null;
@@ -92,7 +93,7 @@ const columns = computed<OTableColumnDef<LegendTableRow>[]>(() => {
       accessorKey: "label",
       sortable: true,
       minSize: props.nameMinWidth,
-      pinned: "left",
+      pinned: props.pinNames ? "left" : undefined,
       meta: { autoWidth: true, fillRemaining: true },
     },
     ...props.valueKeys.map((key) => ({

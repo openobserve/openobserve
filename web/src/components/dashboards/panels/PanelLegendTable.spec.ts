@@ -43,6 +43,7 @@ describe("PanelLegendTable", () => {
         valueKeys: ["max"],
         valueWidth: 80,
         nameMinWidth: 140,
+        pinNames: true,
         hiddenNames: new Set(hidden),
       },
       global: { plugins: [i18n, store] },
@@ -69,6 +70,14 @@ describe("PanelLegendTable", () => {
     expect(name.style.minWidth).toBe("140px");
     expect(name.style.position).toBe("sticky");
     expect(wrapper.findComponent({ name: "OTable" }).props("horizontalScroll")).toBe(true);
+  });
+
+  it("lets the names scroll away when they would cover the values", async () => {
+    mountTable();
+    await wrapper.setProps({ pinNames: false });
+    const name = wrapper.find('[data-test="o2-table-th-label"]').element as HTMLElement;
+    expect(name.style.position).not.toBe("sticky");
+    expect(names()).toEqual(["a label", "b label", "c label"]);
   });
 
   it("sorts by number, not by text, with empty series last", async () => {
