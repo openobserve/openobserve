@@ -36,7 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :variant="active === idx ? 'ghost-primary' : 'ghost-neutral'"
               size="sm"
               :active="active === idx"
-              class="justify-start text-start whitespace-normal @3xl:w-full"
+              class="h-auto! min-h-8.5 justify-start py-1.5 text-start wrap-anywhere whitespace-normal! @3xl:w-full"
               :aria-current="active === idx ? 'true' : undefined"
               @click="go(idx)"
             >
