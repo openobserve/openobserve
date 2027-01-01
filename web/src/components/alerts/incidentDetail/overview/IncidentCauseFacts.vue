@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           v-if="target && mapBuilt"
           variant="link"
-          class="text-base font-semibold wrap-anywhere"
+          class="text-start text-base font-semibold wrap-anywhere whitespace-normal!"
           data-test="incident-fact-target"
           @click="$emit('open-tab', 'serviceGraph')"
           >{{ targetName }}</OButton

@@ -72,6 +72,7 @@ defineProps<{
 
   font-family: var(--font-sans);
   line-height: 1.6;
+  overflow-wrap: break-word;
   color: var(--rca-text-secondary);
 }
 

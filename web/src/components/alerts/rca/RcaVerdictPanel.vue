@@ -76,7 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="serviceMap && impact.kind === 'services'"
           data-test="rca-fact-open-service-map"
           variant="link"
-          class="h-auto justify-start p-0 text-start text-sm font-semibold whitespace-normal"
+          class="h-auto justify-start p-0 text-start text-sm font-semibold wrap-anywhere whitespace-normal!"
           @click="$emit('jump', 'service-map')"
         >
           {{ impactText }}

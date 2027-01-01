@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-category="entry.category"
   >
     <div
-      class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
+      class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 *:max-w-full"
       :class="{ 'flex-col': entry.look === 'card' }"
     >
       <h3

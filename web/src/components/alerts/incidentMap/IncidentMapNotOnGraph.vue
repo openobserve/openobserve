@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
             </div>
             <span
-              class="text-text-secondary text-xs"
+              class="text-text-secondary text-xs wrap-anywhere"
               :data-test="`incident-map-not-on-graph-age-${item.incident.id}`"
             >
               <template v-if="item.incident.service">{{ item.incident.service }} · </template

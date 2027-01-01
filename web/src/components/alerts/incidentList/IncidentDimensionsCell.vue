@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-for="dim in dimensions.slice(0, SHOWN)" :key="dim.key">
       <span
         v-if="dim.key === 'service'"
-        class="max-w-full min-w-0"
+        class="inline-flex max-w-full min-w-0"
         data-test="incident-list-service-chip"
         ><ServiceNameLabel
           layout="chip"
