@@ -314,17 +314,13 @@ fn claim_spent_approval(
     Box::pin(async move {
         let key = format!("{SPENT_APPROVAL_PREFIX}{expiry}/{signature}");
         let claimed = Arc::new(AtomicBool::new(false));
-        let (won, insert_key) = (claimed.clone(), key.clone());
-        // NATS creates a missing key only through the insert slot.
+        let won = claimed.clone();
         let claim = Box::new(move |stored: Option<Bytes>| {
             if stored.is_some() {
                 return Ok(None);
             }
             won.store(true, Ordering::Release);
-            Ok(Some((
-                None,
-                Some((insert_key, Bytes::from(expiry.to_string()), None)),
-            )))
+            Ok(Some((Some(Bytes::from(expiry.to_string())), None)))
         });
         let db = infra::db::get_db().await;
         match db.get_for_update(&key, false, None, claim).await {
@@ -349,17 +345,13 @@ pub(crate) async fn claim_decision(org_id: &str, id: &str) -> bool {
     let now = now_micros() / 1_000_000;
     let hold = Bytes::from((now + DECIDING_HOLD_SECS).to_string());
     let claimed = Arc::new(AtomicBool::new(false));
-    let (won, insert_key) = (claimed.clone(), key.clone());
+    let won = claimed.clone();
     let claim = Box::new(move |stored: Option<Bytes>| match stored {
-        None => {
-            won.store(true, Ordering::Release);
-            Ok(Some((None, Some((insert_key, hold, None)))))
-        }
-        Some(held) if decision_free(&held, now) => {
+        Some(held) if !decision_free(&held, now) => Ok(None),
+        _ => {
             won.store(true, Ordering::Release);
             Ok(Some((Some(hold), None)))
         }
-        Some(_) => Ok(None),
     });
     let db = infra::db::get_db().await;
     match db.get_for_update(&key, false, None, claim).await {

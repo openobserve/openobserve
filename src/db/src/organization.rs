@@ -747,7 +747,7 @@ where
 {
     let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org_id}");
     let written = Arc::new(std::sync::Mutex::new(None));
-    let (slot, insert_key) = (written.clone(), key.clone());
+    let slot = written.clone();
     // The store reads and writes the key under its own lock, so no other writer lands in between.
     store
         .get_for_update(
@@ -755,7 +755,6 @@ where
             infra::db::NEED_WATCH,
             None,
             Box::new(move |stored| {
-                let existed = stored.is_some();
                 let mut settings = match stored {
                     Some(value) => json::from_slice(&value)?,
                     None => OrganizationSetting::default(),
@@ -765,12 +764,7 @@ where
                 }
                 let value: bytes::Bytes = json::to_vec(&settings)?.into();
                 *slot.lock().unwrap() = Some((settings, value.clone()));
-                // NATS can only create a missing key through the insert slot.
-                Ok(Some(if existed {
-                    (Some(value), None)
-                } else {
-                    (None, Some((insert_key, value, None)))
-                }))
+                Ok(Some((Some(value), None)))
             }),
         )
         .await?;
@@ -1049,16 +1043,15 @@ mod tests {
     // Orgs whose insert fails after its writes, before the commit.
     static REFUSED_COMMITS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-    /// Shaped like nats.rs `get_for_update`: a missing key cannot take the value slot.
     #[derive(Default)]
-    struct NatsShapedStore {
+    struct OneKeyStore {
         stored: std::sync::Mutex<Option<Bytes>>,
         unreadable: bool,
         wrote: AtomicBool,
     }
 
     #[async_trait::async_trait]
-    impl Db for NatsShapedStore {
+    impl Db for OneKeyStore {
         async fn create_table(&self) -> errors::Result<()> {
             Ok(())
         }
@@ -1095,16 +1088,9 @@ mod tests {
             start_dt: Option<i64>,
             update_fn: Box<UpdateFn>,
         ) -> errors::Result<()> {
-            let old = match self.get(key).await {
-                Ok(value) => Some((key.to_string(), value)),
-                Err(Error::DbError(infra::errors::DbError::KeyNotExists(_))) => None,
-                Err(e) => return Err(e),
-            };
-            let old_key = old.as_ref().map(|(k, _)| k.clone());
-            if let Some((value, insert)) = update_fn(old.map(|(_, v)| v))? {
+            if let Some((value, insert)) = update_fn(self.get_if_exists(key).await?)? {
                 if let Some(value) = value {
-                    self.put(&old_key.unwrap(), value, need_watch, start_dt)
-                        .await?;
+                    self.put(key, value, need_watch, start_dt).await?;
                 }
                 if let Some((key, value, start_dt)) = insert {
                     self.put(&key, value, need_watch, start_dt).await?;
@@ -1338,7 +1324,7 @@ mod tests {
     #[tokio::test]
     async fn test_failed_settings_read_neither_completes_cleanup_nor_writes() {
         let org_id = "unreadablesettingsorg";
-        let store = NatsShapedStore {
+        let store = OneKeyStore {
             unreadable: true,
             ..Default::default()
         };
@@ -1411,7 +1397,7 @@ mod tests {
     async fn test_settings_update_creates_then_rewrites_the_key() {
         let org_id = "firstsettingsorg";
         let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org_id}");
-        let store = NatsShapedStore::default();
+        let store = OneKeyStore::default();
         let created = update_org_setting_in(&store, org_id, |s| {
             s.scrape_interval = 7;
             true
