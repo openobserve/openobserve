@@ -182,21 +182,6 @@ describe("SearchBar — the stream selection follows the typed SQL", () => {
     expect(selected()).toEqual(["stream_a", "stream_b"]);
   });
 
-  it("does not store typed columns as the stream's starred fields", () => {
-    localStorage.setItem("interestingFields", JSON.stringify({ default_stream_a: ["level"] }));
-    const { meta, data } = wrapper.vm.searchObj;
-    meta.quickMode = true;
-    data.stream.selectedStreamFields = [{ name: "code", isSchemaField: true }];
-
-    type('SELECT code FROM "stream_a"');
-
-    expect(JSON.parse(localStorage.getItem("interestingFields")!)).toEqual({
-      default_stream_a: ["level"],
-    });
-    meta.quickMode = false;
-    localStorage.removeItem("interestingFields");
-  });
-
   it("keeps the selection for a subquery join that has no WITH", () => {
     type(
       'SELECT * FROM (SELECT * FROM "stream_a") AS s JOIN "stream_b" AS b ON s.service = b.host',

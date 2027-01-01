@@ -1912,6 +1912,7 @@ import {
   mergeDeep,
   b64DecodeUnicode,
   getImageURL,
+  useLocalInterestingFields,
   timestampToTimezoneDate,
   b64EncodeUnicode,
   b64DecodeUnicodeSafe,
@@ -3152,9 +3153,18 @@ export default defineComponent({
 
           searchObj.data.stream.interestingFieldList = [];
 
+          const defaultInterestingFields = new Set(
+            store.state?.zoConfig?.default_quick_mode_fields || [],
+          );
+
           for (const col of columnNames) {
             if (!searchObj.data.stream.interestingFieldList.includes(col) && col != "*") {
-              // Typed columns stay in memory: only the star button changes the stored selection.
+              // searchObj.data.stream.interestingFieldList.push(col);
+              const localInterestingFields: any = useLocalInterestingFields();
+              let localFields: any = {};
+              if (localInterestingFields.value != null) {
+                localFields = localInterestingFields.value;
+              }
               for (const stream of searchObj.data.stream?.selectedStreamFields || []) {
                 if (
                   stream.name == col &&
@@ -3163,9 +3173,20 @@ export default defineComponent({
                   !searchObj.data.stream.interestingFieldList.includes(col) &&
                   col !== store.state.zoConfig?.timestamp_column
                 ) {
+                  const interestingFieldsCopy = [...searchObj.data.stream.interestingFieldList];
+
                   searchObj.data.stream.interestingFieldList.push(col);
+
+                  if (!defaultInterestingFields.has(col)) {
+                    interestingFieldsCopy.push(col);
+                  }
+
+                  localFields[
+                    searchObj.organizationIdentifier + "_" + searchObj.data.stream.selectedStream[0]
+                  ] = interestingFieldsCopy;
                 }
               }
+              useLocalInterestingFields(localFields);
             }
           }
 
