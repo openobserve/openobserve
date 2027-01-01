@@ -10812,7 +10812,6 @@
     "explore": "Erkunden",
     "agent": {
       "askOff": {
-        "budget": "Die KI-Credits für diesen Monat sind aufgebraucht, daher kann {product} nicht antworten",
         "oss": "@:{'brand.autobot'} ist Teil von OpenObserve Enterprise. Dieser Open-Source-Build enthält weder @:{'brand.autobot'} noch Vorfälle.",
         "not_entitled": "{product} ist nicht Teil dieses Plans",
         "not_configured": "{product} ist für diese Organisation noch nicht eingerichtet",
@@ -10820,6 +10819,7 @@
         "no_permission": "Ihre Rolle kann {product} nicht verwenden"
       },
       "admins": "Admins: {names}",
+      "askAdminOf": "Fragen Sie einen Administrator von {org}",
       "firstRun": {
         "title": "Noch keine Daten · senden Sie Ihre ersten Logs, Metriken oder Traces"
       },

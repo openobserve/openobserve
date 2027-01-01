@@ -10812,7 +10812,6 @@
     "explore": "Keşfet",
     "agent": {
       "askOff": {
-        "budget": "Bu ayın yapay zeka kredileri tükendi, bu nedenle {product} yanıt veremiyor",
         "oss": "@:{'brand.autobot'}, OpenObserve Enterprise'ın bir parçasıdır. Bu Açık Kaynak sürümünde @:{'brand.autobot'} ve vakalar yoktur.",
         "not_entitled": "{product} bu planın parçası değil",
         "not_configured": "{product} henüz bu kuruluş için ayarlanmadı",
@@ -10820,6 +10819,7 @@
         "no_permission": "Rolünüz {product} kullanamıyor"
       },
       "admins": "Yöneticiler: {names}",
+      "askAdminOf": "Bir {org} yöneticisine sorun",
       "firstRun": {
         "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin"
       },

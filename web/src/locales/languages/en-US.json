@@ -10810,7 +10810,6 @@
     "explore": "Explore",
     "agent": {
       "askOff": {
-        "budget": "AI credits for this month are used up, so {product} cannot answer",
         "oss": "@:{'brand.autobot'} is part of OpenObserve Enterprise. This Open Source build has no @:{'brand.autobot'} and no incidents.",
         "not_entitled": "{product} is not part of this plan",
         "not_configured": "{product} is not set up for this organization yet",
@@ -10818,6 +10817,7 @@
         "no_permission": "Your role cannot use {product}"
       },
       "admins": "Admins: {names}",
+      "askAdminOf": "Ask an admin of {org}",
       "firstRun": {
         "title": "No data yet · send your first logs, metrics or traces"
       },

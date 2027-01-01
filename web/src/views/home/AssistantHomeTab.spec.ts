@@ -239,7 +239,7 @@ describe("AssistantHomeTab", () => {
   it("offers nothing under the box while the gate loads or when the agent cannot answer", async () => {
     for (const [state, reason] of [
       ["loading", null],
-      ["budget", "budget"],
+      ["budget", null],
       ["noai", "off_for_org"],
     ] as const) {
       set(mocks.state, state);
@@ -295,7 +295,6 @@ describe("AssistantHomeTab", () => {
 
   it("keeps the chats rail with the credits used up, so past chats stay readable", async () => {
     set(mocks.state, "budget");
-    set(mocks.offReason, "budget");
     const wrapper = mountTab();
     await vi.waitFor(() => expect(mocks.railMounted).toHaveBeenCalledTimes(1));
     expect(wrapper.find('[data-test="chats-rail-stub"]').exists()).toBe(true);
@@ -365,13 +364,16 @@ describe("AssistantHomeTab", () => {
     }
   });
 
-  it("with credits used up, swaps the Ask box for the reason", async () => {
+  it("with credits used up, keeps the Ask box and offers nothing that asks a question", async () => {
+    packs.enabled = true;
     set(mocks.state, "budget");
-    set(mocks.offReason, "budget");
     const wrapper = mountTab();
     await flushPromises();
-    expect(wrapper.find('[data-test="launcher-stub"]').exists()).toBe(false);
-    expect(wrapper.get('[data-test="ask-note-stub"]').attributes("data-reason")).toBe("budget");
+    expect(wrapper.find('[data-test="launcher-stub"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ask-note-stub"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-capability-cards"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="pack-offer-stub"]').exists()).toBe(false);
+    packs.enabled = false;
   });
 
   it("with no agent, swaps the Ask box for the reason", async () => {

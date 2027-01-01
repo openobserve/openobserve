@@ -10812,7 +10812,6 @@
     "explore": "استكشاف",
     "agent": {
       "askOff": {
-        "budget": "تم استهلاك أرصدة الذكاء الاصطناعي لهذا الشهر، لذا لا يمكن لـ {product} الإجابة",
         "oss": "@:{'brand.autobot'} جزء من OpenObserve Enterprise. لا يتضمن هذا الإصدار مفتوح المصدر @:{'brand.autobot'} ولا الحوادث.",
         "not_entitled": "{product} ليس جزءًا من هذه الخطة",
         "not_configured": "لم يتم إعداد {product} لهذه المؤسسة بعد",
@@ -10820,6 +10819,7 @@
         "no_permission": "لا يمكن لدورك استخدام {product}"
       },
       "admins": "المسؤولون: {names}",
+      "askAdminOf": "اسأل أحد مسؤولي {org}",
       "firstRun": {
         "title": "لا توجد بيانات بعد · أرسل أول سجلاتك أو مقاييسك أو تتبعاتك"
       },

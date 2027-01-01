@@ -10812,7 +10812,6 @@
     "explore": "Explorer",
     "agent": {
       "askOff": {
-        "budget": "Les crédits IA de ce mois sont épuisés, donc {product} ne peut pas répondre",
         "oss": "@:{'brand.autobot'} fait partie d'OpenObserve Enterprise. Cette version Open Source n'a ni @:{'brand.autobot'} ni incidents.",
         "not_entitled": "{product} ne fait pas partie de ce plan",
         "not_configured": "{product} n'est pas encore configuré pour cette organisation",
@@ -10820,6 +10819,7 @@
         "no_permission": "Votre rôle ne permet pas d'utiliser {product}"
       },
       "admins": "Administrateurs : {names}",
+      "askAdminOf": "Demandez à un administrateur de {org}",
       "firstRun": {
         "title": "Aucune donnée pour l'instant · envoyez vos premiers logs, métriques ou traces"
       },

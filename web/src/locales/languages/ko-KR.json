@@ -10812,7 +10812,6 @@
     "explore": "탐색",
     "agent": {
       "askOff": {
-        "budget": "이번 달 AI 크레딧을 모두 사용해서 {product}가 답할 수 없습니다",
         "oss": "@:{'brand.autobot'}은(는) OpenObserve Enterprise의 일부입니다. 이 오픈 소스 빌드에는 @:{'brand.autobot'}도 인시던트도 없습니다.",
         "not_entitled": "{product}는 이 플랜에 포함되지 않습니다",
         "not_configured": "{product}가 아직 이 조직에 설정되지 않았습니다",
@@ -10820,6 +10819,7 @@
         "no_permission": "사용자의 역할로는 {product}를 사용할 수 없습니다"
       },
       "admins": "관리자: {names}",
+      "askAdminOf": "{org}의 관리자에게 문의하세요",
       "firstRun": {
         "title": "아직 데이터가 없습니다 · 첫 로그, 메트릭 또는 트레이스를 보내세요"
       },

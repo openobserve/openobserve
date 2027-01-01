@@ -169,7 +169,9 @@ const StarterPackCatalogGate = defineAsyncComponent(
 const StarterPackOffer = defineAsyncComponent(
   () => import("@/components/starterPacks/StarterPackOffer.vue"),
 );
-const packsShown = computed(() => STARTER_PACKS_ENABLED && !!org.value && !offReason.value);
+const packsShown = computed(
+  () => STARTER_PACKS_ENABLED && !!org.value && !offReason.value && state.value !== "budget",
+);
 // An org new enough to be offered packs has no alerts or incidents yet, so the packs take that card's place.
 const packDigest = ref<string | null>(null);
 const homeCards = computed(() =>
