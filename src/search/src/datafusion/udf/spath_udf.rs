@@ -29,23 +29,18 @@ use datafusion::{
     sql::sqlparser::parser::ParserError,
 };
 
-/// The name of the arrjoin UDF given to DataFusion.
 pub const SPATH_UDF_NAME: &str = "spath";
 
-/// Implementation of arrjoin
 pub static SPATH_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
     create_udf(
         SPATH_UDF_NAME,
-        // expects two string - the field and the delimiter
         vec![DataType::Utf8, DataType::Utf8],
-        // returns string
         DataType::Utf8,
         Volatility::Immutable,
         Arc::new(spath_impl),
     )
 });
 
-/// arrjoin function for datafusion
 pub fn spath_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
     log::debug!("Inside spath");
     if args.len() != 2 {
@@ -57,52 +52,21 @@ pub fn spath_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarV
         ));
     }
     let args = ColumnarValue::values_to_arrays(args)?;
-    // log::debug!("Got the args: {:#?}", args);
 
-    // 1. cast both arguments to be aligned with the signature
     let field = as_string_array(&args[0])?;
     let path = as_string_array(&args[1])?;
 
-    // 2. perform the computation
     let array = zip(field.iter(), path.iter())
         .map(|(field, path)| {
-            match (field, path) {
-                // in arrow, any value can be null.
-                // Here we decide to make our UDF to return null when either argument is null.
-                (Some(field), Some(path)) => {
-                    let mut field: json::Value = match json::from_str(field) {
-                        Ok(value) => value,
-                        Err(_) => return None,
-                    };
-                    let mut found = true;
-                    let paths = path.split('.').collect::<Vec<&str>>();
-                    for path in paths.into_iter() {
-                        if let json::Value::Object(mut obj) = field.clone() {
-                            if let Some(val) = obj.remove(path) {
-                                field = val;
-                            } else {
-                                found = false;
-                                break;
-                            }
-                        } else {
-                            found = false;
-                            break;
-                        }
-                    }
-                    if found {
-                        let field = super::stringify_json_value(&field);
-                        Some(field)
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            }
+            let path = path?;
+            let parsed: json::Value = json::from_str(field?).ok()?;
+            let value = path
+                .split('.')
+                .try_fold(&parsed, |v, key| v.as_object()?.get(key))?;
+            Some(super::stringify_json_value(value))
         })
         .collect::<StringArray>();
 
-    // `Ok` because no error occurred during the calculation
-    // `Arc` because arrays are immutable, thread-safe, trait objects.
     Ok(ColumnarValue::from(Arc::new(array) as ArrayRef))
 }
 
@@ -153,6 +117,32 @@ mod tests {
         } else {
             panic!("expected array result");
         }
+    }
+
+    #[test]
+    fn spath_distinguishes_json_null_from_unresolvable_paths() {
+        let rows = [
+            (Some(r#"{"a":{"":{"b":"Å"}}}"#), Some("a..b"), Some("Å")),
+            (Some(r#"{"":false}"#), Some(""), Some("false")),
+            (Some(r#"{"a":null}"#), Some("a"), Some("null")),
+            (Some(r#"{"a":[1,2]}"#), Some("a"), Some("[1,2]")),
+            (Some(r#"{"a":[1,2]}"#), Some("a.0"), None),
+            (Some(r#"{"a":42}"#), Some("a.b"), None),
+            (Some("{"), Some("a"), None),
+            (Some(r#"{"a":42}"#), None, None),
+            (None, Some("a"), None),
+        ];
+        let fields: StringArray = rows.iter().map(|r| r.0).collect();
+        let paths: StringArray = rows.iter().map(|r| r.1).collect();
+        let args = [
+            ColumnarValue::Array(Arc::new(fields)),
+            ColumnarValue::Array(Arc::new(paths)),
+        ];
+        let ColumnarValue::Array(result) = spath_impl(&args).unwrap() else {
+            panic!("expected array");
+        };
+        let actual = as_string_array(&result).unwrap();
+        assert!(actual.iter().eq(rows.iter().map(|r| r.2)));
     }
 
     #[test]
