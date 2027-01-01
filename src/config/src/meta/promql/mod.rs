@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::borrow::Cow;
+
 use arrow_schema::Schema;
 use hashbrown::HashMap;
 use proto::prometheus_rpc;
@@ -79,6 +81,7 @@ pub const NAME_LABEL: &str = "__name__";
 pub const TYPE_LABEL: &str = "__type__";
 pub const HASH_LABEL: &str = "__hash__";
 pub const VALUE_LABEL: &str = "value";
+pub const VALUE_LABEL_ALIAS: &str = "__value__";
 pub const BUCKET_LABEL: &str = "le";
 pub const QUANTILE_LABEL: &str = "quantile";
 pub const METADATA_LABEL: &str = "prom_metadata"; // for schema metadata key
@@ -114,6 +117,28 @@ pub const METRICS_HASH_EXCLUDED_LABELS: &[&str] = &[
 
 /// Hashed labels a metric cannot lose: its name, and the ones a distribution's series hang on.
 pub const METRICS_STRUCTURAL_LABELS: &[&str] = &[NAME_LABEL, BUCKET_LABEL, QUANTILE_LABEL];
+
+/// Keep the sample column separate from a label named `value`.
+/// Escape alias-shaped user labels with one more underscore to keep the mapping reversible.
+pub fn metric_label_storage_name(name: Cow<'_, str>) -> Cow<'_, str> {
+    if name == VALUE_LABEL {
+        Cow::Borrowed(VALUE_LABEL_ALIAS)
+    } else if value_label_alias(name.as_ref()) {
+        Cow::Owned(format!("_{name}"))
+    } else {
+        name
+    }
+}
+
+pub fn metric_label_logical_name(name: &str) -> &str {
+    if name == VALUE_LABEL_ALIAS {
+        VALUE_LABEL
+    } else if value_label_alias(name) {
+        &name[1..]
+    } else {
+        name
+    }
+}
 
 /// The stream that holds `metric`'s exemplars.
 pub fn exemplars_stream_name(metric: &str) -> String {
@@ -545,11 +570,31 @@ pub enum ApiErrorType {
     NotFound,
 }
 
+fn value_label_alias(name: &str) -> bool {
+    name.strip_suffix("value__")
+        .is_some_and(|prefix| prefix.len() >= 2 && prefix.bytes().all(|b| b == b'_'))
+}
+
 #[cfg(test)]
 mod tests {
     use expect_test::expect;
 
     use super::*;
+
+    #[test]
+    fn value_label_mapping_round_trips() {
+        for (logical, physical) in [
+            ("value", "__value__"),
+            ("__value__", "___value__"),
+            ("___value__", "____value__"),
+            ("instance", "instance"),
+            ("value__", "value__"),
+            ("__name__", "__name__"),
+        ] {
+            assert_eq!(metric_label_storage_name(Cow::Borrowed(logical)), physical);
+            assert_eq!(metric_label_logical_name(physical), logical);
+        }
+    }
 
     #[test]
     fn test_histogram_family_is_named_by_its_bucket_stream_only() {
