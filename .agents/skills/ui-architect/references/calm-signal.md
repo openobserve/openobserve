@@ -255,8 +255,9 @@ Colour only earns attention if most of the screen stays quiet:
   rail with no row wash at all — not a wash invented for symmetry with Alerts.
 - **Muted zero.** A `0` renders muted, not in the loud tone colour, and "no
   data" is a `—`, not a wall of zeros. (`OStatCard` does this.)
-- **State is border/colour, not fills.** Selected/hover on interactive tiles use
-  an accent **border**, not a grey/blue background wash. No hover shadows.
+- **Selected looks selected.** A selected chip, tile or row gets an accent border
+  **plus** the soft accent fill (`border-accent bg-surface-accent-hover`, as `OStatCard`
+  chips do); an outline alone reads as unselected. No grey/blue wash, no hover shadows.
 - **Semantic colour ≠ brand accent.** Green/amber/red carry _meaning_ (health);
   the brand teal carries _structure/selection_. Don't mix the two roles.
 - **One primary action.** In forms, exactly one brand-coloured primary (Save);

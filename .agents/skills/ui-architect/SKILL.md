@@ -545,8 +545,9 @@ progress/validity), and you colour it with the shared toolkit — `OStatStrip` /
 after the search; see calm-signal § Summary-strip conventions), `OTag` chips from `badgeGroups.ts`, a row state rail + light
 exception-only highlight, recency-aware `OTimeCell`, `OUserCell` avatars. Keep
 everything else quiet: highlight exceptions not the norm, muted `0`/`—`,
-border-not-fill selection, one primary action, no layout shift. Full playbook +
-per-archetype recipes: [references/calm-signal.md](references/calm-signal.md).
+selection that looks selected (accent border plus soft fill, never an outline
+alone), one primary action, no layout shift. Full playbook + per-archetype
+recipes: [references/calm-signal.md](references/calm-signal.md).
 Reference implementation: the Alerts list
 (`web/src/components/alerts/AlertList.vue`).
 
@@ -765,7 +766,8 @@ considering the UI done:
       category / role / progress) via the shared toolkit (`OStatStrip`/`OStatCard`,
       `OTag` chips, row rail + exception tint, relative `OTimeCell`), and the rest
       stays calm: exceptions highlighted not the norm, muted `0`/`—`,
-      border-not-fill selection, no layout shift. See
+      selected items show an accent border plus soft fill (an outline alone
+      reads as unselected), no layout shift. See
       [references/calm-signal.md](references/calm-signal.md).
 - [ ] `cd web && npm run lint:design:strict` passes (zero tolerance — no
       raw-token bypass anywhere; one occurrence fails the build).
@@ -817,6 +819,11 @@ considering the UI done:
 - [ ] **Every state was seen with real data** — loading (skeletons, never `0`),
       never set up, stopped/stale, partly there, failed (`#error` → load-error
       with Retry, never the raw red bar) and populated — in light and dark.
+- [ ] **Every state change was stepped through, not just the end state** —
+      loading → loaded, empty, error, selection, refetch (and wizard steps,
+      row → pane, panel open/close): nothing changes size or position, nothing
+      loads twice, motion uses the shared timings (`web/src/lib/styles/motion.ts`),
+      and colour stays on the signal at every step.
 - [ ] **Nothing is clipped, not just nothing scrolls** — text runs past no cell
       or container at 375 / 768 / 1024 / 1280 (an `overflow-hidden` ancestor hides
       it from a page-width check); right-aligned cells checked on their left edge;
@@ -839,7 +846,7 @@ considering the UI done:
       history of the PR that added it (no ticket ids, "review finding", "as
       discussed"). Same in specs. See
       [conventions § Comments stay short](references/conventions.md).
-- [ ] `cd web && npm run lint && npm run type-check:app` pass. **`type-check:app`,
+- [ ] `cd web && npm run lint:ci && npm run type-check:app` pass. **`type-check:app`,
       not `type-check`** — the latter runs `tsconfig.vitest.json`, whose `include`
       is only `src/**/*.spec.{ts,js}`, so it never checks a `.vue` file and a
       green run says nothing about the component you just wrote. `type-check:app`
