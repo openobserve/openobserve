@@ -1793,21 +1793,22 @@ describe("usePanelDrilldown", () => {
       openSpy.mockRestore();
     });
 
-    it("leaves the PromQL table's synthetic row id out of row.field", async () => {
+    it("fills a PromQL label named id, as cAdvisor container metrics have", async () => {
       const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
       const deps = makeDeps();
       deps.panelSchema.value.queryType = "promql";
 
       await clickTableRow(
         deps,
-        { id: "row_3", job: "api", value: 3, __legend__: "{job=api}" },
+        { id: "/kubepods/pod11", job: "api", value: 3, __legend__: "{job=api}" },
         3,
         "https://example.com/?id=${row.field.id}&job=${row.field.job}",
       );
 
       const opened = String(openSpy.mock.calls[0]?.[0]);
       expect(opened).toContain("job=api");
-      expect(opened).not.toContain("row_3");
+      expect(decodeURIComponent(opened)).toContain("id=/kubepods/pod11");
+      expect(opened).not.toContain("${row.field.id}");
       openSpy.mockRestore();
     });
 
