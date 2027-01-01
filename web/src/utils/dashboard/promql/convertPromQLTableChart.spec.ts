@@ -352,10 +352,10 @@ describe("TableConverter", () => {
         timestamps: [],
       },
     ];
-    const convert = (metric: Record<string, string>, mode: string) =>
+    const convert = (metric: Record<string, string>, mode: string, config = {}) =>
       converter.convert(
         series(metric),
-        { type: "table", config: { promql_table_mode: mode } },
+        { type: "table", config: { promql_table_mode: mode, ...config } },
         mockStore,
         mockExtras,
       );
@@ -381,6 +381,51 @@ describe("TableConverter", () => {
       for (const mode of ["single", "expanded_timeseries", "all"]) {
         expect(convert({ id: "/kubepods/pod11" }, mode).rows[0].id).toBe("/kubepods/pod11");
       }
+    });
+
+    it("keeps a label named timestamp as is in Aggregate mode, whose rows have no time", () => {
+      const result = convert({ job: "api", timestamp: "label-ts-a" }, "all");
+
+      expect(result.rows[0].timestamp).toBe("label-ts-a");
+      expect(result.columns.find((c: any) => c.label === "timestamp").field).toBe("timestamp");
+    });
+
+    it("keeps a label named value as is when several aggregations name the value columns", () => {
+      const result = convert({ value: "label-v" }, "all", { table_aggregations: ["last", "max"] });
+
+      expect(result.rows[0].value).toBe("label-v");
+      expect(result.rows[0].value_last).toBe(7);
+      expect(result.columns.find((c: any) => c.label === "value").field).toBe("value");
+    });
+  });
+
+  describe("series key", () => {
+    const twoQueries = (value: string): ProcessedPromQLData[] =>
+      [0, 1].map(() => ({
+        series: [
+          { metric: { pod: "pod-2" }, name: '{pod="pod-2"}', data: [], values: [[1, value]] },
+        ],
+        timestamps: [],
+      }));
+    const keys = (value: string, mode: string) =>
+      converter
+        .convert(
+          twoQueries(value),
+          { type: "table", config: { promql_table_mode: mode } },
+          mockStore,
+          mockExtras,
+        )
+        .rows.map((row: any) => row.__series__);
+
+    it("tells apart two queries that return a series with the same labels, in every mode", () => {
+      for (const mode of ["single", "expanded_timeseries", "all"]) {
+        const [first, second] = keys("2", mode);
+        expect(first).not.toBe(second);
+      }
+    });
+
+    it("keeps each series' key when its values change", () => {
+      expect(keys("28", "all")).toEqual(keys("2", "all"));
     });
   });
 

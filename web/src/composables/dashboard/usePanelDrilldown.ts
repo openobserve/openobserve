@@ -1616,8 +1616,8 @@ export function usePanelDrilldown({
   const getTableRowVariable = () => {
     const [row, index] = drilldownParams[1] ?? [];
     if (panelSchema.value.queryType === "promql") {
-      // PromQL columns come from the series labels; `__legend__` is the table's own series name.
-      const { __legend__: _legend, ...rowFields } = row ?? {};
+      // PromQL columns come from the series labels; `__legend__` and `__series__` are the table's own.
+      const { __legend__: _legend, __series__: _series, ...rowFields } = row ?? {};
       return { field: rowFields, index };
     }
     const fields: any = {};

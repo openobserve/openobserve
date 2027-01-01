@@ -483,7 +483,7 @@ describe("PromQLTableChart", () => {
       expect(wrapper.emitted("row-click")[0][0]).toEqual(mockTableData.rows[0]);
     });
 
-    it("keys rows on the label, legend and timestamp columns, never the values or the synthetic id", () => {
+    it("keys rows on their series and timestamp, never the values or the synthetic id", () => {
       wrapper = createWrapper({
         data: {
           ...mockTableData,
@@ -496,9 +496,8 @@ describe("PromQLTableChart", () => {
         },
       });
       expect(wrapper.findComponent({ name: "TableRenderer" }).props("rowKeyFields")).toEqual([
-        "job",
+        "__series__",
         "timestamp",
-        "__legend__",
       ]);
     });
 

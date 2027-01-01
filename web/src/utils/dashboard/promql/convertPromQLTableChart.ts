@@ -27,11 +27,23 @@ import {
   lookupValueMapping,
 } from "../tableConfigUtils";
 
-// Keys every row sets itself; a label with one of these names gets its own field instead of overwriting it.
-const ROW_KEYS = new Set(["timestamp", "value"]);
-const labelField = (key: string) => (ROW_KEYS.has(key) ? `label:${key}` : key);
-const rowLabels = (metric: Record<string, string>) =>
-  Object.fromEntries(Object.entries(metric).map(([key, value]) => [labelField(key), value]));
+const valueColumnName = (agg: string, aggregations: string[]) =>
+  aggregations.length === 1 ? "value" : `value_${agg}`;
+// Keys the mode's rows set themselves; only a label named like one of these is moved to its own field.
+const rowKeysFor = (tableMode: string, aggregations: string[]): Set<string> =>
+  new Set(
+    tableMode === "single" || tableMode === "expanded_timeseries"
+      ? ["timestamp", "value"]
+      : aggregations.map((agg) => valueColumnName(agg, aggregations)),
+  );
+const labelField = (key: string, rowKeys: Set<string>) => (rowKeys.has(key) ? `label:${key}` : key);
+const rowLabels = (metric: Record<string, string>, rowKeys: Set<string>) =>
+  Object.fromEntries(
+    Object.entries(metric).map(([key, value]) => [labelField(key, rowKeys), value]),
+  );
+// Two queries can return a series with the same labels; the query index keeps their rows apart.
+const seriesKey = (queryIndex: number, metric: Record<string, string>) =>
+  `${queryIndex}:${JSON.stringify(Object.entries(metric).sort(([a], [b]) => (a < b ? -1 : 1)))}`;
 
 /**
  * Converter for table charts
@@ -135,10 +147,13 @@ export class TableConverter implements PromQLChartConverter {
       ...(sticky ? { pinned: "left" } : {}),
     });
 
+    const aggregations: string[] = config.table_aggregations || [config.aggregation || "last"];
+    const rowKeys = rowKeysFor(tableMode, aggregations);
+
     const makeLabelColumn = (key: string, sticky = false): any => ({
       ...baseColumn(key, key, "left"),
-      name: labelField(key),
-      field: labelField(key),
+      name: labelField(key, rowKeys),
+      field: labelField(key, rowKeys),
       ...(sticky ? { pinned: "left" } : {}),
       format: textFormat,
     });
@@ -158,9 +173,6 @@ export class TableConverter implements PromQLChartConverter {
       }
       return keys;
     };
-
-    // Get selected aggregations (default: ['last'])
-    const aggregations = config.table_aggregations || [config.aggregation || "last"];
 
     // In "single" (Timestamp) mode, show timestamp + value columns
     if (tableMode === "single") {
@@ -213,7 +225,7 @@ export class TableConverter implements PromQLChartConverter {
     );
 
     aggregations.forEach((agg: string) => {
-      const columnName = aggregations.length === 1 ? "value" : `value_${agg}`;
+      const columnName = valueColumnName(agg, aggregations);
       const columnLabel =
         aggregations.length === 1
           ? gt("common.value")
@@ -234,15 +246,17 @@ export class TableConverter implements PromQLChartConverter {
     const rows: any[] = [];
 
     // Get selected aggregations (default: ['last'])
-    const aggregations = config.table_aggregations || [config.aggregation || "last"];
+    const aggregations: string[] = config.table_aggregations || [config.aggregation || "last"];
+    const rowKeys = rowKeysFor(tableMode, aggregations);
 
     // In "single" (Timestamp) mode, create rows with timestamp + value for ALL series
     if (tableMode === "single") {
       const timezone = store.state.timezone;
 
-      processedData.forEach((queryData) => {
+      processedData.forEach((queryData, queryIndex) => {
         queryData.series.forEach((seriesData) => {
-          const labels = rowLabels(seriesData.metric);
+          const labels = rowLabels(seriesData.metric, rowKeys);
+          const series = seriesKey(queryIndex, seriesData.metric);
           // Create a row for each data point
           seriesData.values.forEach(([timestamp, value]) => {
             rows.push({
@@ -250,6 +264,7 @@ export class TableConverter implements PromQLChartConverter {
               timestamp: formatDate(toZonedTime(timestamp * 1000, timezone)),
               value: parseFloat(value),
               __legend__: seriesData.name, // Store legend for filtering
+              __series__: series,
             });
           });
         });
@@ -267,15 +282,18 @@ export class TableConverter implements PromQLChartConverter {
     if (tableMode === "expanded_timeseries") {
       const timezone = store.state.timezone;
 
-      processedData.forEach((queryData) => {
+      processedData.forEach((queryData, queryIndex) => {
         queryData.series.forEach((seriesData) => {
+          const labels = rowLabels(seriesData.metric, rowKeys);
+          const series = seriesKey(queryIndex, seriesData.metric);
           // Create a row for each data point with all metadata
           seriesData.values.forEach(([timestamp, value]) => {
             const row: any = {
-              ...rowLabels(seriesData.metric),
+              ...labels,
               timestamp: formatDate(toZonedTime(timestamp * 1000, timezone)),
               value: parseFloat(value),
               __legend__: seriesData.name, // Store legend for filtering
+              __series__: series,
             };
             rows.push(row);
           });
@@ -291,18 +309,19 @@ export class TableConverter implements PromQLChartConverter {
     }
 
     // In "all" (Aggregate) mode, create rows with metric labels and aggregated values
-    processedData.forEach((queryData) => {
+    processedData.forEach((queryData, queryIndex) => {
       queryData.series.forEach((seriesData) => {
         // Create row with metric labels
         const row: any = {
-          ...rowLabels(seriesData.metric),
+          ...rowLabels(seriesData.metric, rowKeys),
           // Add legend name (series name) for filtering
           __legend__: seriesData.name,
+          __series__: seriesKey(queryIndex, seriesData.metric),
         };
 
         // Calculate each aggregation for the series
         aggregations.forEach((agg: string) => {
-          const columnName = aggregations.length === 1 ? "value" : `value_${agg}`;
+          const columnName = valueColumnName(agg, aggregations);
           row[columnName] = applyAggregation(seriesData.values, agg);
         });
 

@@ -158,12 +158,7 @@ export default defineComponent({
     });
 
     // A row is its series plus, in the time-series modes, its timestamp; the values change on every refresh.
-    const rowKeyFields = computed(() => [
-      ...(tableColumns.value as { field?: string; name?: string }[])
-        .map((col) => col.field ?? col.name ?? "")
-        .filter((field) => field && field !== "value" && !field.startsWith("value_")),
-      "__legend__",
-    ]);
+    const rowKeyFields = ["__series__", "timestamp"];
 
     // Legend filtering logic
     const selectedLegend = ref<string>("");
