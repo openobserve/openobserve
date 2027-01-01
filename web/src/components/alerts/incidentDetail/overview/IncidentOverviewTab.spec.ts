@@ -188,6 +188,22 @@ describe("the facts", () => {
     expect(part("incident-fact-seen").text()).toContain("Not before");
     expect(part("incident-fact-seen-link").exists()).toBe(false);
   });
+
+  it("names the last cause only when an earlier incident recorded it", async () => {
+    const since = FIRST - 24 * HOUR;
+    for (const [position, at, named] of [
+      [3, FIRST - HOUR, true],
+      [3, FIRST + HOUR, false],
+      [1, FIRST + HOUR, false],
+    ] as const) {
+      const last_cause = { incident_id: "x", cause: "noisy_threshold", note: null, by: null, at };
+      await show({ repeat: { count: 4, position, since, last_cause } as never });
+      const seen = part("incident-fact-seen").text();
+      expect(seen.includes("Last cause"), `${position} at ${at}`).toBe(named);
+      wrapper.unmount();
+    }
+    await show();
+  });
 });
 
 describe("the attention banner", () => {

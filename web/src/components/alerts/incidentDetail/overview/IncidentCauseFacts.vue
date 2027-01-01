@@ -245,7 +245,9 @@ const repeat = computed(() => {
       ? t("alerts.incidents.v8.overview.facts.sameAlertOn", { target: targetName.value, date })
       : t("alerts.incidents.v8.overview.facts.sameAlert", { date });
   };
-  const cause = found.last_cause?.cause;
+  // The server sends the group's newest cause, which a later incident may have recorded.
+  const last = found.last_cause;
+  const cause = earlier && last && last.at <= props.incident.created_at ? last.cause : null;
   return {
     earlier,
     times: t("alerts.incidents.v8.overview.facts.times", { count: earlier }, earlier),
