@@ -65,10 +65,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OCardSection>
     </OCard>
 
-    <!-- Side by side, the card takes the rest of the screen, so the pagination stays on its bottom edge. -->
+    <!-- Side by side, the card is as tall as the tab, so scrolling past the timeline shows it whole. -->
     <OCard
       variant="glass"
-      class="shrink-0 overflow-clip! xl:@4xl/page:min-h-96 xl:@4xl/page:flex-1"
+      class="shrink-0 overflow-clip! xl:@4xl/page:h-[calc(100%-0.75rem)] xl:@4xl/page:min-h-96"
       data-test="incident-alerts-firings"
     >
       <OCardSection role="header" dense class="flex flex-wrap items-baseline gap-x-2">
