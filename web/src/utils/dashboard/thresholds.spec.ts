@@ -14,6 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
+import { tooltipRow } from "./tooltipRow";
 import * as echarts from "echarts";
 import {
   applyGaugeThresholds,
@@ -612,9 +614,12 @@ describe("axis reach for limit lines", () => {
 describe("tooltip over-limit cue", () => {
   const rowFormatter = (params: any[]) =>
     params
-      .map(
-        (it) =>
-          `${it.marker} ${it.seriesName} : ${formatUnitValue(getUnitValue(it.value[1], "milliseconds", "", 0))}`,
+      .map((it) =>
+        tooltipRow({
+          marker: it.marker,
+          name: it.seriesName,
+          value: formatUnitValue(getUnitValue(it.value[1], "milliseconds", "", 0)),
+        }),
       )
       .join("<br/>");
   const run = (values: [string, number][]) => {
@@ -625,7 +630,7 @@ describe("tooltip over-limit cue", () => {
       marker: `<span id="m${i}"></span>`,
       value: [1, v],
     }));
-    return options.tooltip.formatter(params).split("<br/>");
+    return tooltipText(options.tooltip.formatter(params)).split("<br/>");
   };
 
   it("adds the reached step after the value, and nothing below the first step", () => {
@@ -653,12 +658,12 @@ describe("tooltip over-limit cue", () => {
       }),
     );
     const marker = '<span id="same"></span>';
-    const [web, api] = options.tooltip
-      .formatter([
+    const [web, api] = tooltipText(
+      options.tooltip.formatter([
         { seriesName: "web", marker, value: [1, 1200] },
         { seriesName: "api", marker, value: [1, 1200] },
-      ])
-      .split("<br/>");
+      ]),
+    ).split("<br/>");
     expect(web).toBe(`${marker} web : 1s`);
     expect(api).toBe(`${marker} api : 1s · over 500ms`);
   });

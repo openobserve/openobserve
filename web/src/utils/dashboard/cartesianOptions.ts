@@ -13,11 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { escapeHtml } from "@/utils/html";
 import { chartAxisTextColor, chartColor } from "@/utils/chartTheme";
 import { calculateNiceTickValues, calculateWidthText } from "./chartDimensionUtils";
 import { absValue, createSeriesOverrideLookup, type SeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
+import { tooltipRow } from "./tooltipRow";
 import { clampDecimals } from "./convertDataIntoUnitValue";
 import { DEFAULT_HEATMAP_PALETTE, HEATMAP_PALETTES } from "./heatmapPalettes";
 
@@ -123,7 +123,7 @@ const valueAxesOf = (options: any, panelType: string): any[] =>
 
 const isSet = (value: unknown) => value !== null && value !== undefined && value !== "";
 
-const isPercentStack = (panelSchema: any) =>
+export const isPercentStack = (panelSchema: any): boolean =>
   PERCENT_STACK_CHART_TYPES.has(panelSchema?.type) && panelSchema?.config?.stack_mode === "percent";
 
 const applyScatterEncoding = (options: any, panelSchema: any) => {
@@ -309,8 +309,11 @@ const percentTooltip = (
         const rawPoint = raw.get(series)?.[it.dataIndex];
         const share = `${(pointY(it.value) ?? 0).toFixed(decimals)}%`;
         const value = lookup.formatValue(pointY(rawPoint), it.seriesName);
-        const name = escapeHtml(String(lookup.displayName(it.seriesName)));
-        return `${it.marker ?? ""} ${name} : ${escapeHtml(share)} (${escapeHtml(value)})`;
+        return tooltipRow({
+          marker: it.marker,
+          name: lookup.displayName(it.seriesName),
+          value: `${share} (${value})`,
+        });
       });
     return [header, ...rows].filter(Boolean).join("<br/>");
   };
@@ -339,11 +342,14 @@ const applyLogScale = (options: any, panelSchema: any) => {
     if (typeof axis.min === "number" && axis.min <= 0) delete axis.min;
     if (typeof axis.max === "number" && axis.max <= 0) delete axis.max;
   }
+  const undrawable = (point: any) => (pointY(point) ?? 1) <= 0;
   for (const series of dataSeriesOf(options)) {
-    series.data = series.data.map((point: any) => {
-      const y = pointY(point);
-      return y !== null && y <= 0 ? withPointY(point, null) : point;
-    });
+    if (!series.data.some(undrawable)) continue;
+    // The legend's values must still count the points a log axis cannot draw.
+    series._dataBeforeLog = series.data;
+    series.data = series.data.map((point: any) =>
+      undrawable(point) ? withPointY(point, null) : point,
+    );
   }
 };
 

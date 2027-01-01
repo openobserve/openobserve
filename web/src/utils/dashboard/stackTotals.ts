@@ -13,9 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { escapeHtml } from "@/utils/html";
 import { gt } from "@/types/i18n";
 import type { SeriesOverrideLookup } from "./seriesOverrides";
+import { tooltipRow } from "./tooltipRow";
 
 interface TooltipParam {
   seriesIndex: number;
@@ -168,7 +168,7 @@ export const stackTotalRows = (
     const label = labels[index];
     const name = label ? `${title} ${label}` : title;
     const value = lookup.formatValue(group.total, group.seriesName);
-    rows.push(`<strong>${escapeHtml(name)} : ${escapeHtml(value)}</strong>`);
+    rows.push(tooltipRow({ name, value, strong: true }));
   });
   return rows;
 };

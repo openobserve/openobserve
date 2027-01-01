@@ -4,6 +4,7 @@
 
 import { isRowTimeline, isTrellisActive } from "./chartTypeGroups";
 import { isTimeXField } from "./chartPointExplore";
+import { supportsLegendTable } from "./legendTable";
 import { PROMQL_MODULAR_CHART_TYPES } from "./promql/shared/types";
 
 // These draw no axes and no legend.
@@ -77,9 +78,12 @@ export const allVisibleQueriesInstant = (dashboardPanelData: PanelQueriesState):
   return visible.length > 0 && visible.every((query) => query?.config?.query_type === "instant");
 };
 
-/** Pie and donut legends can append each slice's value and percent. */
+/** Pie and donut legends append each slice's value and percent; line, area and bar legends list values per series. */
 export const shouldShowLegendValues = (dashboardPanelData: PanelLegendState): boolean =>
-  (dashboardPanelData.data.type === "pie" || dashboardPanelData.data.type === "donut") &&
+  (dashboardPanelData.data.type === "pie" ||
+    dashboardPanelData.data.type === "donut" ||
+    (supportsLegendTable(dashboardPanelData.data.type) &&
+      !isShownTrellisActive(dashboardPanelData))) &&
   !!dashboardPanelData.data.config.show_legends;
 
 /**
