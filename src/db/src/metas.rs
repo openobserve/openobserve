@@ -67,7 +67,6 @@ pub mod instance {
 pub mod grpc_token {
     use infra::errors::Result;
 
-    // its own module, not a key under /instance/: NATS get falls back to a prefix scan there
     const KEY: &str = "/internal_grpc_token/";
 
     pub async fn get() -> Result<Option<String>> {

@@ -261,9 +261,7 @@ pub trait Db: Sync + Send + 'static {
         self.get(key).await
     }
 
-    /// Like `get`, but returns `None` when `key` is missing. Prefer it for
-    /// exact-key lookups expected to miss: `get` falls back to a prefix scan,
-    /// which on NATS costs a full bucket listing per miss.
+    /// Like `get`, but returns `None` when `key` is missing.
     async fn get_if_exists(&self, key: &str) -> Result<Option<Bytes>> {
         match self.get(key).await {
             Ok(v) => Ok(Some(v)),
