@@ -13,9 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::collections::BTreeMap;
+
 use config::{
     meta::stream::{EnrichmentTableMetaStreamStats, StreamType},
-    utils::time::{BASE_TIME, now_micros},
+    utils::time::{BASE_TIME, DAY_MICRO_SECS, now_micros},
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, FromQueryResult, Order,
@@ -78,7 +80,7 @@ impl EnrichmentTableRecord {
     }
 }
 
-/// The rows of a table's stored batches, and the ids and time range of exactly those batches.
+/// The rows of some stored batches, and the ids and time range of exactly those batches.
 #[derive(Debug, Default)]
 pub struct EnrichmentTableData {
     pub rows: Vec<serde_json::Value>,
@@ -358,32 +360,51 @@ pub async fn get_data_by_org_and_name(
     org: &str,
     table_name: &str,
     end_time_exclusive: Option<i64>,
-) -> Result<EnrichmentTableData, errors::Error> {
+) -> Result<(Vec<serde_json::Value>, i64, i64), errors::Error> {
     let records = if end_time_exclusive.is_some() {
         get_by_org_and_name_with_end_time(org, table_name, end_time_exclusive).await?
     } else {
         get_by_org_and_name(org, table_name).await?
     };
 
-    let mut data = EnrichmentTableData::default();
+    let mut values = Vec::new();
+    let mut min_ts = 0;
+    let mut max_ts = 0;
     for record in records {
-        match serde_json::from_slice::<serde_json::Value>(&record.data) {
-            Ok(serde_json::Value::Array(items)) => {
-                data.rows.extend(items);
-                data.ids.push(record.id);
-                if data.min_ts == 0 || record.created_at < data.min_ts {
-                    data.min_ts = record.created_at;
-                }
-                if data.max_ts == 0 || record.created_at > data.max_ts {
-                    data.max_ts = record.created_at;
-                }
-            }
-            Ok(value) => log::error!("Invalid enrichment data: {value}"),
-            Err(err) => log::error!("Failed to parse enrichment data: {err}"),
+        if min_ts == 0 || record.created_at < min_ts {
+            min_ts = record.created_at;
         }
+        if max_ts == 0 || record.created_at > max_ts {
+            max_ts = record.created_at;
+        }
+        values.extend(rows_in(&record).unwrap_or_default());
     }
 
-    Ok(data)
+    Ok((values, min_ts, max_ts))
+}
+
+/// The stored batches of a table that can be parsed, grouped by UTC day, oldest day first.
+pub async fn get_data_by_day(
+    org: &str,
+    table_name: &str,
+) -> Result<Vec<EnrichmentTableData>, errors::Error> {
+    let mut days = BTreeMap::<i64, EnrichmentTableData>::new();
+    for record in get_by_org_and_name(org, table_name).await? {
+        let Some(rows) = rows_in(&record) else {
+            continue;
+        };
+        let ts = record.created_at;
+        let day = days.entry(ts.div_euclid(DAY_MICRO_SECS)).or_default();
+        day.min_ts = if day.ids.is_empty() {
+            ts
+        } else {
+            day.min_ts.min(ts)
+        };
+        day.max_ts = day.max_ts.max(ts);
+        day.rows.extend(rows);
+        day.ids.push(record.id);
+    }
+    Ok(days.into_values().collect())
 }
 
 /// Read the last successfully written meta-stream statistics for an enrichment table.
@@ -642,6 +663,21 @@ fn has_fields(value: &[u8]) -> bool {
         Err(_) => serde_json::from_slice::<arrow::datatypes::Schema>(value).ok(),
     };
     latest.is_some_and(|schema| !schema.fields().is_empty())
+}
+
+/// The rows of a batch, or `None` with a logged error when it cannot be parsed.
+fn rows_in(record: &EnrichmentTableRecord) -> Option<Vec<serde_json::Value>> {
+    match serde_json::from_slice::<serde_json::Value>(&record.data) {
+        Ok(serde_json::Value::Array(items)) => Some(items),
+        Ok(data) => {
+            log::error!("Invalid enrichment data: {data}");
+            None
+        }
+        Err(err) => {
+            log::error!("Failed to parse enrichment data: {err}");
+            None
+        }
+    }
 }
 
 async fn records_in<C: ConnectionTrait>(

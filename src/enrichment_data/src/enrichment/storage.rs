@@ -333,13 +333,13 @@ pub mod remote {
     }
 
     async fn merge_unlocked(org_id: &str, table_name: &str) -> Result<()> {
-        // Pass None for end_time to fetch all data (not in search context)
-        let data =
-            db::enrichment_table::get_enrichment_data_from_db(org_id, table_name, None).await?;
-        if data.rows.is_empty() {
-            return Ok(());
+        // A lookup split by day cannot find a file that holds batches of several days.
+        for day in infra::table::enrichment_tables::get_data_by_day(org_id, table_name).await? {
+            if !day.rows.is_empty() {
+                move_to_remote(org_id, table_name, day).await?;
+            }
         }
-        move_to_remote(org_id, table_name, data).await
+        Ok(())
     }
 
     /// Uploads the batches as one parquet file, then deletes exactly those from the database.
@@ -1409,9 +1409,10 @@ mod tests {
             .await
             .unwrap();
         store_city(org, &table, "read", 1_700_000_000_000_000).await;
-        let read = db::enrichment_table::get_enrichment_data_from_db(org, &table, None)
+        let read = infra::table::enrichment_tables::get_data_by_day(org, &table)
             .await
-            .unwrap();
+            .unwrap()
+            .remove(0);
         (table, read)
     }
 
@@ -1424,11 +1425,10 @@ mod tests {
 
     /// The cities left in the database, and the row count of each file of the table.
     async fn cities_and_files(org: &str, table: &str) -> (Vec<String>, Vec<i64>) {
-        let left = db::enrichment_table::get_enrichment_data_from_db(org, table, None)
+        let (left, ..) = db::enrichment_table::get_enrichment_data_from_db(org, table, None)
             .await
             .unwrap();
         let cities = left
-            .rows
             .iter()
             .map(|row| row["city"].as_str().unwrap().to_string())
             .collect();
@@ -1483,7 +1483,8 @@ mod tests {
     #[tokio::test]
     async fn test_a_bad_batch_stays_and_does_not_date_the_merged_file() {
         let (table, read) = table_read_by_a_merge("org").await;
-        let bad_ts = read.min_ts - config::utils::time::day_micros(1);
+        // On the day of the other batch, as each day has its own file.
+        let bad_ts = read.min_ts - config::utils::time::hour_micros(1);
         infra::table::enrichment_tables::add("org", &table, b"not json".to_vec(), bad_ts)
             .await
             .unwrap();
@@ -1508,12 +1509,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_a_merge_writes_one_file_per_day() {
+        let (table, read) = table_read_by_a_merge("org").await;
+        let next_day = read.min_ts + config::utils::time::day_micros(1);
+        store_city("org", &table, "next day", next_day).await;
+
+        remote::merge_and_upload_to_remote("org", &table)
+            .await
+            .unwrap();
+
+        let mut times: Vec<_> = files_of("org", &table)
+            .await
+            .iter()
+            .map(|f| (f.meta.min_ts, f.meta.max_ts))
+            .collect();
+        times.sort_unstable();
+        assert_eq!(times, [(read.min_ts, read.min_ts), (next_day, next_day)]);
+        assert!(cities_and_files("org", &table).await.0.is_empty());
+    }
+
+    #[tokio::test]
     async fn test_two_merges_at_once_upload_a_shared_batch_once() {
         let (table, read) = table_read_by_a_merge("org").await;
         store_city("org", &table, "appended", 1_700_000_000_000_001).await;
-        let read_later = db::enrichment_table::get_enrichment_data_from_db("org", &table, None)
+        let read_later = infra::table::enrichment_tables::get_data_by_day("org", &table)
             .await
-            .unwrap();
+            .unwrap()
+            .remove(0);
 
         remote::move_to_remote("org", &table, read).await.unwrap();
         remote::move_to_remote("org", &table, read_later)
