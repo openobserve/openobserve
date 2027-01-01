@@ -32,6 +32,9 @@ use crate::{
 
 pub const ENRICHMENT_TABLE_META_STREAM_STATS_KEY: &str = "/enrichment_table_meta_stream_stats";
 
+/// Ids per delete statement, well under the bind limit of the database.
+const DELETE_ID_CHUNK: usize = 1000;
+
 /// Get the earliest searchable timestamp for an enrichment table.
 pub async fn get_start_time(org_id: &str, name: &str) -> i64 {
     match get_meta_stats(org_id, name).await {
@@ -50,6 +53,7 @@ pub async fn get_start_time(org_id: &str, name: &str) -> i64 {
 
 #[derive(FromQueryResult, Debug, Serialize, Deserialize)]
 pub struct EnrichmentTableRecord {
+    pub id: i64,
     pub org: String,
     pub name: String,
     pub data: Vec<u8>,
@@ -65,12 +69,22 @@ pub struct EnrichmentTableOrgName {
 impl EnrichmentTableRecord {
     pub fn new(org: &str, name: &str, data: Vec<u8>) -> Self {
         Self {
+            id: 0,
             org: org.to_string(),
             name: name.to_string(),
             data,
             created_at: now_micros(),
         }
     }
+}
+
+/// The rows of a table's stored batches, and the ids of exactly the batches they came from.
+#[derive(Debug, Default)]
+pub struct EnrichmentTableData {
+    pub rows: Vec<serde_json::Value>,
+    pub ids: Vec<i64>,
+    pub min_ts: i64,
+    pub max_ts: i64,
 }
 
 /// A guarded table's fence row locked by an open transaction, so a takeover waits for its commit.
@@ -238,6 +252,25 @@ pub async fn delete(org: &str, table_name: &str) -> Result<(), errors::Error> {
     Ok(())
 }
 
+/// Deletes the batches with these ids; false, with nothing deleted, when one is already gone.
+pub async fn delete_all_by_ids(ids: &[i64]) -> Result<bool, errors::Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let mut deleted = 0;
+    for chunk in ids.chunks(DELETE_ID_CHUNK) {
+        deleted += Entity::delete_many()
+            .filter(Column::Id.is_in(chunk.iter().copied()))
+            .exec(&txn)
+            .await?
+            .rows_affected;
+    }
+    if deleted != ids.len() as u64 {
+        txn.rollback().await?;
+        return Ok(false);
+    }
+    txn.commit().await?;
+    Ok(true)
+}
+
 /// A guarded table's row write, committed only while the `kv_store` fence row holds `token`.
 pub async fn write_fenced(
     org: &str,
@@ -297,6 +330,7 @@ pub async fn get_by_org_and_name_with_end_time(
     let client = get_orm_client_ro().await;
     let mut query = Entity::find()
         .select_only()
+        .column(Column::Id)
         .column(Column::Org)
         .column(Column::Name)
         .column(Column::Data)
@@ -324,31 +358,32 @@ pub async fn get_data_by_org_and_name(
     org: &str,
     table_name: &str,
     end_time_exclusive: Option<i64>,
-) -> Result<(Vec<serde_json::Value>, i64, i64), errors::Error> {
+) -> Result<EnrichmentTableData, errors::Error> {
     let records = if end_time_exclusive.is_some() {
         get_by_org_and_name_with_end_time(org, table_name, end_time_exclusive).await?
     } else {
         get_by_org_and_name(org, table_name).await?
     };
 
-    let mut values = Vec::new();
-    let mut min_ts = 0;
-    let mut max_ts = 0;
+    let mut data = EnrichmentTableData::default();
     for record in records {
-        if min_ts == 0 || record.created_at < min_ts {
-            min_ts = record.created_at;
+        if data.min_ts == 0 || record.created_at < data.min_ts {
+            data.min_ts = record.created_at;
         }
-        if max_ts == 0 || record.created_at > max_ts {
-            max_ts = record.created_at;
+        if data.max_ts == 0 || record.created_at > data.max_ts {
+            data.max_ts = record.created_at;
         }
         match serde_json::from_slice::<serde_json::Value>(&record.data) {
-            Ok(serde_json::Value::Array(items)) => values.extend(items),
-            Ok(data) => log::error!("Invalid enrichment data: {data}"),
+            Ok(serde_json::Value::Array(items)) => {
+                data.rows.extend(items);
+                data.ids.push(record.id);
+            }
+            Ok(value) => log::error!("Invalid enrichment data: {value}"),
             Err(err) => log::error!("Failed to parse enrichment data: {err}"),
         }
     }
 
-    Ok((values, min_ts, max_ts))
+    Ok(data)
 }
 
 /// Read the last successfully written meta-stream statistics for an enrichment table.
@@ -445,6 +480,7 @@ pub async fn get_by_org(org: &str) -> Result<Vec<EnrichmentTableRecord>, errors:
     let client = get_orm_client_ro().await;
     let records = Entity::find()
         .select_only()
+        .column(Column::Id)
         .column(Column::Org)
         .column(Column::Name)
         .column(Column::Data)
@@ -615,6 +651,7 @@ async fn records_in<C: ConnectionTrait>(
 ) -> Result<Vec<EnrichmentTableRecord>, errors::Error> {
     Ok(Entity::find()
         .select_only()
+        .column(Column::Id)
         .column(Column::Org)
         .column(Column::Name)
         .column(Column::Data)

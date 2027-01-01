@@ -34,7 +34,9 @@ use crate as db_service;
 
 /// Will no longer be used as we are using the meta stream stats to store start, end time and size
 pub const ENRICHMENT_TABLE_SIZE_KEY: &str = "/enrichment_table_size";
-use infra::table::enrichment_tables::ENRICHMENT_TABLE_META_STREAM_STATS_KEY;
+use infra::table::enrichment_tables::{
+    ENRICHMENT_TABLE_META_STREAM_STATS_KEY, EnrichmentTableData,
+};
 
 /// Convert RecordBatch directly to VRL values without intermediate JSON
 /// Only handles data types supported by convert_json_to_record_batch:
@@ -157,8 +159,8 @@ pub async fn save_enrichment_data_to_db(
 ///   created_at < end_time_exclusive
 ///
 /// # Returns
-/// * `Result<(Vec<json::Value>, i64, i64), infra::errors::Error>` - Tuple of (data, min_timestamp,
-///   max_timestamp)
+/// * `Result<EnrichmentTableData, infra::errors::Error>` - The rows, the ids of the batches they
+///   came from, and the smallest and largest batch time
 ///
 /// # Why end_time filtering is necessary
 ///
@@ -215,7 +217,7 @@ pub async fn get_enrichment_data_from_db(
     org_id: &str,
     name: &str,
     end_time_exclusive: Option<i64>,
-) -> Result<(Vec<json::Value>, i64, i64), infra::errors::Error> {
+) -> Result<EnrichmentTableData, infra::errors::Error> {
     infra::table::enrichment_tables::get_data_by_org_and_name(org_id, name, end_time_exclusive)
         .await
 }

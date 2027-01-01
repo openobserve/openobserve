@@ -173,7 +173,10 @@ pub mod remote {
             record_batch_ext::convert_json_to_record_batch,
         },
     };
-    use infra::schema::get_stream_setting_bloom_filter_fields;
+    use infra::{
+        schema::get_stream_setting_bloom_filter_fields,
+        table::enrichment_tables::EnrichmentTableData,
+    };
 
     use super::*;
 
@@ -204,14 +207,14 @@ pub mod remote {
         )
     }
 
-    /// Upload data to remote using existing infra::storage::put function
+    /// Uploads the file, registers it in the file list and returns its account and key.
     pub async fn upload_to_remote(
         org_id: &str,
         table_name: &str,
         file_meta: FileMeta,
         data: &[u8],
         created_at: i64,
-    ) -> Result<()> {
+    ) -> Result<(String, String)> {
         // Create remote key with enrichment table prefix
         let remote_key = create_remote_key(org_id, table_name, created_at);
         let account = infra::storage::get_account(org_id, &remote_key).unwrap_or_default();
@@ -224,13 +227,13 @@ pub mod remote {
         db::file_list::set(&account, &remote_key, Some(file_meta), false).await?;
 
         log::debug!("Uploaded enrichment table {table_name} to remote");
-        Ok(())
+        Ok((account, remote_key))
     }
 
     /// Merge and upload data to remote
     pub async fn merge_and_upload_to_remote(org_id: &str, table_name: &str) -> Result<()> {
-        // Its delete removes every batch of the table, so it would take a newer writer's append;
-        // threat-intel lists are small and stay in the database.
+        // A list rewrite reads the files and then the batches, so a merge between the two reads
+        // would hide rows from it; threat-intel lists are small and stay in the database.
         if crate::enrichment_table::write_lock::is_guarded(table_name) {
             return Ok(());
         }
@@ -321,19 +324,32 @@ pub mod remote {
     }
 
     async fn merge_unlocked(org_id: &str, table_name: &str) -> Result<()> {
+        // Pass None for end_time to fetch all data (not in search context)
+        let data =
+            db::enrichment_table::get_enrichment_data_from_db(org_id, table_name, None).await?;
+        if data.rows.is_empty() {
+            return Ok(());
+        }
+        move_to_remote(org_id, table_name, data).await
+    }
+
+    /// Uploads the batches as one parquet file, then deletes exactly those from the database.
+    pub(super) async fn move_to_remote(
+        org_id: &str,
+        table_name: &str,
+        batches: EnrichmentTableData,
+    ) -> Result<()> {
         // Get schema from cache
         let schema = infra::schema::get_cache(org_id, table_name, StreamType::EnrichmentTables)
             .await
             .map_err(|e| anyhow!("Failed to get schema from cache: {}", e))?;
 
-        // Merge the data from db and convert to parquet format
-        // Pass None for end_time to fetch all data (not in search context)
-        let (data, min_ts, max_ts) =
-            db::enrichment_table::get_enrichment_data_from_db(org_id, table_name, None).await?;
-        if data.is_empty() {
-            return Ok(());
-        }
-
+        let EnrichmentTableData {
+            rows: data,
+            ids,
+            min_ts,
+            max_ts,
+        } = batches;
         let original_size = data.iter().map(estimate_json_bytes).sum::<usize>() as i64;
         let mut file_meta = FileMeta {
             min_ts,
@@ -347,7 +363,7 @@ pub mod remote {
         let stream_settings =
             infra::schema::get_settings(org_id, table_name, StreamType::EnrichmentTables).await;
         let bloom_filter_fields = get_stream_setting_bloom_filter_fields(&stream_settings);
-        let data: Vec<_> = data.iter().map(|row| Arc::new(row.clone())).collect();
+        let data: Vec<_> = data.into_iter().map(Arc::new).collect();
         let data = convert_json_to_record_batch(schema.schema(), &data)?;
         let data = write_recordbatch_to_parquet(
             schema.schema().clone(),
@@ -359,13 +375,15 @@ pub mod remote {
 
         file_meta.compressed_size = data.len() as i64;
 
-        upload_to_remote(org_id, table_name, file_meta, &data, min_ts).await?;
+        let (account, key) = upload_to_remote(org_id, table_name, file_meta, &data, min_ts).await?;
 
         log::debug!("Merged and uploaded enrichment table {table_name} to remote");
 
-        // Delete the data from the db
-        database::delete(org_id, table_name).await?;
-
+        // A replace, a table delete or another merge took some of them, so this file must not stay:
+        // it would bring rows back or hold them twice.
+        if !infra::table::enrichment_tables::delete_all_by_ids(&ids).await? {
+            infra::file_list::delete_parquet_file(&account, &key, false).await?;
+        }
         Ok(())
     }
 }
@@ -638,6 +656,8 @@ mod tests {
         array::{RecordBatch, StringArray},
         datatypes::{DataType, Field, Schema},
     };
+    use config::meta::stream::{PartitionTimeLevel, StreamType};
+    use infra::table::enrichment_tables::EnrichmentTableData;
     use serde_json::json;
     use tokio;
 
@@ -1356,6 +1376,99 @@ mod tests {
         let value_type_no_ts = Values::RecordBatch(vec![batch3]);
         let max_ts_no_ts = value_type_no_ts.last_updated_at();
         assert_eq!(max_ts_no_ts, 0);
+    }
+
+    /// A table with one stored batch, and that batch as the merge read it.
+    async fn table_read_by_a_merge(org: &str) -> (String, EnrichmentTableData) {
+        crate::meta_store().await;
+        let table = format!("merge_{}", config::ider::generate_trace_id());
+        let schema = Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("city", DataType::Utf8, true),
+        ]);
+        infra::schema::merge(org, &table, StreamType::EnrichmentTables, &schema, Some(1))
+            .await
+            .unwrap();
+        store_city(org, &table, "read", 1_700_000_000_000_000).await;
+        let read = db::enrichment_table::get_enrichment_data_from_db(org, &table, None)
+            .await
+            .unwrap();
+        (table, read)
+    }
+
+    async fn store_city(org: &str, table: &str, city: &str, created_at: i64) {
+        let rows = vec![json!({ TIMESTAMP_COL_NAME: created_at, "city": city })];
+        database::store(org, table, &rows, created_at)
+            .await
+            .unwrap();
+    }
+
+    /// The cities left in the database, and the row count of each file of the table.
+    async fn cities_and_files(org: &str, table: &str) -> (Vec<String>, Vec<i64>) {
+        let left = db::enrichment_table::get_enrichment_data_from_db(org, table, None)
+            .await
+            .unwrap();
+        let cities = left
+            .rows
+            .iter()
+            .map(|row| row["city"].as_str().unwrap().to_string())
+            .collect();
+        let files = infra::file_list::query(
+            org,
+            StreamType::EnrichmentTables,
+            table,
+            PartitionTimeLevel::Unset,
+            (1, config::utils::time::now_micros()),
+            None,
+        )
+        .await
+        .unwrap();
+        (cities, files.iter().map(|f| f.meta.records).collect())
+    }
+
+    #[tokio::test]
+    async fn test_a_merge_keeps_a_batch_appended_after_its_read() {
+        let (table, read) = table_read_by_a_merge("org").await;
+        // Same write time as the batch that was read, which only the row id tells apart.
+        store_city("org", &table, "appended", 1_700_000_000_000_000).await;
+
+        remote::move_to_remote("org", &table, read).await.unwrap();
+
+        let (cities, files) = cities_and_files("org", &table).await;
+        assert_eq!(cities, ["appended"]);
+        assert_eq!(files, [1]);
+    }
+
+    #[tokio::test]
+    async fn test_a_merge_does_not_bring_back_rows_deleted_after_its_read() {
+        let (table, read) = table_read_by_a_merge("org").await;
+        database::delete("org", &table).await.unwrap();
+        store_city("org", &table, "replacement", 1_700_000_000_000_001).await;
+
+        remote::move_to_remote("org", &table, read).await.unwrap();
+
+        let (cities, files) = cities_and_files("org", &table).await;
+        assert_eq!(cities, ["replacement"]);
+        assert!(files.is_empty(), "the old rows were uploaded: {files:?}");
+    }
+
+    #[tokio::test]
+    async fn test_two_merges_at_once_upload_a_shared_batch_once() {
+        let (table, read) = table_read_by_a_merge("org").await;
+        store_city("org", &table, "appended", 1_700_000_000_000_001).await;
+        let read_later = db::enrichment_table::get_enrichment_data_from_db("org", &table, None)
+            .await
+            .unwrap();
+
+        remote::move_to_remote("org", &table, read).await.unwrap();
+        remote::move_to_remote("org", &table, read_later)
+            .await
+            .unwrap();
+
+        // The appended batch waits for the next merge.
+        let (cities, files) = cities_and_files("org", &table).await;
+        assert_eq!(cities, ["appended"]);
+        assert_eq!(files, [1]);
     }
 
     #[cfg(feature = "enterprise")]
