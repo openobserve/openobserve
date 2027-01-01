@@ -31,7 +31,7 @@ use config::{
         stream::{StreamParams, StreamPartition, StreamType},
     },
     utils::{
-        flatten::{self, format_label_name, format_label_name_cow},
+        flatten::{self, format_label_name_cow},
         json,
         schema::format_stream_name,
     },
@@ -1022,7 +1022,7 @@ fn append_number_point(
 
     scratch.reset(base_labels);
     for attr in &data_point.attributes {
-        let name = format_label_name_cow(&attr.key);
+        let name = metric_label_storage_name(format_label_name_cow(&attr.key));
         // `__name__` would move the record to another stream
         if !name.is_ascii() || name == NAME_LABEL {
             return false;
@@ -1387,7 +1387,10 @@ fn insert_attributes(rec: &mut json::Value, attributes: &[KeyValue]) {
     };
     for attr in attributes {
         // `rec[name]` would copy the already-owned formatted name once more
-        map.insert(format_label_name(&attr.key), get_val(&attr.value.as_ref()));
+        map.insert(
+            metric_label_storage_name(format_label_name_cow(&attr.key)).into_owned(),
+            get_val(&attr.value.as_ref()),
+        );
     }
 }
 
