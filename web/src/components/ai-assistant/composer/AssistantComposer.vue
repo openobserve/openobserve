@@ -1895,6 +1895,7 @@ const NOTICE_HANDLERS: Record<NoticeAction, () => void> = {
     if (props.lowCredits && !creditsOut.value) emit("low-credits", "manage");
     openHref(billingHrefOf(router, org.value));
   },
+  copyRequest: () => undefined,
   dismissCredits: () => emit("low-credits", "dismiss"),
   undo: () => undoClear(),
   bringDraft: () => undoClear(),

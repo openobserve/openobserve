@@ -111,7 +111,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :notice="notice"
             :sentence-id="noticeId"
             @action="onNoticeAction"
-          />
+          >
+            <template #link-askAdmin>
+              <AssistantAskAdminPopover kind="credits" :org="org" :payer="creditsCopy?.payer">
+                <template #trigger>
+                  <OButton
+                    variant="ghost-primary"
+                    size="chip"
+                    :class="STRIP_LINK_CLASS"
+                    data-test="assistant-launcher-ask-admin"
+                  >
+                    {{ t("assistant.outcome.actions.askAdmin") }}
+                  </OButton>
+                </template>
+              </AssistantAskAdminPopover>
+            </template>
+          </AssistantComposerStrip>
         </template>
         <template #bar>
           <AssistantComposerBottomRow
@@ -264,17 +279,26 @@ import {
   type MentionLoss,
   type TypedMention,
 } from "@/components/ai-assistant/context/mentionTokens";
+import { billingHrefOf } from "@/components/ai-assistant/credits/AssistantCreditManage.vue";
 import { explorerLabel } from "@/components/ai-assistant/evidence/evidenceText";
+import AssistantAskAdminPopover from "@/components/ai-assistant/gate/AssistantAskAdminPopover.vue";
+import {
+  creditsRefusal,
+  creditsRequestText,
+  type CreditsRefusalCopy,
+} from "@/components/ai-assistant/turn/creditsRefusal";
 import {
   MAX_FLOATING_CHATS,
   MAX_IMAGES,
   MAX_PROMPT_CHARS,
   approvalTargetRoute,
   focusWhenReady,
+  hostOrgName,
   openAssistant,
   openTabWithoutOpener,
   pushRecentMention,
   useAssistantCapability,
+  useAssistantCredits,
   useAssistantName,
   useAssistantStore,
   type RouteTarget,
@@ -282,13 +306,16 @@ import {
 import { agentIdOf, agentName, agentReason, chipOpenQuery } from "@/composables/assistant/pure";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
+import OButton from "@/lib/core/Button/OButton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OFile from "@/lib/forms/File/OFile.vue";
 import type { FileRejection, FileValue } from "@/lib/forms/File/OFile.types";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { MAX_IMAGE_SIZE_BYTES, type ImageAttachment } from "@/ts/interfaces/chat";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
+import { copyToClipboard } from "@/utils/clipboard";
+import { formatOrgDay } from "@/utils/formatters";
 import { getUUIDv7 } from "@/utils/uuid";
 
 import AssistantComposerBottomRow, {
@@ -309,6 +336,7 @@ import AssistantComposerFrame, {
 import {
   announceComposer,
   composerUi,
+  STRIP_LINK_CLASS,
   useComposerWidth,
 } from "@/components/ai-assistant/composer/composerUi";
 import AssistantComposerPlusMenu, {
@@ -333,6 +361,19 @@ const props = defineProps<{
   /** Replaces the rotating example prompts with one fixed hint. */
   askPlaceholder?: I18nText;
 }>();
+
+const CREDITS_LINKS: Record<
+  CreditsRefusalCopy["action"],
+  { action: NoticeAction; labelKey: I18nKey }
+> = {
+  manage_usage: { action: "manageUsage", labelKey: "assistant.composer.strip.managePaid" },
+  view_plans: { action: "manageUsage", labelKey: "assistant.outcome.actions.viewPlans" },
+  copy_request: {
+    action: "copyRequest",
+    labelKey: "assistant.error.credits_exhausted.actionCopy",
+  },
+  ask_admin: { action: "askAdmin", labelKey: "assistant.outcome.actions.askAdmin" },
+};
 
 const MENTION_LISTBOX_ID = "assistant-launcher-mention-listbox";
 // The menu's max height (20rem) plus its 0.25rem gap from the field.
@@ -378,7 +419,7 @@ const fieldLoading = computed(() => capability.gate.value === "loading");
 const canSend = computed(
   () =>
     !fieldLoading.value &&
-    !fixedOff.value &&
+    !heldReason.value &&
     text.value.length <= MAX_PROMPT_CHARS &&
     (voice.mine.value || text.value.trim() !== "" || images.value.length > 0),
 );
@@ -426,6 +467,51 @@ const fixedOff = computed<I18nText | null>(() => {
   if (!row) return t("assistant.agent.unavailable.short");
   return row.available ? null : agentReason(row, null, t);
 });
+
+const creditsOut = computed(() => capability.value.creditMode === "exhausted");
+const credits = useAssistantCredits(
+  () => org.value,
+  () => creditsOut.value,
+  () => capability.value.isAdmin,
+);
+const creditsCopy = computed(() =>
+  creditsOut.value
+    ? creditsRefusal(
+        "credits_exhausted",
+        capability.value.isAdmin ? "admin" : "member",
+        org.value,
+        credits.refusal.value,
+        formatOrgDay,
+      )
+    : null,
+);
+const creditsSentence = computed(() =>
+  t("assistant.credits.predictedExhausted", { org: hostOrgName(org.value) }),
+);
+const creditsNotice = computed<ComposerNotice | null>(() => {
+  const copy = creditsCopy.value;
+  if (!copy) return null;
+  const { action, labelKey } = CREDITS_LINKS[copy.action];
+  const { payer = "", date = "" } = copy.params;
+  const next = t(copy.bodyKey, {
+    org: hostOrgName(org.value),
+    payer: hostOrgName(payer),
+    date: raw(date),
+  });
+  const reachable =
+    credits.billingKnown.value && (action !== "manageUsage" || !!billingHrefOf(router, org.value));
+  return {
+    id: "credits",
+    tone: "warning",
+    title: t("assistant.composer.strip.creditsOut"),
+    sentence: raw(`${creditsSentence.value} ${next}`),
+    links: reachable ? [{ action, label: t(labelKey) }] : [],
+  };
+});
+// What holds every line whatever it says; the draft stays in the box.
+const heldReason = computed<I18nText | null>(
+  () => fixedOff.value ?? (creditsOut.value ? creditsSentence.value : null),
+);
 const placeholder = computed(() => props.askPlaceholder ?? t("assistant.composer.placeholderAt"));
 
 const coarse = ref(!!globalThis.matchMedia?.("(pointer: coarse)")?.matches);
@@ -444,7 +530,7 @@ const noticeId = `assistant-launcher-notice-${useId()}`;
 const lengthNotice = computed(() => promptLengthNotice(text.value.length, MAX_PROMPT_CHARS, t));
 const askBlockedReason = computed(() => {
   if (fieldLoading.value) return undefined;
-  if (fixedOff.value !== null) return fixedOff.value;
+  if (heldReason.value !== null) return heldReason.value;
   if (text.value.length > MAX_PROMPT_CHARS) return lengthNotice.value?.sentence;
   return t("assistant.welcome.launcher.askEmpty");
 });
@@ -470,7 +556,7 @@ const notice = computed<ComposerNotice | null>(() => {
     return { id: "blocked", tone: "warning", title: sentence, sentence, links: [] };
   }
   const line = voice.helperLine.value;
-  if (!line) return lengthNotice.value;
+  if (!line) return creditsNotice.value ?? lengthNotice.value;
   if (voice.action.value === "how")
     return {
       id: "voice",
@@ -494,6 +580,12 @@ function onNoticeAction(action: NoticeAction): void {
   else if (action === "micHelp") {
     const href = micHelpUrl(voice.brand() ?? helpBrand());
     if (href) openTabWithoutOpener(href);
+  } else if (action === "manageUsage") {
+    const href = billingHrefOf(router, org.value);
+    if (href) openTabWithoutOpener(href);
+  } else if (action === "copyRequest") {
+    const request = creditsRequestText(org.value, credits.usage.value, t);
+    void copyToClipboard(request, t, { successMessage: t("common.copied") });
   }
 }
 
@@ -898,8 +990,8 @@ function takeDraft(): {
   picked: AgentId | null;
 } | null {
   if (!fieldReady.value) return null;
-  if (fixedOff.value) {
-    announceComposer(LAUNCHER_DRAFT, fixedOff.value);
+  if (heldReason.value) {
+    announceComposer(LAUNCHER_DRAFT, heldReason.value);
     return null;
   }
   if (props.fixedAgent && !fixedAvailable.value) return null;

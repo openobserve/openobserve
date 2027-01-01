@@ -30,6 +30,7 @@ import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "../composer/AssistantComposerPlusMenu.vue";
 import { resetVoiceForTests, setVoiceOptIn } from "../composer/useAssistantVoice";
+import AssistantAskAdminPopover from "../gate/AssistantAskAdminPopover.vue";
 import AssistantLauncher, { launcherState } from "./AssistantLauncher.vue";
 import AssistantLauncherAgent from "./AssistantLauncherAgent.vue";
 
@@ -42,14 +43,25 @@ const ROSTER: CapabilityAgent[] = [
   { id: "sre", pickable: true, available: true },
 ];
 
-const { fake, open, loading, mentionPick, startersRead, toastCall } = vi.hoisted(() => ({
-  fake: { current: null as any },
-  open: vi.fn(),
-  loading: { value: false },
-  mentionPick: { current: null as any },
-  startersRead: vi.fn(),
-  toastCall: vi.fn(),
-}));
+const { fake, open, loading, mentionPick, startersRead, toastCall, credits, copied } = vi.hoisted(
+  () => ({
+    fake: { current: null as any },
+    credits: {
+      billingKnown: true,
+      orgNames: new Map<string, string>(),
+      refusal: {} as Record<string, unknown>,
+      enabled: null as null | (() => boolean),
+    },
+    copied: vi.fn(),
+    open: vi.fn(),
+    loading: { value: false },
+    mentionPick: { current: null as any },
+    startersRead: vi.fn(),
+    toastCall: vi.fn(),
+  }),
+);
+
+vi.mock("@/utils/clipboard", () => ({ copyToClipboard: (text: string) => copied(text) }));
 
 const STARTERS: Starter[] = [0, 1, 2, 3].map((i) => ({
   id: `s${i}`,
@@ -66,6 +78,15 @@ vi.mock("@/composables/assistant", async (importOriginal) => ({
   useAssistantHistory: () => fake.current.history,
   useAssistantCapability: () => fake.current.handle,
   openAssistant: (...args: unknown[]) => open(...args),
+  hostOrgName: (id: string) => credits.orgNames.get(id) ?? id,
+  useAssistantCredits: (_org: unknown, enabled: () => boolean) => {
+    credits.enabled = enabled;
+    return {
+      refusal: computed(() => credits.refusal),
+      billingKnown: computed(() => credits.billingKnown),
+      usage: computed(() => null),
+    };
+  },
   useAssistantStarters: () => {
     startersRead();
     return {
@@ -812,6 +833,133 @@ describe("AssistantLauncher", () => {
     await input(wrapper).trigger("keydown", { key: "Enter" });
     expect(open).not.toHaveBeenCalled();
     expect(input(wrapper).element.value).toBe("why?");
+  });
+
+  describe("with the AI credits used up", () => {
+    const ask = (wrapper: ReturnType<typeof setup>["wrapper"]) =>
+      wrapper.get('[data-test="assistant-launcher-ask"]');
+    const notice = (wrapper: ReturnType<typeof setup>["wrapper"]) =>
+      wrapper.get('[data-test="assistant-composer-notice"]');
+
+    async function usedUp(refusal: Record<string, unknown> = {}, isAdmin = true) {
+      credits.refusal = refusal;
+      const ctx = setupOn({});
+      fake.current.capability.value = {
+        ...fake.current.capability.value,
+        creditMode: "exhausted",
+        isAdmin,
+      };
+      await flushPromises();
+      return ctx;
+    }
+
+    beforeEach(() => copied.mockReset());
+
+    it("keeps the box and the typed line, holds Send and says why", async () => {
+      const { wrapper } = await usedUp();
+      expect(notice(wrapper).attributes("data-notice")).toBe("credits");
+      expect(wrapper.get('[data-test="assistant-composer-notice-title"]').text()).toBe(
+        "AI credits used up",
+      );
+      await input(wrapper).setValue("why is checkout slow?");
+      expect(ask(wrapper).attributes("aria-disabled")).toBe("true");
+      const reason = wrapper.get(`[id="${ask(wrapper).attributes("aria-describedby")}"]`);
+      expect(reason.text()).toBe("AI credits are used up for default.");
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      await input(wrapper).trigger("keydown", { key: "Enter", altKey: true });
+      await flushPromises();
+      expect(open).not.toHaveBeenCalled();
+      expect(input(wrapper).element.value).toBe("why is checkout slow?");
+      expect(wrapper.get('[data-test="assistant-launcher-status"]').text()).toBe(
+        "AI credits are used up for default.",
+      );
+    });
+
+    it("names the org as the user knows it, never by its id", async () => {
+      credits.orgNames.set("default", "Acme Store");
+      const { wrapper } = await usedUp({ canManage: false }, false);
+      expect(notice(wrapper).attributes("title")).toBe(
+        "AI credits are used up for Acme Store. An admin of Acme Store can allow paid usage in Billing › Paid usage.",
+      );
+      credits.orgNames.clear();
+    });
+
+    it("sends the kept line once the org has credits again", async () => {
+      const { wrapper } = await usedUp();
+      await input(wrapper).setValue("why is checkout slow?");
+      fake.current.capability.value = {
+        ...fake.current.capability.value,
+        creditMode: "pay_as_you_go",
+      };
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-composer-notice"]').exists()).toBe(false);
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload.text).toBe("why is checkout slow?");
+    });
+
+    it("links an admin to the plans page, under the name their billing calls for", async () => {
+      const opened = vi.spyOn(window, "open").mockReturnValue({} as Window);
+      for (const [billingStatus, label] of [
+        ["subscription_required", "View plans"],
+        ["eligible", "Manage paid usage"],
+      ]) {
+        const { wrapper } = await usedUp({ canManage: true, billingStatus });
+        const link = wrapper.get('[data-test="assistant-composer-notice-manageUsage"]');
+        expect(link.text()).toBe(label);
+        await link.trigger("click");
+        expect(opened).toHaveBeenLastCalledWith(
+          expect.stringContaining("/billings/plans?org_identifier=default"),
+          "_blank",
+        );
+      }
+      opened.mockRestore();
+    });
+
+    it("copies a contract customer's request for their account manager", async () => {
+      const { wrapper } = await usedUp({
+        canManage: true,
+        billingStatus: "additional_credits_required",
+      });
+      const link = wrapper.get('[data-test="assistant-composer-notice-copyRequest"]');
+      expect(link.text()).toBe("Copy request");
+      await link.trigger("click");
+      expect(copied).toHaveBeenCalledWith(
+        expect.stringContaining("Please add AI credits for default"),
+      );
+      expect(notice(wrapper).attributes("title")).toBe(
+        "AI credits are used up for default. Contact your account manager to add credits.",
+      );
+    });
+
+    it("shows no link until the billing status is read, so its name never changes", async () => {
+      credits.billingKnown = false;
+      const { wrapper } = await usedUp();
+      expect(wrapper.find('[data-test="assistant-composer-notice-title"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test^="assistant-composer-notice-manage"]').exists()).toBe(false);
+      credits.billingKnown = true;
+    });
+
+    it("has a member ask the admins who can pay, and offers no billing link", async () => {
+      const { wrapper } = await usedUp({ canManage: false, payer: "acme-billing" }, false);
+      expect(wrapper.find('[data-test="assistant-composer-notice-manageUsage"]').exists()).toBe(
+        false,
+      );
+      const trigger = wrapper.get('[data-test="assistant-launcher-ask-admin"]');
+      expect(trigger.text()).toBe("Ask an admin");
+      expect(wrapper.getComponent(AssistantAskAdminPopover).props()).toMatchObject({
+        kind: "credits",
+        org: "default",
+        payer: "acme-billing",
+      });
+    });
+
+    it("reads the billing status only then, so an org with credits sends nothing", async () => {
+      setupOn({});
+      await flushPromises();
+      expect(credits.enabled?.()).toBe(false);
+      await usedUp();
+      expect(credits.enabled?.()).toBe(true);
+    });
   });
 
   it("keeps a fixed agent's chats on the page with the sidebar open", async () => {
