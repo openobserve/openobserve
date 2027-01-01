@@ -44,6 +44,7 @@ interface SeriesTotals {
   sum: number;
   count: number;
   last?: number;
+  lastTime?: string | number | Date;
 }
 
 export const supportsLegendTable = (type: unknown): boolean =>
@@ -71,7 +72,16 @@ const pointValue = (point: any): number | null => {
   return Number.isFinite(value) ? value : null;
 };
 
-const addPoints = (totals: SeriesTotals, data: readonly unknown[], mirrored: boolean): void => {
+const pointX = (point: any): any => {
+  const datum = Array.isArray(point) ? point : point?.value;
+  return Array.isArray(datum) ? datum[0] : undefined;
+};
+
+const addPoints = (
+  totals: SeriesTotals,
+  data: readonly unknown[],
+  { mirrored, timed }: { mirrored: boolean; timed: boolean },
+): void => {
   for (const point of data) {
     const drawn = pointValue(point);
     if (drawn === null) continue;
@@ -80,11 +90,15 @@ const addPoints = (totals: SeriesTotals, data: readonly unknown[], mirrored: boo
     totals.max = Math.max(totals.max, value);
     totals.sum += value;
     totals.count += 1;
+    // One chart writes all its times the same way, as dates or ISO text, so they compare unparsed.
+    const time = timed ? pointX(point) : undefined;
+    if (time < totals.lastTime!) continue;
     totals.last = value;
+    totals.lastTime = time;
   }
 };
 
-/** One row per legend entry, with its values over the points the chart draws. */
+/** One row per legend entry, with its values over the points the chart was given to draw. */
 export const buildLegendTableRows = (
   options: any,
   panel: LegendTablePanel | null | undefined,
@@ -98,6 +112,7 @@ export const buildLegendTableRows = (
   const format = isPercentStack(panel)
     ? (value: number) => `${value.toFixed(decimals)}%`
     : lookup.formatValue;
+  const xAxes: any[] = [options?.xAxis ?? []].flat();
   const totalsByName = new Map<string, SeriesTotals>();
   for (const entry of series) {
     const name = String(entry?.name ?? "");
@@ -116,7 +131,10 @@ export const buildLegendTableRows = (
       totalsByName.set(name, totals);
     }
     // A mirrored series is drawn below zero but reads as its magnitudes, so min and max must too.
-    addPoints(totals, entry.data, lookup.get(name)?.style?.transform === "negative_y");
+    addPoints(totals, entry._dataBeforeLog ?? entry.data, {
+      mirrored: lookup.get(name)?.style?.transform === "negative_y",
+      timed: xAxes[entry.xAxisIndex ?? 0]?.type === "time",
+    });
   }
 
   return [...totalsByName].map(([name, totals]) => {

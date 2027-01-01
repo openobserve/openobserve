@@ -342,11 +342,14 @@ const applyLogScale = (options: any, panelSchema: any) => {
     if (typeof axis.min === "number" && axis.min <= 0) delete axis.min;
     if (typeof axis.max === "number" && axis.max <= 0) delete axis.max;
   }
+  const undrawable = (point: any) => (pointY(point) ?? 1) <= 0;
   for (const series of dataSeriesOf(options)) {
-    series.data = series.data.map((point: any) => {
-      const y = pointY(point);
-      return y !== null && y <= 0 ? withPointY(point, null) : point;
-    });
+    if (!series.data.some(undrawable)) continue;
+    // The legend's values must still count the points a log axis cannot draw.
+    series._dataBeforeLog = series.data;
+    series.data = series.data.map((point: any) =>
+      undrawable(point) ? withPointY(point, null) : point,
+    );
   }
 };
 

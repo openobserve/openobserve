@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { applyCartesianOptions } from "./cartesianOptions";
 import { buildLegendTableRows, legendTableKeys, withoutChartLegend } from "./legendTable";
 import { TOOLTIP_SCROLL_STYLE } from "./promql/shared/types";
 import { toSeriesOverrideEntry } from "./seriesOverrides";
@@ -99,6 +100,38 @@ describe("buildLegendTableRows", () => {
     const [row] = rows([line("a", [-10, -50, -30])], { override_config });
     expect(row).toMatchObject({ min: 10, max: 50, mean: 30, last: 30 });
     expect(row.text).toMatchObject({ min: "10.0", max: "50.0" });
+  });
+
+  it.each([
+    ["date objects", [3, 1, 2].map((day) => new Date(2027, 0, day))],
+    ["ISO text", ["2027-01-03T00:00:00.000", "2027-01-01T00:00:00.000", "2027-01-02T00:00:00.000"]],
+  ])(
+    "takes Last from the newest point of a time chart, whatever the row order, for %s",
+    (_n, xs) => {
+      const data = xs.map((x, index) => [x, [30, 10, 20][index]]);
+      const [row] = rows([{ name: "a", data }], {}, { xAxis: [{ type: "time" }] });
+      expect(row.last).toBe(30);
+    },
+  );
+
+  it("takes Last from the last position of a category chart", () => {
+    const [row] = rows([{ name: "a", data: [30, 10, 20] }], {}, { xAxis: { type: "category" } });
+    expect(row.last).toBe(20);
+  });
+
+  it("counts the zeros a log axis cannot draw", async () => {
+    const schema = panel({ y_axis_scale: "log" });
+    const options = {
+      xAxis: { type: "time" },
+      yAxis: { type: "value" },
+      series: [line("a", [50, 20, 0, 0]), line("b", [5, 6])],
+    };
+    applyCartesianOptions(options, schema);
+    expect(options.series[0].data.map((point: any) => point[1])).toEqual([50, 20, null, null]);
+    expect(buildLegendTableRows(options, schema)).toMatchObject([
+      { name: "a", min: 0, max: 50, mean: 17.5, last: 0 },
+      { name: "b", min: 5, max: 6, mean: 5.5, last: 6 },
+    ]);
   });
 
   it("leaves out what the legend leaves out", () => {
