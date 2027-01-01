@@ -16,6 +16,7 @@ import { ref, watch, type InjectionKey, type Ref } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { queryClient } from "@/composables/query/queryClient";
+import { EMPTY_LIST_STALE_TIME } from "@/composables/query/cachePolicy";
 import { streamPageQuery, streamProbeQuery, STREAM_PROBE_PAGE } from "@/services/stream.queries";
 import analytics from "@/services/product_analytics";
 import {
@@ -165,8 +166,9 @@ const userStreamsOfType = async (
   orgId: string,
   type: UserDataStreamType,
 ): Promise<ListedStream[] | null> => {
+  // Home's overview may have just probed this type; a probe seconds old is still this load's answer
   const total = await queryClient
-    .fetchQuery(streamProbeQuery(orgId, type))
+    .fetchQuery({ ...streamProbeQuery(orgId, type), staleTime: EMPTY_LIST_STALE_TIME })
     .then((r) => r.total)
     .catch(() => null);
   if (total === null) return null;
