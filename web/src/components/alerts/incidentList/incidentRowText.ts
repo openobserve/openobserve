@@ -16,14 +16,11 @@
 import { suggestedResolveCause } from "@/components/alerts/incidentDetail/header/incidentHeader";
 import type { Incident, IncidentRecordedCause, RcaBand } from "@/services/incidents";
 import type { ResolutionCause } from "@/ts/interfaces/oncall";
-import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { SYSTEM_ACTOR } from "@/utils/downtimes/quickMute";
 import { incidentTime } from "@/utils/incidents/incidentUnfold";
-import type { IncidentTargetKind } from "@/utils/incidents/incidentTarget";
 import type { NoisyAlert } from "@/utils/incidents/noisyAlerts";
 import { isLiveRca } from "@/utils/incidents/rcaCell";
-
-const DAY_US = 86_400_000_000;
 
 /** A cell of a main line and an optional quieter second line. */
 export interface CellText {
@@ -43,47 +40,7 @@ export interface People {
 
 const LIST = "alerts.incidents.v8.list";
 
-const TARGET_WORD: Record<IncidentTargetKind, I18nKey> = {
-  workload: `${LIST}.target.workload`,
-  node: `${LIST}.target.node`,
-  job: `${LIST}.target.job`,
-  service: `${LIST}.target.service`,
-  host: `${LIST}.target.host`,
-  other: `${LIST}.target.other`,
-};
-
-const NTH: Partial<Record<Intl.LDMLPluralRule, I18nKey>> = {
-  one: `${LIST}.nth.one`,
-  two: `${LIST}.nth.two`,
-  few: `${LIST}.nth.few`,
-};
-// The words are English until they are translated, so the rule that picks them is too.
-const ordinalRule = new Intl.PluralRules("en", { type: "ordinal" });
-
-const ordinal = (t: TranslateFn, n: number) =>
-  t(NTH[ordinalRule.select(n)] ?? `${LIST}.nth.other`, { n });
-
-/** "3rd time on this node", or null when the server did not count. */
-export function seenBefore(
-  t: TranslateFn,
-  repeat: Incident["repeat"],
-  kind: IncidentTargetKind,
-  now: number,
-): { text: I18nText; tooltip: I18nText } | null {
-  if (!repeat) return null;
-  const { count, position, since } = repeat;
-  const days = Math.max(1, Math.round((now * 1000 - since) / DAY_US));
-  const target = t(TARGET_WORD[kind]);
-  return {
-    text:
-      position <= 1
-        ? t(`${LIST}.firstTime`, { target, days }, days)
-        : t(`${LIST}.timesOn`, { target, nth: ordinal(t, position) }),
-    tooltip: t(`${LIST}.timesTooltip`, { count, days }, count),
-  };
-}
-
-/** What an incident promoted from an on-call page says instead; it came from no repeating alert. */
+/** What an incident promoted from an on-call page says. */
 export const fromPageText = (
   t: TranslateFn,
   incident: Pick<Incident, "group_values" | "alert_count">,

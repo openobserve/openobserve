@@ -13281,25 +13281,8 @@
             "calibration": "Alert calibration",
             "lastFiring": "Last firing"
           },
-          "firstTime": "First time on this {target} in {days} day | First time on this {target} in {days} days",
-          "timesOn": "{nth} time on this {target}",
           "fromPage": "Created from an on-call page",
           "alertsLinked": "{count} alert linked | {count} alerts linked",
-          "timesTooltip": "The same alert opened {count} incident on this target in the last {days} days | The same alert opened {count} incidents on this target in the last {days} days",
-          "nth": {
-            "one": "{n}st",
-            "two": "{n}nd",
-            "few": "{n}rd",
-            "other": "{n}th"
-          },
-          "target": {
-            "workload": "workload",
-            "node": "node",
-            "job": "job",
-            "service": "service",
-            "host": "host",
-            "other": "target"
-          },
           "noisyTooltip": "From Alert calibration: {finding}",
           "acknowledged": "Acknowledged",
           "notAcknowledged": "Not acknowledged",

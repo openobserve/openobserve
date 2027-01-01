@@ -29,42 +29,13 @@ import {
   ownerText,
   reasonText,
   resolvedText,
-  seenBefore,
 } from "./incidentRowText";
 import { labelsFromKeys, labelsToKeys } from "./labelKeys";
 
 const t = i18n.global.t as TranslateFn;
-const DAY_MS = 86_400_000;
 const now = Date.UTC(2026, 11, 20);
 const at = now * 1000;
 const people = { me: "me@x.io", nameOf: (email: string) => (email === "p@x.io" ? "Priya" : email) };
-
-describe("seenBefore", () => {
-  const repeat = (position: number) => ({
-    count: 12,
-    position,
-    since: (now - 30 * DAY_MS) * 1000,
-    last_cause: null,
-  });
-
-  it.each([
-    [1, "First time on this node in 30 days"],
-    [2, "2nd time on this node"],
-    [3, "3rd time on this node"],
-    [11, "11th time on this node"],
-    [21, "21st time on this node"],
-  ])("place %i reads %s", (position, text) => {
-    expect(seenBefore(t, repeat(position), "node", now)?.text).toBe(text);
-  });
-
-  it("explains the count and says nothing when the server did not count", () => {
-    expect(seenBefore(t, repeat(3), "other", now)?.tooltip).toBe(
-      "The same alert opened 12 incidents on this target in the last 30 days",
-    );
-    expect(seenBefore(t, null, "node", now)).toBeNull();
-    expect(seenBefore(t, undefined, "node", now)).toBeNull();
-  });
-});
 
 describe("incidentTitle", () => {
   it("falls back to the labels, then to Unknown", () => {

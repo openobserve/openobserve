@@ -140,10 +140,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <IncidentTitleCell
             :incident="row"
             :to="incidentRoute(row)"
-            :now="now"
             :noisy="noisyAlertOf(row, noisy.byAlertId.value)"
             :muted="mutedTag(row.muted_by_downtime_id)"
-            :hide-repeat="isRecurring"
           />
         </template>
         <template #cell-severity="{ row }">

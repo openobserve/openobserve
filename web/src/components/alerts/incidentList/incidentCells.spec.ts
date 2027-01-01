@@ -70,7 +70,6 @@ describe("IncidentTitleCell", () => {
       props: {
         incident: incident(over),
         to: "/incident-link",
-        now,
         noisy: null,
         muted: null,
         ...props,
@@ -78,36 +77,23 @@ describe("IncidentTitleCell", () => {
       global,
     });
 
-  it("links the title and names the target", () => {
-    const wrapper = mountCell({ group_values: { k8s_node_name: "node-7f3a", cluster: "eu" } });
+  it("links the title and leaves the target and the repeat count to the incident page", () => {
+    const repeat = { count: 3, position: 3, since: now * 1000 - 720 * HOUR_US, last_cause: null };
+    const wrapper = mountCell({ title: "Disk full", group_values: { node: "node-7f3a" }, repeat });
 
     expect(wrapper.get('[data-test="incident-list-title-link"]').attributes("href")).toContain(
       "incident-link",
     );
-    expect(wrapper.get('[data-test="incident-target"]').text()).toContain("node-7f3a");
+    expect(squeeze(wrapper.text())).toBe("Disk full");
   });
 
-  it("says how often it came back, unless the view has a column for it", () => {
-    const repeat = { count: 3, position: 3, since: now * 1000 - 720 * HOUR_US, last_cause: null };
-    const values = { group_values: { node: "a" }, repeat };
-
-    expect(mountCell(values).get('[data-test="incident-list-repeat"]').text()).toContain(
-      "3rd time on this node",
-    );
-    expect(
-      mountCell(values, { hideRepeat: true }).find('[data-test="incident-list-repeat"]').exists(),
-    ).toBe(false);
-  });
-
-  it("says an incident came from an on-call page instead of how often it came back", () => {
-    const repeat = { count: 1, position: 1, since: now * 1000 - 720 * HOUR_US, last_cause: null };
+  it("says an incident came from an on-call page", () => {
     const group_values = { oncall_response_id: "r1" };
-    const wrapper = mountCell({ group_values, alert_count: 1, repeat });
+    const wrapper = mountCell({ group_values, alert_count: 1 });
 
     expect(wrapper.get('[data-test="incident-list-from-page"]').text()).toBe(
       "Created from an on-call page · 1 alert linked",
     );
-    expect(wrapper.find('[data-test="incident-list-repeat"]').exists()).toBe(false);
   });
 
   it("tags a noisy alert with calibration's reason", () => {
