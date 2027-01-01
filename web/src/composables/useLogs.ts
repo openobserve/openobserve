@@ -696,16 +696,19 @@ const useLogs = (t: TranslateFn) => {
       if (field_value === null || field_value === undefined || (isTyped && field_value === "")) {
         return `${quotedField} ${action == "include" ? "is" : "is not"} null`;
       }
-      let expression = `${quotedField} ${operator} ${sqlLiteral(field_value)}`;
-
+      let valueLiteral = sqlLiteral(field_value);
       if (isNumericType(fieldType)) {
-        expression = `${quotedField} ${operator} ${field_value}`;
+        valueLiteral = String(field_value);
       } else if (isBooleanType(fieldType)) {
         operator = action == "include" ? "is" : "is not";
-        expression = `${quotedField} ${operator} ${field_value}`;
+        return `${quotedField} ${operator} ${field_value}`;
       }
 
-      return expression;
+      // `NULL != x` is unknown in SQL, so excluding a value must keep rows where the field is missing.
+      if (action === "exclude") {
+        return `(${quotedField} != ${valueLiteral} OR ${quotedField} IS NULL)`;
+      }
+      return `${quotedField} ${operator} ${valueLiteral}`;
     } catch (e: any) {
       console.log("Error while getting filter expression by field type", e);
       const quotedField =

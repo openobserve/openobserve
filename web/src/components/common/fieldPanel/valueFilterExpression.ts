@@ -11,6 +11,11 @@ export const valueKeyLabel = (key: string): I18nText | undefined =>
     ? raw("")
     : undefined;
 
+const alreadyAllowsNull = (condition: string, nullCondition: string): boolean => {
+  const esc = nullCondition.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\bor\\s+${esc}\\s*\\)$`, "i").test(condition.trim());
+};
+
 /** One field's picked values as one condition: includes OR together, excludes AND onto them, wrapped so the page replaces it whole. */
 export const joinValueConditions = (
   include: string[],
@@ -24,7 +29,11 @@ export const joinValueConditions = (
   // `f != 'c'` is unknown on a null row, so with null included each exclusion lets null through.
   const excludeParts =
     includePart && nullCondition
-      ? exclude.map((condition) => `(${condition}${or}${nullCondition})`)
+      ? exclude.map((condition) =>
+          alreadyAllowsNull(condition, nullCondition)
+            ? condition
+            : `(${condition}${or}${nullCondition})`,
+        )
       : exclude;
   if (!excludeParts.length) return includePart;
   if (!includePart && excludeParts.length === 1) return excludeParts[0];

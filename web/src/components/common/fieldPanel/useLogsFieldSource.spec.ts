@@ -1760,18 +1760,20 @@ describe("useLogsFieldSource", () => {
       source.addValueFilters("level", ["a", "b"], []);
       expect(searchObj.data.stream.addToFilter).toBe("(level = 'a' OR level = 'b')");
       source.addValueFilters("level", [], ["a", "b"]);
-      expect(searchObj.data.stream.addToFilter).toBe("(level != 'a' AND level != 'b')");
+      expect(searchObj.data.stream.addToFilter).toBe(
+        "((level != 'a' OR level IS NULL) AND (level != 'b' OR level IS NULL))",
+      );
       source.addValueFilters("level", ["a", "b"], ["c", "d"]);
       expect(searchObj.data.stream.addToFilter).toBe(
-        "((level = 'a' OR level = 'b') AND level != 'c' AND level != 'd')",
+        "((level = 'a' OR level = 'b') AND (level != 'c' OR level IS NULL) AND (level != 'd' OR level IS NULL))",
       );
       source.addValueFilters("level", ["a", MISSING_VALUE_KEY], ["c"]);
       expect(searchObj.data.stream.addToFilter).toBe(
-        "((level = 'a' OR level is null OR level = '') AND (level != 'c' OR level is null))",
+        "((level = 'a' OR level is null OR level = '') AND (level != 'c' OR level IS NULL))",
       );
       source.addValueFilters("code", [MISSING_VALUE_KEY], ["500"]);
       expect(searchObj.data.stream.addToFilter).toBe(
-        "(code is null AND (code != 500 OR code is null))",
+        "(code is null AND (code != 500 OR code IS NULL))",
       );
       searchObj.meta.sqlMode = true;
       source.addValueFilters("user", ["x"], []);
@@ -1783,7 +1785,9 @@ describe("useLogsFieldSource", () => {
       source.addValueFilters("k", [MISSING_VALUE_KEY, "x"], []);
       expect(searchObj.data.stream.addToFilter).toBe("(k is null OR k = '' OR k = 'x')");
       source.addValueFilters("k", [], [MISSING_VALUE_KEY, "x"]);
-      expect(searchObj.data.stream.addToFilter).toBe("(k is not null AND k != '' AND k != 'x')");
+      expect(searchObj.data.stream.addToFilter).toBe(
+        "(k is not null AND k != '' AND (k != 'x' OR k IS NULL))",
+      );
       seed([
         stream("s1", { schema: [{ name: "k", type: "Utf8" }] }),
         stream("s2", { schema: [{ name: "k", type: "Int64" }] }),

@@ -1390,14 +1390,14 @@ describe("Use Logs Composable", () => {
 
       expect(
         wrapper.vm.getFilterExpressionByFieldType("op", "notificationHandling's", "exclude"),
-      ).toBe("op != 'notificationHandling''s'");
+      ).toBe("(op != 'notificationHandling''s' OR op IS NULL)");
     });
 
     it.each([
       ["", "include", "k = ''"],
-      ["", "exclude", "k != ''"],
+      ["", "exclude", "(k != '' OR k IS NULL)"],
       ["null", "include", "k = 'null'"],
-      ["null", "exclude", "k != 'null'"],
+      ["null", "exclude", "(k != 'null' OR k IS NULL)"],
       [null, "include", "k is null"],
       [undefined, "exclude", "k is not null"],
     ])("only a real null becomes a null check: %j %s", (value, action, expression) => {
@@ -1421,6 +1421,16 @@ describe("Use Logs Composable", () => {
       ];
 
       expect(wrapper.vm.getFilterExpressionByFieldType("code", "", action)).toBe(expression);
+    });
+
+    it("keeps missing rows when excluding a numeric value", () => {
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      setupStreamSchema("code", "Int64");
+
+      expect(wrapper.vm.getFilterExpressionByFieldType("code", 500, "exclude")).toBe(
+        "(code != 500 OR code IS NULL)",
+      );
+      expect(wrapper.vm.getFilterExpressionByFieldType("code", 500, "include")).toBe("code = 500");
     });
   });
 });

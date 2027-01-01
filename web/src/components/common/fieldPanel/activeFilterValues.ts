@@ -62,10 +62,43 @@ export const collectActiveValues = (
 ): ActiveFilterValues => {
   const include: Record<string, string[]> = {};
   const exclude: Record<string, string[]> = {};
+  const isNullArm = (node: WhereNode | undefined, col: string): boolean =>
+    String(node?.operator ?? "").toUpperCase() === "IS" &&
+    !!node?.left &&
+    fieldOf(node.left) === col &&
+    node.right?.type === "null";
+
+  // `(f != x OR f IS NULL)` excludes x while keeping missing rows; it is not an include of null.
+  const nullSafeExclude = (node: WhereNode): { col: string; literal: unknown } | null => {
+    const match = (cmp: WhereNode | undefined, nullArm: WhereNode | undefined) => {
+      const cmpOp = String(cmp?.operator ?? "").toUpperCase();
+      if (cmpOp !== "!=" && cmpOp !== "<>") return null;
+      const col = cmp?.left ? fieldOf(cmp.left) : null;
+      const literal = cmp?.right?.value;
+      if (!col || literal === null || literal === undefined) return null;
+      return isNullArm(nullArm, col) ? { col, literal } : null;
+    };
+    return match(node.left, node.right) ?? match(node.right, node.left);
+  };
+
   const walk = (node: WhereNode | undefined | null) => {
     if (!node) return;
     const op = String(node.operator ?? "").toUpperCase();
-    if (op === "AND" || op === "OR") {
+    if (op === "OR") {
+      const excluded = nullSafeExclude(node);
+      if (excluded) {
+        if (excluded.literal === "") {
+          if (fieldType) push(exclude, excluded.col, EMPTY_TEXT_KEY);
+        } else {
+          push(exclude, excluded.col, unescapeSqlLiteral(excluded.literal));
+        }
+        return;
+      }
+      walk(node.left);
+      walk(node.right);
+      return;
+    }
+    if (op === "AND") {
       walk(node.left);
       walk(node.right);
       return;

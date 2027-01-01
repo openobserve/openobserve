@@ -127,7 +127,7 @@ describe("addLogsCellFilter", () => {
   it("ANDs the cell when the field sits in an OR with another field", () => {
     so().data.query = "level = 'info' OR status = 'x'";
     expect(cell("level", "info", "exclude")).toEqual({
-      filter: "level != 'info'",
+      filter: "(level != 'info' OR level IS NULL)",
       mode: "append",
     });
   });
@@ -169,6 +169,24 @@ describe("addLogsCellFilter", () => {
     expect(readLogsActiveFilters(so(), parse).include).toEqual({ level: ["\u0000isnull"] });
     so().data.query = "(level is null OR level = '')";
     expect(readLogsActiveFilters(so(), parse).include).toEqual({ level: [MISSING_VALUE_KEY] });
+  });
+
+  it("reads a null-safe exclude as an exclude only, without ticking null", () => {
+    so().data.query = "(level != 'present' OR level IS NULL)";
+    expect(readLogsActiveFilters(so(), parse)).toEqual({
+      include: {},
+      exclude: { level: ["present"] },
+    });
+    so().data.query = "(level IS NULL OR level != 'present')";
+    expect(readLogsActiveFilters(so(), parse)).toEqual({
+      include: {},
+      exclude: { level: ["present"] },
+    });
+    so().data.query = "((level != 'a' OR level IS NULL) AND (level != 'b' OR level IS NULL))";
+    expect(readLogsActiveFilters(so(), parse)).toEqual({
+      include: {},
+      exclude: { level: ["a", "b"] },
+    });
   });
 });
 
