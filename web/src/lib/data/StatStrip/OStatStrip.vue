@@ -156,7 +156,17 @@ const flat = computed(
 const rootRef = ref<HTMLElement | null>(null);
 const scrollRef = ref<HTMLElement | null>(null);
 
-// What the strip needs to show every chip: the scroll box's padding only makes room for focus rings.
+// Measured from the chips themselves: the scroll box stretches on a line of its own, so its scrollWidth
+// would report the whole line and the strip could never move back beside the search.
+const chipsWidth = () => {
+  const chips = scrollRef.value?.children;
+  if (!chips?.length) return 0;
+  const first = chips[0].getBoundingClientRect();
+  const last = chips[chips.length - 1].getBoundingClientRect();
+  return Math.max(first.right, last.right) - Math.min(first.left, last.left);
+};
+
+// What the strip needs to show every chip.
 const naturalWidth = () => {
   const root = rootRef.value;
   if (!root) return 0;
@@ -166,8 +176,7 @@ const naturalWidth = () => {
     ? divider.getBoundingClientRect().width +
       (parseFloat(getComputedStyle(divider).marginInlineEnd) || 0)
     : 0;
-  const chips = scrollRef.value ? scrollRef.value.scrollWidth - 8 : 0;
-  return (kpis?.scrollWidth ?? 0) + dividerWidth + Math.max(chips, 0);
+  return (kpis?.scrollWidth ?? 0) + dividerWidth + chipsWidth();
 };
 
 const inlineChips = computed(() => !isRow.value && chipStrip.value);
