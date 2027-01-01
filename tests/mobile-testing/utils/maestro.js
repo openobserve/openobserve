@@ -1,10 +1,11 @@
 // Runs a Maestro flow (the "drive the app" layer). Cross-platform selectors by text,
 // so flows are robust — no coordinate taps.
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 
 const MAESTRO_BIN = path.join(os.homedir(), '.maestro', 'bin', 'maestro');
+const FLOW_TIMEOUT_MS = 5 * 60 * 1000;
 
 function maestroEnv() {
   const androidHome = process.env.ANDROID_HOME || '/opt/homebrew/share/android-commandlinetools';
@@ -37,18 +38,22 @@ function androidEmulator() {
   }
 }
 
-/** Run a flow file under maestro/. Returns { ok }. Throws on non-zero unless throwOnFail=false. */
-function runFlow(relativeFlowPath, { throwOnFail = true, device = '' } = {}) {
+function flowArgs(relativeFlowPath, device, env) {
   const flow = path.join(__dirname, '..', 'maestro', relativeFlowPath);
   // iOS passes the simulator udid explicitly; Android flows default to the attached emulator
   // (needed because Maestro is ambiguous when a sim AND an emulator are both booted).
   const target = device || androidEmulator();
-  const args = target ? ['--device', target, 'test', flow] : ['test', flow];
+  const vars = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
+  return [...(target ? ['--device', target] : []), 'test', ...vars, flow];
+}
+
+/** Run a flow file under maestro/. Returns { ok }. Throws on non-zero unless throwOnFail=false. */
+function runFlow(relativeFlowPath, { throwOnFail = true, device = '' } = {}) {
   try {
-    execFileSync(MAESTRO_BIN, args, {
+    execFileSync(MAESTRO_BIN, flowArgs(relativeFlowPath, device, {}), {
       env: maestroEnv(),
       stdio: 'inherit',
-      timeout: 5 * 60 * 1000,
+      timeout: FLOW_TIMEOUT_MS,
     });
     return { ok: true };
   } catch (e) {
@@ -57,4 +62,18 @@ function runFlow(relativeFlowPath, { throwOnFail = true, device = '' } = {}) {
   }
 }
 
-module.exports = { runFlow, MAESTRO_BIN };
+/** Like runFlow, but keeps this process free to answer the app's requests while the flow runs. */
+function runFlowAsync(relativeFlowPath, { device = '', env = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const fail = (reason) => reject(new Error(`Maestro flow failed: ${relativeFlowPath}\n${reason}`));
+    const child = spawn(MAESTRO_BIN, flowArgs(relativeFlowPath, device, env), {
+      env: maestroEnv(),
+      stdio: 'inherit',
+      timeout: FLOW_TIMEOUT_MS,
+    });
+    child.on('error', (e) => fail(e.message));
+    child.on('exit', (code, signal) => (code === 0 ? resolve() : fail(`exit ${code ?? signal}`)));
+  });
+}
+
+module.exports = { runFlow, runFlowAsync, MAESTRO_BIN };

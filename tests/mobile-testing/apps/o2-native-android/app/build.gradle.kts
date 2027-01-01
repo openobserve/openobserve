@@ -40,7 +40,7 @@ android {
 
 // SDK version is overridable at build time (CI sets O2_ANDROID_SDK_VERSION on a release event to
 // test the LATEST SDK); with none set it falls back to the committed pin, so builds stay reproducible.
-val ooSdkVersion = System.getenv("O2_ANDROID_SDK_VERSION") ?: "0.1.0"
+val ooSdkVersion = System.getenv("O2_ANDROID_SDK_VERSION") ?: "0.2.0"
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")

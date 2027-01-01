@@ -1,0 +1,7 @@
+build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+.build/
+Sources/GeneratedConfig.swift
+Sources/Info.plist

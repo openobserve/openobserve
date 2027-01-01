@@ -24,6 +24,7 @@ local instance, and mints its own RUM token per run:
 | RN (o2-rum-tester) | inline `@gen:*` consts in `App.tsx` (NOT a JSON import — that breaks the Hermes release upload) | `scripts/gen-config.js` (postinstall, seds `App.tsx` from `O2_RUM_*`) |
 | Android-native | `BuildConfig.OO_*` fields | `build.gradle.kts` reads `O2_RUM_*` via `System.getenv` |
 | iOS-native | `Sources/GeneratedConfig.swift` | `gen-config.sh` (reads `O2_RUM_*`) |
+| Coexistence apps | the same two mechanisms | `app/build.gradle.kts`, `build.sh` (`O2_RUM_*` plus `DD_INTAKE_URL`) |
 
 Env the CI job sets before building: `O2_RUM_HOST`, `O2_RUM_ORG`, `O2_RUM_TOKEN`, `O2_RUM_ENV`.
 With none set, every generator keeps the committed **placeholders** — so set these (or `.env`) for a
@@ -33,15 +34,17 @@ real local target.
 
 - **Android emulator** can't see the host's `localhost`; it reaches the host at **`10.0.2.2`**. So the
   app posts to `http://10.0.2.2:5080` while the suite's API/UI checks (on the host) use `localhost:5080`.
+- **Every Android flow fails at its first "is visible" step** (16 failed, 2 passed) while `_rumdata` still gets
+  events: a system "isn't responding" pop-up can cover the app. `scripts/clear-android-popups.sh` closes it
+  before the suites. Failed runs upload the device screenshots as `maestro-debug-android` / `maestro-debug-ios`.
 - **iOS simulator** shares the host network → app and suite both use `localhost:5080`.
 - Cleartext HTTP to the local instance: Android manifests set `usesCleartextTraffic="true"`; the RN
   iOS build adds an ATS `NSAllowsLocalNetworking` key at build time (committed source stays HTTPS).
 
 ## Testing the latest SDK (version injection)
 
-The fixture apps **pin** the SDK version (RN `@openobserve/mobile-react-native` `0.1.1`; the Android
-and iOS native SDKs `0.1.0` — separate packages, independently versioned) so ordinary runs are
-reproducible. But on a **release** we want to test the *new* version, not the frozen pin. So the SDK
+The fixture apps **pin** the SDK version (separate packages, independently versioned) so ordinary runs
+are reproducible. But on a **release** we want to test the *new* version, not the frozen pin. So the SDK
 version is a build input, defaulting to the pin:
 
 | App | Override mechanism | Env |
@@ -49,10 +52,14 @@ version is a build input, defaulting to the pin:
 | RN | workflow `npm install @openobserve/mobile-react-native@<ver>` before build | `O2_RN_SDK_VERSION` |
 | Android-native | `build.gradle.kts`: `System.getenv("O2_ANDROID_SDK_VERSION") ?: "<pin>"` | `O2_ANDROID_SDK_VERSION` |
 | iOS-native | workflow `sed` of `project.yml` `exactVersion` before xcodegen | `O2_IOS_SDK_VERSION` |
+| Coexistence apps | `app/build.gradle.kts` (Android), `build.sh` (iOS) | the two above, plus `DD_ANDROID_SDK_VERSION` / `DD_IOS_SDK_VERSION` |
 
 The **`mobile-sdk-release` dispatch** carries `{sdk, version}`; the "Resolve SDK version override" step
 maps it to the right env so a release **builds + tests against the latest SDK**. A manual run can do the
 same via the `sdk` + `sdk_version` inputs. Unset → the committed pin (reproducible).
+
+The **weekly schedule** does not depend on that dispatch: `scripts/latest-sdk-versions.js` reads the
+latest version of every SDK from the public registries and the run uses those.
 
 ## Triggers
 
@@ -64,6 +71,7 @@ A `decide` job turns each event into `run_android` / `run_ios`, so device jobs r
 | `repository_dispatch` (`mobile-sdk-release`) | an SDK repo publishes a release (cross-repo) | the SDK's platform (`sdk` = `ios`→iOS, `android`→Android, `react-native`→both) |
 | `pull_request` (paths) | a PR touches Android/shared mobile-RUM code | preflight + **Android** device jobs (iOS is label-gated) |
 | `pull_request` + `mobile-e2e` label | full pre-merge gate | preflight + **both** platforms |
+| `schedule` (weekly) | Mondays 02:00 UTC | **both** platforms on the latest published SDKs + `sdk_drift` |
 | `workflow_dispatch` | manual; `run_full_suite=true` + `platforms` | preflight + the chosen platforms |
 
 ### The cross-repo trigger
@@ -99,6 +107,7 @@ an exact-source local build fallback:
   on the iOS simulator host, and no other PR workflow produces an exact-SHA Darwin artifact.
 - **Android** → `ubuntu-latest` + KVM emulator, runs the Linux binary; app reaches it at `10.0.2.2`.
 - **iOS** → `macos-15` + simulator (pinned **Xcode 16.4**), runs the macOS binary; app uses `localhost`.
+  The coexistence app alone is built with Xcode 26, which current Datadog releases require.
 - **`merge_reports`** combines both platforms into one HTML report (survives a failed device job).
 
 `release-ci` sets `debug-assertions=true`, which puts rust-embed in disk-read mode. The resolver therefore
@@ -113,7 +122,7 @@ cleartext-HTTP handling are recorded below / in the git history.
 
 ## Validated locally
 
-- Suite parses (`playwright --list`): 46 tests, 4 platforms (+ sdk-drift project).
+- Suite parses (`playwright --list`).
 - `gen-config.js` / `gen-config.sh` keep the committed **placeholders** when no env is set, and
   substitute `O2_RUM_*` when set.
 - Android/iOS native config wiring is in place (`BuildConfig.OO_*`, `GeneratedConfig`).

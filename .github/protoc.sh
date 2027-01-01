@@ -1,7 +1,7 @@
 #! /bin/bash
 set -e
 
-PLATFORM=$(uname -p)
+PLATFORM=$(uname -m)
 
 if [[ $PLATFORM == "x86_64" ]]; then
   curl -L --output protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-linux-x86_64.zip"

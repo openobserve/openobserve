@@ -1,54 +1,73 @@
-// SDK install-doc version drift — does the SDK version the OpenObserve UI documents stay in sync
-// with the LATEST published SDK? (Product finding: the RUM install cards pin alpha.4 while the SDKs
-// ship alpha.5/alpha.6 — see docs/COVERAGE-MATRIX.md.)
-//
-// SKIPPED (test.fixme) for now: the mobile-RUM install docs are still under active development, so
-// the pinned versions move. Enable once the docs are version-synced (dev to update). The logic below
-// is real and ready — it fetches the latest published version per registry and compares it to what
-// the docs pin.
+// Checks that a released SDK version reached every place a customer installs it from. No device needed.
+const fs = require('fs');
+const path = require('path');
 const { test, expect } = require('@playwright/test');
+const { get, latest } = require('../utils/sdkReleases');
 
-// Latest published version, per registry (the source of truth the UI docs should track).
-async function latestPublished(kind) {
-  if (kind === 'react-native') {
-    const r = await fetch('https://registry.npmjs.org/@openobserve/mobile-react-native/latest');
-    return (await r.json()).version;
-  }
-  if (kind === 'ios') {
-    const r = await fetch('https://api.github.com/repos/openobserve/openobserve-sdk-ios/releases/latest');
-    // GitHub release tags are conventionally `v`-prefixed; strip it so the compare isn't a guaranteed
-    // miss when the versions are actually in sync.
-    return ((await r.json()).tag_name || '').replace(/^v/, '');
-  }
-  if (kind === 'android') {
-    const r = await fetch('https://repo1.maven.org/maven2/ai/openobserve/o2-sdk-android-rum/maven-metadata.xml');
-    const xml = await r.text();
-    return (xml.match(/<release>([^<]+)<\/release>/) || xml.match(/<latest>([^<]+)<\/latest>/) || [])[1];
-  }
-  throw new Error(`unknown SDK kind: ${kind}`);
+const CARDS = path.join(__dirname, '../../../web/src/components/ingestion/setupCard/content');
+const PODS = [
+  'OpenObserveCore',
+  'OpenObserveInternal',
+  'OpenObserveRUM',
+  'OpenObserveLogs',
+  'OpenObserveTrace',
+  'OpenObserveSessionReplay',
+  'OpenObserveCrashReporting',
+  'OpenObserveWebViewTracking',
+  'OpenObserveFlags',
+  'OpenObserveProfiling',
+];
+
+function documented(file, constant) {
+  const match = fs
+    .readFileSync(path.join(CARDS, file), 'utf8')
+    .match(new RegExp(`export const ${constant} = "([^"]+)"`));
+  if (!match) throw new Error(`${constant} not found in ${file}`);
+  return match[1];
 }
 
-// What each platform's install card currently documents (update as the docs move; Android/iOS cards
-// are enterprise-surfaced, React Native is OSS `RUM_RN_SDK_VERSION`).
-const DOCUMENTED = {
-  'react-native': '0.1.0-alpha.4',
-  android: '0.1.0-alpha4',
-  ios: '0.1.0-alpha.4',
-};
+/** Every version the published React Native package pins, matched by `pattern` in one of its files. */
+async function reactNativePins(file, pattern) {
+  const version = await latest.reactNative();
+  const text = await (
+    await get(`https://unpkg.com/@openobserve/mobile-react-native@${version}/${file}`)
+  ).text();
+  const pins = [...new Set([...text.matchAll(pattern)].map((m) => m[1]))];
+  if (!pins.length) throw new Error(`no native SDK pin found in ${file}@${version}`);
+  return pins;
+}
 
-test.describe('SDK install-doc version drift (o2-enterprise#2289)', () => {
-  for (const kind of ['react-native', 'android', 'ios']) {
-    // Enable (remove .fixme) once the docs are kept version-synced.
-    test.fixme(
-      `the ${kind} install card documents the latest published SDK version`,
-      { tag: ['@docs', '@sdk-drift', '@known-bug'] },
-      async () => {
-        const published = await latestPublished(kind);
-        expect(
-          DOCUMENTED[kind],
-          `the ${kind} install doc pins ${DOCUMENTED[kind]} but the latest published is ${published}`,
-        ).toBe(published);
-      },
-    );
+test.describe('SDK release channels agree', { tag: ['@sdk-drift'] }, () => {
+  for (const pod of PODS) {
+    test(`the ${pod} pod is published at the latest iOS SDK version`, async () => {
+      const { versions } = await (await get(`https://trunk.cocoapods.org/api/v1/pods/${pod}`)).json();
+      expect(versions.map((v) => v.name)).toContain(await latest.ios());
+    });
   }
+
+  for (const [sdk, file, constant] of [
+    ['ios', 'rumIOS.ts', 'RUM_IOS_SDK_VERSION'],
+    ['android', 'rumAndroid.ts', 'RUM_ANDROID_SDK_VERSION'],
+    ['reactNative', 'rumReactNative.ts', 'RUM_RN_SDK_VERSION'],
+  ]) {
+    test(`the ${sdk} install card shows the latest SDK version`, async () => {
+      expect(documented(file, constant)).toBe(await latest[sdk]());
+    });
+  }
+
+  test('the React Native package pins the latest Android SDK', async () => {
+    const pins = await reactNativePins(
+      'android/build.gradle',
+      /ai\.openobserve:o2-sdk-android-[a-z-]+:([0-9A-Za-z.-]+)/g,
+    );
+    expect(pins).toEqual([await latest.android()]);
+  });
+
+  test('the React Native package pins the latest iOS SDK', async () => {
+    const pins = await reactNativePins(
+      'OpenObserveSDKReactNative.podspec',
+      /dependency 'OpenObserve[A-Za-z]+', '([^']+)'/g,
+    );
+    expect(pins).toEqual([await latest.ios()]);
+  });
 });

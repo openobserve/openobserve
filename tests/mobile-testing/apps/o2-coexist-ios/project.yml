@@ -1,0 +1,44 @@
+name: O2CoexistIOS
+options:
+  bundleIdPrefix: com.o2coexist
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  OpenObserve:
+    url: https://github.com/openobserve/openobserve-sdk-ios.git
+    exactVersion: ${O2_IOS_SDK_VERSION}
+  Datadog:
+    url: https://github.com/DataDog/dd-sdk-ios.git
+    exactVersion: ${DD_IOS_SDK_VERSION}
+targets:
+  O2CoexistIOS:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Sources/Info.plist
+      properties:
+        UILaunchScreen: {}
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.o2coexist.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        # Loads every object of both SDKs, so a name clash cannot hide behind an unused archive member.
+        OTHER_LDFLAGS: ["$(inherited)", "-ObjC", "-all_load"]
+    dependencies:
+      - { package: OpenObserve, product: OpenObserveCore }
+      - { package: OpenObserve, product: OpenObserveRUM }
+      - { package: OpenObserve, product: OpenObserveLogs }
+      - { package: OpenObserve, product: OpenObserveTrace }
+      - { package: OpenObserve, product: OpenObserveSessionReplay }
+      - { package: OpenObserve, product: OpenObserveCrashReporting }
+      - { package: OpenObserve, product: OpenObserveWebViewTracking }
+      - { package: Datadog, product: DatadogCore }
+      - { package: Datadog, product: DatadogRUM }
+      - { package: Datadog, product: DatadogLogs }
+      - { package: Datadog, product: DatadogTrace }
+      - { package: Datadog, product: DatadogSessionReplay }
+      - { package: Datadog, product: DatadogCrashReporting }
+      - { package: Datadog, product: DatadogWebViewTracking }

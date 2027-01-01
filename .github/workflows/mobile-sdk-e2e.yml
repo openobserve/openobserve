@@ -1,6 +1,6 @@
 # Mobile RUM SDK — End-to-End Tests (self-contained / no secrets)
 # =============================================================================================
-# Runs tests/mobile-testing (Maestro drives 4 fixture apps → API asserts _rumdata → Playwright
+# Runs tests/mobile-testing (Maestro drives the fixture apps → API asserts _rumdata → Playwright
 # asserts the RUM dashboard) across RN-Android, Android-native, RN-iOS and iOS-native.
 #
 # MODEL B — mirrors playwright.yml: each device job stands up its OWN OpenObserve on the runner and
@@ -14,7 +14,7 @@
 #     so it uses localhost. The suite's API/UI checks (on the host) always use localhost.
 #
 # WHY SEPARATE (not in playwright.yml): it needs Android emulators AND macOS iOS simulators and
-# builds 4 phone apps — too heavy to put on every PR.
+# builds phone apps for both — too heavy to put on every PR.
 #
 # TRIGGERS (the `decide` job turns these into run_android / run_ios — see it for the exact matrix)
 #   - repository_dispatch (mobile-sdk-release): the real "SDK changed" signal (SDK lives in other repos;
@@ -23,6 +23,7 @@
 #     files change; iOS device jobs run only with the `mobile-e2e` label (macOS runners are scarce).
 #   - `mobile-e2e` label on a PR → both platforms (full pre-merge gate).
 #   - workflow_dispatch → manual; run_full_suite=true + platforms input to pick android/ios/both.
+#   - schedule (weekly) → both platforms on the latest published SDKs, plus the sdk_drift check.
 #
 # STATUS: green end-to-end on GitHub runners (Android + iOS device jobs + merge). See docs/CI-NOTES.md.
 # =============================================================================================
@@ -66,8 +67,8 @@ on:
       - "web/src/components/ingestion/setupCard/content/rumAndroid.ts"
       - "web/src/components/ingestion/setupCard/content/rumIOS.ts"
       - "src/**/rum/**"
-  # schedule:
-  #   - cron: "0 2 * * 1" # Mondays 02:00 UTC — weekly safety net
+  schedule:
+    - cron: "0 2 * * 1" # Mondays 02:00 UTC: the latest published SDKs, even if an SDK repo sent no dispatch
 
 concurrency:
   # PR pushes supersede each other (share the PR-number group); every non-PR run (each SDK-release
@@ -142,7 +143,7 @@ jobs:
           {
             echo "## Mobile RUM SDK E2E — readiness"
             echo ""
-            echo "Suite parsed: **${{ steps.validate.outputs.suite_ok }}** (${TOTAL_TESTS:-?} tests, 4 platforms)"
+            echo "Suite parsed: **${{ steps.validate.outputs.suite_ok }}** (${TOTAL_TESTS:-?} tests)"
             echo ""
             echo "| Item | Status | Notes |"
             echo "|---|---|---|"
@@ -152,7 +153,7 @@ jobs:
             echo "| iOS runner | ⚠️ macOS | free on this public repo; own instance via localhost |"
             echo ""
             echo "> Android device jobs auto-run when Android/shared mobile-RUM code changes in a PR."
-            echo "> iOS device jobs run on the \`mobile-e2e\` label, an SDK-release dispatch, or a manual run"
+            echo "> iOS device jobs run on the \`mobile-e2e\` label, an SDK-release dispatch, the weekly schedule, or a manual run"
             echo "> (macOS runners are scarce). See the \`decide\` job for the exact run matrix."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -170,6 +171,7 @@ jobs:
   #   · repository_dispatch (SDK release): run the platform of the SDK that changed
   #     (client_payload.sdk: ios→iOS, android→Android, react-native/unset→both).
   #   · workflow_dispatch: honor the platforms input (both/android/ios) when run_full_suite=true.
+  #   · schedule (weekly): both, on the latest published SDK versions instead of the committed pins.
   # -------------------------------------------------------------------------------------------
   decide:
     name: Decide platforms
@@ -191,14 +193,21 @@ jobs:
               - 'tests/mobile-testing/apps/o2-native-android/**'
               - 'tests/mobile-testing/maestro/android-native/**'
               - 'tests/mobile-testing/specs/android-native.*'
+              - 'tests/mobile-testing/apps/o2-coexist-android/**'
+              - 'tests/mobile-testing/maestro/coexist/**'
+              - 'tests/mobile-testing/specs/coexist-android.*'
               - 'tests/mobile-testing/specs/rn-android.*'
             ios:
               - 'tests/mobile-testing/apps/o2-native-ios/**'
               - 'tests/mobile-testing/maestro/ios-native/**'
               - 'tests/mobile-testing/maestro/ios-react-native/**'
               - 'tests/mobile-testing/specs/ios-native.*'
+              - 'tests/mobile-testing/apps/o2-coexist-ios/**'
+              - 'tests/mobile-testing/maestro/coexist/**'
+              - 'tests/mobile-testing/specs/coexist-ios.*'
               - 'tests/mobile-testing/specs/rn-ios.*'
             common:
+              - 'tests/mobile-testing/scripts/**'
               - 'tests/mobile-testing/apps/o2-rum-tester/**'
               - 'tests/mobile-testing/maestro/react-native/**'
               - 'tests/mobile-testing/utils/**'
@@ -389,13 +398,39 @@ jobs:
           if-no-files-found: error
 
   # -------------------------------------------------------------------------------------------
+  # BUILD WEB UI for iOS — on Linux, because the same build takes 5 min here and 40 min on macos-15.
+  # -------------------------------------------------------------------------------------------
+  build_web_ui:
+    name: Build web UI (for iOS)
+    needs: [preflight, decide]
+    if: needs.decide.outputs.run_ios == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/github-auth
+      - uses: actions/setup-node@v4
+        # web/package-lock.json needs npm 11, so npm ci fails on Node 20's npm 10.
+        with: { node-version: "24" }
+      - name: Build web UI
+        working-directory: web
+        env:
+          NODE_OPTIONS: "--max-old-space-size=8192"
+        run: npm ci && npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oo-ios-frontend
+          path: web/dist
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------------------------
   # BUILD OO (macOS) — same as build_oo_linux but a DARWIN binary for the iOS job (iOS simulators
   # only run on macOS; a Linux binary can't execute there and there's no published darwin binary).
   # Runs in PARALLEL with build_oo_linux; the iOS job just downloads this artifact (no in-job build).
   # -------------------------------------------------------------------------------------------
   build_oo_macos:
     name: Build OpenObserve (macOS, from source)
-    needs: [preflight, decide]
+    needs: [preflight, decide, build_web_ui]
     if: needs.decide.outputs.run_ios == 'true'
     runs-on: macos-15
     timeout-minutes: 90
@@ -407,15 +442,13 @@ jobs:
           toolchain: stable
       - name: Install Protoc (macOS)
         run: brew install protobuf || true
-      - uses: actions/setup-node@v4
-        # web/package-lock.json needs npm 11, so npm ci fails on Node 20's npm 10.
-        with: { node-version: "24" }
-      - name: Build binary + web UI (embedded)
-        env:
-          NODE_OPTIONS: "--max-old-space-size=8192"
+      - name: Download web UI (built on Linux)
+        uses: actions/download-artifact@v4
+        with:
+          name: oo-ios-frontend
+          path: /tmp/dist
+      - name: Build binary (web UI embedded)
         run: |
-          mkdir -p /tmp/dist
-          (cd web && npm ci && npm run build && cp -r ./dist/. /tmp/dist/)
           test -f /tmp/dist/index.html
           sed -i '' 's|folder = "../../web/dist/"|folder = "/tmp/dist/"|' src/web/src/lib.rs
           grep -q 'folder = "/tmp/dist/"' src/web/src/lib.rs
@@ -425,13 +458,6 @@ jobs:
         with:
           name: oo-macos-binary
           path: target/release-ci/openobserve
-          if-no-files-found: error
-      # Ship the built UI too (release-ci is disk-read; see build_oo_linux note) so the iOS job's OO
-      # serves /web and the dashboard-UI tests can run.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: oo-macos-frontend
-          path: /tmp/dist
           if-no-files-found: error
 
   # -------------------------------------------------------------------------------------------
@@ -464,6 +490,10 @@ jobs:
           df -h /
 
       - uses: actions/checkout@v4
+
+      - name: Use the latest published SDKs (scheduled run)
+        if: github.event_name == 'schedule'
+        run: node tests/mobile-testing/scripts/latest-sdk-versions.js >> "$GITHUB_ENV"
 
       # Test the LATEST SDK on a release event: the mobile-sdk-release dispatch carries {sdk, version};
       # a manual run can also override via the sdk/sdk_version inputs. Unset → committed pin (reproducible).
@@ -597,6 +627,13 @@ jobs:
         working-directory: tests/mobile-testing/apps/o2-native-android
         run: gradle --no-daemon assembleDebug
 
+      # A failed build still fails the job: ci-android-suites.sh cannot install the missing APK.
+      - name: Build coexistence Android APK
+        timeout-minutes: 20
+        continue-on-error: true
+        working-directory: tests/mobile-testing/apps/o2-coexist-android
+        run: gradle --no-daemon assembleDebug
+
       - name: Boot emulator, install apps, run suite
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -613,7 +650,7 @@ jobs:
             adb shell 'printf "GET /healthz HTTP/1.0\r\nHost: h\r\n\r\n" | nc -w 5 10.0.2.2 5080' && echo "EMUPROBE: emulator reaches 10.0.2.2:5080 (native OO)" || echo "EMUPROBE: emulator CANNOT reach 10.0.2.2:5080"
             adb install -r tests/mobile-testing/apps/o2-rum-tester/android/app/build/outputs/apk/release/app-release.apk
             adb install -r tests/mobile-testing/apps/o2-native-android/app/build/outputs/apk/debug/app-debug.apk
-            cd tests/mobile-testing && BLOB_REPORT_NAME=report-android.zip npx playwright test --project=rn-android --project=android-native
+            bash tests/mobile-testing/scripts/ci-android-suites.sh
 
       # Diagnostic: dump what actually reached _rumdata (services, counts, and the timestamp range vs
       # "now"). Distinguishes "app POST never landed" from "landed but outside the query window"
@@ -635,6 +672,20 @@ jobs:
           name: blob-report-android
           path: tests/mobile-testing/blob-report
           if-no-files-found: ignore
+      - name: Upload coexistence blob report (merged by merge_reports)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-android-coexist
+          path: tests/mobile-testing/blob-report-coexist
+          if-no-files-found: ignore
+      - name: Upload device screenshots of failed flows
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-debug-android
+          path: ~/.maestro/tests
+          if-no-files-found: ignore
 
   # -------------------------------------------------------------------------------------------
   # iOS — own OpenObserve built FROM SOURCE on the runner (no macOS release binary exists + no Docker
@@ -651,6 +702,10 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use the latest published SDKs (scheduled run)
+        if: github.event_name == 'schedule'
+        run: node tests/mobile-testing/scripts/latest-sdk-versions.js >> "$GITHUB_ENV"
 
       - name: Resolve SDK version override
         # Untrusted dispatch payload / manual inputs arrive via env (NEVER interpolated into the
@@ -702,7 +757,7 @@ jobs:
       - name: Download OpenObserve web UI (so /web serves for the dashboard tests)
         uses: actions/download-artifact@v4
         with:
-          name: oo-macos-frontend
+          name: oo-ios-frontend
           path: /tmp/dist
 
       - name: Start OpenObserve (native, from source) + mint RUM token
@@ -767,7 +822,8 @@ jobs:
           path: |
             tests/mobile-testing/apps/o2-rum-tester/ios/build
             tests/mobile-testing/apps/o2-native-ios/build
-          key: xcode-dd-${{ runner.os }}-${{ hashFiles('tests/mobile-testing/apps/o2-rum-tester/ios/Podfile.lock', 'tests/mobile-testing/apps/o2-native-ios/project.yml') }}
+            tests/mobile-testing/apps/o2-coexist-ios/build
+          key: xcode-dd-${{ runner.os }}-${{ hashFiles('tests/mobile-testing/apps/o2-rum-tester/ios/Podfile.lock', 'tests/mobile-testing/apps/o2-native-ios/project.yml', 'tests/mobile-testing/apps/o2-coexist-ios/project.yml', 'tests/mobile-testing/apps/o2-coexist-ios/build.sh') }}
           restore-keys: xcode-dd-${{ runner.os }}-
 
       - name: Build + install RN-iOS app
@@ -807,8 +863,27 @@ jobs:
           xcrun simctl install "$IOS_SIM_UDID" build/Build/Products/Debug-iphonesimulator/O2NativeIOS.app
 
       - name: Run iOS suite
+        id: ios_suite
         working-directory: tests/mobile-testing
         run: BLOB_REPORT_NAME=report-ios.zip npx playwright test --project=rn-ios --project=ios-native
+
+      # Current Datadog releases need Xcode 26, which the React Native app cannot link on.
+      - name: Build + install coexistence iOS app
+        id: ios_coexist_build
+        timeout-minutes: 30
+        if: ${{ !cancelled() && steps.ios_suite.outcome != 'skipped' }}
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+        run: bash tests/mobile-testing/apps/o2-coexist-ios/build.sh
+
+      - name: Run coexistence iOS suite
+        timeout-minutes: 30
+        if: ${{ !cancelled() && steps.ios_coexist_build.outcome == 'success' }}
+        working-directory: tests/mobile-testing
+        env:
+          BLOB_REPORT_NAME: report-ios-coexist.zip
+          PLAYWRIGHT_BLOB_OUTPUT_DIR: blob-report-coexist
+        run: npx playwright test --project=coexist-ios
 
       # Diagnostic: what actually reached _rumdata + the timestamp range vs "now". Distinguishes
       # "app never uploaded" (0 rows for the services) from "landed outside the query window" (sim
@@ -830,6 +905,41 @@ jobs:
           name: blob-report-ios
           path: tests/mobile-testing/blob-report
           if-no-files-found: ignore
+      - name: Upload coexistence blob report (merged by merge_reports)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-ios-coexist
+          path: tests/mobile-testing/blob-report-coexist
+          if-no-files-found: ignore
+      - name: Upload device screenshots of failed flows
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-debug-ios
+          path: ~/.maestro/tests
+          if-no-files-found: ignore
+
+  # -------------------------------------------------------------------------------------------
+  # SDK DRIFT: did a release reach CocoaPods, Maven, npm and the in-app install cards? It reads public
+  # registries, so it runs only on the weekly schedule, once every channel had time to publish.
+  # -------------------------------------------------------------------------------------------
+  sdk_drift:
+    name: SDK release channels
+    needs: preflight
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Install suite dependencies
+        working-directory: tests/mobile-testing
+        run: npm ci || npm install
+      - name: Compare published versions
+        working-directory: tests/mobile-testing
+        run: npx playwright test --project=sdk-drift
 
   # -------------------------------------------------------------------------------------------
   # MERGE REPORTS — always runs (even if a device job failed) so there is ONE browsable HTML report

@@ -1,0 +1,15 @@
+appId: ${APP_ID}
+---
+- launchApp:
+    stopApp: true
+    arguments:
+      datadogFirst: ${DATADOG_FIRST}
+- assertVisible: "O2 Coexist"
+- assertVisible: "Datadog first: ${DATADOG_FIRST}"
+- tapOn: "Custom action"
+- tapOn: "Handled error"
+- tapOn: "Send log"
+- tapOn: "Fetch ok"
+- tapOn: "Fetch missing"
+- tapOn: "Go to Details"
+- assertVisible: "Details screen"
