@@ -38,100 +38,28 @@ defineProps<{
    utils/incidents/rcaReportMarkdown.ts, so there is no template to hang Tailwind utilities on. This
    is ladder step 5 of O2_STYLE_MIGRATION_PLAN.md §3.1.
 
-   Moved out of the token layer (W1.a, F9), tokenised in W2.c. `:deep()` is required
-   and deliberate: v-html children never receive the scope id, so a plain scoped
-   selector would not match them. The private --rca-* vocabulary now aliases global
-   tokens; entries whose token already flips in dark mode carry no dark override.
-   Judgment mappings (near-identical values, flagged for the §7.4 eyeball pass):
-   slate text → neutral text tokens; inline code reads as body text, not as an error. */
+   `:deep()` is required and deliberate: v-html children never receive the scope id, so a
+   plain scoped selector would not match them. The report reads as a printed document:
+   neutral tokens only, no accent colour. Each one flips in dark mode on its own. */
 :deep(.rca-report-content) {
-  --rca-bg-primary: var(--color-blue-50);
-  --rca-bg-secondary: var(--color-blue-50);
-  --rca-bg-code: var(--color-surface-subtle);
-  --rca-bg-table-hover: var(--color-blue-100);
-  --rca-bg-section: color-mix(in srgb, var(--color-blue-600) 5%, transparent);
-  --rca-bg-blockquote: var(--color-blue-50);
-
-  --rca-text-primary: var(--color-text-heading);
-  --rca-text-secondary: var(--color-text-body);
-  --rca-text-tertiary: var(--color-text-secondary);
-  --rca-text-heading: var(--color-blue-600);
-  --rca-text-code: var(--color-text-body);
-  --rca-text-blockquote: var(--color-blue-800);
-  --rca-text-em: var(--color-text-secondary);
-  --rca-text-list: var(--color-text-body);
-
-  --rca-border-primary: var(--color-border-strong);
-  --rca-border-secondary: var(--color-blue-200);
-  --rca-border-tertiary: var(--color-border-default);
-  --rca-border-table: var(--color-blue-200);
-  --rca-border-accent: var(--color-blue-500);
-
-  --rca-icon-color: var(--color-text-body);
-  --rca-shadow: var(--shadow-md);
-
   font-family: var(--font-sans);
   line-height: 1.6;
   overflow-wrap: break-word;
-  color: var(--rca-text-secondary);
-}
+  color: var(--color-text-body);
 
-/* Dark mode comes from the `isDarkMode` prop: the class sits on this component's
-   root, which carries the scope id, so it compiles to
-   `.rca-content--dark[data-v] .rca-report-content`. */
-.rca-content--dark :deep(.rca-report-content) {
-  /* Only the entries whose dark value differs from what the aliased token flips
-     to on its own: the info-blue washes go neutral/deep-blue, accents brighten. */
-  --rca-bg-primary: var(--color-surface-panel);
-  --rca-bg-secondary: var(--color-surface-subtle);
-  --rca-bg-table-hover: color-mix(in srgb, var(--color-blue-800) 30%, var(--color-surface-panel));
-  --rca-bg-section: color-mix(in srgb, var(--color-blue-400) 8%, transparent);
-  --rca-bg-blockquote: var(--color-blue-900);
+  .rca-h1,
+  .rca-h2,
+  .rca-h3,
+  .rca-h4 {
+    color: var(--color-text-heading);
+  }
 
-  --rca-text-heading: var(--color-blue-400);
-  --rca-text-blockquote: var(--color-blue-400);
-
-  --rca-border-secondary: var(--color-border-default);
-  --rca-border-table: var(--color-border-default);
-  --rca-border-accent: var(--color-blue-400);
-
-  --rca-shadow: var(--shadow-lg);
-}
-
-:deep(.rca-report-content) {
   .rca-h1 {
-    color: var(--rca-text-primary);
-    border-bottom-color: var(--rca-border-primary);
+    border-bottom-color: var(--color-text-heading);
   }
 
   .rca-h2 {
-    color: var(--rca-text-heading);
-    border-left-color: var(--rca-text-heading);
-  }
-
-  .rca-section-bg {
-    background-color: var(--rca-bg-section);
-  }
-
-  .rca-h3 {
-    color: var(--rca-text-secondary);
-    position: relative;
-    padding-left: 1rem;
-
-    &::before {
-      content: "»";
-      position: absolute;
-      left: 0rem;
-      top: 50%;
-      transform: translateY(-50%);
-      color: var(--rca-icon-color);
-      font-size: var(--text-xl);
-      line-height: 1;
-    }
-  }
-
-  .rca-h4 {
-    color: var(--rca-text-tertiary);
+    border-bottom-color: var(--color-border-default);
   }
 
   .rca-ul,
@@ -143,125 +71,61 @@ defineProps<{
     list-style-type: disc;
   }
 
-  .rca-list-item {
-    color: var(--rca-text-list);
-  }
-
   .rca-code-block {
-    background-color: var(--rca-bg-code);
-    border-color: var(--rca-border-tertiary);
-
-    pre {
-      color: var(--rca-text-list);
-    }
+    background-color: var(--color-surface-subtle);
+    border-color: var(--color-border-default);
   }
 
   .rca-inline-code {
-    background-color: var(--rca-bg-code);
-    color: var(--rca-text-code);
-  }
-
-  .rca-table-wrapper {
-    border-radius: var(--radius-surface);
-    overflow: hidden;
-    box-shadow: var(--rca-shadow);
+    background-color: var(--color-surface-subtle);
   }
 
   .rca-table {
-    border-collapse: separate;
-    border-spacing: 0;
-    background-color: var(--rca-bg-primary);
+    border-collapse: collapse;
     /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel table border must not scale with text or it smears at fractional zoom */
-    border: 1px solid var(--rca-border-secondary);
+    border: 1px solid var(--color-border-default);
 
     thead {
-      background: linear-gradient(
-        to bottom,
-        var(--rca-bg-secondary) 0%,
-        var(--rca-bg-secondary) 100%
-      );
-      border-bottom: 0.125rem solid var(--rca-border-primary);
+      background-color: var(--color-surface-subtle);
     }
 
-    th {
-      padding: 0.5rem 0.75rem;
-      color: var(--rca-text-primary);
-      font-weight: 700;
-      font-size: var(--text-3xs);
-      letter-spacing: 0.08em;
-      text-align: left;
-      /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel table border must not scale with text or it smears at fractional zoom */
-      border-right: 1px solid var(--rca-border-secondary);
-
-      &:last-child {
-        border-right: none;
-      }
-    }
-
+    th,
     td {
       padding: 0.5rem 0.75rem;
       /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel table border must not scale with text or it smears at fractional zoom */
-      border-bottom: 1px solid var(--rca-border-table);
-      /* eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel table border must not scale with text or it smears at fractional zoom */
-      border-right: 1px solid var(--rca-border-table);
-      color: var(--rca-text-secondary);
+      border: 1px solid var(--color-border-default);
       font-size: var(--text-compact);
-      line-height: 1.6;
+      text-align: start;
       vertical-align: top;
-
-      &:last-child {
-        border-right: none;
-      }
     }
 
-    tbody {
-      tr {
-        &:last-child td {
-          border-bottom: none;
-        }
-
-        &:hover {
-          background-color: var(--rca-bg-table-hover);
-        }
-      }
-    }
-
-    td:first-child,
-    td.rca-first-cell {
+    th {
+      color: var(--color-text-heading);
       font-weight: 600;
-      color: var(--rca-text-tertiary);
-      white-space: nowrap;
-      background-color: var(--rca-bg-secondary);
-      min-width: 10rem;
     }
 
-    tbody tr:hover td:first-child,
-    tbody tr:hover td.rca-first-cell {
-      background-color: var(--rca-bg-table-hover);
+    tbody tr:hover {
+      background-color: transparent;
+    }
+
+    td.rca-first-cell {
+      min-width: 10rem;
+      color: var(--color-text-heading);
+      font-weight: 600;
+      white-space: nowrap;
     }
   }
 
   .rca-blockquote {
-    background-color: var(--rca-bg-blockquote);
-    border-left-color: var(--rca-border-accent);
-    color: var(--rca-text-blockquote);
+    border-inline-start-color: var(--color-border-strong);
   }
 
   hr {
-    border-top-color: var(--rca-border-tertiary);
-  }
-
-  /* Emphasis, not a link: same colour as the prose around it. */
-  strong {
-    color: var(--rca-text-secondary);
+    border-top-color: var(--color-border-default);
   }
 
   em {
-    color: var(--rca-text-em);
-  }
-
-  p {
-    color: var(--rca-text-secondary);
+    color: var(--color-text-secondary);
   }
 }
 </style>

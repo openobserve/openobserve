@@ -33,10 +33,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <li v-for="(title, idx) in sections" :key="idx">
             <OButton
               data-test="rca-report-index-item"
-              :variant="active === idx ? 'ghost-primary' : 'ghost-neutral'"
+              variant="ghost-neutral"
               size="sm"
-              :active="active === idx"
-              class="h-auto! min-h-8.5 justify-start py-1.5 text-start wrap-anywhere whitespace-normal! @3xl:w-full"
+              class="aria-[current=true]:bg-surface-subtle aria-[current=true]:text-text-heading h-auto! min-h-8.5 justify-start py-1.5 text-start wrap-anywhere whitespace-normal! aria-[current=true]:font-semibold @3xl:w-full"
               :aria-current="active === idx ? 'true' : undefined"
               @click="go(idx)"
             >
