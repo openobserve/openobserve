@@ -119,12 +119,9 @@ pub const METRICS_HASH_EXCLUDED_LABELS: &[&str] = &[
 pub const METRICS_STRUCTURAL_LABELS: &[&str] = &[NAME_LABEL, BUCKET_LABEL, QUANTILE_LABEL];
 
 /// Keep the sample column separate from a label named `value`.
-/// Escape alias-shaped user labels with one more underscore to keep the mapping reversible.
 pub fn metric_label_storage_name(name: Cow<'_, str>) -> Cow<'_, str> {
     if name == VALUE_LABEL {
         Cow::Borrowed(VALUE_LABEL_ALIAS)
-    } else if value_label_alias(name.as_ref()) {
-        Cow::Owned(format!("_{name}"))
     } else {
         name
     }
@@ -133,8 +130,6 @@ pub fn metric_label_storage_name(name: Cow<'_, str>) -> Cow<'_, str> {
 pub fn metric_label_logical_name(name: &str) -> &str {
     if name == VALUE_LABEL_ALIAS {
         VALUE_LABEL
-    } else if value_label_alias(name) {
-        &name[1..]
     } else {
         name
     }
@@ -570,11 +565,6 @@ pub enum ApiErrorType {
     NotFound,
 }
 
-fn value_label_alias(name: &str) -> bool {
-    name.strip_suffix("value__")
-        .is_some_and(|prefix| prefix.len() >= 2 && prefix.bytes().all(|b| b == b'_'))
-}
-
 #[cfg(test)]
 mod tests {
     use expect_test::expect;
@@ -585,8 +575,8 @@ mod tests {
     fn value_label_mapping_round_trips() {
         for (logical, physical) in [
             ("value", "__value__"),
-            ("__value__", "___value__"),
-            ("___value__", "____value__"),
+            ("___value__", "___value__"),
+            ("____value__", "____value__"),
             ("instance", "instance"),
             ("value__", "value__"),
             ("__name__", "__name__"),
@@ -594,6 +584,10 @@ mod tests {
             assert_eq!(metric_label_storage_name(Cow::Borrowed(logical)), physical);
             assert_eq!(metric_label_logical_name(physical), logical);
         }
+        assert_eq!(
+            metric_label_storage_name(Cow::Borrowed(VALUE_LABEL_ALIAS)),
+            VALUE_LABEL_ALIAS
+        );
     }
 
     #[test]

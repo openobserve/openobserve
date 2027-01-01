@@ -25,6 +25,7 @@ use config::{
     TIMESTAMP_COL_NAME,
     meta::promql::{
         EXEMPLARS_LABEL, HASH_LABEL, VALUE_LABEL, is_metrics_hash_excluded_label,
+        metric_label_logical_name,
         value::{Exemplar, Label, Labels, QueryContext, RangeValue},
     },
     utils::{
@@ -141,7 +142,7 @@ pub(super) async fn selector_load_data_from_datafusion(
         })
         .collect::<Vec<_>>();
     // sort labels to have a consistent order
-    label_col_names.sort();
+    label_col_names.sort_by(|a, b| metric_label_logical_name(a).cmp(metric_label_logical_name(b)));
 
     // get hash & timestamp
     let start1 = std::time::Instant::now();

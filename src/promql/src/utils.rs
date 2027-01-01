@@ -13,14 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use config::{
     TIMESTAMP_COL_NAME,
     meta::{
         promql::{
             BUCKET_LABEL, BUCKET_STREAM_SUFFIX, HASH_LABEL, NAME_LABEL, STALE_NAN_BITS,
-            VALUE_LABEL, exemplars_stream_name, value::Sample,
+            VALUE_LABEL, exemplars_stream_name, metric_label_storage_name, value::Sample,
         },
         stream::StreamType,
     },
@@ -59,6 +59,19 @@ pub fn metric_name(selector: &VectorSelector) -> Option<String> {
         .into_iter()
         .find(|mat| matches!(mat.op, MatchOp::Equal))
         .map(|mat| mat.value)
+}
+
+pub fn storage_selector(mut selector: VectorSelector) -> VectorSelector {
+    for matcher in selector
+        .matchers
+        .matchers
+        .iter_mut()
+        .chain(selector.matchers.or_matchers.iter_mut().flatten())
+    {
+        matcher.name =
+            metric_label_storage_name(Cow::Owned(std::mem::take(&mut matcher.name))).into_owned();
+    }
+    selector
 }
 
 pub fn apply_matchers(df: DataFrame, matchers: &Matchers) -> Result<DataFrame> {

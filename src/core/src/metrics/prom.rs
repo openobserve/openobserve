@@ -47,7 +47,7 @@ use infra::{
     schema::SchemaCache,
 };
 use ingestion_common::IngestUser;
-use promql::utils::absent_label_rejects_all;
+use promql::utils::{absent_label_rejects_all, storage_selector};
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
@@ -383,7 +383,10 @@ pub async fn remote_write(
             columnar::push_label(
                 &mut label_pairs,
                 &mut label_index,
-                (format_label_name_cow(name), Cow::Borrowed(value)),
+                (
+                    metric_label_storage_name(format_label_name_cow(name)),
+                    Cow::Borrowed(value),
+                ),
             );
         }
 
@@ -912,6 +915,7 @@ pub async fn get_series(
         // `db::schema::get` never fails, so it's safe to unwrap
         .unwrap();
 
+    let selector = selector.map(storage_selector);
     if selector_matches_nothing(&schema, selector.as_ref()) {
         return Ok(vec![]);
     }
@@ -933,6 +937,16 @@ pub async fn get_series(
             .map(|mut val| {
                 if let Some(map) = val.as_object_mut() {
                     map.remove(HASH_LABEL);
+                    let fields = std::mem::take(map);
+                    map.extend(fields.into_iter().map(|(name, value)| {
+                        let logical_name = metric_label_logical_name(&name);
+                        let name = if logical_name == name {
+                            name
+                        } else {
+                            logical_name.to_string()
+                        };
+                        (name, value)
+                    }));
                 }
                 val
             })
@@ -969,7 +983,7 @@ pub async fn get_labels(
                 .iter()
                 .map(|f| f.name())
                 .filter(|s| !is_metrics_hash_excluded_label(s))
-                .cloned();
+                .map(|name| metric_label_logical_name(name).to_string());
             label_names.extend(field_names);
         }
     }
@@ -1029,6 +1043,8 @@ pub async fn get_label_values(
         .await
         // `db::schema::get` never fails, so it's safe to unwrap
         .unwrap();
+    let label_name = metric_label_storage_name(Cow::Owned(label_name)).into_owned();
+    let selector = selector.map(storage_selector);
     if schema.field_with_name(&label_name).is_err()
         || is_metrics_hash_excluded_label(&label_name)
         || selector_matches_nothing(&schema, selector.as_ref())
@@ -1045,8 +1061,8 @@ pub async fn get_label_values(
         Ok(resp) => resp
             .hits
             .iter()
-            .filter_map(|v| v.as_object().unwrap().get(&label_name))
-            .map(|v| v.as_str().unwrap().to_string())
+            .filter_map(|v| v.as_object().and_then(|map| map.get(&label_name)))
+            .filter_map(|v| v.as_str().map(str::to_string))
             .collect::<Vec<_>>(),
         Err(err) => {
             log::error!("search values error: org_id: {org_id}, error: {err:?}");

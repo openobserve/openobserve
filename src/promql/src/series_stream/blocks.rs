@@ -32,7 +32,7 @@ use bytes::Bytes;
 use config::{
     meta::{
         promql::{
-            MetricsBlockScan, STALE_NAN_BITS,
+            MetricsBlockScan, STALE_NAN_BITS, metric_label_logical_name,
             value::{EvalContext, Labels, Sample},
         },
         stream::FileKey,
@@ -406,7 +406,7 @@ impl SeriesStream for BlockSeriesStream {
             let mut signature = gxhash::new_hasher();
             for name in &self.columns.group {
                 if let Some(value) = label_value(&head.0, head.1, name).map_err(external)? {
-                    signature.write(name.as_bytes());
+                    signature.write(metric_label_logical_name(name).as_bytes());
                     signature.write(value.as_bytes());
                 }
             }
