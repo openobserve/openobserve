@@ -74,16 +74,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="incident-activity-day"
       >
         <div :class="ROW" class="items-center">
-          <h2 class="text-text-heading m-0 text-end text-sm font-semibold whitespace-nowrap">
-            {{ dayOf(day.start) }}
-          </h2>
-          <span class="relative flex justify-center self-stretch" aria-hidden="true">
+          <span class="relative col-start-2 flex justify-center self-stretch" aria-hidden="true">
             <span v-if="!day.closed" :class="RAIL" class="top-1/2" />
             <span
               class="border-border-strong bg-surface-base relative my-auto size-2.5 rounded-full border-2"
             />
           </span>
           <div class="text-text-secondary flex flex-wrap items-center gap-x-2 py-1 text-xs">
+            <h2 class="text-text-heading m-0 text-sm font-semibold whitespace-nowrap">
+              {{ dayOf(day.start) }}
+            </h2>
             <span data-test="incident-activity-day-counts">{{ dayCounts(day) }}</span>
             <OButton
               variant="ghost-primary"
