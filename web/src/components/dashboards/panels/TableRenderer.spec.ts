@@ -323,14 +323,18 @@ describe("TableRenderer", () => {
       expect(table.props("virtualScroll")).toBe(false);
     });
 
-    // The remaining two cases mirror the pre-migration gate
-    // (`!useVirtualScroll && !showPagination && !wrap`).
-    it("should disable virtualScroll on OTable when cells wrap", () => {
-      // Wrapped rows vary from ~29px to ~81px; virtualizing them makes the total
-      // height jump while scrolling, which reads as flicker.
+    it("keeps virtualScroll on when cells wrap, so a large wrapped table does not draw every row", () => {
       wrapper = createWrapper({ wrapCells: true });
       const table = wrapper.findComponent({ name: "OTable" });
-      expect(table.props("virtualScroll")).toBe(false);
+      expect(table.props("virtualScroll")).toBe(true);
+      expect(table.props("wrap")).toBe(true);
+    });
+
+    it("remounts the table when Wrap is switched, so no row keeps the height it had while wrapped", async () => {
+      wrapper = createWrapper({ wrapCells: true });
+      const wrapped = wrapper.findComponent({ name: "OTable" }).element;
+      await wrapper.setProps({ wrapCells: false });
+      expect(wrapper.findComponent({ name: "OTable" }).element).not.toBe(wrapped);
     });
 
     it("should disable virtualScroll on OTable when pagination is enabled", () => {
@@ -570,6 +574,90 @@ describe("TableRenderer", () => {
       );
       expect(sizeOf(preset)).toBe(90);
     });
+
+    it("leaves room for the header and its sort icon when the header is the longest text", () => {
+      const data = withPinned("timestamp", "level");
+      const header = "kubernetes_namespace_name";
+      data.columns = data.columns.map((c: any) =>
+        c.field === "timestamp" ? { ...c, label: header } : c,
+      );
+      data.rows = data.rows.map((r) => ({ ...r, timestamp: "dev" }));
+      const sizeOf = (expandableRows: boolean) => {
+        wrapper = createWrapper({ data, expandableRows });
+        const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
+        const size = columns.find((c) => c.id === "timestamp").size as number;
+        wrapper.unmount();
+        return size;
+      };
+      // The test canvas measures one pixel per character; 36 is the header padding, gap and sort icon.
+      expect(sizeOf(true)).toBe(header.length + 36);
+      // Without an expand column the first header starts at the table's edge inset, 6 more than its padding.
+      expect(sizeOf(false)).toBe(header.length + 42);
+    });
+
+    describe("in a narrow panel", () => {
+      let width = 0;
+      beforeEach(() => {
+        vi.stubGlobal(
+          "ResizeObserver",
+          class {
+            constructor(private cb: () => void) {}
+            observe(el: HTMLElement) {
+              if (el.getAttribute("data-test") !== "o2-table-scroll-container") return;
+              Object.defineProperty(el, "clientWidth", { configurable: true, get: () => width });
+              this.cb();
+            }
+            disconnect() {}
+          },
+        );
+      });
+      afterEach(() => vi.unstubAllGlobals());
+
+      const longPods = () => {
+        const data = withPinned("timestamp", "level");
+        data.rows = data.rows.map((r) => ({ ...r, level: "very-long-deployment-name-11-x" }));
+        return data;
+      };
+      const pinnedIds = async (panelWidth: number) => {
+        width = panelWidth;
+        wrapper = createWrapper({ data: longPods() });
+        await flushPromises();
+        const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
+        return columns.filter((c) => c.pinned === "left").map((c) => c.id);
+      };
+
+      it("stops pinning once the rest of the panel could no longer show another column whole", async () => {
+        // Each column measures 60 here (the minimum), so 150 fits one pinned column beside one other column.
+        expect(await pinnedIds(150)).toEqual(["timestamp"]);
+      });
+
+      it("keeps every pinned column when the panel has room for them", async () => {
+        expect(await pinnedIds(1200)).toEqual(["timestamp", "level"]);
+      });
+
+      it("unpins a column whose full content is wider than the panel, though its pinned size is capped", async () => {
+        width = 450;
+        const data = withPinned("level");
+        data.rows = data.rows.map((r) => ({ ...r, level: "x".repeat(500) }));
+        wrapper = createWrapper({ data });
+        await flushPromises();
+        const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
+        expect(columns.filter((c) => c.pinned === "left")).toEqual([]);
+      });
+
+      it("sizes the detail view to the visible width", async () => {
+        width = 480;
+        wrapper = createWrapper({ expandableRows: true });
+        await flushPromises();
+        const root = wrapper.find('[data-test="dashboard-table-renderer-wrapper"]');
+        expect(root.attributes("style")).toContain("--table-visible-width: 480px");
+        await wrapper.findAll('[data-test="o2-table-expand-cell"] button')[0].trigger("click");
+        const detail = wrapper.find('[data-test="dashboard-table-row-detail"]');
+        expect(detail.classes()).toEqual(
+          expect.arrayContaining(["sticky", "left-0", "w-(--table-visible-width,auto)"]),
+        );
+      });
+    });
   });
 
   // ── Expandable rows ───────────────────────────────────────────────────────
@@ -708,6 +796,45 @@ describe("TableRenderer", () => {
       const details = wrapper.findAll('[data-test="dashboard-table-row-detail"]');
       expect(details).toHaveLength(1);
       expect(details[0].text()).toContain("ERROR");
+    });
+
+    it("keeps an expanded record open when a newer record with the same key arrives", async () => {
+      const rows = [
+        { service: "payments", pod: "pod-1", amount: 1.5 },
+        { service: "payments", pod: "pod-3", amount: 6 },
+      ];
+      const columns = ["service", "pod", "amount"].map((f) => ({ name: f, label: f, field: f }));
+      wrapper = createWrapper({
+        expandableRows: true,
+        rowKeyFields: ["service"],
+        data: { columns, rows },
+      });
+
+      await wrapper.findAll('[data-test="o2-table-expand-cell"] button')[0].trigger("click");
+      const newer = { service: "payments", pod: "NEW-POD-B", amount: -0.5 };
+      await wrapper.setProps({ data: { columns, rows: [newer, ...rows.map((r) => ({ ...r }))] } });
+      await flushPromises();
+
+      const details = wrapper.findAll('[data-test="dashboard-table-row-detail"]');
+      expect(details).toHaveLength(1);
+      expect(details[0].text()).toContain("pod-1");
+      expect(details[0].text()).not.toContain("NEW-POD-B");
+    });
+
+    it("ignores expandableRows on a one-field pivot, which has no header levels", () => {
+      wrapper = createWrapper({
+        expandableRows: true,
+        data: {
+          columns: [
+            { name: "service", label: "Service", field: "service", _isRowField: true },
+            { name: "pod-1_count", label: "pod-1", field: "pod-1_count" },
+          ],
+          rows: [{ service: "cart", "pod-1_count": 1 }],
+          pivotHeaderLevels: [],
+        },
+      });
+      expect(wrapper.findComponent({ name: "OTable" }).props("expansion")).toBe("none");
+      expect(wrapper.find('[data-test="o2-table-expand-cell"]').exists()).toBe(false);
     });
 
     it("ignores expandableRows on a pivot table", () => {

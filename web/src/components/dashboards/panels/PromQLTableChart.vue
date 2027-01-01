@@ -154,21 +154,11 @@ export default defineComponent({
         console.warn("No rows found in table data");
         return [];
       }
-      // Add unique ID to each row for the table
-      const rows = props.data.rows.map((row: any, index: number) => ({
-        id: `row_${index}`,
-        ...row,
-      }));
-      return rows;
+      return props.data.rows;
     });
 
     // A row is its series plus, in the time-series modes, its timestamp; the values change on every refresh.
-    const rowKeyFields = computed(() => [
-      ...(tableColumns.value as { field?: string; name?: string }[])
-        .map((col) => col.field ?? col.name ?? "")
-        .filter((field) => field && field !== "value" && !field.startsWith("value_")),
-      "__legend__",
-    ]);
+    const rowKeyFields = ["__series__", "timestamp"];
 
     // Legend filtering logic
     const selectedLegend = ref<string>("");

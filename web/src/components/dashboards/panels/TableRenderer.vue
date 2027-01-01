@@ -15,7 +15,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="table-wrapper relative h-full w-full" data-test="dashboard-table-renderer-wrapper">
+  <div
+    ref="wrapperRef"
+    class="table-wrapper relative h-full w-full"
+    :style="visibleWidthStyle"
+    data-test="dashboard-table-renderer-wrapper"
+  >
     <OTable
       ref="tableRef"
       :key="tableKey"
@@ -116,8 +121,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template v-if="rowsExpandable" #expansion="{ row }">
+        <!-- The detail cell spans every column; pinning it to the visible width keeps it readable while the table scrolls sideways. -->
         <dl
-          class="text-compact grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-1 px-3 py-2"
+          class="text-compact sticky left-0 grid w-(--table-visible-width,auto) grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-1 px-3 py-2"
           data-test="dashboard-table-row-detail"
         >
           <template v-for="col in otableColumns" :key="`detail-${col.id}`">
@@ -129,15 +135,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :href="getHttpUrl(row[col.accessorKey]) || undefined"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="text-text-link hover:text-text-link-hover hover:underline"
+                class="text-text-link hover:text-text-link-hover inline-block max-w-full px-1 hover:underline"
                 :data-test="`dashboard-table-row-detail-link-${col.id}`"
                 @click.stop
               >
                 {{ formatCellValue(row[col.accessorKey], col, row) }}
               </a>
+              <!-- inline-block, because inline padding indents only the first line of a wrapped value. -->
               <span
                 v-else
-                class="rounded-default px-1"
+                class="rounded-default inline-block max-w-full px-1"
                 :style="detailValueStyle(col, row)"
                 :data-test="`dashboard-table-row-detail-value-${col.id}`"
                 >{{ formatCellValue(row[col.accessorKey], col, row) }}</span
@@ -225,7 +232,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, computed, toRaw, watch, type PropType } from "vue";
+import {
+  defineComponent,
+  ref,
+  computed,
+  toRaw,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  type PropType,
+} from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -276,6 +292,13 @@ interface SortColumn {
 const PINNED_WIDTH_MIN = 60;
 const PINNED_WIDTH_MAX = 320;
 const CELL_PADDING = 24;
+const HEADER_PADDING = 16;
+// Header cell: px-2 padding, a gap-1 and the size-4 sort icon beside the label.
+const HEADER_CHROME = HEADER_PADDING + 4 + 16;
+// The expand column (w-6) is sticky too once a column is pinned.
+const EXPAND_COLUMN_WIDTH = 24;
+// With no expand column the first cell is inset by OTable's --spacing-table-edge instead of its own padding.
+const TABLE_EDGE_INSET = 14;
 
 // 53-bit string hash (cyrb53): a short key per row instead of keeping every row's JSON alive.
 const contentHash = (text: string): string => {
@@ -291,19 +314,26 @@ const contentHash = (text: string): string => {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 };
 
-// A pinned column needs a fixed size for the sticky offsets after it, so it is sized to its longest value.
-const pinnedColumnWidth = (col: TableColumn, rows: TableRow[]): number => {
+// A column's content width: its longest value or its header, whichever is wider.
+const naturalColumnWidth = (col: TableColumn, rows: TableRow[], atEdge = false): number => {
   const field = col.field ?? col.name ?? "";
-  let longest = String(col.label ?? col.header ?? field);
+  let longest = "";
   for (const row of rows) {
     const value = col.format ? col.format(row[field], row) : row[field];
     const text = value == null ? "" : String(value);
     if (text.length > longest.length) longest = text;
   }
+  const valueInset = atEdge ? TABLE_EDGE_INSET - CELL_PADDING / 2 : 0;
+  const headerInset = atEdge ? TABLE_EDGE_INSET - HEADER_PADDING / 2 : 0;
   // eslint-disable-next-line local/no-hardcoded-px -- canvas text measurement takes a CSS px font size
-  const textWidth = calculateWidthText(longest, "13px");
-  return Math.min(PINNED_WIDTH_MAX, Math.max(PINNED_WIDTH_MIN, textWidth + CELL_PADDING));
+  const valueWidth = calculateWidthText(longest, "13px") + CELL_PADDING + valueInset;
+  const header = String(col.label ?? col.header ?? field);
+  // eslint-disable-next-line local/no-hardcoded-px -- canvas text measurement takes a CSS px font size
+  const headerWidth = calculateWidthText(header, "12px", "500") + HEADER_CHROME + headerInset;
+  return Math.max(PINNED_WIDTH_MIN, valueWidth, headerWidth);
 };
+// A pinned column needs a fixed size for the sticky offsets after it; a very long one is capped.
+const pinnedColumnWidth = (natural: number): number => Math.min(PINNED_WIDTH_MAX, natural);
 
 export default defineComponent({
   name: "TableRenderer",
@@ -402,20 +432,9 @@ export default defineComponent({
     // than compress to fit; regular tables keep the fit-to-container layout.
     const isPivot = computed(() => ((props.data?.pivotHeaderLevels?.length as number) ?? 0) > 0);
 
-    // Virtualize only the case the pre-migration table virtualized — its gate was
-    // `!useVirtualScroll && !showPagination && !wrap`:
-    //  • pivot     — aggregated/small, and the fake-rowspan row merge must see
-    //                every row.
-    //  • paginated — only `pageSize` rows are in the DOM anyway, so there is
-    //                nothing to virtualize.
-    //  • wrapped   — wrapped rows vary from ~29px to ~81px, and the resulting
-    //                total-height jumps show up as flicker while scrolling.
-    //                Rendering every row is acceptable at dashboard sizes.
-    // Flat, unpaginated, unwrapped tables (e.g. Logs Visualize `SELECT *`, ~2000
-    // rows) are the case that must virtualize or the main thread stalls.
-    const virtualizeRows = computed(
-      () => !isPivot.value && !props.showPagination && !props.wrapCells,
-    );
+    // Pivots stay whole because their row merge must see every row; a page is already small.
+    // Wrapped rows are measured one by one, since drawing thousands of them at once locks the tab.
+    const virtualizeRows = computed(() => !isPivot.value && !props.showPagination);
 
     // The client pagination row model is attached once at table creation, so
     // re-key the table on the pagination mode: without it, a table first mounted
@@ -423,27 +442,48 @@ export default defineComponent({
     const paginationMode = computed(() => (props.showPagination ? "client" : "none"));
 
     // Pivot rows are merged cells, so a per-row detail view has no single row to show.
-    const rowsExpandable = computed(() => props.expandableRows && !isPivot.value);
+    // A one-field pivot has no header levels, but its row-field columns still mark it.
+    const rowsExpandable = computed(
+      () =>
+        props.expandableRows &&
+        !isPivot.value &&
+        !((props.data?.columns as { _isRowField?: boolean }[] | undefined) ?? []).some(
+          (col) => col?._isRowField,
+        ),
+    );
 
     // OTable reads rowKey once at creation, so the expansion toggle re-keys the table too.
-    const tableKey = computed(() => `${paginationMode.value}-${rowsExpandable.value}`);
+    // Wrap re-keys it as well: rows measured while wrapped would keep their heights once it is off.
+    const tableKey = computed(
+      () => `${paginationMode.value}-${rowsExpandable.value}-${props.wrapCells}`,
+    );
 
-    // Dashboard rows carry no id; a dimension key, numbered among equal keys, survives sorts and value refreshes.
+    // Dashboard rows carry no id; a dimension key survives sorts and value refreshes.
     const rowContentKey = (row: TableRow): string => {
       const fields = props.rowKeyFields;
       return contentHash(JSON.stringify(fields.length ? fields.map((field) => row[field]) : row));
     };
+    // Only raw records share a dimension key; their content then tells them apart, so a newer record cannot take over an open row.
     const expansionRowIds = computed(() => {
       const ids = new WeakMap<object, string>();
       if (!rowsExpandable.value) return ids;
+      const rows = ((props.data?.rows as TableRow[] | undefined) ?? []).filter(
+        (row) => row && typeof row === "object",
+      );
+      const dimensionKeys = rows.map(rowContentKey);
+      const shared = new Map<string, number>();
+      for (const key of dimensionKeys) shared.set(key, (shared.get(key) ?? 0) + 1);
       const seen = new Map<string, number>();
-      for (const row of (props.data?.rows as TableRow[] | undefined) ?? []) {
-        if (!row || typeof row !== "object") continue;
-        const content = rowContentKey(row);
+      rows.forEach((row, i) => {
+        const dimension = dimensionKeys[i];
+        const content =
+          (shared.get(dimension) ?? 0) > 1
+            ? `${dimension}:${contentHash(JSON.stringify(row))}`
+            : dimension;
         const count = seen.get(content) ?? 0;
         seen.set(content, count + 1);
         ids.set(toRaw(row), count ? `${content}#${count}` : content);
-      }
+      });
       return ids;
     });
     const expansionRowKey = (row: TableRow): string =>
@@ -451,14 +491,73 @@ export default defineComponent({
 
     const tableColumns = computed(() => (props.data?.columns as any[]) || []);
 
-    // Sticky offsets add up the earlier pinned columns' sizes, so only the last pinned one can fit its content.
-    const sizedPinnedColumns = computed(() => {
-      const pinned = (tableColumns.value as TableColumn[]).filter((c) => c.pinned === "left");
-      const rows = (props.data?.rows as TableRow[] | undefined) ?? [];
-      return new Map(
-        pinned.slice(0, -1).map((col) => [col, col.size ?? pinnedColumnWidth(col, rows)]),
+    // Width of the scroll area the rows are seen through; 0 until measured.
+    const wrapperRef = ref<HTMLElement | null>(null);
+    const visibleWidth = ref(0);
+    const visibleWidthStyle = computed(() =>
+      visibleWidth.value > 0 ? { "--table-visible-width": `${visibleWidth.value}px` } : undefined,
+    );
+    let widthObserver: ResizeObserver | null = null;
+    const observeVisibleWidth = () => {
+      widthObserver?.disconnect();
+      const el = wrapperRef.value?.querySelector<HTMLElement>(
+        '[data-test="o2-table-scroll-container"]',
       );
+      if (!el || typeof ResizeObserver === "undefined") return;
+      widthObserver = new ResizeObserver(() => {
+        visibleWidth.value = el.clientWidth;
+      });
+      widthObserver.observe(el);
+    };
+    onMounted(observeVisibleWidth);
+    watch(tableKey, () => observeVisibleWidth(), { flush: "post" });
+    onBeforeUnmount(() => widthObserver?.disconnect());
+
+    // Measured apart from the panel width, so resizing a panel does not rescan its rows.
+    const pinnedMeasures = computed(() => {
+      const columns = tableColumns.value as TableColumn[];
+      const pinned = columns.filter((c) => c.pinned === "left");
+      const rows = (props.data?.rows as TableRow[] | undefined) ?? [];
+      const natural = new Map(
+        pinned.map((col, i) => [
+          col,
+          col.size ?? naturalColumnWidth(col, rows, i === 0 && !rowsExpandable.value),
+        ]),
+      );
+      const widths = new Map(
+        pinned.map((col) => [col, col.size ?? pinnedColumnWidth(natural.get(col) ?? 0)]),
+      );
+      const others = pinned.length ? columns.filter((c) => c.pinned !== "left") : [];
+      const otherWidths = others.map((col) => pinnedColumnWidth(naturalColumnWidth(col, rows)));
+      return {
+        pinned,
+        natural,
+        widths,
+        narrowestOther: otherWidths.length ? Math.min(...otherWidths) : 0,
+      };
     });
+
+    // Columns pin left to right while the rest of the panel can still show one unpinned column whole.
+    // The last pinned column is drawn at its full content width, so that width is what must fit.
+    const pinnedLayout = computed(() => {
+      const { pinned, natural, widths, narrowestOther } = pinnedMeasures.value;
+      let kept = pinned;
+      if (pinned.length && visibleWidth.value > 0) {
+        let used = rowsExpandable.value ? EXPAND_COLUMN_WIDTH : 0;
+        const fits = pinned.findIndex((col) => {
+          const overflows = used + (natural.get(col) ?? 0) + narrowestOther > visibleWidth.value;
+          used += widths.get(col) ?? 0;
+          return overflows;
+        });
+        if (fits !== -1) kept = pinned.slice(0, fits);
+      }
+      return {
+        unpinned: new Set(pinned.filter((col) => !kept.includes(col))),
+        // Sticky offsets add up the earlier pinned columns' sizes, so only the last pinned one can fit its content.
+        sized: new Map(kept.slice(0, -1).map((col) => [col, widths.get(col) ?? 0])),
+      };
+    });
+    const sizedPinnedColumns = computed(() => pinnedLayout.value.sized);
 
     // Map the column config → OTableColumnDef. The original fields stay at the
     // top level (CSV export reads them there) and are mirrored into `meta` for
@@ -469,6 +568,7 @@ export default defineComponent({
         // Key on `field`, not `name`: `name` is the display label, so two columns
         // sharing a label would collide to the same column id.
         id: col.field ?? col.name,
+        ...(pinnedLayout.value.unpinned.has(col) && { pinned: undefined }),
         ...(sizedPinnedColumns.value.has(col) && { size: sizedPinnedColumns.value.get(col) }),
         header: col.header ?? col.label ?? col.name ?? col.field,
         accessorKey: col.field ?? col.name,
@@ -838,6 +938,8 @@ export default defineComponent({
       forwardedCellSlots,
       t,
       tableRef,
+      wrapperRef,
+      visibleWidthStyle,
       tableColumns,
       otableColumns,
       pivotRowColumns,
@@ -892,9 +994,9 @@ export default defineComponent({
   font-family: var(--font-sans);
 }
 
-/* Column dividers matching the resize-handle dividers other tables show. Resize
-   is disabled here, so they're drawn statically as a header-only ::after. */
-.table-wrapper :deep(thead th) {
+/* Column dividers drawn as a header-only ::after, since resize is off here.
+   Sticky header cells are positioned already and must stay sticky. */
+.table-wrapper :deep(thead th:not(.sticky)) {
   position: relative;
 }
 .table-wrapper :deep(thead th:not(:last-child))::after {
