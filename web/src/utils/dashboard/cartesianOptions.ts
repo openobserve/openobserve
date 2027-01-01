@@ -123,7 +123,7 @@ const valueAxesOf = (options: any, panelType: string): any[] =>
 
 const isSet = (value: unknown) => value !== null && value !== undefined && value !== "";
 
-const isPercentStack = (panelSchema: any) =>
+export const isPercentStack = (panelSchema: any): boolean =>
   PERCENT_STACK_CHART_TYPES.has(panelSchema?.type) && panelSchema?.config?.stack_mode === "percent";
 
 const applyScatterEncoding = (options: any, panelSchema: any) => {
