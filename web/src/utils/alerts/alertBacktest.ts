@@ -16,7 +16,7 @@
 import CronExpressionParser from "cron-parser";
 import type { I18nKey } from "@/types/i18n";
 import { thresholdSide } from "./alertCopy";
-import { browserCron } from "./scheduleOverlap";
+import { browserCron, cronYearFilter } from "./scheduleOverlap";
 
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60_000;
@@ -172,10 +172,15 @@ export function cronCheckTimes(
       endDate: new Date(endMs),
       tz: timezone || "UTC",
     });
+    const inYear = cronYearFilter(cron);
     const times: number[] = [];
+    let walked = 0;
     while (interval.hasNext()) {
-      times.push(interval.next().getTime());
-      if (times.length > MAX_CHECKS) return null;
+      const at = interval.next();
+      // Every walked time counts, so a sub-minute cron is declined early whatever its year.
+      if (++walked > MAX_CHECKS) return null;
+      // The browser's parser never saw the year, which the server reads in the schedule's timezone.
+      if (inYear(at.getFullYear())) times.push(at.getTime());
     }
     return times;
   } catch {

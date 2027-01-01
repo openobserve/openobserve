@@ -78,6 +78,8 @@ export const isServerCron = (cron: string): boolean =>
   cron.trim() in CRON_SHORTHANDS || [6, 7].includes(cron.trim().split(/\s+/).length);
 
 const YEAR_FIELD = /^(\*|\d{4}(-\d{4})?)(\/\d+)?$/;
+// The first and last year the server's cron library runs; `*` and an open step count within them.
+const SERVER_YEARS = [1970, 2100];
 // No weekday has this number, so the browser's parser refuses it as the server does.
 const NO_WEEKDAY = "99";
 
@@ -104,6 +106,19 @@ export const browserCron = (cron: string): string => {
     })
     .join(",");
   return fields.join(" ");
+};
+
+/** Which years a server cron runs in, read from the year field that `browserCron` drops. */
+export const cronYearFilter = (cron: string): ((year: number) => boolean) => {
+  const fields = cron.trim().split(/\s+/);
+  const spans = (fields.length === 7 ? fields[6] : "*").split(",").map((part) => {
+    const [range, step] = part.split("/");
+    const [from, to] = range === "*" ? SERVER_YEARS : range.split("-").map(Number);
+    // A step with no end, such as 2021/2, runs on to the server's last year.
+    return { from, to: to ?? (step ? SERVER_YEARS[1] : from), step: Number(step) || 1 };
+  });
+  return (year) =>
+    spans.some(({ from, to, step }) => year >= from && year <= to && (year - from) % step === 0);
 };
 
 /** The shortest and longest minutes between a cron's runs; null when the cron does not parse. */
