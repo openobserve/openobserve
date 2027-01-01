@@ -109,7 +109,6 @@ mod secret {
     /// Returns the stored value, which is `candidate` only when nothing was stored yet.
     pub(super) async fn get_or_create(key: &str, candidate: &str) -> Result<String> {
         let value = Bytes::from(candidate.to_string());
-        let owned_key = key.to_string();
         get_db()
             .await
             .get_for_update(
@@ -119,7 +118,7 @@ mod secret {
                 Box::new(move |existing| {
                     Ok(match existing {
                         Some(_) => None,
-                        None => Some((None, Some((owned_key, value, None)))),
+                        None => Some((Some(value), None)),
                     })
                 }),
             )
