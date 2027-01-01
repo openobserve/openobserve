@@ -174,11 +174,15 @@ pub mod remote {
         },
     };
     use infra::{
-        schema::get_stream_setting_bloom_filter_fields,
+        cluster::job_owner, schema::get_stream_setting_bloom_filter_fields,
         table::enrichment_tables::EnrichmentTableData,
     };
 
     use super::*;
+
+    /// Names the compactor that merges. An older version stores its plain node uuid here, which
+    /// `job_owner` reads as no owner.
+    pub(super) const MERGE_OWNER_KEY: &str = "/compact/enrichment_table";
 
     pub(crate) fn get_remote_key_prefix(org_id: &str, table_name: &str) -> String {
         format!(
@@ -286,41 +290,46 @@ pub mod remote {
         Ok(merge_threshold_mb as i64)
     }
 
-    pub async fn run_merge_job() -> JoinHandle<()> {
+    /// Started on every compactor; each tick decides again which of them merges.
+    pub fn run_merge_job() -> JoinHandle<()> {
         log::info!("[ENRICHMENT::STORAGE] Running enrichment table merge job");
 
         config::spawn_pausable_job!(
             "enchrichment_table_merge_job",
             config::get_config().enrichment_table.merge_interval,
             {
-                let Ok(org_table_pairs) = database::list().await else {
-                    log::error!("[ENRICHMENT::STORAGE] Failed to list enrichment tables");
-                    return;
-                };
-                if org_table_pairs.is_empty() {
-                    continue;
-                }
-                log::info!(
-                    "[ENRICHMENT::STORAGE] Found {} enrichment tables, {:?}",
-                    org_table_pairs.len(),
-                    org_table_pairs
-                );
-                for (org_id, table_name) in org_table_pairs {
-                    match merge_and_upload_to_remote(&org_id, &table_name).await {
-                        Ok(_) => {
-                            log::debug!(
-                                "Merged and uploaded enrichment table {table_name} to remote"
-                            );
-                        }
-                        Err(e) => {
-                            log::error!(
-                                "Failed to merge and upload enrichment table {table_name}: {e}"
-                            );
-                        }
-                    }
+                if let Err(e) = merge_tables_if_owner().await {
+                    log::error!("[ENRICHMENT::STORAGE] Failed to merge enrichment tables: {e}");
                 }
             }
         )
+    }
+
+    /// One tick of the merge job, which does nothing while another live compactor owns it.
+    pub(super) async fn merge_tables_if_owner() -> Result<()> {
+        if job_owner::take_ownership(MERGE_OWNER_KEY).await?.is_none() {
+            return Ok(());
+        }
+        let org_table_pairs = database::list().await?;
+        if org_table_pairs.is_empty() {
+            return Ok(());
+        }
+        log::info!(
+            "[ENRICHMENT::STORAGE] Found {} enrichment tables, {:?}",
+            org_table_pairs.len(),
+            org_table_pairs
+        );
+        for (org_id, table_name) in org_table_pairs {
+            match merge_and_upload_to_remote(&org_id, &table_name).await {
+                Ok(_) => {
+                    log::debug!("Merged and uploaded enrichment table {table_name} to remote");
+                }
+                Err(e) => {
+                    log::error!("Failed to merge and upload enrichment table {table_name}: {e}");
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn merge_unlocked(org_id: &str, table_name: &str) -> Result<()> {
@@ -656,7 +665,10 @@ mod tests {
         array::{RecordBatch, StringArray},
         datatypes::{DataType, Field, Schema},
     };
-    use config::meta::stream::{PartitionTimeLevel, StreamType};
+    use config::meta::{
+        cluster::{Node, NodeStatus},
+        stream::{PartitionTimeLevel, StreamType},
+    };
     use infra::table::enrichment_tables::EnrichmentTableData;
     use serde_json::json;
     use tokio;
@@ -1469,6 +1481,28 @@ mod tests {
         let (cities, files) = cities_and_files("org", &table).await;
         assert_eq!(cities, ["appended"]);
         assert_eq!(files, [1]);
+    }
+
+    #[tokio::test]
+    async fn test_the_merge_job_skips_while_another_live_node_owns_it() {
+        let (table, _) = table_read_by_a_merge("org").await;
+        infra::cluster::add_node_to_cache(Node {
+            uuid: "merge-peer".to_string(),
+            status: NodeStatus::Prepare,
+            ..Default::default()
+        })
+        .await;
+        infra::db::get_db()
+            .await
+            .put(remote::MERGE_OWNER_KEY, "0;merge-peer".into(), false, None)
+            .await
+            .unwrap();
+
+        remote::merge_tables_if_owner().await.unwrap();
+
+        let (cities, files) = cities_and_files("org", &table).await;
+        assert_eq!(cities, ["read"]);
+        assert!(files.is_empty());
     }
 
     #[cfg(feature = "enterprise")]
