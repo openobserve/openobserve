@@ -21,7 +21,6 @@ use {
     infra::errors::Error, o2_enterprise::enterprise::common::config::get_config as get_o2_config,
 };
 
-pub mod agent_signals;
 pub mod ai_factory;
 pub mod ai_memory;
 #[cfg(feature = "enterprise")]

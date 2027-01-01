@@ -30,9 +30,6 @@
 use config::meta::promql::is_stale_marker;
 use proto::prometheus_rpc;
 
-/// The classic streams a native histogram degrades into.
-pub const CLASSIC_HISTOGRAM_SUFFIXES: [&str; 3] = ["_bucket", "_count", "_sum"];
-
 /// Exponential schemas (`base = 2^(2^-schema)`). Anything outside -- notably NHCB,
 /// schema -53 -- cannot be converted: our wire type does not decode `custom_values`.
 const SCHEMA_RANGE: std::ops::RangeInclusive<i32> = -4..=8;

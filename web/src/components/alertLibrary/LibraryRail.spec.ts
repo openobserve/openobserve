@@ -300,4 +300,14 @@ describe("LibraryRail", () => {
     expect(label.attributes("title")).toBeUndefined();
     expect(label.attributes("data-o-tooltip-trigger")).toBe("overflow");
   });
+
+  it("says nothing about matches while the catalog is still loading", () => {
+    const wrapper = mountRail({ categories: [], loading: true });
+    expect(wrapper.find('[data-test="alert-library-rail-empty-categories"]').exists()).toBe(false);
+  });
+
+  it("says no category matches once a loaded catalog leaves none", () => {
+    const wrapper = mountRail({ categories: [] });
+    expect(wrapper.find('[data-test="alert-library-rail-empty-categories"]').exists()).toBe(true);
+  });
 });

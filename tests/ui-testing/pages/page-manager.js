@@ -28,6 +28,7 @@ import DashboardPanelValidationPage from "./dashboardPages/dashboard-panel-valid
 import DashboardListSearchPage from "./dashboardPages/dashboard-list-search";
 import DashboardTreemap from "./dashboardPages/dashboard-treemap.js";
 import DashboardGauge from "./dashboardPages/dashboard-gauge.js";
+import DashboardHeatmap from "./dashboardPages/dashboard-heatmap.js";
 import DashboardLogsPanel from "./dashboardPages/dashboard-logs-panel.js";
 import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
 import DashboardFilter from "./dashboardPages/dashboard-filter";
@@ -45,6 +46,7 @@ import DashboardPanelLink from "./dashboardPages/dashboard-panel-link.js";
 import LogsVisualise from "./dashboardPages/visualise";
 import { DashboardPage } from "./dashboardPages/dashboardPage.js";
 import { DashboardSaveConflictPage } from "./dashboardPages/dashboard-save-conflict.js";
+import { DashboardAnnotationSourcesPage } from "./dashboardPages/dashboard-annotation-sources.js";
 import { ScheduledReportsDrawerPage } from "./dashboardPages/scheduledReportsDrawer.js";
 import { AlertsPage } from "./alertsPages/alertsPage.js";
 import CreateAlertFromSourceDialogPage from "./alertsPages/createAlertFromSourceDialogPage.js";
@@ -60,6 +62,7 @@ import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js"
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
 import { AlertFormSectionsPage } from "./alertsPages/alertFormSectionsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
+import { AlertSourcesPage } from "./alertsPages/alertSourcesPage.js";
 import { IncidentMapPage } from "./alertsPages/incidentMapPage.js";
 import { AlertCalibrationPage } from "./alertsPages/alertCalibrationPage.js";
 import { SloListPage } from "./sloPages/sloListPage.js";
@@ -236,6 +239,7 @@ class PageManager {
     this.dashboardPanelActions = new DashboardactionPage(page);
     this.dashboardTreemap = new DashboardTreemap(page);
     this.dashboardGauge = new DashboardGauge(page);
+    this.dashboardHeatmap = new DashboardHeatmap(page);
     this.dashboardLogsPanel = new DashboardLogsPanel(page);
     this.dashboardPanelConfigs = new DashboardPanelConfigs(page);
     this.dashboardPanelEdit = new DashboardPanel(page);
@@ -277,6 +281,7 @@ class PageManager {
     this.logsVisualise = new LogsVisualise(page);
     this.dashboardPage = new DashboardPage(page);
     this.dashboardSaveConflict = new DashboardSaveConflictPage(page);
+    this.dashboardAnnotationSources = new DashboardAnnotationSourcesPage(page);
     this.scheduledReportsDrawer = new ScheduledReportsDrawerPage(page);
 
     // ===== EXISTING ALERTS PAGE OBJECT =====
@@ -295,6 +300,7 @@ class PageManager {
     this.compositeAlertsPage = new CompositeAlertsPage(page);
     this.alertFormSections = new AlertFormSectionsPage(page);
     this.incidentsPage = new IncidentsPage(page);
+    this.alertSourcesPage = new AlertSourcesPage(page);
     this.incidentMapPage = new IncidentMapPage(page);
     this.alertCalibrationPage = new AlertCalibrationPage(page);
 

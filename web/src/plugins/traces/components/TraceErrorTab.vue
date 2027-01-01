@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <OEmptyState
-    v-if="!hasSpanError"
+    v-if="!hasSpanError && !errorEvents.length"
     size="inline"
     variant="no-results"
     :title="t('traces.noErrorPresent')"
@@ -118,7 +118,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ errorBannerMessage }}
     </div>
+    <div
+      v-else-if="!errorEvents.length"
+      class="text-text-secondary ms-6 mb-1 text-sm"
+      data-test="trace-details-sidebar-error-no-message"
+    >
+      {{ t("traces.noErrorMessageRecorded") }}
+    </div>
   </div>
+
+  <!-- Error-level events that are not exceptions -->
+  <template v-if="errorEvents.length">
+    <div class="text-text-secondary! pt-[0.325rem]! pb-[0.325rem] text-sm font-semibold">
+      {{ t("traces.errorEventsWithCount", { count: errorEvents.length }) }}
+    </div>
+    <OTable
+      data-test="trace-details-sidebar-error-events-table"
+      :data="errorEventRows"
+      :columns="errorEventColumns"
+      :default-columns="false"
+      row-key="_index"
+      pagination="none"
+      wrap
+      :cell-overflow-tooltip="false"
+      :show-global-filter="false"
+      class="trace-detail-tab-table border-card-glass-border mb-2 w-full border border-solid"
+    >
+      <template #cell-@timestamp="{ row }">
+        <span>{{ formatTimestamp(row) }}</span>
+      </template>
+
+      <template #cell-event="{ row }">
+        <span
+          class="break-words whitespace-pre-wrap"
+          v-html="highlightTextMatch(row._text, searchQuery)"
+        />
+      </template>
+    </OTable>
+  </template>
 
   <!-- Exceptions Table -->
   <template v-if="hasExceptionEvents.length">
@@ -230,6 +267,7 @@ import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import { formatTimestampNs } from "@/utils/date";
 import { escapeHtml } from "@/utils/html";
+import { errorEventText } from "@/composables/traces/useSpanEvents";
 import useTraceDetails from "@/composables/traces/useTraceDetails";
 import SpanStatusCodeBadge from "./SpanStatusCodeBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -255,6 +293,7 @@ const spanRef = computed(() => props.span);
 const {
   hasSpanError,
   hasExceptionEvents,
+  errorEvents,
   spanStatusCode,
   spanGrpcStatusCode,
   spanErrorType,
@@ -277,20 +316,43 @@ const exceptionData = computed(
     })) || [],
 );
 
+const errorEventRows = computed(() =>
+  errorEvents.value.map((event: any, index: number) => ({
+    ...event,
+    _index: index,
+    _text: errorEventText(event),
+  })),
+);
+
 const formatTimestamp = (row: any) =>
   formatTimestampNs(row[timestampColumn.value], "MMM DD, YYYY HH:mm:ss.SSS Z");
 
-const exceptionEventColumns: OTableColumnDef[] = [
+const timestampEventColumn: OTableColumnDef = {
+  id: "@timestamp",
+  header: t("traces.timestamp"),
+  accessorKey: "@timestamp",
+  meta: { align: "left" },
+  sortable: true,
+  size: 200,
+  minSize: 200,
+  maxSize: 200,
+};
+
+const errorEventColumns: OTableColumnDef[] = [
+  { ...timestampEventColumn, accessorFn: (row: any) => Number(row[timestampColumn.value]) },
   {
-    id: "@timestamp",
-    header: t("traces.timestamp"),
-    accessorKey: "@timestamp",
-    meta: { align: "left" },
+    id: "event",
+    header: t("traces.eventLabel"),
+    accessorKey: "_text",
+    meta: { align: "left", autoWidth: true },
     sortable: true,
-    size: 200,
-    minSize: 200,
-    maxSize: 200,
+    size: COL.type,
+    minSize: 100,
   },
+];
+
+const exceptionEventColumns: OTableColumnDef[] = [
+  timestampEventColumn,
   {
     id: "type",
     header: t("traces.typeLabel"),

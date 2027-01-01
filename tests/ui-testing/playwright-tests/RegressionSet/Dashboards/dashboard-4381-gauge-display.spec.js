@@ -10,6 +10,8 @@ import { buildPromQLPanel } from "../../Dashboards/utils/configPanelHelpers.js";
 const NO_VALUE = "Not available";
 const LONG_NUMBER = 123456789.12;
 const STEP_COLOR = "#ff0000";
+// The track draws a step's colour translucent, and its opacity depends on the theme.
+const STEP_BAND_COLOR = /^rgba\(255, 0, 0, /;
 const constantSeries = (host, value) => `label_replace(${value}, "host", "${host}", "", "")`;
 const promqlQuery = (query) => ({
   ...seed.customQuery("cpu_usage", "metrics", query, {}),
@@ -120,10 +122,15 @@ test.describe("Gauge display and errors (o2-enterprise#4381)", {
     await openPanels([gaugeWith("plain", {}), gaugeWith("neutral", { gauge_neutral: 0 })]);
 
     const [plain] = await gauge.expectDials([{ name: "web", value: 20 }], "plain");
-    const band = plain.trackColors.at(-1);
+    const band = plain.trackBands.at(-1);
+    expect(band, "the step's band runs from 50 to the end of the track").toEqual({
+      from: 50,
+      to: 100,
+      color: expect.stringMatching(STEP_BAND_COLOR),
+    });
     const [neutral] = await gauge.expectDials([{ name: "web", value: 20 }], "neutral");
-    expect(neutral.trackColors.length, "the neutral fill splits the track").toBeGreaterThan(plain.trackColors.length);
-    expect(neutral.trackColors.at(-1), "the band above 50 keeps its colour").toBe(band);
+    expect(neutral.trackBands.length, "the neutral fill splits the track").toBeGreaterThan(plain.trackBands.length);
+    expect(neutral.trackBands.at(-1), "the band above 50 keeps its start and colour").toEqual(band);
   });
 
   test("BUG-4: long no-value text stays inside the ring", async () => {

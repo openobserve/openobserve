@@ -20,7 +20,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use config::{
     meta::{search::Request as SearchRequest, stream::StreamType},
-    utils::time::now_micros,
+    utils::time::{now_micros, validate_time_range},
 };
 use o2_enterprise::enterprise::security::history_summary as summary;
 use openobserve_api_common::extractors::Headers;
@@ -32,7 +32,6 @@ use utoipa::ToSchema;
 
 use super::history::{
     alert_ids_predicate, parse_alert_ids, readable_alert_ids, restrict_to_permitted, run_stream,
-    validate_history_range,
 };
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse, utils::http::get_or_create_trace_id,
@@ -213,7 +212,7 @@ fn clamp_window(
 ) -> Result<(i64, i64), &'static str> {
     let start_time = config::utils::query_range::clamp_start_time(start_time, end_time, max_hours)
         .unwrap_or(start_time);
-    validate_history_range(start_time, end_time)?;
+    validate_time_range(start_time, end_time)?;
     Ok((start_time, end_time))
 }
 

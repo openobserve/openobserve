@@ -40,11 +40,14 @@ const chartPanels = computed(() =>
 </script>
 
 <template>
-  <div class="flex h-full gap-2 ps-2.25 pe-2.25 pt-1.5 pb-2.25" data-test="traces-red-placeholder">
+  <div
+    class="flex h-full gap-2 ps-2.25 pe-2.25 pt-1.5 pb-2.25 max-md:flex-col max-md:gap-4 max-md:pb-1.5"
+    data-test="traces-red-placeholder"
+  >
     <div
       v-for="panel in chartPanels"
       :key="panel.title"
-      class="border-border-default rounded-default flex min-w-0 flex-1 flex-col overflow-hidden border"
+      class="border-border-default rounded-default flex min-w-0 flex-1 flex-col overflow-hidden border max-md:h-36 max-md:flex-none"
     >
       <TracesRedPanelPlaceholder :title="panel.title" :meta="panel.meta" />
     </div>

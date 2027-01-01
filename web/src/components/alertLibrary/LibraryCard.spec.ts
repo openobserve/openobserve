@@ -470,4 +470,17 @@ describe("LibraryCard", () => {
       expect(wrapper.find(CUSTOMIZE).exists()).toBe(false);
     });
   });
+
+  it("drops the empty backtick pairs an upstream template left in the description", () => {
+    const description = "Failed to get genesis for Provider ` ` in Graph node `` here";
+    const text = mountCard({ entry: { ...entry, description } }).text();
+    expect(text).toContain("Failed to get genesis for Provider in Graph node here");
+    expect(text).not.toContain("`");
+  });
+
+  it("keeps every backtick span that holds something, even side by side", () => {
+    const description = "Watch `up` `rate` and ` ` `down`";
+    const text = mountCard({ entry: { ...entry, description } }).text();
+    expect(text).toContain("Watch `up` `rate` and `down`");
+  });
 });

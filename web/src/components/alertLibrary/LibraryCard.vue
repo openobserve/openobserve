@@ -89,8 +89,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </div>
 
-    <OTruncatedText v-if="entry.description" as="p" :lines="3" class="text-text-secondary text-xs">
-      {{ entry.description }}
+    <OTruncatedText v-if="description" as="p" :lines="3" class="text-text-secondary text-xs">
+      {{ description }}
     </OTruncatedText>
 
     <div
@@ -195,9 +195,15 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { AlertLibraryEntry } from "@/types/alertLibrary";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
-import { alertTypeOf, queryTypeLabel, severityBadgeValue, severityLabel } from "./libraryFacets";
+import {
+  alertTypeOf,
+  displayDescription,
+  queryTypeLabel,
+  severityBadgeValue,
+  severityLabel,
+} from "./libraryFacets";
 
 const props = defineProps<{
   entry: AlertLibraryEntry;
@@ -225,6 +231,7 @@ const severityText = computed(() => severityLabel(t, props.entry.severity));
 // A query language, not prose — one correct form worldwide.
 const queryTypeLabelText = computed(() => queryTypeLabel(props.entry.query_type));
 const isAnomaly = computed(() => alertTypeOf(props.entry) === "anomaly");
+const description = computed(() => raw(displayDescription(props.entry.description)));
 // Every card repeats the same two button labels, so each is described by its own card's title.
 const titleId = computed(() => `alert-library-card-title-id-${props.entry.id}`);
 </script>

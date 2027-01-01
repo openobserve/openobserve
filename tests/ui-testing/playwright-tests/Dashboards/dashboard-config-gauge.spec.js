@@ -159,18 +159,6 @@ test.describe("ConfigPanel — Gauge range, end labels and mappings", {
     await gauge.expectDials(withRange(0, 150));
   });
 
-  // The Max field passes OInput an error-message without the `error` flag, so the message never renders.
-  test.fixme("an inverted Fixed range is explained beside the Max field", { tag: ["@P2"] }, async ({ page }) => {
-    await setupGaugeDialsPanelWithConfig(page, pm, dashboardName);
-    await expect(configs.gaugeMaxError).toBeHidden();
-
-    await configs.selectGuageMin("20");
-    await configs.selectGuageMax("10");
-    await expect(configs.gaugeMaxError).toHaveText(RANGE_ERROR);
-    await configs.selectGuageMax("200");
-    await expect(configs.gaugeMaxError).toBeHidden();
-  });
-
   test("end labels print the min and max on every dial and survive a save", { tag: ["@P1"] }, async ({ page }) => {
     await setupGaugeDialsPanelWithConfig(page, pm, dashboardName);
     // Bounds no dial reads, so a painted 5 or 310 can only be an end label.

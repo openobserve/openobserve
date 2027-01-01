@@ -968,6 +968,7 @@ describe("isCounterLike", () => {
     ["requests_total", "unknown", true],
     ["latency_count", "summary", true],
     ["latency_bucket", "histogram", true],
+    ["latency_bucket", "ExponentialHistogram", true],
     ["memory_usage", "gauge", false],
     ["memory_usage", "unknown", false],
     ["memory_usage", undefined, false],

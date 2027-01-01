@@ -299,13 +299,38 @@ export type AutoObserveFindingKind = "stream_silence" | "stream_drop" | "stream_
 // A traced service's finding; the stream-worded list copy falls back to the server's title for it.
 export type AutoObserveServiceFindingKind = "service_errors";
 
-export type AutoObservePageOutcome = "paged" | "unrouted" | "failed" | "pending" | "budgeted";
+export type AutoObservePageOutcome =
+  "paged" | "unrouted" | "failed" | "pending" | "budgeted" | "covered" | "no_steps";
+
+export type AutoObservePageReason =
+  | "whole_deployment"
+  | "service_errors"
+  | "org_stopped"
+  | "streams_stopped"
+  | "alert_uses"
+  | "alert_unknown"
+  | "no_alert_uses";
+
+export type AutoObservePageContact = "paged" | "emailed" | "notified";
+
+// Sent once its page went out; the others have no recorded send.
+export type AutoObserveRaiseState =
+  "sent" | "sending" | "acknowledged" | "acknowledged_later" | "snoozed" | "waiting";
 
 // Who a stopped stream paged; absent on a server that does not record it.
 export interface AutoObservePage {
   outcome: AutoObservePageOutcome;
   team_id: string | null;
   team_name: string | null;
+  // The rest is absent on an older incident or one from another region.
+  severity?: "P1" | "P2" | "P3";
+  reason?: AutoObservePageReason;
+  // How many streams stopped together, this incident's included.
+  streams?: number;
+  contact?: AutoObservePageContact;
+  // Only on a raised page: when its page went out, else when it was raised (micros).
+  raise?: { state: AutoObserveRaiseState; at: number };
+  covered_by?: { incident_id: string; title: string };
 }
 
 // One stream grouped into the same incident; the list is omitted when empty.

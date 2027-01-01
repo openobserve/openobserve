@@ -107,7 +107,8 @@ test.describe('Alerts — Additional Settings Help Drawer', {
         // Click the overlay to dismiss
         const overlay = pm.alertsPage.getHelpDrawerOverlay();
         await overlay.waitFor({ state: 'visible', timeout: 5000 });
-        await overlay.click({ force: true });
+        await pm.alertsPage.waitForHelpDrawerOpened();
+        await overlay.click();
 
         // Drawer must no longer be visible
         await expect(drawer).toBeHidden({ timeout: 5000 });

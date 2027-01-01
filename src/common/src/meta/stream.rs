@@ -62,6 +62,8 @@ pub struct StreamSchema {
     pub stream_name: String,
     pub stream_type: StreamType,
     pub schema: Schema,
+    /// Whether the stored schema has fields; `schema` drops them when the caller did not ask.
+    pub has_fields: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -140,6 +142,7 @@ mod tests {
             stream_name: "test_stream".to_string(),
             stream_type: StreamType::Logs,
             schema,
+            has_fields: true,
         };
 
         assert_eq!(stream_schema.stream_name, "test_stream");

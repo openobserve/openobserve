@@ -21,7 +21,7 @@ use chrono::{Duration, Utc};
 use config::{
     META_ORG_ID,
     meta::{search::Request as SearchRequest, sql::MAX_OFFSET, stream::StreamType},
-    utils::time::now_micros,
+    utils::time::{now_micros, validate_time_range},
 };
 use o2_enterprise::enterprise::{
     common::{auditor::AUDIT_STREAM, config::get_config},
@@ -33,10 +33,7 @@ use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::{
-    common::meta::http::HttpResponse as MetaHttpResponse,
-    request::alerts::history::validate_history_range,
-};
+use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const DEFAULT_SIZE: i64 = 100;
 const MAX_SIZE: i64 = 500;
@@ -195,7 +192,7 @@ fn page(query: &SecurityAuditQuery) -> Result<(i64, i64, i64, i64), String> {
         (Utc::now() - Duration::try_days(retention_days).unwrap_or(Duration::days(7)))
             .timestamp_micros()
     });
-    validate_history_range(start_time, end_time)?;
+    validate_time_range(start_time, end_time)?;
     let from = query.from.unwrap_or(0);
     if !(0..=MAX_OFFSET).contains(&from) {
         return Err(format!("from must be between 0 and {MAX_OFFSET}"));

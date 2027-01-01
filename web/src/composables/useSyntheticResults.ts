@@ -52,6 +52,7 @@ import {
   type SyntheticRunDetail,
 } from "@/composables/synthetics/syntheticResultsSchema";
 import useStreams from "@/composables/useStreams";
+import { panelErrorIsStreamMissing } from "@/utils/dbm/metricsPanels";
 
 /**
  * Row cap on the runs-list query — the one that feeds the timeline, the
@@ -116,6 +117,8 @@ export function useSyntheticResults(t: TranslateFn) {
   const kpiError = ref<string | null>(null);
   const histogramError = ref<string | null>(null);
   const runsError = ref<string | null>(null);
+  /** The results stream does not exist yet, so no check in the org has stored a result. */
+  const streamMissing = ref(false);
   const stepsError = ref<string | null>(null);
 
   const stepStats = ref<StepStatsResult>({
@@ -429,6 +432,8 @@ export function useSyntheticResults(t: TranslateFn) {
     }
   }
 
+  let loadSeq = 0;
+
   /**
    * Loads everything the Overview tab needs.
    *
@@ -447,6 +452,9 @@ export function useSyntheticResults(t: TranslateFn) {
     splitEnvironments = false,
   ): Promise<void> {
     if (!monitorId || !startTime || !endTime) return;
+    // Loads can overlap, and an older one must not replace what a newer one shows.
+    const seq = ++loadSeq;
+    const isStale = () => seq !== loadSeq;
     loading.value = true;
     kpiLoading.value = true;
     histogramLoading.value = true;
@@ -458,14 +466,28 @@ export function useSyntheticResults(t: TranslateFn) {
     kpiError.value = null;
     histogramError.value = null;
     runsError.value = null;
+    streamMissing.value = false;
+
+    // The results stream does not exist until a first run writes to it.
+    const queryResults = async (sql: string) => {
+      try {
+        return await executeQuery(sql, startTime, endTime, "logs");
+      } catch (e: unknown) {
+        if (!panelErrorIsStreamMissing(e as Error)) throw e;
+        if (!isStale()) streamMissing.value = true;
+        return [];
+      }
+    };
 
     try {
       const interval = bucketInterval(endTime - startTime);
 
       const schemaFields = await fetchSchemaFields();
+      if (isStale()) return;
       const hasAttemptsField = schemaFields.has("attempts");
       const hasStatusReasonField = schemaFields.has("status_reason");
-      if (environment && !schemaFields.has("environment")) {
+      // An empty set means the schema could not be read, so the queries must run to report why.
+      if (environment && schemaFields.size > 0 && !schemaFields.has("environment")) {
         kpi.value = { ...EMPTY_KPI };
         buckets.value = [];
         bucketsByEnv.value = new Map();
@@ -488,7 +510,7 @@ export function useSyntheticResults(t: TranslateFn) {
       // buckets, so this is exact rather than an approximation — only p95 needs
       // its own (small) query, because percentiles do not sum.
       const split = splitEnvironments && !environment && schemaFields.has("environment");
-      const histogramRowsP = executeQuery(
+      const histogramRowsP = queryResults(
         buildHistogramSql(
           monitorId,
           interval,
@@ -498,9 +520,6 @@ export function useSyntheticResults(t: TranslateFn) {
           split,
           schemaFields.has("trigger_type"),
         ),
-        startTime,
-        endTime,
-        "logs",
       ).then((rows) =>
         withConfirmPairs(
           rows as Record<string, unknown>[],
@@ -516,22 +535,29 @@ export function useSyntheticResults(t: TranslateFn) {
 
       const kpiPromise = Promise.all([
         histogramRowsP,
-        executeQuery(buildP95Sql(monitorId, environment), startTime, endTime, "logs"),
-        executeQuery(buildLastRunSql(monitorId, environment), startTime, endTime, "logs"),
+        queryResults(buildP95Sql(monitorId, environment)),
+        queryResults(buildLastRunSql(monitorId, environment)),
       ])
         .then(([histogramRows, p95Rows, lastRunRows]) => {
+          if (isStale()) return;
           kpi.value = deriveKpiFromHistogram(
             histogramRows as Record<string, unknown>[],
             p95Rows[0] ?? null,
             lastRunRows[0] ?? null,
           );
         })
-        .catch((e: unknown) => {
-          kpi.value = { ...EMPTY_KPI };
+        .catch(async (e: unknown) => {
+          // The counts come from the histogram alone, so they survive a failed p95 or last-run query.
+          const histogramRows = await histogramRowsP.catch(() => null);
+          if (isStale()) return;
+          kpi.value = histogramRows
+            ? deriveKpiFromHistogram(histogramRows, null, null)
+            : { ...EMPTY_KPI };
           kpiError.value =
             e instanceof Error ? e.message : String(e ?? t("synthetics.kpiQueryFailed"));
         })
         .finally(() => {
+          if (isStale()) return;
           kpiLoading.value = false;
           kpiHasLoadedOnce.value = true;
         });
@@ -539,6 +565,7 @@ export function useSyntheticResults(t: TranslateFn) {
       // Group 2: the same histogram rows feed the response-time and errors charts.
       const histogramPromise = histogramRowsP
         .then((histogramRows) => {
+          if (isStale()) return;
           if (split) {
             const folded = mapHistogramSplit(histogramRows, startTime, endTime);
             buckets.value = folded.blended;
@@ -549,33 +576,35 @@ export function useSyntheticResults(t: TranslateFn) {
           }
         })
         .catch((e: unknown) => {
+          if (isStale()) return;
           buckets.value = [];
           bucketsByEnv.value = new Map();
           histogramError.value =
             e instanceof Error ? e.message : String(e ?? t("synthetics.histogramQueryFailed"));
         })
         .finally(() => {
+          if (isStale()) return;
           histogramLoading.value = false;
           histogramHasLoadedOnce.value = true;
         });
 
       // Group 3: Runs list — feeds timeline, breakdown cards, table,
       // steps tab, and errors tab. Typically the slowest query.
-      const runsPromise = executeQuery(
+      const runsPromise = queryResults(
         buildRunsSql(monitorId, RUNS_QUERY_LIMIT, schemaFields, environment),
-        startTime,
-        endTime,
-        "logs",
       )
         .then((runsRows) => {
+          if (isStale()) return;
           runs.value = runsRows.map(mapRun);
         })
         .catch((e: unknown) => {
+          if (isStale()) return;
           runs.value = [];
           runsError.value =
             e instanceof Error ? e.message : String(e ?? t("synthetics.runsQueryFailed"));
         })
         .finally(() => {
+          if (isStale()) return;
           runsLoading.value = false;
           runsHasLoadedOnce.value = true;
         });
@@ -584,12 +613,15 @@ export function useSyntheticResults(t: TranslateFn) {
       // get a meaningful completion signal.
       await Promise.all([kpiPromise, histogramPromise, runsPromise]);
     } catch (e: unknown) {
+      if (isStale()) return;
       error.value = e instanceof Error ? e.message : t("synthetics.failedToLoadResults");
       kpi.value = { ...EMPTY_KPI };
       buckets.value = [];
     } finally {
-      loading.value = false;
-      hasLoadedOnce.value = true;
+      if (!isStale()) {
+        loading.value = false;
+        hasLoadedOnce.value = true;
+      }
     }
   }
 
@@ -705,6 +737,7 @@ export function useSyntheticResults(t: TranslateFn) {
     kpiError,
     histogramError,
     runsError,
+    streamMissing,
     stepsError,
     effectiveP95Ms,
     fetchAll,

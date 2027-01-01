@@ -207,10 +207,10 @@
       "actionDesc": "编写通知并安排发布时间"
     },
     "noAiToolsets": {
-      "title": "还没有 @:{'brand.autobot'} 工具集",
-      "description": "@:{'brand.autobot'} 工具集将您的组织与外部 AI 功能连接起来。",
-      "action": "新工具集",
-      "actionDesc": "添加 @:{'brand.autobot'} 工具集"
+      "title": "尚无 @:{'brand.autobot'} 集成",
+      "description": "@:{'brand.autobot'} 集成将您的组织连接到外部 AI 能力。",
+      "action": "新建集成",
+      "actionDesc": "添加 @:{'brand.autobot'} 集成"
     },
     "noLlmProviders": {
       "title": "未配置 LLM 提供商",
@@ -260,7 +260,7 @@
       "title": "未配置存储桶",
       "description": "使用自有存储桶，将此组织的数据保存在您拥有的存储中，与其他组织及全局默认设置分开。",
       "action": "配置存储桶",
-      "actionDesc": "连接 S3 或 Azure 存储桶"
+      "actionDesc": "连接 S3、Azure 或 Google Cloud Storage 存储桶"
     },
     "noPhoneProvider": {
       "title": "未连接电话服务提供商",
@@ -499,7 +499,7 @@
       "enrichmentTables": "增强表",
       "cipherKeys": "加密密钥",
       "announcementBanners": "公告横幅",
-      "aiToolsets": "@:{'brand.autobot'} 工具集",
+      "aiToolsets": "@:{'brand.autobot'} 集成",
       "llmProviders": "LLM 提供商",
       "sourceMaps": "源映射",
       "backfillJobs": "回填作业",
@@ -1199,7 +1199,7 @@
         "experiment": "实验",
         "dashboard_settings": "仪表盘",
         "cipher_key": "加密密钥",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "@:{'brand.autobot'} 集成",
         "announcement_banner": "公告横幅",
         "status_page": "状态页",
         "rum_named_event": "命名事件",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "与 @:{'brand.autobot'} 聊天、使用 AI 查询帮助以及运行事件分析。",
         "ai_chat_share": "在组织内共享对话，并打开他人共享的对话。未授权前仅限管理员使用。",
-        "ai_memory": "读取 @:{'brand.autobot'} 使用的组织和工具集记忆。“创建”提交待批准的编辑建议；“更新”应用编辑并批准建议。",
+        "ai_memory": "读取 @:{'brand.autobot'} 使用的组织及集成记忆。创建会提出编辑供审批；更新会应用编辑并批准提案。",
         "ai_toolsets": "添加和更改 @:{'brand.autobot'} 可以使用的工具。",
         "autoobserve": "List 和 Get 权限允许角色查看 AutoObserve。Create 权限允许其批准、忽略、撤销和暂停。",
         "llmObservability": "针对您自己的 LLM 应用的追踪、评估和提示词。并非 {product}。",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "对话共享",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "工具集",
+        "ai_toolsets": "集成",
         "mcp": "MCP 访问"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "值班",
       "onCallState": "状态",
-      "onCallTeam": "被呼叫团队",
+      "onCallTeam": "值班团队",
       "onCallPriority": "优先级",
-      "onCallOpened": "已呼叫",
+      "onCallOpened": "开启时间",
       "onCallUnanswered": "未确认",
       "onCallSnoozedUntil": "暂停至",
       "onCallResolved": "已关闭",
       "onCallLadderRun": "升级已触发",
-      "onCallAlsoPaged": "同时被呼叫",
+      "onCallAlsoPaged": "其他值班团队",
       "onCallAckedBy": "确认人",
       "openPage": "未处理的呼叫",
       "activityTab": "活动",
@@ -13227,10 +13227,10 @@
         "contextUsed": "已使用的上下文",
         "pastCauses": "{count} 个历史原因 | {count} 个历史原因",
         "skills": "{count} 项技能 | {count} 项技能",
-        "toolsets": "{count} 个工具集 | {count} 个工具集",
+        "toolsets": "{count} 个集成 | {count} 个集成",
         "contextPastCause": "历史原因",
         "contextSkill": "技能",
-        "contextToolset": "@:{'brand.autobot'} 工具集",
+        "contextToolset": "@:{'brand.autobot'} 集成",
         "leadsNotEvidence": "线索，而非证据",
         "working": "处理中。现在发送的消息将在本轮结束后被读取。",
         "resumableNote": "此运行在完成前已停止。“继续运行”将从最后完成的步骤继续。",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "无。智能体未报告任何缺口。",
         "noBlindSpotsLive": "暂无。检查运行时缺口会显示在这里。",
         "fix": {
-          "connectToolset": "连接 @:{'brand.autobot'} 工具集",
+          "connectToolset": "连接 @:{'brand.autobot'} 集成",
           "ingestData": "摄取数据",
           "openPipeline": "打开流水线",
           "samplingRules": "采样规则",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "由 AutoObserve 为 {service} 推荐"
         },
         "assistant": {
-          "label": "用 AI 创建",
-          "toast": "由 AI 根据“{sourceLabel}”起草。在您保存之前不会保存任何内容。"
+          "label": "使用 @:{'brand.autobot'} 创建",
+          "toast": "由 @:{'brand.autobot'} 根据“{sourceLabel}”起草。在您保存之前不会保存任何内容。"
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "可立即使用",
     "statNeedsData": "未摄取",
     "statAll": "全部",
+    "statAllDescription": "符合其他筛选条件的所有告警。",
+    "statReadyDescription": "这些告警查询的数据流在此已存在。",
+    "statNeedsDataDescription": "这些告警查询的数据流您尚未发送。",
     "notIngestedHint": "此组织未接收 {stream}，因此此告警永远不会触发。仍要添加，数据到达后它将开始工作。",
     "alertCount": "{count} 个告警 | {count} 个告警",
     "noCollectorTitle": "这里还没有与你的数据匹配的内容",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "外部告警源",
-    "subtitle": "发送来自 Grafana、Prometheus Alertmanager 或任何可调用 webhook 的工具的告警——它们将显示在此处，并自动关联到事件中。",
     "acceptsAnyFormat": "接受任何 webhook 格式",
     "revealToken": "显示完整 URL",
     "hideToken": "隐藏完整 URL",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "当此源的告警创建或加入事件时，除 On-Call 呼叫外，通知还会发送到哪里。留空以使用组织默认。",
     "noDestinationSet": "未设置事件目标",
     "oncallOnly": "仅 On-Call",
-    "setupStep1Title": "1. 创建 webhook",
+    "setupStep1Title": "创建 Webhook",
     "setupStep1Body": "在 Grafana、Alertmanager 或任何可以 POST JSON 的工具中，创建一个 webhook 联系点/接收器。",
     "setupRemainingStepsHint": "保存此源以获取其 URL 和令牌，然后将它们粘贴到该 webhook 配置中。",
-    "setupStep2Title": "2. 粘贴 URL 和令牌",
+    "setupStep2Title": "粘贴 URL 和令牌",
     "setupStep2Body": "创建此源后将在下方显示——将其复制到您工具的 webhook 配置中。",
     "curlLabel": "或使用 curl 发送测试告警：",
-    "setupStep3Title": "3. 发送测试告警",
+    "setupStep3Title": "发送测试告警",
     "setupStep3Body": "确认端到端连接。下方状态将自动更新。",
     "waitingForEvent": "正在等待第一个事件…",
     "connectedFormat": "已连接 — 检测到格式：{format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "立即应用于新数据",
     "usesOrgCredentials": "使用组织范围的凭证",
     "updateStorage": "更新存储桶",
-    "active": "活跃",
+    "active": "已启用",
     "bucketName": "存储桶名称",
     "region": "区域",
-    "serverUrl": "服务器网址",
+    "serverUrl": "服务器 URL",
     "accessKey": "访问密钥",
-    "secretKey": "密钥",
-    "roleArn": "role arn",
-    "createdAt": "创建于",
-    "updatedAt": "更新于",
+    "secretKey": "私有密钥",
+    "roleArn": "角色 ARN",
+    "projectId": "项目 ID",
+    "serviceAccountEmail": "服务账号邮箱",
+    "createdAt": "创建时间",
+    "updatedAt": "更新时间",
     "featureOwnDataTitle": "端到端拥有您的数据",
     "featureOwnDataDesc": "将写入的数据直接存储在您自己的存储桶中，并完全控制谁可以访问这些数据。",
     "featureSecureTitle": "安全且合规",
@@ -17112,12 +17116,17 @@
     "regionRequired": "区域为必填项",
     "roleARNRequired": "角色 ARN 为必填项",
     "externalIdRequired": "外部 ID 为必填项",
+    "projectIdRequired": "项目 ID 为必填项",
+    "serviceAccountEmailRequired": "服务账号邮箱为必填项",
+    "serviceAccountEmailInvalid": "请输入有效的服务账号邮箱",
     "back": "返回",
     "continue": "继续",
     "save": "保存",
     "update": "更新",
     "awsStsCloudInfo": "此配置使用 AWS STS 代入该角色。请在 AWS 控制台中将 {product} AWS 账户添加为此角色的可信实体。请联系 {product} 团队获取账户详细信息或寻求设置帮助。",
-    "awsStsSelfHostedInfo": "此配置使用 AWS STS 代入该角色。请确保安装环境具有可代入此角色的 AWS 凭证。"
+    "awsStsSelfHostedInfo": "此配置使用 AWS STS 代入该角色。请确保安装环境具有可代入此角色的 AWS 凭证。",
+    "gcpSaCloudInfo": "这会对您的服务账号进行模拟。请在 GCP 控制台中，为 {product} 服务账号授予此服务账号的 Service Account Token Creator 角色。如需账号详情或设置帮助，请联系 {product} 团队。",
+    "gcpSaSelfHostedInfo": "这会对您的服务账号进行模拟。请确保安装运行在可访问元数据服务器的 GKE 上，并且其服务账号对此服务账号具有 Service Account Token Creator 角色。"
   },
   "metrics": {
     "add": "添加",
@@ -17875,7 +17884,8 @@
       "subtitle": "将此组织的数据存储在您自己的桶中",
       "awsCredentials": "AWS 凭证",
       "azureCredentials": "Azure 凭证",
-      "awsRoleArn": "AWS 角色 ARN"
+      "awsRoleArn": "AWS 角色 ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "数据保留默认值",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "存储账户名称",
       "roleArnLabel": "角色 ARN",
       "externalIdLabel": "外部 ID",
+      "projectIdLabel": "项目 ID",
+      "serviceAccountEmailLabel": "服务账号邮箱",
       "pleaseWaitMessage": "请稍候...",
       "credentialsUpdatedSuccess": "凭证更新成功",
       "storageConfigCreatedSuccess": "存储配置创建成功",
-      "saveStorageConfigError": "保存存储配置失败",
+      "saveStorageConfigError": "无法保存存储配置",
       "loadStorageConfigError": "加载现有存储配置失败"
     },
     "serviceIdentitySetup": {
@@ -19104,6 +19116,14 @@
     "success": "成功",
     "applyPendingFilters": "应用待处理过滤器并搜索追踪",
     "backToTraces": "返回追踪",
+    "traceNotFoundState": {
+      "title": "未找到追踪",
+      "description": "在此数据流和时间范围内未找到追踪 {traceId} 的 Span。"
+    },
+    "traceLoadErrorState": {
+      "title": "无法加载此追踪",
+      "description": "加载追踪 {traceId} 时出错。请稍后重试。"
+    },
     "loadingTrace": "加载中...",
     "traceId": "追踪编号",
     "copyTraceId": "复制追踪 ID",
@@ -19135,10 +19155,13 @@
     "applyAndSearchNotEquals": "应用并搜索（不等于）",
     "timestamp": "时间戳",
     "noErrorPresent": "此 Span 无错误",
+    "noErrorMessageRecorded": "此 Span 未记录错误消息",
     "noEventsPresent": "此 Span 没有事件",
     "noLinksPresent": "此 Span 没有链接",
     "loadingTraceDag": "正在加载追踪 DAG...",
     "exceptionsWithCount": "异常 ({count})",
+    "errorEventsWithCount": "错误事件（{count}）",
+    "eventLabel": "事件",
     "typeLabel": "类型：",
     "messageLabel": "消息：",
     "escapedLabel": "已转义：",
@@ -19156,7 +19179,7 @@
       "tokenTooltip": "输入：{input} · 输出：{output} · 总计：{total}",
       "durationNs": "ns",
       "unknownUser": "未知用户",
-      "errorCount": "{n} 个错误 span | {n} 个错误 span",
+      "failedCalls": "{n} 个失败的调用 | {n} 个失败的调用",
       "copySessionId": "复制会话 ID",
       "sessionIdCopied": "已复制会话 ID",
       "columns": {
@@ -19219,7 +19242,7 @@
         "turns": "回合",
         "duration": "持续时间",
         "cost": "成本",
-        "errors": "错误",
+        "errors": "失败轮次",
         "tokens": "Token",
         "cacheImpact": "缓存影响"
       },
@@ -19231,6 +19254,7 @@
         "errorsLeadMany": "{errors}/{total} 轮次",
         "errorsLeadManyLoaded": "{errors}/{total} 已加载轮次",
         "filterErrors": "筛选错误",
+        "failedCallsIn": "{n} 个失败的调用，位于 | {n} 个失败的调用，位于",
         "resetFilters": "重置过滤器",
         "errorsNone": "无错误 · {total} 轮次 | 无错误 · {total} 轮次",
         "errorsNoneLoaded": "无错误 · {total} 个已加载轮次 | 无错误 · {total} 个已加载轮次",
@@ -19254,7 +19278,11 @@
       "conversation": "对话",
       "turnLabel": "回合",
       "statusOk": "正常",
-      "statusError": "错误",
+      "statusError": "失败",
+      "statusFailedCalls": "有失败的调用",
+      "turnFailedBy": "{name} 失败：{error}",
+      "noErrorText": "无错误文本",
+      "moreFailedCalls": "另有 {n} 个失败的调用 | 另有 {n} 个失败的调用",
       "noUserMessage": "本回合未捕获任何用户消息。",
       "spansFailed": "此轮次的 Span 加载失败。",
       "turnLoadFailed": "无法加载此轮次",
@@ -19610,7 +19638,7 @@
       "filterAdded": "已添加筛选：{field} {operator} '{value}'",
       "timeline": "时间轴",
       "serviceMap": "服务图",
-      "traceNotFound": "未找到追踪 {traceId}",
+      "traceNotFound": "未找到追踪：{traceId}",
       "spanNotFound": "在追踪中未找到 Span {spanId}",
       "unknownOperation": "未知操作",
       "unknownService": "未知服务",
@@ -19749,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "@:{'brand.autobot'} 工具集",
+    "header": "@:{'brand.autobot'} 集成",
     "name": "名称",
     "nameRequired": "名称为必填项",
     "nameInvalid": "仅使用小写字母、数字和单个连字符，且不能位于开头或结尾（例如 search-prod）",
     "nameTooLong": "名称不得超过 64 个字符",
     "kind": "类型",
     "chooseTypeTitle": "选择类型",
-    "selectType": "工具集类型",
+    "selectType": "集成类型",
     "configureStepTitle": "配置",
     "mcpUrl": "端点 URL",
     "mcpUrlRequired": "端点 URL 为必填项",
@@ -19792,7 +19820,7 @@
     "presetReviewHint": "选择要应用的更改。凭据绝不会更改。",
     "presetApplySelected": "应用所选",
     "presetDismiss": "忽略更新",
-    "presetNothingChanged": "此更新与此工具集没有任何差异。",
+    "presetNothingChanged": "本次更新与此集成没有任何差异。",
     "presetReviewFailed": "无法应用预设更新。",
     "tools": "工具",
     "refreshTools": "刷新工具",
@@ -19864,7 +19892,7 @@
       "oauthCode": "OAuth（使用 {vendor} 登录）",
       "oauthClientCredentials": "OAuth 客户端凭证",
       "clientCredentialsHint": "智能体使用此客户端 ID 和密钥登录，并自行续订其令牌。",
-      "reconnectHint": "当供应商拒绝已保存的刷新令牌时，工具集将显示“需要重新连接”，直到您再次连接。"
+      "reconnectHint": "当供应商拒绝已保存的刷新令牌时，该集成会显示“需要重新连接”，直到您再次连接。"
     },
     "oauth": {
       "title": "OAuth 连接",
@@ -19887,29 +19915,29 @@
       "reconnectRequired": "需要重新连接：供应商拒绝了已保存的连接。",
       "appChanged": "此安装的应用已变更或已被移除。请重新连接。",
       "regionNote": "连接状态按区域分别维护。“连接”和“断开连接”仅适用于此区域；请分别连接每个区域。",
-      "changeDisconnects": "保存不同的 MCP URL、客户端 ID、作用域、authorize URL、token URL，或在共享应用与自有应用之间切换，都会断开此工具集的连接。",
-      "saveFirst": "请保存工具集，然后重新打开它以进行连接。",
+      "changeDisconnects": "保存不同的 MCP URL、客户端 ID、作用域、授权 URL、令牌 URL，或在共享应用和您自己的应用之间切换，都会断开此集成。",
+      "saveFirst": "保存集成，然后再次打开以进行连接。",
       "saveChangesFirst": "请在连接前保存更改。",
       "popupBlocked": "您的浏览器阻止了授权窗口。请允许此站点弹出窗口，然后重试。",
       "startFailed": "无法启动连接。请检查授权 URL、客户端 ID 和密钥，然后重试。",
       "authorizationDenied": "未授予访问权限。请选择“连接”以重试。",
       "exchangeFailed": "无法完成授权。请重试。",
-      "connectedToast": "工具集已连接",
-      "disconnectedToast": "工具集已在此区域断开连接",
-      "reloadFailed": "更改已完成，但无法重新加载工具集。请刷新页面。",
-      "disconnectFailed": "无法断开工具集的连接。请重试。",
-      "callbackTitle": "正在连接工具集",
+      "connectedToast": "集成已连接",
+      "disconnectedToast": "此区域中的集成已断开连接",
+      "reloadFailed": "更改已完成，但无法重新加载集成。请刷新页面。",
+      "disconnectFailed": "无法断开此集成。请重试。",
+      "callbackTitle": "正在连接集成",
       "callbackWorking": "正在完成连接…",
       "callbackError": "无法完成此连接。请关闭此窗口并重试。"
     },
     "sharedApps": {
       "tab": "共享 OAuth 应用",
-      "tabToolsets": "工具集",
+      "tabToolsets": "集成",
       "description": "为整个安装实例的每个供应商注册一个 OAuth 应用。随后每个组织都可通过它连接自己的工作区，无需自行注册应用。令牌保留在各组织内。",
       "redirectUri": "此区域的重定向 URI",
       "regionNote": "将此 URL 注册为每个供应商应用的重定向（回调）URL。每个区域需单独配置：请在每个区域中保存该应用，并使用该区域的 URL。",
       "allowOverride": "允许组织使用自己的应用",
-      "allowOverrideHint": "关闭后，对于此处列出的任何供应商，组织均无法在默认地址下保存使用自有应用的工具集，即使该供应商的应用尚未设置也是如此。自定义地址仍可使用自有应用。已连接的工具集仍可正常工作。",
+      "allowOverrideHint": "关闭时，对于此处列出的任何使用默认地址的供应商，组织都无法使用自己的应用保存集成，即使该供应商的应用尚未设置。自定义地址仍可使用自己的应用。已连接的集成将继续正常工作。",
       "configured": "已配置",
       "notConfigured": "未配置",
       "setUp": "设置",
@@ -19918,7 +19946,7 @@
       "saveFailed": "无法保存该应用。请重试。",
       "changedSinceEdit": "您打开此应用后，该应用已被更改。请取消并重新编辑以加载最新值。",
       "deleteTitle": "删除 {name} 应用？",
-      "deleteMessage": "使用此应用的工具集将显示需要重新连接，并且在再次设置应用并重新连接之前，不会向供应商发起任何调用。",
+      "deleteMessage": "使用此应用的集成会显示需要重新连接，并且在再次设置应用并重新连接之前不会发起供应商调用。",
       "deleted": "{name} 应用已删除",
       "deleteFailed": "无法删除该应用。请重试。",
       "settingFailed": "无法更改该设置。请重试。",
@@ -19950,10 +19978,10 @@
     "authorizationWithOauth": "移除 Authorization 请求头；由客户端凭证设置",
     "reenterSecretForUrl": "请重新输入：多个相关输入项已被修改",
     "regionOnly": "仅限此区域",
-    "regionOnlyHint": "不要将此工具集复制到其他区域，也不要将其他区域的变更同步到此处",
+    "regionOnlyHint": "不要将此集成复制到其他区域，也不要将其他区域的更改同步到此集成",
     "setupGuide": "设置指南",
     "resync": "重新同步 AI 设置",
-    "resyncMessage": "是否再次将此组织的 @:{'brand.autobot'} 工具集和最近的删除操作发送到其他区域？其他区域仍保留的内容不会被删除。",
+    "resyncMessage": "再次将此组织的 @:{'brand.autobot'} 集成和最近的删除操作同步到其他区域？不会删除其他区域仍然拥有的任何内容。",
     "resynced": "已向其他区域发送 {count} 项更新",
     "resyncFailed": "无法重新同步 AI 设置",
     "skillContent": "技能定义（Markdown）",
@@ -21507,7 +21535,10 @@
           "dimensionNotCounted": "未计数",
           "dimensionNotCountedHint": "此评分器在其评分配置中没有比较策略，因此其值会被报告，但永远不会被评为改进或变差——而且它不能影响结果。为其指定方向和阈值即可将其计入。",
           "dimensionNoneCompared": "无比较项",
-          "dimensionNoneComparedHint": "没有行在两侧均被测量。仅在单个实验中运行的行没有可比较的基准，因此不计入任何方向。"
+          "dimensionNoneComparedHint": "没有行在两侧均被测量。仅在单个实验中运行的行没有可比较的基准，因此不计入任何方向。",
+          "noHealthyThreshold": "这些评分都没有健康阈值，因此无法判定任何行是退步还是改进。",
+          "noHealthyThresholdDescription": "阈值只适用于按包含它的评分配置版本记录的评分。设置后，请打开使用该配置的每个评分器，选择“使用最新版本”并保存，然后重新运行实验。",
+          "noHealthyThresholdAction": "设置健康阈值"
         },
         "rowDrawer": {
           "fallbackTitle": "对比行",
@@ -22791,6 +22822,8 @@
       "authConfigured": "已配置",
       "rangeLabel": "范围：",
       "healthyLabel": "健康：",
+      "scoreConfigVersionOutdated": "此评分器记录评分配置的版本 {current}，最新版本为 {latest}。",
+      "useLatestScoreConfigVersion": "使用最新版本",
       "typeLabel": "类型：",
       "promptVariablesLabel": "此提示中的变量：",
       "identitySection": "身份",
@@ -22987,6 +23020,11 @@
         "degraded": "已降级",
         "waitingForCredentials": "等待凭证",
         "noRecentRuns": "近期无运行",
+        "catchingUp": "正在追赶",
+        "catchingUpDetail": "正在追赶，已评分至 {time}",
+        "scoredUpTo": "已评分至 {time}",
+        "schedulerError": "调度器错误",
+        "skipped": "跳过了从 {from} 到 {to} 期间摄取的数据",
         "lastScored": "上次评分于 {time}",
         "summary": "{runs} 次运行中有 {errors} 次在最近 15 分钟内失败",
         "since": "{time}进入此状态",
@@ -23812,7 +23850,7 @@
     "environments": {
       "newButton": "新建环境",
       "capReached": "一个检查最多可作用于 {cap} 个环境。",
-      "cardEmpty": "暂无环境。请在“合成监控 → 变量”中创建。",
+      "cardEmpty": "尚无环境。请在 合成监控 → 环境与变量 下创建。",
       "cardLocked": "由有权限的用户选定。您无法更改——检查会继续在该环境中运行。",
       "cardTitle": "环境",
       "checksCount": "未使用 | {count} 个检查 | {count} 个检查",
@@ -24023,7 +24061,7 @@
       "hostTarget": "主机",
       "hostTargetPlaceholder": "example.com 或 example.com:8443",
       "name": "名称",
-      "namePlaceholder": "我的浏览器检查",
+      "namePlaceholder": "我的检查",
       "removeTag": "删除标签 {tag}",
       "startingUrl": "起始 URL",
       "startingUrlNotOpened": "未打开 — 第一步执行导航。",
@@ -24031,6 +24069,7 @@
       "tagPlaceholder": "添加标签并按回车",
       "tags": "标签",
       "title": "检查详情",
+      "unboundVariables": "未在此检查、其环境或全局中定义 {names}，因此运行时会按原样使用。 | 未在此检查、其环境或全局中定义 {names}，因此运行时会按原样使用。",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24836,8 @@
       "lastRun": "最后一次运行",
       "location": "地点",
       "monitors": "显示器",
+      "noResultsYet": "暂无结果",
+      "noResultsYetDesc": "此检查没有已存储的结果。运行完成后，结果将显示在这里。",
       "noRunsInWindow": "此时间范围内无运行",
       "noRunsInWindowDesc": "所选时间范围内没有记录运行。检查之前已运行——跳转到上次运行。",
       "noRunsYet": "尚无运行",
@@ -25145,6 +25186,13 @@
     "validation": {
       "locationsRequired": "至少选择一个位置",
       "nameRequired": "名称是必填项",
+      "nameTooLong": "名称过长。请使用较短的名称",
+      "targetUrlRequired": "URL 必填",
+      "hostRequired": "主机必填",
+      "hostInvalid": "请输入主机或主机:端口，不要包含协议或空格",
+      "wholeNumberMin": "请输入不小于 {min} 的整数",
+      "portInvalid": "请输入 1 到 {max} 之间的端口",
+      "usernameRequired": "用户名必填",
       "startUrlHostMismatch": "此测试打开 {host}，但其步骤导航到 {other}。",
       "stepIdReserved": "此步骤 ID 已保留给本次运行的起始 URL",
       "locatorRequired": "至少添加一个定位器，以便此步骤知道要对哪个元素执行操作。",
@@ -25377,6 +25425,11 @@
       "deleting": "正在删除更新...",
       "deleted": "更新已删除",
       "deleteFailed": "删除更新失败",
+      "resolve": "解决",
+      "resolveTitle": "要解决此更新吗？",
+      "resolveBody": "{name} 更新将停止生效，并显示为已解决。",
+      "resolved": "更新已解决",
+      "resolveFailed": "解决更新失败",
       "affects": "影响",
       "allComponents": "所有组件",
       "componentsUnavailable": "不再显示在此页面上的组件",
@@ -25666,7 +25719,7 @@
       "scoreConfigs": "在线评估—分数配置",
       "actions": "操作",
       "llmProviders": "LLM 提供商",
-      "aiToolsets": "@:{'brand.autobot'} 工具集",
+      "aiToolsets": "@:{'brand.autobot'} 集成",
       "aiMemory": "@:{'brand.autobot'} 记忆",
       "orgManagement": "组织管理",
       "userManagement": "用户管理",
@@ -26210,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "正常",
-        "error": "错误"
+        "error": "失败"
       },
       "crossLinkSource": {
         "stream": "数据流",
@@ -26819,6 +26872,9 @@
     "newAlert": "新建告警",
     "overRolling": "在滚动 {window} 内",
     "searchPlaceholder": "搜索 SLO 或标签，例如 team:payments",
+    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
+    "searchThisFolder": "此文件夹",
+    "searchAllFolders": "所有文件夹",
     "loadFailed": "无法加载 SLOs",
     "requestFailed": "请求失败（{code}）",
     "saveFailed": "无法保存 SLO",
@@ -27140,10 +27196,7 @@
       "minutes": "{count} 分钟 | {count} 分钟",
       "hours": "{count} 小时 | {count} 小时",
       "days": "{count} 天 | {count} 天"
-    },
-    "searchAllFoldersPlaceholder": "在所有文件夹中搜索 SLO 或标签",
-    "searchThisFolder": "此文件夹",
-    "searchAllFolders": "所有文件夹"
+    }
   },
   "solutionSwitcher": {
     "title": "解决方案",
@@ -27486,7 +27539,7 @@
     "dashboardTvPlaylist": "电视轮播",
     "loginCallback": "登录回调",
     "slackOAuthCallback": "正在连接 Slack",
-    "aiToolsetOAuthCallback": "正在连接工具集",
+    "aiToolsetOAuthCallback": "正在连接集成",
     "searchScheduler": "搜索调度器",
     "traceDetails": "追踪详情",
     "sessionDetails": "会话详情",
@@ -31222,7 +31275,7 @@
       "leads": {
         "coverage": "当服务缺少应监控信号的告警时，AutoObserve 会做什么。",
         "alerts": "当告警设置导致其频繁告警或不发出通知时，AutoObserve 会做什么。",
-        "investigation": "当受监视的数据流停止或服务的错误率急剧上升时，向谁发送值班通知，以及如何分析事件。",
+        "investigation": "当受监控的数据流停止或服务的错误率急剧上升时通知谁，以及如何分析事件。",
         "channels": "AutoObserve 通过哪些渠道告知你其发现。"
       },
       "modes": {
@@ -31330,6 +31383,7 @@
         "opened": "我创建了一个事件：{title}。",
         "paged": "我就 {title} 呼叫了 {team}。",
         "pagedOnCall": "我就 {title} 呼叫了值班人员。",
+        "raised": "我将事件升级为 {severity}：{title}。{what}",
         "dismissed": "{actor} 忽略了我的建议：{title}。",
         "accepted": "{actor} 将我对 {title} 的报告标记为符合预期。",
         "applied": "{actor} 应用了我对 {title} 的变更。",
@@ -31337,7 +31391,9 @@
         "you": "您",
         "reason": "原因：{reason}",
         "seeChange": "查看变更",
-        "openIssue": "打开问题"
+        "openIssue": "打开问题",
+        "emailed": "我已就 {title} 通过邮件通知了 {team}。",
+        "notified": "我已就 {title} 通知了 {team}。"
       },
       "showMore": "再显示 {count} 项变更 | 再显示 {count} 项变更",
       "whoUndone": "由 {actor} 撤销",
@@ -31761,7 +31817,20 @@
         "unrouted": "无人被寻呼",
         "failed": "寻呼失败",
         "pending": "寻呼尚未确认",
-        "budgeted": "未发送值班通知"
+        "budgeted": "未发送值班通知",
+        "paged": "已呼叫值班人员",
+        "emailed": "已向值班人员发送邮件",
+        "notified": "已通知值班人员",
+        "covered": "已通知",
+        "noSteps": "未通知值班人员",
+        "raiseAcknowledged": "已确认",
+        "raiseAcknowledgedLater": "已确认",
+        "raiseSending": "正在联系",
+        "raiseSnoozed": "已暂缓",
+        "raiseWaiting": "未联系任何人",
+        "mayRise": "如果 30 分钟内有 3 个或更多数据流停止，它将变为 P2 并通知 {team}。",
+        "raised": "于 {opened} 以 {from} 开启。于 {raised} 升级。",
+        "raisedByStreams": "于 {opened} 以 {from} 开启。于 {raised} 升级，当时 AutoObserve 发现了更多停止的数据流。"
       },
       "logs": {
         "title": "在日志中查看 {stream} 的数据行",
@@ -31828,7 +31897,19 @@
         "by": "由 {user}",
         "now": "现在",
         "analyzedRuns": "分析完成 · {count} 次运行 | 分析完成 · {count} 次运行",
-        "runsFirstLast": "首次于 {first}，最近于 {last}"
+        "runsFirstLast": "首次于 {first}，最近于 {last}",
+        "raised": "从 {from} 升级为 {to}",
+        "wasPaged": "已呼叫 {team}。",
+        "wasEmailed": "已向 {team} 发送邮件。",
+        "wasNotified": "已通知 {team}。",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "没有任何数据流在发送数据。",
+          "org_stopped": "此组织中的每个数据流都已停止。",
+          "streams_stopped": "{count} 个数据流在 30 分钟内停止。 | {count} 个数据流在 30 分钟内停止。",
+          "alert_uses": "已启用的告警使用了此数据流。 | 已启用的告警使用了这些数据流之一。",
+          "alert_unknown": "无法检查是否有告警使用了此数据流。 | 无法检查是否有告警使用了这些数据流。"
+        }
       },
       "unfold": {
         "back": "恢复发送数据",
@@ -32091,7 +32172,7 @@
       "what": {
         "coverage": "覆盖情况",
         "suggestions": "建议",
-        "incidents": "已触发值班通知的发现",
+        "incidents": "事件",
         "issues": "问题",
         "history": "历史记录"
       },
@@ -32133,12 +32214,12 @@
         "failedDesc": "加载时出现问题。请稍后重试。"
       },
       "incidents": {
-        "deniedTitle": "您没有查看已触发寻呼的发现的权限",
-        "deniedDesc": "已触发寻呼的发现会打开事件，因此查看它们需要拥有列出此组织中事件的权限。请联系组织管理员获取。",
-        "offDesc": "管理员为此部署开启后，已触发寻呼的发现将显示在此处。",
-        "unavailableTitle": "已触发寻呼的发现暂时不可用",
+        "deniedTitle": "您没有查看事件的权限",
+        "deniedDesc": "查看事件需要拥有列出此组织事件的权限。请联系组织管理员获取。",
+        "offDesc": "管理员为此部署开启后，AutoObserve 的事件将显示在这里。",
+        "unavailableTitle": "事件暂时不可用",
         "unavailableDesc": "AutoObserve 当前无响应。通常在一两分钟内会恢复正常。",
-        "failedTitle": "无法加载已触发寻呼的发现",
+        "failedTitle": "无法加载事件",
         "failedDesc": "加载时出现问题。请稍后重试。"
       },
       "issues": {
@@ -32171,7 +32252,7 @@
       "loaded": "历史记录已加载"
     },
     "incidents": {
-      "title": "已触发寻呼的发现",
+      "title": "事件",
       "pagingNote": "此组织已关闭寻呼，因此 AutoObserve 不会打开任何事件。",
       "sharedFor": "{label}：{reason}",
       "finding": {
@@ -32203,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "尚未通知任何人值班",
+        "title": "未开启任何事件",
         "desc": "当数据流停止或服务的错误率急剧上升时，其事件和分析会显示在这里。"
       },
       "emptyOff": {
         "title": "值班通知已关闭",
         "desc": "AutoObserve 会为此组织记录数据流发现项，但不会创建事件。由管理员开启值班通知。"
       },
-      "loading": "正在加载值班通知发现项…",
-      "loaded": "值班通知发现项已加载",
-      "subtitleWho": "引发事件的发现项、被呼叫的人员及其分析。",
+      "loading": "正在加载事件…",
+      "loaded": "事件已加载",
+      "subtitleWho": "开启事件的发现项、已通知的对象及其分析。",
       "routing": "设置值班路由",
       "started": "开始于 {when}",
-      "openedLater": "事件于 {gap} 后开启"
+      "openedLater": "事件于 {gap} 后开启",
+      "openCovering": "打开另一个事件"
     },
     "issues": {
       "searchPlaceholder": "搜索发生了什么或数据流",
@@ -32226,7 +32308,7 @@
         "stream": "数据流",
         "opened": "开始时间",
         "analysis": "分析",
-        "page": "通知了谁"
+        "page": "已通知谁"
       },
       "count": "无问题 | {count} 个问题 | {count} 个问题",
       "capNote": "仅显示最新的 {count} 个问题。缩小时间范围以查看更早的问题。",
@@ -32240,7 +32322,15 @@
         "unrouted": "未通知任何人",
         "failed": "值班通知失败",
         "pending": "尚未确认",
-        "budgeted": "未发送值班通知：已达到每日呼叫上限"
+        "budgeted": "未发送值班通知：已达到每日呼叫上限",
+        "covered": "已通知",
+        "noSteps": "未通知：{team} 没有针对 {severity} 的步骤",
+        "noStepsUnknown": "未通知：没有值班步骤",
+        "raiseAcknowledged": "已升级到 {severity}：已认领",
+        "raiseAcknowledgedLater": "已升级到 {severity}：已认领",
+        "raiseSending": "已升级到 {severity}：正在联系",
+        "raiseSnoozed": "已升级到 {severity}：已暂停通知",
+        "raiseWaiting": "已升级到 {severity}：未联系任何人"
       },
       "today": "今天",
       "yesterday": "昨天",
@@ -32284,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "当数据流停止或服务的错误率急剧上升时呼叫值班人员",
-      "description": "值班通知会发送给负责该服务的值班团队，否则发送给组织的默认团队。数据流量的下降和上升会作为发现显示在 AutoObserve 主页上，绝不会发送值班通知。",
+      "label": "当数据流停止或服务的错误率急剧上升时通知值班人员",
+      "description": "当所有数据都停止、某个组织完全无数据、30 分钟内有 3 个或更多数据流停止、有告警使用已停止的数据流，或服务错误急剧上升时，拨打电话（P1 或 P2）。",
+      "descriptionQuiet": "其他一两个已停止的数据流会发送邮件（P3）。针对数据流停止的 P2 呼叫有每日上限，而多个组织同时无数据时不会呼叫任何人。",
+      "descriptionWho": "每个团队的值班策略可以更改联系该团队的方式。呼叫会发送给拥有该服务的值班团队，否则发送给组织的默认团队。数据流数据量的下降和上升会作为发现项显示在 AutoObserve 主页上，绝不会触发呼叫。",
       "routing": "值班路由",
       "unavailable": "此部署已关闭呼叫功能。",
       "denied": "{denied} {askAdmin}",
@@ -32442,8 +32534,8 @@
       "s1": "我会检查您已经发送的数据，并从中发现服务。新服务会在我的下一次检查后出现；您无需手动添加。",
       "s2Title": "我会学习正常状态是什么样的",
       "s2": "我会根据每个数据流过去 14 天的历史，学习它通常发送多少数据。在数据流积累到这段历史之前，我会将其标记为仍在学习中，不会对其做出判断。",
-      "s3Title": "我只在数据流停止或服务的错误率急剧上升时发送值班通知",
-      "s3": "当数据流停止发送数据或服务的错误率急剧上升时，我会创建一个事件，并且如果已开启值班通知，则通知负责该服务的值班团队。数据流量的急剧下降和上升会作为发现显示，绝不会发送值班通知。较小的事项会等待每日摘要。",
+      "s3Title": "我只在数据流停止或服务的错误率急剧上升时通知值班人员",
+      "s3": "当数据流停止发送数据或服务的错误率急剧上升时，我会创建一个事件；如果启用了呼叫，还会通知拥有该服务的值班团队。默认情况下，错误急剧上升或多个数据流停止会拨打电话，而一两个没有告警使用的已停止数据流会发送邮件。数据流数据量的急剧下降和上升会显示为发现项，绝不会触发呼叫。较小的变化会留到每日摘要中。",
       "s4Title": "我会说明发生了什么",
       "s4": "每个事件都会说明什么停止了或哪个服务的错误率上升，以及从何时开始。开启 AI 分析后，它还会附带对原因的最佳判断。",
       "s5Title": "由您决定要更改什么",
@@ -35579,9 +35671,36 @@
           "unrouted": "没有人收到值班通知：没有值班团队负责此服务，且组织没有默认团队。",
           "failed": "呼叫失败：值班服务未接受该呼叫。请打开事件手动呼叫人员。",
           "pending": "正在呼叫值班人员：值班服务尚未确认该寻呼。",
-          "budgeted": "未寻呼：已达到每日寻呼上限。AutoObserve 已打开并分析了此问题，但未寻呼任何人。"
+          "budgeted": "未寻呼：已达到每日寻呼上限。AutoObserve 已打开并分析了此问题，但未寻呼任何人。",
+          "emailed": "已通过邮件通知 {team}",
+          "notified": "已通知 {team}",
+          "someTeam": "值班团队",
+          "withReason": "{who}（{severity}）：{reason}",
+          "covered": "已就这些停止情况通知过 {team}。",
+          "noSteps": "未通知：{team} 的值班策略没有针对 {severity} 的步骤。",
+          "noStepsUnknown": "未通知：值班策略没有针对此严重级别的步骤。",
+          "raise": {
+            "sentence": "已升级到 {severity}。{what}",
+            "acknowledged": "{team} 已认领，因此没有再联系任何人。",
+            "acknowledgedLater": "{team} 在升级后、呼叫发出前已认领。",
+            "sending": "正在联系 {team}。",
+            "snoozedPaged": "{team} 将在暂停通知结束后被呼叫。",
+            "snoozedEmailed": "暂停通知结束后，将通过邮件通知 {team}。",
+            "snoozedNotified": "暂停通知结束后，将通知 {team}。",
+            "waiting": "尚未以 {severity} 级别联系任何人。"
+          },
+          "reason": {
+            "whole_deployment": "没有任何数据流发送数据。",
+            "service_errors": "错误率急剧上升。",
+            "streams_stopped": "30 分钟内有 {count} 个数据流停止。 | 30 分钟内有 {count} 个数据流停止。",
+            "org_stopped": "此组织中的每个数据流都已停止。",
+            "alert_uses": "有已启用的告警使用此数据流。 | 有已启用的告警使用这些数据流之一。",
+            "alert_unknown": "无法检查是否有告警使用此数据流。 | 无法检查是否有告警使用这些数据流。",
+            "no_alert_uses": "一个数据流已停止，且没有告警使用它。 | {count} 个数据流已停止，且没有告警使用它们。"
+          },
+          "someTeamStart": "值班团队"
         },
-        "nextRouting": "设置值班路由，以便下一个事件能通知到人。",
+        "nextRouting": "设置值班路由，让下一个事件能够通知到相关人员。",
         "recoveredAt": "已于 {time} 恢复。",
         "stream_silence": {
           "headline": "{count} 个数据流停止发送数据",
@@ -36571,19 +36690,19 @@
       "failedReason": "无法测试：{reason}"
     },
     "shell": {
-      "aiDescription": "描述需求；保存前由您审核",
-      "createWithAi": "使用 AI 创建",
+      "aiDescription": "用您自己的话描述，然后进行审核",
+      "createWithAi": "使用 @:{'brand.autobot'} 创建",
       "aiPrompt": "创建在以下情况时触发的告警",
-      "dialogTitle": "开始新建告警",
-      "libraryDescription": "与您的数据匹配的现成告警",
-      "formName": "表单",
-      "formDescription": "逐步构建",
+      "dialogTitle": "新建告警",
+      "libraryDescription": "选择现成的告警",
+      "formName": "从零开始创建",
+      "formDescription": "自行选择数据和条件",
       "anotherWay": "以其他方式开始",
       "resume": "继续",
       "draftWaiting": "您有一个未保存的新告警。",
       "draftWaitingSince": "您有一个自 {date} 起未保存的新告警。",
       "addSelected": "添加 {count} 个告警 | 添加 {count} 个告警",
-      "library": "库"
+      "library": "从库中创建"
     },
     "library": {
       "detailApply": "应用到表单",
@@ -36790,13 +36909,13 @@
       "connectionsLabel": "本次运行可使用的 MCP"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP 是一组工具集，用于将 AutoResolve 连接到系统（例如集群或代码托管平台），以便它能够读取系统并进行更改。",
-      "docs": "工具集的工作原理",
-      "addToolset": "添加工具集",
+      "whatIsMcp": "MCP 是一种集成，可将 AutoResolve 连接到系统（例如集群或代码托管平台），使其能够读取系统并进行更改。",
+      "docs": "集成的工作原理",
+      "addToolset": "添加集成",
       "chooseOne": "请至少选择一个 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "没有你可以使用的 MCP。请在 IAM › 角色 中向管理员申请访问权限。",
-      "noneYet": "此组织还没有 MCP。请先在 设置 › @:{'brand.autobot'} 工具集 中添加一个。"
+      "noneYet": "此组织尚无 MCP。请先在设置 › @:{'brand.autobot'} 集成中添加一个。"
     },
     "runs": {
       "regionNote": "运行记录和已保存的 AutoResolve 归属于其创建时所在的区域。",
@@ -36891,7 +37010,7 @@
         "refusedReason": "上次计划被拒绝的原因：{reason}",
         "causeFound": "智能体发现的原因：{cause}",
         "unreachableNext": "下一步：",
-        "checkToolsets": "在 @:{'brand.autobot'} 工具集中检查 MCP",
+        "checkToolsets": "在 @:{'brand.autobot'} 集成中检查 MCP",
         "startNew": "启动新运行"
       },
       "timeline": {
@@ -37817,10 +37936,10 @@
       "plus": "添加到消息",
       "connectors": {
         "on": "已开启 {count} 个",
-        "empty": "此组织未启用任何工具集。",
-        "failed": "无法加载工具集。",
-        "add": "添加工具集",
-        "noPermission": "只有管理员可以更改工具集。",
+        "empty": "此组织未启用任何集成。",
+        "failed": "无法加载集成。",
+        "add": "添加集成",
+        "noPermission": "只有管理员可以更改集成。",
         "toggleFailed": "无法切换 {name}。请重试。"
       },
       "inert": "请在上方做出选择以继续",
@@ -39294,9 +39413,9 @@
       "copyForAgentBusy": "请等待回答完成"
     },
     "toolsets": {
-      "add": "新建工具集",
+      "add": "新建集成",
       "clash": "名称冲突",
-      "clashTip": "工具集名称冲突，请重命名工具集。解决之前，代理无法更新 @:{'brand.autobot'} 记忆",
+      "clashTip": "集成名称冲突，请重命名集成。解决之前，无法通过智能体更新 @:{'brand.autobot'} 记忆",
       "columns": {
         "actions": "操作",
         "kind": "类型",
@@ -39309,43 +39428,43 @@
       "deleteTitle": "删除 {name}？",
       "deleted": "{name} 已删除",
       "empty": "添加 @:{'brand.autobot'} 可以使用的 MCP 服务器或技能。",
-      "emptyTitle": "暂无工具集",
+      "emptyTitle": "尚无集成",
       "enableFailed": "无法更新 {name}。",
       "form": {
-        "added": "工具集已添加",
+        "added": "集成已添加",
         "agentName": "@:{'brand.autobot'} 将其称为 {agent}",
-        "back": "返回工具集",
+        "back": "返回集成",
         "descriptionHelp": "说明它的用途以及何时使用。",
         "descriptionLabel": "@:{'brand.autobot'} 应将此工具用于什么",
-        "editTitle": "编辑工具集",
+        "editTitle": "编辑集成",
         "enterAgain": "请再次输入该值",
         "wholeNumber": "请输入大于 0 的整数",
         "insertTemplate": "插入模板",
         "kindLocked": "创建后无法更改类型。",
         "leaveName": "在 {org} 中变为 {name}",
-        "loadFailed": "无法加载此工具集。",
+        "loadFailed": "无法加载此集成。",
         "maskValue": "保留的密钥会以 *** 发送。请输入真实值。",
         "mcpSection": "MCP 服务器",
-        "nameClash": "另一个工具集已以 {agent} 的名称接入 @:{'brand.autobot'}",
-        "renameWarning": "重命名会将此工具集的 @:{'brand.autobot'} 记忆移至新名称下。由于对旧名称的引用可能会失效，记忆可能需要更新。",
-        "newTitle": "新建工具集",
+        "nameClash": "另一个集成已通过 {agent} 访问 @:{'brand.autobot'}",
+        "renameWarning": "重命名会将该集成的 @:{'brand.autobot'} 记忆迁移到新名称。记忆可能需要更新，因为对旧名称的所有引用都可能失效。",
+        "newTitle": "新建集成",
         "reenterDestination": "保存更改后的 URL 前，请重新输入所有密钥。",
         "reenterRefused": "服务器因本次更改丢弃了已存储的密钥。请重新输入所有密钥，然后保存。",
         "reenterSecret": "已存储的密钥无法与新增或替换的密钥同时保留。请重新输入所有密钥后再保存。",
         "retypeNotice": "此服务器版本要求在保存时重新输入所有密钥。",
-        "saveFailed": "无法保存工具集。",
+        "saveFailed": "无法保存此集成。",
         "skillTemplate": "## 何时使用\n\n## 步骤\n\n## 示例\n",
-        "updated": "工具集已更新",
-        "viewTitle": "查看工具集"
+        "updated": "集成已更新",
+        "viewTitle": "查看集成"
       },
-      "healthUnsupported": "状态、上次使用时间以及单个工具集的启用功能需要较新版本的服务器。",
+      "healthUnsupported": "状态、上次使用情况和按集成启用功能需要更新的服务器版本。",
       "kinds": {
         "generic": "通用",
         "mcp": "MCP 服务器",
         "skill": "技能"
       },
-      "loadFailed": "无法加载工具集。",
-      "search": "搜索工具集",
+      "loadFailed": "无法加载集成。",
+      "search": "搜索集成",
       "secret": {
         "hide": "隐藏值",
         "keep": "保留当前值",
@@ -39378,7 +39497,7 @@
       "testPassed": "{name} 的测试在 {ms} 毫秒内通过",
       "testUnsupported": "测试需要较新版本的服务器",
       "testing": "测试中",
-      "viewOnly": "仅可查看。编辑需要工具集权限。"
+      "viewOnly": "仅限查看。编辑需要集成权限。"
     },
     "transcript": {
       "answerName": "{agent}，对 {prompt} 的回答",
@@ -39807,7 +39926,7 @@
     "colReason": "原因",
     "none": "—",
     "noMemories": "暂无记忆",
-    "noMemoriesHint": "组织记忆和每个 MCP 工具集的记忆会显示在这里。",
+    "noMemoriesHint": "组织记忆和每个 MCP 集成的记忆都会显示在这里。",
     "noPendingHint": "AI 提议的更改会显示在这里以供审阅。",
     "noHistory": "暂无历史记录",
     "noHistoryHint": "该记忆的已保存和已提议更改会显示在这里。",
@@ -39838,7 +39957,7 @@
       "auto": "AI 会立即保存更改，无需审批。",
       "off": "AI 无法更改此记忆。"
     },
-    "notesHint": "每次对话中，AI 都会读取组织记忆和每个工具集的记忆，即使它并未使用该工具集。",
+    "notesHint": "AI 会在每次聊天中读取组织记忆和每个集成的记忆，即使它未使用该集成。",
     "about": "关于记忆",
     "authorAgent": "AI 代理"
   },

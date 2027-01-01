@@ -151,6 +151,10 @@ const stubs = {
     stubs: {
       OIcon: true,
       OButton: { template: "<button @click=\"$emit('click')\"><slot /></button>" },
+      ExperimentNoHealthyThresholdNotice: {
+        props: ["scoreConfigIds"],
+        template: '<div data-test="no-healthy-threshold" :data-ids="scoreConfigIds.join(\',\')" />',
+      },
       OTooltip: {
         props: ["content"],
         template: '<span data-test="tooltip" :data-content="content"><slot /></span>',
@@ -381,6 +385,45 @@ describe("ExperimentComparisonPanel", () => {
     expect(
       header.find('[data-test="ai-experiment-dim-regressed-score:tone:score-quality:1"]').exists(),
     ).toBe(false);
+  });
+
+  // Rows whose every dimension is descriptive are left out of the summary dimensions.
+  const descriptiveRows = comparison.rows.map((row) => ({
+    ...row,
+    bucket: "inconclusive" as const,
+    dimensions: [
+      rowDimension("recall", "score", "descriptive", false),
+      rowDimension("cache_tokens", "score", "descriptive", false),
+    ],
+  }));
+
+  it("says no score has a healthy threshold instead of leaving every row silently uncompared", () => {
+    const wrapper = mountPanel({
+      outcomeDimensions: [],
+      counts: { ...comparison.counts, regressed: 0, improved: 0, unchanged: 0, inconclusive: 2 },
+      dimensions: [],
+      rows: descriptiveRows,
+    });
+
+    expect(wrapper.get('[data-test="no-healthy-threshold"]').attributes("data-ids")).toBe(
+      "score-recall,score-cache_tokens",
+    );
+  });
+
+  it("drops the notice when a selected latency column still judges the rows", () => {
+    const wrapper = mountPanel({
+      outcomeDimensions: ["latency_ms"],
+      dimensions: [comparison.dimensions[1]],
+      rows: descriptiveRows,
+    });
+
+    expect(wrapper.find('[data-test="no-healthy-threshold"]').exists()).toBe(false);
+  });
+
+  it("leaves an empty selection to the user when a score could decide the outcome", () => {
+    const wrapper = mountPanel({ outcomeDimensions: [] });
+
+    expect(wrapper.find('[data-test="no-healthy-threshold"]').exists()).toBe(false);
   });
 
   it("offers fixed threshold steps and asks the page to reload on a change", async () => {

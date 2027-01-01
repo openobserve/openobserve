@@ -207,10 +207,10 @@
       "actionDesc": "공지를 작성하고 일정을 예약하세요"
     },
     "noAiToolsets": {
-      "title": "아직 @:{'brand.autobot'} 툴셋이 없습니다.",
-      "description": "@:{'brand.autobot'} 툴셋은 조직을 외부 AI 기능에 연결합니다.",
-      "action": "새 도구 세트",
-      "actionDesc": "@:{'brand.autobot'} 툴셋 추가"
+      "title": "@:{'brand.autobot'} 통합이 아직 없습니다",
+      "description": "@:{'brand.autobot'} 통합은 조직을 외부 AI 기능에 연결합니다.",
+      "action": "새 통합",
+      "actionDesc": "@:{'brand.autobot'} 통합 추가"
     },
     "noLlmProviders": {
       "title": "LLM 공급자가 구성되지 않았습니다.",
@@ -260,7 +260,7 @@
       "title": "버킷이 구성되지 않음",
       "description": "이 조직의 데이터를 다른 조직 및 글로벌 기본값과 독립적으로 전용 버킷으로 라우팅합니다.",
       "action": "스토리지 구성",
-      "actionDesc": "S3, GCS 또는 Azure 버킷 연결"
+      "actionDesc": "S3, Azure 또는 Google Cloud Storage 버킷을 연결하세요"
     },
     "noPhoneProvider": {
       "title": "전화 제공업체가 연결되지 않음",
@@ -499,7 +499,7 @@
       "enrichmentTables": "보강 테이블",
       "cipherKeys": "암호 키",
       "announcementBanners": "공지 배너",
-      "aiToolsets": "@:{'brand.autobot'} 도구 모음",
+      "aiToolsets": "@:{'brand.autobot'} 통합",
       "llmProviders": "LLM 공급자",
       "sourceMaps": "소스 맵",
       "backfillJobs": "백필 작업",
@@ -1199,7 +1199,7 @@
         "experiment": "실험",
         "dashboard_settings": "대시보드",
         "cipher_key": "암호 키",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "@:{'brand.autobot'} 통합",
         "announcement_banner": "공지 배너",
         "status_page": "상태 페이지",
         "rum_named_event": "이름 지정 이벤트",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "@:{'brand.autobot'}와 채팅하고, AI 쿼리 도움말을 사용하고, 인시던트 분석을 실행합니다.",
         "ai_chat_share": "조직 내에서 채팅을 공유하고 다른 사람이 공유한 채팅을 엽니다. 권한이 부여될 때까지 관리자 전용입니다.",
-        "ai_memory": "@:{'brand.autobot'}이(가) 사용하는 조직 및 도구 모음의 메모리를 읽습니다. 생성은 승인할 편집을 제안하고, 업데이트는 편집을 적용하고 제안을 승인합니다.",
+        "ai_memory": "조직 및 통합의 메모리 중 @:{'brand.autobot'}에서 사용하는 메모리를 읽습니다. 생성은 승인을 위해 편집을 제안하고, 수정은 편집을 적용하고 제안을 승인합니다.",
         "ai_toolsets": "@:{'brand.autobot'}이(가) 사용할 수 있는 도구를 추가하고 변경합니다.",
         "autoobserve": "List 및 Get 권한은 역할이 AutoObserve를 조회할 수 있게 합니다. Create 권한은 역할이 승인, 무시, 실행 취소, 일시 중지할 수 있게 합니다.",
         "llmObservability": "자체 LLM 애플리케이션을 위한 트레이싱, 평가, 프롬프트입니다. {product}가 아닙니다.",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "채팅 공유",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "도구 모음",
+        "ai_toolsets": "통합",
         "mcp": "MCP 액세스"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "온콜",
       "onCallState": "상태",
-      "onCallTeam": "호출된 팀",
+      "onCallTeam": "온콜 팀",
       "onCallPriority": "우선순위",
-      "onCallOpened": "호출됨",
+      "onCallOpened": "열림",
       "onCallUnanswered": "미확인",
       "onCallSnoozedUntil": "스누즈 종료",
       "onCallResolved": "종료됨",
       "onCallLadderRun": "에스컬레이션 실행",
-      "onCallAlsoPaged": "함께 호출됨",
+      "onCallAlsoPaged": "기타 온콜 팀",
       "onCallAckedBy": "확인자",
       "openPage": "호출 열기",
       "activityTab": "활동",
@@ -13227,10 +13227,10 @@
         "contextUsed": "사용된 컨텍스트",
         "pastCauses": "{count}개 과거 원인 | {count}개 과거 원인",
         "skills": "{count}개 스킬 | {count}개 스킬",
-        "toolsets": "{count}개 도구 세트 | {count}개 도구 세트",
+        "toolsets": "{count}개 통합 | {count}개 통합",
         "contextPastCause": "과거 원인",
         "contextSkill": "스킬",
-        "contextToolset": "@:{'brand.autobot'} 도구 세트",
+        "contextToolset": "@:{'brand.autobot'} 통합",
         "leadsNotEvidence": "단서일 뿐, 증거는 아님",
         "working": "작업 중입니다. 지금 보낸 메시지는 이번 턴 이후에 읽힙니다.",
         "resumableNote": "이 실행은 완료되기 전에 중지되었습니다. 실행 재개는 마지막으로 완료된 단계부터 계속합니다.",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "없음. 에이전트가 보고한 사각지대가 없습니다.",
         "noBlindSpotsLive": "아직 없음. 검사가 실행되면 사각지대가 여기에 표시됩니다.",
         "fix": {
-          "connectToolset": "@:{'brand.autobot'} 도구 세트 연결",
+          "connectToolset": "@:{'brand.autobot'} 통합 연결",
           "ingestData": "데이터 수집하기",
           "openPipeline": "파이프라인 열기",
           "samplingRules": "샘플링 규칙",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "AutoObserve가 {service}에 대해 제안함"
         },
         "assistant": {
-          "label": "AI로 생성",
-          "toast": "“{sourceLabel}”에서 AI가 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
+          "label": "@:{'brand.autobot'}(으)로 생성",
+          "toast": "“{sourceLabel}”에서 @:{'brand.autobot'}이(가) 초안을 작성했습니다. 저장하기 전까지는 아무것도 저장되지 않습니다."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "사용 준비 완료",
     "statNeedsData": "수집되지 않음",
     "statAll": "모두",
+    "statAllDescription": "다른 필터와 일치하는 모든 알림입니다.",
+    "statReadyDescription": "이 알림들이 쿼리하는 스트림이 이미 여기에 있습니다.",
+    "statNeedsDataDescription": "이 알림들은 아직 전송하지 않는 스트림을 쿼리합니다.",
     "notIngestedHint": "이 조직은 {stream}을(를) 수신하지 않으므로 이 알림은 절대 트리거되지 않습니다. 그래도 추가하면 데이터가 도착하는 즉시 작동합니다.",
     "alertCount": "{count}개 알림 | {count}개 알림",
     "noCollectorTitle": "아직 여기에 데이터와 일치하는 것이 없습니다",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "외부 알림 소스",
-    "subtitle": "Grafana, Prometheus Alertmanager 또는 웹훅을 호출할 수 있는 모든 도구에서 알림을 보내세요 — 여기에 표시되고 자동으로 인시던트로 연관됩니다.",
     "acceptsAnyFormat": "모든 웹훅 형식 허용",
     "revealToken": "전체 URL 표시",
     "hideToken": "전체 URL 숨기기",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "이 소스의 알림이 인시던트를 생성하거나 참여할 때 On-Call 호출 외에 알림이 전달되는 위치입니다. 비워 두면 조직 기본값을 사용합니다.",
     "noDestinationSet": "설정된 인시던트 대상 없음",
     "oncallOnly": "On-Call만",
-    "setupStep1Title": "1. 웹훅 만들기",
+    "setupStep1Title": "웹훅 생성",
     "setupStep1Body": "Grafana, Alertmanager 또는 JSON을 POST할 수 있는 도구에서 웹훅 연락처/수신자를 만드세요.",
     "setupRemainingStepsHint": "이 소스를 저장하여 URL과 토큰을 얻은 다음 해당 웹훅 구성에 붙여넣으세요.",
-    "setupStep2Title": "2. URL과 토큰 붙여넣기",
+    "setupStep2Title": "URL 및 토큰 붙여넣기",
     "setupStep2Body": "이 소스가 생성되면 아래에 표시됩니다. 이를 도구의 웹훅 구성에 복사하세요.",
     "curlLabel": "또는 curl로 테스트 알림을 보내세요:",
-    "setupStep3Title": "3. 테스트 알림 보내기",
+    "setupStep3Title": "테스트 알림 보내기",
     "setupStep3Body": "엔드투엔드 연결을 확인합니다. 아래 상태가 자동으로 업데이트됩니다.",
     "waitingForEvent": "첫 번째 이벤트를 기다리는 중…",
     "connectedFormat": "연결됨 — 감지된 형식: {format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "새 데이터에 즉시 적용",
     "usesOrgCredentials": "조직 범위의 자격 증명 사용",
     "updateStorage": "버킷 업데이트",
-    "active": "유효한",
+    "active": "활성",
     "bucketName": "버킷 이름",
     "region": "리전",
     "serverUrl": "서버 URL",
     "accessKey": "액세스 키",
     "secretKey": "시크릿 키",
     "roleArn": "역할 ARN",
-    "createdAt": "에서 생성됨",
-    "updatedAt": "에 업데이트됨",
+    "projectId": "프로젝트 ID",
+    "serviceAccountEmail": "서비스 계정 이메일",
+    "createdAt": "생성일",
+    "updatedAt": "수정일",
     "featureOwnDataTitle": "데이터를 처음부터 끝까지 소유하세요",
     "featureOwnDataDesc": "수집된 데이터를 자체 버킷에 직접 저장하고 누가 데이터에 액세스할 수 있는지 완벽하게 제어할 수 있습니다.",
     "featureSecureTitle": "보안 및 규정 준수",
@@ -17112,12 +17116,17 @@
     "regionRequired": "지역은 필수입니다.",
     "roleARNRequired": "역할 ARN이 필요합니다.",
     "externalIdRequired": "외부 ID가 필요합니다.",
+    "projectIdRequired": "프로젝트 ID는 필수입니다",
+    "serviceAccountEmailRequired": "서비스 계정 이메일은 필수입니다",
+    "serviceAccountEmailInvalid": "유효한 서비스 계정 이메일을 입력하세요",
     "back": "뒤로",
     "continue": "계속",
     "save": "저장",
     "update": "업데이트",
     "awsStsCloudInfo": "이 설정은 AWS STS를 사용하여 역할을 수임합니다. AWS 콘솔에서 이 역할의 신뢰할 수 있는 엔터티로 {product} AWS 계정을 추가하세요. 계정 세부정보나 설정 도움이 필요하면 {product} 팀에 문의하세요.",
-    "awsStsSelfHostedInfo": "이는 AWS sts를 사용하여 역할을 맡아 작업을 수행합니다.설치 환경에서 이 역할에 액세스할 수 있는 AWS 자격 증명을 구성했는지 확인하십시오."
+    "awsStsSelfHostedInfo": "이는 AWS sts를 사용하여 역할을 맡아 작업을 수행합니다.설치 환경에서 이 역할에 액세스할 수 있는 AWS 자격 증명을 구성했는지 확인하십시오.",
+    "gcpSaCloudInfo": "이 설정은 사용자의 서비스 계정을 가장합니다. GCP 콘솔에서 {product} 서비스 계정에 이 서비스 계정의 Service Account Token Creator 역할을 부여하세요. 계정 세부 정보나 설정 도움이 필요하면 {product} 팀에 문의하세요.",
+    "gcpSaSelfHostedInfo": "이 설정은 사용자의 서비스 계정을 가장합니다. 설치가 메타데이터 서버 액세스가 가능한 GKE에서 실행되고, 해당 서비스 계정에 이 서비스 계정의 Service Account Token Creator 역할이 있는지 확인하세요."
   },
   "metrics": {
     "add": "추가",
@@ -17875,7 +17884,8 @@
       "subtitle": "조직별 스토리지 구성",
       "awsCredentials": "AWS 자격 증명",
       "azureCredentials": "Azure 자격 증명",
-      "awsRoleArn": "AWS 역할 ARN"
+      "awsRoleArn": "AWS 역할 ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "데이터 보존 기본값",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "스토리지 계정 이름",
       "roleArnLabel": "역할 ARN",
       "externalIdLabel": "외부 ID",
+      "projectIdLabel": "프로젝트 ID",
+      "serviceAccountEmailLabel": "서비스 계정 이메일",
       "pleaseWaitMessage": "기다려 주세요...",
       "credentialsUpdatedSuccess": "자격 증명이 성공적으로 업데이트되었습니다.",
       "storageConfigCreatedSuccess": "스토리지 구성이 성공적으로 생성되었습니다.",
-      "saveStorageConfigError": "스토리지 구성을 저장하지 못했습니다.",
+      "saveStorageConfigError": "스토리지 구성을 저장하지 못했습니다",
       "loadStorageConfigError": "기존 스토리지 구성을 불러오지 못했습니다."
     },
     "serviceIdentitySetup": {
@@ -19104,6 +19116,14 @@
     "success": "성공",
     "applyPendingFilters": "보류 중인 필터를 적용하고 트레이스 검색",
     "backToTraces": "트레이스로 돌아가기",
+    "traceNotFoundState": {
+      "title": "트레이스를 찾을 수 없음",
+      "description": "이 스트림 및 시간 범위에서 트레이스 {traceId}의 스팬을 찾을 수 없습니다."
+    },
+    "traceLoadErrorState": {
+      "title": "이 트레이스를 불러올 수 없음",
+      "description": "트레이스 {traceId}를 불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도하세요."
+    },
     "loadingTrace": "로드 중...",
     "traceId": "트레이스 ID",
     "copyTraceId": "트레이스 ID 복사",
@@ -19135,10 +19155,13 @@
     "applyAndSearchNotEquals": "적용 및 검색 (같지 않음)",
     "timestamp": "타임스탬프",
     "noErrorPresent": "이 스팬에 오류가 없습니다.",
+    "noErrorMessageRecorded": "이 스팬에 기록된 오류 메시지가 없습니다",
     "noEventsPresent": "이 스팬에 이벤트가 없습니다.",
     "noLinksPresent": "이 스팬에 링크가 없습니다.",
     "loadingTraceDag": "트레이스 DAG 로드 중...",
     "exceptionsWithCount": "예외 ({count})",
+    "errorEventsWithCount": "오류 이벤트 ({count})",
+    "eventLabel": "이벤트",
     "typeLabel": "유형:",
     "messageLabel": "메시지:",
     "escapedLabel": "이스케이프됨:",
@@ -19156,7 +19179,7 @@
       "tokenTooltip": "입력: {input} · 출력: {output} · 합계: {total}",
       "durationNs": "ns",
       "unknownUser": "알 수 없는 사용자",
-      "errorCount": "오류 스팬 {n}개 | 오류 스팬 {n}개",
+      "failedCalls": "실패한 호출 {n}개 | 실패한 호출 {n}개",
       "copySessionId": "세션 ID 복사",
       "sessionIdCopied": "세션 ID를 복사했습니다",
       "columns": {
@@ -19219,7 +19242,7 @@
         "turns": "턴",
         "duration": "지속",
         "cost": "비용",
-        "errors": "오류",
+        "errors": "실패한 턴",
         "tokens": "토큰",
         "cacheImpact": "캐시 영향"
       },
@@ -19231,6 +19254,7 @@
         "errorsLeadMany": "{errors}/{total} 턴",
         "errorsLeadManyLoaded": "{errors}/{total} 로드된 턴",
         "filterErrors": "오류 필터링",
+        "failedCallsIn": "실패한 호출 {n}개: | 실패한 호출 {n}개:",
         "resetFilters": "필터 초기화",
         "errorsNone": "오류 없음 · {total}개 턴 | 오류 없음 · {total}개 턴",
         "errorsNoneLoaded": "오류 없음 · 로드된 {total}개 턴 | 오류 없음 · 로드된 {total}개 턴",
@@ -19254,7 +19278,11 @@
       "conversation": "대화",
       "turnLabel": "턴",
       "statusOk": "확인",
-      "statusError": "오류",
+      "statusError": "실패",
+      "statusFailedCalls": "실패한 호출 있음",
+      "turnFailedBy": "{name} 실패: {error}",
+      "noErrorText": "오류 텍스트 없음",
+      "moreFailedCalls": "실패한 호출 {n}개 더 | 실패한 호출 {n}개 더",
       "noUserMessage": "이번 턴에 대한 사용자 메시지는 캡처되지 않았습니다.",
       "spansFailed": "이 턴의 스팬을 불러오지 못했습니다.",
       "turnLoadFailed": "이 턴을 불러올 수 없습니다",
@@ -19610,7 +19638,7 @@
       "filterAdded": "필터 추가됨: {field} {operator} '{value}'",
       "timeline": "타임라인",
       "serviceMap": "서비스 맵",
-      "traceNotFound": "트레이스 {traceId}을(를) 찾을 수 없습니다",
+      "traceNotFound": "트레이스를 찾을 수 없음: {traceId}",
       "spanNotFound": "트레이스에서 스팬 {spanId}을(를) 찾을 수 없습니다",
       "unknownOperation": "알 수 없는 작업",
       "unknownService": "알 수 없는 서비스",
@@ -19749,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "@:{'brand.autobot'} 툴셋",
+    "header": "@:{'brand.autobot'} 통합",
     "name": "이름",
     "nameRequired": "이름은 필수",
     "nameInvalid": "소문자, 숫자, 단일 하이픈을 사용하되 시작이나 끝에는 사용하지 마세요 (예: search-prod)",
     "nameTooLong": "이름은 64자를 초과할 수 없습니다.",
     "kind": "타입",
     "chooseTypeTitle": "유형 선택",
-    "selectType": "도구 세트 유형",
+    "selectType": "통합 유형",
     "configureStepTitle": "구성",
     "mcpUrl": "엔드포인트 URL",
     "mcpUrlRequired": "엔드포인트 URL이 필요합니다",
@@ -19792,7 +19820,7 @@
     "presetReviewHint": "적용할 변경 사항을 선택하세요. 자격 증명은 변경되지 않습니다.",
     "presetApplySelected": "선택 항목 적용",
     "presetDismiss": "업데이트 무시",
-    "presetNothingChanged": "이 업데이트에는 이 도구 세트와 다른 내용이 없습니다.",
+    "presetNothingChanged": "이 업데이트에는 이 통합과 다른 내용이 없습니다.",
     "presetReviewFailed": "프리셋 업데이트를 적용하지 못했습니다.",
     "tools": "도구",
     "refreshTools": "도구 새로 고침",
@@ -19864,7 +19892,7 @@
       "oauthCode": "OAuth ({vendor}(으)로 로그인)",
       "oauthClientCredentials": "OAuth 클라이언트 자격 증명",
       "clientCredentialsHint": "에이전트는 이 클라이언트 ID와 시크릿으로 로그인하고 자체적으로 토큰을 갱신합니다.",
-      "reconnectHint": "공급자가 저장된 리프레시 토큰을 거부하면 다시 연결할 때까지 도구 모음에 \"재연결 필요\"가 표시됩니다."
+      "reconnectHint": "공급업체가 저장된 리프레시 토큰을 거부하면 다시 연결할 때까지 통합에 \"재연결 필요\"가 표시됩니다."
     },
     "oauth": {
       "title": "OAuth 연결",
@@ -19887,29 +19915,29 @@
       "reconnectRequired": "재연결 필요: 공급자가 저장된 연결을 거부했습니다.",
       "appChanged": "이 설치의 앱이 변경되었거나 제거되었습니다. 다시 연결하세요.",
       "regionNote": "연결 상태는 리전별로 관리됩니다. 연결 및 연결 해제는 이 리전에만 적용되며, 각 리전을 개별적으로 연결해야 합니다.",
-      "changeDisconnects": "다른 MCP URL, 클라이언트 ID, 범위, authorize URL, 토큰 URL을 저장하거나 공유 앱과 자체 앱 간에 전환하면 이 도구 세트의 연결이 해제됩니다.",
-      "saveFirst": "도구 모음을 저장한 후 다시 열어 연결하세요.",
+      "changeDisconnects": "다른 MCP URL, 클라이언트 ID, 스코프, 인증 URL, 토큰 URL을 저장하거나 공유 앱과 자체 앱 간에 전환하면 이 통합의 연결이 해제됩니다.",
+      "saveFirst": "통합을 저장한 다음 다시 열어 연결하세요.",
       "saveChangesFirst": "연결하기 전에 변경 사항을 저장하세요.",
       "popupBlocked": "브라우저가 인증 창을 차단했습니다. 이 사이트의 팝업을 허용한 후 다시 시도하세요.",
       "startFailed": "연결을 시작할 수 없습니다. 권한 부여 URL, 클라이언트 ID 및 시크릿을 확인한 후 다시 시도하세요.",
       "authorizationDenied": "액세스가 허용되지 않았습니다. 연결을 선택하여 다시 시도하세요.",
       "exchangeFailed": "인증을 완료할 수 없습니다. 다시 시도하세요.",
-      "connectedToast": "도구 모음이 연결되었습니다",
-      "disconnectedToast": "이 리전에서 도구 모음 연결이 해제되었습니다",
-      "reloadFailed": "변경 사항은 적용되었지만 도구 모음을 다시 불러올 수 없습니다. 페이지를 새로 고침하세요.",
-      "disconnectFailed": "도구 모음의 연결을 해제할 수 없습니다. 다시 시도하세요.",
-      "callbackTitle": "도구 모음 연결 중",
+      "connectedToast": "통합이 연결되었습니다",
+      "disconnectedToast": "이 리전에서 통합의 연결이 해제되었습니다",
+      "reloadFailed": "변경 사항은 저장되었지만 통합을 다시 불러올 수 없습니다. 페이지를 새로 고침하세요.",
+      "disconnectFailed": "통합의 연결을 해제할 수 없습니다. 다시 시도하세요.",
+      "callbackTitle": "통합 연결 중",
       "callbackWorking": "연결을 완료하는 중…",
       "callbackError": "이 연결을 완료할 수 없습니다. 이 창을 닫고 다시 시도하세요."
     },
     "sharedApps": {
       "tab": "공유 OAuth 앱",
-      "tabToolsets": "도구 모음",
+      "tabToolsets": "통합",
       "description": "전체 설치에 대해 공급자당 하나의 OAuth 앱을 등록하세요. 그러면 모든 조직이 자체 앱을 등록하지 않고도 이 앱을 통해 자체 워크스페이스를 연결할 수 있습니다. 토큰은 각 조직에 보관됩니다.",
       "redirectUri": "이 리전의 리디렉션 URI",
       "regionNote": "이 URL을 각 공급자 앱의 리디렉션(콜백) URL로 등록하세요. 각 리전은 개별적으로 구성됩니다. 모든 리전에서 해당 리전의 URL로 앱을 저장하세요.",
       "allowOverride": "조직이 자체 앱을 사용하도록 허용",
-      "allowOverrideHint": "끄면 조직은 여기에 나열된 공급업체의 기본 주소에서 해당 공급업체 앱이 설정되기 전이라도 자체 앱을 사용하는 툴셋을 저장할 수 없습니다. 사용자 지정 주소에서는 자체 앱을 계속 사용할 수 있습니다. 연결된 툴셋은 계속 작동합니다.",
+      "allowOverrideHint": "꺼져 있으면 조직은 여기에 나열된 공급업체의 기본 주소에서 자체 앱으로 통합을 저장할 수 없으며, 해당 공급업체의 앱이 설정되기 전에도 마찬가지입니다. 사용자 지정 주소는 여전히 자체 앱을 사용할 수 있습니다. 연결된 통합은 계속 작동합니다.",
       "configured": "구성됨",
       "notConfigured": "구성되지 않음",
       "setUp": "설정",
@@ -19918,7 +19946,7 @@
       "saveFailed": "앱을 저장하지 못했습니다. 다시 시도하세요.",
       "changedSinceEdit": "이 앱은 연 뒤에 변경되었습니다. 취소하고 다시 편집하여 최신 값을 불러오세요.",
       "deleteTitle": "{name} 앱을 삭제하시겠습니까?",
-      "deleteMessage": "이 앱을 사용하는 툴셋은 다시 연결 필요로 표시되며, 앱이 다시 설정되고 다시 연결될 때까지 공급업체 호출을 하지 않습니다.",
+      "deleteMessage": "이 앱을 사용하는 통합에는 재연결 필요가 표시되며, 앱이 다시 설정되고 다시 연결될 때까지 공급업체 호출을 하지 않습니다.",
       "deleted": "{name} 앱이 삭제되었습니다",
       "deleteFailed": "앱을 삭제하지 못했습니다. 다시 시도하세요.",
       "settingFailed": "설정을 변경하지 못했습니다. 다시 시도하세요.",
@@ -19950,10 +19978,10 @@
     "authorizationWithOauth": "Authorization 헤더를 제거하세요. 클라이언트 자격 증명이 이 헤더를 설정합니다.",
     "reenterSecretForUrl": "관련 입력이 여러 개 변경되었으므로 이 항목을 다시 입력하세요.",
     "regionOnly": "이 리전에만",
-    "regionOnlyHint": "이 도구 세트를 다른 리전에 복사하거나 다른 리전의 변경 사항을 이 도구 세트에 적용하지 마세요",
+    "regionOnlyHint": "이 통합을 다른 리전으로 복사하거나 다른 리전의 변경 사항을 이 통합에 적용하지 마세요",
     "setupGuide": "설정 가이드",
     "resync": "AI 설정 다시 동기화",
-    "resyncMessage": "이 조직의 @:{'brand.autobot'} 도구 세트와 최근 삭제 내역을 다른 리전으로 다시 보낼까요? 다른 리전에 아직 남아 있는 항목은 삭제되지 않습니다.",
+    "resyncMessage": "이 조직의 @:{'brand.autobot'} 통합 및 최근 삭제 항목을 다른 리전으로 다시 전송할까요? 다른 리전에 아직 있는 항목은 삭제되지 않습니다.",
     "resynced": "다른 리전에 업데이트 {count}개를 보냈습니다",
     "resyncFailed": "AI 설정을 다시 동기화할 수 없습니다",
     "skillContent": "스킬 정의 (마크다운)",
@@ -21507,7 +21535,10 @@
           "dimensionNotCounted": "집계되지 않음",
           "dimensionNotCountedHint": "이 스코어러에는 Score Config에 비교 정책이 없으므로 값은 보고되지만 개선 또는 저하로 판정되지 않으며 결과에 영향을 미칠 수 없습니다. 집계에 포함하려면 방향과 임계값을 설정하세요.",
           "dimensionNoneCompared": "비교된 항목 없음",
-          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다."
+          "dimensionNoneComparedHint": "양쪽 모두에서 측정된 행이 없습니다. 한 실험에서만 실행된 행은 이동할 기준이 없으므로 어느 방향으로도 집계되지 않습니다.",
+          "noHealthyThreshold": "이 점수들에는 정상 임계값이 없어 어떤 행도 악화 또는 개선으로 판정할 수 없습니다.",
+          "noHealthyThresholdDescription": "임계값은 해당 임계값이 있는 점수 구성 버전으로 기록된 점수에만 적용됩니다. 설정한 후 이를 사용하는 각 채점기를 열어 \"최신 버전 사용\"을 선택하고 저장한 다음 실험을 다시 실행하세요.",
+          "noHealthyThresholdAction": "정상 임계값 설정"
         },
         "rowDrawer": {
           "fallbackTitle": "비교 행",
@@ -22791,6 +22822,8 @@
       "authConfigured": "구성됨",
       "rangeLabel": "범위:",
       "healthyLabel": "정상:",
+      "scoreConfigVersionOutdated": "이 채점기는 점수 구성 버전 {current}을(를) 기록합니다. 최신 버전은 {latest}입니다.",
+      "useLatestScoreConfigVersion": "최신 버전 사용",
       "typeLabel": "유형:",
       "promptVariablesLabel": "이 프롬프트의 변수:",
       "identitySection": "식별 정보",
@@ -22987,6 +23020,11 @@
         "degraded": "저하됨",
         "waitingForCredentials": "자격 증명 대기 중",
         "noRecentRuns": "최근 실행 없음",
+        "catchingUp": "따라잡는 중",
+        "catchingUpDetail": "따라잡는 중, {time}까지 채점됨",
+        "scoredUpTo": "{time}까지 채점됨",
+        "schedulerError": "스케줄러 오류",
+        "skipped": "{from}부터 {to}까지 수집된 데이터를 건너뛰었습니다",
         "lastScored": "마지막 채점: {time}",
         "summary": "최근 15분 동안 {runs}회 실행 중 {errors}회 실패했습니다",
         "since": "{time}에 이 상태가 되었습니다",
@@ -23812,7 +23850,7 @@
     "environments": {
       "newButton": "새 환경",
       "capReached": "하나의 체크는 최대 {cap}개의 환경을 대상으로 할 수 있습니다.",
-      "cardEmpty": "아직 환경이 없습니다. Synthetics → 변수에서 생성하세요.",
+      "cardEmpty": "아직 환경이 없습니다. Synthetics → 환경 및 변수에서 생성하세요.",
       "cardLocked": "액세스 권한이 있는 사용자가 선택했습니다. 변경할 수 없습니다 — 체크는 계속 실행됩니다.",
       "cardTitle": "환경",
       "checksCount": "미사용 | {count}개 체크 | {count}개 체크",
@@ -24023,7 +24061,7 @@
       "hostTarget": "호스트",
       "hostTargetPlaceholder": "example.com 또는 example.com:8443",
       "name": "이름",
-      "namePlaceholder": "내 브라우저 검사",
+      "namePlaceholder": "내 체크",
       "removeTag": "태그 {tag} 제거",
       "startingUrl": "시작 URL",
       "startingUrlNotOpened": "열리지 않음 — 첫 단계가 이동을 수행합니다.",
@@ -24031,6 +24069,7 @@
       "tagPlaceholder": "태그를 추가하고 Enter를 누르세요",
       "tags": "태그",
       "title": "검사 세부정보",
+      "unboundVariables": "{names}이(가) 이 체크, 해당 환경 또는 전역에 정의되어 있지 않아 실행 시 입력된 그대로 사용합니다. | {names}이(가) 이 체크, 해당 환경 또는 전역에 정의되어 있지 않아 실행 시 입력된 그대로 사용합니다.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24836,8 @@
       "lastRun": "마지막 실행",
       "location": "위치",
       "monitors": "모니터",
+      "noResultsYet": "아직 결과 없음",
+      "noResultsYetDesc": "이 검사에는 저장된 결과가 없습니다. 실행이 완료되면 결과가 여기에 표시됩니다.",
       "noRunsInWindow": "이 시간 범위에 실행 없음",
       "noRunsInWindowDesc": "선택한 시간 범위에 기록된 실행이 없습니다. 이전에 실행된 적이 있습니다 — 마지막 실행으로 이동하세요.",
       "noRunsYet": "아직 실행 없음",
@@ -25145,6 +25186,13 @@
     "validation": {
       "locationsRequired": "위치를 하나 이상 선택하세요",
       "nameRequired": "이름은 필수입니다.",
+      "nameTooLong": "이름이 너무 깁니다. 더 짧은 이름을 사용하세요",
+      "targetUrlRequired": "URL은 필수입니다",
+      "hostRequired": "호스트는 필수입니다",
+      "hostInvalid": "프로토콜이나 공백 없이 호스트 또는 host:port를 입력하세요",
+      "wholeNumberMin": "{min} 이상의 정수를 입력하세요",
+      "portInvalid": "1에서 {max} 사이의 포트를 입력하세요",
+      "usernameRequired": "사용자 이름은 필수입니다",
       "startUrlHostMismatch": "이 테스트는 {host}을(를) 열지만 단계들은 {other}(으)로 이동합니다.",
       "stepIdReserved": "이 단계 ID는 실행의 시작 URL용으로 예약되어 있습니다",
       "locatorRequired": "이 단계가 작동할 요소를 알 수 있도록 로케이터를 하나 이상 추가하세요.",
@@ -25377,6 +25425,11 @@
       "deleting": "업데이트 제거 중...",
       "deleted": "업데이트가 제거됨",
       "deleteFailed": "업데이트 제거 실패",
+      "resolve": "해결",
+      "resolveTitle": "이 업데이트를 해결할까요?",
+      "resolveBody": "{name} 업데이트가 더 이상 활성 상태가 아니며 해결됨으로 표시됩니다.",
+      "resolved": "업데이트 해결됨",
+      "resolveFailed": "업데이트를 해결하지 못했습니다",
       "affects": "영향",
       "allComponents": "모든 구성 요소",
       "componentsUnavailable": "더 이상 이 페이지에 없는 구성 요소",
@@ -25666,7 +25719,7 @@
       "scoreConfigs": "온라인 평가 — 점수 구성",
       "actions": "액션",
       "llmProviders": "LLM 공급자",
-      "aiToolsets": "@:{'brand.autobot'} 툴셋",
+      "aiToolsets": "@:{'brand.autobot'} 통합",
       "aiMemory": "@:{'brand.autobot'} 메모리",
       "orgManagement": "조직 관리",
       "userManagement": "사용자 관리",
@@ -26210,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "확인",
-        "error": "오류"
+        "error": "실패"
       },
       "crossLinkSource": {
         "stream": "스트림",
@@ -26819,6 +26872,9 @@
     "newAlert": "새 알림",
     "overRolling": "롤링 {window} 동안",
     "searchPlaceholder": "SLO 또는 태그 검색, 예: team:payments",
+    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
+    "searchThisFolder": "이 폴더",
+    "searchAllFolders": "모든 폴더",
     "loadFailed": "SLO를 불러올 수 없습니다",
     "requestFailed": "요청 실패 ({code})",
     "saveFailed": "SLO를 저장할 수 없습니다",
@@ -27140,10 +27196,7 @@
       "minutes": "{count}분 | {count}분",
       "hours": "{count}시간 | {count}시간",
       "days": "{count}일 | {count}일"
-    },
-    "searchAllFoldersPlaceholder": "모든 폴더에서 SLO 또는 태그 검색",
-    "searchThisFolder": "이 폴더",
-    "searchAllFolders": "모든 폴더"
+    }
   },
   "solutionSwitcher": {
     "title": "솔루션",
@@ -27486,7 +27539,7 @@
     "dashboardTvPlaylist": "TV 재생 목록",
     "loginCallback": "로그인 콜백",
     "slackOAuthCallback": "Slack 연결 중",
-    "aiToolsetOAuthCallback": "툴셋 연결 중",
+    "aiToolsetOAuthCallback": "통합 연결 중",
     "searchScheduler": "검색 스케줄러",
     "traceDetails": "트레이스 상세",
     "sessionDetails": "세션 상세",
@@ -31222,7 +31275,7 @@
       "leads": {
         "coverage": "서비스에 감시해야 할 신호에 대한 알림이 없을 때 AutoObserve가 하는 작업입니다.",
         "alerts": "알림 설정 때문에 알림이 너무 자주 발생하거나 전혀 발생하지 않을 때 AutoObserve가 하는 작업입니다.",
-        "investigation": "감시 중인 스트림이 중단되거나 서비스의 오류율이 급격히 상승할 때 누구에게 호출이 전송되는지, 그리고 인시던트가 어떻게 분석되는지.",
+        "investigation": "감시 중인 스트림이 중지되거나 서비스의 오류율이 급격히 상승할 때 누구에게 알림이 가는지, 그리고 인시던트가 어떻게 분석되는지.",
         "channels": "AutoObserve가 발견한 내용을 알려주는 위치입니다."
       },
       "modes": {
@@ -31330,6 +31383,7 @@
         "opened": "인시던트를 열었습니다: {title}.",
         "paged": "제가 {title} 관련해 {team}에 호출을 보냈습니다.",
         "pagedOnCall": "제가 {title} 관련해 온콜에 호출을 보냈습니다.",
+        "raised": "인시던트를 {severity}(으)로 올렸습니다: {title}. {what}",
         "dismissed": "{actor}님이 제 제안을 거부했습니다: {title}.",
         "accepted": "{actor}님이 {title}에 대한 제 보고서를 의도된 것으로 표시했습니다.",
         "applied": "{actor}님이 {title}에 제 변경 사항을 적용했습니다.",
@@ -31337,7 +31391,9 @@
         "you": "나",
         "reason": "이유: {reason}",
         "seeChange": "변경 사항 보기",
-        "openIssue": "이슈 열기"
+        "openIssue": "이슈 열기",
+        "emailed": "{team}에 {title}에 대해 이메일을 보냈습니다.",
+        "notified": "{team}에 {title}에 대해 알림을 보냈습니다."
       },
       "showMore": "변경 사항 {count}개 더 보기 | 변경 사항 {count}개 더 보기",
       "whoUndone": "{actor}님이 되돌림",
@@ -31761,7 +31817,20 @@
         "unrouted": "호출된 대상 없음",
         "failed": "호출 실패",
         "pending": "호출이 아직 확인되지 않음",
-        "budgeted": "호출되지 않음"
+        "budgeted": "호출되지 않음",
+        "paged": "온콜 호출됨",
+        "emailed": "온콜에 이메일 전송됨",
+        "notified": "온콜에 알림 전송됨",
+        "covered": "이미 알림 전송됨",
+        "noSteps": "온콜에 알림 전송되지 않음",
+        "raiseAcknowledged": "이미 확인됨",
+        "raiseAcknowledgedLater": "확인됨",
+        "raiseSending": "지금 연락 중",
+        "raiseSnoozed": "일시 중지됨",
+        "raiseWaiting": "아무도 연락되지 않음",
+        "mayRise": "30분 이내에 3개 이상의 스트림이 중지되면 P2가 되어 {team}에 알립니다.",
+        "raised": "{opened}에 {from}(으)로 열렸습니다. {raised}에 승격되었습니다.",
+        "raisedByStreams": "{opened}에 {from}(으)로 열렸습니다. AutoObserve가 중지된 스트림을 더 찾았을 때 {raised}에 승격되었습니다."
       },
       "logs": {
         "title": "로그에서 {stream}의 행 보기",
@@ -31828,7 +31897,19 @@
         "by": "{user}에 의해",
         "now": "지금",
         "analyzedRuns": "분석 완료 · {count}회 실행 | 분석 완료 · {count}회 실행",
-        "runsFirstLast": "처음 {first}, 마지막 {last}"
+        "runsFirstLast": "처음 {first}, 마지막 {last}",
+        "raised": "{from}에서 {to}(으)로 승격됨",
+        "wasPaged": "{team}이(가) 호출되었습니다.",
+        "wasEmailed": "{team}에 이메일이 전송되었습니다.",
+        "wasNotified": "{team}에 알림이 전송되었습니다.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "어떤 스트림에서도 데이터가 도착하지 않습니다.",
+          "org_stopped": "이 조직의 모든 스트림이 중지되었습니다.",
+          "streams_stopped": "{count}개의 스트림이 30분 이내에 중지되었습니다. | {count}개의 스트림이 30분 이내에 중지되었습니다.",
+          "alert_uses": "활성화된 알림이 이 스트림을 사용합니다. | 활성화된 알림이 이 스트림 중 하나를 사용합니다.",
+          "alert_unknown": "알림이 이 스트림을 사용하는지 확인할 수 없습니다. | 알림이 이 스트림들을 사용하는지 확인할 수 없습니다."
+        }
       },
       "unfold": {
         "back": "데이터 다시 전송 중",
@@ -32091,7 +32172,7 @@
       "what": {
         "coverage": "커버리지",
         "suggestions": "제안",
-        "incidents": "호출된 발견 사항",
+        "incidents": "인시던트",
         "issues": "문제",
         "history": "기록"
       },
@@ -32133,12 +32214,12 @@
         "failedDesc": "불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도하세요."
       },
       "incidents": {
-        "deniedTitle": "호출된 탐지 결과를 볼 권한이 없습니다",
-        "deniedDesc": "호출된 탐지 결과는 인시던트를 생성하므로, 이를 보려면 이 조직에서 인시던트를 조회할 권한이 필요합니다. 조직 관리자에게 요청하세요.",
-        "offDesc": "관리자가 이 배포에 대해 활성화하면 호출된 탐지 결과가 여기에 표시됩니다.",
-        "unavailableTitle": "호출된 탐지 결과를 일시적으로 사용할 수 없습니다",
+        "deniedTitle": "인시던트를 볼 권한이 없습니다",
+        "deniedDesc": "인시던트를 보려면 이 조직에서 인시던트 목록을 조회할 권한이 필요합니다. 조직 관리자에게 요청하세요.",
+        "offDesc": "관리자가 이 배포에서 AutoObserve를 켜면 AutoObserve의 인시던트가 여기에 표시됩니다.",
+        "unavailableTitle": "인시던트를 일시적으로 사용할 수 없음",
         "unavailableDesc": "AutoObserve가 현재 응답하지 않습니다. 보통 1~2분 이내에 해결됩니다.",
-        "failedTitle": "호출된 탐지 결과를 불러오지 못했습니다",
+        "failedTitle": "인시던트를 불러올 수 없음",
         "failedDesc": "불러오는 중 문제가 발생했습니다. 잠시 후 다시 시도하세요."
       },
       "issues": {
@@ -32171,7 +32252,7 @@
       "loaded": "기록을 불러왔습니다"
     },
     "incidents": {
-      "title": "호출된 탐지 결과",
+      "title": "인시던트",
       "pagingNote": "이 조직은 호출이 꺼져 있어 AutoObserve가 인시던트를 생성하지 않습니다.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32203,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "아무에게도 호출이 발송되지 않았습니다",
+        "title": "열린 인시던트 없음",
         "desc": "스트림이 중단되거나 서비스의 오류율이 급격히 상승하면 해당 인시던트와 분석이 여기에 표시됩니다."
       },
       "emptyOff": {
         "title": "호출이 꺼져 있습니다",
         "desc": "AutoObserve는 이 조직의 스트림 발견 사항을 기록하지만 인시던트를 열지 않습니다. 관리자가 호출을 켭니다."
       },
-      "loading": "호출된 발견 사항을 불러오는 중…",
-      "loaded": "호출된 발견 사항을 불러왔습니다",
-      "subtitleWho": "인시던트를 연 발견 사항, 호출된 사람, 그리고 분석입니다.",
+      "loading": "인시던트 불러오는 중…",
+      "loaded": "인시던트 불러옴",
+      "subtitleWho": "인시던트를 발생시킨 발견 사항, 알림을 받은 대상, 그리고 그 분석.",
       "routing": "온콜 라우팅 설정",
       "started": "{when} 시작됨",
-      "openedLater": "인시던트가 {gap} 후에 열림"
+      "openedLater": "인시던트가 {gap} 후에 열림",
+      "openCovering": "다른 인시던트 열기"
     },
     "issues": {
       "searchPlaceholder": "발생한 내용 또는 스트림 검색",
@@ -32226,7 +32308,7 @@
         "stream": "스트림",
         "opened": "시작",
         "analysis": "분석",
-        "page": "호출 대상"
+        "page": "알림을 받은 사람"
       },
       "count": "이슈 없음 | 이슈 {count}개 | 이슈 {count}개",
       "capNote": "최신 이슈 {count}개를 표시하고 있습니다. 범위를 좁혀 이전 이슈를 확인하세요.",
@@ -32240,7 +32322,15 @@
         "unrouted": "호출 대상 없음",
         "failed": "호출 실패",
         "pending": "아직 확인되지 않음",
-        "budgeted": "호출되지 않음: 일일 호출 한도에 도달함"
+        "budgeted": "호출되지 않음: 일일 호출 한도에 도달함",
+        "covered": "이미 알림됨",
+        "noSteps": "알림 안 됨: {team}에는 {severity} 단계가 없습니다",
+        "noStepsUnknown": "알림 안 됨: 온콜 단계가 없습니다",
+        "raiseAcknowledged": "{severity}로 상향: 이미 확인됨",
+        "raiseAcknowledgedLater": "{severity}로 상향: 확인됨",
+        "raiseSending": "{severity}로 상향: 지금 연락 중",
+        "raiseSnoozed": "{severity}로 상향: 일시 중지됨",
+        "raiseWaiting": "{severity}로 상향: 아무도 연락받지 않음"
       },
       "today": "오늘",
       "yesterday": "어제",
@@ -32284,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "스트림이 중단되거나 서비스의 오류율이 급격히 상승할 때 온콜 호출",
-      "description": "호출은 해당 서비스를 담당하는 온콜 팀으로 전송되며, 없으면 조직의 기본 팀으로 전송됩니다. 스트림 볼륨의 감소와 증가는 AutoObserve 홈에 감지 결과로 표시되며 호출을 보내지 않습니다.",
+      "label": "스트림이 중단되거나 서비스의 오류율이 급증하면 온콜에 알림",
+      "description": "모든 데이터가 중단되거나, 한 조직에서 데이터가 끊기거나, 30분 이내에 스트림이 3개 이상 중단되거나, 알림이 중단된 스트림을 사용하거나, 서비스의 오류가 급증하면 전화(P1 또는 P2)로 호출합니다.",
+      "descriptionQuiet": "중단된 다른 스트림이 1~2개이면 이메일(P3)을 보냅니다. 중단된 스트림에 대한 P2 호출에는 일일 한도가 있으며, 여러 조직이 동시에 데이터가 끊기면 아무에게도 호출하지 않습니다.",
+      "descriptionWho": "각 팀의 온콜 정책에 따라 연락 방식이 달라질 수 있습니다. 호출은 서비스를 소유한 온콜 팀에 전달되며, 없으면 조직의 기본 팀에 전달됩니다. 스트림 볼륨의 감소와 증가는 AutoObserve 홈에 발견 사항으로 표시되며 호출되지 않습니다.",
       "routing": "온콜 라우팅",
       "unavailable": "이 배포에서는 호출이 꺼져 있습니다.",
       "denied": "{denied} {askAdmin}",
@@ -32442,8 +32534,8 @@
       "s1": "이미 보내고 있는 데이터를 살펴보고 그 안에서 서비스를 찾습니다. 새 서비스는 다음 확인 후에 표시되며, 직접 추가할 필요가 없습니다.",
       "s2Title": "정상 상태를 학습합니다",
       "s2": "각 스트림이 평소 얼마나 많은 데이터를 보내는지 14일간의 기록으로 학습합니다. 스트림에 그만큼의 기록이 쌓일 때까지는 학습 중이라고 표시하고 판단하지 않습니다.",
-      "s3Title": "스트림이 중단되거나 서비스의 오류율이 급격히 상승할 때만 호출합니다",
-      "s3": "스트림이 데이터 전송을 중단하거나 서비스의 오류율이 급격히 상승하면 인시던트를 열고, 호출이 켜져 있으면 해당 서비스를 담당하는 온콜 팀에 호출을 보냅니다. 스트림 볼륨의 급격한 감소와 증가는 감지 결과로 표시되며 호출을 보내지 않습니다. 더 작은 사항은 일일 다이제스트를 기다립니다.",
+      "s3Title": "스트림이 중단되거나 서비스의 오류율이 급증할 때만 온콜에 알립니다",
+      "s3": "스트림이 데이터 전송을 멈추거나 서비스의 오류율이 급증하면 인시던트를 열고, 호출이 켜져 있으면 해당 서비스를 소유한 온콜 팀에 알립니다. 기본적으로 오류가 급증하거나 여러 스트림이 중단되면 전화로 호출하며, 어떤 알림도 사용하지 않는 중단된 스트림이 1~2개이면 이메일을 보냅니다. 스트림 볼륨의 급격한 감소와 증가는 발견 사항으로 표시되며 호출되지 않습니다. 더 작은 사항은 일일 요약을 기다립니다.",
       "s4Title": "무슨 일이 있었는지 알려 드립니다",
       "s4": "모든 인시던트에는 무엇이 중단되었는지 또는 어느 서비스의 오류가 증가했는지와 언제부터인지가 표시됩니다. AI 분석이 켜져 있으면 원인에 대한 최선의 해석도 함께 제공됩니다.",
       "s5Title": "무엇을 바꿀지는 사용자가 정합니다",
@@ -35579,9 +35671,36 @@
           "unrouted": "아무도 호출되지 않았습니다: 이 서비스를 담당하는 온콜 팀이 없었고 조직에 기본 팀도 없었습니다.",
           "failed": "호출 실패: 온콜 서비스가 호출을 수락하지 않았습니다. 인시던트를 열어 직접 호출하세요.",
           "pending": "온콜 호출: 온콜 서비스가 아직 호출을 확인하지 않았습니다.",
-          "budgeted": "호출되지 않음: 일일 호출 한도에 도달했습니다. AutoObserve가 아무도 호출하지 않고 이 문제를 열고 분석했습니다."
+          "budgeted": "호출되지 않음: 일일 호출 한도에 도달했습니다. AutoObserve가 아무도 호출하지 않고 이 문제를 열고 분석했습니다.",
+          "emailed": "{team}에 이메일 발송",
+          "notified": "{team}에 알림 발송",
+          "someTeam": "온콜 팀",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team}에는 이 중단에 대한 알림이 이미 전송되었습니다.",
+          "noSteps": "알림 안 됨: {team}의 온콜 정책에 {severity} 단계가 없습니다.",
+          "noStepsUnknown": "알림 안 됨: 온콜 정책에 이 심각도에 대한 단계가 없습니다.",
+          "raise": {
+            "sentence": "{severity}로 상향되었습니다. {what}",
+            "acknowledged": "{team}에서 이미 확인했으므로 아무에게도 다시 연락하지 않았습니다.",
+            "acknowledgedLater": "{team}에서 상향 조치 후 호출이 나가기 전에 확인했습니다.",
+            "sending": "지금 {team}에 연락 중입니다.",
+            "snoozedPaged": "일시 중지가 끝나면 {team}에 호출이 발송됩니다.",
+            "snoozedEmailed": "일시 중지가 끝나면 {team}에 이메일이 발송됩니다.",
+            "snoozedNotified": "일시 중지가 끝나면 {team}에 알림이 발송됩니다.",
+            "waiting": "{severity} 수준에서는 아무도 연락을 받지 않았습니다."
+          },
+          "reason": {
+            "whole_deployment": "어느 스트림에서도 데이터가 도착하지 않습니다.",
+            "service_errors": "오류율이 급증했습니다.",
+            "streams_stopped": "30분 이내에 스트림 {count}개가 중단되었습니다. | 30분 이내에 스트림 {count}개가 중단되었습니다.",
+            "org_stopped": "이 조직의 모든 스트림이 중단되었습니다.",
+            "alert_uses": "활성화된 알림이 이 스트림을 사용합니다. | 활성화된 알림이 이 스트림 중 하나를 사용합니다.",
+            "alert_unknown": "알림이 이 스트림을 사용하는지 확인할 수 없었습니다. | 알림이 이 스트림들을 사용하는지 확인할 수 없었습니다.",
+            "no_alert_uses": "스트림 하나가 중단되었고 이를 사용하는 알림이 없습니다. | 스트림 {count}개가 중단되었고 이를 사용하는 알림이 없습니다."
+          },
+          "someTeamStart": "온콜 팀"
         },
-        "nextRouting": "다음 인시던트에서 누군가가 호출되도록 온콜 라우팅을 설정하세요.",
+        "nextRouting": "다음 인시던트가 누군가에게 알림을 보내도록 온콜 라우팅을 설정하세요.",
         "recoveredAt": "{time}에 복구되었습니다.",
         "stream_silence": {
           "headline": "스트림 {count}개의 데이터 전송이 중단되었습니다",
@@ -36571,19 +36690,19 @@
       "failedReason": "테스트할 수 없음: {reason}"
     },
     "shell": {
-      "aiDescription": "설명만 하세요. 저장 전에 검토합니다",
-      "createWithAi": "AI로 생성",
+      "aiDescription": "직접 설명한 뒤 검토하세요",
+      "createWithAi": "@:{'brand.autobot'}(으)로 생성",
       "aiPrompt": "다음 조건일 때 발생하는 알림 생성",
-      "dialogTitle": "새 알림 시작",
-      "libraryDescription": "데이터에 맞는 바로 사용 가능한 알림",
-      "formName": "양식",
-      "formDescription": "단계별로 생성",
+      "dialogTitle": "새 알림",
+      "libraryDescription": "미리 만든 알림 선택",
+      "formName": "처음부터 생성",
+      "formDescription": "데이터와 조건을 직접 선택하세요",
       "anotherWay": "다른 방법으로 시작",
       "resume": "이어서 하기",
       "draftWaiting": "저장되지 않은 새 알림이 있습니다.",
       "draftWaitingSince": "{date}부터 저장되지 않은 새 알림이 있습니다.",
       "addSelected": "알림 {count}개 추가 | 알림 {count}개 추가",
-      "library": "라이브러리"
+      "library": "라이브러리에서 생성"
     },
     "library": {
       "detailApply": "양식에 적용",
@@ -36790,13 +36909,13 @@
       "connectionsLabel": "이 실행에서 사용할 수 있는 MCP"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP는 AutoResolve를 클러스터나 코드 호스트 같은 시스템에 연결하는 도구 세트로, AutoResolve가 해당 시스템을 읽고 변경할 수 있게 합니다.",
-      "docs": "도구 세트 작동 방식",
-      "addToolset": "툴셋 추가",
+      "whatIsMcp": "MCP는 AutoResolve를 클러스터나 코드 호스트 같은 시스템에 연결하는 통합으로, AutoResolve가 해당 시스템을 읽고 변경할 수 있게 합니다.",
+      "docs": "통합 작동 방식",
+      "addToolset": "통합 추가",
       "chooseOne": "MCP를 하나 이상 선택하세요.",
       "upTo": "최대 {mcps}",
       "noneYouCanUse": "사용할 수 있는 MCP가 없습니다. IAM › 역할에서 관리자에게 액세스를 요청하세요.",
-      "noneYet": "이 조직에는 아직 MCP가 없습니다. 먼저 설정 › @:{'brand.autobot'} 도구 세트에서 추가하세요."
+      "noneYet": "이 조직에는 아직 MCP가 없습니다. 먼저 설정 › @:{'brand.autobot'} 통합에서 추가하세요."
     },
     "runs": {
       "regionNote": "실행과 저장된 AutoResolve는 생성된 리전에 속합니다.",
@@ -36891,7 +37010,7 @@
         "refusedReason": "마지막 계획이 거부된 이유: {reason}",
         "causeFound": "에이전트가 찾은 원인: {cause}",
         "unreachableNext": "다음:",
-        "checkToolsets": "@:{'brand.autobot'} 도구 세트에서 MCP 확인",
+        "checkToolsets": "@:{'brand.autobot'} 통합에서 MCP를 확인하세요",
         "startNew": "새 실행 시작"
       },
       "timeline": {
@@ -37817,10 +37936,10 @@
       "plus": "메시지에 추가",
       "connectors": {
         "on": "{count}개 켜짐",
-        "empty": "이 조직에 활성화된 툴셋이 없습니다.",
-        "failed": "툴셋을 불러오지 못했습니다.",
-        "add": "툴셋 추가",
-        "noPermission": "관리자만 툴셋을 변경할 수 있습니다.",
+        "empty": "이 조직에 켜져 있는 통합이 없습니다.",
+        "failed": "통합을 불러올 수 없습니다.",
+        "add": "통합 추가",
+        "noPermission": "관리자만 통합을 변경할 수 있습니다.",
         "toggleFailed": "{name}을(를) 전환하지 못했습니다. 다시 시도하세요."
       },
       "inert": "계속하려면 위에서 선택하세요",
@@ -39294,9 +39413,9 @@
       "copyForAgentBusy": "답변이 끝날 때까지 기다리세요"
     },
     "toolsets": {
-      "add": "새 도구 세트",
+      "add": "새 통합",
       "clash": "이름 충돌",
-      "clashTip": "도구 모음 이름이 충돌합니다. 도구 모음 이름을 바꾸세요. 해결될 때까지 에이전트에서 @:{'brand.autobot'}의 메모리를 업데이트할 수 없습니다",
+      "clashTip": "통합 이름 충돌이 있습니다. 통합 이름을 변경하세요. 해결될 때까지 에이전트에서 @:{'brand.autobot'} 메모리를 업데이트할 수 없습니다.",
       "columns": {
         "actions": "작업",
         "kind": "종류",
@@ -39309,43 +39428,43 @@
       "deleteTitle": "{name}을(를) 삭제하시겠습니까?",
       "deleted": "{name} 삭제됨",
       "empty": "@:{'brand.autobot'}이(가) 사용할 수 있는 MCP 서버나 스킬을 추가하세요.",
-      "emptyTitle": "아직 도구 세트가 없습니다",
+      "emptyTitle": "아직 통합이 없습니다",
       "enableFailed": "{name}을(를) 업데이트하지 못했습니다.",
       "form": {
-        "added": "도구 세트가 추가됨",
+        "added": "통합이 추가되었습니다",
         "agentName": "@:{'brand.autobot'}은(는) 이를 {agent}(으)로 부릅니다",
-        "back": "도구 세트 목록으로 돌아가기",
+        "back": "통합으로 돌아가기",
         "descriptionHelp": "무엇을 하는지와 언제 사용하는지 설명하세요.",
         "descriptionLabel": "@:{'brand.autobot'}이(가) 이 도구를 사용할 용도",
-        "editTitle": "도구 세트 편집",
+        "editTitle": "통합 편집",
         "enterAgain": "값을 다시 입력하세요",
         "wholeNumber": "0보다 큰 정수를 입력하세요",
         "insertTemplate": "템플릿 삽입",
         "kindLocked": "생성 후에는 종류를 변경할 수 없습니다.",
         "leaveName": "{org}에서 {name}(으)로 변경됩니다",
-        "loadFailed": "이 도구 세트를 불러오지 못했습니다.",
+        "loadFailed": "이 통합을 불러올 수 없습니다.",
         "maskValue": "***는 보관된 시크릿이 전송되는 방식입니다. 실제 값을 입력하세요.",
         "mcpSection": "MCP 서버",
-        "nameClash": "다른 도구 모음이 이미 {agent}(으)로 @:{'brand.autobot'}에 연결되어 있습니다",
-        "renameWarning": "이름을 바꾸면 이 도구 모음의 @:{'brand.autobot'} 메모리가 새 이름으로 이동합니다. 이전 이름에 대한 참조가 깨질 수 있으므로 메모리를 업데이트해야 할 수 있습니다.",
-        "newTitle": "새 도구 세트",
+        "nameClash": "다른 통합이 이미 {agent} 이름으로 @:{'brand.autobot'}에 연결되어 있습니다",
+        "renameWarning": "이름을 변경하면 이 통합의 @:{'brand.autobot'} 메모리가 새 이름으로 이동합니다. 이전 이름에 대한 참조가 끊어질 수 있으므로 메모리를 업데이트해야 할 수 있습니다.",
+        "newTitle": "새 통합",
         "reenterDestination": "URL을 변경한 경우 저장하기 전에 모든 시크릿을 다시 입력하세요.",
         "reenterRefused": "서버가 이 변경으로 인해 저장된 시크릿을 삭제했습니다. 모든 시크릿을 다시 입력한 후 저장하세요.",
         "reenterSecret": "저장된 시크릿은 새 시크릿이나 교체된 시크릿과 함께 보관할 수 없습니다. 저장하기 전에 모든 시크릿을 다시 입력하세요.",
         "retypeNotice": "이 서버 버전에서는 저장할 때 모든 시크릿을 다시 입력해야 합니다.",
-        "saveFailed": "도구 세트를 저장할 수 없습니다.",
+        "saveFailed": "통합을 저장할 수 없습니다.",
         "skillTemplate": "## 사용 시점\n\n## 단계\n\n## 예시\n",
-        "updated": "도구 세트가 업데이트되었습니다",
-        "viewTitle": "도구 집합 보기"
+        "updated": "통합이 업데이트되었습니다",
+        "viewTitle": "통합 보기"
       },
-      "healthUnsupported": "상태, 마지막 사용, 도구 세트별 활성화 기능은 더 새로운 서버 버전이 필요합니다.",
+      "healthUnsupported": "상태, 마지막 사용 및 통합별 활성화는 최신 서버 버전이 필요합니다.",
       "kinds": {
         "generic": "일반",
         "mcp": "MCP 서버",
         "skill": "스킬"
       },
-      "loadFailed": "도구 세트를 불러올 수 없습니다.",
-      "search": "도구 세트 검색",
+      "loadFailed": "통합을 불러올 수 없습니다.",
+      "search": "통합 검색",
       "secret": {
         "hide": "값 숨기기",
         "keep": "현재 값 유지",
@@ -39378,7 +39497,7 @@
       "testPassed": "{name} 테스트가 {ms} ms 만에 통과했습니다",
       "testUnsupported": "테스트하려면 더 새로운 서버 버전이 필요합니다",
       "testing": "테스트 중",
-      "viewOnly": "보기 전용입니다. 편집하려면 도구 세트 권한이 필요합니다."
+      "viewOnly": "보기 전용입니다. 편집하려면 통합 권한이 필요합니다."
     },
     "transcript": {
       "answerName": "{agent}, {prompt}에 대한 답변",
@@ -39807,7 +39926,7 @@
     "colReason": "이유",
     "none": "—",
     "noMemories": "아직 메모리가 없습니다",
-    "noMemoriesHint": "조직 메모리와 각 MCP 도구 모음의 메모리가 여기에 표시됩니다.",
+    "noMemoriesHint": "조직 메모리와 각 MCP 통합의 메모리가 여기에 표시됩니다.",
     "noPendingHint": "AI가 제안한 변경 사항이 검토를 위해 여기에 표시됩니다.",
     "noHistory": "아직 기록이 없습니다",
     "noHistoryHint": "이 메모리에 대해 저장된 변경 사항과 제안된 변경 사항이 여기에 표시됩니다.",
@@ -39838,7 +39957,7 @@
       "auto": "AI가 승인 없이 변경 사항을 즉시 저장합니다.",
       "off": "AI는 이 메모리를 변경할 수 없습니다."
     },
-    "notesHint": "AI는 해당 도구 세트를 사용하지 않더라도 모든 채팅에서 조직 메모리와 모든 도구 세트의 메모리를 읽습니다.",
+    "notesHint": "AI는 해당 통합을 사용하지 않더라도 모든 채팅에서 조직 메모리와 모든 통합의 메모리를 읽습니다.",
     "about": "메모리 정보",
     "authorAgent": "AI 에이전트"
   },

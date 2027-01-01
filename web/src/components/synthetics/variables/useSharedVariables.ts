@@ -16,7 +16,8 @@
 import { ref } from "vue";
 import { useStore } from "vuex";
 import syntheticsService from "@/services/synthetics";
-import type { SyntheticsEnvironment, SyntheticsVariable } from "@/types/synthetics";
+import type { BrowserCheck, SyntheticsEnvironment, SyntheticsVariable } from "@/types/synthetics";
+import { buildResolvedGrouped, knownVariableNames } from "./resolved";
 
 /** The org's environments and global variables, as the editor merges them locally. */
 export function useSharedVariables() {
@@ -25,6 +26,7 @@ export function useSharedVariables() {
   const globals = ref<SyntheticsVariable[]>([]);
   const loaded = ref(false);
   const environmentsLoaded = ref(false);
+  const globalsLoaded = ref(false);
   const refreshing = ref(false);
   let inFlight = 0;
 
@@ -42,9 +44,34 @@ export function useSharedVariables() {
     // Costs the editor a hint, never the author's work.
     loaded.value = envs.status === "fulfilled" || vars.status === "fulfilled";
     environmentsLoaded.value = envs.status === "fulfilled";
+    globalsLoaded.value = vars.status === "fulfilled";
     inFlight -= 1;
     refreshing.value = inFlight > 0;
   }
 
-  return { environments, globals, loaded, environmentsLoaded, refreshing, refresh };
+  /** Every name the check resolves; undefined while a tier it uses cannot be read, as a name may be there. */
+  function knownNamesFor(
+    check: Pick<BrowserCheck, "environments" | "variables" | "secrets">,
+  ): Set<string> | undefined {
+    const selected = check.environments ?? [];
+    const listed = new Set(environments.value.map((env) => env.id));
+    if (!environmentsLoaded.value || !globalsLoaded.value) return undefined;
+    if (!selected.every((id) => listed.has(id))) return undefined;
+    return knownVariableNames(
+      buildResolvedGrouped(environments.value, globals.value, selected, [
+        ...(check.variables ?? []),
+        ...(check.secrets ?? []),
+      ]),
+    );
+  }
+
+  return {
+    environments,
+    globals,
+    loaded,
+    environmentsLoaded,
+    refreshing,
+    refresh,
+    knownNamesFor,
+  };
 }

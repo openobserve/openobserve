@@ -277,7 +277,12 @@ export interface ManualEvalJobResult {
 }
 
 export type EvalJobHealthState =
-  "healthy" | "degraded" | "waiting_for_credentials" | "no_recent_runs";
+  | "healthy"
+  | "degraded"
+  | "waiting_for_credentials"
+  | "no_recent_runs"
+  | "catching_up"
+  | "scheduler_error";
 
 export interface EvalJobLastError {
   /** e.g. provider_auth, rate_limited, timeout, provider_5xx, parse_error,
@@ -301,6 +306,13 @@ export interface EvalJobHealth {
   /** Microseconds since epoch. */
   lastSuccessAt?: number | null;
   lastError?: EvalJobLastError | null;
+  /** Trace/session jobs: every target ready by this ingest time is decided, microseconds. */
+  cursorAt?: number | null;
+  /** Latest ingest range the job skipped instead of scoring, microseconds. */
+  skippedFrom?: number | null;
+  skippedTo?: number | null;
+  /** Why the last scheduler run failed. */
+  schedulerError?: string | null;
 }
 
 export type QualityStatus = "attention" | "healthy" | "unset" | "no_data";

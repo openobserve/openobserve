@@ -207,10 +207,10 @@
       "actionDesc": "Hinweis verfassen und planen"
     },
     "noAiToolsets": {
-      "title": "Noch keine @:{'brand.autobot'}-Toolsets",
-      "description": "@:{'brand.autobot'}-Toolsets verbinden Ihre Organisation mit externen KI-Funktionen.",
-      "action": "Neues Toolset",
-      "actionDesc": "Fügen Sie ein @:{'brand.autobot'}-Toolset hinzu"
+      "title": "Noch keine @:{'brand.autobot'}-Integrationen",
+      "description": "@:{'brand.autobot'}-Integrationen verbinden Ihre Organisation mit externen KI-Funktionen.",
+      "action": "Neue Integration",
+      "actionDesc": "@:{'brand.autobot'}-Integration hinzufügen"
     },
     "noLlmProviders": {
       "title": "Keine LLM-Anbieter konfiguriert",
@@ -260,7 +260,7 @@
       "title": "Kein Bucket konfiguriert",
       "description": "Bringen Sie Ihren eigenen Bucket mit, um die Daten dieser Organisation in einem Speicher Ihrer Wahl zu halten – getrennt von anderen Organisationen und den globalen Standards.",
       "action": "Bucket konfigurieren",
-      "actionDesc": "S3- oder Azure-Bucket verbinden"
+      "actionDesc": "Verbinden Sie einen S3-, Azure- oder Google Cloud Storage-Bucket"
     },
     "noPhoneProvider": {
       "title": "Kein Telefonanbieter verbunden",
@@ -499,7 +499,7 @@
       "enrichmentTables": "Anreicherungstabellen",
       "cipherKeys": "Verschlüsselungsschlüssel",
       "announcementBanners": "Ankündigungsbanner",
-      "aiToolsets": "@:{'brand.autobot'}-Toolsets",
+      "aiToolsets": "@:{'brand.autobot'}-Integrationen",
       "llmProviders": "LLM-Anbieter",
       "sourceMaps": "Source Maps",
       "backfillJobs": "Backfill-Aufträge",
@@ -1199,7 +1199,7 @@
         "experiment": "Experiment",
         "dashboard_settings": "Dashboard",
         "cipher_key": "Chiffrierschlüssel",
-        "ai_toolset": "@:{'brand.autobot'} toolset",
+        "ai_toolset": "@:{'brand.autobot'}-Integration",
         "announcement_banner": "Ankündigungsbanner",
         "status_page": "Statusseite",
         "rum_named_event": "benanntes Ereignis",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "Mit @:{'brand.autobot'} chatten, die KI-Abfragehilfe nutzen und Vorfallanalysen ausführen.",
         "ai_chat_share": "Chats innerhalb der Organisation teilen und von anderen geteilte Chats öffnen. Nur für Admins, bis die Berechtigung erteilt wurde.",
-        "ai_memory": "Den Speicher der Organisation und der Toolsets lesen, den @:{'brand.autobot'} verwendet. Create schlägt eine Änderung zur Genehmigung vor; Update wendet Änderungen an und genehmigt Vorschläge.",
+        "ai_memory": "Liest den Speicher der Organisation und der Integrationen, den @:{'brand.autobot'} verwendet. Erstellen schlägt eine Bearbeitung zur Genehmigung vor; Aktualisieren wendet Bearbeitungen an und genehmigt Vorschläge.",
         "ai_toolsets": "Die Tools hinzufügen und ändern, die @:{'brand.autobot'} verwenden kann.",
         "autoobserve": "List und Get erlauben einer Rolle, AutoObserve zu sehen. Create erlaubt ihr, zu genehmigen, zu verwerfen, rückgängig zu machen und zu pausieren.",
         "llmObservability": "Tracing, Evaluierung und Prompts für Ihre eigenen LLM-Anwendungen. Nicht {product}.",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Chat-Freigabe",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "Toolsets",
+        "ai_toolsets": "Integrationen",
         "mcp": "MCP-Zugriff"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "On-Call",
       "onCallState": "Status",
-      "onCallTeam": "Alarmiertes Team",
+      "onCallTeam": "On-Call-Team",
       "onCallPriority": "Priorität",
-      "onCallOpened": "Alarmiert",
+      "onCallOpened": "Eröffnet",
       "onCallUnanswered": "Nicht bestätigt",
       "onCallSnoozedUntil": "Pausiert bis",
       "onCallResolved": "Geschlossen",
       "onCallLadderRun": "Eskalationslauf",
-      "onCallAlsoPaged": "Zusätzlich alarmiert",
+      "onCallAlsoPaged": "Andere On-Call-Teams",
       "onCallAckedBy": "Bestätigt von",
       "openPage": "Alarmierung öffnen",
       "activityTab": "Aktivität",
@@ -13227,10 +13227,10 @@
         "contextUsed": "Verwendeter Kontext",
         "pastCauses": "{count} frühere Ursache | {count} frühere Ursachen",
         "skills": "{count} Skill | {count} Skills",
-        "toolsets": "{count} Toolset | {count} Toolsets",
+        "toolsets": "{count} Integration | {count} Integrationen",
         "contextPastCause": "Frühere Ursache",
         "contextSkill": "Skill",
-        "contextToolset": "@:{'brand.autobot'}-Toolset",
+        "contextToolset": "@:{'brand.autobot'}-Integration",
         "leadsNotEvidence": "Hinweise, keine Beweise",
         "working": "In Arbeit. Jetzt gesendete Nachrichten werden erst nach diesem Durchlauf gelesen.",
         "resumableNote": "Dieser Lauf wurde vor dem Abschluss beendet. „Lauf fortsetzen“ macht beim letzten abgeschlossenen Schritt weiter.",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "Keine. Der Agent hat keine Lücken gemeldet.",
         "noBlindSpotsLive": "Bisher keine. Lücken erscheinen hier, während Prüfungen laufen.",
         "fix": {
-          "connectToolset": "@:{'brand.autobot'}-Toolset verbinden",
+          "connectToolset": "@:{'brand.autobot'}-Integration verbinden",
           "ingestData": "Daten erfassen",
           "openPipeline": "Pipeline öffnen",
           "samplingRules": "Sampling-Regeln",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "Von AutoObserve für {service} vorgeschlagen"
         },
         "assistant": {
-          "label": "Mit KI erstellen",
-          "toast": "Von KI aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
+          "label": "Mit @:{'brand.autobot'} erstellen",
+          "toast": "Von @:{'brand.autobot'} aus “{sourceLabel}” entworfen. Es wird nichts gespeichert, bis Sie speichern."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "Einsatzbereit",
     "statNeedsData": "Nicht erfasst",
     "statAll": "Alle",
+    "statAllDescription": "Alle Alarme, die zu Ihren übrigen Filtern passen.",
+    "statReadyDescription": "Die von diesen Alarmen abgefragten Streams sind hier bereits vorhanden.",
+    "statNeedsDataDescription": "Diese Alarme fragen Streams ab, die Sie noch nicht senden.",
     "notIngestedHint": "Diese Organisation empfängt {stream} nicht, daher würde dieser Alarm nie ausgelöst. Fügen Sie ihn trotzdem hinzu, und er funktioniert, sobald die Daten eintreffen.",
     "alertCount": "{count} Alarm | {count} Alarme",
     "noCollectorTitle": "Hier passt noch nichts zu Ihren Daten.",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Externe Alarmquellen",
-    "subtitle": "Senden Sie Alarme von Grafana, Prometheus Alertmanager oder jedem Tool, das einen Webhook aufrufen kann – sie werden hier angezeigt und automatisch mit Vorfällen verknüpft.",
     "acceptsAnyFormat": "akzeptiert jedes Webhook-Format",
     "revealToken": "Vollständige URL anzeigen",
     "hideToken": "Vollständige URL ausblenden",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "Wohin Benachrichtigungen zusätzlich zum On-Call-Paging gehen, wenn Alarme dieser Quelle einen Vorfall erstellen oder sich ihm anschließen. Leer lassen, um den Org-Standard zu verwenden.",
     "noDestinationSet": "Kein Ziel für Vorfälle festgelegt",
     "oncallOnly": "Nur On-Call",
-    "setupStep1Title": "1. Webhook erstellen",
+    "setupStep1Title": "Webhook erstellen",
     "setupStep1Body": "Erstellen Sie in Grafana, Alertmanager oder einem beliebigen Tool, das JSON POSTen kann, einen Webhook-Kontaktpunkt / Empfänger.",
     "setupRemainingStepsHint": "Speichern Sie diese Quelle, um ihre URL und ihr Token zu erhalten, und fügen Sie sie dann in die Webhook-Konfiguration ein.",
-    "setupStep2Title": "2. URL und Token einfügen",
+    "setupStep2Title": "URL und Token einfügen",
     "setupStep2Body": "Wird unten angezeigt, sobald diese Quelle erstellt wurde – kopieren Sie es in die Webhook-Konfiguration Ihres Tools.",
     "curlLabel": "Oder senden Sie einen Testalarm mit curl:",
-    "setupStep3Title": "3. Testalarm senden",
+    "setupStep3Title": "Testalarm senden",
     "setupStep3Body": "Bestätigt die End-to-End-Verkabelung. Der Status unten wird automatisch aktualisiert.",
     "waitingForEvent": "Warten auf das erste Ereignis…",
     "connectedFormat": "Verbunden — Format erkannt: {format}",
@@ -17090,15 +17092,17 @@
     "appliesImmediately": "Gilt sofort für neue Daten",
     "usesOrgCredentials": "Verwendet organisationsbezogene Anmeldedaten",
     "updateStorage": "Bucket aktualisieren",
-    "active": "aktiv",
+    "active": "Aktiv",
     "bucketName": "Bucket-Name",
     "region": "Region",
     "serverUrl": "Server-URL",
-    "accessKey": "Zugangsschlüssel",
-    "secretKey": "geheimer Schlüssel",
-    "roleArn": "Rolle, Garn",
-    "createdAt": "erstellt am",
-    "updatedAt": "aktualisiert am",
+    "accessKey": "Zugriffsschlüssel",
+    "secretKey": "Geheimer Schlüssel",
+    "roleArn": "Rollen-ARN",
+    "projectId": "Projekt-ID",
+    "serviceAccountEmail": "E-Mail des Dienstkontos",
+    "createdAt": "Erstellt am",
+    "updatedAt": "Aktualisiert am",
     "featureOwnDataTitle": "Besitzen Sie Ihre Daten von Anfang bis Ende",
     "featureOwnDataDesc": "Speichern Sie aufgenommene Daten direkt in Ihrem eigenen Bucket und behalten Sie die vollständige Kontrolle darüber, wer darauf zugreifen kann.",
     "featureSecureTitle": "Sicher und konform",
@@ -17112,12 +17116,17 @@
     "regionRequired": "Region ist erforderlich",
     "roleARNRequired": "Rollen-ARN ist erforderlich",
     "externalIdRequired": "Externe ID ist erforderlich",
+    "projectIdRequired": "Projekt-ID ist erforderlich",
+    "serviceAccountEmailRequired": "E-Mail des Dienstkontos ist erforderlich",
+    "serviceAccountEmailInvalid": "Geben Sie eine gültige E-Mail-Adresse des Dienstkontos ein",
     "back": "Zurück",
     "continue": "Weiter",
     "save": "Speichern",
     "update": "Aktualisieren",
     "awsStsCloudInfo": "Dies verwendet AWS STS, um die Rolle zu übernehmen. Fügen Sie das AWS-Konto von {product} in der AWS-Konsole als vertrauenswürdige Entität für diese Rolle hinzu. Wenden Sie sich an das {product}-Team, um die Kontodetails zu erhalten oder Hilfe bei der Einrichtung zu bekommen.",
-    "awsStsSelfHostedInfo": "Dies verwendet AWS STS, um die Rolle zu übernehmen. Stellen Sie sicher, dass die Installationsumgebung über AWS-Anmeldedaten verfügt, die diese Rolle übernehmen können."
+    "awsStsSelfHostedInfo": "Dies verwendet AWS STS, um die Rolle zu übernehmen. Stellen Sie sicher, dass die Installationsumgebung über AWS-Anmeldedaten verfügt, die diese Rolle übernehmen können.",
+    "gcpSaCloudInfo": "Dies verwendet Ihr Dienstkonto per Impersonation. Weisen Sie dem Dienstkonto von {product} in der GCP-Konsole die Rolle 'Service Account Token Creator' für dieses Dienstkonto zu. Kontaktieren Sie das {product}-Team für die Kontodetails oder für Hilfe bei der Einrichtung.",
+    "gcpSaSelfHostedInfo": "Dies verwendet Ihr Dienstkonto per Impersonation. Stellen Sie sicher, dass die Installation auf GKE mit Zugriff auf den Metadatenserver läuft und dass ihr Dienstkonto die Rolle 'Service Account Token Creator' für dieses Dienstkonto besitzt."
   },
   "metrics": {
     "add": "Hinzufügen",
@@ -17875,7 +17884,8 @@
       "subtitle": "Die Daten dieser Organisation in einem Bucket speichern, den Sie besitzen",
       "awsCredentials": "AWS-Zugangsdaten",
       "azureCredentials": "Azure-Zugangsdaten",
-      "awsRoleArn": "AWS-Rollen-ARN"
+      "awsRoleArn": "AWS-Rollen-ARN",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Standardwerte für die Datenaufbewahrung",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "Speicherkontoname",
       "roleArnLabel": "Rollen-ARN",
       "externalIdLabel": "Externe ID",
+      "projectIdLabel": "Projekt-ID",
+      "serviceAccountEmailLabel": "E-Mail des Dienstkontos",
       "pleaseWaitMessage": "Bitte warten...",
       "credentialsUpdatedSuccess": "Anmeldedaten erfolgreich aktualisiert",
       "storageConfigCreatedSuccess": "Speicherkonfiguration erfolgreich erstellt",
-      "saveStorageConfigError": "Fehler beim Speichern der Speicherkonfiguration",
+      "saveStorageConfigError": "Speicherkonfiguration konnte nicht gespeichert werden",
       "loadStorageConfigError": "Fehler beim Laden der vorhandenen Speicherkonfiguration"
     },
     "serviceIdentitySetup": {
@@ -19104,6 +19116,14 @@
     "success": "ERFOLG",
     "applyPendingFilters": "Ausstehende Filter anwenden und Traces suchen",
     "backToTraces": "Zurück zu Traces",
+    "traceNotFoundState": {
+      "title": "Trace nicht gefunden",
+      "description": "Für Trace {traceId} wurden in diesem Stream und Zeitraum keine Spans gefunden."
+    },
+    "traceLoadErrorState": {
+      "title": "Dieser Trace konnte nicht geladen werden",
+      "description": "Beim Laden von Trace {traceId} ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
+    },
     "loadingTrace": "Wird geladen...",
     "traceId": "Trace-ID",
     "copyTraceId": "Trace-ID kopieren",
@@ -19135,10 +19155,13 @@
     "applyAndSearchNotEquals": "Anwenden & Suchen (ungleich)",
     "timestamp": "Zeitstempel",
     "noErrorPresent": "Kein Fehler für diesen Span vorhanden",
+    "noErrorMessageRecorded": "Für diesen Span wurde keine Fehlermeldung aufgezeichnet",
     "noEventsPresent": "Keine Ereignisse für diesen Span",
     "noLinksPresent": "Keine Links für diesen Span",
     "loadingTraceDag": "Trace-DAG wird geladen...",
     "exceptionsWithCount": "Ausnahmen ({count})",
+    "errorEventsWithCount": "Fehlerereignisse ({count})",
+    "eventLabel": "Ereignis",
     "typeLabel": "Typ:",
     "messageLabel": "Nachricht:",
     "escapedLabel": "Entkommen:",
@@ -19156,7 +19179,7 @@
       "tokenTooltip": "Eingabe: {input} · Ausgabe: {output} · Summe: {total}",
       "durationNs": "ns",
       "unknownUser": "Unbekannter Benutzer",
-      "errorCount": "{n} Fehler-Span | {n} Fehler-Spans",
+      "failedCalls": "{n} fehlgeschlagener Aufruf | {n} fehlgeschlagene Aufrufe",
       "copySessionId": "Sitzungs-ID kopieren",
       "sessionIdCopied": "Sitzungs-ID kopiert",
       "columns": {
@@ -19219,7 +19242,7 @@
         "turns": "Dreht sich",
         "duration": "Dauer",
         "cost": "Kosten",
-        "errors": "Fehler",
+        "errors": "Fehlgeschlagene Turns",
         "tokens": "Tokens",
         "cacheImpact": "Cache-Auswirkung"
       },
@@ -19231,6 +19254,7 @@
         "errorsLeadMany": "{errors} von {total} Turns",
         "errorsLeadManyLoaded": "{errors} von {total} geladenen Turns",
         "filterErrors": "Fehler filtern",
+        "failedCallsIn": "{n} fehlgeschlagener Aufruf in | {n} fehlgeschlagene Aufrufe in",
         "resetFilters": "Filter zurücksetzen",
         "errorsNone": "Keine Fehler · {total} Turn | Keine Fehler · {total} Turns",
         "errorsNoneLoaded": "Keine Fehler · {total} geladener Turn | Keine Fehler · {total} geladene Turns",
@@ -19254,7 +19278,11 @@
       "conversation": "Konversation",
       "turnLabel": "Runde",
       "statusOk": "Ok",
-      "statusError": "Fehler",
+      "statusError": "Fehlgeschlagen",
+      "statusFailedCalls": "Mit fehlgeschlagenen Aufrufen",
+      "turnFailedBy": "{name} fehlgeschlagen: {error}",
+      "noErrorText": "Kein Fehlertext",
+      "moreFailedCalls": "+{n} weiterer fehlgeschlagener Aufruf | +{n} weitere fehlgeschlagene Aufrufe",
       "noUserMessage": "Für diesen Spielzug wurde keine Benutzernachricht erfasst.",
       "spansFailed": "Die Spans dieses Turns konnten nicht geladen werden.",
       "turnLoadFailed": "Dieser Turn konnte nicht geladen werden",
@@ -19610,7 +19638,7 @@
       "filterAdded": "Filter hinzugefügt: {field} {operator} '{value}'",
       "timeline": "Zeitleiste",
       "serviceMap": "Dienstkarte",
-      "traceNotFound": "Trace {traceId} nicht gefunden",
+      "traceNotFound": "Trace nicht gefunden: {traceId}",
       "spanNotFound": "Span {spanId} im Trace nicht gefunden",
       "unknownOperation": "Unbekannte Operation",
       "unknownService": "Unbekannter Dienst",
@@ -19749,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "@:{'brand.autobot'}-Toolsets",
+    "header": "@:{'brand.autobot'}-Integrationen",
     "name": "Name",
     "nameRequired": "Name ist erforderlich",
     "nameInvalid": "Nur Kleinbuchstaben, Ziffern und einzelne Bindestriche verwenden, nicht am Anfang oder Ende (z. B. search-prod)",
     "nameTooLong": "Der Name darf 64 Zeichen nicht überschreiten",
     "kind": "Typ",
     "chooseTypeTitle": "Typ auswählen",
-    "selectType": "Toolset-Typ",
+    "selectType": "Integrationstyp",
     "configureStepTitle": "Konfiguration",
     "mcpUrl": "Endpunkt-URL",
     "mcpUrlRequired": "Endpunkt-URL ist erforderlich",
@@ -19792,7 +19820,7 @@
     "presetReviewHint": "Wählen Sie die anzuwendenden Änderungen aus. Anmeldedaten werden nie geändert.",
     "presetApplySelected": "Ausgewählte anwenden",
     "presetDismiss": "Aktualisierung verwerfen",
-    "presetNothingChanged": "Nichts in dieser Aktualisierung weicht von diesem Toolset ab.",
+    "presetNothingChanged": "Nichts in diesem Update weicht von dieser Integration ab.",
     "presetReviewFailed": "Die Preset-Aktualisierung konnte nicht angewendet werden.",
     "tools": "Tools",
     "refreshTools": "Tools aktualisieren",
@@ -19864,7 +19892,7 @@
       "oauthCode": "OAuth (Anmeldung mit {vendor})",
       "oauthClientCredentials": "OAuth-Client-Anmeldedaten",
       "clientCredentialsHint": "Der Agent meldet sich mit dieser Client-ID und diesem Secret an und erneuert sein Token selbst.",
-      "reconnectHint": "Wenn der Anbieter das gespeicherte Refresh-Token ablehnt, zeigt das Toolset \"Erneut verbinden erforderlich\" an, bis Sie sich erneut verbinden."
+      "reconnectHint": "Wenn der Anbieter das gespeicherte Refresh-Token ablehnt, zeigt die Integration \"Wiederverbindung erforderlich\" an, bis Sie sie erneut verbinden."
     },
     "oauth": {
       "title": "OAuth-Verbindung",
@@ -19887,29 +19915,29 @@
       "reconnectRequired": "Erneut verbinden erforderlich: Der Anbieter hat die gespeicherte Verbindung abgelehnt.",
       "appChanged": "Die App dieser Installation wurde geändert oder entfernt. Bitte erneut verbinden.",
       "regionNote": "Der Verbindungsstatus gilt pro Region. Verbinden und Trennen gelten nur für diese Region; verbinden Sie jede Region separat.",
-      "changeDisconnects": "Das Speichern einer anderen MCP-URL, Client-ID, eines anderen Scopes, einer anderen Authorize-URL oder Token-URL oder das Wechseln zwischen der gemeinsam genutzten App und Ihrer eigenen App trennt dieses Toolset.",
-      "saveFirst": "Speichern Sie das Toolset und öffnen Sie es dann erneut, um eine Verbindung herzustellen.",
+      "changeDisconnects": "Wenn Sie eine andere MCP-URL, Client-ID, einen anderen Scope, eine andere Autorisierungs-URL oder Token-URL speichern oder zwischen der gemeinsam genutzten App und Ihrer eigenen App wechseln, wird diese Integration getrennt.",
+      "saveFirst": "Speichern Sie die Integration und öffnen Sie sie dann erneut, um sie zu verbinden.",
       "saveChangesFirst": "Speichern Sie Ihre Änderungen, bevor Sie eine Verbindung herstellen.",
       "popupBlocked": "Ihr Browser hat das Autorisierungsfenster blockiert. Erlauben Sie Pop-ups für diese Website und versuchen Sie es erneut.",
       "startFailed": "Die Verbindung konnte nicht gestartet werden. Prüfen Sie Autorisierungs-URL, Client-ID und Secret und versuchen Sie es dann erneut.",
       "authorizationDenied": "Der Zugriff wurde nicht gewährt. Wählen Sie Verbinden, um es erneut zu versuchen.",
       "exchangeFailed": "Die Autorisierung konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.",
-      "connectedToast": "Toolset verbunden",
-      "disconnectedToast": "Toolset in dieser Region getrennt",
-      "reloadFailed": "Die Änderung wurde durchgeführt, aber das Toolset konnte nicht neu geladen werden. Aktualisieren Sie die Seite.",
-      "disconnectFailed": "Das Toolset konnte nicht getrennt werden. Bitte versuchen Sie es erneut.",
-      "callbackTitle": "Toolset wird verbunden",
+      "connectedToast": "Integration verbunden",
+      "disconnectedToast": "Integration in dieser Region getrennt",
+      "reloadFailed": "Die Änderung wurde übernommen, aber die Integration konnte nicht neu geladen werden. Aktualisieren Sie die Seite.",
+      "disconnectFailed": "Die Integration konnte nicht getrennt werden. Bitte versuchen Sie es erneut.",
+      "callbackTitle": "Integration wird verbunden",
       "callbackWorking": "Verbindung wird abgeschlossen…",
       "callbackError": "Diese Verbindung kann nicht abgeschlossen werden. Schließen Sie dieses Fenster und versuchen Sie es erneut."
     },
     "sharedApps": {
       "tab": "Gemeinsam genutzte OAuth-Apps",
-      "tabToolsets": "Toolsets",
+      "tabToolsets": "Integrationen",
       "description": "Registrieren Sie eine OAuth-App pro Anbieter für die gesamte Installation. Jede Organisation verbindet dann ihren eigenen Workspace darüber, ohne eine eigene App zu registrieren. Tokens verbleiben in jeder Organisation.",
       "redirectUri": "Weiterleitungs-URI dieser Region",
       "regionNote": "Registrieren Sie diese URL als Weiterleitungs- (Callback-)URL jeder Anbieter-App. Jede Region wird separat konfiguriert: Speichern Sie die App in jeder Region mit der URL dieser Region.",
       "allowOverride": "Organisationen die Nutzung ihrer eigenen App erlauben",
-      "allowOverrideHint": "Wenn deaktiviert, kann eine Organisation kein Toolset mit ihrer eigenen App für einen hier aufgeführten Anbieter unter dessen Standardadresse speichern, selbst bevor die App des Anbieters eingerichtet ist. Eine benutzerdefinierte Adresse kann weiterhin ihre eigene App verwenden. Verbundene Toolsets funktionieren weiter.",
+      "allowOverrideHint": "Wenn deaktiviert, kann eine Organisation für keinen hier aufgeführten Anbieter unter dessen Standardadresse eine Integration mit ihrer eigenen App speichern, selbst bevor die App dieses Anbieters eingerichtet ist. Eine benutzerdefinierte Adresse kann weiterhin ihre eigene App verwenden. Verbundene Integrationen funktionieren weiter.",
       "configured": "Konfiguriert",
       "notConfigured": "Nicht konfiguriert",
       "setUp": "Einrichten",
@@ -19918,7 +19946,7 @@
       "saveFailed": "Die App konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
       "changedSinceEdit": "Diese App wurde geändert, nachdem Sie sie geöffnet haben. Brechen Sie ab und bearbeiten Sie sie erneut, um die neuesten Werte zu laden.",
       "deleteTitle": "Die {name}-App löschen?",
-      "deleteMessage": "Toolsets, die diese App verwenden, zeigen „Erneut verbinden erforderlich“ an und führen keine Anbieteraufrufe durch, bis wieder eine App eingerichtet ist und sie sich erneut verbinden.",
+      "deleteMessage": "Integrationen, die diese App verwenden, zeigen an, dass eine Wiederverbindung erforderlich ist, und führen keine Anbieteraufrufe durch, bis erneut eine App eingerichtet und die Verbindung erneut hergestellt wurde.",
       "deleted": "{name}-App gelöscht",
       "deleteFailed": "Die App konnte nicht gelöscht werden. Bitte versuchen Sie es erneut.",
       "settingFailed": "Die Einstellung konnte nicht geändert werden. Bitte versuchen Sie es erneut.",
@@ -19950,10 +19978,10 @@
     "authorizationWithOauth": "Entfernen Sie den Authorization-Header; die Client-Anmeldedaten setzen ihn",
     "reenterSecretForUrl": "Geben Sie dies erneut ein: Mehrere zugehörige Eingaben wurden geändert",
     "regionOnly": "Nur diese Region",
-    "regionOnlyHint": "Dieses Toolset nicht in andere Regionen kopieren oder deren Änderungen übernehmen",
+    "regionOnlyHint": "Diese Integration nicht in andere Regionen kopieren oder deren Änderungen auf sie übernehmen",
     "setupGuide": "Einrichtungsanleitung",
     "resync": "KI-Einstellungen erneut synchronisieren",
-    "resyncMessage": "Die @:{'brand.autobot'}-Toolsets dieser Organisation und aktuelle Löschungen erneut an die anderen Regionen senden? Es wird nichts gelöscht, was eine andere Region noch hat.",
+    "resyncMessage": "Die @:{'brand.autobot'}-Integrationen dieser Organisation und die letzten Löschungen erneut an die anderen Regionen senden? Nichts wird gelöscht, was eine andere Region noch hat.",
     "resynced": "{count} Aktualisierungen an die anderen Regionen gesendet",
     "resyncFailed": "KI-Einstellungen konnten nicht erneut synchronisiert werden",
     "skillContent": "Definition der Fähigkeit (Markdown)",
@@ -21507,7 +21535,10 @@
           "dimensionNotCounted": "Nicht gezählt",
           "dimensionNotCountedHint": "Dieser Scorer hat keine Vergleichsrichtlinie in seiner Score-Konfiguration, daher werden seine Werte gemeldet, aber nie als verbessert oder verschlechtert bewertet – und er kann das Ergebnis nicht beeinflussen. Geben Sie ihm eine Richtung und einen Schwellenwert, damit er gezählt wird.",
           "dimensionNoneCompared": "Nichts verglichen",
-          "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung."
+          "dimensionNoneComparedHint": "Keine Zeile wurde auf beiden Seiten gemessen. Eine Zeile, die nur in einem Experiment lief, hat keine Bezugsbasis und zählt daher in keine Richtung.",
+          "noHealthyThreshold": "Keiner dieser Scores hat einen Gesundheitsschwellenwert, daher kann keine Zeile als verschlechtert oder verbessert bewertet werden.",
+          "noHealthyThresholdDescription": "Ein Schwellenwert gilt nur für Scores, die mit der Score-Config-Version erfasst wurden, die ihn enthält. Öffnen Sie danach jeden Scorer, der sie verwendet, wählen Sie „Neueste Version verwenden“ und speichern Sie, und führen Sie die Experimente dann erneut aus.",
+          "noHealthyThresholdAction": "Gesundheitsschwellenwert festlegen"
         },
         "rowDrawer": {
           "fallbackTitle": "Vergleichszeile",
@@ -22791,6 +22822,8 @@
       "authConfigured": "konfiguriert",
       "rangeLabel": "Bereich:",
       "healthyLabel": "Gesund:",
+      "scoreConfigVersionOutdated": "Dieser Scorer erfasst Version {current} der Score-Config. Die neueste ist Version {latest}.",
+      "useLatestScoreConfigVersion": "Neueste Version verwenden",
       "typeLabel": "Typ:",
       "promptVariablesLabel": "Variablen in diesem Prompt:",
       "identitySection": "Identität",
@@ -22987,6 +23020,11 @@
         "degraded": "Degradiert",
         "waitingForCredentials": "Warte auf Anmeldedaten",
         "noRecentRuns": "Keine aktuellen Ausführungen",
+        "catchingUp": "Aufholen",
+        "catchingUpDetail": "Aufholen, bewertet bis {time}",
+        "scoredUpTo": "Bewertet bis {time}",
+        "schedulerError": "Scheduler-Fehler",
+        "skipped": "Daten von {from} bis {to} übersprungen",
         "lastScored": "Zuletzt bewertet {time}",
         "summary": "{errors} von {runs} Ausführungen sind in den letzten 15 Minuten fehlgeschlagen",
         "since": "In diesen Zustand gewechselt: {time}",
@@ -23812,7 +23850,7 @@
     "environments": {
       "newButton": "Neue Umgebung",
       "capReached": "Ein Check kann höchstens {cap} Umgebungen abdecken.",
-      "cardEmpty": "Noch keine Umgebungen. Erstellen Sie sie unter Synthetics → Variablen.",
+      "cardEmpty": "Noch keine Umgebungen. Erstellen Sie sie unter Synthetics → Umgebungen & Variablen.",
       "cardLocked": "Von einem Benutzer mit Zugriff ausgewählt. Sie können das nicht ändern — der Check wird dort weiter ausgeführt.",
       "cardTitle": "Umgebungen",
       "checksCount": "Ungenutzt | {count} Check | {count} Checks",
@@ -24023,7 +24061,7 @@
       "hostTarget": "Host",
       "hostTargetPlaceholder": "example.com oder example.com:8443",
       "name": "Name",
-      "namePlaceholder": "Mein Browser-Check",
+      "namePlaceholder": "Mein Check",
       "removeTag": "Tag {tag} entfernen",
       "startingUrl": "Start-URL",
       "startingUrlNotOpened": "Nicht geöffnet — der erste Schritt navigiert.",
@@ -24031,6 +24069,7 @@
       "tagPlaceholder": "Tag hinzufügen und Enter drücken",
       "tags": "Tags",
       "title": "Prüfungsdetails",
+      "unboundVariables": "{names} ist in diesem Check, seinen Umgebungen oder global nicht definiert, daher verwenden Läufe die Angabe so wie geschrieben. | {names} sind in diesem Check, seinen Umgebungen oder global nicht definiert, daher verwenden Läufe die Angaben so wie geschrieben.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24836,8 @@
       "lastRun": "Letzter Lauf",
       "location": "Standort",
       "monitors": "Monitore",
+      "noResultsYet": "Noch keine Ergebnisse",
+      "noResultsYetDesc": "Für diese Prüfung sind keine gespeicherten Ergebnisse vorhanden. Ergebnisse erscheinen hier, nachdem ein Durchlauf abgeschlossen wurde.",
       "noRunsInWindow": "Keine Läufe in diesem Zeitraum",
       "noRunsInWindowDesc": "In dem ausgewählten Zeitraum wurden keine Läufe aufgezeichnet. Die Prüfung wurde zuvor ausgeführt — springen Sie zum letzten Lauf.",
       "noRunsYet": "Noch keine Läufe",
@@ -25145,6 +25186,13 @@
     "validation": {
       "locationsRequired": "Wählen Sie mindestens einen Standort aus",
       "nameRequired": "Name ist erforderlich",
+      "nameTooLong": "Name ist zu lang. Verwenden Sie einen kürzeren Namen",
+      "targetUrlRequired": "URL ist erforderlich",
+      "hostRequired": "Host ist erforderlich",
+      "hostInvalid": "Geben Sie einen Host oder Host:Port ohne Protokoll oder Leerzeichen ein",
+      "wholeNumberMin": "Geben Sie eine ganze Zahl mit mindestens {min} ein",
+      "portInvalid": "Geben Sie einen Port von 1 bis {max} ein",
+      "usernameRequired": "Benutzername ist erforderlich",
       "startUrlHostMismatch": "Dieser Test öffnet {host}, aber seine Schritte navigieren zu {other}.",
       "stepIdReserved": "Diese Schritt-Id ist für die Start-URL des Laufs reserviert",
       "locatorRequired": "Fügen Sie mindestens einen Locator hinzu, damit dieser Schritt weiß, auf welches Element er einwirken soll.",
@@ -25377,6 +25425,11 @@
       "deleting": "Update wird entfernt...",
       "deleted": "Update entfernt",
       "deleteFailed": "Update konnte nicht entfernt werden",
+      "resolve": "Als gelöst markieren",
+      "resolveTitle": "Dieses Update als gelöst markieren?",
+      "resolveBody": "Das Update {name} wird nicht mehr aktiv sein und als gelöst angezeigt.",
+      "resolved": "Update als gelöst markiert",
+      "resolveFailed": "Update konnte nicht als gelöst markiert werden",
       "affects": "Betrifft",
       "allComponents": "Alle Komponenten",
       "componentsUnavailable": "Komponenten nicht mehr auf dieser Seite",
@@ -25666,7 +25719,7 @@
       "scoreConfigs": "Online-Evals — Score-Konfigurationen",
       "actions": "Aktionen",
       "llmProviders": "LLM-Anbieter",
-      "aiToolsets": "@:{'brand.autobot'}-Toolsets",
+      "aiToolsets": "@:{'brand.autobot'}-Integrationen",
       "aiMemory": "@:{'brand.autobot'}-Speicher",
       "orgManagement": "Verwaltung der Organisation",
       "userManagement": "Benutzerverwaltung",
@@ -26210,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Fehler"
+        "error": "Fehlgeschlagen"
       },
       "crossLinkSource": {
         "stream": "Stream",
@@ -26819,6 +26872,9 @@
     "newAlert": "Neuer Alarm",
     "overRolling": "über gleitende {window}",
     "searchPlaceholder": "SLO oder Tag suchen, z. B. team:payments",
+    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
+    "searchThisFolder": "Dieser Ordner",
+    "searchAllFolders": "Alle Ordner",
     "loadFailed": "SLOs konnten nicht geladen werden",
     "requestFailed": "Anfrage fehlgeschlagen ({code})",
     "saveFailed": "Das SLO konnte nicht gespeichert werden",
@@ -27140,10 +27196,7 @@
       "minutes": "{count} Minute | {count} Minuten",
       "hours": "{count} Stunde | {count} Stunden",
       "days": "{count} Tag | {count} Tage"
-    },
-    "searchAllFoldersPlaceholder": "SLO oder Tag über alle Ordner hinweg suchen",
-    "searchThisFolder": "Dieser Ordner",
-    "searchAllFolders": "Alle Ordner"
+    }
   },
   "solutionSwitcher": {
     "title": "Lösung",
@@ -27486,7 +27539,7 @@
     "dashboardTvPlaylist": "TV-Playlist",
     "loginCallback": "Anmelde-Rückruf",
     "slackOAuthCallback": "Slack wird verbunden",
-    "aiToolsetOAuthCallback": "Toolset wird verbunden",
+    "aiToolsetOAuthCallback": "Integration wird verbunden",
     "searchScheduler": "Suchplaner",
     "traceDetails": "Trace-Details",
     "sessionDetails": "Sitzungsdetails",
@@ -31222,7 +31275,7 @@
       "leads": {
         "coverage": "Was AutoObserve tut, wenn ein Dienst keinen Alarm für ein Signal hat, das er überwachen sollte.",
         "alerts": "Was AutoObserve tut, wenn die Einstellungen eines Alarms ihn zu laut oder zu still machen.",
-        "investigation": "Wer alarmiert wird, wenn ein überwachter Stream stoppt oder die Fehlerrate eines Service stark ansteigt, und wie Vorfälle analysiert werden.",
+        "investigation": "Wer benachrichtigt wird, wenn ein überwachter Stream stoppt oder die Fehlerrate eines Dienstes stark ansteigt, und wie Vorfälle analysiert werden.",
         "channels": "Wo AutoObserve Ihnen mitteilt, was es gefunden hat."
       },
       "modes": {
@@ -31330,6 +31383,7 @@
         "opened": "Ich habe einen Vorfall eröffnet: {title}.",
         "paged": "Ich habe {team} wegen {title} alarmiert.",
         "pagedOnCall": "Ich habe On-Call wegen {title} alarmiert.",
+        "raised": "Ich habe einen Vorfall auf {severity} hochgestuft: {title}. {what}",
         "dismissed": "{actor} hat meinen Vorschlag verworfen: {title}.",
         "accepted": "{actor} hat meinen Bericht zu {title} als beabsichtigt markiert.",
         "applied": "{actor} hat meine Änderung an {title} angewendet.",
@@ -31337,7 +31391,9 @@
         "you": "Sie",
         "reason": "Grund: {reason}",
         "seeChange": "Änderung ansehen",
-        "openIssue": "Problem öffnen"
+        "openIssue": "Problem öffnen",
+        "emailed": "Ich habe {team} zu {title} eine E-Mail geschickt.",
+        "notified": "Ich habe {team} über {title} benachrichtigt."
       },
       "showMore": "Noch {count} Änderung anzeigen | Noch {count} weitere Änderungen anzeigen",
       "whoUndone": "Rückgängig gemacht von {actor}",
@@ -31761,7 +31817,20 @@
         "unrouted": "Niemand wurde alarmiert",
         "failed": "Alarmierung fehlgeschlagen",
         "pending": "Alarmierung noch nicht bestätigt",
-        "budgeted": "Nicht alarmiert"
+        "budgeted": "Nicht alarmiert",
+        "paged": "On-Call alarmiert",
+        "emailed": "On-Call per E-Mail benachrichtigt",
+        "notified": "On-Call benachrichtigt",
+        "covered": "Bereits benachrichtigt",
+        "noSteps": "On-Call nicht benachrichtigt",
+        "raiseAcknowledged": "Bereits bestätigt",
+        "raiseAcknowledgedLater": "Bestätigt",
+        "raiseSending": "Wird gerade kontaktiert",
+        "raiseSnoozed": "Zurückgestellt",
+        "raiseWaiting": "Niemand kontaktiert",
+        "mayRise": "Es wird zu P2 und benachrichtigt {team}, wenn innerhalb von 30 Minuten 3 oder mehr Streams stoppen.",
+        "raised": "Als {from} eröffnet um {opened}. Hochgestuft um {raised}.",
+        "raisedByStreams": "Als {from} eröffnet um {opened}. Hochgestuft um {raised}, als AutoObserve weitere gestoppte Streams gefunden hat."
       },
       "logs": {
         "title": "Zeilen von {stream} in Logs ansehen",
@@ -31828,7 +31897,19 @@
         "by": "von {user}",
         "now": "Jetzt",
         "analyzedRuns": "Analyse abgeschlossen · {count} Lauf | Analyse abgeschlossen · {count} Läufe",
-        "runsFirstLast": "zuerst um {first}, zuletzt um {last}"
+        "runsFirstLast": "zuerst um {first}, zuletzt um {last}",
+        "raised": "Von {from} auf {to} hochgestuft",
+        "wasPaged": "{team} wurde alarmiert.",
+        "wasEmailed": "{team} wurde per E-Mail benachrichtigt.",
+        "wasNotified": "{team} wurde benachrichtigt.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Von keinem Stream kommen Daten an.",
+          "org_stopped": "Alle Streams in dieser Organisation sind gestoppt.",
+          "streams_stopped": "{count} Stream ist innerhalb von 30 Minuten gestoppt. | {count} Streams sind innerhalb von 30 Minuten gestoppt.",
+          "alert_uses": "Ein aktivierter Alarm verwendet diesen Stream. | Ein aktivierter Alarm verwendet einen dieser Streams.",
+          "alert_unknown": "Es konnte nicht geprüft werden, ob ein Alarm diesen Stream verwendet. | Es konnte nicht geprüft werden, ob ein Alarm diese Streams verwendet."
+        }
       },
       "unfold": {
         "back": "Sendet wieder Daten",
@@ -32091,7 +32172,7 @@
       "what": {
         "coverage": "Abdeckung",
         "suggestions": "Vorschläge",
-        "incidents": "alarmierte Befunde",
+        "incidents": "Vorfälle",
         "issues": "Probleme",
         "history": "Verlauf"
       },
@@ -32133,12 +32214,12 @@
         "failedDesc": "Beim Laden ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
       },
       "incidents": {
-        "deniedTitle": "Sie haben keine Berechtigung, alarmierte Befunde anzuzeigen",
-        "deniedDesc": "Alarmierte Befunde eröffnen Vorfälle. Um sie anzuzeigen, benötigen Sie die Berechtigung, Vorfälle in dieser Organisation aufzulisten. Bitten Sie einen Administrator der Organisation darum.",
-        "offDesc": "Alarmierte Befunde werden hier angezeigt, nachdem ein Administrator sie für diese Bereitstellung aktiviert hat.",
-        "unavailableTitle": "Alarmierte Befunde sind vorübergehend nicht verfügbar",
+        "deniedTitle": "Sie haben keine Berechtigung, Vorfälle anzuzeigen",
+        "deniedDesc": "Um sie anzuzeigen, ist die Berechtigung zum Auflisten von Vorfällen in dieser Organisation erforderlich. Bitten Sie einen Organisationsadministrator darum.",
+        "offDesc": "Die Vorfälle von AutoObserve erscheinen hier, nachdem ein Administrator sie für diese Bereitstellung aktiviert hat.",
+        "unavailableTitle": "Vorfälle sind vorübergehend nicht verfügbar",
         "unavailableDesc": "AutoObserve antwortet derzeit nicht. Das dauert normalerweise nur ein bis zwei Minuten.",
-        "failedTitle": "Alarmierte Befunde konnten nicht geladen werden",
+        "failedTitle": "Vorfälle konnten nicht geladen werden",
         "failedDesc": "Beim Laden ist ein Fehler aufgetreten. Versuchen Sie es gleich noch einmal."
       },
       "issues": {
@@ -32171,7 +32252,7 @@
       "loaded": "Verlauf geladen"
     },
     "incidents": {
-      "title": "Alarmierte Befunde",
+      "title": "Vorfälle",
       "pagingNote": "Das Alarmieren ist für diese Organisation deaktiviert, daher eröffnet AutoObserve keine Vorfälle.",
       "sharedFor": "{label}: {reason}",
       "finding": {
@@ -32203,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Niemand wurde alarmiert",
+        "title": "Keine Vorfälle eröffnet",
         "desc": "Wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt, erscheinen der Vorfall und die Analyse hier."
       },
       "emptyOff": {
         "title": "Alarmierung ist deaktiviert",
         "desc": "AutoObserve zeichnet Erkenntnisse zu Streams für diese Organisation auf, öffnet aber keine Vorfälle. Ein Administrator aktiviert die Alarmierung."
       },
-      "loading": "Alarmierte Befunde werden geladen…",
-      "loaded": "Alarmierte Befunde geladen",
-      "subtitleWho": "Befunde, die einen Vorfall eröffnet haben, wer alarmiert wurde und die Analyse dazu.",
+      "loading": "Vorfälle werden geladen…",
+      "loaded": "Vorfälle geladen",
+      "subtitleWho": "Erkenntnisse, die einen Vorfall eröffnet haben, wer benachrichtigt wurde und die Analyse dazu.",
       "routing": "On-Call-Routing einrichten",
       "started": "Gestartet {when}",
-      "openedLater": "Vorfall wurde {gap} später geöffnet"
+      "openedLater": "Vorfall wurde {gap} später geöffnet",
+      "openCovering": "Den anderen Vorfall öffnen"
     },
     "issues": {
       "searchPlaceholder": "Nach Vorfall oder Stream suchen",
@@ -32226,7 +32308,7 @@
         "stream": "Stream",
         "opened": "Gestartet",
         "analysis": "Analyse",
-        "page": "Wer alarmiert wurde"
+        "page": "Wer benachrichtigt wurde"
       },
       "count": "Keine Vorfälle | {count} Vorfall | {count} Vorfälle",
       "capNote": "Die neuesten {count} Vorfälle werden angezeigt. Grenzen Sie den Bereich ein, um ältere zu sehen.",
@@ -32240,7 +32322,15 @@
         "unrouted": "Niemand alarmiert",
         "failed": "Alarmierung fehlgeschlagen",
         "pending": "Noch nicht bestätigt",
-        "budgeted": "Nicht alarmiert: Tageslimit für Alarmierungen erreicht"
+        "budgeted": "Nicht alarmiert: Tageslimit für Alarmierungen erreicht",
+        "covered": "Bereits benachrichtigt",
+        "noSteps": "Nicht benachrichtigt: {team} hat keine Schritte für {severity}",
+        "noStepsUnknown": "Nicht benachrichtigt: keine On-Call-Schritte",
+        "raiseAcknowledged": "Hochgestuft auf {severity}: bereits bestätigt",
+        "raiseAcknowledgedLater": "Hochgestuft auf {severity}: bestätigt",
+        "raiseSending": "Hochgestuft auf {severity}: wird jetzt kontaktiert",
+        "raiseSnoozed": "Hochgestuft auf {severity}: stummgeschaltet",
+        "raiseWaiting": "Hochgestuft auf {severity}: niemand kontaktiert"
       },
       "today": "Heute",
       "yesterday": "Gestern",
@@ -32284,8 +32374,10 @@
     },
     "paging": {
       "title": "Paging",
-      "label": "On-Call alarmieren, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
-      "description": "Alarmierungen gehen an das On-Call-Team, dem der Service gehört, andernfalls an das Standardteam der Organisation. Rückgänge und Anstiege im Volumen eines Streams erscheinen auf der AutoObserve-Startseite als Befunde und alarmieren nie.",
+      "label": "On-Call benachrichtigen, wenn ein Stream stoppt oder die Fehlerrate eines Dienstes stark steigt",
+      "description": "Ruft telefonisch an (P1 oder P2), wenn alle Daten ausbleiben, eine Organisation verstummt, 3 oder mehr Streams innerhalb von 30 Minuten stoppen, ein Alarm einen gestoppten Stream verwendet oder die Fehler eines Dienstes stark steigen.",
+      "descriptionQuiet": "Ein oder zwei weitere gestoppte Streams senden eine E-Mail (P3). P2-Alarmierungen für gestoppte Streams haben ein Tageslimit, und wenn mehrere Organisationen gleichzeitig verstummen, wird niemand alarmiert.",
+      "descriptionWho": "Die On-Call-Richtlinie jedes Teams kann ändern, wie es kontaktiert wird. Alarmierungen gehen an das On-Call-Team, dem der Dienst gehört, andernfalls an das Standardteam der Organisation. Rückgänge und Anstiege im Volumen eines Streams werden auf der AutoObserve-Startseite als Erkenntnisse angezeigt und alarmieren nie.",
       "routing": "On-Call-Routing",
       "unavailable": "Die Alarmierung ist für dieses Deployment deaktiviert.",
       "denied": "{denied} {askAdmin}",
@@ -32442,8 +32534,8 @@
       "s1": "Ich durchsuche die Daten, die Sie bereits senden, und finde die Dienste darin. Ein neuer Dienst erscheint nach meiner nächsten Prüfung; Sie müssen ihn nicht hinzufügen.",
       "s2Title": "Ich lerne, was normal ist",
       "s2": "Ich lerne aus 14 Tagen Verlauf, wie viele Daten jeder Stream normalerweise sendet. Solange ein Stream diesen Verlauf nicht hat, sage ich, dass ich noch lerne, und beurteile ihn nicht.",
-      "s3Title": "Ich alarmiere nur, wenn ein Stream stoppt oder die Fehlerrate eines Service stark ansteigt",
-      "s3": "Wenn ein Stream keine Daten mehr sendet oder die Fehlerrate eines Service stark ansteigt, eröffne ich einen Vorfall und alarmiere, falls die Alarmierung aktiv ist, das On-Call-Team, dem der Service gehört. Starke Rückgänge und Anstiege im Volumen eines Streams erscheinen als Befunde und alarmieren nie. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
+      "s3Title": "Ich benachrichtige On-Call nur, wenn ein Stream stoppt oder die Fehlerrate eines Dienstes stark steigt",
+      "s3": "Wenn ein Stream aufhört, Daten zu senden, oder die Fehlerrate eines Dienstes stark steigt, öffne ich einen Vorfall und benachrichtige, wenn die Alarmierung aktiviert ist, das On-Call-Team, dem der Dienst gehört. Standardmäßig wird telefonisch angerufen, wenn die Fehler stark steigen oder mehrere Streams stoppen, und bei einem oder zwei gestoppten Streams, die kein Alarm verwendet, wird eine E-Mail gesendet. Starke Rückgänge und Anstiege im Volumen eines Streams werden als Erkenntnisse angezeigt und alarmieren nie. Kleinere Dinge warten auf die tägliche Zusammenfassung.",
       "s4Title": "Ich sage, was passiert ist",
       "s4": "Jeder Vorfall nennt, was gestoppt wurde oder bei welchem Service die Fehler gestiegen sind, und seit wann. Mit aktivierter KI-Analyse enthält er außerdem eine bestmögliche Einschätzung der Ursache.",
       "s5Title": "Sie entscheiden, was sich ändert",
@@ -35579,9 +35671,36 @@
           "unrouted": "Niemand wurde alarmiert: Kein On-Call-Team war für diesen Service zuständig und die Organisation hatte kein Standardteam.",
           "failed": "Alarmierung fehlgeschlagen: Der On-Call-Dienst hat die Alarmierung nicht angenommen. Öffnen Sie den Vorfall, um jemanden manuell zu alarmieren.",
           "pending": "On-Call wird alarmiert: Der On-Call-Dienst hat die Alarmierung noch nicht bestätigt.",
-          "budgeted": "Nicht alarmiert: Das tägliche Alarmierungslimit wurde erreicht. AutoObserve hat dieses Problem geöffnet und analysiert, ohne jemanden zu alarmieren."
+          "budgeted": "Nicht alarmiert: Das tägliche Alarmierungslimit wurde erreicht. AutoObserve hat dieses Problem geöffnet und analysiert, ohne jemanden zu alarmieren.",
+          "emailed": "{team} per E-Mail benachrichtigt",
+          "notified": "{team} benachrichtigt",
+          "someTeam": "das On-Call-Team",
+          "withReason": "{who} ({severity}): {reason}",
+          "covered": "{team} wurde bereits über diese Stopps benachrichtigt.",
+          "noSteps": "Nicht benachrichtigt: Die On-Call-Richtlinie von {team} hat keine Schritte für {severity}.",
+          "noStepsUnknown": "Nicht benachrichtigt: Die On-Call-Richtlinie hat keine Schritte für diesen Schweregrad.",
+          "raise": {
+            "sentence": "Auf {severity} hochgestuft. {what}",
+            "acknowledged": "{team} hatte bereits bestätigt, daher wurde niemand erneut kontaktiert.",
+            "acknowledgedLater": "{team} hat nach der Hochstufung bestätigt, bevor die Alarmierung versendet wurde.",
+            "sending": "{team} wird jetzt kontaktiert.",
+            "snoozedPaged": "{team} wird alarmiert, wenn die Stummschaltung endet.",
+            "snoozedEmailed": "{team} wird per E-Mail benachrichtigt, wenn die Stummschaltung endet.",
+            "snoozedNotified": "{team} wird benachrichtigt, wenn die Stummschaltung endet.",
+            "waiting": "Auf {severity} wurde niemand kontaktiert."
+          },
+          "reason": {
+            "whole_deployment": "von keinem Stream kommen Daten an.",
+            "service_errors": "die Fehlerrate ist stark gestiegen.",
+            "streams_stopped": "{count} Stream ist innerhalb von 30 Minuten gestoppt. | {count} Streams sind innerhalb von 30 Minuten gestoppt.",
+            "org_stopped": "jeder Stream in dieser Organisation ist gestoppt.",
+            "alert_uses": "ein aktivierter Alarm verwendet diesen Stream. | ein aktivierter Alarm verwendet einen dieser Streams.",
+            "alert_unknown": "es konnte nicht geprüft werden, ob ein Alarm diesen Stream verwendet. | es konnte nicht geprüft werden, ob ein Alarm diese Streams verwendet.",
+            "no_alert_uses": "ein Stream ist gestoppt und wird von keinem Alarm verwendet. | {count} Streams sind gestoppt und werden von keinem Alarm verwendet."
+          },
+          "someTeamStart": "Das On-Call-Team"
         },
-        "nextRouting": "Richten Sie das On-Call-Routing ein, damit beim nächsten Vorfall jemand alarmiert wird.",
+        "nextRouting": "Richten Sie On-Call-Routing ein, damit beim nächsten Vorfall jemand benachrichtigt wird.",
         "recoveredAt": "Wieder da um {time}.",
         "stream_silence": {
           "headline": "{count} Streams senden keine Daten mehr",
@@ -36571,19 +36690,19 @@
       "failedReason": "Test nicht möglich: {reason}"
     },
     "shell": {
-      "aiDescription": "Beschreiben Sie ihn; Sie prüfen ihn, bevor er gespeichert wird",
-      "createWithAi": "Mit KI erstellen",
+      "aiDescription": "Beschreiben Sie es in eigenen Worten und prüfen Sie es dann",
+      "createWithAi": "Mit @:{'brand.autobot'} erstellen",
       "aiPrompt": "Erstellen Sie einen Alarm, der auslöst, wenn",
-      "dialogTitle": "Neuen Alarm starten",
-      "libraryDescription": "Fertige Alarme, die zu Ihren Daten passen",
-      "formName": "Das Formular",
-      "formDescription": "Schritt für Schritt erstellen",
+      "dialogTitle": "Neuer Alarm",
+      "libraryDescription": "Wählen Sie einen fertigen Alarm",
+      "formName": "Von Grund auf erstellen",
+      "formDescription": "Wählen Sie Daten und Bedingungen selbst",
       "anotherWay": "Anders starten",
       "resume": "Fortsetzen",
       "draftWaiting": "Sie haben einen ungespeicherten neuen Alarm.",
       "draftWaitingSince": "Sie haben einen ungespeicherten neuen Alarm vom {date}.",
       "addSelected": "{count} Alarm hinzufügen | {count} Alarme hinzufügen",
-      "library": "Bibliothek"
+      "library": "Aus Bibliothek erstellen"
     },
     "library": {
       "detailApply": "Auf Formular anwenden",
@@ -36790,13 +36909,13 @@
       "connectionsLabel": "MCPs, die dieser Lauf verwenden kann"
     },
     "connectionPicker": {
-      "whatIsMcp": "Ein MCP ist ein Toolset, das AutoResolve mit einem System wie einem Cluster oder einem Code-Host verbindet, sodass es dieses lesen und Änderungen daran vornehmen kann.",
-      "docs": "So funktionieren Toolsets",
-      "addToolset": "Toolset hinzufügen",
+      "whatIsMcp": "Ein MCP ist eine Integration, die AutoResolve mit einem System wie einem Cluster oder einem Code-Host verbindet, sodass AutoResolve es lesen und Änderungen daran vornehmen kann.",
+      "docs": "So funktionieren Integrationen",
+      "addToolset": "Integration hinzufügen",
       "chooseOne": "Wählen Sie mindestens einen MCP.",
       "upTo": "Bis zu {mcps}",
       "noneYouCanUse": "Keine MCPs, die Sie verwenden können. Bitten Sie einen Administrator um Zugriff unter IAM › Rollen.",
-      "noneYet": "Diese Organisation hat noch keine MCPs. Fügen Sie zuerst unter Einstellungen › @:{'brand.autobot'} Toolsets eines hinzu."
+      "noneYet": "Diese Organisation hat noch keine MCPs. Fügen Sie zuerst eines unter Einstellungen › @:{'brand.autobot'}-Integrationen hinzu."
     },
     "runs": {
       "regionNote": "Läufe und gespeicherte AutoResolves gehören zu der Region, in der sie erstellt wurden.",
@@ -36891,7 +37010,7 @@
         "refusedReason": "Warum der letzte Plan abgelehnt wurde: {reason}",
         "causeFound": "Vom Agenten ermittelte Ursache: {cause}",
         "unreachableNext": "Weiter:",
-        "checkToolsets": "Prüfen Sie das MCP unter @:{'brand.autobot'}-Toolsets",
+        "checkToolsets": "MCP in @:{'brand.autobot'}-Integrationen prüfen",
         "startNew": "Neuen Lauf starten"
       },
       "timeline": {
@@ -37817,10 +37936,10 @@
       "plus": "Zur Nachricht hinzufügen",
       "connectors": {
         "on": "{count} aktiv",
-        "empty": "Für diese Organisation sind keine Toolsets aktiviert.",
-        "failed": "Toolsets konnten nicht geladen werden.",
-        "add": "Toolset hinzufügen",
-        "noPermission": "Nur ein Administrator kann Toolsets ändern.",
+        "empty": "Für diese Organisation sind keine Integrationen aktiviert.",
+        "failed": "Integrationen konnten nicht geladen werden.",
+        "add": "Integration hinzufügen",
+        "noPermission": "Nur ein Administrator kann Integrationen ändern.",
         "toggleFailed": "{name} konnte nicht umgeschaltet werden. Versuchen Sie es erneut."
       },
       "inert": "Treffen Sie oben eine Auswahl, um fortzufahren",
@@ -39294,9 +39413,9 @@
       "copyForAgentBusy": "Warten Sie, bis die Antwort fertig ist"
     },
     "toolsets": {
-      "add": "Neues Toolset",
+      "add": "Neue Integration",
       "clash": "Namenskonflikt",
-      "clashTip": "Namenskonflikte bei Toolsets, benennen Sie das Toolset um. Der @:{'brand.autobot'}-Speicher kann erst wieder vom Agent aktualisiert werden, wenn dies behoben ist",
+      "clashTip": "Kollisionen bei Integrationsnamen: Benennen Sie die Integration um. Der @:{'brand.autobot'}-Speicher kann vom Agenten erst aktualisiert werden, wenn dies behoben ist.",
       "columns": {
         "actions": "Aktionen",
         "kind": "Art",
@@ -39309,43 +39428,43 @@
       "deleteTitle": "{name} löschen?",
       "deleted": "{name} gelöscht",
       "empty": "Fügen Sie einen MCP-Server oder einen Skill hinzu, den @:{'brand.autobot'} verwenden kann.",
-      "emptyTitle": "Noch keine Toolsets",
+      "emptyTitle": "Noch keine Integrationen",
       "enableFailed": "{name} konnte nicht aktualisiert werden.",
       "form": {
-        "added": "Toolset hinzugefügt",
+        "added": "Integration hinzugefügt",
         "agentName": "@:{'brand.autobot'} nennt dies {agent}",
-        "back": "Zurück zu den Toolsets",
+        "back": "Zurück zu den Integrationen",
         "descriptionHelp": "Beschreiben Sie, was es tut und wann es verwendet werden soll.",
         "descriptionLabel": "Wofür @:{'brand.autobot'} dieses Tool verwenden soll",
-        "editTitle": "Toolset bearbeiten",
+        "editTitle": "Integration bearbeiten",
         "enterAgain": "Wert erneut eingeben",
         "wholeNumber": "Geben Sie eine ganze Zahl größer als 0 ein",
         "insertTemplate": "Vorlage einfügen",
         "kindLocked": "Die Art kann nach dem Erstellen nicht geändert werden.",
         "leaveName": "wird in {org} zu {name}",
-        "loadFailed": "Dieses Toolset konnte nicht geladen werden.",
+        "loadFailed": "Diese Integration konnte nicht geladen werden.",
         "maskValue": "Ein beibehaltenes Geheimnis wird als *** gesendet. Geben Sie den echten Wert ein.",
         "mcpSection": "MCP-Server",
-        "nameClash": "Ein anderes Toolset ist bei @:{'brand.autobot'} bereits als {agent} bekannt",
-        "renameWarning": "Beim Umbenennen wird der @:{'brand.autobot'}-Speicher dieses Toolsets auf den neuen Namen verschoben. Möglicherweise müssen Erinnerungen aktualisiert werden, da Verweise auf den alten Namen ungültig sein könnten.",
-        "newTitle": "Neues Toolset",
+        "nameClash": "Eine andere Integration erreicht @:{'brand.autobot'} bereits als {agent}",
+        "renameWarning": "Beim Umbenennen wird der @:{'brand.autobot'}-Speicher dieser Integration auf den neuen Namen verschoben. Speicherinhalte müssen möglicherweise aktualisiert werden, da Verweise auf den alten Namen möglicherweise nicht mehr funktionieren.",
+        "newTitle": "Neue Integration",
         "reenterDestination": "Geben Sie jedes Geheimnis erneut ein, bevor Sie eine geänderte URL speichern.",
         "reenterRefused": "Der Server hat die gespeicherten Geheimnisse für diese Änderung verworfen. Geben Sie jedes Geheimnis erneut ein, und speichern Sie dann.",
         "reenterSecret": "Die gespeicherten Geheimnisse können nicht neben einem neuen oder ersetzten beibehalten werden. Geben Sie jedes Geheimnis vor dem Speichern erneut ein.",
         "retypeNotice": "Diese Serverversion erfordert, dass Sie beim Speichern jedes Geheimnis erneut eingeben.",
-        "saveFailed": "Das Toolset konnte nicht gespeichert werden.",
+        "saveFailed": "Die Integration konnte nicht gespeichert werden.",
         "skillTemplate": "## Verwendung\n\n## Schritte\n\n## Beispiele\n",
-        "updated": "Toolset aktualisiert",
-        "viewTitle": "Toolset anzeigen"
+        "updated": "Integration aktualisiert",
+        "viewTitle": "Integration ansehen"
       },
-      "healthUnsupported": "Status, letzte Verwendung und Aktivierung pro Toolset erfordern eine neuere Serverversion.",
+      "healthUnsupported": "Status, letzte Nutzung und Aktivierung pro Integration erfordern eine neuere Serverversion.",
       "kinds": {
         "generic": "Allgemein",
         "mcp": "MCP-Server",
         "skill": "Skill"
       },
-      "loadFailed": "Toolsets konnten nicht geladen werden.",
-      "search": "Toolsets durchsuchen",
+      "loadFailed": "Integrationen konnten nicht geladen werden.",
+      "search": "Integrationen durchsuchen",
       "secret": {
         "hide": "Wert ausblenden",
         "keep": "Aktuelles beibehalten",
@@ -39378,7 +39497,7 @@
       "testPassed": "Test für {name} in {ms} ms bestanden",
       "testUnsupported": "Testen erfordert eine neuere Serverversion",
       "testing": "Wird getestet",
-      "viewOnly": "Nur Ansicht. Bearbeiten erfordert die Berechtigung für Toolsets."
+      "viewOnly": "Nur Ansicht. Zum Bearbeiten ist die Berechtigung „Integrations“ erforderlich."
     },
     "transcript": {
       "answerName": "{agent}, Antwort auf {prompt}",
@@ -39807,7 +39926,7 @@
     "colReason": "Grund",
     "none": "—",
     "noMemories": "Noch keine Speichereinträge",
-    "noMemoriesHint": "Der Organisationsspeicher und der Speicher jedes MCP-Toolsets werden hier angezeigt.",
+    "noMemoriesHint": "Org-Speicher und der Speicher jeder MCP-Integration erscheinen hier.",
     "noPendingHint": "Von der KI vorgeschlagene Änderungen werden hier zur Prüfung angezeigt.",
     "noHistory": "Noch kein Verlauf",
     "noHistoryHint": "Gespeicherte und vorgeschlagene Änderungen an diesem Speicher werden hier angezeigt.",
@@ -39838,7 +39957,7 @@
       "auto": "Die KI speichert Änderungen sofort, ohne Genehmigung.",
       "off": "Die KI kann dieses Gedächtnis nicht ändern."
     },
-    "notesHint": "Die KI liest das Organisationsgedächtnis und das Gedächtnis jedes Toolsets in jedem Chat, auch wenn sie das jeweilige Toolset nicht verwendet.",
+    "notesHint": "Die KI liest in jedem Chat den Org-Speicher und den Speicher jeder Integration, auch wenn sie diese Integration nicht verwendet.",
     "about": "Über den Speicher",
     "authorAgent": "KI-Agent"
   },

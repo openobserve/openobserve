@@ -8,6 +8,7 @@ import * as crypto from "crypto";
 import { setupTestDashboard, deleteDashboard } from "./dashCreation.js";
 import {
   ingestionForMaps,
+  ingestionForMapRegions,
   ingestionForStateTimeline,
   ingestionForHostmap,
   HOSTMAP_STREAM,
@@ -553,19 +554,30 @@ export async function setupGeomapPanelWithConfig(page, pm, dashboardName, panelN
 /**
  * Maps chart panel — ingests geo data, builds panel with name+value fields, opens config sidebar.
  */
-export async function setupMapsPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
+export async function setupMapsPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel", {
+  stream = "geojson",
+  yField = "lat",
+} = {}) {
   await ingestionForMaps(page);
   await setupTestDashboard(page, pm, dashboardName);
   await pm.dashboardCreate.addPanel();
   await pm.chartTypeSelector.selectChartType("maps");
   await pm.chartTypeSelector.selectStreamType("logs");
-  await pm.chartTypeSelector.selectStream("geojson");
+  await pm.chartTypeSelector.selectStream(stream);
   await pm.chartTypeSelector.searchAndAddField("country", "x");
-  await pm.chartTypeSelector.searchAndAddField("lat", "y");
+  await pm.chartTypeSelector.searchAndAddField(yField, "y");
   await pm.dashboardPanelActions.addPanelName(panelName);
   await pm.dashboardPanelActions.applyDashboardBtn();
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("Maps panel with config ready", { dashboardName, panelName });
+}
+
+/** Maps panel over a stream that mixes known and unknown country names, drawn and ready. */
+export async function setupMapRegionsPanelWithConfig(page, pm, dashboardName, streamName, panelName = "Test Panel") {
+  await ingestionForMapRegions(page, streamName);
+  await setupMapsPanelWithConfig(page, pm, dashboardName, panelName, { stream: streamName, yField: "hits" });
+  if (!(await waitForPanelRenderSettled(page, pm))) throw new Error("The maps panel never finished loading");
+  await pm.chartTypeSelector.expectMapDrawn();
 }
 
 /**

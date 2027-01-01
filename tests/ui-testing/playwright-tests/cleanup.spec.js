@@ -127,6 +127,10 @@ test.describe("Pre-Test Cleanup", () => {
     await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], ['default']);
     await pm.apiCleanup.cleanupStreams([/^e2e_afs_/], [], { streamType: 'metrics' });
 
+    // dashboard-maps.spec.js seeds a per-test log stream or gauge metric under e2e_maps_; this sweeps any its teardown missed.
+    await pm.apiCleanup.cleanupStreams([/^e2e_maps_/], ['default']);
+    await pm.apiCleanup.cleanupStreams([/^e2e_maps_/], [], { streamType: 'metrics' });
+
 
     // Reports owned by any test user; another owner's report is never swept.
     await pm.apiCleanup.cleanupReports();
@@ -372,6 +376,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_sev_num_/,               // logs-histogram-severity.spec.js (#11441)
         /^e2e_ms7332_/,                // logs-multistream-share-url.spec.js (#7332)
         /^e2e_kbd_logs_/,              // logs-query-editor-keyboard.spec.js seed stream (suffixed per worker)
+        /^e2e_rows_dropped_/,          // logsRowsNotShown.spec.js seed stream (suffixed per run)
         /^e2e_action_logs_/,           // logsActionReasons.spec.js seed stream (suffixed per worker)
         /^e2e_cancel_logs_/,           // logsSearchCancelled.spec.js seed stream (suffixed per worker)
         /^e2e_freetext_/,              // logsFreeText.spec.js fts/nofts/notext seed streams (suffixed per worker)

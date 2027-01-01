@@ -16,7 +16,7 @@
 use std::{fmt::Display, ops::Range, str::FromStr, sync::Arc};
 
 use arrow::buffer::BooleanBuffer;
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::Duration;
 use hashbrown::HashMap;
 use parquet::file::metadata::KeyValue;
 use proto::cluster_rpc;
@@ -30,7 +30,7 @@ use crate::{
     utils::{
         hash::{Sum64, gxhash},
         json::{self, Value},
-        time::{day_micros, hour_micros},
+        time::{day_micros, hour_micros, micros_to_datetime},
     },
 };
 
@@ -1103,9 +1103,11 @@ pub struct TimeRange {
 
 impl Display for TimeRange {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let time_range_start: DateTime<Utc> = Utc.timestamp_nanos(self.start * 1000);
-        let time_range_end: DateTime<Utc> = Utc.timestamp_nanos(self.end * 1000);
-        write!(f, "{time_range_start} to {time_range_end}")
+        let show = |micros: i64| match micros_to_datetime(micros) {
+            Ok(time) => time.to_string(),
+            Err(_) => micros.to_string(),
+        };
+        write!(f, "{} to {}", show(self.start), show(self.end))
     }
 }
 

@@ -1127,11 +1127,9 @@ mod tests {
                 full_serving: "[]".into(),
                 ..Default::default()
             };
-            let stored = super::super::service_version_deploys::put_fenced_batch(
+            let stored = super::super::service_version_deploys::put_batch(
                 &db,
                 ORG,
-                "region",
-                1,
                 records.iter().map(deploy).collect(),
             )
             .await

@@ -106,7 +106,7 @@ pub async fn validate_mobile(
             })
     };
     let blocked = async |user: &User| super::validator::blocked_external(user).await;
-    admit(
+    let admitted = admit(
         token,
         path,
         path_prefix,
@@ -116,7 +116,15 @@ pub async fn validate_mobile(
         user_of,
         blocked,
     )
-    .await
+    .await?;
+    match super::validator::app_session_refused(&admitted.user_email).await {
+        Ok(false) => Ok(admitted),
+        Ok(true) => Err(coded_unauthorized("invalid_token")),
+        Err(e) => {
+            log::error!("[mobile] login switches: {e}");
+            Err(AuthError::Unavailable("Service Unavailable".to_string()))
+        }
+    }
 }
 
 #[cfg(not(feature = "enterprise"))]

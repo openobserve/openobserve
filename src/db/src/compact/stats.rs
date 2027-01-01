@@ -15,28 +15,9 @@
 
 use crate as db;
 
-pub async fn get_offset() -> (i64, String) {
-    let key = "/compact/stream_stats/offset";
-    let value = match db::get(key).await {
-        Ok(ret) => String::from_utf8_lossy(&ret).to_string(),
-        Err(_) => String::from("0"),
-    };
-    if value.contains(';') {
-        let mut parts = value.split(';');
-        let offset: i64 = parts.next().unwrap().parse().unwrap();
-        let node = parts.next().unwrap().to_string();
-        (offset, node)
-    } else {
-        (value.parse().unwrap(), String::from(""))
-    }
-}
+pub const OFFSET_KEY: &str = "/compact/stream_stats/offset";
 
-pub async fn set_offset(offset: i64, node: Option<&str>) -> Result<(), anyhow::Error> {
-    let key = "/compact/stream_stats/offset";
-    let val = if let Some(node) = node {
-        format!("{offset};{node}")
-    } else {
-        offset.to_string()
-    };
-    Ok(db::put(key, val.into(), db::NO_NEED_WATCH, None).await?)
+/// Leaves the offset at zero with no owner, so the next scan reads the whole file list again.
+pub async fn reset_offset() -> Result<(), anyhow::Error> {
+    Ok(db::put(OFFSET_KEY, "0".into(), db::NO_NEED_WATCH, None).await?)
 }

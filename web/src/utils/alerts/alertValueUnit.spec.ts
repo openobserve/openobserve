@@ -34,6 +34,12 @@ describe("promqlValueUnit", () => {
       BUCKET,
       "milliseconds",
     ],
+    [
+      "an exponential histogram quantile",
+      "histogram_quantile(0.99, sum by (le) (rate(http_server_duration_bucket[10m])))",
+      { ...BUCKET, type: "ExponentialHistogram" },
+      "milliseconds",
+    ],
     ["arithmetic changes the unit", "container_memory_working_set_bytes / 1024", MEM, null],
     [
       "a ratio of two metrics",

@@ -132,7 +132,7 @@ describe("AssistantComposerPlusMenu", () => {
     expect(plus.attributes("aria-label")).toBe("Add to message");
     expect(wrapper.get('[data-test="assistant-attach-image"]').text().trim()).toBe("Photo");
     expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain(
-      `${locale.brand.autobot} Toolsets`,
+      `${locale.brand.autobot} Integrations`,
     );
     expect(wrapper.html().indexOf("assistant-attach-image")).toBeLessThan(
       wrapper.html().indexOf("assistant-composer-connectors"),
@@ -207,7 +207,7 @@ describe("AssistantComposerPlusMenu", () => {
     expect(tag.classes()).not.toContain("rounded-full");
   });
 
-  it("opens the add-toolset form in a new tab from Add a toolset", async () => {
+  it("opens the add form in a new tab from Add an integration", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const wrapper = setup(["attach", "connectors"]);
     await flushPromises();
@@ -219,31 +219,31 @@ describe("AssistantComposerPlusMenu", () => {
     open.mockRestore();
   });
 
-  it("says toolset, never connector, in every line of the AI Toolsets menu", async () => {
+  it("says integration, never toolset or connector, in every line of the menu", async () => {
     listToolsets.mockResolvedValue({ data: { toolsets: [] } });
     const wrapper = setup(["attach", "connectors"]);
     await flushPromises();
     expect(wrapper.get('[data-test="assistant-connectors-empty"]').text()).toBe(
-      "No toolsets are on for this organization.",
+      "No integrations are on for this organization.",
     );
-    expect(wrapper.get('[data-test="assistant-connectors-add"]').text()).toBe("Add a toolset");
+    expect(wrapper.get('[data-test="assistant-connectors-add"]').text()).toBe("Add an integration");
     const strings = locale.assistant.composer.connectors;
-    expect(strings.failed).toBe("Couldn't load toolsets.");
-    expect(Object.values(strings).join(" ").toLowerCase()).not.toContain("connector");
+    expect(strings.failed).toBe("Couldn't load integrations.");
+    expect(Object.values(strings).join(" ")).not.toMatch(/connector|toolset/i);
   });
 
-  it("says only an admin can change toolsets when the server refuses a switch", async () => {
+  it("says only an admin can change integrations when the server refuses a switch", async () => {
     setEnabled.mockRejectedValueOnce({ response: { status: 403 } });
     const wrapper = setup(["attach", "connectors"]);
     await flushPromises();
     await wrapper.get('[data-test="assistant-connector-github"]').trigger("click");
     await flushPromises();
     expect(wrapper.get('[data-test="assistant-connectors-scope"]').text()).toBe(
-      "Only an admin can change toolsets.",
+      "Only an admin can change integrations.",
     );
   });
 
-  it("hides Add a toolset from a caller who cannot create toolsets", async () => {
+  it("hides Add an integration from a caller who cannot create toolsets", async () => {
     listToolsets.mockResolvedValue({ data: { toolsets: TOOLSETS, can_create: false } });
     const wrapper = setup(["attach", "connectors"]);
     await flushPromises();

@@ -37,6 +37,8 @@ export default class DashboardGauge {
           if (series?.type !== "gauge" || series.silent) continue;
           const item = series.data?.[0] ?? {};
           const format = item.detail?.formatter;
+          // Colour stops are end fractions of the range; each band starts where the one before it ends.
+          const valueAt = (fraction) => series.min + fraction * (series.max - series.min);
           dials.push({
             name: String(item.name ?? ""),
             value: item.value ?? null,
@@ -45,12 +47,17 @@ export default class DashboardGauge {
             max: series.max,
             color: item.itemStyle?.color ?? null,
             endLabels: series.axisLabel?.show === true,
-            trackColors: (series.axisLine?.lineStyle?.color ?? []).map((stop) => stop[1]),
+            trackBands: (series.axisLine?.lineStyle?.color ?? []).map(([end, color], i, stops) => ({
+              from: valueAt(i === 0 ? 0 : stops[i - 1][0]),
+              to: valueAt(end),
+              color,
+            })),
             fontSize: series.detail?.fontSize,
             radius: parseFloat(series.radius),
             ringWidth: parseFloat(series.axisLine?.lineStyle?.width),
             cx: (parseFloat(series.center?.[0]) * width) / 100,
             cy: (parseFloat(series.center?.[1]) * height) / 100,
+            canvasHeight: height,
           });
         }
       }
@@ -131,8 +138,14 @@ export default class DashboardGauge {
         return dials.flatMap((dial) => {
           const name = painted.find((t) => t.text === dial.name);
           if (!name) return [`${dial.name}: name not painted`];
-          const middle = name.y + name.height / 2;
-          return middle > dial.cy + dial.radius ? [] : [`${dial.name}: name at ${middle}, ring ends at ${dial.cy + dial.radius}`];
+          const ringEnd = dial.cy + dial.radius;
+          const nameEnd = name.y + name.height;
+          const problems = [];
+          if (name.y < ringEnd) problems.push(`${dial.name}: name starts at ${name.y}, ring ends at ${ringEnd}`);
+          if (nameEnd > dial.canvasHeight) {
+            problems.push(`${dial.name}: name ends at ${nameEnd}, canvas ends at ${dial.canvasHeight}`);
+          }
+          return problems;
         });
       }, { ...POLL, message: "gauge names must sit below their rings" })
       .toEqual([]);

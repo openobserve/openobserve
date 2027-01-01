@@ -207,10 +207,10 @@
       "actionDesc": "Rédiger un avis et le planifier"
     },
     "noAiToolsets": {
-      "title": "Aucun ensemble d'outils @:{'brand.autobot'} pour le moment",
-      "description": "Les ensembles d'outils @:{'brand.autobot'} connectent votre organisation à des capacités d'IA externes.",
-      "action": "Nouvel ensemble d'outils",
-      "actionDesc": "Ajouter un ensemble d'outils @:{'brand.autobot'}"
+      "title": "Aucune intégration @:{'brand.autobot'} pour l'instant",
+      "description": "Les intégrations @:{'brand.autobot'} connectent votre organisation à des capacités d'IA externes.",
+      "action": "Nouvelle intégration",
+      "actionDesc": "Ajouter une intégration @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "Aucun fournisseur LLM configuré",
@@ -260,7 +260,7 @@
       "title": "Aucun bucket configuré",
       "description": "Utilisez votre propre bucket pour conserver les données de cette organisation dans un stockage qui vous appartient, séparé des autres organisations et des valeurs par défaut globales.",
       "action": "Configurer le bucket",
-      "actionDesc": "Connecter un bucket S3 ou Azure"
+      "actionDesc": "Connectez un bucket S3, Azure ou Google Cloud Storage"
     },
     "noPhoneProvider": {
       "title": "Aucun fournisseur téléphonique connecté",
@@ -499,7 +499,7 @@
       "enrichmentTables": "tables d'enrichissement",
       "cipherKeys": "clés de chiffrement",
       "announcementBanners": "bandeaux d'annonce",
-      "aiToolsets": "ensembles d'outils @:{'brand.autobot'}",
+      "aiToolsets": "Intégrations @:{'brand.autobot'}",
       "llmProviders": "fournisseurs LLM",
       "sourceMaps": "source maps",
       "backfillJobs": "tâches de remplissage rétroactif",
@@ -1199,7 +1199,7 @@
         "experiment": "expérience",
         "dashboard_settings": "tableau de bord",
         "cipher_key": "clé de chiffrement",
-        "ai_toolset": "ensemble d'outils @:{'brand.autobot'}",
+        "ai_toolset": "Intégration @:{'brand.autobot'}",
         "announcement_banner": "bandeau d'annonce",
         "status_page": "page de statut",
         "rum_named_event": "événement nommé",
@@ -4964,7 +4964,7 @@
       "descriptions": {
         "ai": "Discutez avec @:{'brand.autobot'}, utilisez l'aide IA aux requêtes et lancez des analyses d'incident.",
         "ai_chat_share": "Partagez des conversations au sein de l'organisation et ouvrez celles partagées par d'autres. Réservé aux administrateurs jusqu'à autorisation.",
-        "ai_memory": "Lire la mémoire de l'organisation et des ensembles d'outils utilisée par @:{'brand.autobot'}. Create propose une modification à approuver ; Update applique les modifications et approuve les propositions.",
+        "ai_memory": "Lire la mémoire de l'organisation et des intégrations qu'utilise @:{'brand.autobot'}. Créer propose une modification à approuver ; Mettre à jour applique les modifications et approuve les propositions.",
         "ai_toolsets": "Ajouter et modifier les outils que @:{'brand.autobot'} peut utiliser.",
         "autoobserve": "List et Get permettent à un rôle de voir AutoObserve. Create lui permet d'approuver, de rejeter, d'annuler et de mettre en pause.",
         "llmObservability": "Traçage, évaluation et prompts pour vos propres applications LLM. Pas {product}.",
@@ -4978,7 +4978,7 @@
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Partage de conversations",
         "ai_memory": "@:{'brand.autobot'} memory",
-        "ai_toolsets": "Ensembles d'outils",
+        "ai_toolsets": "Intégrations",
         "mcp": "Accès MCP"
       }
     }
@@ -12822,14 +12822,14 @@
     "incidents": {
       "onCall": "Astreinte",
       "onCallState": "État",
-      "onCallTeam": "Équipe notifiée",
+      "onCallTeam": "Équipe d'astreinte",
       "onCallPriority": "Priorité",
-      "onCallOpened": "Notifié",
+      "onCallOpened": "Ouvert",
       "onCallUnanswered": "Non acquitté",
       "onCallSnoozedUntil": "En pause jusqu'à",
       "onCallResolved": "Fermé",
       "onCallLadderRun": "Exécution de l'escalade",
-      "onCallAlsoPaged": "Également notifiés",
+      "onCallAlsoPaged": "Autres équipes d'astreinte",
       "onCallAckedBy": "Acquitté par",
       "openPage": "Ouvrir la page",
       "activityTab": "Activité",
@@ -13227,10 +13227,10 @@
         "contextUsed": "Contexte utilisé",
         "pastCauses": "{count} cause antérieure | {count} causes antérieures",
         "skills": "{count} compétence | {count} compétences",
-        "toolsets": "{count} ensemble d'outils | {count} ensembles d'outils",
+        "toolsets": "{count} intégration | {count} intégrations",
         "contextPastCause": "Cause antérieure",
         "contextSkill": "Compétence",
-        "contextToolset": "Ensemble d'outils @:{'brand.autobot'}",
+        "contextToolset": "Intégration @:{'brand.autobot'}",
         "leadsNotEvidence": "Des pistes, pas des preuves",
         "working": "En cours. Les messages envoyés maintenant seront lus après ce tour.",
         "resumableNote": "Cette exécution s'est arrêtée avant la fin. Reprendre l'exécution repart de la dernière étape terminée.",
@@ -13536,7 +13536,7 @@
         "noBlindSpots": "Aucun. L'agent n'a signalé aucune lacune.",
         "noBlindSpotsLive": "Aucun pour l'instant. Les lacunes apparaissent ici au fil des vérifications.",
         "fix": {
-          "connectToolset": "Connecter un ensemble d'outils @:{'brand.autobot'}",
+          "connectToolset": "Connecter l'intégration @:{'brand.autobot'}",
           "ingestData": "Ingérer des données",
           "openPipeline": "Ouvrir le pipeline",
           "samplingRules": "Règles d'échantillonnage",
@@ -14595,8 +14595,8 @@
           "sourceLabel": "Suggéré par AutoObserve pour {service}"
         },
         "assistant": {
-          "label": "Créer avec l'IA",
-          "toast": "Rédigé par l'IA à partir de « {sourceLabel} ». Rien n'est enregistré tant que vous n'avez pas enregistré."
+          "label": "Créer avec @:{'brand.autobot'}",
+          "toast": "Rédigé par @:{'brand.autobot'} à partir de « {sourceLabel} ». Rien n'est enregistré tant que vous n'avez pas enregistré."
         }
       },
       "warnings": {
@@ -16505,6 +16505,9 @@
     "statReady": "Prêt à l'emploi",
     "statNeedsData": "Sans données",
     "statAll": "Tous",
+    "statAllDescription": "Toutes les alertes correspondant à vos autres filtres.",
+    "statReadyDescription": "Les flux interrogés par ces alertes existent déjà ici.",
+    "statNeedsDataDescription": "Ces alertes interrogent des flux que vous n'envoyez pas encore.",
     "notIngestedHint": "Cette organisation ne reçoit pas {stream}, donc cette alerte ne se déclencherait jamais. Ajoutez-la quand même et elle commencera à fonctionner dès que les données arriveront.",
     "alertCount": "{count} alerte | {count} alertes",
     "noCollectorTitle": "Rien ici ne correspond encore à vos données",
@@ -16804,7 +16807,6 @@
   },
   "alert_sources": {
     "header": "Sources d'alerte externes",
-    "subtitle": "Envoyez des alertes depuis Grafana, Prometheus Alertmanager ou tout outil pouvant appeler un webhook — elles apparaîtront ici et seront automatiquement corrélées en incidents.",
     "acceptsAnyFormat": "accepte tout format de webhook",
     "revealToken": "Afficher l'URL complète",
     "hideToken": "Masquer l'URL complète",
@@ -16844,13 +16846,13 @@
     "incidentDestinationHintOncall": "Où les notifications sont envoyées lorsque les alertes de cette source créent ou rejoignent un incident, en plus de la notification d'astreinte. Laissez vide pour utiliser la valeur par défaut de l'organisation.",
     "noDestinationSet": "Aucune destination d'incident définie",
     "oncallOnly": "On-Call uniquement",
-    "setupStep1Title": "1. Créer un webhook",
+    "setupStep1Title": "Créer un webhook",
     "setupStep1Body": "Dans Grafana, Alertmanager ou tout outil pouvant envoyer du JSON par POST, créez un point de contact / récepteur webhook.",
     "setupRemainingStepsHint": "Enregistrez cette source pour obtenir son URL et son jeton, puis collez-les dans la configuration du webhook.",
-    "setupStep2Title": "2. Coller l'URL et le jeton",
+    "setupStep2Title": "Collez l'URL et le token",
     "setupStep2Body": "Affichés ci-dessous une fois cette source créée — copiez-les dans la configuration webhook de votre outil.",
     "curlLabel": "Ou envoyez une alerte de test avec curl :",
-    "setupStep3Title": "3. Envoyer une alerte de test",
+    "setupStep3Title": "Envoyer une alerte de test",
     "setupStep3Body": "Confirme le raccordement de bout en bout. Le statut ci-dessous se met à jour automatiquement.",
     "waitingForEvent": "En attente du premier événement…",
     "connectedFormat": "Connecté — format détecté : {format}",
@@ -17090,13 +17092,15 @@
     "appliesImmediately": "S'applique immédiatement aux nouvelles données",
     "usesOrgCredentials": "Utilise des identifiants propres à l'organisation",
     "updateStorage": "Mettre à jour le bucket",
-    "active": "actif",
+    "active": "Actif",
     "bucketName": "Nom du bucket",
-    "region": "région",
+    "region": "Région",
     "serverUrl": "URL du serveur",
     "accessKey": "Clé d'accès",
     "secretKey": "Clé secrète",
     "roleArn": "ARN du rôle",
+    "projectId": "ID du projet",
+    "serviceAccountEmail": "E-mail du compte de service",
     "createdAt": "Créé le",
     "updatedAt": "Mis à jour le",
     "featureOwnDataTitle": "Maîtrisez vos données de bout en bout",
@@ -17112,12 +17116,17 @@
     "regionRequired": "La région est obligatoire",
     "roleARNRequired": "L'ARN du rôle est obligatoire",
     "externalIdRequired": "L'ID externe est requis",
+    "projectIdRequired": "L'ID du projet est requis",
+    "serviceAccountEmailRequired": "L'e-mail du compte de service est requis",
+    "serviceAccountEmailInvalid": "Saisissez un e-mail de compte de service valide",
     "back": "Retour",
     "continue": "Continuer",
     "save": "Enregistrer",
     "update": "Mettre à jour",
     "awsStsCloudInfo": "Cette méthode utilise AWS STS pour endosser le rôle. Ajoutez le compte AWS {product} comme entité de confiance pour ce rôle dans la console AWS. Contactez l'équipe {product} pour obtenir les détails du compte ou de l'aide pour cette configuration.",
-    "awsStsSelfHostedInfo": "Cette méthode utilise AWS STS pour endosser le rôle. Assurez-vous que l'environnement d'installation dispose d'identifiants AWS capables d'endosser ce rôle."
+    "awsStsSelfHostedInfo": "Cette méthode utilise AWS STS pour endosser le rôle. Assurez-vous que l'environnement d'installation dispose d'identifiants AWS capables d'endosser ce rôle.",
+    "gcpSaCloudInfo": "Cela usurpe l'identité de votre compte de service. Accordez au compte de service {product} le rôle Service Account Token Creator sur ce compte de service dans la console GCP. Contactez l'équipe {product} pour obtenir les détails du compte ou de l'aide pour cette configuration.",
+    "gcpSaSelfHostedInfo": "Cela usurpe l'identité de votre compte de service. Assurez-vous que l'installation s'exécute sur GKE avec accès au serveur de métadonnées, et que son compte de service dispose du rôle Service Account Token Creator sur ce compte de service."
   },
   "metrics": {
     "add": "Ajouter",
@@ -17875,7 +17884,8 @@
       "subtitle": "Stockez les données de cette organisation dans un bucket qui vous appartient",
       "awsCredentials": "Identifiants AWS",
       "azureCredentials": "Identifiants Azure",
-      "awsRoleArn": "ARN du rôle AWS"
+      "awsRoleArn": "ARN du rôle AWS",
+      "googleCloudStorage": "Google Cloud Storage"
     },
     "dataRetentionDefaults": {
       "title": "Valeurs par défaut de rétention des données",
@@ -18119,10 +18129,12 @@
       "storageAccountNameLabel": "Nom du compte de stockage",
       "roleArnLabel": "ARN du rôle",
       "externalIdLabel": "ID externe",
+      "projectIdLabel": "ID du projet",
+      "serviceAccountEmailLabel": "E-mail du compte de service",
       "pleaseWaitMessage": "Veuillez patienter...",
       "credentialsUpdatedSuccess": "Identifiants mis à jour avec succès",
       "storageConfigCreatedSuccess": "Configuration de stockage créée avec succès",
-      "saveStorageConfigError": "Échec de l'enregistrement de la configuration de stockage",
+      "saveStorageConfigError": "Impossible d'enregistrer la configuration de stockage",
       "loadStorageConfigError": "Échec du chargement de la configuration de stockage existante"
     },
     "serviceIdentitySetup": {
@@ -19104,6 +19116,14 @@
     "success": "SUCCÈS",
     "applyPendingFilters": "Appliquer les filtres en attente et rechercher des traces",
     "backToTraces": "Retour aux traces",
+    "traceNotFoundState": {
+      "title": "Trace introuvable",
+      "description": "Aucun span n'a été trouvé pour la trace {traceId} dans ce flux et cette plage temporelle."
+    },
+    "traceLoadErrorState": {
+      "title": "Impossible de charger cette trace",
+      "description": "Une erreur s'est produite lors du chargement de la trace {traceId}. Réessayez dans un instant."
+    },
     "loadingTrace": "Chargement...",
     "traceId": "ID de trace",
     "copyTraceId": "Copier l'ID de trace",
@@ -19135,10 +19155,13 @@
     "applyAndSearchNotEquals": "Appliquer et rechercher (différent de)",
     "timestamp": "Horodatage",
     "noErrorPresent": "Aucune erreur présente pour ce span",
+    "noErrorMessageRecorded": "Aucun message d'erreur n'a été enregistré pour ce span",
     "noEventsPresent": "Aucun événement pour ce span",
     "noLinksPresent": "Aucun lien pour ce span",
     "loadingTraceDag": "Chargement du DAG de la trace...",
     "exceptionsWithCount": "Exceptions ({count})",
+    "errorEventsWithCount": "Événements d'erreur ({count})",
+    "eventLabel": "Événement",
     "typeLabel": "Type :",
     "messageLabel": "Message :",
     "escapedLabel": "Propagée hors du span :",
@@ -19156,7 +19179,7 @@
       "tokenTooltip": "Entrée : {input} · Sortie : {output} · Total : {total}",
       "durationNs": "ns",
       "unknownUser": "Utilisateur inconnu",
-      "errorCount": "{n} span en erreur | {n} spans en erreur",
+      "failedCalls": "{n} appel en échec | {n} appels en échec",
       "copySessionId": "Copier l'ID de session",
       "sessionIdCopied": "ID de session copié",
       "columns": {
@@ -19219,7 +19242,7 @@
         "turns": "Tours",
         "duration": "Durée",
         "cost": "Coût",
-        "errors": "Erreurs",
+        "errors": "Tours échoués",
         "tokens": "Jetons",
         "cacheImpact": "Impact du cache"
       },
@@ -19231,6 +19254,7 @@
         "errorsLeadMany": "{errors} sur {total} tours",
         "errorsLeadManyLoaded": "{errors} sur {total} tours chargés",
         "filterErrors": "Filtrer les erreurs",
+        "failedCallsIn": "{n} appel en échec dans | {n} appels en échec dans",
         "resetFilters": "Réinitialiser les filtres",
         "errorsNone": "Aucune erreur · {total} tour | Aucune erreur · {total} tours",
         "errorsNoneLoaded": "Aucune erreur · {total} tour chargé | Aucune erreur · {total} tours chargés",
@@ -19254,7 +19278,11 @@
       "conversation": "Conversation",
       "turnLabel": "Tour",
       "statusOk": "OK",
-      "statusError": "Erreur",
+      "statusError": "Échec",
+      "statusFailedCalls": "Avec appels en échec",
+      "turnFailedBy": "{name} a échoué : {error}",
+      "noErrorText": "Aucun texte d'erreur",
+      "moreFailedCalls": "+{n} autre appel en échec | +{n} autres appels en échec",
       "noUserMessage": "Aucun message utilisateur n'a été enregistré pour ce tour.",
       "spansFailed": "Les spans de ce tour n'ont pas pu être chargés.",
       "turnLoadFailed": "Impossible de charger ce tour",
@@ -19610,7 +19638,7 @@
       "filterAdded": "Filtre ajouté : {field} {operator} '{value}'",
       "timeline": "Chronologie",
       "serviceMap": "Carte des services",
-      "traceNotFound": "Trace {traceId} introuvable",
+      "traceNotFound": "Trace introuvable : {traceId}",
       "spanNotFound": "Span {spanId} introuvable dans la trace",
       "unknownOperation": "Opération inconnue",
       "unknownService": "Service inconnu",
@@ -19749,14 +19777,14 @@
     }
   },
   "aiToolset": {
-    "header": "Ensembles d'outils @:{'brand.autobot'}",
+    "header": "Intégrations @:{'brand.autobot'}",
     "name": "Nom",
     "nameRequired": "Le nom est obligatoire",
     "nameInvalid": "Utilisez des lettres minuscules, des chiffres et des traits d'union simples, ni au début ni à la fin (ex. search-prod)",
     "nameTooLong": "Le nom ne doit pas dépasser 64 caractères",
     "kind": "Type",
     "chooseTypeTitle": "Choisir le type",
-    "selectType": "Type de jeu d'outils",
+    "selectType": "Type d'intégration",
     "configureStepTitle": "Configuration",
     "mcpUrl": "URL du point de terminaison",
     "mcpUrlRequired": "L'URL du point de terminaison est requise",
@@ -19792,7 +19820,7 @@
     "presetReviewHint": "Choisissez les modifications à appliquer. Les identifiants ne sont jamais modifiés.",
     "presetApplySelected": "Appliquer la sélection",
     "presetDismiss": "Ignorer la mise à jour",
-    "presetNothingChanged": "Rien dans cette mise à jour ne diffère de cet ensemble d'outils.",
+    "presetNothingChanged": "Cette mise à jour n'apporte aucune différence par rapport à cette intégration.",
     "presetReviewFailed": "Impossible d'appliquer la mise à jour du préréglage.",
     "tools": "Outils",
     "refreshTools": "Actualiser les outils",
@@ -19864,7 +19892,7 @@
       "oauthCode": "OAuth (connexion avec {vendor})",
       "oauthClientCredentials": "Identifiants client OAuth",
       "clientCredentialsHint": "L'agent se connecte avec cet ID client et ce secret et renouvelle son jeton de lui-même.",
-      "reconnectHint": "Lorsque le fournisseur rejette le jeton de rafraîchissement enregistré, l'ensemble d'outils affiche « Reconnexion requise » jusqu'à ce que vous vous reconnectiez."
+      "reconnectHint": "Lorsque le fournisseur rejette le jeton de rafraîchissement enregistré, l'intégration affiche \"Reconnexion requise\" jusqu'à ce que vous vous reconnectiez."
     },
     "oauth": {
       "title": "Connexion OAuth",
@@ -19887,29 +19915,29 @@
       "reconnectRequired": "Reconnexion requise : le fournisseur a rejeté la connexion enregistrée.",
       "appChanged": "L'application de cette installation a changé ou a été supprimée. Reconnectez-vous.",
       "regionNote": "L'état de la connexion est propre à chaque région. Connecter et Déconnecter ne s'appliquent qu'à cette région ; connectez chaque région séparément.",
-      "changeDisconnects": "Enregistrer une autre URL MCP, un autre ID client, une autre portée, une autre URL d'autorisation ou une autre URL de jeton, ou basculer entre l'application partagée et votre propre application, déconnecte cet ensemble d'outils.",
-      "saveFirst": "Enregistrez l'ensemble d'outils, puis rouvrez-le pour vous connecter.",
+      "changeDisconnects": "Enregistrer une autre URL MCP, un autre ID client, un autre scope, une autre URL d'autorisation, une autre URL de jeton, ou basculer entre l'application partagée et votre propre application, déconnecte cette intégration.",
+      "saveFirst": "Enregistrez l'intégration, puis rouvrez-la pour la connecter.",
       "saveChangesFirst": "Enregistrez vos modifications avant de vous connecter.",
       "popupBlocked": "Votre navigateur a bloqué la fenêtre d'autorisation. Autorisez les fenêtres pop-up pour ce site et réessayez.",
       "startFailed": "La connexion n'a pas pu être démarrée. Vérifiez l'URL d'autorisation, l'ID client et le secret, puis réessayez.",
       "authorizationDenied": "L'accès n'a pas été accordé. Choisissez Connecter pour réessayer.",
       "exchangeFailed": "L'autorisation n'a pas pu être terminée. Veuillez réessayer.",
-      "connectedToast": "Ensemble d'outils connecté",
-      "disconnectedToast": "Ensemble d'outils déconnecté dans cette région",
-      "reloadFailed": "La modification a été effectuée, mais l'ensemble d'outils n'a pas pu être rechargé. Actualisez la page.",
-      "disconnectFailed": "L'ensemble d'outils n'a pas pu être déconnecté. Veuillez réessayer.",
-      "callbackTitle": "Connexion de l'ensemble d'outils",
+      "connectedToast": "Intégration connectée",
+      "disconnectedToast": "Intégration déconnectée dans cette région",
+      "reloadFailed": "La modification a été effectuée, mais l'intégration n'a pas pu être rechargée. Actualisez la page.",
+      "disconnectFailed": "L'intégration n'a pas pu être déconnectée. Veuillez réessayer.",
+      "callbackTitle": "Connexion de l'intégration",
       "callbackWorking": "Finalisation de la connexion…",
       "callbackError": "Cette connexion ne peut pas être terminée. Fermez cette fenêtre et réessayez."
     },
     "sharedApps": {
       "tab": "Applications OAuth partagées",
-      "tabToolsets": "Ensembles d'outils",
+      "tabToolsets": "Intégrations",
       "description": "Enregistrez une application OAuth par fournisseur pour toute l'installation. Chaque organisation connecte ensuite son propre espace de travail via celle-ci, sans enregistrer sa propre application. Les jetons restent dans chaque organisation.",
       "redirectUri": "URI de redirection de cette région",
       "regionNote": "Enregistrez cette URL comme URL de redirection (callback) de chaque application fournisseur. Chaque région est configurée séparément : enregistrez l'application dans chaque région, avec l'URL de cette région.",
       "allowOverride": "Autoriser les organisations à utiliser leur propre application",
-      "allowOverrideHint": "Lorsque cette option est désactivée, une organisation ne peut pas enregistrer un ensemble d'outils avec sa propre application pour aucun fournisseur listé ici à son adresse par défaut, même avant que l'application de ce fournisseur ne soit configurée. Une adresse personnalisée peut toujours utiliser sa propre application. Les ensembles d'outils connectés continuent de fonctionner.",
+      "allowOverrideHint": "Lorsque cette option est désactivée, une organisation ne peut pas enregistrer d'intégration avec sa propre application pour aucun fournisseur répertorié ici à son adresse par défaut, même avant que l'application de ce fournisseur soit configurée. Une adresse personnalisée peut toujours utiliser sa propre application. Les intégrations connectées continuent de fonctionner.",
       "configured": "Configuré",
       "notConfigured": "Non configuré",
       "setUp": "Configurer",
@@ -19918,7 +19946,7 @@
       "saveFailed": "L'application n'a pas pu être enregistrée. Veuillez réessayer.",
       "changedSinceEdit": "Cette application a été modifiée après que vous l'avez ouverte. Annulez et modifiez-la à nouveau pour charger les dernières valeurs.",
       "deleteTitle": "Supprimer l'application {name} ?",
-      "deleteMessage": "Les ensembles d'outils qui utilisent cette application affichent « Reconnexion requise » et n'effectuent aucun appel au fournisseur tant qu'une application n'est pas à nouveau configurée et qu'ils ne se reconnectent pas.",
+      "deleteMessage": "Les intégrations qui utilisent cette application affichent « Reconnexion requise » et n'effectuent aucun appel au fournisseur jusqu'à ce qu'une application soit à nouveau configurée et qu'elles se reconnectent.",
       "deleted": "Application {name} supprimée",
       "deleteFailed": "L'application n'a pas pu être supprimée. Veuillez réessayer.",
       "settingFailed": "Le paramètre n'a pas pu être modifié. Veuillez réessayer.",
@@ -19950,10 +19978,10 @@
     "authorizationWithOauth": "Supprimez l'en-tête Authorization ; les identifiants client le définissent",
     "reenterSecretForUrl": "Saisissez-le à nouveau : plusieurs champs associés ont été modifiés",
     "regionOnly": "Cette région uniquement",
-    "regionOnlyHint": "Ne copiez pas cet ensemble d'outils vers d'autres régions et n'y appliquez pas leurs modifications",
+    "regionOnlyHint": "Ne copiez pas cette intégration vers d'autres régions et ne lui appliquez pas les modifications de ces régions",
     "setupGuide": "Guide de configuration",
     "resync": "Resynchroniser les réglages IA",
-    "resyncMessage": "Renvoyer les ensembles d'outils @:{'brand.autobot'} de cette organisation et les suppressions récentes vers les autres régions ? Rien n'est supprimé si une autre région le possède encore.",
+    "resyncMessage": "Renvoyer les intégrations @:{'brand.autobot'} de cette organisation et les suppressions récentes vers les autres régions ? Rien n'est supprimé si une autre région le possède encore.",
     "resynced": "{count} mises à jour envoyées aux autres régions",
     "resyncFailed": "Impossible de resynchroniser les réglages IA",
     "skillContent": "Définition de la compétence (Markdown)",
@@ -21507,7 +21535,10 @@
           "dimensionNotCounted": "Non compté",
           "dimensionNotCountedHint": "Cet évaluateur n'a aucune règle de comparaison dans sa configuration de score : ses valeurs sont affichées mais jamais jugées améliorées ou en régression, et il ne peut pas influer sur le résultat. Donnez-lui un sens et un seuil pour qu'il soit pris en compte.",
           "dimensionNoneCompared": "Aucune comparaison",
-          "dimensionNoneComparedHint": "Aucune ligne n'a été mesurée des deux côtés. Une ligne qui n'apparaît que dans une seule expérience n'a pas de point de comparaison, elle ne compte donc dans aucune direction."
+          "dimensionNoneComparedHint": "Aucune ligne n'a été mesurée des deux côtés. Une ligne qui n'apparaît que dans une seule expérience n'a pas de point de comparaison, elle ne compte donc dans aucune direction.",
+          "noHealthyThreshold": "Aucun de ces scores n’a de seuil sain, donc aucune ligne ne peut être jugée en régression ou en amélioration.",
+          "noHealthyThresholdDescription": "Un seuil ne s’applique qu’aux scores enregistrés avec la version de la configuration de score qui le contient. Après l’avoir défini, ouvrez chaque scoreur qui l’utilise, choisissez « Utiliser la dernière version » et enregistrez, puis relancez les expériences.",
+          "noHealthyThresholdAction": "Définir un seuil sain"
         },
         "rowDrawer": {
           "fallbackTitle": "Ligne de comparaison",
@@ -22791,6 +22822,8 @@
       "authConfigured": "configurée",
       "rangeLabel": "Plage :",
       "healthyLabel": "Sain :",
+      "scoreConfigVersionOutdated": "Ce scoreur enregistre la version {current} de la configuration de score. La plus récente est la version {latest}.",
+      "useLatestScoreConfigVersion": "Utiliser la dernière version",
       "typeLabel": "Type :",
       "promptVariablesLabel": "Variables de ce prompt :",
       "identitySection": "Identité",
@@ -22987,6 +23020,11 @@
         "degraded": "Dégradé",
         "waitingForCredentials": "En attente d'identifiants",
         "noRecentRuns": "Aucune exécution récente",
+        "catchingUp": "Rattrapage en cours",
+        "catchingUpDetail": "Rattrapage en cours, évalué jusqu'à {time}",
+        "scoredUpTo": "Évalué jusqu'à {time}",
+        "schedulerError": "Erreur du planificateur",
+        "skipped": "Données ignorées ingérées du {from} au {to}",
         "lastScored": "Dernière évaluation {time}",
         "summary": "{errors} exécutions sur {runs} ont échoué au cours des 15 dernières minutes",
         "since": "État atteint {time}",
@@ -23812,7 +23850,7 @@
     "environments": {
       "newButton": "Nouvel environnement",
       "capReached": "Une vérification peut cibler au maximum {cap} environnements.",
-      "cardEmpty": "Aucun environnement pour le moment. Créez-les dans Surveillance synthétique → Variables.",
+      "cardEmpty": "Aucun environnement pour l'instant. Créez-en sous Surveillance synthétique → Environnements et variables.",
       "cardLocked": "Sélectionné par un utilisateur ayant accès. Vous ne pouvez pas le modifier — la vérification continue de s'y exécuter.",
       "cardTitle": "Environnements",
       "checksCount": "Non utilisé | {count} vérification | {count} vérifications",
@@ -24023,7 +24061,7 @@
       "hostTarget": "Hôte",
       "hostTargetPlaceholder": "example.com ou example.com:8443",
       "name": "Nom",
-      "namePlaceholder": "Ma vérification navigateur",
+      "namePlaceholder": "Ma vérification",
       "removeTag": "Retirer l'étiquette {tag}",
       "startingUrl": "URL de départ",
       "startingUrlNotOpened": "Non ouverte — la première étape effectue la navigation.",
@@ -24031,6 +24069,7 @@
       "tagPlaceholder": "Ajoutez une étiquette et appuyez sur Entrée",
       "tags": "Étiquettes",
       "title": "Détails de la vérification",
+      "unboundVariables": "{names} n'est pas défini dans cette vérification, ses environnements ou la configuration globale ; les exécutions l'utilisent tel quel. | {names} ne sont pas définis dans cette vérification, ses environnements ou la configuration globale ; les exécutions les utilisent tels quels.",
       "urlTarget": "URL",
       "urlTargetPlaceholder": "https://api.example.com/health"
     },
@@ -24797,6 +24836,8 @@
       "lastRun": "Dernière exécution",
       "location": "Emplacement",
       "monitors": "Moniteurs",
+      "noResultsYet": "Aucun résultat pour l'instant",
+      "noResultsYetDesc": "Cette vérification ne dispose d'aucun résultat enregistré. Les résultats apparaissent ici une fois une exécution terminée.",
       "noRunsInWindow": "Aucune exécution sur cette plage temporelle",
       "noRunsInWindowDesc": "Aucune exécution enregistrée sur la plage temporelle sélectionnée. La vérification a déjà été exécutée — allez à la dernière exécution.",
       "noRunsYet": "Aucune exécution pour l'instant",
@@ -25145,6 +25186,13 @@
     "validation": {
       "locationsRequired": "Sélectionnez au moins un emplacement",
       "nameRequired": "Le nom est obligatoire",
+      "nameTooLong": "Le nom est trop long. Utilisez un nom plus court",
+      "targetUrlRequired": "L'URL est requise",
+      "hostRequired": "L'hôte est requis",
+      "hostInvalid": "Saisissez un hôte ou hôte:port, sans protocole ni espaces",
+      "wholeNumberMin": "Saisissez un nombre entier, {min} ou plus",
+      "portInvalid": "Saisissez un port compris entre 1 et {max}",
+      "usernameRequired": "Le nom d'utilisateur est requis",
       "startUrlHostMismatch": "Ce test ouvre {host}, mais ses étapes naviguent vers {other}.",
       "stepIdReserved": "Cet identifiant d'étape est réservé à l'URL de départ de l'exécution",
       "locatorRequired": "Ajoutez au moins un localisateur pour que cette étape sache sur quel élément agir",
@@ -25377,6 +25425,11 @@
       "deleting": "Suppression de la mise à jour...",
       "deleted": "Mise à jour supprimée",
       "deleteFailed": "Échec de la suppression de la mise à jour",
+      "resolve": "Résoudre",
+      "resolveTitle": "Résoudre cette mise à jour ?",
+      "resolveBody": "La mise à jour {name} ne sera plus active et apparaîtra comme résolue.",
+      "resolved": "Mise à jour résolue",
+      "resolveFailed": "Impossible de résoudre la mise à jour",
       "affects": "Concerne",
       "allComponents": "Tous les composants",
       "componentsUnavailable": "Composants ne figurant plus sur cette page",
@@ -25666,7 +25719,7 @@
       "scoreConfigs": "Évaluations en ligne — Configurations des scores",
       "actions": "Actions",
       "llmProviders": "Fournisseurs de LLM",
-      "aiToolsets": "Ensembles d'outils @:{'brand.autobot'}",
+      "aiToolsets": "Intégrations @:{'brand.autobot'}",
       "aiMemory": "Mémoire @:{'brand.autobot'}",
       "orgManagement": "Gestion de l'organisation",
       "userManagement": "Gestion des utilisateurs",
@@ -26210,7 +26263,7 @@
       },
       "sessionStatus": {
         "ok": "OK",
-        "error": "Erreur"
+        "error": "Échec"
       },
       "crossLinkSource": {
         "stream": "Flux",
@@ -26819,6 +26872,9 @@
     "newAlert": "Nouvelle alerte",
     "overRolling": "sur {window} glissants",
     "searchPlaceholder": "Rechercher un SLO ou une étiquette, par ex. team:payments",
+    "searchAllFoldersPlaceholder": "Rechercher un SLO ou une étiquette dans tous les dossiers",
+    "searchThisFolder": "Ce dossier",
+    "searchAllFolders": "Tous les dossiers",
     "loadFailed": "Impossible de charger les SLO",
     "requestFailed": "Échec de la requête ({code})",
     "saveFailed": "Impossible d'enregistrer le SLO",
@@ -27140,10 +27196,7 @@
       "minutes": "{count} minute | {count} minutes",
       "hours": "{count} heure | {count} heures",
       "days": "{count} jour | {count} jours"
-    },
-    "searchAllFoldersPlaceholder": "Rechercher un SLO ou une étiquette dans tous les dossiers",
-    "searchThisFolder": "Ce dossier",
-    "searchAllFolders": "Tous les dossiers"
+    }
   },
   "solutionSwitcher": {
     "title": "Solution",
@@ -27486,7 +27539,7 @@
     "dashboardTvPlaylist": "Playlist TV",
     "loginCallback": "Connexion en cours",
     "slackOAuthCallback": "Connexion à Slack",
-    "aiToolsetOAuthCallback": "Connexion de l'ensemble d'outils",
+    "aiToolsetOAuthCallback": "Connexion de l'intégration",
     "searchScheduler": "Planificateur de recherche",
     "traceDetails": "Détails de la trace",
     "sessionDetails": "Détails de la session",
@@ -31330,6 +31383,7 @@
         "opened": "J'ai ouvert un incident : {title}.",
         "paged": "J'ai notifié {team} au sujet de {title}.",
         "pagedOnCall": "J'ai notifié l'astreinte au sujet de {title}.",
+        "raised": "J'ai fait passer un incident au niveau {severity} : {title}. {what}",
         "dismissed": "{actor} a rejeté ma suggestion : {title}.",
         "accepted": "{actor} a marqué mon signalement sur {title} comme intentionnel.",
         "applied": "{actor} a appliqué ma modification à {title}.",
@@ -31337,7 +31391,9 @@
         "you": "Vous",
         "reason": "Raison : {reason}",
         "seeChange": "Voir la modification",
-        "openIssue": "Ouvrir le problème"
+        "openIssue": "Ouvrir le problème",
+        "emailed": "J'ai envoyé un e-mail à {team} au sujet de {title}.",
+        "notified": "J'ai notifié {team} au sujet de {title}."
       },
       "showMore": "Afficher {count} modification supplémentaire | Afficher {count} modifications supplémentaires",
       "whoUndone": "Annulé par {actor}",
@@ -31761,7 +31817,20 @@
         "unrouted": "Personne n'a été notifié",
         "failed": "Échec de la notification",
         "pending": "Notification pas encore confirmée",
-        "budgeted": "Non notifié"
+        "budgeted": "Non notifié",
+        "paged": "Notification envoyée à l'astreinte",
+        "emailed": "E-mail envoyé à l'astreinte",
+        "notified": "Astreinte notifiée",
+        "covered": "Déjà notifiée",
+        "noSteps": "Astreinte non notifiée",
+        "raiseAcknowledged": "Déjà pris en charge",
+        "raiseAcknowledgedLater": "Pris en charge",
+        "raiseSending": "Contact en cours",
+        "raiseSnoozed": "Mis en sourdine",
+        "raiseWaiting": "Aucun contact",
+        "mayRise": "Il passe en P2 et notifie {team} si au moins 3 flux s'arrêtent en 30 minutes.",
+        "raised": "Ouvert au niveau {from} à {opened}. Élevé à {raised}.",
+        "raisedByStreams": "Ouvert au niveau {from} à {opened}. Élevé à {raised}, lorsque AutoObserve a trouvé d'autres flux arrêtés."
       },
       "logs": {
         "title": "Voir les lignes du flux {stream} dans Logs",
@@ -31828,7 +31897,19 @@
         "by": "par {user}",
         "now": "Maintenant",
         "analyzedRuns": "Analyse terminée · {count} exécution | Analyse terminée · {count} exécutions",
-        "runsFirstLast": "première à {first}, dernière à {last}"
+        "runsFirstLast": "première à {first}, dernière à {last}",
+        "raised": "Élevé de {from} à {to}",
+        "wasPaged": "Notification envoyée à {team}.",
+        "wasEmailed": "E-mail envoyé à {team}.",
+        "wasNotified": "{team} a été prévenue.",
+        "raisedDetail": "{reason} {contact}",
+        "raisedReason": {
+          "whole_deployment": "Aucune donnée n'arrive d'aucun flux.",
+          "org_stopped": "Tous les flux de cette organisation se sont arrêtés.",
+          "streams_stopped": "{count} flux s'est arrêté en 30 minutes. | {count} flux se sont arrêtés en 30 minutes.",
+          "alert_uses": "Une alerte active utilise ce flux. | Une alerte active utilise l'un de ces flux.",
+          "alert_unknown": "Impossible de vérifier si une alerte utilise ce flux. | Impossible de vérifier si une alerte utilise ces flux."
+        }
       },
       "unfold": {
         "back": "Envoi de données rétabli",
@@ -32091,7 +32172,7 @@
       "what": {
         "coverage": "couverture",
         "suggestions": "suggestions",
-        "incidents": "constats notifiés",
+        "incidents": "incidents",
         "issues": "problèmes",
         "history": "historique"
       },
@@ -32133,12 +32214,12 @@
         "failedDesc": "Une erreur s'est produite lors du chargement. Réessayez dans un instant."
       },
       "incidents": {
-        "deniedTitle": "Vous n'avez pas l'autorisation de consulter les constats notifiés",
-        "deniedDesc": "Les constats notifiés ouvrent des incidents ; pour les consulter, vous devez avoir l'autorisation de lister les incidents de cette organisation. Demandez-la à un administrateur de l'organisation.",
-        "offDesc": "Les constats notifiés s'affichent ici une fois qu'un administrateur a activé cette fonctionnalité pour ce déploiement.",
-        "unavailableTitle": "Les constats notifiés sont temporairement indisponibles",
+        "deniedTitle": "Vous n'avez pas l'autorisation de voir les incidents",
+        "deniedDesc": "Pour les voir, il faut l'autorisation de lister les incidents dans cette organisation. Demandez-la à un administrateur de l'organisation.",
+        "offDesc": "Les incidents d'AutoObserve apparaissent ici après qu'un administrateur a activé cette fonctionnalité pour ce déploiement.",
+        "unavailableTitle": "Les incidents sont temporairement indisponibles",
         "unavailableDesc": "AutoObserve ne répond pas pour le moment. Cela se rétablit généralement en une ou deux minutes.",
-        "failedTitle": "Impossible de charger les constats notifiés",
+        "failedTitle": "Impossible de charger les incidents",
         "failedDesc": "Une erreur s'est produite lors de leur chargement. Réessayez dans un instant."
       },
       "issues": {
@@ -32171,7 +32252,7 @@
       "loaded": "Historique chargé"
     },
     "incidents": {
-      "title": "Constats notifiés",
+      "title": "Incidents",
       "pagingNote": "La notification d'astreinte est désactivée pour cette organisation, donc AutoObserve n'ouvre aucun incident.",
       "sharedFor": "{label} : {reason}",
       "finding": {
@@ -32203,19 +32284,20 @@
         }
       },
       "empty": {
-        "title": "Aucune notification d'astreinte envoyée",
+        "title": "Aucun incident ouvert",
         "desc": "Lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement, l'incident et son analyse s'affichent ici."
       },
       "emptyOff": {
         "title": "Les notifications d'astreinte sont désactivées",
         "desc": "AutoObserve enregistre les constats sur les flux pour cette organisation mais n'ouvre aucun incident. Un administrateur peut activer les notifications d'astreinte."
       },
-      "loading": "Chargement des constats notifiés…",
-      "loaded": "Constats notifiés chargés",
-      "subtitleWho": "Constats ayant ouvert un incident, personnes notifiées et analyse associée.",
+      "loading": "Chargement des incidents…",
+      "loaded": "Incidents chargés",
+      "subtitleWho": "Constats à l'origine d'un incident, destinataires des notifications et analyse de l'incident.",
       "routing": "Configurer le routage d'astreinte",
       "started": "Démarré {when}",
-      "openedLater": "Incident ouvert {gap} plus tard"
+      "openedLater": "Incident ouvert {gap} plus tard",
+      "openCovering": "Ouvrir l'autre incident"
     },
     "issues": {
       "searchPlaceholder": "Rechercher ce qui s'est passé ou un flux",
@@ -32240,7 +32322,15 @@
         "unrouted": "Personne n'a été notifié",
         "failed": "Échec de la notification",
         "pending": "Pas encore confirmé",
-        "budgeted": "Non notifié : limite quotidienne de notifications atteinte"
+        "budgeted": "Non notifié : limite quotidienne de notifications atteinte",
+        "covered": "Déjà notifié",
+        "noSteps": "Non notifié : {team} n'a aucune étape {severity}",
+        "noStepsUnknown": "Non notifié : aucune étape d'astreinte",
+        "raiseAcknowledged": "Élevé à {severity} : déjà acquitté",
+        "raiseAcknowledgedLater": "Élevé à {severity} : acquitté",
+        "raiseSending": "Élevé à {severity} : contact en cours",
+        "raiseSnoozed": "Élevé à {severity} : mis en sourdine",
+        "raiseWaiting": "Élevé à {severity} : personne n'a été contacté"
       },
       "today": "Aujourd'hui",
       "yesterday": "Hier",
@@ -32285,7 +32375,9 @@
     "paging": {
       "title": "Notifications d'astreinte",
       "label": "Notifier l'astreinte lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
-      "description": "Les notifications sont envoyées à l'équipe d'astreinte responsable du service, ou sinon à l'équipe par défaut de l'organisation. Les baisses et hausses du volume d'un flux s'affichent comme des constats sur l'accueil AutoObserve et ne déclenchent jamais de notification.",
+      "description": "Appelle le téléphone (P1 ou P2) lorsque toutes les données s'arrêtent, qu'une organisation devient silencieuse, que 3 flux ou plus s'arrêtent en 30 minutes, qu'une alerte utilise un flux arrêté ou que les erreurs d'un service augmentent fortement.",
+      "descriptionQuiet": "Un ou deux autres flux arrêtés envoient un e-mail (P3). Les notifications P2 pour les flux arrêtés ont une limite quotidienne, et plusieurs organisations qui deviennent silencieuses en même temps ne notifient personne.",
+      "descriptionWho": "La politique d'astreinte de chaque équipe peut modifier la façon dont elle est contactée. Les notifications sont envoyées à l'équipe d'astreinte qui possède le service, sinon à l'équipe par défaut de l'organisation. Les baisses et hausses du volume d'un flux s'affichent comme constats sur l'accueil AutoObserve et ne notifient jamais.",
       "routing": "Routage des astreintes",
       "unavailable": "La notification d'astreinte est désactivée pour ce déploiement.",
       "denied": "{denied} {askAdmin}",
@@ -32442,8 +32534,8 @@
       "s1": "J'examine les données que vous envoyez déjà et j'y trouve les services. Un nouveau service apparaît après ma prochaine vérification ; vous n'avez pas besoin de l'ajouter.",
       "s2Title": "J'apprends ce qui est normal",
       "s2": "J'apprends combien de données chaque flux envoie normalement, à partir de 14 jours de son historique. Tant qu'un flux n'a pas cet historique, j'indique qu'il est encore en apprentissage et je ne le juge pas.",
-      "s3Title": "Je n'envoie une notification que lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
-      "s3": "Lorsqu'un flux cesse d'envoyer des données ou que le taux d'erreur d'un service augmente fortement, j'ouvre un incident et, si les notifications sont activées, j'envoie une notification à l'équipe d'astreinte qui possède le service. Les fortes baisses et hausses du volume d'un flux s'affichent comme des constats et ne déclenchent jamais de notification. Les éléments moins importants attendent le résumé quotidien.",
+      "s3Title": "Je notifie l'astreinte uniquement lorsqu'un flux s'arrête ou que le taux d'erreur d'un service augmente fortement",
+      "s3": "Lorsqu'un flux cesse d'envoyer des données ou que le taux d'erreur d'un service augmente fortement, j'ouvre un incident et, si les notifications sont activées, je notifie l'équipe d'astreinte qui possède le service. Par défaut, une forte hausse des erreurs ou l'arrêt de plusieurs flux déclenche un appel téléphonique, et un ou deux flux arrêtés qu'aucune alerte n'utilise envoient un e-mail. Les baisses et hausses marquées du volume d'un flux s'affichent comme constats et ne notifient jamais. Les éléments moins importants attendent le récapitulatif quotidien.",
       "s4Title": "Je dis ce qui s'est passé",
       "s4": "Chaque incident indique ce qui s'est arrêté ou quel service a vu ses erreurs augmenter, et depuis quand. Avec l'analyse IA activée, il contient aussi la meilleure interprétation de la cause.",
       "s5Title": "Vous décidez de ce qui change",
@@ -35579,7 +35671,34 @@
           "unrouted": "Personne n'a été notifié : aucune équipe d'astreinte n'était responsable de ce service et l'organisation n'avait pas d'équipe par défaut.",
           "failed": "Échec de la notification : le service d'astreinte n'a pas accepté la notification. Ouvrez l'incident pour notifier quelqu'un manuellement.",
           "pending": "Notification d'astreinte : le service d'astreinte n'a pas encore confirmé la notification.",
-          "budgeted": "Aucune notification envoyée : la limite quotidienne de notifications a été atteinte. AutoObserve a ouvert et analysé ce problème sans notifier personne."
+          "budgeted": "Aucune notification envoyée : la limite quotidienne de notifications a été atteinte. AutoObserve a ouvert et analysé ce problème sans notifier personne.",
+          "emailed": "E-mail envoyé à {team}",
+          "notified": "Notification à {team}",
+          "someTeam": "l'équipe d'astreinte",
+          "withReason": "{who} ({severity}) : {reason}",
+          "covered": "{team} avait déjà reçu une notification pour ces arrêts.",
+          "noSteps": "Non notifié : la politique d'astreinte de {team} ne comporte aucune étape pour {severity}.",
+          "noStepsUnknown": "Non notifié : la politique d'astreinte ne comporte aucune étape pour cette sévérité.",
+          "raise": {
+            "sentence": "Élevé à {severity}. {what}",
+            "acknowledged": "{team} avait déjà acquitté, personne n'a donc été recontacté.",
+            "acknowledgedLater": "{team} a acquitté après l'élévation de la sévérité, avant l'envoi de sa notification.",
+            "sending": "Contact en cours avec {team}.",
+            "snoozedPaged": "{team} recevra une notification lorsque la mise en sourdine prendra fin.",
+            "snoozedEmailed": "Un e-mail sera envoyé à {team} lorsque la mise en sourdine prendra fin.",
+            "snoozedNotified": "{team} recevra une notification lorsque la mise en sourdine prendra fin.",
+            "waiting": "Personne n'a été contacté pour la sévérité {severity}."
+          },
+          "reason": {
+            "whole_deployment": "aucune donnée n'arrive d'aucun flux.",
+            "service_errors": "le taux d'erreur a fortement augmenté.",
+            "streams_stopped": "{count} flux s'est arrêté en 30 minutes. | {count} flux se sont arrêtés en 30 minutes.",
+            "org_stopped": "tous les flux de cette organisation se sont arrêtés.",
+            "alert_uses": "une alerte activée utilise ce flux. | une alerte activée utilise l'un de ces flux.",
+            "alert_unknown": "impossible de vérifier si une alerte utilise ce flux. | impossible de vérifier si une alerte utilise ces flux.",
+            "no_alert_uses": "un flux s'est arrêté et aucune alerte ne l'utilise. | {count} flux se sont arrêtés et aucune alerte ne les utilise."
+          },
+          "someTeamStart": "L'équipe d'astreinte"
         },
         "nextRouting": "Configurez le routage d'astreinte pour que le prochain incident notifie quelqu'un.",
         "recoveredAt": "Rétabli à {time}.",
@@ -36571,19 +36690,19 @@
       "failedReason": "Impossible de tester : {reason}"
     },
     "shell": {
-      "aiDescription": "Décrivez-la ; vous vérifiez avant l'enregistrement.",
-      "createWithAi": "Créer avec l'IA",
+      "aiDescription": "Décrivez-le avec vos propres mots, puis vérifiez-le",
+      "createWithAi": "Créer avec @:{'brand.autobot'}",
       "aiPrompt": "Créer une alerte qui se déclenche lorsque",
-      "dialogTitle": "Créer une nouvelle alerte",
-      "libraryDescription": "Alertes prêtes à l'emploi adaptées à vos données",
-      "formName": "Le formulaire",
-      "formDescription": "Construisez-la étape par étape",
+      "dialogTitle": "Nouvelle alerte",
+      "libraryDescription": "Choisissez une alerte prête à l'emploi",
+      "formName": "Créer à partir de zéro",
+      "formDescription": "Choisissez vous-même les données et les conditions",
       "anotherWay": "Commencer autrement",
       "resume": "Reprendre",
       "draftWaiting": "Vous avez une nouvelle alerte non enregistrée.",
       "draftWaitingSince": "Vous avez une nouvelle alerte non enregistrée depuis le {date}.",
       "addSelected": "Ajouter {count} alerte | Ajouter {count} alertes",
-      "library": "Bibliothèque"
+      "library": "Créer depuis la bibliothèque"
     },
     "library": {
       "detailApply": "Appliquer au formulaire",
@@ -36790,13 +36909,13 @@
       "connectionsLabel": "MCP que cette exécution peut utiliser"
     },
     "connectionPicker": {
-      "whatIsMcp": "Un MCP est un ensemble d'outils qui connecte AutoResolve à un système, comme un cluster ou un hôte de code, afin qu'il puisse le lire et y apporter des modifications.",
-      "docs": "Fonctionnement des ensembles d'outils",
-      "addToolset": "Ajouter un ensemble d'outils",
+      "whatIsMcp": "Un MCP est une intégration qui connecte AutoResolve à un système, tel qu'un cluster ou un hébergeur de code, afin qu'il puisse le lire et y apporter des modifications.",
+      "docs": "Comment fonctionnent les intégrations",
+      "addToolset": "Ajouter une intégration",
       "chooseOne": "Choisissez au moins un MCP.",
       "upTo": "Jusqu'à {mcps}",
       "noneYouCanUse": "Aucun MCP que vous pouvez utiliser. Demandez l'accès à un administrateur dans IAM › Rôles.",
-      "noneYet": "Cette organisation n'a pas encore de MCP. Ajoutez-en un d'abord dans Réglages › @:{'brand.autobot'} Toolsets."
+      "noneYet": "Cette organisation n'a encore aucun MCP. Ajoutez-en d'abord un dans Paramètres › Intégrations @:{'brand.autobot'}."
     },
     "runs": {
       "regionNote": "Les exécutions et les AutoResolves enregistrés appartiennent à la région où ils ont été créés.",
@@ -36891,7 +37010,7 @@
         "refusedReason": "Pourquoi le dernier plan a été refusé : {reason}",
         "causeFound": "Cause identifiée par l'agent : {cause}",
         "unreachableNext": "Suivant :",
-        "checkToolsets": "Vérifiez le MCP dans Ensembles d'outils @:{'brand.autobot'}",
+        "checkToolsets": "Vérifiez le MCP dans Intégrations @:{'brand.autobot'}",
         "startNew": "Démarrer une nouvelle exécution"
       },
       "timeline": {
@@ -37817,10 +37936,10 @@
       "plus": "Ajouter au message",
       "connectors": {
         "on": "{count} activé(s)",
-        "empty": "Aucun ensemble d'outils n'est activé pour cette organisation.",
-        "failed": "Impossible de charger les ensembles d'outils.",
-        "add": "Ajouter un ensemble d'outils",
-        "noPermission": "Seul un administrateur peut modifier les ensembles d'outils.",
+        "empty": "Aucune intégration n'est activée pour cette organisation.",
+        "failed": "Impossible de charger les intégrations.",
+        "add": "Ajouter une intégration",
+        "noPermission": "Seul un administrateur peut modifier les intégrations.",
         "toggleFailed": "Impossible de basculer {name}. Réessayez."
       },
       "inert": "Choisissez ci-dessus pour continuer",
@@ -39294,9 +39413,9 @@
       "copyForAgentBusy": "Attendez la fin de la réponse"
     },
     "toolsets": {
-      "add": "Nouvel ensemble d'outils",
+      "add": "Nouvelle intégration",
       "clash": "Collision de noms",
-      "clashTip": "Conflits de noms d'ensembles d'outils, renommez l'ensemble. La mémoire de @:{'brand.autobot'} ne peut pas être mise à jour par l'agent tant que ce n'est pas résolu",
+      "clashTip": "collision de noms d'intégration, renommez l'intégration. La mémoire de @:{'brand.autobot'} ne peut pas être mise à jour depuis l'agent tant que le problème n'est pas résolu",
       "columns": {
         "actions": "Actions",
         "kind": "Type",
@@ -39309,43 +39428,43 @@
       "deleteTitle": "Supprimer {name} ?",
       "deleted": "{name} supprimé",
       "empty": "Ajoutez un serveur MCP ou une compétence que @:{'brand.autobot'} peut utiliser.",
-      "emptyTitle": "Aucun ensemble d'outils pour le moment",
+      "emptyTitle": "Aucune intégration pour le moment",
       "enableFailed": "Impossible de mettre à jour {name}.",
       "form": {
-        "added": "Ensemble d'outils ajouté",
+        "added": "Intégration ajoutée",
         "agentName": "@:{'brand.autobot'} appelle ceci {agent}",
-        "back": "Retour aux ensembles d'outils",
+        "back": "Retour aux intégrations",
         "descriptionHelp": "Indiquez ce qu'il fait et quand l'utiliser.",
         "descriptionLabel": "Ce pour quoi @:{'brand.autobot'} doit utiliser cet outil",
-        "editTitle": "Modifier l'ensemble d'outils",
+        "editTitle": "Modifier l'intégration",
         "enterAgain": "Saisissez à nouveau la valeur",
         "wholeNumber": "Saisissez un nombre entier supérieur à 0",
         "insertTemplate": "Insérer un modèle",
         "kindLocked": "Le type ne peut pas être modifié après la création.",
         "leaveName": "devient {name} dans {org}",
-        "loadFailed": "Impossible de charger cet ensemble d'outils.",
+        "loadFailed": "Cette intégration n'a pas pu être chargée.",
         "maskValue": "Un secret conservé est envoyé sous la forme ***. Saisissez la valeur réelle.",
         "mcpSection": "Serveur MCP",
-        "nameClash": "Un autre ensemble d'outils parvient déjà à @:{'brand.autobot'} sous le nom {agent}",
-        "renameWarning": "Le renommage déplace la mémoire @:{'brand.autobot'} de cet ensemble d'outils vers le nouveau nom. Il faudra peut-être mettre à jour les souvenirs, car les références à l'ancien nom risquent d'être rompues.",
-        "newTitle": "Nouvel ensemble d'outils",
+        "nameClash": "Une autre intégration atteint déjà @:{'brand.autobot'} en tant que {agent}",
+        "renameWarning": "Le renommage déplace la mémoire @:{'brand.autobot'} de cette intégration vers le nouveau nom. Les mémoires devront peut-être être mises à jour, car toute référence à l'ancien nom pourrait être cassée.",
+        "newTitle": "Nouvelle intégration",
         "reenterDestination": "Saisissez à nouveau chaque secret avant d'enregistrer une URL modifiée.",
         "reenterRefused": "Le serveur a supprimé les secrets enregistrés pour cette modification. Saisissez à nouveau chaque secret, puis enregistrez.",
         "reenterSecret": "Les secrets enregistrés ne peuvent pas être conservés à côté d'un secret nouveau ou remplacé. Saisissez à nouveau chaque secret avant d'enregistrer.",
         "retypeNotice": "Cette version du serveur exige de saisir à nouveau chaque secret lors de l'enregistrement.",
-        "saveFailed": "L'ensemble d'outils n'a pas pu être enregistré.",
+        "saveFailed": "L'intégration n'a pas pu être enregistrée.",
         "skillTemplate": "## Quand l'utiliser\n\n## Étapes\n\n## Exemples\n",
-        "updated": "Ensemble d'outils mis à jour",
-        "viewTitle": "Voir l'ensemble d'outils"
+        "updated": "Intégration mise à jour",
+        "viewTitle": "Voir l'intégration"
       },
-      "healthUnsupported": "Le statut, la dernière utilisation et l'activation par ensemble d'outils nécessitent une version plus récente du serveur.",
+      "healthUnsupported": "Le statut, la dernière utilisation et l'activation par intégration nécessitent une version plus récente du serveur.",
       "kinds": {
         "generic": "Générique",
         "mcp": "Serveur MCP",
         "skill": "Compétence"
       },
-      "loadFailed": "Les ensembles d'outils n'ont pas pu être chargés.",
-      "search": "Rechercher des ensembles d'outils",
+      "loadFailed": "Les intégrations n'ont pas pu être chargées.",
+      "search": "Rechercher des intégrations",
       "secret": {
         "hide": "Masquer la valeur",
         "keep": "Conserver la valeur actuelle",
@@ -39378,7 +39497,7 @@
       "testPassed": "Test réussi pour {name} en {ms} ms",
       "testUnsupported": "le test nécessite une version plus récente du serveur",
       "testing": "Test en cours",
-      "viewOnly": "Lecture seule. La modification nécessite l'autorisation Ensembles d'outils."
+      "viewOnly": "Lecture seule. La modification nécessite l'autorisation Intégrations."
     },
     "transcript": {
       "answerName": "{agent}, réponse à {prompt}",
@@ -39807,7 +39926,7 @@
     "colReason": "Raison",
     "none": "—",
     "noMemories": "Aucune mémoire pour l'instant",
-    "noMemoriesHint": "La mémoire de l'organisation et la mémoire de chaque ensemble d'outils MCP apparaissent ici.",
+    "noMemoriesHint": "La mémoire de l'organisation et la mémoire de chaque intégration MCP apparaissent ici.",
     "noPendingHint": "Les modifications proposées par l'IA apparaissent ici pour révision.",
     "noHistory": "Aucun historique pour l'instant",
     "noHistoryHint": "Les modifications enregistrées et proposées pour cette mémoire apparaissent ici.",
@@ -39838,7 +39957,7 @@
       "auto": "L'IA enregistre les modifications immédiatement, sans approbation.",
       "off": "L'IA ne peut pas modifier cette mémoire."
     },
-    "notesHint": "L’IA lit la mémoire de l’organisation et celle de chaque ensemble d’outils à chaque conversation, même lorsqu’elle n’utilise pas cet ensemble d’outils.",
+    "notesHint": "L'IA lit la mémoire de l'organisation et la mémoire de chaque intégration dans chaque conversation, même lorsqu'elle n'utilise pas cette intégration.",
     "about": "À propos de la mémoire",
     "authorAgent": "Agent IA"
   },

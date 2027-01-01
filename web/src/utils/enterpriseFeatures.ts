@@ -428,6 +428,22 @@ export function checkFeatureAccess(key: FeatureKey, context: FeatureGateContext)
   return { allowed: false, visible: true, message: lockedMessage(key), ctaRelevant: true };
 }
 
+/** Whether a runtime-flagged, licensed nav entry shows and how it locks; one rule for the rail and the tabs. */
+export function gatedEntryState(
+  key: FeatureKey,
+  zoConfig: { rbac_enabled?: boolean; features?: FeatureStates } | null | undefined,
+  enabledByRuntimeFlag: boolean,
+) {
+  const access = checkFeatureAccess(key, buildFeatureGateContext(zoConfig));
+  // The license map applies once the edition allows the feature; a locked license also turns its runtime flag off.
+  const license = access.allowed ? featureState(zoConfig?.features, key) : "enabled";
+  const locked = !access.allowed;
+  const licenseLocked = license === "locked";
+  const visible =
+    access.visible && license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
+  return { visible, locked, licenseLocked, lockedMessage: access.message };
+}
+
 /** The locked-screen text for `key`, for a page a runtime check (not the build flags) locked. */
 export function lockedMessage(key: FeatureKey): I18nText {
   const gate = FEATURE_GATES[key];

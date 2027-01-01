@@ -392,6 +392,27 @@ export function baseNameOf(metricName: string): string {
 }
 
 /**
+ * The suffix of a stream that holds part of a histogram or summary, whose
+ * metadata is the whole family's; "" for a metric that merely ends in one.
+ */
+export function familyMemberSuffixOf(
+  streamName: string,
+  meta: { metric_family_name?: string } | undefined,
+): string {
+  const family = meta?.metric_family_name;
+  if (!family) return "";
+  return ["_bucket", "_count", "_sum"].find((s) => streamName === family + s) ?? "";
+}
+
+/** Whether a stream's values count observations, which its family's unit and help do not describe. */
+export function countsObservations(
+  streamName: string,
+  meta: { metric_family_name?: string } | undefined,
+): boolean {
+  return ["_bucket", "_count"].includes(familyMemberSuffixOf(streamName, meta));
+}
+
+/**
  * `gaugehistogram` / `exponentialhistogram` are the only types whose presence
  * on *either* the member or the family changes the dispatch, so they win over a
  * generic type from the other source.
@@ -410,9 +431,9 @@ function pickTypeEvidence(ownType: string, familyType: string): string {
 /**
  * Resolves a stream to a card kind.
  *
- * Family suffixes dispatch on the *name*, not the declared type: OpenObserve
- * writes real metadata only to the base family stream, and its fallback coerces
- * `_bucket`/`_sum`/`_count` streams to `counter` (src/service/stream.rs:198).
+ * Family suffixes dispatch on the *name*, not the declared type: `_bucket`/
+ * `_sum`/`_count` streams carry their family's type, or a coerced `counter` when
+ * they have no metadata (`stream_res` in src/stream/src/lib.rs).
  * Routing `X_sum` by that coerced type would yield `sum(rate(X_sum))` instead of
  * the mean pair. Declared type is decisive only for bare names.
  *

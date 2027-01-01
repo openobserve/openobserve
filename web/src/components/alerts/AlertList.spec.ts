@@ -5170,7 +5170,7 @@ describe("AlertList - first run and the alert library", () => {
     wrapper.unmount();
   });
 
-  it("offers Create with AI in the empty state only where the assistant is on", async () => {
+  it("offers the assistant in the empty state only where the assistant is on", async () => {
     const ai = '[data-test="alert-list-empty-create-with-ai"]';
     const off = await mountEmpty();
     expect(off.find(ai).exists()).toBe(false);
