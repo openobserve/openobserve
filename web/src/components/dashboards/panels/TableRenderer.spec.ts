@@ -330,6 +330,13 @@ describe("TableRenderer", () => {
       expect(table.props("wrap")).toBe(true);
     });
 
+    it("remounts the table when Wrap is switched, so no row keeps the height it had while wrapped", async () => {
+      wrapper = createWrapper({ wrapCells: true });
+      const wrapped = wrapper.findComponent({ name: "OTable" }).element;
+      await wrapper.setProps({ wrapCells: false });
+      expect(wrapper.findComponent({ name: "OTable" }).element).not.toBe(wrapped);
+    });
+
     it("should disable virtualScroll on OTable when pagination is enabled", () => {
       // Only `pageSize` rows reach the DOM, so there is nothing to virtualize.
       wrapper = createWrapper({ showPagination: true });
@@ -575,11 +582,17 @@ describe("TableRenderer", () => {
         c.field === "timestamp" ? { ...c, label: header } : c,
       );
       data.rows = data.rows.map((r) => ({ ...r, timestamp: "dev" }));
-      wrapper = createWrapper({ data });
-      const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
-      const size = columns.find((c) => c.id === "timestamp").size as number;
+      const sizeOf = (expandableRows: boolean) => {
+        wrapper = createWrapper({ data, expandableRows });
+        const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
+        const size = columns.find((c) => c.id === "timestamp").size as number;
+        wrapper.unmount();
+        return size;
+      };
       // The test canvas measures one pixel per character; 36 is the header padding, gap and sort icon.
-      expect(size).toBe(header.length + 36);
+      expect(sizeOf(true)).toBe(header.length + 36);
+      // Without an expand column the first header starts at the table's edge inset, 6 more than its padding.
+      expect(sizeOf(false)).toBe(header.length + 42);
     });
 
     describe("in a narrow panel", () => {
@@ -620,6 +633,16 @@ describe("TableRenderer", () => {
 
       it("keeps every pinned column when the panel has room for them", async () => {
         expect(await pinnedIds(1200)).toEqual(["timestamp", "level"]);
+      });
+
+      it("unpins a column whose full content is wider than the panel, though its pinned size is capped", async () => {
+        width = 450;
+        const data = withPinned("level");
+        data.rows = data.rows.map((r) => ({ ...r, level: "x".repeat(500) }));
+        wrapper = createWrapper({ data });
+        await flushPromises();
+        const columns = wrapper.findComponent({ name: "OTable" }).props("columns") as any[];
+        expect(columns.filter((c) => c.pinned === "left")).toEqual([]);
       });
 
       it("sizes the detail view to the visible width", async () => {

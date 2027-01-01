@@ -292,10 +292,13 @@ interface SortColumn {
 const PINNED_WIDTH_MIN = 60;
 const PINNED_WIDTH_MAX = 320;
 const CELL_PADDING = 24;
+const HEADER_PADDING = 16;
 // Header cell: px-2 padding, a gap-1 and the size-4 sort icon beside the label.
-const HEADER_CHROME = 16 + 4 + 16;
+const HEADER_CHROME = HEADER_PADDING + 4 + 16;
 // The expand column (w-6) is sticky too once a column is pinned.
 const EXPAND_COLUMN_WIDTH = 24;
+// With no expand column the first cell is inset by OTable's --spacing-table-edge instead of its own padding.
+const TABLE_EDGE_INSET = 14;
 
 // 53-bit string hash (cyrb53): a short key per row instead of keeping every row's JSON alive.
 const contentHash = (text: string): string => {
@@ -311,8 +314,8 @@ const contentHash = (text: string): string => {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 };
 
-// A pinned column needs a fixed size for the sticky offsets after it, so it is sized to its longest value or its header.
-const pinnedColumnWidth = (col: TableColumn, rows: TableRow[]): number => {
+// A column's content width: its longest value or its header, whichever is wider.
+const naturalColumnWidth = (col: TableColumn, rows: TableRow[], atEdge = false): number => {
   const field = col.field ?? col.name ?? "";
   let longest = "";
   for (const row of rows) {
@@ -320,13 +323,17 @@ const pinnedColumnWidth = (col: TableColumn, rows: TableRow[]): number => {
     const text = value == null ? "" : String(value);
     if (text.length > longest.length) longest = text;
   }
+  const valueInset = atEdge ? TABLE_EDGE_INSET - CELL_PADDING / 2 : 0;
+  const headerInset = atEdge ? TABLE_EDGE_INSET - HEADER_PADDING / 2 : 0;
   // eslint-disable-next-line local/no-hardcoded-px -- canvas text measurement takes a CSS px font size
-  const valueWidth = calculateWidthText(longest, "13px") + CELL_PADDING;
+  const valueWidth = calculateWidthText(longest, "13px") + CELL_PADDING + valueInset;
   const header = String(col.label ?? col.header ?? field);
   // eslint-disable-next-line local/no-hardcoded-px -- canvas text measurement takes a CSS px font size
-  const headerWidth = calculateWidthText(header, "12px", "500") + HEADER_CHROME;
-  return Math.min(PINNED_WIDTH_MAX, Math.max(PINNED_WIDTH_MIN, valueWidth, headerWidth));
+  const headerWidth = calculateWidthText(header, "12px", "500") + HEADER_CHROME + headerInset;
+  return Math.max(PINNED_WIDTH_MIN, valueWidth, headerWidth);
 };
+// A pinned column needs a fixed size for the sticky offsets after it; a very long one is capped.
+const pinnedColumnWidth = (natural: number): number => Math.min(PINNED_WIDTH_MAX, natural);
 
 export default defineComponent({
   name: "TableRenderer",
@@ -446,14 +453,17 @@ export default defineComponent({
     );
 
     // OTable reads rowKey once at creation, so the expansion toggle re-keys the table too.
-    const tableKey = computed(() => `${paginationMode.value}-${rowsExpandable.value}`);
+    // Wrap re-keys it as well: rows measured while wrapped would keep their heights once it is off.
+    const tableKey = computed(
+      () => `${paginationMode.value}-${rowsExpandable.value}-${props.wrapCells}`,
+    );
 
     // Dashboard rows carry no id; a dimension key survives sorts and value refreshes.
     const rowContentKey = (row: TableRow): string => {
       const fields = props.rowKeyFields;
       return contentHash(JSON.stringify(fields.length ? fields.map((field) => row[field]) : row));
     };
-    // Rows sharing a dimension key add their whole content, so a newer record with the same key cannot take over an open row.
+    // Only raw records share a dimension key; their content then tells them apart, so a newer record cannot take over an open row.
     const expansionRowIds = computed(() => {
       const ids = new WeakMap<object, string>();
       if (!rowsExpandable.value) return ids;
@@ -508,21 +518,36 @@ export default defineComponent({
       const columns = tableColumns.value as TableColumn[];
       const pinned = columns.filter((c) => c.pinned === "left");
       const rows = (props.data?.rows as TableRow[] | undefined) ?? [];
-      const widths = new Map(pinned.map((col) => [col, col.size ?? pinnedColumnWidth(col, rows)]));
+      const natural = new Map(
+        pinned.map((col, i) => [
+          col,
+          col.size ?? naturalColumnWidth(col, rows, i === 0 && !rowsExpandable.value),
+        ]),
+      );
+      const widths = new Map(
+        pinned.map((col) => [col, col.size ?? pinnedColumnWidth(natural.get(col) ?? 0)]),
+      );
       const others = pinned.length ? columns.filter((c) => c.pinned !== "left") : [];
-      const otherWidths = others.map((col) => pinnedColumnWidth(col, rows));
-      return { pinned, widths, narrowestOther: otherWidths.length ? Math.min(...otherWidths) : 0 };
+      const otherWidths = others.map((col) => pinnedColumnWidth(naturalColumnWidth(col, rows)));
+      return {
+        pinned,
+        natural,
+        widths,
+        narrowestOther: otherWidths.length ? Math.min(...otherWidths) : 0,
+      };
     });
 
     // Columns pin left to right while the rest of the panel can still show one unpinned column whole.
+    // The last pinned column is drawn at its full content width, so that width is what must fit.
     const pinnedLayout = computed(() => {
-      const { pinned, widths, narrowestOther } = pinnedMeasures.value;
+      const { pinned, natural, widths, narrowestOther } = pinnedMeasures.value;
       let kept = pinned;
       if (pinned.length && visibleWidth.value > 0) {
         let used = rowsExpandable.value ? EXPAND_COLUMN_WIDTH : 0;
         const fits = pinned.findIndex((col) => {
+          const overflows = used + (natural.get(col) ?? 0) + narrowestOther > visibleWidth.value;
           used += widths.get(col) ?? 0;
-          return used + narrowestOther > visibleWidth.value;
+          return overflows;
         });
         if (fits !== -1) kept = pinned.slice(0, fits);
       }
