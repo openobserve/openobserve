@@ -12957,6 +12957,7 @@
           "nextSteps": {
             "title": "Next steps",
             "runbookFor": "Runbook for {alert}",
+            "runbookCount": "{count} runbook | {count} runbooks",
             "openRunbook": "Open runbook",
             "copyRunbook": "Copy the runbook link for {alert}",
             "runbookCopied": "Runbook link copied",

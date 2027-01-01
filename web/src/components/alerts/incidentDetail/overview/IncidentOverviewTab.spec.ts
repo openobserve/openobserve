@@ -256,6 +256,19 @@ describe("Next steps", () => {
     expect(part("incident-step-detail").text()).toBe("kubectl undo");
   });
 
+  it("folds several runbooks into one row that opens them", async () => {
+    const alerts = ["oom", "disk"].map((name) => ({
+      id: name,
+      name,
+      runbook_url: `https://wiki.example.com/${name}`,
+    }));
+    await show({ alerts });
+    expect(part("incident-runbooks").text()).toBe("2 runbooks");
+    await part("rca-fold-row-toggle").trigger("click");
+    expect(part("incident-runbooks").text()).toContain("wiki.example.com/oom");
+    expect(part("incident-runbooks").text()).toContain("wiki.example.com/disk");
+  });
+
   it("links to the alert when it has no runbook, and says when suggestions come", async () => {
     await show({}, { analysis: analysisOf(rcaSummary({ state: "running" })) });
     expect(linkTo("incident-runbooks-add")).toMatchObject({ params: { alert_id: "a" } });

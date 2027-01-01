@@ -16,10 +16,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- One row per alert that has a runbook link; the incident has no runbooks of its own. -->
 <template>
-  <ul v-if="runbooks.length" class="flex flex-col gap-2" data-test="incident-runbooks">
-    <li v-for="runbook in runbooks" :key="runbook.url">
-      <IncidentRunbookRow :runbook="runbook" />
-    </li>
+  <div v-if="runbooks.length === 1" data-test="incident-runbooks">
+    <IncidentRunbookRow :runbook="runbooks[0]" />
+  </div>
+  <ul
+    v-else-if="runbooks.length"
+    class="rounded-default border-border-default border"
+    data-test="incident-runbooks"
+  >
+    <RcaFoldRow v-model:open="open">
+      <template #lead>
+        <OIcon name="menu-book" size="sm" class="text-icon-chip-success-text shrink-0" />
+      </template>
+      {{
+        t(
+          "alerts.incidents.v8.overview.nextSteps.runbookCount",
+          { count: runbooks.length },
+          runbooks.length,
+        )
+      }}
+      <template #body>
+        <IncidentRunbookRow
+          v-for="runbook in runbooks"
+          :key="runbook.url"
+          class="first:mt-2"
+          :runbook="runbook"
+        />
+      </template>
+    </RcaFoldRow>
   </ul>
   <p
     v-else-if="alerts.length"
@@ -38,7 +62,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import RcaFoldRow from "@/components/alerts/rca/RcaFoldRow.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IncidentAlertDefinition } from "@/services/incidents";
 import { useI18nTyped } from "@/types/i18n";
 import { alertRoute } from "./alertDefinitions";
@@ -50,5 +76,6 @@ const props = defineProps<{ orgId: string; alerts: IncidentAlertDefinition[] }>(
 const { t } = useI18nTyped();
 
 const runbooks = computed(() => incidentRunbooks(props.alerts));
+const open = ref(false);
 const first = computed(() => props.alerts.find((alert) => !!alert.id));
 </script>
