@@ -24,6 +24,7 @@ vi.mock("@/stores", async () => {
   return { default: store };
 });
 import router from "@/test/unit/helpers/router";
+import { b64DecodeUnicode, b64EncodeUnicode } from "@/utils/zincutils";
 import { getFieldsFromQuery } from "@/utils/query/sqlUtils";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
@@ -1598,6 +1599,16 @@ describe("Logs Index", async () => {
           expect(query()).toBe(TYPED);
           await wrapper.vm.onBuildQueryGenerated(GENERATED);
           expect(query()).toBe(TYPED);
+        });
+
+        it("puts the typed SQL back in the URL too, so a reload keeps it", async () => {
+          const urlQuery = () =>
+            b64DecodeUnicode(String(router.currentRoute.value.query.query ?? ""));
+          await router.replace({ name: "logs", query: { query: b64EncodeUnicode(GENERATED) } });
+          await open();
+          await leave();
+          expect(urlQuery()).toBe(TYPED);
+          await router.replace({ name: "logs", query: {} });
         });
 
         it("keeps the chart's SQL when the chart was edited", async () => {

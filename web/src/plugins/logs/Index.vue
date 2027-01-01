@@ -3683,6 +3683,8 @@ export default defineComponent({
         if (typed.state === "generated" && searchObj.data.query === typed.generated) {
           searchObj.data.query = typed.query;
           searchObj.data.editorValue = typed.query;
+          // The chart's run left its SQL in the URL, which a reload would bring back.
+          void updateUrlQueryParams(null, null, "replace");
         }
       },
     );
