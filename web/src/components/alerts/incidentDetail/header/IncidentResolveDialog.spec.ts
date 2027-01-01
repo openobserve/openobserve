@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { afterEach, describe, expect, it } from "vitest";
+import { vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import OnCallResolveCauseForm from "@/components/oncall/OnCallResolveCauseForm.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -65,6 +66,13 @@ describe("IncidentResolveDialog", () => {
     await write("   ");
     await confirm();
     expect(wrapper.emitted("resolve")).toEqual([[{ cause: "genuine_defect" }]]);
+  });
+
+  it("marks the cause as required and starts on it", async () => {
+    await openDialog();
+    expect(wrapper.findComponent(OSelect).props("required")).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("combobox"));
+    expect(wrapper.findComponent(OSelect).element.contains(document.activeElement)).toBe(true);
   });
 
   it("says what saving the cause does here, and pages keep their own words", async () => {

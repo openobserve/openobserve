@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :model-value="cause"
     :options="causeOptions"
     :label="t('oncall.resolveCause')"
+    required
     clearable
     :placeholder="t('oncall.resolveCausePlaceholder')"
     :data-test="`${dataTestPrefix}-cause`"
@@ -34,14 +35,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
   </OSelect>
 
-  <OTextarea
-    :model-value="note"
-    :label="t('oncall.resolveCauseNote')"
-    :placeholder="t('oncall.resolveCauseNotePlaceholder')"
-    :rows="2"
-    :data-test="`${dataTestPrefix}-cause-note`"
-    @update:model-value="(v) => emit('update:note', String(v ?? ''))"
-  />
+  <!-- A dialog focuses its first text field, which would skip the required cause. -->
+  <div data-no-autofocus>
+    <OTextarea
+      :model-value="note"
+      :label="t('oncall.resolveCauseNote')"
+      :placeholder="t('oncall.resolveCauseNotePlaceholder')"
+      :rows="2"
+      :data-test="`${dataTestPrefix}-cause-note`"
+      @update:model-value="(v) => emit('update:note', String(v ?? ''))"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
