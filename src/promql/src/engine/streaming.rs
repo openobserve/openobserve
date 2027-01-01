@@ -37,7 +37,6 @@ use crate::{
         plan::{LabelColumns, StreamingSelector, execute_partitioned, series_label_columns},
     },
     streaming_eval,
-    utils::storage_selector,
 };
 
 /// What scanning a selector takes: the normalized selector, its offset and label set, the
@@ -355,9 +354,8 @@ impl Engine {
             return Ok(None);
         }
         let label_selector = self.selector_labels();
-        let physical_selector = storage_selector(selector.clone());
         let ctxs = self
-            .create_selector_contexts(&physical_selector, (start, end), &label_selector, true)
+            .create_selector_contexts(&selector, (start, end), &label_selector, true)
             .await?;
         let scan_matchers = match ctxs.as_slice() {
             [
@@ -366,7 +364,7 @@ impl Engine {
                     ..
                 },
             ] => Matchers::empty(),
-            _ => physical_selector.matchers,
+            _ => selector.matchers.clone(),
         };
         Ok(Some(SelectorScan {
             selector,

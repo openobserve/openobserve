@@ -17,7 +17,7 @@
 
 use std::sync::Arc;
 
-use config::meta::promql::{metric_label_logical_name, value::Label};
+use config::meta::promql::value::Label;
 use datafusion::arrow::{
     array::{Array, StringArray, StringViewArray},
     datatypes::DataType,
@@ -42,12 +42,6 @@ pub(crate) struct LabelInterner {
 
 impl LabelInterner {
     pub(crate) fn new(name: String) -> Self {
-        let logical_name = metric_label_logical_name(&name);
-        let name = if logical_name == name {
-            name
-        } else {
-            logical_name.to_string()
-        };
         Self {
             name,
             values: Some(HashMap::new()),

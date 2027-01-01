@@ -16,9 +16,9 @@
 //! Vector/matrix selector evaluation and data loading. Reads `ctx`,
 //! `label_selector`, and `skip_labels`; writes `result_type`.
 
-use std::{borrow::Cow, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
-use config::meta::promql::{NAME_LABEL, is_stale_marker, metric_label_storage_name, value::*};
+use config::meta::promql::{NAME_LABEL, is_stale_marker, value::*};
 use datafusion::error::{DataFusionError, Result};
 use futures::future::try_join_all;
 use hashbrown::HashMap;
@@ -35,7 +35,7 @@ use crate::{
     ast::rewrite::remove_filter_all,
     functions, micros,
     series_loader::{LoadedMetrics, PartitionedMetrics, selector_load_data_from_datafusion},
-    utils::{exemplars_stream_for, metric_name, offset_micros, storage_selector},
+    utils::{exemplars_stream_for, metric_name, offset_micros},
 };
 
 pub(super) type SelectorContexts = Vec<ScanContext>;
@@ -87,9 +87,6 @@ impl Engine {
         let mut labels = self.label_selector.clone();
         labels.extend(self.ctx.label_selector.iter().cloned());
         labels
-            .into_iter()
-            .map(|name| metric_label_storage_name(Cow::Owned(name)).into_owned())
-            .collect()
     }
 
     pub(super) async fn create_selector_contexts(
@@ -374,17 +371,22 @@ impl Engine {
 
         let label_selector = self.selector_labels();
 
-        // Map physical columns locally, after forwarding the logical selector to a peer.
-        let mut selector = storage_selector(selector.clone());
-        if self.ctx.query_ctx.query_exemplars {
-            selector.name =
-                Some(exemplars_stream_for(&self.ctx.query_ctx.org_id, table_name).await);
-        }
+        // an exemplar query reads the exemplar stream; mapped after the super-cluster forward
+        // above, so a peer maps the metric name once itself
+        let exemplar_selector;
+        let selector = if self.ctx.query_ctx.query_exemplars {
+            let mut mapped = selector.clone();
+            mapped.name = Some(exemplars_stream_for(&self.ctx.query_ctx.org_id, table_name).await);
+            exemplar_selector = mapped;
+            &exemplar_selector
+        } else {
+            selector
+        };
 
         let ctxs = match ctxs {
             Some(ctxs) => ctxs,
             None => {
-                self.create_selector_contexts(&selector, (start, end), &label_selector, false)
+                self.create_selector_contexts(selector, (start, end), &label_selector, false)
                     .await?
             }
         };

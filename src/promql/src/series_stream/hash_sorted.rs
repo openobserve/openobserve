@@ -21,7 +21,7 @@ use std::{hash::Hasher, sync::Arc};
 use config::{
     TIMESTAMP_COL_NAME,
     meta::promql::{
-        HASH_LABEL, VALUE_LABEL, metric_label_logical_name,
+        HASH_LABEL, VALUE_LABEL,
         value::{Labels, Sample},
     },
     utils::hash::gxhash,
@@ -102,7 +102,7 @@ impl SeriesStream for HashSortedSeriesStream {
         let mut hasher = gxhash::new_hasher();
         for (values, name) in label_columns(&batch.group).zip(self.cols.group.iter()) {
             if !values.is_null(row) {
-                hasher.write(metric_label_logical_name(name).as_bytes());
+                hasher.write(name.as_bytes());
                 hasher.write(values.value(row).as_bytes());
             }
         }

@@ -31,7 +31,7 @@ use config::{
         stream::{StreamParams, StreamPartition, StreamType},
     },
     utils::{
-        flatten::{self, format_label_name, format_label_name_cow},
+        flatten::{self, format_label_name_cow},
         json,
         schema::format_stream_name,
     },
@@ -1388,7 +1388,7 @@ fn insert_attributes(rec: &mut json::Value, attributes: &[KeyValue]) {
     for attr in attributes {
         // `rec[name]` would copy the already-owned formatted name once more
         map.insert(
-            metric_label_storage_name(Cow::Owned(format_label_name(&attr.key))).into_owned(),
+            metric_label_storage_name(format_label_name_cow(&attr.key)).into_owned(),
             get_val(&attr.value.as_ref()),
         );
     }

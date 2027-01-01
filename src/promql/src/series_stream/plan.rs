@@ -16,7 +16,7 @@
 //! Planning over a selector's hash-sorted table: the label columns to project, and one set of
 //! hash-ordered input streams per partition for the hash-sorted stream to consume.
 
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 use config::{
     TIMESTAMP_COL_NAME,
@@ -24,8 +24,7 @@ use config::{
         plan::generate_plan_string,
         promql::{
             BUCKET_LABEL, HASH_LABEL, MetricsBlockScan, NAME_LABEL, VALUE_LABEL,
-            is_metrics_hash_excluded_label, metric_label_logical_name, metric_label_storage_name,
-            value::EvalContext,
+            is_metrics_hash_excluded_label, value::EvalContext,
         },
     },
 };
@@ -215,17 +214,16 @@ pub(crate) fn group_label_columns(
     };
     let mut cols: Vec<String> = include
         .iter()
-        .map(|name| metric_label_storage_name(Cow::Borrowed(name)))
         .filter(|name| {
-            let name = name.as_ref();
+            let name = name.as_str();
             !is_metrics_hash_excluded_label(name)
                 // range functions strip the metric name before aggregation
                 && (name != NAME_LABEL || keeps_metric_name(func_name))
                 && schema.field_with_name(name).is_ok()
         })
-        .map(Cow::into_owned)
+        .cloned()
         .collect();
-    cols.sort_by(|a, b| metric_label_logical_name(a).cmp(metric_label_logical_name(b)));
+    cols.sort();
     cols.dedup();
     Some(cols)
 }
@@ -251,7 +249,7 @@ pub(crate) fn series_label_columns(
                 && (name != NAME_LABEL || keeps_metric_name(func_name))
         })
         .collect();
-    cols.sort_by(|a, b| metric_label_logical_name(a).cmp(metric_label_logical_name(b)));
+    cols.sort();
     cols
 }
 

@@ -81,7 +81,8 @@ pub const NAME_LABEL: &str = "__name__";
 pub const TYPE_LABEL: &str = "__type__";
 pub const HASH_LABEL: &str = "__hash__";
 pub const VALUE_LABEL: &str = "value";
-pub const VALUE_LABEL_ALIAS: &str = "__value__";
+/// Where a label named `value` is stored, named the way Prometheus renames a conflicting label.
+pub const EXPORTED_VALUE_LABEL: &str = "exported_value";
 pub const BUCKET_LABEL: &str = "le";
 pub const QUANTILE_LABEL: &str = "quantile";
 pub const METADATA_LABEL: &str = "prom_metadata"; // for schema metadata key
@@ -118,18 +119,10 @@ pub const METRICS_HASH_EXCLUDED_LABELS: &[&str] = &[
 /// Hashed labels a metric cannot lose: its name, and the ones a distribution's series hang on.
 pub const METRICS_STRUCTURAL_LABELS: &[&str] = &[NAME_LABEL, BUCKET_LABEL, QUANTILE_LABEL];
 
-/// Keep the sample column separate from a label named `value`.
+/// The column a label is stored in: the `value` column holds the sample, never a label.
 pub fn metric_label_storage_name(name: Cow<'_, str>) -> Cow<'_, str> {
     if name == VALUE_LABEL {
-        Cow::Borrowed(VALUE_LABEL_ALIAS)
-    } else {
-        name
-    }
-}
-
-pub fn metric_label_logical_name(name: &str) -> &str {
-    if name == VALUE_LABEL_ALIAS {
-        VALUE_LABEL
+        Cow::Borrowed(EXPORTED_VALUE_LABEL)
     } else {
         name
     }
@@ -570,25 +563,6 @@ mod tests {
     use expect_test::expect;
 
     use super::*;
-
-    #[test]
-    fn value_label_mapping_round_trips() {
-        for (logical, physical) in [
-            ("value", "__value__"),
-            ("___value__", "___value__"),
-            ("____value__", "____value__"),
-            ("instance", "instance"),
-            ("value__", "value__"),
-            ("__name__", "__name__"),
-        ] {
-            assert_eq!(metric_label_storage_name(Cow::Borrowed(logical)), physical);
-            assert_eq!(metric_label_logical_name(physical), logical);
-        }
-        assert_eq!(
-            metric_label_storage_name(Cow::Borrowed(VALUE_LABEL_ALIAS)),
-            VALUE_LABEL_ALIAS
-        );
-    }
 
     #[test]
     fn test_histogram_family_is_named_by_its_bucket_stream_only() {
