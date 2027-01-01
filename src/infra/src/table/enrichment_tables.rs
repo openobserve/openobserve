@@ -78,7 +78,7 @@ impl EnrichmentTableRecord {
     }
 }
 
-/// The rows of a table's stored batches, and the ids of exactly the batches they came from.
+/// The rows of a table's stored batches, and the ids and time range of exactly those batches.
 #[derive(Debug, Default)]
 pub struct EnrichmentTableData {
     pub rows: Vec<serde_json::Value>,
@@ -367,16 +367,16 @@ pub async fn get_data_by_org_and_name(
 
     let mut data = EnrichmentTableData::default();
     for record in records {
-        if data.min_ts == 0 || record.created_at < data.min_ts {
-            data.min_ts = record.created_at;
-        }
-        if data.max_ts == 0 || record.created_at > data.max_ts {
-            data.max_ts = record.created_at;
-        }
         match serde_json::from_slice::<serde_json::Value>(&record.data) {
             Ok(serde_json::Value::Array(items)) => {
                 data.rows.extend(items);
                 data.ids.push(record.id);
+                if data.min_ts == 0 || record.created_at < data.min_ts {
+                    data.min_ts = record.created_at;
+                }
+                if data.max_ts == 0 || record.created_at > data.max_ts {
+                    data.max_ts = record.created_at;
+                }
             }
             Ok(value) => log::error!("Invalid enrichment data: {value}"),
             Err(err) => log::error!("Failed to parse enrichment data: {err}"),

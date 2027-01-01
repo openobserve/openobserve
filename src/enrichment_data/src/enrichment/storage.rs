@@ -167,10 +167,10 @@ pub mod remote {
 
     use chrono::{Datelike, Timelike};
     use config::{
-        meta::stream::{FileMeta, StreamType},
+        meta::stream::{FileListDeleted, FileMeta, StreamType},
         utils::{
             json::estimate_json_bytes, parquet::write_recordbatch_to_parquet,
-            record_batch_ext::convert_json_to_record_batch,
+            record_batch_ext::convert_json_to_record_batch, time::now_micros,
         },
     };
     use infra::{
@@ -391,7 +391,14 @@ pub mod remote {
         // A replace, a table delete or another merge took some of them, so this file must not stay:
         // it would bring rows back or hold them twice.
         if !infra::table::enrichment_tables::delete_all_by_ids(&ids).await? {
-            infra::file_list::delete_parquet_file(&account, &key, false).await?;
+            db::file_list::set(&account, &key, None, true).await?;
+            // Queued, because a lookup that already listed the file can still be reading it.
+            let file = FileListDeleted {
+                account,
+                file: key,
+                ..Default::default()
+            };
+            infra::file_list::batch_add_deleted(org_id, now_micros(), &[file]).await?;
         }
         Ok(())
     }
@@ -667,7 +674,7 @@ mod tests {
     };
     use config::meta::{
         cluster::{Node, NodeStatus},
-        stream::{PartitionTimeLevel, StreamType},
+        stream::{FileKey, PartitionTimeLevel, StreamType},
     };
     use infra::table::enrichment_tables::EnrichmentTableData;
     use serde_json::json;
@@ -1425,7 +1432,12 @@ mod tests {
             .iter()
             .map(|row| row["city"].as_str().unwrap().to_string())
             .collect();
-        let files = infra::file_list::query(
+        let files = files_of(org, table).await;
+        (cities, files.iter().map(|f| f.meta.records).collect())
+    }
+
+    async fn files_of(org: &str, table: &str) -> Vec<FileKey> {
+        infra::file_list::query(
             org,
             StreamType::EnrichmentTables,
             table,
@@ -1434,8 +1446,7 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
-        (cities, files.iter().map(|f| f.meta.records).collect())
+        .unwrap()
     }
 
     #[tokio::test]
@@ -1462,6 +1473,38 @@ mod tests {
         let (cities, files) = cities_and_files("org", &table).await;
         assert_eq!(cities, ["replacement"]);
         assert!(files.is_empty(), "the old rows were uploaded: {files:?}");
+        let queued = infra::file_list::query_deleted("org", i64::MAX, 1000)
+            .await
+            .unwrap();
+        let queued = queued.iter().filter(|f| f.file.contains(&table)).count();
+        assert_eq!(queued, 1, "nothing will delete the uploaded object");
+    }
+
+    #[tokio::test]
+    async fn test_a_bad_batch_stays_and_does_not_date_the_merged_file() {
+        let (table, read) = table_read_by_a_merge("org").await;
+        let bad_ts = read.min_ts - config::utils::time::day_micros(1);
+        infra::table::enrichment_tables::add("org", &table, b"not json".to_vec(), bad_ts)
+            .await
+            .unwrap();
+
+        remote::merge_and_upload_to_remote("org", &table)
+            .await
+            .unwrap();
+
+        let left = infra::table::enrichment_tables::get_by_org_and_name("org", &table)
+            .await
+            .unwrap();
+        assert_eq!(
+            left.iter().map(|b| b.created_at).collect::<Vec<_>>(),
+            [bad_ts]
+        );
+        let files = files_of("org", &table).await;
+        let times: Vec<_> = files
+            .iter()
+            .map(|f| (f.meta.min_ts, f.meta.max_ts))
+            .collect();
+        assert_eq!(times, [(read.min_ts, read.max_ts)]);
     }
 
     #[tokio::test]
