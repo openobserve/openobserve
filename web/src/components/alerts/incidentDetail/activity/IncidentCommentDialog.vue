@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     size="sm"
     :title="t('alerts.incidents.v8.activity.commentTitle')"
     :primary-button-label="t('alerts.incidents.v8.activity.postComment')"
+    :primary-button-disabled="!draft.trim()"
     :primary-button-loading="posting"
     :secondary-button-label="t('common.cancel')"
     data-test="incident-comment-dialog"

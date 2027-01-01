@@ -297,13 +297,18 @@ describe("IncidentActivityTab", () => {
       expect(field().value).toBe("");
     });
 
-    it("posts nothing for a blank text", async () => {
+    it("posts nothing for a blank text, and offers to post only once there is some", async () => {
       const wrapper = await mountTab();
       await openDialog(wrapper);
+      const button = () => inPage("o-dialog-primary-btn") as HTMLButtonElement;
+      expect(button().disabled).toBe(true);
       await type("   ");
+      expect(button().disabled).toBe(true);
       await post();
       expect(postComment).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(field());
+      await type("Limit raised");
+      expect(button().disabled).toBe(false);
     });
 
     it("keeps the text when posting fails", async () => {
