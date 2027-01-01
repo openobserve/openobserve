@@ -102,7 +102,8 @@ impl NatsDb {
         {
             return Ok((key.to_string(), v));
         }
-        let keys = keys(&bucket, new_key)
+        // Versions of a key are stored at `{key}/{start_dt}`; the slash keeps longer siblings out.
+        let keys = keys(&bucket, &format!("{new_key}/"))
             .await
             .map_err(|e| Error::Message(format!("[NATS:get_key_value] bucket.keys error: {e}")))?;
         if keys.is_empty() {
