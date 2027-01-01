@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { AxiosResponse } from "axios";
+import type { AxiosRequestConfig, AxiosResponse } from "axios";
 import http from "./http";
 import analytics from "./product_analytics";
 import type {
@@ -45,7 +45,7 @@ const events = (org: string, id?: string) =>
 const funnels = (org: string, id?: string) =>
   `${base(org)}/funnels${id ? `/${encodeURIComponent(id)}` : ""}`;
 // An app name is free text up to 256 characters and may hold "/", so it never goes in the path.
-const inApp = (app: string) => ({ params: { app } });
+const inApp = (app: string): AxiosRequestConfig => ({ params: { app } });
 const funnelSteps = (body: SavedFunnelBody) => (Array.isArray(body.def.s) ? body.def.s.length : 0);
 
 const rumProductAnalytics = {
