@@ -5,7 +5,7 @@ use chromiumoxide::{
     browser::{Browser, BrowserConfig, BrowserConfigBuilder},
     cdp::browser_protocol::page::PrintToPdfParams,
     detection::{DetectionOptions, default_executable},
-    fetcher::{BrowserFetcher, BrowserFetcherOptions},
+    fetcher::{BrowserFetcher, BrowserFetcherOptions, Revision},
     handler::viewport::Viewport,
 };
 use config::{get_config, meta::dashboards::reports::format_dashb_var, utils::time::now_micros};
@@ -21,6 +21,9 @@ use lettre::{
 use tokio::time::{Duration, sleep};
 
 use crate::models::{self, ReportType};
+
+// Page loads often time out on the newer Chromium that chromiumoxide 0.9.1 downloads by default.
+const CHROMIUM_REVISION: Revision = Revision::new(1355984);
 
 static CHROME_LAUNCHER_OPTIONS: tokio::sync::OnceCell<BrowserConfigBuilder> =
     tokio::sync::OnceCell::const_new();
@@ -85,6 +88,7 @@ async fn init_chrome_launch_options() -> BrowserConfigBuilder {
             let fetcher = BrowserFetcher::new(
                 BrowserFetcherOptions::builder()
                     .with_path(download_path)
+                    .with_version(CHROMIUM_REVISION)
                     .build()
                     .unwrap(),
             );

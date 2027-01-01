@@ -225,12 +225,14 @@ describe("ConfigPanel", () => {
         wrapper
           .findAllComponents({ name: "OInput" })
           .find((c: any) => c.attributes("data-test") === "dashboard-config-gauge-max");
+      const shownError = () => maxInput()?.find("[data-test-error-text]");
       const data = gaugeData({ min: 20, max: 10 });
       wrapper = createWrapper({ dashboardPanelData: data });
-      expect(maxInput()?.props("errorMessage")).toBeTruthy();
+      expect(shownError()?.text()).toBe("Gauge min value must be lower than max value");
       data.data.queries[0].config.max = 50;
       await wrapper.vm.$nextTick();
       expect(maxInput()?.props("errorMessage")).toBeUndefined();
+      expect(shownError()?.exists()).toBe(false);
     });
 
     it("offers the end labels switch and value mappings", () => {
@@ -648,8 +650,13 @@ describe("ConfigPanel", () => {
       expect(thicknessInput().props("modelValue")).toBe(0);
       expect(thicknessInput().props("errorMessage")).toBeTruthy();
 
+      expect(thicknessInput().find("[data-test-error-text]").exists()).toBe(true);
+
       await thicknessInput().vm.$emit("update:modelValue", "11");
       expect(thicknessInput().props("errorMessage")).toBeTruthy();
+
+      await thicknessInput().vm.$emit("update:modelValue", "3");
+      expect(thicknessInput().find("[data-test-error-text]").exists()).toBe(false);
     });
 
     it("clears an emptied field and restores the default on blur", async () => {

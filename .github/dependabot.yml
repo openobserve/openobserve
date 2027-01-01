@@ -6,3 +6,42 @@ updates:
       interval: "weekly"
     labels:
       - "🤖 Dependencies"
+
+  # A limit of 0 turns version updates off; security updates still come, grouped.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      web-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "npm"
+    directories:
+      - "/scripts/ai-review"
+      - "/tests/mobile-testing"
+      - "/tests/mobile-testing/apps/o2-rum-tester"
+      - "/tests/ui-testing"
+      - "/tests/ui-testing/fixtures/rum/npm-app"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      npm-tooling-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

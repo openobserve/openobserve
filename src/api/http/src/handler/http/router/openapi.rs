@@ -1584,7 +1584,9 @@ impl Modify for SecurityAddon {
             .and_then(|path| path.get.as_mut())
             .and_then(|op| op.parameters.as_mut())
         {
-            params.retain(|param| param.name != "siem");
+            params.retain(
+                |param| !matches!(param, utoipa::openapi::RefOr::T(param) if param.name == "siem"),
+            );
         }
         opt_out_of_mcp(openapi);
         let cfg = get_config();
