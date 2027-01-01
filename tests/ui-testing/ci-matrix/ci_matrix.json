@@ -434,6 +434,7 @@
       "logsSavedFunctionOverwrite.spec.js",
       "logsSearchCancelled.spec.js",
       "logsRowsNotShown.spec.js",
+      "logs-ansi-rows.spec.js",
       "logsVisualizePersistence.spec.js",
       "logspage.spec.js",
       "logsquickmode.spec.js",
