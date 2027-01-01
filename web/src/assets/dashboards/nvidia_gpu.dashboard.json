@@ -81,7 +81,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_gpu_temp\"",
+              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_gpu_temp\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -105,7 +105,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -116,7 +126,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -201,7 +212,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_gpu_util\"",
+              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_gpu_util\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -225,7 +236,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -236,7 +257,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -321,7 +343,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT avg(value) as \"y_axis_1\"  FROM \"dcgm_fi_dev_enc_util\"",
+              "query": "SELECT avg(value) as \"y_axis_1\"  FROM \"dcgm_fi_dev_enc_util\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -345,7 +367,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -356,7 +388,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -441,7 +474,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT avg(value) as \"y_axis_1\"  FROM \"dcgm_fi_dev_dec_util\"",
+              "query": "SELECT avg(value) as \"y_axis_1\"  FROM \"dcgm_fi_dev_dec_util\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -465,7 +498,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -476,7 +519,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -560,7 +604,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT modelname as \"x_axis_2\", count(distinct(modelname)) as \"y_axis_2\"  FROM \"dcgm_fi_dev_gpu_util\"  GROUP BY x_axis_2",
+              "query": "SELECT modelname as \"x_axis_2\", count(distinct(modelname)) as \"y_axis_2\"  FROM \"dcgm_fi_dev_gpu_util\" WHERE hostname IN ($hostname)  GROUP BY x_axis_2",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -594,7 +638,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -605,7 +659,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -689,7 +744,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT gpu as \"x_axis_1\", \n       CASE \n         WHEN max(value) = 0 THEN 'Healthy 🟢' \n         ELSE 'Error' \n       END as \"y_axis_1\"\nFROM \"dcgm_fi_dev_xid_errors\" \nGROUP BY x_axis_1\nORDER BY x_axis_1",
+              "query": "SELECT gpu as \"x_axis_1\", \n       CASE \n         WHEN max(value) = 0 THEN 'Healthy 🟢' \n         ELSE 'Error' \n       END as \"y_axis_1\"\nFROM \"dcgm_fi_dev_xid_errors\" WHERE hostname IN ($hostname) \nGROUP BY x_axis_1\nORDER BY x_axis_1",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
@@ -724,7 +779,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -808,7 +864,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_pcie_replay_counter\" GROUP BY x_axis_1 ORDER BY x_axis_1",
+              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_pcie_replay_counter\" WHERE hostname IN ($hostname) GROUP BY x_axis_1 ORDER BY x_axis_1",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
@@ -843,7 +899,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -927,7 +984,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_correctable_remapped_rows\" GROUP BY x_axis_1 ORDER BY x_axis_1",
+              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_correctable_remapped_rows\" WHERE hostname IN ($hostname) GROUP BY x_axis_1 ORDER BY x_axis_1",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
@@ -962,7 +1019,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1046,7 +1104,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_uncorrectable_remapped_rows\" GROUP BY x_axis_1 ORDER BY x_axis_1",
+              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_uncorrectable_remapped_rows\" WHERE hostname IN ($hostname) GROUP BY x_axis_1 ORDER BY x_axis_1",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
@@ -1081,7 +1139,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1165,7 +1224,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_row_remap_failure\" GROUP BY x_axis_1 ORDER BY x_axis_1",
+              "query": "SELECT gpu as \"x_axis_1\", CASE WHEN max(value) = 0 THEN 'Healthy 🟢' ELSE 'Error' END as \"y_axis_1\" FROM \"dcgm_fi_dev_row_remap_failure\" WHERE hostname IN ($hostname) GROUP BY x_axis_1 ORDER BY x_axis_1",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
@@ -1200,7 +1259,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1284,7 +1344,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT gpu as \"x_axis_1\", \n       CASE \n         WHEN approx_percentile_cont(value, 0.95) < 85 THEN 'Healthy 🟢'\n         WHEN approx_percentile_cont(value, 0.95) >= 85 AND approx_percentile_cont(value, 0.95) < 95 THEN 'Warning 🟡'\n         ELSE 'Critical 🔴'\n       END as \"y_axis_1\"\nFROM \"dcgm_fi_dev_memory_temp\" \nGROUP BY x_axis_1 \nORDER BY x_axis_1",
+              "query": "SELECT gpu as \"x_axis_1\", \n       CASE \n         WHEN approx_percentile_cont(value, 0.95) < 85 THEN 'Healthy 🟢'\n         WHEN approx_percentile_cont(value, 0.95) >= 85 AND approx_percentile_cont(value, 0.95) < 95 THEN 'Warning 🟡'\n         ELSE 'Critical 🔴'\n       END as \"y_axis_1\"\nFROM \"dcgm_fi_dev_memory_temp\" WHERE hostname IN ($hostname) \nGROUP BY x_axis_1 \nORDER BY x_axis_1",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
@@ -1319,7 +1379,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1403,7 +1464,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT gpu as \"x_axis_1\", \n       CASE \n         WHEN approx_percentile_cont(value, 0.95) < 85 THEN 'Healthy 🟢'\n         WHEN approx_percentile_cont(value, 0.95) >= 85 AND approx_percentile_cont(value, 0.95) < 95 THEN 'Warning 🟡'\n         ELSE 'Critical 🔴'\n       END as \"y_axis_1\"\nFROM \"dcgm_fi_dev_gpu_temp\" \nGROUP BY x_axis_1 \nORDER BY x_axis_1",
+              "query": "SELECT gpu as \"x_axis_1\", \n       CASE \n         WHEN approx_percentile_cont(value, 0.95) < 85 THEN 'Healthy 🟢'\n         WHEN approx_percentile_cont(value, 0.95) >= 85 AND approx_percentile_cont(value, 0.95) < 95 THEN 'Warning 🟡'\n         ELSE 'Critical 🔴'\n       END as \"y_axis_1\"\nFROM \"dcgm_fi_dev_gpu_temp\" WHERE hostname IN ($hostname) \nGROUP BY x_axis_1 \nORDER BY x_axis_1",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
@@ -1438,7 +1499,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1460,7 +1522,7 @@
       "panels": [
         {
           "id": "Panel_ID7666210",
-          "type": "area",
+          "type": "line",
           "title": "GPU Utilization Peak",
           "description": "Percentage of time GPU SM (Streaming Multiprocessor) was actively executing kernels",
           "config": {
@@ -1524,54 +1586,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", approx_percentile_cont(value, 0.95) as \"y_axis_1\", device as \"breakdown_1\"  FROM \"dcgm_fi_dev_gpu_util\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC, y_axis_1 DESC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_gpu_util{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_gpu_util",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "p95",
-                    "sortBy": "DESC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Device",
-                    "alias": "breakdown_1",
-                    "column": "device",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -1579,14 +1612,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1602,7 +1636,7 @@
         },
         {
           "id": "Panel_ID670810",
-          "type": "area",
+          "type": "line",
           "title": "Memory Utilization %",
           "description": "Percentage of time GPU memory controller was busy copying data",
           "config": {
@@ -1666,54 +1700,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", approx_percentile_cont(value, 0.95) as \"y_axis_1\", gpu as \"breakdown_1\"  FROM \"dcgm_fi_dev_mem_copy_util\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC, y_axis_1 DESC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_mem_copy_util{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_mem_copy_util",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "p95",
-                    "sortBy": "DESC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Gpu",
-                    "alias": "breakdown_1",
-                    "column": "gpu",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -1721,14 +1726,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1744,7 +1750,7 @@
         },
         {
           "id": "Panel_ID6613810",
-          "type": "area",
+          "type": "line",
           "title": "GPU Encoding Utilization %",
           "description": "Video encoder usage (for video encoding tasks)",
           "config": {
@@ -1808,54 +1814,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", approx_percentile_cont(value, 0.95) as \"y_axis_1\", gpu as \"breakdown_1\"  FROM \"dcgm_fi_dev_enc_util\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC, y_axis_1 DESC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_enc_util{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_enc_util",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "p95",
-                    "sortBy": "DESC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Gpu",
-                    "alias": "breakdown_1",
-                    "column": "gpu",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -1863,14 +1840,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -1886,7 +1864,7 @@
         },
         {
           "id": "Panel_ID9029110",
-          "type": "area",
+          "type": "line",
           "title": "GPU Decoding Utilization %",
           "description": "Video decoder usage (for video decoding tasks)",
           "config": {
@@ -1950,54 +1928,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", approx_percentile_cont(value, 0.95) as \"y_axis_1\", gpu as \"breakdown_1\"  FROM \"dcgm_fi_dev_dec_util\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC, y_axis_1 DESC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_dec_util{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_dec_util",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "p95",
-                    "sortBy": "DESC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Gpu",
-                    "alias": "breakdown_1",
-                    "column": "gpu",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -2005,14 +1954,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2104,7 +2054,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_sm_clock\"",
+              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_sm_clock\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -2128,7 +2078,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -2139,7 +2099,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2225,7 +2186,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_mem_clock\"",
+              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_mem_clock\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -2249,7 +2210,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -2260,7 +2231,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2346,7 +2318,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_gpu_temp\"",
+              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_gpu_temp\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -2370,7 +2342,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -2381,7 +2363,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2467,7 +2450,7 @@
           "queryType": "sql",
           "queries": [
             {
-              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_memory_temp\"",
+              "query": "SELECT approx_percentile_cont(value, 0.95) as \"y_axis_1\"  FROM \"dcgm_fi_dev_memory_temp\" WHERE hostname IN ($hostname)",
               "vrlFunctionQuery": "",
               "customQuery": false,
               "fields": {
@@ -2491,7 +2474,17 @@
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
-                  "conditions": []
+                  "conditions": [
+                    {
+                      "type": "condition",
+                      "values": [],
+                      "column": "hostname",
+                      "operator": "IN",
+                      "value": "$hostname",
+                      "logicalOperator": "AND",
+                      "filterType": "condition"
+                    }
+                  ]
                 }
               },
               "config": {
@@ -2502,7 +2495,8 @@
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2524,7 +2518,7 @@
       "panels": [
         {
           "id": "Panel_ID7801010",
-          "type": "area",
+          "type": "line",
           "title": "Power Draw in Watts",
           "description": "Current power consumption",
           "config": {
@@ -2587,53 +2581,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", approx_percentile_cont(value, 0.95) as \"y_axis_1\", gpu as \"breakdown_1\"  FROM \"dcgm_fi_dev_power_usage\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_power_usage{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_power_usage",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "p95",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Gpu",
-                    "alias": "breakdown_1",
-                    "column": "gpu",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -2641,14 +2607,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2664,7 +2631,7 @@
         },
         {
           "id": "Panel_ID969710",
-          "type": "area",
+          "type": "line",
           "title": "Total Energy in millijoules",
           "description": "Cumulative energy used since boot",
           "config": {
@@ -2727,53 +2694,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", avg(value) as \"y_axis_1\", gpu as \"breakdown_1\"  FROM \"dcgm_fi_dev_total_energy_consumption\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_total_energy_consumption{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_total_energy_consumption",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "avg",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Gpu",
-                    "alias": "breakdown_1",
-                    "column": "gpu",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -2781,14 +2720,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2804,7 +2744,7 @@
         },
         {
           "id": "Panel_ID3885910",
-          "type": "area",
+          "type": "line",
           "title": "Frame Buffer Free",
           "description": "Unused VRAM available for allocation",
           "config": {
@@ -2867,53 +2807,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", approx_percentile_cont(value, 0.95) as \"y_axis_1\", gpu as \"breakdown_1\"  FROM \"dcgm_fi_dev_fb_free\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_fb_free{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_fb_free",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "p95",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Gpu",
-                    "alias": "breakdown_1",
-                    "column": "gpu",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -2921,14 +2833,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -2944,7 +2857,7 @@
         },
         {
           "id": "Panel_ID2287510",
-          "type": "area",
+          "type": "line",
           "title": "Frame Buffer Used",
           "description": "Allocated GPU memory",
           "config": {
@@ -3007,53 +2920,25 @@
               "num_of_columns": 1,
               "group_by_y_axis": false
             },
-            "show_gridlines": true
+            "show_gridlines": true,
+            "legend_values": [
+              "max",
+              "mean"
+            ]
           },
-          "queryType": "sql",
+          "queryType": "promql",
           "queries": [
             {
-              "query": "SELECT histogram(_timestamp) as \"x_axis_1\", approx_percentile_cont(value, 0.95) as \"y_axis_1\", gpu as \"breakdown_1\"  FROM \"dcgm_fi_dev_fb_used\"  GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1 ASC",
+              "query": "max by (hostname, gpu) (dcgm_fi_dev_fb_used{hostname=~\"$hostname\"})",
               "vrlFunctionQuery": "",
-              "customQuery": false,
+              "customQuery": true,
               "fields": {
                 "stream": "dcgm_fi_dev_fb_used",
                 "stream_type": "metrics",
-                "x": [
-                  {
-                    "label": "Timestamp",
-                    "alias": "x_axis_1",
-                    "column": "_timestamp",
-                    "color": null,
-                    "aggregationFunction": "histogram",
-                    "sortBy": "ASC",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": false
-                  }
-                ],
-                "y": [
-                  {
-                    "label": "Value",
-                    "alias": "y_axis_1",
-                    "column": "value",
-                    "color": "#5960b2",
-                    "aggregationFunction": "p95",
-                    "isDerived": false,
-                    "havingConditions": [],
-                    "treatAsNonTimestamp": true
-                  }
-                ],
+                "x": [],
+                "y": [],
                 "z": [],
-                "breakdown": [
-                  {
-                    "label": "Gpu",
-                    "alias": "breakdown_1",
-                    "column": "gpu",
-                    "color": null,
-                    "isDerived": false,
-                    "havingConditions": []
-                  }
-                ],
+                "breakdown": [],
                 "filter": {
                   "filterType": "group",
                   "logicalOperator": "AND",
@@ -3061,14 +2946,15 @@
                 }
               },
               "config": {
-                "promql_legend": "",
+                "promql_legend": "{hostname} / GPU {gpu}",
                 "layer_type": "scatter",
                 "weight_fixed": 1,
                 "limit": 0,
                 "min": 0,
                 "max": 100,
                 "time_shift": []
-              }
+              },
+              "joins": []
             }
           ],
           "layout": {
@@ -3086,7 +2972,25 @@
     }
   ],
   "variables": {
-    "list": [],
+    "list": [
+      {
+        "type": "query_values",
+        "name": "hostname",
+        "label": "Node",
+        "query_data": {
+          "stream_type": "metrics",
+          "stream": "dcgm_fi_dev_gpu_util",
+          "field": "hostname",
+          "max_record_size": 5000,
+          "filter": []
+        },
+        "value": "",
+        "options": [],
+        "multiSelect": true,
+        "selectAllValueForMultiSelect": "all",
+        "scope": "global"
+      }
+    ],
     "showDynamicFilters": true
   },
   "defaultDatetimeDuration": {
