@@ -86,14 +86,11 @@ describe("PanelLegendTable", () => {
       wrapper
         .find('[data-test="o2-table-th-max"] [data-test="o2-table-th-sort-trigger"]')
         .trigger("click");
+    const direction = () => wrapper.find('[data-test="o2-table-th-max"]').attributes("aria-sort");
     await sortByMax();
-    const first = names();
+    expect([direction(), ...names()]).toEqual(["descending", "c label", "a label", "b label"]);
     await sortByMax();
-    const orders = [
-      ["a label", "c label", "b label"],
-      ["c label", "a label", "b label"],
-    ];
-    expect([first, names()].sort()).toEqual(orders);
+    expect([direction(), ...names()]).toEqual(["ascending", "a label", "c label", "b label"]);
   });
 
   it("toggles the clicked series by its chart name and dims hidden ones", async () => {

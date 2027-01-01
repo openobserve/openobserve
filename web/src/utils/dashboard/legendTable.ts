@@ -92,7 +92,7 @@ const addPoints = (
     totals.count += 1;
     // One chart writes all its times the same way, as dates or ISO text, so they compare unparsed.
     const time = timed ? pointX(point) : undefined;
-    if (time < totals.lastTime!) continue;
+    if (totals.lastTime !== undefined && time < totals.lastTime) continue;
     totals.last = value;
     totals.lastTime = time;
   }
@@ -146,12 +146,13 @@ export const buildLegendTableRows = (
           last: totals.last,
         }
       : { min: undefined, max: undefined, mean: undefined, last: undefined };
-    const text = Object.fromEntries(
-      LEGEND_TABLE_KEYS.map((key) => [
-        key,
-        values[key] === undefined ? "-" : format(values[key], name),
-      ]),
-    ) as Record<LegendTableKey, string>;
+    const shown = (value: number | undefined) => (value === undefined ? "-" : format(value, name));
+    const text: Record<LegendTableKey, string> = {
+      min: shown(values.min),
+      max: shown(values.max),
+      mean: shown(values.mean),
+      last: shown(values.last),
+    };
     return { name, label: String(lookup.displayName(name)), color: totals.color, ...values, text };
   });
 };
