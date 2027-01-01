@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, vi } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import { alignShiftedPromQLResults, convertPromQLData } from "./convertPromQLData";
 import { getAreaGradientColor } from "./colorPalette";
 import echartsTokens from "echarts/lib/visual/tokens.js";
@@ -753,9 +754,9 @@ describe("convertPromQLData with time-shifted results", () => {
       expect(params).toHaveLength(4);
       const html = result.options.tooltip.formatter(params);
 
-      expect(html).toContain("<strong>Total : 5</strong>");
-      expect(html).toContain("<strong>Total (1 day ago) : 30</strong>");
-      expect(html).not.toContain(": 35");
+      expect(tooltipText(html)).toContain("<strong>Total : 5</strong>");
+      expect(tooltipText(html)).toContain("<strong>Total (1 day ago) : 30</strong>");
+      expect(tooltipText(html)).not.toContain(": 35");
     },
   );
 

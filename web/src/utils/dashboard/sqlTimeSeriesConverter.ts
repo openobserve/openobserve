@@ -29,10 +29,10 @@ import {
   type BucketWidth,
 } from "./dateTimeUtils";
 import { chartColor } from "../chartTheme";
-import { escapeHtml } from "@/utils/html";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
 import { stackTotalRows } from "./stackTotals";
+import { tooltipRow } from "./tooltipRow";
 import { isTrellisActive } from "./chartTypeGroups";
 import {
   histogramKeyToChartDate,
@@ -299,21 +299,14 @@ export const applyAutoSQLTimeSeries = (
 
         name.forEach((it: any) => {
           if (it.data[1] != null) {
-            // check if the series is the current series being hovered
-            // if have than bold it
-            if (it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName)
-              hoverText.push(
-                `<strong>${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-                  seriesOverrides.formatValue(it.data[1], it.seriesName),
-                )} </strong>`,
-              );
-            // else normal text
-            else
-              hoverText.push(
-                `${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-                  seriesOverrides.formatValue(it.data[1], it.seriesName),
-                )}`,
-              );
+            hoverText.push(
+              tooltipRow({
+                marker: it.marker,
+                name: seriesOverrides.displayName(it.seriesName),
+                value: seriesOverrides.formatValue(it.data[1], it.seriesName),
+                strong: it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName,
+              }),
+            );
           }
         });
 
@@ -552,21 +545,14 @@ export const applyCustomSQLTimeSeries = (
           const hoverText: string[] = [];
           name?.forEach((it: any) => {
             if (it?.data?.[1] != null) {
-              // check if the series is the current series being hovered
-              // if have than bold it
-              if (it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName)
-                hoverText.push(
-                  `<strong>${it?.marker} ${escapeHtml(seriesOverrides.displayName(it?.seriesName))} : ${escapeHtml(
-                    seriesOverrides.formatValue(it?.data?.[1], it?.seriesName),
-                  )} </strong>`,
-                );
-              // else normal text
-              else
-                hoverText.push(
-                  `${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-                    seriesOverrides.formatValue(it?.data?.[1], it.seriesName),
-                  )}`,
-                );
+              hoverText.push(
+                tooltipRow({
+                  marker: it.marker,
+                  name: seriesOverrides.displayName(it.seriesName),
+                  value: seriesOverrides.formatValue(it?.data?.[1], it.seriesName),
+                  strong: it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName,
+                }),
+              );
             }
           });
 

@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, vi } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import { alignShiftedPromQLResults, convertPromQLData } from "./convertPromQLData";
 
 vi.mock("./chartDimensionUtils", () => ({
@@ -220,7 +221,7 @@ describe("forecast entries", () => {
           marker: "",
         },
       ]);
-    expect(hover(at)).toContain("api-1 : 1");
+    expect(tooltipText(hover(at))).toContain("api-1 : 1");
     const empty = { data: ["2023-11-14T22:16:00", null], value: ["2023-11-14T22:16:00", null] };
     expect(
       result.options.tooltip.formatter([

@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import * as echarts from "echarts";
 import { convertMultiSQLData } from "./convertSQLData";
 import { convertPromQLData } from "./convertPromQLData";
@@ -193,9 +194,9 @@ describe("SQL line/area", () => {
   it("tooltip rows show the display name and the override unit; other rows keep the panel unit", async () => {
     const options = await runSQL(lineSQL("line", overrides), [timeRows()]);
     const html = options.tooltip.formatter([timePoint("api", 1200), timePoint("web", 900)]);
-    expect(html).toContain(`${DISPLAY} : ${apiValue(1200)}`);
-    expect(html).toContain(`web : ${panelValue(900)}`);
-    expect(html).not.toContain("api :");
+    expect(tooltipText(html)).toContain(`${DISPLAY} : ${apiValue(1200)}`);
+    expect(tooltipText(html)).toContain(`web : ${panelValue(900)}`);
+    expect(tooltipText(html)).not.toContain("api :");
   });
 
   it("legend entries show the display name; the legend tooltip too", async () => {
@@ -339,8 +340,8 @@ describe.each(["bar", "h-bar", "stacked", "h-stacked", "scatter", "area-stacked"
         categoryPoint("api", 1200),
         categoryPoint("web", 900),
       ]);
-      expect(html).toContain(`${DISPLAY} : ${apiValue(1200)}`);
-      expect(html).toContain(`web : ${panelValue(900)}`);
+      expect(tooltipText(html)).toContain(`${DISPLAY} : ${apiValue(1200)}`);
+      expect(tooltipText(html)).toContain(`web : ${panelValue(900)}`);
       expect(options.legend.formatter("api")).toBe(`{b|${DISPLAY}}`);
     });
   },
@@ -369,7 +370,7 @@ describe.each(["pie", "donut"])("SQL %s", (type) => {
     expect(label({ name: "api", value: 600, percent: 67 })).toBe("66.7%");
     expect(label({ name: "web", value: 300, percent: 34 })).toBe("33%");
     const html = options.tooltip.formatter({ marker: "", name: "api", value: 600 });
-    expect(html).toContain(`${DISPLAY} : <b>${fmt(600, "bytes", 1)}</b>`);
+    expect(tooltipText(html)).toContain(`${DISPLAY} : <b>${fmt(600, "bytes", 1)}</b>`);
     expect(options.tooltip.formatter({ marker: "", name: "web", value: 300 })).toContain(
       `web : <b>${panelValue(300)}</b>`,
     );
@@ -665,8 +666,8 @@ describe("PromQL line/area", () => {
       seriesIndex,
     });
     const html = options.tooltip.formatter([point("api", 1200, 0), point("web", 900, 1)]);
-    expect(html).toContain(`${DISPLAY} : ${apiValue(1200)}`);
-    expect(html).toContain(`web : ${panelValue(900)}`);
+    expect(tooltipText(html)).toContain(`${DISPLAY} : ${apiValue(1200)}`);
+    expect(tooltipText(html)).toContain(`web : ${panelValue(900)}`);
     expect(options.legend.formatter("api")).toBe(`{b|${DISPLAY}}`);
   });
 
@@ -761,7 +762,7 @@ describe.each(["pie", "donut"])("PromQL %s", (type) => {
       value: 1200,
       marker: "",
     });
-    expect(html).toBe(` ${DISPLAY}: ${apiValue(1200)}`);
+    expect(tooltipText(html)).toBe(`${DISPLAY} : ${apiValue(1200)}`);
     expect(options.legend.formatter("api")).toBe(`{b|${DISPLAY}}`);
   });
 });
@@ -776,7 +777,7 @@ describe("PromQL bars", () => {
     expect(options.series[0].label.formatter({ name: "web", value: 900 })).toBe(panelValue(900));
     expect(options.yAxis.axisLabel.formatter("api")).toBe(DISPLAY);
     const html = options.tooltip.formatter([{ seriesName: "s", name: "api", value: 1200 }]);
-    expect(html).toContain(`${DISPLAY}: ${apiValue(1200)}`);
+    expect(tooltipText(html)).toContain(`${DISPLAY} : ${apiValue(1200)}`);
   });
 
   it.each(["stacked", "h-stacked"])(
@@ -790,8 +791,8 @@ describe("PromQL bars", () => {
         { seriesName: "api", name: "00:20:00", value: 1200 },
         { seriesName: "web", name: "00:20:00", value: 900 },
       ]);
-      expect(html).toContain(`${DISPLAY}: ${apiValue(1200)}`);
-      expect(html).toContain(`web: ${panelValue(900)}`);
+      expect(tooltipText(html)).toContain(`${DISPLAY} : ${apiValue(1200)}`);
+      expect(tooltipText(html)).toContain(`web : ${panelValue(900)}`);
     },
   );
 });

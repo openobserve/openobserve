@@ -100,6 +100,7 @@ import { buildSeriesMarkLine } from "./promql/shared/markLines";
 import { legendExprOf, legendFallbackOf } from "@/utils/dashboard/promql/formula";
 import { sortTooltipParams } from "./tooltipSort";
 import { fitStackedAxisBounds, stackTotalRows } from "./stackTotals";
+import { tooltipRow } from "./tooltipRow";
 
 /** Rows a tooltip will list before it collapses the rest into a "+N more". */
 const TOOLTIP_MAX_SERIES = 10;
@@ -777,7 +778,7 @@ export const convertPromQLData = async (
       padding: [8, 12],
       extraCssText:
         // eslint-disable-next-line local/no-hardcoded-px -- ECharts serialises this into its own container — no CSS cascade resolves rem
-        "max-height: 200px; overflow: auto; max-width: 500px; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
+        "max-height: 200px; overflow: auto; max-width: 500px; white-space: normal; overflow-wrap: anywhere; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
       formatter: function (name: any) {
         // show tooltip for hovered panel only for other we only need axis so just return empty string
         if (
@@ -821,20 +822,18 @@ export const convertPromQLData = async (
           rowPoints.push(it);
           // if data is not null than show in tooltip
           if (it.data[1] != null) {
-            // check if the series is the current series being hovered
-            // if have than bold it
             // A forecast point is the fit, which can differ from the sample drawn at the same time.
             const fitted =
               options.series?.[it.seriesIndex]?._seriesRole === "forecast"
                 ? ` (${gt("dashboard.utils.fitted")})`
                 : "";
-            const row = `${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-              seriesOverrides.formatValue(it.data[1], it.seriesName),
-            )}${escapeHtml(fitted)}`;
             hoverText.push(
-              it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName
-                ? `<strong>${row} </strong>`
-                : row,
+              tooltipRow({
+                marker: it.marker,
+                name: seriesOverrides.displayName(it.seriesName),
+                value: `${seriesOverrides.formatValue(it.data[1], it.seriesName)}${fitted}`,
+                strong: it.seriesName == hoveredSeriesState?.value?.hoveredSeriesName,
+              }),
             );
           }
         });
@@ -1439,7 +1438,7 @@ export const convertPromQLData = async (
           padding: [8, 12],
           extraCssText:
             // eslint-disable-next-line local/no-hardcoded-px -- ECharts serialises this into its own container — no CSS cascade resolves rem
-            "max-height: 200px; overflow: auto; max-width: 500px; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
+            "max-height: 200px; overflow: auto; max-width: 500px; white-space: normal; overflow-wrap: anywhere; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
         };
 
         // Set coordinate system options

@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import { convertMultiSQLData } from "./convertSQLData";
 import { toSeriesOverrideEntry } from "./seriesOverrides";
 
@@ -221,8 +222,8 @@ describe("two queries whose series get the same name", () => {
         data: 7,
       })),
     );
-    expect(html).toContain("count : 7.00%");
-    expect(html).toContain("count (Query 2) : 7.00%");
+    expect(tooltipText(html)).toContain("count : 7.00%");
+    expect(tooltipText(html)).toContain("count (Query 2) : 7.00%");
   });
 
   it("applies a colour mapping saved for the numbered name to that series only", async () => {
@@ -305,6 +306,6 @@ describe("an empty first query", () => {
       }))
       .filter((p: any) => p.seriesName);
     const html = result.options.tooltip.formatter(params);
-    expect(html).toContain("count (Query 3) : 7.00%");
+    expect(tooltipText(html)).toContain("count (Query 3) : 7.00%");
   });
 });

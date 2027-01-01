@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import {
   buildTooltip,
   buildXAxis,
@@ -306,7 +307,7 @@ describe("axisBuilder", () => {
 
         expect(result.indexOf("db")).toBeLessThan(result.indexOf("api"));
         expect(result).toContain("<strong>");
-        expect(result).toMatch(/<strong>[^<]*db/);
+        expect(tooltipText(result)).toMatch(/<strong>[^<]*db/);
       });
 
       it("should format with custom unit", () => {

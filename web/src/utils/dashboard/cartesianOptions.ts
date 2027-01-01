@@ -13,11 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { escapeHtml } from "@/utils/html";
 import { chartAxisTextColor, chartColor } from "@/utils/chartTheme";
 import { calculateNiceTickValues, calculateWidthText } from "./chartDimensionUtils";
 import { absValue, createSeriesOverrideLookup, type SeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
+import { tooltipRow } from "./tooltipRow";
 import { clampDecimals } from "./convertDataIntoUnitValue";
 import { DEFAULT_HEATMAP_PALETTE, HEATMAP_PALETTES } from "./heatmapPalettes";
 
@@ -309,8 +309,11 @@ const percentTooltip = (
         const rawPoint = raw.get(series)?.[it.dataIndex];
         const share = `${(pointY(it.value) ?? 0).toFixed(decimals)}%`;
         const value = lookup.formatValue(pointY(rawPoint), it.seriesName);
-        const name = escapeHtml(String(lookup.displayName(it.seriesName)));
-        return `${it.marker ?? ""} ${name} : ${escapeHtml(share)} (${escapeHtml(value)})`;
+        return tooltipRow({
+          marker: it.marker,
+          name: lookup.displayName(it.seriesName),
+          value: `${share} (${value})`,
+        });
       });
     return [header, ...rows].filter(Boolean).join("<br/>");
   };

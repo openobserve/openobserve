@@ -20,6 +20,7 @@ import { escapeHtml } from "@/utils/html";
 import { createSeriesOverrideLookup } from "../../seriesOverrides";
 import { sortTooltipParams } from "../../tooltipSort";
 import { tooltipPointValue } from "../../cartesianOptions";
+import { tooltipRow } from "../../tooltipRow";
 
 /**
  * Applies chart-specific options for:
@@ -125,21 +126,14 @@ export function applyLineAreaScatterBarChart(ctx: SQLContext): void {
         const hoverText: string[] = [];
         name?.forEach((it: any) => {
           if (it.data != null) {
-            // check if the series is the current series being hovered
-            // if have than bold it
-            if (it?.seriesName == ctx.hoveredSeriesState?.value?.hoveredSeriesName)
-              hoverText.push(
-                `<strong>${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-                  seriesOverrides.formatValue(tooltipPointValue(it.data), it.seriesName),
-                )} </strong>`,
-              );
-            // else normal text
-            else
-              hoverText.push(
-                `${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-                  seriesOverrides.formatValue(tooltipPointValue(it.data), it.seriesName),
-                )}`,
-              );
+            hoverText.push(
+              tooltipRow({
+                marker: it.marker,
+                name: seriesOverrides.displayName(it.seriesName),
+                value: seriesOverrides.formatValue(tooltipPointValue(it.data), it.seriesName),
+                strong: it?.seriesName == ctx.hoveredSeriesState?.value?.hoveredSeriesName,
+              }),
+            );
           }
         });
         return `${escapeHtml(name?.[0]?.name)} <br/> ${hoverText.join("<br/>")}`;

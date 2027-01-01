@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import * as echarts from "echarts";
 import { convertMultiSQLData } from "./convertSQLData";
 import { convertPromQLData } from "./convertPromQLData";
@@ -355,8 +356,8 @@ describe("SQL line: each style setting", () => {
       value: [TIMES[2], value],
     });
     const html = options.tooltip.formatter([point("api", 12), point("web", 9)]);
-    expect(html).toContain("web");
-    expect(html).not.toContain("api");
+    expect(tooltipText(html)).toContain("web");
+    expect(tooltipText(html)).not.toContain("api");
     expect(options.tooltip.formatter([point("api", 12)])).toBe("");
   });
 });
@@ -666,8 +667,8 @@ describe("with main's stacked-chart behaviour", () => {
     );
     const html = options.tooltip.formatter(params(options));
     // api + web stay in the shared stack; db alone in its group adds no total row.
-    expect(html).toContain("Total #1 : 13ms");
-    expect(html).not.toContain(": 14ms");
+    expect(tooltipText(html)).toContain("Total #1 : 13ms");
+    expect(tooltipText(html)).not.toContain(": 14ms");
     expect(named(options, "db").stack).toBe("own");
     expect(rows().length).toBe(6);
   });
@@ -678,8 +679,8 @@ describe("with main's stacked-chart behaviour", () => {
       timeStackRows(),
     );
     const html = options.tooltip.formatter(params(options));
-    expect(html).toContain("Total : 13");
-    expect(html).not.toContain("db");
+    expect(tooltipText(html)).toContain("Total : 13");
+    expect(tooltipText(html)).not.toContain("db");
   });
 
   it("threshold lines still draw on a stacked chart with a stacking group and a hidden series", async () => {
@@ -725,8 +726,8 @@ describe("with main's stacked-chart behaviour", () => {
     expect(named(options, "db").stack).not.toBe("g");
     const html = options.tooltip.formatter(params(options));
     // api 8 + web 5 on the left; db 1 stacks alone on the right, so no total counts it.
-    expect(html).toContain(": 13ms");
-    expect(html).not.toContain(": 14ms");
+    expect(tooltipText(html)).toContain(": 13ms");
+    expect(tooltipText(html)).not.toContain(": 14ms");
     expect(options.yAxis[0].max).toBeUndefined();
   });
 
@@ -739,8 +740,8 @@ describe("with main's stacked-chart behaviour", () => {
     expect(api.stack).toBe(web.stack);
     expect(db.stack).not.toBe(api.stack);
     const html = options.tooltip.formatter(params(options));
-    expect(html).toContain(": 13ms");
-    expect(html).not.toContain(": 14ms");
+    expect(tooltipText(html)).toContain(": 13ms");
+    expect(tooltipText(html)).not.toContain(": 14ms");
   });
 
   it("ECharts draws a right-axis series from its own zero, not on top of the left stack", async () => {
