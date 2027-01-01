@@ -57,6 +57,8 @@ export function logSearches(
     const filters = applyFilterOverlay(stream.filters ?? {}, overlay, fieldToGroup);
     const conditions = Object.entries(filters)
       .filter(usable)
+      // The alert's condition already asks for it.
+      .filter(([field, value]) => stream.alert_pinned?.[field] !== String(value))
       .map(([field, value]) => buildStreamFilterCondition(stream, field, String(value)));
     if (stream.alert_condition) conditions.push(`(${stream.alert_condition})`);
     return { stream: stream.stream_name, where: conditions.join(" AND ") };

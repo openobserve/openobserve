@@ -59,6 +59,27 @@ describe("logSearches", () => {
     expect(searches[0].where).not.toContain("500");
     expect(searches[1].where).toBe("(code > 500 OR x = 1)");
   });
+
+  it("names a filter once when the alert's condition has it too", () => {
+    const whereOf = (alert_condition: string, alert_pinned?: Record<string, string>) =>
+      logSearches(
+        [stream({ filters: { service: "api", env: "prod" }, alert_condition, alert_pinned })],
+        {},
+        [],
+      )[0].where;
+    expect(whereOf("service = 'api'", { service: "api" })).toBe(
+      `"env" = 'prod' AND (service = 'api')`,
+    );
+    expect(whereOf("service = 'web'", { service: "web" })).toBe(
+      `"service" = 'api' AND "env" = 'prod' AND (service = 'web')`,
+    );
+    expect(whereOf("service = 'api' AND code > 500", { service: "api" })).toBe(
+      `"env" = 'prod' AND (service = 'api' AND code > 500)`,
+    );
+    expect(whereOf("service = 'api' OR code > 500", {})).toBe(
+      `"service" = 'api' AND "env" = 'prod' AND (service = 'api' OR code > 500)`,
+    );
+  });
 });
 
 describe("queries and links", () => {

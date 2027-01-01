@@ -53,6 +53,7 @@ const withAlertCondition = async (
     ...stream,
     filters: asFields ? { ...own, ...filter.fields } : own,
     alert_condition: kind === "logs" ? filter.where : undefined,
+    alert_pinned: kind === "logs" ? filter.pinned : undefined,
   };
 };
 
