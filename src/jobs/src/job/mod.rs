@@ -93,6 +93,7 @@ mod query_history_reaper;
 mod rca_run_sweeper;
 #[cfg(feature = "enterprise")]
 mod red_insights;
+mod release_check;
 mod scheduler;
 #[cfg(feature = "enterprise")]
 mod service_graph;

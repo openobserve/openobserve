@@ -38,6 +38,90 @@ pub mod version {
     }
 }
 
+pub mod latest_release {
+    use bytes::Bytes;
+    use infra::{db::NO_NEED_WATCH, errors::Result};
+    use serde::{Deserialize, Serialize};
+    use utoipa::ToSchema;
+
+    use super::db;
+
+    const KEY: &str = "/meta/kv/latest_release";
+
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+    pub struct ReleaseUpdate {
+        pub latest_version: String,
+        pub release_url: String,
+    }
+
+    pub async fn get() -> Option<ReleaseUpdate> {
+        let raw = db::get(KEY).await.ok()?;
+        serde_json::from_slice(&raw).ok()
+    }
+
+    pub async fn set(update: &ReleaseUpdate) -> Result<()> {
+        let payload = serde_json::to_vec(update)?;
+        db::put(KEY, Bytes::from(payload), NO_NEED_WATCH, None).await
+    }
+
+    /// True when `latest` is a stable release strictly newer than `current`.
+    pub fn is_newer_version(current: &str, latest: &str) -> bool {
+        let Some((cur_num, cur_pre)) = parse_semver(current) else {
+            return false;
+        };
+        let Some((lat_num, lat_pre)) = parse_semver(latest) else {
+            return false;
+        };
+        if lat_pre {
+            return false;
+        }
+        lat_num > cur_num || (lat_num == cur_num && cur_pre)
+    }
+
+    fn parse_semver(raw: &str) -> Option<([u64; 3], bool)> {
+        let trimmed = raw.trim();
+        let trimmed = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
+        let without_build = trimmed.split('+').next()?;
+        let (core, is_pre) = match without_build.split_once('-') {
+            Some((c, _)) => (c, true),
+            None => (without_build, false),
+        };
+        let mut parts = core.split('.');
+        let major = parts.next()?.parse::<u64>().ok()?;
+        let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+        let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(([major, minor, patch], is_pre))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::is_newer_version;
+
+        #[test]
+        fn compares_stable_and_prerelease_versions() {
+            assert!(is_newer_version("0.93.0", "0.94.0"));
+            assert!(is_newer_version("0.93.0", "v0.94.0"));
+            assert!(is_newer_version("0.93.0", "v0.93.1"));
+            assert!(is_newer_version("0.93.0-rc1", "v0.93.0"));
+            assert!(is_newer_version("0.93.0", "v1.0.0"));
+            assert!(is_newer_version("0.9.0", "0.10.0"));
+            assert!(!is_newer_version("0.93.0", "0.93.0"));
+            assert!(!is_newer_version("0.93.0", "v0.93.0"));
+            assert!(!is_newer_version("0.94.0", "v0.93.0"));
+            assert!(!is_newer_version("0.93.0-rc1", "v0.92.0"));
+            assert!(!is_newer_version("0.93.0", "v0.94.0-rc1"));
+            assert!(!is_newer_version("", "v0.94.0"));
+            assert!(!is_newer_version("0.93.0", "not-a-version"));
+        }
+    }
+}
+
 pub mod instance {
     use infra::errors::{DbError, Error, Result};
 

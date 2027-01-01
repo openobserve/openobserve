@@ -41540,5 +41540,10 @@
       "forbiddenDesc": "Only _meta admins manage them.",
       "deleteNote": "Instance settings that name it through an environment variable are not tracked. A node that still reads it fails to start or to send."
     }
+  },
+  "updateAvailable": {
+    "banner": "A new version of OpenObserve ({version}) is available (current: {current}).",
+    "viewRelease": "View release notes",
+    "dismiss": "Dismiss"
   }
 }

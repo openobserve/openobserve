@@ -350,6 +350,8 @@ struct ConfigResponse<'a> {
     #[cfg(feature = "enterprise")]
     #[serde(skip_serializing_if = "Option::is_none")]
     support_session: Option<Banner>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available_update: Option<db::metas::latest_release::ReleaseUpdate>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -925,6 +927,13 @@ pub async fn zo_config(
         #[cfg(feature = "enterprise")]
         support_session: if support_sessions_enabled {
             banner(&headers).await
+        } else {
+            None
+        },
+        available_update: if cfg!(not(feature = "cloud")) && cfg.common.update_check_enabled {
+            db::metas::latest_release::get().await.filter(|info| {
+                db::metas::latest_release::is_newer_version(config::VERSION, &info.latest_version)
+            })
         } else {
             None
         },
