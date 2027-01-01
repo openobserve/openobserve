@@ -3392,18 +3392,15 @@ pub async fn recover_muted_resolves(org_id: &str, alert_id: &str) -> Result<(), 
     Ok(())
 }
 
-/// Auto-resolve the open incident containing `external.id`, but only once every
-/// other `External`-kind alert already linked to that incident is also resolved
-/// in `external_alerts` — a single source clearing shouldn't close an incident
-/// that other still-firing sources are correlated into.
-/// Returns the id of the incident it resolved, if it resolved one.
+/// Ends the recovered external alert's firings and resolves its incident by the rules of
+/// [resolve_alert_firing]; returns the id of the incident it resolved, if any.
 pub async fn try_auto_resolve_incident_for_external_alert(
-    org_id: &str,
-    external_alert_id: &str,
+    external: &infra::table::external_alerts::ExternalAlertRecord,
 ) -> Result<Option<String>, anyhow::Error> {
+    let (org_id, alert_id) = (&external.org_id, &external.id);
     let Some(incident) = infra::table::alert_incidents::find_open_incident_containing_alert(
         org_id,
-        external_alert_id,
+        alert_id,
         infra::table::alert_incidents::CaseFilter::NoCases,
     )
     .await?
@@ -3411,28 +3408,46 @@ pub async fn try_auto_resolve_incident_for_external_alert(
         return Ok(None);
     };
 
-    let links = infra::table::alert_incidents::get_incident_alerts(&incident.id).await?;
-    let external_alert_ids: Vec<String> = links
-        .into_iter()
-        .filter(|l| l.alert_kind == "external")
-        .map(|l| l.alert_id)
-        .collect();
-
-    if external_alert_ids.is_empty() {
+    end_recovered_external_firings(org_id, &incident.id, alert_id).await?;
+    let at = external
+        .resolved_at
+        .unwrap_or_else(config::utils::time::now_micros);
+    let turns = &ClusterIncidentTurns;
+    let done = resolve_firing(org_id, &incident.id, alert_id, at, false, None, turns).await?;
+    let (resolved, _) = done.outcome();
+    if !resolved {
         return Ok(None);
     }
-
-    let records = infra::table::external_alerts::get_by_ids(org_id, &external_alert_ids).await?;
-    if !records.iter().all(|r| r.state == "resolved") {
-        return Ok(None);
-    }
-    update_status(org_id, &incident.id, "resolved", "system@openobserve.ai").await?;
     log::info!(
-        "[incidents] Auto-resolved incident {} — all {} contributing external alert(s) resolved",
-        incident.id,
-        external_alert_ids.len()
+        "[incidents] Auto-resolved incident {} — every alert in it recovered",
+        incident.id
     );
     Ok(Some(incident.id))
+}
+
+/// Ends the firings of the incident's other external alerts that recovered earlier: older versions
+/// left them open, and a source reports a recovery only once.
+async fn end_recovered_external_firings(
+    org_id: &str,
+    incident_id: &str,
+    except: &str,
+) -> Result<(), anyhow::Error> {
+    let links = infra::table::alert_incidents::get_incident_alerts(incident_id).await?;
+    let open: HashSet<String> = links
+        .into_iter()
+        .filter(|l| l.alert_kind == "external" && l.resolved_at.is_none() && l.alert_id != except)
+        .map(|l| l.alert_id)
+        .collect();
+    if open.is_empty() {
+        return Ok(());
+    }
+    let open: Vec<String> = open.into_iter().collect();
+    for record in infra::table::external_alerts::get_by_ids(org_id, &open).await? {
+        if let Some(at) = record.resolved_at.filter(|_| record.state == "resolved") {
+            end_firing(org_id, incident_id, &record.id, at, Some(at)).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The lock stripe for one org's security case on `group_values`.
@@ -14695,6 +14710,122 @@ mod tests {
                     "{case}: {outcome:?}"
                 );
                 assert_eq!(pager.routed().len(), routes, "{case}");
+            }
+        }
+
+        /// Stores the record an external firing's recovery is judged by, `resolved_at` or firing.
+        async fn store_record(org: &str, id: &str, resolved_at: Option<i64>) {
+            use infra::table::entity::external_alerts;
+            use sea_orm::{ActiveModelTrait, ConnectionTrait, Schema, Set};
+
+            let conn = infra::db::get_orm_client_rw().await;
+            let backend = conn.get_database_backend();
+            let mut table = Schema::new(backend).create_table_from_entity(external_alerts::Entity);
+            conn.execute(backend.build(table.if_not_exists()))
+                .await
+                .unwrap();
+            let e = event(org, id, "P2");
+            external_alerts::ActiveModel {
+                id: Set(e.id),
+                org_id: Set(e.org_id),
+                integration_id: Set(e.integration_id),
+                detected_source: Set(e.detected_source),
+                dedup_key: Set(e.dedup_key),
+                title: Set(e.title),
+                severity: Set(e.severity),
+                state: Set(resolved_at.map_or("firing", |_| "resolved").to_string()),
+                labels: Set(e.labels.to_string()),
+                source_url: Set(None),
+                last_payload: Set("{}".to_string()),
+                first_seen_at: Set(e.first_seen_at),
+                last_seen_at: Set(e.last_seen_at),
+                resolved_at: Set(resolved_at),
+            }
+            .insert(conn)
+            .await
+            .unwrap();
+        }
+
+        /// What else an incident holds when its external alert recovers.
+        #[derive(Clone, Copy, Debug)]
+        enum Beside {
+            Nothing,
+            Assignee,
+            Ack,
+            ExternalFiring,
+            ExternalRecovered,
+            InternalFiring,
+        }
+
+        #[tokio::test]
+        async fn an_external_recovery_closes_only_an_unowned_incident_with_nothing_firing() {
+            use infra::table::{alert_incidents as rows, entity::alert_incidents as entity};
+            use sea_orm::{ActiveModelTrait, Set};
+
+            let _db = db().await;
+            for (beside, want) in [
+                (Beside::Nothing, "resolved"),
+                (Beside::Assignee, "open"),
+                (Beside::Ack, "acknowledged"),
+                (Beside::ExternalFiring, "open"),
+                (Beside::ExternalRecovered, "resolved"),
+                (Beside::InternalFiring, "open"),
+            ] {
+                let (org, pager) = (new_org(), Pager::new(false, false));
+                let (a1, a2) = (format!("{org}-a1"), format!("{org}-a2"));
+                let opened = correlate(&org, &a1, "P2", None, &pager).await.unwrap();
+                let id = opened.incident_id().to_string();
+                let now = config::utils::time::now_micros();
+                let mut row: entity::ActiveModel =
+                    rows::get_rw(&org, &id).await.unwrap().unwrap().into();
+                match beside {
+                    Beside::Nothing => {}
+                    Beside::Assignee => row.assigned_to = Set(Some("ana@x.io".to_string())),
+                    Beside::Ack => {
+                        row.status = Set("acknowledged".to_string());
+                        row.acknowledged_by = Set(Some("ana@x.io".to_string()));
+                    }
+                    Beside::ExternalFiring | Beside::ExternalRecovered => {
+                        let joined = correlate(&org, &a2, "P2", None, &pager).await.unwrap();
+                        assert_eq!(joined.incident_id(), id, "{beside:?}");
+                        let recovered = matches!(beside, Beside::ExternalRecovered);
+                        let at = config::utils::time::now_micros();
+                        store_record(&org, &a2, recovered.then_some(at)).await;
+                    }
+                    Beside::InternalFiring => {
+                        let alert = rows::FirstAlert {
+                            alert_id: &a2,
+                            alert_name: "internal",
+                            alert_kind: "internal",
+                            correlation_reason: "alert_id",
+                            labels: None,
+                            severity: None,
+                            row_labels: None,
+                        };
+                        rows::add_labelled_alert_to_incident(&id, &alert, now)
+                            .await
+                            .unwrap();
+                    }
+                }
+                if matches!(beside, Beside::Assignee | Beside::Ack) {
+                    let conn = infra::db::get_orm_client_rw().await;
+                    row.update(conn).await.unwrap();
+                }
+
+                let mut recovered = event(&org, &a1, "P2");
+                recovered.state = "resolved".to_string();
+                recovered.resolved_at = Some(config::utils::time::now_micros());
+                let closed = try_auto_resolve_incident_for_external_alert(&recovered)
+                    .await
+                    .unwrap();
+
+                let after = rows::get_rw(&org, &id).await.unwrap().unwrap();
+                assert_eq!(after.status, want, "{beside:?}");
+                let expected = (want == "resolved").then_some(id.clone());
+                assert_eq!(closed, expected, "{beside:?}");
+                let links = rows::get_incident_alerts(&id).await.unwrap();
+                let mut own = links.iter().filter(|l| l.alert_id == a1);
+                assert!(own.all(|l| l.resolved_at.is_some()), "{beside:?}");
             }
         }
 

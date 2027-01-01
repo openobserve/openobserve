@@ -294,7 +294,7 @@ async fn ingest_for(
                     }
                 } else if matches!(outcome, ResolvedApplied) {
                     match openobserve_core::alerts::incidents::try_auto_resolve_incident_for_external_alert(
-                        &org_id, &record.id,
+                        &record,
                     )
                     .await
                     {
