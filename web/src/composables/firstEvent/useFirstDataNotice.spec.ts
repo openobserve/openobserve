@@ -92,6 +92,15 @@ describe("orgHasUserStreams", () => {
       nameList.mockImplementation(real);
     }
   });
+
+  it("re-reads every type even when a probe was cached a second ago", async () => {
+    await queryClient.fetchQuery(streamProbeQuery(ORG, "logs"));
+    vi.setSystemTime(NOW + 1_000);
+    nameList.mockClear();
+    await expect(orgHasUserStreams(ORG)).resolves.toBe(false);
+    const probed = nameList.mock.calls.filter((c) => c[4] === 1).map((c) => c[1]);
+    expect(probed).toEqual(["logs", "metrics", "traces", "profiles"]);
+  });
 });
 
 describe("useFirstDataNotice", () => {
