@@ -337,8 +337,9 @@ impl super::Db for NatsDb {
             Err(e) => Err(e),
             Ok(None) => Ok(()),
             Ok(Some((value, new_value))) => {
+                let write_key = old_key.as_deref().unwrap_or(key);
                 if let Some(value) = value
-                    && let Err(e) = self.put(&old_key.unwrap(), value, need_watch, None).await
+                    && let Err(e) = self.put(write_key, value, need_watch, None).await
                 {
                     if let Err(e) = dist_lock::unlock(&locker).await {
                         log::error!("dist_lock unlock err: {e}");
