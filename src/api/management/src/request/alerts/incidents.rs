@@ -2367,6 +2367,12 @@ pub async fn post_incident_comment(
     {
         return resp;
     }
+    // The primary, so a comment on an incident that just opened is not refused.
+    match infra::table::alert_incidents::get_rw(&org_id, &incident_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return MetaHttpResponse::not_found("Incident not found"),
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    }
     let event = IncidentEvent::comment(user_email.user_id, body.comment);
 
     match openobserve_core::incidents::append_event(&org_id, &incident_id, event).await {
@@ -5711,6 +5717,37 @@ mod tests {
         assert_eq!(event["data"]["state"], "resolved", "{event}");
         let stored = infra::table::incident_events::get(&org, &sid(&org, "ops")).await;
         assert_eq!(serde_json::to_value(stored.unwrap().last()).unwrap(), event);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_comment_needs_an_incident_of_the_same_org() {
+        use axum::http::StatusCode;
+
+        let conn = steering_tables().await;
+        let (org, other) = (steering_org("comment"), steering_org("commentother"));
+        steering_incident(conn, &org, "ops", None).await;
+        steering_incident(conn, &other, "theirs", None).await;
+        let (own, theirs) = (sid(&org, "ops"), sid(&other, "theirs"));
+        for (id, want, events) in [
+            (sid(&org, "gone"), StatusCode::NOT_FOUND, 0),
+            (theirs, StatusCode::NOT_FOUND, 0),
+            (own, StatusCode::OK, 1),
+        ] {
+            let posted = post_incident_comment(
+                Path((org.clone(), id.clone())),
+                Headers(UserEmail {
+                    user_id: STEER_ROOT.to_string(),
+                }),
+                Json(CommentRequest {
+                    comment: "Rolled back".to_string(),
+                }),
+            )
+            .await;
+            assert_eq!(posted.status(), want, "{id}");
+            let stored = infra::table::incident_events::get(&org, &id).await.unwrap();
+            assert_eq!(stored.len(), events, "{id}");
+        }
     }
 
     #[cfg(feature = "enterprise")]
