@@ -409,7 +409,8 @@ pub async fn search_inner(
     let trace_id = req.job.as_ref().unwrap().trace_id.to_string();
     let org_id = &req.org_id;
     let query = req.query.as_ref().unwrap();
-    let prom_expr = promql::parse(&query.query).map_err(DataFusionError::Execution)?;
+    let mut prom_expr = promql::parse(&query.query).map_err(DataFusionError::Execution)?;
+    promql::ast::value_alias::alias_value_label(&mut prom_expr);
     let (eval_start, eval_end, interval) = eval_window(query)?;
 
     let eval_stmt = parser::EvalStmt {
