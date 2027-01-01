@@ -326,11 +326,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 icon-right="arrow-forward"
                 @click="$emit('open-report')"
               >
-                {{
-                  onPage
-                    ? t("alerts.incidents.v8.analysis.readReport")
-                    : t("alerts.incidents.rcaRun.readFullReport")
-                }}
+                {{ t("alerts.incidents.v8.analysis.readReport") }}
               </OButton>
             </p>
           </template>

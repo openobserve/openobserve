@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Cancelado por {user} a las {time} UTC tras {duration}. Se completaron {done} de {total} comprobaciones; los resultados parciales que aparecen a continuación no son un veredicto.",
         "cancelledAtChecks": "Cancelado a las {time} UTC tras {duration}. Se completaron {done} de {total} comprobaciones; los resultados parciales que aparecen a continuación no son un veredicto.",
         "loadingReport": "Cargando informe…",
-        "readFullReport": "Lee el informe completo en la pestaña Informe",
         "reportLoadFailedTitle": "No se pudo cargar el informe",
         "reportAfterRunText": "El agente sigue comprobando. Sus pasos aparecen en el hilo de Investigación de la pestaña Análisis del incidente a medida que ocurren.",
         "noReportTitle": "No hay informe para esta ejecución",

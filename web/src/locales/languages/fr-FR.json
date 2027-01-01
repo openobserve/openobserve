@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Annulée par {user} à {time} UTC après {duration}. {done} vérifications sur {total} sont terminées ; les résultats partiels ci-dessous ne constituent pas un verdict.",
         "cancelledAtChecks": "Annulée à {time} UTC après {duration}. {done} vérifications sur {total} sont terminées ; les résultats partiels ci-dessous ne constituent pas un verdict.",
         "loadingReport": "Chargement du rapport…",
-        "readFullReport": "Lire le rapport complet dans l'onglet Rapport",
         "reportLoadFailedTitle": "Impossible de charger le rapport",
         "reportAfterRunText": "L'agent vérifie encore. Ses étapes apparaissent dans le fil d'investigation de l'onglet Analyse de l'incident au fur et à mesure.",
         "noReportTitle": "Aucun rapport pour cette exécution",

@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Đã hủy bởi {user} lúc {time} UTC sau {duration}. Đã hoàn thành {done}/{total} bước kiểm tra; kết quả một phần bên dưới không phải là kết luận.",
         "cancelledAtChecks": "Đã hủy lúc {time} UTC sau {duration}. Đã hoàn thành {done}/{total} bước kiểm tra; kết quả một phần bên dưới không phải là kết luận.",
         "loadingReport": "Đang tải báo cáo…",
-        "readFullReport": "Đọc báo cáo đầy đủ trong tab Báo cáo",
         "reportLoadFailedTitle": "Không thể tải báo cáo",
         "reportAfterRunText": "Agent vẫn đang kiểm tra. Các bước của nó xuất hiện trong luồng Điều tra ở tab Phân tích sự cố ngay khi diễn ra.",
         "noReportTitle": "Không có báo cáo cho lần chạy này",

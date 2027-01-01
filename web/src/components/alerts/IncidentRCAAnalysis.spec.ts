@@ -1378,7 +1378,10 @@ describe("IncidentRCAAnalysis", () => {
       // Copy report stays in the ⋯ menu.
       expect(byTest(wrapper, "rca-copy-btn").attributes("data-disabled")).toBe("false");
 
-      await byTest(wrapper, "rca-open-report-tab").trigger("click");
+      const toReport = byTest(wrapper, "rca-open-report-tab");
+      expect(toReport.text()).toContain("Read the full report");
+      expect(toReport.text()).not.toContain("tab");
+      await toReport.trigger("click");
       expect(wrapper.emitted("open-report")).toHaveLength(1);
     });
 

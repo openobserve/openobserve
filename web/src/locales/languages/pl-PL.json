@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Anulowano przez {user} o {time} UTC po {duration}. Ukończono {done} z {total} sprawdzeń; poniższe częściowe wyniki nie stanowią werdyktu.",
         "cancelledAtChecks": "Anulowano o {time} UTC po {duration}. Ukończono {done} z {total} sprawdzeń; poniższe częściowe wyniki nie stanowią werdyktu.",
         "loadingReport": "Ładowanie raportu…",
-        "readFullReport": "Przeczytaj pełny raport na karcie Raport",
         "reportLoadFailedTitle": "Nie udało się wczytać raportu",
         "reportAfterRunText": "Agent nadal sprawdza. Jego kroki pojawiają się na bieżąco w wątku Śledztwo na karcie Analiza incydentu.",
         "noReportTitle": "Brak raportu dla tego uruchomienia",

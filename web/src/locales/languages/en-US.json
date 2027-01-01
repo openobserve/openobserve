@@ -13744,7 +13744,6 @@
         "cancelledByChecks": "Cancelled by {user} at {time} after {duration}. {done} of {total} checks finished; the partial results below are not a verdict.",
         "cancelledAtChecks": "Cancelled at {time} after {duration}. {done} of {total} checks finished; the partial results below are not a verdict.",
         "loadingReport": "Loading report…",
-        "readFullReport": "Read the full report on the Report tab",
         "reportLoadFailedTitle": "Couldn't load the report",
         "noReportTitle": "No report for this run",
         "reportAfterRun": "The report shows after the run.",

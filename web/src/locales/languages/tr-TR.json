@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "{user} tarafından {time} UTC'de, {duration} sonra iptal edildi. {total} kontrolden {done} tanesi tamamlandı; aşağıdaki kısmi sonuçlar kesin bir sonuç değildir.",
         "cancelledAtChecks": "{time} UTC'de, {duration} sonra iptal edildi. {total} kontrolden {done} tanesi tamamlandı; aşağıdaki kısmi sonuçlar kesin bir sonuç değildir.",
         "loadingReport": "Rapor yükleniyor…",
-        "readFullReport": "Tam raporu Rapor sekmesinde okuyun",
         "reportLoadFailedTitle": "Rapor yüklenemedi",
         "reportAfterRunText": "Ajan hâlâ kontrol ediyor. Adımları, gerçekleştikçe Vaka Analizi sekmesindeki İnceleme akışında görünür.",
         "noReportTitle": "Bu çalıştırma için rapor yok",
