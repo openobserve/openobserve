@@ -134,7 +134,8 @@ pub fn static_config(region: &str, key: &str, secret: &str) -> Result<SdkConfig,
     Ok(explicit_config(region, credentials))
 }
 
-/// `sts:AssumeRole` signed by the node's own identity, under the SDK's transport defaults.
+/// `sts:AssumeRole` signed by the node's own identity: each attempt has a time limit, and the
+/// SDK's default retries apply.
 pub async fn assume_role(
     region: &str,
     role_arn: &str,
@@ -161,11 +162,17 @@ pub async fn assume_role_as(
 ) -> Result<AssumedRole, Error> {
     let config = aws_sdk_sts::config::Builder::from(signer)
         .region(Region::new(region.to_owned()))
+        .timeout_config(
+            TimeoutConfig::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .operation_attempt_timeout(TOTAL_TIMEOUT)
+                .build(),
+        )
         .build();
     send_assume_role(config, role_arn, external_id, session_name).await
 }
 
-/// [`assume_role`] for the secret store, under the store's transport limits; BYOB keeps the SDK's.
+/// [`assume_role`] for the secret store, under the store's transport limits; it never retries.
 pub async fn store_assume_role(
     region: &str,
     role_arn: &str,
