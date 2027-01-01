@@ -242,19 +242,23 @@ fn only_enabled(enabled: impl ColumnTrait) -> Condition {
 /// Sets what only this crate can check; o2-enterprise counts the rest.
 #[cfg(feature = "enterprise")]
 async fn count_enterprise(usage: &mut FeatureUsage, db: &DatabaseConnection, since: i64) {
-    use crate::alerts::incidents::{incidents_enabled, rca_agent_available};
-    let rca_enabled = o2_enterprise::enterprise::common::config::get_config()
-        .incidents
-        .rca_enabled;
+    use config::meta::feature::Feature;
+    use o2_enterprise::enterprise::license::check_features;
+
+    let o2cfg = o2_enterprise::enterprise::common::config::get_config();
+    // Telemetry describes the installation, so it reads the cluster license, not an org's contract.
+    let incidents_enabled = o2cfg.incidents.enabled && check_features(&[Feature::Incidents]);
+    let autobot_enabled =
+        o2cfg.ai.enabled && o2cfg.ai.has_agent_target() && check_features(&[Feature::AiAssistant]);
     let external_users = common::infra::config::USERS
         .iter()
         .filter(|user| user.user_type.is_external())
         .count();
-    usage.set("incidents_enabled", incidents_enabled());
-    usage.set("autobot_enabled", rca_agent_available());
+    usage.set("incidents_enabled", incidents_enabled);
+    usage.set("autobot_enabled", autobot_enabled);
     usage.set(
         "autoinvestigate_enabled",
-        rca_enabled && rca_agent_available(),
+        o2cfg.incidents.rca_enabled && autobot_enabled,
     );
     usage.set("autoresolve_enabled", crate::autoresolve::autoresolve_on());
     usage.set("num_external_users", external_users);

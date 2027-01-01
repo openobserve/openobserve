@@ -106,8 +106,20 @@ pub mod slack_oauth;
 pub mod templates;
 
 /// Save warning for an alert that keeps an on-call team the license does not grant.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 const ONCALL_LOCKED_WARNING: &str =
     "This alert will not page its on-call team: On-Call is not included in your license.";
+
+/// Save warning for an alert that keeps an on-call team the org's contract does not grant.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+const ONCALL_UNCONTRACTED_WARNING: &str =
+    "This alert will not page its on-call team: On-Call is not included in your contract.";
+
+/// The save warning while the org is over a contract usage limit, which stops every metered
+/// feature.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+const USAGE_BLOCKED_WARNING: &str =
+    "This alert will not run while the organization is over a usage limit on its contract.";
 
 /// Stripped on export: re-importing this state would claim a model the destination never trained.
 #[cfg(feature = "enterprise")]
@@ -190,24 +202,35 @@ async fn validate_oncall_team(org_id: &str, team_id: Option<&str>) -> Result<(),
     }
 }
 
-fn oncall_locked() -> bool {
+/// The save warning for this org's on-call lock, naming the license or the contract.
+fn oncall_lock(_org_id: &str) -> Option<&'static str> {
     #[cfg(feature = "enterprise")]
     {
-        o2_enterprise::enterprise::oncall::is_unlicensed()
+        use o2_enterprise::enterprise::license::Denial;
+        match o2_enterprise::enterprise::oncall::denial_for(_org_id)? {
+            Denial::License(_) => Some(ONCALL_LOCKED_WARNING),
+            Denial::Contract(_) => Some(ONCALL_UNCONTRACTED_WARNING),
+            Denial::UsageLimit(_) => Some(USAGE_BLOCKED_WARNING),
+        }
     }
     #[cfg(not(feature = "enterprise"))]
-    false
+    None
 }
 
 /// Warnings, not refusals, for a save that succeeded; an explicit team gets no routing advice.
-async fn save_warnings(_org_id: &str, alert: &MetaAlert, oncall_locked: bool) -> Vec<String> {
+async fn save_warnings(
+    _org_id: &str,
+    alert: &MetaAlert,
+    oncall_lock: Option<&'static str>,
+) -> Vec<String> {
     let has_oncall_team = alert
         .oncall_team
         .as_deref()
         .is_some_and(|t| !t.trim().is_empty());
     #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
-    let mut warnings: Vec<String> = (has_oncall_team && oncall_locked)
-        .then(|| ONCALL_LOCKED_WARNING.to_string())
+    let mut warnings: Vec<String> = oncall_lock
+        .filter(|_| has_oncall_team)
+        .map(str::to_string)
         .into_iter()
         .collect();
     #[cfg(feature = "enterprise")]
@@ -246,7 +269,7 @@ async fn locked_target_names(
     org_id: &str,
     oncall_team: Option<&str>,
 ) -> std::collections::HashMap<String, String> {
-    let Some(id) = locked_team_id(oncall_team, oncall_locked()) else {
+    let Some(id) = locked_team_id(oncall_team, oncall_lock(org_id).is_some()) else {
         return Default::default();
     };
     infra::table::oncall_teams::get(org_id, id)
@@ -413,7 +436,7 @@ pub async fn create_alert(
     };
     match created {
         Ok(v) => {
-            let warnings = save_warnings(&org_id, &v, oncall_locked()).await;
+            let warnings = save_warnings(&org_id, &v, oncall_lock(&org_id)).await;
             let id = v.id.map(|id| id.to_string()).unwrap_or_default();
             AuditChange::created(ObjectType::Alert, &id).attach(MetaHttpResponse::json(
                 MetaHttpResponse::message(StatusCode::OK, "Alert saved")
@@ -2621,7 +2644,7 @@ pub async fn update_alert(
         Ok((v, version, change)) => AuditChange::saved(change).attach(with_etag(
             MetaHttpResponse::json(
                 MetaHttpResponse::message(StatusCode::OK, "Alert Updated")
-                    .with_warnings(save_warnings(&org_id, &v, oncall_locked()).await),
+                    .with_warnings(save_warnings(&org_id, &v, oncall_lock(&org_id)).await),
             ),
             version,
         )),
@@ -5195,9 +5218,9 @@ mod tests {
 
     use super::{
         BulkDeleteRequest, GetAlertResponseBody, HashMap, Headers, Json, Ksuid,
-        ListAlertsResponseBodyItem, MetaAlert, ONCALL_LOCKED_WARNING, Path, Query, UserEmail,
-        anomaly_row_visible, delete_alert_bulk, in_listable_folder, locked_team_id,
-        resolve_generate_sql, save_warnings, visible_alert,
+        ListAlertsResponseBodyItem, MetaAlert, ONCALL_LOCKED_WARNING, ONCALL_UNCONTRACTED_WARNING,
+        Path, Query, UserEmail, anomaly_row_visible, delete_alert_bulk, in_listable_folder,
+        locked_team_id, resolve_generate_sql, save_warnings, visible_alert,
     };
 
     #[cfg(not(feature = "enterprise"))]
@@ -5334,8 +5357,12 @@ mod tests {
         let mut alert = MetaAlert::default();
         alert.oncall_team = Some("tm_sre".to_string());
         assert_eq!(
-            save_warnings("org", &alert, true).await,
+            save_warnings("org", &alert, Some(ONCALL_LOCKED_WARNING)).await,
             vec![ONCALL_LOCKED_WARNING]
+        );
+        assert_eq!(
+            save_warnings("org", &alert, Some(ONCALL_UNCONTRACTED_WARNING)).await,
+            vec![ONCALL_UNCONTRACTED_WARNING]
         );
     }
 

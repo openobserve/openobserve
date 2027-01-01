@@ -19,6 +19,7 @@ import {
   inject,
   onScopeDispose,
   provide,
+  reactive,
   ref,
   shallowRef,
   type ComputedRef,
@@ -26,7 +27,13 @@ import {
   type Ref,
 } from "vue";
 import { useStore } from "vuex";
-import { featureState } from "@/utils/featureGate";
+import {
+  featureState,
+  lockReason,
+  lockedByContract,
+  usageBlockEnd,
+  type LockReason,
+} from "@/utils/featureGate";
 import type { I18nText } from "@/types/i18n";
 
 export interface FeatureLock {
@@ -101,18 +108,56 @@ export const useFeatureNames = () => {
   return { featureName, featureNames };
 };
 
+// What refused each key in a denial, so wording follows the latest denial even before the config reloads.
+const denials = reactive(new Map<string, LockReason>());
+
+/** Records what refused these keys, from the denial's code. */
+export const recordDenial = (keys: readonly string[], reason: boolean | LockReason): void => {
+  const lock: LockReason = reason === true ? "contract" : reason === false ? "license" : reason;
+  for (const key of keys) denials.set(key, lock);
+};
+
+/** What locks these keys: the license, the contract or a contract usage limit. */
+export const useLockReason = () => {
+  const store = useStore();
+  return (keys: readonly string[]): LockReason =>
+    lockReason(store?.state.zoConfig?.feature_locks, keys, denials);
+};
+
+/** Whether the org's contract, not the license, locks every one of these keys. */
+export const useContractLocks = () => {
+  const store = useStore();
+  return (keys: readonly string[]): boolean =>
+    lockedByContract(store?.state.zoConfig?.feature_locks, keys, denials);
+};
+
+/** The short lock label of these keys: paused while a usage limit blocks them, else what they need. */
+export const useLockedLabel = () => {
+  const store = useStore();
+  const { featureNames } = useFeatureNames();
+  // Global `$t`, not a vue-i18n import: toast and http load this module, which would defeat specs' vue-i18n mocks.
+  const translate = getCurrentInstance()?.proxy?.$t;
+  return (keys: readonly string[], feature: string = featureNames(keys)): I18nText => {
+    if (!translate) return feature as I18nText;
+    if (lockReason(store?.state.zoConfig?.feature_locks, keys, denials) !== "usage_limit")
+      return translate("featureLock.headerLocked", { feature }) as I18nText;
+    const until = store?.state.zoConfig?.contract_usage_block?.until;
+    return (
+      typeof until === "number"
+        ? translate("featureLock.headerPausedUntil", { until: usageBlockEnd(until) })
+        : translate("featureLock.headerPaused")
+    ) as I18nText;
+  };
+};
+
 /** License locks of keys known only at runtime, such as a panel's stream type; a null key is never locked. */
 export const useLicenseLocks = () => {
   const store = useStore();
   const { featureName } = useFeatureNames();
-  // Global `$t`, not a vue-i18n import: toast and http load this module, which would defeat specs' vue-i18n mocks.
-  const translate = getCurrentInstance()?.proxy?.$t;
+  const lockedLabel = useLockedLabel();
   const isLocked = (key: string | null | undefined): boolean =>
     !!key && featureState(store?.state.zoConfig?.features, key) === "locked";
-  const lockedReason = (key: string): I18nText => {
-    const feature = featureName(key) ?? key;
-    return (translate ? translate("featureLock.headerLocked", { feature }) : feature) as I18nText;
-  };
+  const lockedReason = (key: string): I18nText => lockedLabel([key], featureName(key) ?? key);
   return { isLocked, lockedReason };
 };
 
