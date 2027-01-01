@@ -160,6 +160,7 @@ export default class DashboardPanelConfigs {
     this.gaugeMaxField = this.gaugeMax.locator('[data-test$="-field"]');
     this.gaugeRangeMode = page.locator('[data-test="dashboard-config-gauge-range-mode"]');
     this.gaugeRangeModeTrigger = page.locator('[data-test="dashboard-config-gauge-range-mode-trigger"]');
+    this.gaugeMaxError = page.locator('[data-test="dashboard-config-gauge-max-error"]');
     this.gaugeEndLabels = page.locator('[data-test="dashboard-config-gauge-end-labels"]');
     this.gaugeStyle = page.locator('[data-test="dashboard-config-gauge_style"]');
 
