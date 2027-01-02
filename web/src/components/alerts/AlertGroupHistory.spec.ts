@@ -155,7 +155,7 @@ describe("AlertGroupHistory", () => {
           const empty = wrapper.find('[data-test="alerts-alertgrouphistory-empty"]');
           expect(empty.text()).toContain("No transitions recorded");
           expect(empty.text()).toContain(
-            "Level changes appear here as groups start firing, escalate or recover." + tail,
+            "No level changes happened in this time range. Pick a longer one." + tail,
           );
           if (!tail) expect(empty.text()).not.toContain("not kept");
           wrapper.unmount();
@@ -175,11 +175,17 @@ describe("AlertGroupHistory", () => {
     });
   });
 
-  describe("refresh", () => {
-    it("emits refresh when the refresh button is clicked", async () => {
+  describe("capped note", () => {
+    const note = '[data-test="alerts-alertgrouphistory-capped"]';
+
+    it("says only the latest 1,000 changes are shown when the read was capped", () => {
+      wrapper = mountComp({ capped: true });
+      expect(wrapper.find(note).text()).toBe("Only the latest 1,000 changes are shown.");
+    });
+
+    it("says nothing otherwise", () => {
       wrapper = mountComp();
-      await wrapper.find('[data-test="alerts-alertgrouphistory-refresh"]').trigger("click");
-      expect(wrapper.emitted("refresh")).toHaveLength(1);
+      expect(wrapper.find(note).exists()).toBe(false);
     });
   });
 });

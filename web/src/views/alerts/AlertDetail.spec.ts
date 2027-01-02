@@ -75,6 +75,7 @@ vi.mock("vue-router", async (importOriginal) => {
 });
 
 import AlertDetail from "@/views/alerts/AlertDetail.vue";
+import DateTime from "@/components/DateTime.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
@@ -285,6 +286,171 @@ async function mountView({
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+describe("AlertDetail — history range", () => {
+  let wrapper: VueWrapper | undefined;
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => wrapper?.unmount());
+
+  const custom = { relative: null, start: 1000, end: 2000 };
+  const view = (name: string) => `[data-test="alerts-alertdetail-history-view-${name}"]`;
+  const rangeControl = () => wrapper!.findComponent({ name: "AlertHistoryRange" });
+  const pick = async (range: object) => {
+    rangeControl().vm.$emit("update:modelValue", range);
+    await flushPromises();
+  };
+
+  it("keeps the range in the sticky block on History only", async () => {
+    wrapper = await mountView();
+    const sticky = () =>
+      wrapper!.find('[data-test="alerts-alertdetail-tabs"]').element.parentElement!;
+    const range = '[data-test="alerts-alertevaluationhistory-range"]';
+    expect(sticky().className).toContain("sticky");
+    expect(sticky().querySelector(range)).not.toBeNull();
+    expect(sticky().querySelector('[data-test="alerts-alertdetail-history-view"]')).not.toBeNull();
+    wrapper.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", "configuration");
+    await flushPromises();
+    expect(wrapper.find(range).exists()).toBe(false);
+  });
+
+  it("passes on a picked window but not the date picker's own replay", async () => {
+    wrapper = await mountView();
+    await pick(custom);
+    const picker = rangeControl().findComponent(DateTime);
+    picker.vm.$emit("on:date-change", { startTime: 1, endTime: 2, userChangedValue: false });
+    await flushPromises();
+    expect(rangeControl().props("modelValue")).toEqual(custom);
+    const picked = { startTime: 3, endTime: 4, userChangedValue: true };
+    picker.vm.$emit("on:date-change", { ...picked, relativeTimePeriod: null });
+    await flushPromises();
+    expect(rangeControl().props("modelValue")).toEqual({ relative: null, start: 3, end: 4 });
+    picker.vm.$emit("on:date-change", { ...picked, relativeTimePeriod: "30m" });
+    await flushPromises();
+    const [, , , , start, end] = vi.mocked(alertsService.list_group_transitions).mock.lastCall!;
+    expect(end! - start!).toBe(30 * 60 * 1_000_000);
+  });
+
+  it("refreshes only the view on screen, from the button beside the picker", async () => {
+    wrapper = await mountView();
+    const refresh = async () => {
+      vi.mocked(alertsService.getHistory).mockClear();
+      vi.mocked(alertsService.list_group_transitions).mockClear();
+      await wrapper!.find('[data-test="alerts-alertevaluationhistory-refresh"]').trigger("click");
+      await flushPromises();
+    };
+    await refresh();
+    expect(alertsService.getHistory).toHaveBeenCalledTimes(1);
+    expect(alertsService.list_group_transitions).not.toHaveBeenCalled();
+    await wrapper.find(view("transitions")).trigger("click");
+    await refresh();
+    expect(alertsService.getHistory).not.toHaveBeenCalled();
+    expect(alertsService.list_group_transitions).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the column selector the columns of the table on screen, and hides what it unticks", async () => {
+    wrapper = await mountView();
+    const toggle = () => wrapper!.findComponent({ name: "OTableColumnToggle" });
+    const hideable = () =>
+      toggle()
+        .props("columns")
+        .filter((column: { hideable?: boolean }) => column.hideable)
+        .map((column: { id: string }) => column.id);
+    expect(wrapper.findAllComponents({ name: "OTableColumnToggle" })).toHaveLength(1);
+    expect(hideable()).toEqual(["retries", "evaluation_time", "query_time", "error"]);
+    toggle().vm.$emit("update:columnVisibility", { retries: false });
+    await flushPromises();
+    const table = wrapper.findComponent({ name: "AlertEvaluationHistory" });
+    expect(table.findComponent({ name: "OTable" }).props("columnVisibility")).toEqual({
+      retries: false,
+    });
+    await wrapper.find(view("transitions")).trigger("click");
+    expect(hideable()).toEqual(["to_outcome"]);
+    localStorage.clear();
+  });
+
+  it("reads the last hour of level changes, up to 1000 of them", async () => {
+    wrapper = await mountView();
+    const [, , , limit, start, end] = vi.mocked(alertsService.list_group_transitions).mock
+      .lastCall!;
+    expect(limit).toBe(1000);
+    expect(end! - start!).toBe(60 * 60 * 1_000_000);
+  });
+
+  it("keeps one range across both views and refetches level changes with it", async () => {
+    wrapper = await mountView();
+    await pick(custom);
+    expect(alertsService.list_group_transitions).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "alert-1",
+      undefined,
+      1000,
+      1000,
+      2000,
+    );
+    await wrapper.find(view("transitions")).trigger("click");
+    expect(rangeControl().props("modelValue")).toEqual(custom);
+    await wrapper.find(view("evaluations")).trigger("click");
+    expect(wrapper.findComponent({ name: "AlertEvaluationHistory" }).props("range")).toEqual(
+      custom,
+    );
+  });
+
+  it("opens one group's history on 24h, but keeps a range the user picked", async () => {
+    wrapper = await mountView({ alert: makeMultiAlert() });
+    const group = { group_key: "host=web-1", group_labels: "host=web-1" };
+    const openGroup = async () => {
+      wrapper!.findComponent({ name: "AlertGroupsTable" }).vm.$emit("show-history", group);
+      await flushPromises();
+    };
+    const showTab = async (name: string) => {
+      wrapper!.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", name);
+      await flushPromises();
+    };
+    await openGroup();
+    const [, , key, , start, end] = vi.mocked(alertsService.list_group_transitions).mock.lastCall!;
+    expect(key).toBe("host=web-1");
+    expect(end! - start!).toBe(24 * 60 * 60 * 1_000_000);
+    expect(rangeControl().props("modelValue").relative).toBe("24h");
+
+    for (const picked of [custom, { relative: "1h", start: 0, end: 0 }]) {
+      await pick(picked);
+      await showTab("groups");
+      await openGroup();
+      expect(rangeControl().props("modelValue")).toEqual(picked);
+    }
+  });
+
+  it("keeps the default hour when the user picks it on purpose", async () => {
+    wrapper = await mountView({ alert: makeMultiAlert() });
+    const showTab = async (name: string) => {
+      wrapper!.findComponent({ name: "OTabs" }).vm.$emit("update:modelValue", name);
+      await flushPromises();
+    };
+    await showTab("history");
+    await pick({ relative: "1h", start: 1, end: 2 });
+    await showTab("groups");
+    wrapper.findComponent({ name: "AlertGroupsTable" }).vm.$emit("show-history", {
+      group_key: "host=web-1",
+      group_labels: "host=web-1",
+    });
+    await flushPromises();
+    expect(rangeControl().props("modelValue").relative).toBe("1h");
+  });
+
+  it("ignores a slower level-change answer for a range the user has already left", async () => {
+    wrapper = await mountView();
+    await wrapper.find(view("transitions")).trigger("click");
+    let finishOld!: (value: unknown) => void;
+    vi.mocked(alertsService.list_group_transitions)
+      .mockReturnValueOnce(new Promise((resolve) => (finishOld = resolve)) as never)
+      .mockResolvedValueOnce({ data: { list: [] } } as never);
+    await pick(custom);
+    await pick({ relative: null, start: 3000, end: 4000 });
+    finishOld({ data: { list: [{ group_key: "", at: 1, to_level: "critical" }] } });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AlertGroupHistory" }).props("transitions")).toEqual([]);
+  });
+});
 
 describe("AlertDetail — route reuse", () => {
   let wrapper: VueWrapper | undefined;

@@ -186,11 +186,7 @@ describe("AlertEvaluationHistory", () => {
 
   it("re-fetches with a wider window when the range changes", async () => {
     wrapper = await mountComp();
-    const sixHours = wrapper
-      .findAll('[data-test="alerts-alertevaluationhistory-range"] button')
-      .find((b) => b.text().includes("6h"));
-    expect(sixHours).toBeTruthy();
-    await sixHours!.trigger("click");
+    await wrapper.setProps({ range: { relative: "6h", start: 0, end: 0 } } as any);
     await flushPromises();
     expect(alertsService.getHistory).toHaveBeenCalledTimes(2);
     const [, query] = vi.mocked(alertsService.getHistory).mock.calls[1];
@@ -198,9 +194,37 @@ describe("AlertEvaluationHistory", () => {
     expect(query.from).toBe(0);
   });
 
-  it("re-fetches when the refresh button is clicked", async () => {
+  it("sends the picked custom window and goes back to the first page", async () => {
+    wrapper = await mountComp({ total: 60 });
+    wrapper.findComponent({ name: "OTable" }).vm.$emit("pagination-change", { page: 2, size: 25 });
+    await flushPromises();
+    await wrapper.setProps({ range: { relative: null, start: 1000, end: 2000 } } as any);
+    await flushPromises();
+    const [, query] = vi.mocked(alertsService.getHistory).mock.lastCall!;
+    expect(query).toMatchObject({ start_time: 1000, end_time: 2000, from: 0 });
+  });
+
+  it("ignores a slower answer for a range the user has already left", async () => {
+    let finishOld!: (value: unknown) => void;
     wrapper = await mountComp();
-    await wrapper.find('[data-test="alerts-alertevaluationhistory-refresh"]').trigger("click");
+    vi.mocked(alertsService.getHistory)
+      .mockReturnValueOnce(new Promise((resolve) => (finishOld = resolve)) as never)
+      .mockResolvedValueOnce({
+        data: { hits: [makeEvaluation({ actual_value: 222 })], total: 1 },
+      } as any);
+    await wrapper.setProps({ range: { relative: null, start: 1, end: 2 } } as any);
+    await wrapper.setProps({ range: { relative: null, start: 3, end: 4 } } as any);
+    await flushPromises();
+    finishOld({ data: { hits: [makeEvaluation({ actual_value: 111 })], total: 1 } });
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    await flushPromises();
+    expect(wrapper.text()).toContain("222 >= 80");
+    expect(wrapper.text()).not.toContain("111 >= 80");
+  });
+
+  it("re-fetches when the page asks for a refresh", async () => {
+    wrapper = await mountComp();
+    await (wrapper.vm as any).refresh();
     await flushPromises();
     expect(alertsService.getHistory).toHaveBeenCalledTimes(2);
   });

@@ -27,6 +27,7 @@
 -->
 <template>
   <OTable
+    :fill-height="false"
     :data="rows"
     :columns="columns"
     row-key="group_key"

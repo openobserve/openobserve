@@ -152,6 +152,17 @@ describe("conditionSummary", () => {
     );
   });
 
+  it("shortens the observed value but never onto its threshold", () => {
+    const at = (actual_value: number, threshold_value: number, threshold_operator = ">=") =>
+      conditionSummary({ actual_value, threshold_value, threshold_operator });
+    expect(at(83.76249999999999, 70)).toBe("83.76 >= 70");
+    expect(at(1234567.891, 70)).toBe("1234567.89 >= 70");
+    expect(at(2048046831069004, 70)).toBe("2048046831069004 >= 70");
+    expect(at(0.00012345, 0.0001)).toBe("0.000123 >= 0.0001");
+    expect(at(85.001, 85, ">")).toBe("85.001 > 85");
+    expect(at(85.004, 85.001, ">")).toBe("85.004 > 85.001");
+  });
+
   // §7.5: a capped SingleQuery count is a lower bound, never shown as exact.
   it("renders a ≥ prefix when the backend flags a capped count", () => {
     expect(

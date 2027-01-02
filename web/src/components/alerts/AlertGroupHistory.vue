@@ -32,10 +32,10 @@
   a disappearance as a healthy measurement.
 -->
 <template>
-  <div class="flex h-full min-h-0 flex-col">
+  <div class="flex flex-col">
     <OContent
       v-if="groupFilter"
-      class="flex shrink-0 items-center gap-2 py-2"
+      class="flex items-center gap-2 py-2"
       data-test="alerts-alertgrouphistory-filter"
     >
       <span class="text-compact text-text-secondary">
@@ -58,6 +58,7 @@
     </OContent>
 
     <OTable
+      ref="tableRef"
       :data="rows"
       :columns="columns"
       row-key="rowKey"
@@ -66,23 +67,17 @@
       :page-size="25"
       :page-size-options="[25, 50, 100]"
       :show-global-filter="false"
+      :column-visibility="columnVisibility"
       :persist-columns="true"
       table-id="alert-group-history"
       :enable-column-resize="true"
-      class="min-h-0 flex-1"
+      :fill-height="false"
       data-test="alerts-alertgrouphistory-table"
     >
-      <template #toolbar-trailing>
-        <OButton
-          variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
-          :loading="loading"
-          data-test="alerts-alertgrouphistory-refresh"
-          @click="emit('refresh')"
-        >
-          <OTooltip side="bottom" :content="t('alerts.groups.refresh')" />
-        </OButton>
+      <template v-if="capped" #footer-note>
+        <span data-test="alerts-alertgrouphistory-capped">
+          {{ t("alerts.groups.historyCapNote", { count: capCount }) }}
+        </span>
       </template>
 
       <template #cell-at="{ row }">
@@ -129,7 +124,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 
@@ -139,10 +134,11 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import type { AlertGroup, AlertGroupTransition } from "@/ts/interfaces/alert";
+import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
 import { levelChangesEmptyText } from "@/utils/alerts/levelChanges";
+import { TRANSITIONS_LIMIT } from "@/utils/alerts/historyRange";
 
 type TransitionRow = AlertGroupTransition & { rowKey: string };
 
@@ -154,17 +150,22 @@ const props = withDefaults(
     /** Off for simple alerts: every transition belongs to the rollup row, so
      *  a Group column would repeat the same non-answer on every line. */
     showGroupColumn?: boolean;
+    /** The server returned a full page of the newest changes, so older ones are missing. */
+    capped?: boolean;
   }>(),
-  { loading: false, groupFilter: null, showGroupColumn: true },
+  { loading: false, groupFilter: null, showGroupColumn: true, capped: false },
 );
 
 const emit = defineEmits<{
-  refresh: [];
   "clear-filter": [];
 }>();
 
 const { t, locale } = useI18nTyped();
 const store = useStore();
+const tableRef = ref<{ hasResizedColumns: boolean; resetColumnSizes: () => void } | null>(null);
+const { columnVisibility, setColumnVisibility } = useExternalColumnToggle("alert-group-history");
+
+const capCount = computed(() => raw(new Intl.NumberFormat(locale.value).format(TRANSITIONS_LIMIT)));
 
 const emptyDescription = computed(() =>
   levelChangesEmptyText(t, locale.value, store.state.zoConfig?.alert_transitions_retention_days),
@@ -237,4 +238,13 @@ const columns = computed<OTableColumnDef[]>(() => [
     meta: { align: "left" },
   },
 ]);
+
+// The page draws the column selector, beside the range both history views share.
+defineExpose({
+  columns,
+  columnVisibility,
+  setColumnVisibility,
+  hasResizedColumns: computed(() => tableRef.value?.hasResizedColumns ?? false),
+  resetColumnSizes: () => tableRef.value?.resetColumnSizes(),
+});
 </script>

@@ -30,6 +30,7 @@
   </div>
   <OTable
     v-else
+    ref="tableRef"
     :data="rows"
     :columns="columns"
     row-key="rowKey"
@@ -41,41 +42,14 @@
     :loading-reset-key="alertId"
     :frame="false"
     :show-global-filter="false"
+    :column-visibility="columnVisibility"
     :persist-columns="true"
     table-id="alert-evaluation-history"
     :enable-column-resize="true"
-    class="h-full min-h-0"
+    :fill-height="false"
     data-test="alerts-alertevaluationhistory-table"
     @pagination-change="onPaginationChange"
   >
-    <template #toolbar>
-      <OToggleGroup
-        :model-value="range"
-        data-test="alerts-alertevaluationhistory-range"
-        @update:model-value="onRangeChange"
-      >
-        <OToggleGroupItem
-          v-for="option in rangeOptions"
-          :key="option.value"
-          :value="option.value"
-          size="sm"
-        >
-          {{ option.label }}
-        </OToggleGroupItem>
-      </OToggleGroup>
-    </template>
-
-    <template #toolbar-trailing>
-      <ORefreshButton
-        layout="inline"
-        variant="outline"
-        :last-run-at="lastUpdatedAt"
-        :loading="loading"
-        data-test="alerts-alertevaluationhistory-refresh"
-        @click="refreshHistory"
-      />
-    </template>
-
     <template #cell-timestamp="{ row }">
       <OTimeCell
         :value="row.timestamp"
@@ -101,9 +75,9 @@
          classified to. Rows written before those fields existed render "—". -->
     <template #cell-condition="{ row }">
       <div class="flex min-w-0 items-center gap-1.5">
-        <span class="text-compact font-mono whitespace-nowrap tabular-nums">
+        <OTruncatedText class="text-compact font-mono tabular-nums">
           {{ conditionText(row) }}
-        </span>
+        </OTruncatedText>
         <template v-if="row.level">
           <span class="text-2xs text-text-secondary shrink-0">→</span>
           <OTag type="alertLevel" :value="row.level" size="sm" class="shrink-0" />
@@ -165,18 +139,22 @@ import { useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
-import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
-import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
 import { useSiemRuns } from "@/composables/alerts/useSiemRuns";
+import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
 import { conditionSummary } from "@/utils/alerts/runOutcome";
 import { historyStatusOf } from "@/utils/alerts/ackState";
+import {
+  DEFAULT_HISTORY_RANGE,
+  historyRangeBounds,
+  type HistoryRange,
+} from "@/utils/alerts/historyRange";
 
 const props = withDefaults(
   defineProps<{
@@ -185,13 +163,19 @@ const props = withDefaults(
     isAnomaly?: boolean;
     /** A Security detection, whose runs are read from Security's run stream. */
     isSiem?: boolean;
+    range?: HistoryRange;
   }>(),
-  { isComposite: false, isAnomaly: false, isSiem: false },
+  { isComposite: false, isAnomaly: false, isSiem: false, range: () => DEFAULT_HISTORY_RANGE },
 );
 
 const { t } = useI18nTyped();
 const store = useStore();
 const { mode } = useSiemRuns(() => props.isSiem);
+
+const tableRef = ref<{ hasResizedColumns: boolean; resetColumnSizes: () => void } | null>(null);
+const { columnVisibility, setColumnVisibility } = useExternalColumnToggle(
+  "alert-evaluation-history",
+);
 
 const history = ref<any[]>([]);
 const loading = ref(false);
@@ -199,20 +183,6 @@ const lastUpdatedAt = ref<number | null>(null);
 const totalCount = ref(0);
 const currentPage = ref(1);
 const pageSize = ref(25);
-
-// Same range vocabulary as the evaluation chart above this table, so the two
-// answer for the same window by default.
-const range = ref<string>("1h");
-const rangeOptions = computed(() => [
-  { value: "1h", label: t("alerts.groups.range1h") },
-  { value: "6h", label: t("alerts.groups.range6h") },
-  { value: "24h", label: t("alerts.groups.range24h") },
-]);
-const RANGE_MS: Record<string, number> = {
-  "1h": 60 * 60 * 1000,
-  "6h": 6 * 60 * 60 * 1000,
-  "24h": 24 * 60 * 60 * 1000,
-};
 
 // Newest first within the fetched page — the endpoint pages but does not
 // promise an order this view can rely on.
@@ -233,17 +203,16 @@ const conditionText = (row: Record<string, unknown>): string => {
   return conditionSummary(row);
 };
 
-// Named handler: binding fetchHistory straight to @click would put the
-// MouseEvent in `force`.
-const refreshHistory = () => fetchHistory(true);
+// A fast range or page change can be answered out of order.
+let latestRequest = 0;
 
 const fetchHistory = async (force = false) => {
   const orgId = store.state.selectedOrganization?.identifier;
   if (!orgId || !props.alertId || mode.value === "inSecurity" || mode.value === "pending") return;
+  const request = ++latestRequest;
   loading.value = true;
   try {
-    const endTime = Date.now() * 1000;
-    const startTime = endTime - (RANGE_MS[range.value] ?? RANGE_MS["1h"]) * 1000;
+    const { startTime, endTime } = historyRangeBounds(props.range);
     const read = <T,>(options: any): Promise<T> => {
       if (force) {
         void queryClient.invalidateQueries({
@@ -254,33 +223,33 @@ const fetchHistory = async (force = false) => {
       }
       return queryClient.fetchQuery(options);
     };
-    const opts = alertHistoryQuery(orgId, {
-      // An anomaly id fails the endpoint's `alert_id` existence check outright.
-      ...(props.isAnomaly ? { anomaly_id: props.alertId } : { alert_id: props.alertId }),
-      ...(mode.value === "siem" ? { siem: true } : {}),
-      start_time: startTime,
-      end_time: endTime,
-      from: (currentPage.value - 1) * pageSize.value,
-      size: pageSize.value,
-    });
+    const opts = alertHistoryQuery(
+      orgId,
+      {
+        // An anomaly id fails the endpoint's `alert_id` existence check outright.
+        ...(props.isAnomaly ? { anomaly_id: props.alertId } : { alert_id: props.alertId }),
+        ...(mode.value === "siem" ? { siem: true } : {}),
+        start_time: startTime,
+        end_time: endTime,
+        from: (currentPage.value - 1) * pageSize.value,
+        size: pageSize.value,
+      },
+      // A picked window must not share a cache entry with a nearby one.
+      props.range.relative === null,
+    );
     const data = await read<any>(opts);
+    if (request !== latestRequest) return;
     // The cache records the fetch time; fetchQuery does not hand it back, so read it here.
     lastUpdatedAt.value = queryClient.getQueryState(opts.queryKey)?.dataUpdatedAt ?? Date.now();
     history.value = data?.hits || [];
     totalCount.value = data?.total || 0;
   } catch {
+    if (request !== latestRequest) return;
     history.value = [];
     totalCount.value = 0;
   } finally {
-    loading.value = false;
+    if (request === latestRequest) loading.value = false;
   }
-};
-
-const onRangeChange = (value: unknown) => {
-  if (!value) return;
-  range.value = String(value);
-  currentPage.value = 1;
-  fetchHistory();
 };
 
 const onPaginationChange = (params: { page: number; size: number }) => {
@@ -288,6 +257,14 @@ const onPaginationChange = (params: { page: number; size: number }) => {
   pageSize.value = params.size;
   fetchHistory();
 };
+
+watch(
+  () => props.range,
+  () => {
+    currentPage.value = 1;
+    fetchHistory();
+  },
+);
 
 watch(
   () => props.alertId,
@@ -341,6 +318,7 @@ const columns = computed<OTableColumnDef[]>(() => [
           accessorKey: "actual_value",
           header: t("alerts.historyTable.condition"),
           cell: " ",
+          minSize: 240,
           resizable: true,
           meta: { align: "left", flex: true },
         } as OTableColumnDef,
@@ -390,4 +368,16 @@ const columns = computed<OTableColumnDef[]>(() => [
     meta: { align: "left" },
   },
 ]);
+
+// The page draws Refresh and the column selector, beside the range both history views share.
+defineExpose({
+  refresh: () => fetchHistory(true),
+  loading,
+  lastUpdatedAt,
+  columns,
+  columnVisibility,
+  setColumnVisibility,
+  hasResizedColumns: computed(() => tableRef.value?.hasResizedColumns ?? false),
+  resetColumnSizes: () => tableRef.value?.resetColumnSizes(),
+});
 </script>
