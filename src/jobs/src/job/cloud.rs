@@ -32,7 +32,7 @@ use db::{
     organization::{self, get_org_setting},
 };
 use hashbrown::HashSet;
-use infra::table::org_users::get_admin;
+use infra::{cluster::job_owner, table::org_users::get_admin};
 use o2_enterprise::enterprise::{
     cloud::billings::{MeteringDetail, MeteringProvider},
     metering::billing_exempt::billing_exempt_filter,
@@ -49,6 +49,11 @@ use crate::{
 /// and do not fit specifically anywhere else
 // interval for checking and reporting no ingestion events
 const NO_INGESTION_REPORT_INTERVAL: u64 = 3600;
+
+const DAILY_REPORT_INTERVAL: u64 = 24 * 3600;
+
+/// How often a scheduler checks whether a job of [`run_once_per_interval`] is due.
+const DUE_CHECK_INTERVAL: u64 = 60;
 
 /// DB flush interval for trial quota deductions (seconds).
 const TRIAL_QUOTA_FLUSH_INTERVAL: u64 = 10;
@@ -100,13 +105,33 @@ struct UsageRecords {
 }
 
 pub fn start() {
-    tokio::spawn(async move { run_no_ingestion_period().await });
-    tokio::spawn(async move { run_no_ingestion_daily().await });
-    tokio::spawn(async move { run_org_expiry_daily().await });
+    tokio::spawn(run_once_per_interval(
+        "no_ingestion_period",
+        NO_INGESTION_REPORT_INTERVAL,
+        report_no_ingestion_period,
+    ));
+    tokio::spawn(run_once_per_interval(
+        "no_ingestion_daily",
+        DAILY_REPORT_INTERVAL,
+        report_no_ingestion_daily,
+    ));
+    tokio::spawn(run_once_per_interval(
+        "org_expiry_daily",
+        DAILY_REPORT_INTERVAL,
+        report_org_expiry_daily,
+    ));
+    tokio::spawn(run_once_per_interval(
+        "external_contract_expiry",
+        EXTERNAL_CONTRACT_CHECK_INTERVAL,
+        check_external_contract_expiry,
+    ));
+    tokio::spawn(run_once_per_interval(
+        "budget_warning",
+        BUDGET_WARNING_INTERVAL,
+        send_all_budget_warnings,
+    ));
     tokio::spawn(async move { run_ai_quota_check().await });
-    tokio::spawn(async move { run_external_contract_expiry_check().await });
     tokio::spawn(async move { run_org_domain_ownership_validation().await });
-    tokio::spawn(async move { run_budget_warning_emails().await });
 }
 
 /// Start trial quota background jobs (flush + cluster sync).
@@ -116,6 +141,45 @@ pub fn start_trial_quota_jobs() {
     tokio::spawn(async move {
         openobserve_core::trial_quota::subscribe_ha_queue().await;
     });
+}
+
+/// Runs `job` once in each interval, on one scheduler node. Intervals start on the clock.
+async fn run_once_per_interval<F, Fut>(name: &str, interval_secs: u64, job: F)
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = ()>,
+{
+    let key = format!("/cloud/jobs/{name}");
+    let interval_micros = interval_secs as i64 * 1_000_000;
+    let mut ticker = tokio::time::interval(tokio::time::Duration::from_secs(DUE_CHECK_INTERVAL));
+    loop {
+        ticker.tick().await;
+        match take_due_run(&key, interval_micros, now_micros()).await {
+            Ok(true) => job().await,
+            Ok(false) => {}
+            Err(e) => {
+                log::error!("[CLOUD] {name}: could not select the node, skipped this check: {e}")
+            }
+        }
+    }
+}
+
+/// Whether this node must run the current interval. The run is stored before it starts, as a
+/// reminder that is lost in a crash is better than one that is sent twice.
+async fn take_due_run(
+    key: &str,
+    interval_micros: i64,
+    now: i64,
+) -> Result<bool, infra::errors::Error> {
+    let Some((last, _)) = job_owner::take_ownership(key).await? else {
+        return Ok(false);
+    };
+    let interval_start = now - now % interval_micros;
+    if interval_start <= last {
+        return Ok(false);
+    }
+    job_owner::update_offset(key, last, interval_start).await?;
+    Ok(true)
 }
 
 async fn run_org_domain_ownership_validation() {
@@ -159,17 +223,13 @@ async fn run_org_domain_ownership_validation() {
     }
 }
 
-async fn run_no_ingestion_period() {
-    let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(
-        NO_INGESTION_REPORT_INTERVAL,
-    ));
-    interval.tick().await; // trigger the first run
-    loop {
-        report_org_no_ingestion(24, "24hr").await;
-        report_org_no_ingestion(24 * 7, "7d").await;
-        report_org_no_ingestion(24 * 13, "13d").await;
-        interval.tick().await;
-    }
+/// Counts back from the start of the hour, so the checked hours of two runs do not overlap.
+async fn report_no_ingestion_period() {
+    let now = now_micros();
+    let current_hour = now - now % hour_micros(1);
+    report_org_no_ingestion(current_hour, 24, "24hr").await;
+    report_org_no_ingestion(current_hour, 24 * 7, "7d").await;
+    report_org_no_ingestion(current_hour, 24 * 13, "13d").await;
 }
 
 async fn report_to_segment(event: &str, org_id: &str, duration: &str) {
@@ -206,16 +266,15 @@ async fn report_to_segment(event: &str, org_id: &str, duration: &str) {
         .await;
 }
 
-async fn report_org_no_ingestion(start_hour: i64, duration: &str) {
+async fn report_org_no_ingestion(current_hour: i64, start_hour: i64, duration: &str) {
     let h_start_micro = hour_micros(start_hour);
     let h_end_micro = hour_micros(start_hour + 1);
 
     log::info!("checking no ingestion for duration {duration}");
-    let now = now_micros();
 
     let filter = infra::table::organizations::ListFilter {
-        created_after: Some(now - h_end_micro),
-        created_before: Some(now - h_start_micro),
+        created_after: Some(current_hour - h_end_micro),
+        created_before: Some(current_hour - h_start_micro),
         limit: None,
         exclude_deleted: true,
     };
@@ -389,130 +448,106 @@ async fn check_all_orgs_ai_quota() {
     }
 }
 
-async fn run_no_ingestion_daily() {
-    let mut interval = tokio::time::interval(tokio::time::Duration::from_hours(24));
-    loop {
-        interval.tick().await;
-        log::info!("starting daily no ingestion reporting");
-        let orgs = match get_usage(
-            format!(
-                "select org_id from \"{USAGE_STREAM}\" where event = 'Ingestion' group by org_id"
-            ),
-            now_micros() - hour_micros(24), // last 24 hours
-            now_micros(),
-            false,
-        )
-        .await
-        {
+async fn report_no_ingestion_daily() {
+    log::info!("starting daily no ingestion reporting");
+    let orgs = match get_usage(
+        format!("select org_id from \"{USAGE_STREAM}\" where event = 'Ingestion' group by org_id"),
+        now_micros() - hour_micros(24), // last 24 hours
+        now_micros(),
+        false,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("error in getting orgs for checking no ingestion in last 24 hrs : {e}");
+            return;
+        }
+    };
+    // get the org_ids which have ingested data in last 24 hours
+    let orgs: HashSet<_> = orgs
+        .into_iter()
+        .flat_map(|v| {
+            v.pointer("/org_id")
+                .and_then(|v| v.as_str())
+                .map(|v| v.to_string())
+        })
+        .collect();
+
+    // get list of all orgs in db, which should be already cached
+    let org_cache = { ORGANIZATIONS.read().await.clone() };
+
+    for (org, _) in org_cache {
+        // skip for these two as internal orgs
+        if org == "_meta" || org == "default" {
+            continue;
+        }
+        let trial_period = match is_org_in_free_trial_period(&org).await {
             Ok(v) => v,
             Err(e) => {
-                log::error!("error in getting orgs for checking no ingestion in last 24 hrs : {e}");
+                log::error!(
+                    "error in getting trial period info for org {org} for no ingestion daily :{e}"
+                );
                 continue;
             }
         };
-        // get the org_ids which have ingested data in last 24 hours
-        let orgs: HashSet<_> = orgs
-            .into_iter()
-            .flat_map(|v| {
-                v.pointer("/org_id")
-                    .and_then(|v| v.as_str())
-                    .map(|v| v.to_string())
-            })
-            .collect();
-
-        // get list of all orgs in db, which should be already cached
-        let org_cache = { ORGANIZATIONS.read().await.clone() };
-
-        for (org, _) in org_cache {
-            // skip for these two as internal orgs
-            if org == "_meta" || org == "default" {
-                continue;
-            }
-            let trial_period = match is_org_in_free_trial_period(&org).await {
-                Ok(v) => v,
-                Err(e) => {
-                    log::error!(
-                        "error in getting trial period info for org {org} for no ingestion daily :{e}"
-                    );
-                    continue;
-                }
-            };
-            // if not ingested data in last 24 hours and org is in free trial/ subscribed
-            // send an event for that org
-            if !orgs.contains(&org) && trial_period {
-                report_to_segment("OpenObserve - No ingestion in last day", &org, "last 1 day")
-                    .await;
-            }
+        // if not ingested data in last 24 hours and org is in free trial/ subscribed
+        // send an event for that org
+        if !orgs.contains(&org) && trial_period {
+            report_to_segment("OpenObserve - No ingestion in last day", &org, "last 1 day").await;
         }
-        log::info!("daily no ingestion reporting completed");
     }
+    log::info!("daily no ingestion reporting completed");
 }
 
-async fn run_org_expiry_daily() {
+async fn report_org_expiry_daily() {
     use o2_enterprise::enterprise::cloud::billings;
     let hr_micro = hour_micros(24);
-    let mut interval = tokio::time::interval(tokio::time::Duration::from_hours(24));
-    loop {
-        interval.tick().await;
-        let now = chrono::Utc::now().timestamp_micros();
-        log::info!("starting daily expiry reminder reporting");
-        // get all orgs from db, which should be cached in memory
-        let org_cache = { ORGANIZATIONS.read().await.clone() };
+    let now = chrono::Utc::now().timestamp_micros();
+    log::info!("starting daily expiry reminder reporting");
+    // get all orgs from db, which should be cached in memory
+    let org_cache = { ORGANIZATIONS.read().await.clone() };
 
-        for (org, _) in org_cache {
-            // skip internal orgs
-            if org == "_meta" || org == "default" {
+    for (org, _) in org_cache {
+        // skip internal orgs
+        if org == "_meta" || org == "default" {
+            continue;
+        }
+
+        // get the subscription for the org, this would also likely be cached in memory
+        let subscription = match billings::get_billing_by_org_id(&org).await {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!("error getting billing info for org {org} for org expiry daily : {e}");
                 continue;
             }
+        };
 
-            // get the subscription for the org, this would also likely be cached in memory
-            let subscription = match billings::get_billing_by_org_id(&org).await {
+        // if org is free, then report how many days for expiry
+        if subscription.is_none_or(|s| s.subscription_type.is_free_sub()) {
+            // org record is also cached in memory for most cases
+            let org_record = match infra::table::organizations::get(&org).await {
                 Ok(v) => v,
                 Err(e) => {
                     log::error!(
-                        "error getting billing info for org {org} for org expiry daily : {e}"
+                        "error in getting org record for org {org} for org expiry daily : {e}"
                     );
                     continue;
                 }
             };
-
-            // if org is free, then report how many days for expiry
-            if subscription.is_none_or(|s| s.subscription_type.is_free_sub()) {
-                // org record is also cached in memory for most cases
-                let org_record = match infra::table::organizations::get(&org).await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        log::error!(
-                            "error in getting org record for org {org} for org expiry daily : {e}"
-                        );
-                        continue;
-                    }
-                };
-                // if trial period is still on going, then report the remaining days
-                if now <= org_record.trial_ends_at {
-                    let remaining_days = (org_record.trial_ends_at - now) / hr_micro;
-                    report_to_segment(
-                        "OpenObserve - Org expiry reminder",
-                        &org,
-                        &format!("{remaining_days} days"),
-                    )
-                    .await;
-                }
+            // if trial period is still on going, then report the remaining days
+            if now <= org_record.trial_ends_at {
+                let remaining_days = (org_record.trial_ends_at - now) / hr_micro;
+                report_to_segment(
+                    "OpenObserve - Org expiry reminder",
+                    &org,
+                    &format!("{remaining_days} days"),
+                )
+                .await;
             }
         }
-        log::info!("daily expiry reminder reporting completed");
     }
-}
-
-async fn run_external_contract_expiry_check() {
-    let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(
-        EXTERNAL_CONTRACT_CHECK_INTERVAL,
-    ));
-    interval.tick().await; // skip first immediate tick
-    loop {
-        interval.tick().await;
-        check_external_contract_expiry().await;
-    }
+    log::info!("daily expiry reminder reporting completed");
 }
 
 async fn check_external_contract_expiry() {
@@ -705,52 +740,41 @@ fn find_pending_expiry_stage(
         .map(|(_, stage)| *stage)
 }
 
-async fn run_budget_warning_emails() {
-    let mut interval =
-        tokio::time::interval(tokio::time::Duration::from_secs(BUDGET_WARNING_INTERVAL));
-    loop {
-        // we will skip first tick, which is ok, and we anyways want this at top, so we can continue
-        // from the loop
-        interval.tick().await;
-        let now = now_micros();
-        log::info!("starting budget warning emails checks at {now}");
-        let billed_orgs =
-            match o2_enterprise::enterprise::cloud::customer_billings::list_customer_billings()
-                .await
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    log::error!(
-                        "error getting customer billings list : {e}, skipping {now} iteration"
-                    );
-                    continue;
-                }
-            };
-        let stripe_orgs: Vec<_> = billed_orgs
-            .into_iter()
-            .filter(|v| v.provider == MeteringProvider::Stripe)
-            .collect();
-        for org in stripe_orgs {
-            let settings = match get_org_setting(&org.org_id).await {
-                Ok(v) => v,
-                Err(e) => {
-                    log::error!(
-                        "error getting settings for org {} for budget warning, skipping : {e}",
-                        org.org_id
-                    );
-                    continue;
-                }
-            };
-            if !settings.budget_config.is_empty()
-                && let Some(cid) = &org.customer_id
-                && let Err(e) =
-                    send_budget_warning_emails(&org.org_id, cid, settings.budget_config).await
-            {
+async fn send_all_budget_warnings() {
+    let now = now_micros();
+    log::info!("starting budget warning emails checks at {now}");
+    let billed_orgs =
+        match o2_enterprise::enterprise::cloud::customer_billings::list_customer_billings().await {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!("error getting customer billings list : {e}, skipping {now} iteration");
+                return;
+            }
+        };
+    let stripe_orgs: Vec<_> = billed_orgs
+        .into_iter()
+        .filter(|v| v.provider == MeteringProvider::Stripe)
+        .collect();
+    for org in stripe_orgs {
+        let settings = match get_org_setting(&org.org_id).await {
+            Ok(v) => v,
+            Err(e) => {
                 log::error!(
-                    "error in sending warning emails for budget config for org {} : {e}",
+                    "error getting settings for org {} for budget warning, skipping : {e}",
                     org.org_id
                 );
+                continue;
             }
+        };
+        if !settings.budget_config.is_empty()
+            && let Some(cid) = &org.customer_id
+            && let Err(e) =
+                send_budget_warning_emails(&org.org_id, cid, settings.budget_config).await
+        {
+            log::error!(
+                "error in sending warning emails for budget config for org {} : {e}",
+                org.org_id
+            );
         }
     }
 }
@@ -1189,6 +1213,24 @@ mod tests {
             find_pending_expiry_stage(1, None),
             Some(ExpiryNotificationStage::ThirtyDay)
         );
+    }
+
+    #[tokio::test]
+    async fn a_job_runs_once_in_each_interval_also_after_a_restart() {
+        infra::db::create_table().await.unwrap();
+        const DAY: i64 = DAILY_REPORT_INTERVAL as i64 * 1_000_000;
+        let key = format!("/cloud/jobs/test_{}", config::ider::uuid());
+        let midnight = 1_700_000_000_000_000 / DAY * DAY;
+        for (now, want) in [
+            (midnight + DAY / 2, true),
+            (midnight + DAY / 2 + 1, false),
+            (midnight + DAY - 1, false),
+            (midnight + DAY, true),
+            (midnight + 4 * DAY + 1, true),
+            (midnight + 5 * DAY, true),
+        ] {
+            assert_eq!(take_due_run(&key, DAY, now).await.unwrap(), want, "{now}");
+        }
     }
 
     #[test]
