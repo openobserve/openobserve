@@ -6,11 +6,26 @@ set -euo pipefail
 
 docs=false ci=false build_support=false ops=false backend=false frontend=false
 api_tests=false ui_tests=false db_tests=false test_data=false mobile=false unknown=false
+push_build=false push_rust=false push_ui=false
 workflows=""
 n=0
 while IFS= read -r f; do
   [ -z "$f" ] && continue
   n=$((n+1))
+  # Main runs cross-suite parity checks on shared inputs, including Markdown and embedded images.
+  if [[ ${GITHUB_EVENT_NAME:-} == push ]]; then
+    case "$f" in
+      .github/actions/*|config/prebuilt-*.json) push_build=true; push_ui=true ;;
+      src/config/src/meta/oncall/*|src/config/src/meta/alerts/*|src/config/src/utils/redact/*|src/core/src/ai_chat/*) push_build=true; push_ui=true ;;
+      src/*|.github/protoc.sh) push_build=true ;;
+      web/*/__fixtures__/*|web/src/assets/dashboards/*|web/src/composables/assistant/*) push_rust=true; push_ui=true ;;
+      web/src/utils/dbm/*|web/src/utils/internalStreams.ts|web/src/components/ingestion/setupCard/content/*) push_rust=true; push_ui=true ;;
+      web/src/*|tests/ui-testing/*|scripts/translations/*) push_ui=true ;;
+      tests/test-data/query-agent/*) push_rust=true; push_ui=true ;;
+      tests/test-data/*|tests/sourcemaps.zip|tests/api-testing/helpers/*) push_rust=true ;;
+      downloadO2.sh|tests/input.json|tests/trace_input.json) push_rust=true ;;
+    esac
+  fi
   case "$f" in
     *.md|docs/*|screenshots/*|qa-reports/*|*.png|*.jpg|*.jpeg|*.gif|*.svg|*.webp|LICENSE|.github/ISSUE_TEMPLATE/*) docs=true ;;
     .github/workflows/*) ci=true; workflows="$workflows ${f#.github/workflows/}" ;;
@@ -33,10 +48,10 @@ done
 [ "$n" -eq 0 ] && unknown=true
 
 or() { for v in "$@"; do [ "$v" = true ] && { echo true; return; }; done; echo false; }
-run_unit_backend=$(or "$backend" "$build_support" "$unknown")
-run_unit_ui=$(or "$frontend" "$unknown")
+run_unit_backend=$(or "$backend" "$build_support" "$push_build" "$push_rust" "$unknown")
+run_unit_ui=$(or "$frontend" "$push_ui" "$unknown")
 run_api=$(or "$backend" "$api_tests" "$test_data" "$unknown")
-run_db=$(or "$backend" "$db_tests" "$unknown")
+run_db=$(or "$backend" "$db_tests" "$push_build" "$unknown")
 run_playwright=$(or "$backend" "$frontend" "$ui_tests" "$test_data" "$unknown")
 run_enterprise=$(or "$backend" "$frontend" "$unknown")
 
