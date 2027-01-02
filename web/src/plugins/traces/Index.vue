@@ -2409,8 +2409,22 @@ async function applyEvidenceLink() {
   }
 }
 
-/** `leftOrg`: the org an org switch left; a URL still on that org is the page's own sync, not a shared link. */
-async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
+// Opening the page and its first search are one step, so that search writes over the entry the visit opened.
+function searchOnArrival(search: () => void) {
+  const held = replaceNextUrlWrite;
+  replaceNextUrlWrite = true;
+  try {
+    search();
+  } finally {
+    replaceNextUrlWrite = held;
+  }
+}
+
+/**
+ * `leftOrg`: the org an org switch left; a URL still on that org is the page's own sync, not a shared link.
+ * `arriving`: the load opens the page, so its search adds no history entry.
+ */
+async function loadPageData({ leftOrg = "", forceRun = false, arriving = false } = {}) {
   const generation = pageGeneration;
   pageLoaded = false;
   const query = router.currentRoute.value.query;
@@ -2441,15 +2455,19 @@ async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
   pendingLanding = null;
   const linkRun = pendingLinkRun && !searchObj.meta.sqlMode && !urlFromLeftOrg;
   pendingLinkRun = false;
+  // Until the org switch's navigation lands, the entry still holds the left org's search, so it is kept.
+  const onLeftOrgEntry = !!leftOrg && router.currentRoute.value.query.org_identifier === leftOrg;
+  const runSearch = (source: "auto" | "landing") =>
+    arriving && !onLeftOrgEntry ? searchOnArrival(() => searchData(source)) : searchData(source);
   if (searchObj.data.stream.selectedStream.value && !fromAssistant()) {
     // Only a restore from recent searches is a user run; any other landing runs without recording.
     if (landing) {
-      if (landing.run) searchData("auto");
+      if (landing.run) runSearch("auto");
     } else if (
       (streamFromUrl || linkRun || !isAutoRunOff()) &&
       (forcedRun || forceRun || linkRun || !reopensStagedEdit())
     ) {
-      searchData("landing");
+      runSearch("landing");
     }
   }
   // A count cut off by leaving has nothing left to land it once this load runs no search.
@@ -2547,7 +2565,7 @@ async function initializePage() {
       replaceNextUrlWrite = false;
     }
   } else if (!searchObj.loading) {
-    await loadPageData({ leftOrg });
+    await loadPageData({ leftOrg, arriving: true });
   } else {
     searchObj.loadingStream = false;
     pendingUrlPage = null;
@@ -2640,7 +2658,7 @@ onActivated(async () => {
   const params = router.currentRoute.value.query;
   if (queryChanged && params.reload === "true") {
     restoreUrlQueryParams();
-    await loadPageData();
+    await loadPageData({ arriving: true });
     if (left()) return;
     reloaded = true;
   }
@@ -2650,7 +2668,7 @@ onActivated(async () => {
     resetSearchObj();
     streamListLoaded.value = false;
     restoreUrlQueryParams();
-    await loadPageData({ leftOrg });
+    await loadPageData({ leftOrg, arriving: true });
     if (left()) return;
     reloaded = true;
   }
@@ -2664,7 +2682,7 @@ onActivated(async () => {
     if (applyHandoffFilter()) {
       // A reload or org switch above may have used it up on the load without the filter.
       pendingLinkRun = true;
-      await loadPageData();
+      await loadPageData({ arriving: true });
       reloaded = true;
     }
   }
@@ -2674,11 +2692,11 @@ onActivated(async () => {
     await applyEvidenceLink();
   } else if (queryChanged) {
     restoreUrlQueryParams();
-    await loadPageData();
+    await loadPageData({ arriving: true });
   } else if (rerunSearch) {
     // Back must show the page the user left, as a remount would from the URL.
     pendingUrlPage = searchObj.data.resultGrid.currentPage;
-    runQueryFn(false);
+    searchOnArrival(() => runQueryFn(false));
   } else if (rerunCount) {
     refreshResultCount();
   }
