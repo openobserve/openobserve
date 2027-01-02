@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 axum.workspace = true
+flate2.workspace = true
 mime_guess.workspace = true
 rust-embed-for-web.workspace = true
 

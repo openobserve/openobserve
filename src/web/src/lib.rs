@@ -34,6 +34,5 @@ pub use ui::ui_routes;
 #[derive(RustEmbed)]
 #[folder = "../../web/dist/"]
 #[allow_missing = true]
-#[gzip = false]
-#[br = false]
+#[format = "gzip"]
 pub struct WebAssets;
