@@ -138,6 +138,8 @@
       "openCases": "Casi aperti",
       "casesUnsupported": "La gestione dei casi non è disponibile in questa distribuzione",
       "noOpenCases": "Nessun caso aperto",
+      "casesError": "Impossibile caricare i casi aperti.",
+      "sourcesError": "Impossibile caricare le origini di sicurezza.",
       "untitledCase": "Caso senza titolo",
       "caseAlerts": "{n} avviso | {n} avvisi",
       "triage": "Coda di triage",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Registro modifiche",
+      "loadError": "Impossibile caricare il registro delle modifiche.",
       "hint": "Chi ha modificato rilevamenti, origini, casi e concessioni di ruoli di Sicurezza, per tutto il periodo in cui viene conservata la traccia di controllo",
       "includeReads": "Includi letture",
       "when": "Quando",

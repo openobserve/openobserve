@@ -120,6 +120,7 @@ const incidents = ref<Incident[]>([]);
 const casesLoading = ref(false);
 const casesUnsupported = ref(false);
 const casesDenials = ref<AccessDenial[]>([]);
+const casesError = ref(false);
 
 const lastRunAt = ref<number | null>(null);
 let detectionsReady: Promise<void> = Promise.resolve();
@@ -154,12 +155,15 @@ async function fetchCases(seq: number) {
     if (seq !== refreshSeq) return;
     incidents.value = [...(open.data?.incidents ?? []), ...(investigating.data?.incidents ?? [])];
     openCasesTotal.value = Number(open.data?.total ?? 0) + Number(investigating.data?.total ?? 0);
+    casesError.value = false;
   } catch (e: any) {
     if (seq !== refreshSeq) return;
+    casesError.value = false;
     // With incidents on, a plain 403 is the role; a license 403 or a 404 means no incident correlation.
     if (store.state.zoConfig?.incidents_enabled === true && isForbiddenError(e))
       casesDenials.value = [viewDenial("incidents", "list", failedRequests(e))];
     else if ([403, 404].includes(e?.response?.status)) casesUnsupported.value = true;
+    else casesError.value = true;
     incidents.value = [];
     openCasesTotal.value = 0;
   } finally {
@@ -392,6 +396,17 @@ const sources = computed<SourceRow[]>(() => {
     }))
     .sort((a, b) => HEALTH_RANK[a.health] - HEALTH_RANK[b.health] || b.docs - a.docs);
 });
+// Held through a retry, whose pending state clears the query's own error before the result lands.
+const sourcesError = ref(false);
+watch(
+  () => [securitySources.error.value, securitySources.loading.value] as const,
+  ([error, busy]) => {
+    if (error) sourcesError.value = true;
+    else if (!busy) sourcesError.value = false;
+  },
+  { immediate: true },
+);
+const sourcesFailed = computed(() => sourcesError.value && !sources.value.length);
 const quietSources = computed(() => sources.value.filter((s) => s.health === "quiet").length);
 const liveSources = computed(() => sources.value.filter((s) => s.health === "live").length);
 
@@ -444,7 +459,10 @@ const stats = computed<StatItem[]>(() => [
   {
     key: "cases",
     label: t("siem.overview.stat.openCases"),
-    value: casesUnsupported.value || casesDenials.value.length ? "—" : openCasesTotal.value,
+    value:
+      casesUnsupported.value || casesError.value || casesDenials.value.length
+        ? "—"
+        : openCasesTotal.value,
     icon: "assignment",
     tone: "warning",
     dataTest: "security-overview-stat-cases",
@@ -460,7 +478,7 @@ const stats = computed<StatItem[]>(() => [
   {
     key: "quiet",
     label: t("siem.overview.stat.quietSources"),
-    value: quietSources.value,
+    value: sourcesFailed.value ? "—" : quietSources.value,
     icon: "sync-problem",
     tone: "warning",
     dataTest: "security-overview-stat-quiet",
@@ -532,6 +550,26 @@ const notices = computed<SecurityNotice[]>(() => {
       tone: "error",
       text: t("siem.overview.rulesError", { reason: rulesError.value }),
       dataTest: "security-overview-rules-error",
+    });
+  }
+  if (casesError.value) {
+    out.push({
+      key: "cases-error",
+      tone: "error",
+      text: t("siem.overview.casesError"),
+      actionLabel: t("common.retry"),
+      onAction: () => !casesLoading.value && void fetchCases(refreshSeq),
+      dataTest: "security-overview-cases-error",
+    });
+  }
+  if (sourcesError.value) {
+    out.push({
+      key: "sources-error",
+      tone: "error",
+      text: t("siem.overview.sourcesError"),
+      actionLabel: t("common.retry"),
+      onAction: () => void fetchStreams(),
+      dataTest: "security-overview-sources-error",
     });
   }
   if (historyError.value) {
@@ -684,7 +722,7 @@ function nav(path: string, query: Record<string, string> = {}) {
 
         <SecurityPanel
           :title="t('siem.overview.openCases')"
-          :count="casesUnsupported || casesDenials.length ? null : openCasesTotal"
+          :count="casesUnsupported || casesError || casesDenials.length ? null : openCasesTotal"
           icon="assignment"
           tone="warning"
           class="h-80"
@@ -716,6 +754,13 @@ function nav(path: string, query: Record<string, string> = {}) {
             :title="t('siem.overview.casesUnsupported')"
           />
           <OEmptyState
+            v-else-if="casesError"
+            size="inline"
+            icon="error-outline"
+            :title="t('siem.overview.casesError')"
+            data-test="security-overview-cases-error-state"
+          />
+          <OEmptyState
             v-else-if="!openCases.length"
             size="inline"
             icon="task-alt"
@@ -729,9 +774,9 @@ function nav(path: string, query: Record<string, string> = {}) {
               role="button"
               tabindex="0"
               :data-test="`security-overview-case-${c.id}`"
-              @click="nav('/security/cases')"
-              @keydown.enter="nav('/security/cases')"
-              @keydown.space.prevent="nav('/security/cases')"
+              @click="nav('/security/cases', { case: c.id })"
+              @keydown.enter="nav('/security/cases', { case: c.id })"
+              @keydown.space.prevent="nav('/security/cases', { case: c.id })"
             >
               <OTag type="severity" :value="c.severity.toLowerCase()" size="xs" />
               <div class="flex min-w-0 flex-1 flex-col">
@@ -942,7 +987,11 @@ function nav(path: string, query: Record<string, string> = {}) {
 
         <SecurityPanel
           :title="t('siem.overview.sources')"
-          :hint="t('siem.overview.sourcesHint', { live: liveSources, total: sources.length })"
+          :hint="
+            sourcesFailed
+              ? undefined
+              : t('siem.overview.sourcesHint', { live: liveSources, total: sources.length })
+          "
           icon="database"
           :tone="quietSources ? 'warning' : 'primary'"
           class="h-96 xl:h-auto xl:max-h-96 xl:@max-4xl/page:h-96"
@@ -965,6 +1014,13 @@ function nav(path: string, query: Record<string, string> = {}) {
           >
             <OSkeleton v-for="n in 4" :key="n" type="text" class="h-6" />
           </div>
+          <OEmptyState
+            v-else-if="sourcesFailed"
+            size="inline"
+            icon="error-outline"
+            :title="t('siem.overview.sourcesError')"
+            data-test="security-overview-sources-error-state"
+          />
           <OEmptyState
             v-else-if="!sources.length"
             size="inline"

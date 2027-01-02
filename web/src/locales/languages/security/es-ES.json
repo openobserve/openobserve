@@ -138,6 +138,8 @@
       "openCases": "Casos abiertos",
       "casesUnsupported": "La gestión de casos no está disponible en esta implementación",
       "noOpenCases": "No hay casos abiertos",
+      "casesError": "No se pudieron cargar los casos abiertos.",
+      "sourcesError": "No se pudieron cargar las fuentes de seguridad.",
       "untitledCase": "Caso sin título",
       "caseAlerts": "{n} alerta | {n} alertas",
       "triage": "Cola de triaje",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Registro de cambios",
+      "loadError": "No se pudo cargar el registro de cambios.",
       "hint": "Quién cambió las detecciones, las fuentes, los casos y las concesiones de roles de Seguridad, durante todo el tiempo que se conserve el registro de auditoría",
       "includeReads": "Incluir lecturas",
       "when": "Cuándo",

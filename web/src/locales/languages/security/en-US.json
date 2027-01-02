@@ -138,6 +138,8 @@
       "openCases": "Open cases",
       "casesUnsupported": "Case management is not available on this deployment",
       "noOpenCases": "No open cases",
+      "casesError": "Open cases could not be loaded.",
+      "sourcesError": "Security sources could not be loaded.",
       "untitledCase": "Untitled case",
       "caseAlerts": "{n} alert | {n} alerts",
       "triage": "Triage queue",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Change log",
+      "loadError": "The change log could not be loaded.",
       "hint": "Who changed detections, sources, cases and Security role grants, for as long as the audit trail is kept",
       "includeReads": "Include reads",
       "when": "When",

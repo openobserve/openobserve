@@ -138,6 +138,8 @@
       "openCases": "Otwarte sprawy",
       "casesUnsupported": "Zarządzanie sprawami nie jest dostępne w tym wdrożeniu",
       "noOpenCases": "Brak otwartych spraw",
+      "casesError": "Nie można wczytać otwartych spraw.",
+      "sourcesError": "Nie można wczytać źródeł bezpieczeństwa.",
       "untitledCase": "Sprawa bez tytułu",
       "caseAlerts": "{n} alert | {n} alerty",
       "triage": "Kolejka triage",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Dziennik zmian",
+      "loadError": "Nie można wczytać dziennika zmian.",
       "hint": "Kto zmieniał detekcje, źródła, sprawy i przydziały ról Bezpieczeństwa, przez cały okres przechowywania dziennika audytu",
       "includeReads": "Uwzględnij odczyty",
       "when": "Kiedy",

@@ -138,6 +138,8 @@
       "openCases": "Vụ việc đang mở",
       "casesUnsupported": "Quản lý vụ việc không khả dụng trên triển khai này",
       "noOpenCases": "Không có vụ việc đang mở",
+      "casesError": "Không thể tải các vụ việc đang mở.",
+      "sourcesError": "Không thể tải các nguồn bảo mật.",
       "untitledCase": "Vụ việc chưa có tiêu đề",
       "caseAlerts": "{n} cảnh báo | {n} cảnh báo",
       "triage": "Hàng đợi phân loại",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "Nhật ký thay đổi",
+      "loadError": "Không thể tải nhật ký thay đổi.",
       "hint": "Ai đã thay đổi phát hiện, nguồn, vụ việc và quyền vai trò Security, trong suốt thời gian nhật ký kiểm tra được lưu giữ",
       "includeReads": "Bao gồm lượt đọc",
       "when": "Thời gian",

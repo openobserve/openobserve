@@ -138,6 +138,8 @@
       "openCases": "未结案件",
       "casesUnsupported": "此部署不支持案件管理",
       "noOpenCases": "没有未结案件",
+      "casesError": "无法加载未解决的案例。",
+      "sourcesError": "无法加载安全数据源。",
       "untitledCase": "未命名案件",
       "caseAlerts": "{n} 个告警 | {n} 个告警",
       "triage": "分诊队列",
@@ -1960,6 +1962,7 @@
     },
     "audit": {
       "title": "变更日志",
+      "loadError": "无法加载变更日志。",
       "hint": "记录谁更改了检测、来源、案例和安全角色授权，保留期限与审计日志一致",
       "includeReads": "包含读取操作",
       "when": "时间",
