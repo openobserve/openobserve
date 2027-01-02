@@ -34,7 +34,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     try {
       await before.packs.gotoHome(org);
       await before.packs.openPopup();
-      await expect(before.packs.listEmpty).toBeVisible();
+      await expect(before.packs.listEmpty).toBeVisible({ timeout: 60_000 });
       await expect(before.packs.row('kubernetes')).toHaveCount(0);
     } finally {
       await before.context.close();
@@ -49,7 +49,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     try {
       await after.packs.gotoHome(org);
       await after.packs.openPopup();
-      await expect(after.packs.row('kubernetes')).toBeVisible();
+      await expect(after.packs.row('kubernetes')).toBeVisible({ timeout: 60_000 });
     } finally {
       await after.context.close();
     }

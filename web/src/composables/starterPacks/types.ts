@@ -310,6 +310,9 @@ export interface PackInstallOptions {
   onProgress?: (record: PackInstallRecord) => void;
 }
 
+/** A bulk read that failed: its streams' fields are unknown, which is not the same as absent. */
+export class FieldsUnknownError extends Error {}
+
 /** Another install of the pack started first, so this one stopped before creating anything. */
 export class StarterPackBusyError extends Error {
   constructor(public readonly installedBy: string) {

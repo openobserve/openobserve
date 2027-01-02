@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, watch } from "vue";
+import { computed, defineAsyncComponent, h, ref, watch } from "vue";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -30,11 +30,13 @@ import { useBrowserMatches } from "@/composables/starterPacks/useBrowserMatches"
 import { usePackGate } from "@/composables/starterPacks/usePackGate";
 import { useRefreshMatches } from "@/composables/starterPacks/useRefreshMatches";
 import {
+  previewMatch,
   useStarterPackPopup,
   type PackEntry,
   type RailPack,
 } from "@/composables/starterPacks/useStarterPackPopup";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
+import StarterPackAskAdmin from "./StarterPackAskAdmin.vue";
 import StarterPackListPane from "./StarterPackListPane.vue";
 
 // Async, so the header chunk does not carry the setup drawer and its code highlighter.
@@ -67,6 +69,7 @@ const StarterPackDrawer = defineAsyncComponent({
 defineOptions({ inheritAttrs: false });
 
 const STALE_CHECK_MS = 5 * 60_000;
+const ANNOUNCE_AFTER_MS = 100;
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -86,10 +89,9 @@ const running = computed(
   () => entries.find(({ flow }) => flow.running.value && flow.claimed.value) ?? null,
 );
 const busy = computed(() => entries.some(({ flow }) => flow.running.value));
-// With nothing saved and nothing running the chip cannot show, so it asks the server nothing.
 const gate = usePackGate(
   org,
-  () => matches.show.value,
+  () => !store.state.kioskMode,
   () => popupOpen.value || busy.value,
 );
 // A retired org stays retired, so dropping its copy keeps later page loads from asking again.
@@ -103,9 +105,7 @@ watch(
   },
   { immediate: true },
 );
-const shown = computed(
-  () => !store.state.kioskMode && (!!running.value || (gate.visible.value && matches.show.value)),
-);
+const shown = computed(() => !store.state.kioskMode && (!!running.value || gate.visible.value));
 
 const rail = computed<RailPack[]>(() => {
   const copy = matches.copy.value;
@@ -132,13 +132,35 @@ const notSetUp = computed(() => rail.value.filter(({ setUp }) => !setUp).length)
 const bestStartId = computed(() =>
   rail.value.some((row) => row.setUp) ? null : (rail.value[0]?.entry.pack.id ?? null),
 );
+// A failed check never reads as "no packs match", which only a finished one can say.
+const phase = computed<"list" | "checking" | "refused" | "failed" | "none">(() => {
+  if (rail.value.length) return "list";
+  if (checker.running.value) return "checking";
+  if (!checker.failed.value) return "none";
+  return checker.refused.value ? "refused" : "failed";
+});
 const listSubtitle = computed(() => {
+  if (phase.value === "checking") return t("starterPacks.popup.checkingTitle");
+  if (phase.value === "refused" || phase.value === "failed") return null;
   if (!rail.value.length) return t("starterPacks.popup.subtitleNone");
   const count = notSetUp.value;
   return count
     ? t("starterPacks.popup.subtitle", { count }, count)
     : t("starterPacks.popup.subtitleAllSetUp");
 });
+
+// A screen reader stays silent on text that arrives together with its region, so the text comes later.
+const statusRegion = ref<HTMLElement | null>(null);
+const canAnnounce = ref(false);
+watch(statusRegion, (region, _previous, onCleanup) => {
+  canAnnounce.value = false;
+  if (!region) return;
+  const timer = setTimeout(() => (canAnnounce.value = true), ANNOUNCE_AFTER_MS);
+  onCleanup(() => clearTimeout(timer));
+});
+
+// A first check, running or failed, says all there is to say in the body.
+const footerShown = computed(() => phase.value === "list" || phase.value === "none");
 
 const primaryLabel = computed(() => {
   const row = selected.value;
@@ -148,13 +170,29 @@ const primaryLabel = computed(() => {
   return t("starterPacks.popup.reviewSetUp");
 });
 
+// The saved check can be missing, or name streams deleted since. It starts before the list's own reads
+// below, so those wait for it instead of holding it back.
+watch(
+  () => popupOpen.value && screen.value === "list" && gate.visible.value,
+  (listShown) => {
+    if (!listShown) return;
+    const copy = matches.copy.value;
+    const known = copy && [copy.sources, copy.installedPackIds, copy.interrupted];
+    // With no pack known the data may have only just arrived, so the page's stream lists are read again.
+    if (!known?.some((packsKnown) => packsKnown.length)) void checker.refresh(true);
+    else if (Date.now() - copy!.checkedAt > STALE_CHECK_MS) void checker.refresh();
+  },
+  { immediate: true },
+);
+
 // The list reads each pack's record once, and the selected pack's clusters and plan, only once shown;
 // an org past onboarding reads none.
 const asked = new Set<string>();
 const loadOnce = ({ pack, flow }: PackEntry) => {
-  if (flow.loaded.value || asked.has(pack.id)) return;
+  // Home leaves a finished setup's alerts and dashboards unread, and only the popup shows them.
+  if (!flow.detailsPending.value && (asked.has(pack.id) || flow.loaded.value)) return;
   asked.add(pack.id);
-  void flow.load();
+  void flow.load({ shared: true });
 };
 const prepare = (row: RailPack) => {
   const { flow, matcher } = row.entry;
@@ -180,16 +218,29 @@ watch(
   { immediate: true },
 );
 
+// A pack planned before its data arrived is planned again once it matches.
+watch(
+  () => {
+    const row = popupOpen.value && gate.visible.value ? selected.value : null;
+    return row && !row.setUp && row.entry.matcher.state.value === "matched" ? row.entry : null;
+  },
+  (entry) => entry && previewMatch(entry),
+);
+
+// A pack opened without the list still needs what Home left unread.
+watch(
+  () => {
+    const entry = entries.find(({ pack }) => pack.id === popup.packId.value);
+    const packShown = popupOpen.value && screen.value === "pack";
+    return packShown && entry?.flow.detailsPending.value ? entry : null;
+  },
+  (entry) => entry && loadOnce(entry),
+  { immediate: true },
+);
+
 // The list shows first, so the drawer chunk is usually ready by the time a pack is picked.
 watch(popupOpen, (isOpen) => {
   if (isOpen) loadDrawer().catch(() => {});
-});
-
-// The saved check can name streams deleted since, so an old copy is re-checked when the popup opens.
-watch(popupOpen, (isOpen) => {
-  const checkedAt = matches.copy.value?.checkedAt;
-  if (!isOpen || !gate.visible.value || checkedAt === undefined) return;
-  if (Date.now() - checkedAt > STALE_CHECK_MS) void checker.refresh();
 });
 
 // Reopening while a setup runs goes straight back to it.
@@ -218,7 +269,7 @@ const openSelected = () => {
             made: running.flow.made.value.length,
             total: running.flow.toCreate.value.length,
           })
-        : t('starterPacks.headerChip.ariaLabel', { count: notSetUp }, notSetUp)
+        : t('starterPacks.headerChip.label')
     "
     data-test="header-starter-packs-btn"
     @click="openFromChip"
@@ -227,7 +278,6 @@ const openSelected = () => {
       <OIcon name="package-2" size="sm" />
     </template>
     <span class="max-lg:hidden">{{ t("starterPacks.headerChip.label") }}</span>
-    <span aria-hidden="true" class="max-lg:hidden">{{ raw("·") }}</span>
     <span
       v-if="running"
       class="flex items-center gap-1 font-bold"
@@ -241,9 +291,7 @@ const openSelected = () => {
         })
       }}
     </span>
-    <span v-else class="font-bold max-[25rem]:hidden" data-test="header-starter-packs-count">{{
-      notSetUp
-    }}</span>
+    <OTooltip side="bottom" :content="t('starterPacks.headerChip.tooltip')" />
   </OButton>
 
   <ODialog
@@ -254,6 +302,14 @@ const openSelected = () => {
     data-test="starter-pack-popup"
   >
     <div class="-mx-dialog-content-px -my-dialog-content-py h-180 max-h-[calc(90vh-0.125rem)]">
+      <span
+        ref="statusRegion"
+        role="status"
+        aria-live="polite"
+        class="sr-only"
+        data-test="starter-pack-list-status"
+        >{{ canAnnounce && screen === "list" ? listSubtitle : "" }}</span
+      >
       <StarterPackDrawer
         v-if="screen === 'pack' && current"
         :key="current.pack.id"
@@ -266,7 +322,12 @@ const openSelected = () => {
       />
       <div
         v-else
-        class="grid h-full min-h-0 grid-rows-[3.75rem_minmax(0,1fr)_3.625rem]"
+        :class="[
+          'grid h-full min-h-0',
+          footerShown
+            ? 'grid-rows-[3.75rem_minmax(0,1fr)_3.625rem]'
+            : 'grid-rows-[3.75rem_minmax(0,1fr)]',
+        ]"
         data-test="starter-pack-list"
       >
         <header class="border-border-default flex min-w-0 items-center gap-3 border-b px-4">
@@ -279,9 +340,13 @@ const openSelected = () => {
             <span class="text-text-heading truncate text-base font-semibold">{{
               t("starterPacks.popup.title")
             }}</span>
-            <OText variant="meta" class="truncate" data-test="starter-pack-list-subtitle">{{
-              listSubtitle
-            }}</OText>
+            <OText
+              v-if="listSubtitle"
+              variant="meta"
+              class="truncate"
+              data-test="starter-pack-list-subtitle"
+              >{{ listSubtitle }}</OText
+            >
           </div>
           <OButton
             variant="ghost-muted"
@@ -294,7 +359,51 @@ const openSelected = () => {
         </header>
 
         <OEmptyState
-          v-if="!rail.length"
+          v-if="phase === 'checking'"
+          size="block"
+          class="min-h-0"
+          :title="t('starterPacks.popup.checkingTitle')"
+          :description="t('starterPacks.popup.checkingText')"
+          data-test="starter-pack-list-checking"
+        >
+          <template #illustration><OSpinner /></template>
+        </OEmptyState>
+
+        <OEmptyState
+          v-else-if="phase === 'refused' || phase === 'failed'"
+          size="block"
+          illustration="broken-panel"
+          class="min-h-0"
+          role="alert"
+          :title="t('starterPacks.popup.checkFailedTitle')"
+          :description="
+            phase === 'refused'
+              ? t('starterPacks.home.noAccessLine')
+              : t('starterPacks.popup.checkFailedText')
+          "
+          data-test="starter-pack-list-failed"
+        >
+          <template #actions>
+            <StarterPackAskAdmin
+              v-if="phase === 'refused'"
+              :org="org"
+              size="sm-action"
+              data-test="starter-pack-list-ask-admin"
+            />
+            <OButton
+              v-else
+              variant="primary"
+              size="sm-action"
+              data-test="starter-pack-list-check-again"
+              @click="checker.refresh(true)"
+            >
+              {{ t("starterPacks.popup.checkAgain") }}
+            </OButton>
+          </template>
+        </OEmptyState>
+
+        <OEmptyState
+          v-else-if="phase === 'none'"
           size="block"
           illustration="radar"
           class="min-h-0"
@@ -311,7 +420,10 @@ const openSelected = () => {
           @select="select"
         />
 
-        <footer class="border-border-default flex min-w-0 items-center gap-2 border-t px-4">
+        <footer
+          v-if="footerShown"
+          class="border-border-default flex min-w-0 items-center gap-2 border-t px-4"
+        >
           <span
             :class="[
               'flex min-w-0 flex-1 items-center gap-1.5 text-xs whitespace-nowrap',
@@ -321,7 +433,9 @@ const openSelected = () => {
           >
             <OIcon :name="checker.failed.value ? 'error' : 'schedule'" size="sm" class="shrink-0" />
             <span v-if="checker.failed.value" class="truncate">{{
-              t("starterPacks.popup.checkFailed")
+              checker.refused.value
+                ? t("starterPacks.popup.checkFailedTitle")
+                : t("starterPacks.popup.checkFailed")
             }}</span>
             <OTooltip
               v-else-if="checker.checkedTip.value"
@@ -330,13 +444,19 @@ const openSelected = () => {
             >
               <span tabindex="0" class="truncate">{{ checker.checkedLabel.value }}</span>
             </OTooltip>
+            <StarterPackAskAdmin
+              v-if="checker.failed.value && checker.refused.value"
+              :org="org"
+              data-test="starter-pack-list-ask-admin"
+            />
             <OButton
+              v-else
               variant="ghost-primary"
               size="xs"
               :loading="checker.running.value"
               :disabled="checker.running.value"
               data-test="starter-pack-list-check-again"
-              @click="checker.refresh()"
+              @click="checker.refresh(true)"
             >
               {{ t("starterPacks.popup.checkAgain") }}
             </OButton>

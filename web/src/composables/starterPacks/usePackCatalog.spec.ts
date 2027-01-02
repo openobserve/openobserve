@@ -550,15 +550,5 @@ describe("usePackCatalog", () => {
         expect(service.catalog).toHaveBeenCalledTimes(2);
       });
     });
-
-    it("names the org a surface last asked for", async () => {
-      service.catalog.mockResolvedValue({ data: served });
-      const fresh = await freshCatalog();
-      expect(fresh.packCatalogOrg.value).toBeNull();
-      await fresh.loadPackCatalog("a");
-      expect(fresh.packCatalogOrg.value).toBe("a");
-      await fresh.loadPackCatalog("b");
-      expect(fresh.packCatalogOrg.value).toBe("b");
-    });
   });
 });

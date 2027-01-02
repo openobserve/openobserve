@@ -2,7 +2,9 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, reactive, ref, shallowRef } from "vue";
 
+import { queryClient } from "@/composables/query/queryClient";
 import i18n from "@/locales";
+import { streamKeys } from "@/services/stream.querykeys";
 import {
   resetBrowserMatches,
   useBrowserMatches,
@@ -688,6 +690,21 @@ describe("StarterPackDrawer", () => {
     const wrapper = render(failed);
     await wrapper.get('[data-test="starter-pack-drawer-retry-btn"]').trigger("click");
     expect(failed.loadPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks the server at once on Retry after a failed bulk field read", async () => {
+    const queryKey = streamKeys.fields("org", "metrics", "kube_");
+    const failedRead = () =>
+      queryClient.fetchQuery({
+        queryKey,
+        queryFn: () => Promise.reject(new Error("down")),
+        retry: false,
+      });
+    const wrapper = render(fakeFlow({ previewState: ref("error") }));
+    await failedRead().catch(() => {});
+    expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+    await wrapper.get('[data-test="starter-pack-drawer-retry-btn"]').trigger("click");
+    expect(queryClient.getQueryState(queryKey)).toBeUndefined();
   });
 
   it("offers no setup and no tick-boxes when setup was refused", () => {

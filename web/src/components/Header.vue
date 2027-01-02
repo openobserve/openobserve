@@ -175,7 +175,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <!-- A root session puts its strip in the slot of Starter packs and the edition badge. -->
       <SupportSessionStrip v-if="inSupportSession" class="me-2" @end="signout" />
-      <!-- keyed by org: the chip reads one org's browser copy -->
+      <!-- keyed by org: the chip reads one org's state -->
       <StarterPackCatalogGate
         v-else-if="packsWanted"
         :org="store.state.selectedOrganization.identifier"
@@ -562,8 +562,6 @@ import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalog
 import SupportSessionStrip from "@/components/supportSession/SupportSessionStrip.vue";
 import { sessionBanner } from "@/utils/supportSession";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
-import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
-import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 
@@ -903,13 +901,10 @@ export default defineComponent({
         : chartColor("--color-status-warning-text");
     });
 
-    // The header is on every page, so it asks for no catalog until this browser has something to show.
-    const packsWanted = computed(() => {
-      const org = props.store.state.selectedOrganization?.identifier;
-      if (!STARTER_PACKS_ENABLED || !org) return false;
-      const askedElsewhere = packCatalogOrg.value === org && packCatalogState.value !== "error";
-      return askedElsewhere || hasSavedMatches(org);
-    });
+    // Stays true through a failed catalog load, since the gate it mounts is what tries again.
+    const packsWanted = computed(
+      () => STARTER_PACKS_ENABLED && !!props.store.state.selectedOrganization?.identifier,
+    );
 
     const inSupportSession = computed(() => !!sessionBanner(props.store.state.zoConfig));
 

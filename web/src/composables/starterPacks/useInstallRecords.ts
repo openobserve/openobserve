@@ -15,8 +15,10 @@
 
 import { useMutation } from "@tanstack/vue-query";
 
+import { queryClient } from "@/composables/query/queryClient";
 import { readQuery } from "@/composables/query/readQuery";
 import { deleteKvMutation, kvKeysQuery, kvValueQuery, setKvMutation } from "@/services/kv.queries";
+import { kvKeys } from "@/services/kv.querykeys";
 
 import type { PackInstallRecord } from "./types";
 
@@ -26,11 +28,16 @@ export const RUN_STALE_US = 5 * 60 * 1_000_000;
 // A live run on a fast clock must not be taken over; a stamp further ahead would lock the pack.
 const MAX_CLOCK_SKEW_US = 5 * 60 * 1_000_000;
 
+// Every pack's records and the retired flag start with it, so one key list serves a whole check.
+const PACK_KEYS_PREFIX = "starter_pack";
+
 const ENDED_RUNS_KEY = "starter_pack.ended_runs";
 
 // Runs this page started; a run lives in its page, so a reload ends every one of them.
 const startedHere = new Set<string>();
 let tabListenersAttached = false;
+
+export const packKeysQuery = (org: string) => kvKeysQuery(org, PACK_KEYS_PREFIX);
 
 const keyPrefix = (packId: string) => `starter_pack.${packId}.`;
 
@@ -114,22 +121,31 @@ export function useInstallRecords(org: string) {
   const remove = (record: PackInstallRecord) =>
     deleteKv.mutateAsync(recordKey(record.packId, record.installId));
 
-  const read = async (packId: string, installId: string): Promise<PackInstallRecord | null> => {
-    const value = await readQuery(kvValueQuery(org, recordKey(packId, installId)), true);
+  const read = async (
+    packId: string,
+    installId: string,
+    force = true,
+  ): Promise<PackInstallRecord | null> => {
+    const value = await readQuery(kvValueQuery(org, recordKey(packId, installId)), force);
     return value ? parseRecord(value) : null;
   };
 
-  const list = async (packId: string): Promise<PackInstallRecord[]> => {
+  /** `shared` reads a check's one key list; anything that guards a setup reads the pack's own, always fresh. */
+  const list = async (packId: string, shared = false): Promise<PackInstallRecord[]> => {
     const prefix = keyPrefix(packId);
-    const keys = await readQuery(kvKeysQuery(org, prefix), true);
+    const keys = await readQuery(shared ? packKeysQuery(org) : kvKeysQuery(org, prefix), !shared);
     const records = await Promise.all(
       // The backend prefix match is a LIKE, where `_` matches any character.
       keys
         .filter((key) => key.startsWith(prefix))
-        .map((key) => read(packId, key.slice(prefix.length))),
+        .map((key) => read(packId, key.slice(prefix.length), !shared)),
     );
     return records.filter((record): record is PackInstallRecord => record !== null);
   };
 
-  return { write, remove, read, list };
+  /** Makes the next shared read ask the server again, for the start of a check. */
+  const expire = () =>
+    queryClient.invalidateQueries({ queryKey: kvKeys.all(org), refetchType: "none" });
+
+  return { write, remove, read, list, expire };
 }

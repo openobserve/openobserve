@@ -62,6 +62,28 @@ describe("planAdaptation", () => {
     expect(panel.questions).toEqual([]);
   });
 
+  it("reads only the 50 closest metrics of a family too large for one call", async () => {
+    const names = Array.from({ length: 600 }, (_v, index) => `kube_pod_unrelated_thing_${index}`);
+    const read = vi.fn(async () => new Set(["k8s_cluster"]));
+    const plan = (isLarge: boolean) =>
+      planAdaptation({
+        ...input({
+          streams: {
+            metrics: new Map([...names, "kube_pod_info_total"].map((name) => [name, fresh])),
+          },
+          alerts: [alert],
+        }),
+        readers: { columns: read, values: async () => ({}), isLarge: () => isLarge },
+      });
+    await plan(true);
+    const asked = new Set(read.mock.calls.map((call) => (call as unknown[])[1]));
+    expect(asked.size).toBeLessThanOrEqual(50);
+    expect(asked).toContain("kube_pod_info_total");
+    read.mockClear();
+    await plan(false);
+    expect(new Set(read.mock.calls.map((call) => (call as unknown[])[1])).size).toBe(601);
+  });
+
   it("applies the user's answer, including every stream of Use all", async () => {
     const plan = await planAdaptation(
       input({

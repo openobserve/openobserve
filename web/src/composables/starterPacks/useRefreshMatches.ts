@@ -13,18 +13,32 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, onScopeDispose, reactive, ref, toRefs } from "vue";
 
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
+import { runFullCheck } from "./packChecks";
+import { forgetFailedFields } from "./packMatchData";
 import { ageText } from "./packCopy";
 import { packs, packTitle } from "./usePackCatalog";
 import type { PackInstallRecord } from "./types";
-import { useBrowserMatches, type BrowserInterrupted } from "./useBrowserMatches";
+import {
+  matchesKey,
+  signedIn,
+  useBrowserMatches,
+  type BrowserInterrupted,
+} from "./useBrowserMatches";
 import { useFindMore } from "./useFindMore";
 import { useInstallRecords } from "./useInstallRecords";
 
 const MINUTE_MS = 60_000;
+
+interface CheckState {
+  running: boolean;
+  failed: boolean;
+  /** The last check failed because the server refused its reads. */
+  refused: boolean;
+}
 
 const LOCAL_TIME: Intl.DateTimeFormatOptions = {
   weekday: "short",
@@ -34,6 +48,22 @@ const LOCAL_TIME: Intl.DateTimeFormatOptions = {
   hour: "2-digit",
   minute: "2-digit",
 };
+
+// Kept per org and user, so a header drawn again during a check still shows it running.
+const states = new Map<string, CheckState>();
+
+const stateOf = (org: string): CheckState => {
+  const key = matchesKey(org, signedIn());
+  let state = states.get(key);
+  if (!state) {
+    state = reactive({ running: false, failed: false, refused: false });
+    states.set(key, state);
+  }
+  return state;
+};
+
+/** Forgets how every org's last check ended. */
+export const resetRefreshMatches = () => states.clear();
 
 // Same counting as the setup flow's progress: folders are not items, kept items were never made.
 const progressOf = (record: PackInstallRecord) => {
@@ -50,8 +80,7 @@ export function useRefreshMatches(org: string) {
   const finder = useFindMore(org);
   const records = useInstallRecords(org);
   const matches = useBrowserMatches(org);
-  const running = ref(false);
-  const failed = ref(false);
+  const state = stateOf(org);
   const nowMs = ref(Date.now());
   const clock = setInterval(() => (nowMs.value = Date.now()), MINUTE_MS);
   onScopeDispose(() => clearInterval(clock));
@@ -60,7 +89,7 @@ export function useRefreshMatches(org: string) {
     const live = await Promise.all(
       packs().map(async (pack) => ({
         pack,
-        rows: await records.list(pack.id),
+        rows: await records.list(pack.id, true),
       })),
     );
     const installedPackIds = live
@@ -73,25 +102,30 @@ export function useRefreshMatches(org: string) {
     return { installedPackIds, interrupted };
   };
 
-  const refresh = async (): Promise<boolean> => {
-    if (running.value) return false;
-    running.value = true;
+  const run = async (fresh: boolean): Promise<boolean> => {
     try {
-      await finder.check();
+      if (fresh) forgetFailedFields(org);
+      await finder.check(fresh);
       const result = finder.result.value;
       if (finder.state.value !== "ready" || !result) throw new Error("check failed");
       const { installedPackIds, interrupted } = await installState();
       matches.saveFull(result, installedPackIds, interrupted);
       nowMs.value = Date.now();
-      failed.value = false;
+      Object.assign(state, { failed: false, refused: false });
       return true;
     } catch {
-      // The last good result stays; the popup footer says the check failed.
-      failed.value = true;
+      // The last good result stays, and the popup says the check failed.
+      Object.assign(state, { failed: true, refused: finder.state.value === "refused" });
       return false;
     } finally {
-      running.value = false;
+      state.running = false;
     }
+  };
+
+  /** `fresh` re-reads the stream lists the page holds; a check already running is joined instead. */
+  const refresh = (fresh = false): Promise<boolean> => {
+    state.running = true;
+    return runFullCheck(org, () => run(fresh));
   };
 
   const checkedAt = computed(() => matches.copy.value?.checkedAt ?? null);
@@ -110,5 +144,5 @@ export function useRefreshMatches(org: string) {
         }),
   );
 
-  return { running, failed, refresh, checkedLabel, checkedTip };
+  return { ...toRefs(state), refresh, checkedLabel, checkedTip };
 }

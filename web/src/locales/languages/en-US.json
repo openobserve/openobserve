@@ -16382,7 +16382,7 @@
     },
     "headerChip": {
       "label": "Starter packs",
-      "ariaLabel": "Starter packs, {count} fits your data | Starter packs, {count} fit your data",
+      "tooltip": "Ready-made dashboards and alerts for your data",
       "progress": "{made} of {total}",
       "ariaLabelRunning": "Starter packs, setting up {made} of {total}"
     },
@@ -16440,6 +16440,10 @@
       "viewPack": "View Pack",
       "checkAgain": "Check Again",
       "checkFailed": "Couldn't check. Try again",
+      "checkingTitle": "Checking your data…",
+      "checkingText": "Finding the packs that fit the data you already send. This takes a few seconds.",
+      "checkFailedTitle": "Couldn't check your data",
+      "checkFailedText": "Your packs did not load. Nothing was changed.",
       "emptyTitle": "No packs match your data yet",
       "emptyText": "Packs appear when OpenObserve sees data from a source it knows, such as Kubernetes, hosts, Docker, PostgreSQL or AWS. Send data, then check again.",
       "back": "Back",

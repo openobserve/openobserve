@@ -64,7 +64,14 @@ export function useOrgHasNoResources(
       noAnomalyConfigs.value
     );
   });
-  return { noResources };
+  // Also true when a count failed, as then only the org's data can say why nothing is offered.
+  const mayBeEmpty = computed(
+    () =>
+      noResources.value ||
+      summary.isError.value ||
+      (anomalyEnabled.value && anomalies.isError.value),
+  );
+  return { noResources, mayBeEmpty };
 }
 
 /** Marks the org summary stale after something adds or removes dashboards or alerts. */

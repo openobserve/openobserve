@@ -168,9 +168,8 @@ describe("usePackGate", () => {
   });
 
   it("does not write the flag again when the read answers after the counts", async () => {
-    vi.spyOn(organizations, "get_organization_summary").mockResolvedValue({
-      data: summary(30, 30),
-    } as never);
+    // Another surface read the counts, since this one waits for the flag.
+    queryClient.setQueryData(orgSummaryQuery("org1").queryKey, summary(30, 30) as never);
     let answer!: (value: unknown) => void;
     vi.spyOn(kv, "list").mockReturnValue(new Promise((done) => (answer = done)) as never);
     const set = vi.spyOn(kv, "set").mockResolvedValue({ data: "" } as never);
@@ -192,7 +191,7 @@ describe("usePackGate", () => {
     const set = vi.spyOn(kv, "set");
     const { gate, wrapper } = setup();
     await flushPromises();
-    expect(list).toHaveBeenCalledWith("org1", PACKS_RETIRED_KEY);
+    expect(list).toHaveBeenCalledWith("org1", "starter_pack");
     expect(gate.visible.value).toBe(false);
     expect(set).not.toHaveBeenCalled();
     wrapper.unmount();
@@ -223,6 +222,44 @@ describe("usePackGate", () => {
     wrapper.unmount();
   });
 
+  it("asks for the costly counts only once the flag answers that it is not set", async () => {
+    const counts = vi.spyOn(organizations, "get_organization_summary").mockResolvedValue({
+      data: summary(1, 1),
+    } as never);
+    let answer!: (value: unknown) => void;
+    vi.spyOn(kv, "list").mockReturnValue(new Promise((done) => (answer = done)) as never);
+    const open = setup();
+    await flushPromises();
+    expect(counts).not.toHaveBeenCalled();
+    answer(noFlag());
+    await flushPromises();
+    expect(counts).toHaveBeenCalledTimes(1);
+    expect(open.gate.visible.value).toBe(true);
+    open.wrapper.unmount();
+
+    queryClient.clear();
+    counts.mockClear();
+    vi.mocked(kv.list).mockResolvedValue(flagSet() as never);
+    const flagged = setup();
+    await flushPromises();
+    expect(flagged.gate.retired.value).toBe(true);
+    expect(counts).not.toHaveBeenCalled();
+    flagged.wrapper.unmount();
+  });
+
+  it("still asks for the counts when the flag cannot be read", async () => {
+    queryClient.setDefaultOptions({ queries: { retry: false } });
+    const counts = vi.spyOn(organizations, "get_organization_summary").mockResolvedValue({
+      data: summary(11, 11),
+    } as never);
+    vi.spyOn(kv, "list").mockRejectedValue(new Error("down"));
+    const { gate, wrapper } = setup();
+    await flushPromises();
+    expect(counts).toHaveBeenCalledTimes(1);
+    expect(gate.retired.value).toBe(true);
+    wrapper.unmount();
+  });
+
   it("reads a missing flag from the key list as not retired, without a single-key read", async () => {
     vi.spyOn(organizations, "get_organization_summary").mockResolvedValue({
       data: summary(1, 1),
@@ -231,7 +268,7 @@ describe("usePackGate", () => {
     const get = vi.spyOn(kv, "get");
     const { gate, wrapper } = setup();
     await flushPromises();
-    expect(list).toHaveBeenCalledWith("org1", PACKS_RETIRED_KEY);
+    expect(list).toHaveBeenCalledWith("org1", "starter_pack");
     expect(get).not.toHaveBeenCalled();
     expect(gate.visible.value).toBe(true);
     expect(gate.retired.value).toBe(false);
@@ -381,14 +418,40 @@ describe("usePackGate", () => {
       wrapper.unmount();
     });
 
-    it("keeps no answer for a retired org, a failed read or another user", async () => {
-      answers(summary(1, 1), flagSet());
-      const retired = quiet();
+    it("remembers an org past onboarding for the tab, and then asks nothing on any surface", async () => {
+      const counts = answers(summary(1, 1), flagSet());
+      const first = quiet();
       await flushPromises();
-      expect(window.sessionStorage.length).toBe(0);
-      retired.wrapper.unmount();
+      expect(first.gate.retired.value).toBe(true);
+      expect(window.sessionStorage.getItem(KEY)).toBeNull();
+      first.wrapper.unmount();
 
-      reload();
+      counts.mockClear();
+      vi.mocked(kv.list).mockClear();
+      for (const surface of [quiet, setup]) {
+        reload();
+        const next = surface();
+        expect([next.gate.visible.value, next.gate.retired.value]).toEqual([false, true]);
+        await flushPromises();
+        expect(next.gate.visible.value).toBe(false);
+        next.wrapper.unmount();
+      }
+      expect(counts).not.toHaveBeenCalled();
+      expect(kv.list).not.toHaveBeenCalled();
+    });
+
+    it("reads past onboarding before still onboarding, and forgetting the answer keeps it", async () => {
+      window.sessionStorage.setItem(KEY, "open");
+      window.sessionStorage.setItem(KEY.replace(".gate.", ".retired."), "1");
+      forgetPackGate("org1");
+      window.sessionStorage.setItem(KEY, "open");
+      const { gate, wrapper } = quiet();
+      expect(gate.visible.value).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("keeps no answer for a failed read or another user", async () => {
+      answers(summary(1, 1));
       queryClient.setDefaultOptions({ queries: { retry: false } });
       vi.mocked(kv.list).mockRejectedValue(new Error("down"));
       const failed = quiet();
@@ -414,6 +477,20 @@ describe("usePackGate", () => {
       expect(gate.visible.value).toBe(false);
       await flushPromises();
       expect(counts).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    });
+
+    it("keeps no answer that was on its way when the session's was forgotten", async () => {
+      answers(summary(1, 1));
+      let answer!: (value: unknown) => void;
+      vi.mocked(kv.list).mockReturnValue(new Promise((done) => (answer = done)) as never);
+      const { gate, wrapper } = quiet();
+      await flushPromises();
+      forgetPackGate("org1");
+      answer(noFlag());
+      await flushPromises();
+      expect(gate.visible.value).toBe(true);
+      expect(window.sessionStorage.getItem(KEY)).toBeNull();
       wrapper.unmount();
     });
 

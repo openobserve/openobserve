@@ -15,7 +15,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, ref, shallowRef } from "vue";
+import { computed, nextTick, ref, shallowRef } from "vue";
 
 import i18n from "@/locales";
 
@@ -58,10 +58,11 @@ vi.mock("@/composables/useOrgHasUserData", () => ({
     hasUserData: fake.hasUserData,
     hasUserStream: fake.hasUserStream,
     isFetching: ref(false),
+    isUnknown: computed(() => fake.hasUserStream.value === undefined),
   }),
 }));
 vi.mock("@/composables/useOrgResources", () => ({
-  useOrgHasNoResources: () => ({ noResources: fake.noResources }),
+  useOrgHasNoResources: () => ({ noResources: fake.noResources, mayBeEmpty: fake.noResources }),
 }));
 vi.mock("@/composables/starterPacks/useBrowserMatches", () => ({
   useBrowserMatches: () => fake.browser,
@@ -82,6 +83,7 @@ const matcherDouble = (state = "matched", streams = ["k8s_events"]) => {
     waitedLong: ref(false),
     check,
     checkShared: check,
+    matchStep: () => 1,
     retry: vi.fn(async () => undefined),
   };
 };
@@ -536,12 +538,13 @@ describe("StarterPackHomeSection", () => {
     expect(wrapper.findAll('[data-test="home-pack-label"]')).toHaveLength(1);
   });
 
-  it("still feeds the header chip in an org that already has resources", async () => {
+  it("matches nothing in an org that already has resources, and keeps the saved matches (B2, B4)", async () => {
     fake.noResources = ref(false);
-    await render();
-    const [sources] = fake.browser.saveBuiltIn.mock.calls.at(-1)!;
-    expect(sources.map((source: { packId: string }) => source.packId)).toEqual(["kubernetes"]);
-    expect(fake.matchers.kubernetes.check).toHaveBeenCalled();
+    const wrapper = await render();
+    expect(fake.matchers.kubernetes.check).not.toHaveBeenCalled();
+    expect(fake.browser.saveBuiltIn).not.toHaveBeenCalled();
+    expect(homeOf(wrapper).loading.value).toBe(false);
+    expect(has(wrapper, "home-pack-card-skeleton")).toBe(false);
   });
 
   it("shows the stopped setup under the label in an org that already has resources", async () => {

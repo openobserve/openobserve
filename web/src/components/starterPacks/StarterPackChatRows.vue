@@ -49,8 +49,7 @@ const packs = props.packIds
   .map((id) => packById(id))
   .filter((pack): pack is StarterPack => !!pack)
   .slice(0, DIGEST_MAX_PACKS);
-// Only the digest's packs, so the org's saved match copy, which covers every pack, is left alone.
-const home = useHomePacks(props.org, packs, () => gate.visible.value, { save: false });
+const home = useHomePacks(props.org, packs, () => gate.visible.value, "rows");
 
 interface ChatRow {
   item: HomePack;

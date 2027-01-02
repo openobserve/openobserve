@@ -17,11 +17,12 @@ import { computed, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 
 import { ruleCount } from "@/composables/useOrgResources";
-import { kvKeysQuery, setKvMutation } from "@/services/kv.queries";
+import { setKvMutation } from "@/services/kv.queries";
 import { createdOrgs } from "@/services/orgSummaryRefresh";
 import { orgSummaryQuery } from "@/services/organizations.queries";
 
 import { signedIn } from "./useBrowserMatches";
+import { packKeysQuery } from "./useInstallRecords";
 
 /** Org flag beside the other `starter_pack_*` keys; once set, packs never show again. */
 export const PACKS_RETIRED_KEY = "starter_pack_retired";
@@ -31,31 +32,41 @@ const LIMIT = 10;
 // One write per org per page, however many pack surfaces watch the counts.
 const written = new Set<string>();
 
-export const resetPackGate = () => written.clear();
+// A read still on its way when an answer is dropped must not store it again.
+const forgotten = new Set<string>();
 
-const sessionKey = (org: string) => `o2.starterPacks.gate.${org}.${signedIn()}`;
+export const resetPackGate = () => {
+  written.clear();
+  forgotten.clear();
+};
+
+const openKey = (org: string) => `o2.starterPacks.gate.${org}.${signedIn()}`;
+
+// Its own key, since any value under `openKey` has always meant "open".
+const retiredKey = (org: string) => `o2.starterPacks.retired.${org}.${signedIn()}`;
 
 // Storage can be missing or throw, and then every page load asks.
-const sessionSaysOpen = (org: string): boolean => {
+const heldForSession = (key: string): boolean => {
   try {
-    return !!signedIn() && window.sessionStorage.getItem(sessionKey(org)) !== null;
+    return !!signedIn() && window.sessionStorage.getItem(key) !== null;
   } catch {
     return false;
   }
 };
 
-const keepForSession = (org: string) => {
+const keepForSession = (key: string) => {
   try {
-    if (signedIn()) window.sessionStorage.setItem(sessionKey(org), "open");
+    if (signedIn()) window.sessionStorage.setItem(key, "1");
   } catch {
     // The next page load then asks again.
   }
 };
 
-/** Drops the session's answer, so the next page load asks the server again. */
+/** Drops the session's "open", so the next page load asks the server again; "past onboarding" is never undone. */
 export const forgetPackGate = (org: string) => {
+  forgotten.add(org);
   try {
-    window.sessionStorage.removeItem(sessionKey(org));
+    window.sessionStorage.removeItem(openKey(org));
   } catch {
     // Storage that cannot be reached holds no answer either.
   }
@@ -78,22 +89,30 @@ export function usePackGate(
   enabled: () => boolean = () => true,
   askAgain?: () => boolean,
 ) {
-  const trusted = !!askAgain && sessionSaysOpen(org);
+  // Read before "open", so an org past onboarding neither shows packs for a moment nor asks again.
+  const pastOnboarding = heldForSession(retiredKey(org));
+  const trusted = !!askAgain && heldForSession(openKey(org));
   const cached = useQuery(() => ({ ...orgSummaryQuery(org), enabled: false }));
   const moved = () => !trusted || cached.data.value !== undefined || createdOrgs.has(org);
-  const wanted = () => !!askAgain?.() || (enabled() && moved());
-  const summary = useQuery(() => ({ ...orgSummaryQuery(org), enabled: wanted() }));
+  const wanted = () => !pastOnboarding && (!!askAgain?.() || (enabled() && moved()));
   // The key list answers 200 for a missing flag where a single-key read logs a 404.
   const flag = useQuery(() => ({
-    ...kvKeysQuery(org, PACKS_RETIRED_KEY),
+    ...packKeysQuery(org),
     enabled: wanted(),
-    // The backend prefix match is a LIKE, so a longer key can come back too.
+    // The list holds every pack's keys, so only the exact flag counts.
     select: (keys: string[]) => (keys.includes(PACKS_RETIRED_KEY) ? "1" : null),
+  }));
+  // The counts cost the server a lot, so they wait for the flag and are skipped once it is set.
+  const summary = useQuery(() => ({
+    ...orgSummaryQuery(org),
+    enabled: wanted() && !flag.isPending.value && flag.data.value !== "1",
   }));
   // No one asked for this write, so a refusal is not the user's to hear about.
   const setKv = useMutation(() => setKvMutation(org, { silentForbidden: true }));
 
-  const retired = computed(() => packsRetired(flag.data.value, summary.data.value));
+  const retired = computed(
+    () => pastOnboarding || packsRetired(flag.data.value, summary.data.value),
+  );
   // An unread flag may already be set, so the write waits for the read to answer.
   const crossed = computed(
     () =>
@@ -121,8 +140,11 @@ export function usePackGate(
   watch(
     answer,
     (now) => {
-      if (now === "open") keepForSession(org);
-      else if (now === "retired") forgetPackGate(org);
+      if (now === "open" && !forgotten.has(org)) keepForSession(openKey(org));
+      else if (now === "retired") {
+        keepForSession(retiredKey(org));
+        forgetPackGate(org);
+      }
     },
     { immediate: true },
   );

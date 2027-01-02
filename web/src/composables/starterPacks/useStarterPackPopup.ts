@@ -123,6 +123,11 @@ export const resetStarterPackPopups = () => {
   orgs.clear();
 };
 
+/** Previews a pack once per match, however many surfaces see it; one begun since the check began is as fresh as the match. */
+export const previewMatch = ({ flow, matcher }: Pick<PackEntry, "flow" | "matcher">) => {
+  if (flow.previewStep() < matcher.matchStep()) void flow.loadPreview();
+};
+
 /** The one Starter Packs popup of an org: which screen shows, and the pack state behind it. */
 export function useStarterPackPopup(org: string) {
   const state = stateOf(org);

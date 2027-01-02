@@ -127,7 +127,6 @@ const state = ref<PackCatalogState>("idle");
 // (a test fixture) has no org and serves any.
 let loadedFor: string | null = null;
 let pending: { org: string; done: Promise<boolean> } | null = null;
-const askedFor = ref<string | null>(null);
 
 const sessionKey = (org: string) => `o2.starterPacks.catalog.${org}`;
 
@@ -273,9 +272,6 @@ export const toStarterPack = (raw: RawPack): StarterPack => {
   };
 };
 
-/** The org a surface last asked the catalog for. */
-export const packCatalogOrg = readonly(askedFor);
-
 /** Where the one catalog load stands; readers return nothing until it is `ready`. */
 export const packCatalogState = readonly(state);
 
@@ -299,7 +295,6 @@ const restoreFromSession = (org: string): boolean => {
 
 /** Loads the catalog once per org and session; concurrent callers share one request and a failure can be retried. */
 export const loadPackCatalog = (org: string): Promise<boolean> => {
-  askedFor.value = org;
   if (loaded.value && (loadedFor === null || loadedFor === org)) return Promise.resolve(true);
   if (pending?.org === org) return pending.done;
   if (restoreFromSession(org)) {

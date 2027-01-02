@@ -118,7 +118,13 @@ export function useOrgHasUserData(org: MaybeRefOrGetter<string>) {
   });
   // a stale cached answer shows while it refetches; callers that decide once wait for this to clear
   const isFetching = computed(() => queries.some((q) => q.isFetching.value));
-  return { hasUserData, isFetching, hasAnyStream, hasUserStream };
+  // Settled with no answer, as when the role may not list streams; a list still off or loading is not settled.
+  const isUnknown = computed(
+    () =>
+      hasUserStream.value === undefined &&
+      queries.every((q) => !q.isPending.value && !q.isFetching.value),
+  );
+  return { hasUserData, isFetching, hasAnyStream, hasUserStream, isUnknown };
 }
 
 /** `useOrgHasUserData`'s answer, read once outside a component; undefined when a list fails. */

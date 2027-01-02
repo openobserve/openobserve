@@ -18,7 +18,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { StreamsByType } from "@/types/alertLibrary";
 
 import { detectedStreams } from "./packDetect";
-import type { StarterPack } from "./types";
+import { FieldsUnknownError, type StarterPack } from "./types";
 
 const pack = (over: Partial<StarterPack>) => ({ id: "p", ...over }) as StarterPack;
 const org = (byType: Record<string, string[]>): StreamsByType =>
@@ -89,6 +89,25 @@ describe("detectedStreams", () => {
       return ["gen_ai_operation_name"];
     });
     expect(await detectedStreams(genai, org({ traces: ["down", "llm"] }), read)).toEqual(["llm"]);
+  });
+
+  it("fails when a bulk read left the fields it looks for unknown", async () => {
+    const read = vi.fn(async (): Promise<string[]> => {
+      throw new FieldsUnknownError();
+    });
+    const genai = pack({ detectStreams: [{ type: "traces", fields: ["gen_ai_operation_name"] }] });
+    await expect(detectedStreams(genai, org({ traces: ["llm"] }), read)).rejects.toThrow(
+      FieldsUnknownError,
+    );
+    const renamed = pack({
+      detectStreams: [{ type: "logs", name: "cloudwatch_metrics" }],
+      roles: [
+        { id: "m", titleKey: "x", stream: "cloudwatch_metrics", fields: ["a"], identity: [] },
+      ],
+    } as any);
+    await expect(detectedStreams(renamed, org({ logs: ["web"] }), read)).rejects.toThrow(
+      FieldsUnknownError,
+    );
   });
 
   it("finds Kubernetes by its detection streams", async () => {

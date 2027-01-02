@@ -13,14 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import {
-  computed,
-  reactive,
-  toValue,
-  type ComputedRef,
-  type MaybeRefOrGetter,
-  type Ref,
-} from "vue";
+import { computed, reactive, toValue, type MaybeRefOrGetter, type Ref } from "vue";
 
 import store from "@/stores";
 
@@ -41,7 +34,7 @@ export interface BrowserMatchCopy {
   sources: FindMoreSource[];
   /** Built-in pack ids known to be installed at the last check. */
   installedPackIds: string[];
-  /** Every unfinished setup, so the header counts them before any record loads. */
+  /** Every unfinished setup, so the popup lists them before any record loads. */
   interrupted: BrowserInterrupted[];
 }
 
@@ -117,23 +110,12 @@ const stateOf = (key: string, stored: boolean): OrgState => {
   return state;
 };
 
-/** Whether storage holds a copy, without reading it: one read with no catalog loaded loses every source. */
-export const hasSavedMatches = (org: string): boolean => {
-  const email = signedIn();
-  try {
-    return !!email && window.localStorage.getItem(matchesKey(org, email)) !== null;
-  } catch {
-    return false;
-  }
-};
-
 /** Forgets the in-memory copies, so the next read comes from storage. */
 export const resetBrowserMatches = () => copies.clear();
 
 /** This browser's last match result for an org; no network calls. */
 export function useBrowserMatches(org: MaybeRefOrGetter<string>): {
   copy: Readonly<Ref<BrowserMatchCopy | null>>;
-  show: ComputedRef<boolean>;
   saveFull(
     result: FindMoreResult,
     installedPackIds: string[],
@@ -152,8 +134,6 @@ export function useBrowserMatches(org: MaybeRefOrGetter<string>): {
   const key = computed(() => matchesKey(toValue(org), signedIn()));
   const state = computed(() => stateOf(key.value, stored.value));
   const copy = computed(() => state.value.copy);
-  // Set-up packs stay listed and an empty check still has its screen, so any check shows the chip.
-  const show = computed(() => copy.value !== null);
 
   const setCopy = (next: BrowserMatchCopy) => {
     state.value.copy = next;
@@ -211,5 +191,5 @@ export function useBrowserMatches(org: MaybeRefOrGetter<string>): {
     }
   };
 
-  return { copy, show, saveFull, saveBuiltIn, markInstalled, clear };
+  return { copy, saveFull, saveBuiltIn, markInstalled, clear };
 }

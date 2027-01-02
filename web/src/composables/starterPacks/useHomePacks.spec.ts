@@ -15,14 +15,14 @@
 
 import { mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, ref } from "vue";
+import { computed, defineComponent, ref, nextTick } from "vue";
 
 import { fakeFlow } from "@/components/starterPacks/starterPackTestFlow";
 import { loadCatalogFixture } from "@/test/unit/helpers/starterPacksCatalog";
 
 import { packById } from "./usePackCatalog";
 import { resetStarterPackPopups } from "./useStarterPackPopup";
-import { useHomePacks, type HomePacks } from "./useHomePacks";
+import { useHomePacks, type HomePacks, type HomePacksSurface } from "./useHomePacks";
 
 loadCatalogFixture();
 
@@ -46,19 +46,20 @@ vi.mock("@/composables/useOrgHasUserData", () => ({
     hasUserData: fake.hasUserData,
     hasUserStream: fake.hasUserStream,
     isFetching: fake.isFetching,
+    isUnknown: computed(() => fake.hasUserStream.value === undefined && !fake.isFetching.value),
   }),
 }));
 vi.mock("@/composables/useOrgResources", () => ({
   useOrgHasNoResources: (_org: string, wanted: () => boolean) => {
     fake.resourcesWanted = wanted;
-    return { noResources: fake.noResources };
+    return { noResources: fake.noResources, mayBeEmpty: fake.noResources };
   },
 }));
 vi.mock("./useBrowserMatches", () => ({
   useBrowserMatches: () => ({ saveBuiltIn: fake.saveBuiltIn }),
 }));
 
-const home = (ids = ["kubernetes"]) => {
+const home = (ids = ["kubernetes"], surface: HomePacksSurface = "section") => {
   let api!: HomePacks;
   mount(
     defineComponent({
@@ -66,6 +67,8 @@ const home = (ids = ["kubernetes"]) => {
         api = useHomePacks(
           "org",
           ids.map((id) => packById(id)!),
+          () => true,
+          surface,
         );
         return () => null;
       },
@@ -89,6 +92,7 @@ describe("useHomePacks", () => {
       forbidden: ref(false),
       streams: ref([]),
       checkShared: vi.fn(),
+      matchStep: () => 1,
     };
   });
 
@@ -113,6 +117,18 @@ describe("useHomePacks", () => {
     expect(home().items[0].view.value).toBe("error");
   });
 
+  it("saves no matches while the stream lists are refused, and saves them once they answer", async () => {
+    fake.hasUserStream.value = undefined;
+    fake.matcher.forbidden.value = true;
+    home();
+    expect(fake.saveBuiltIn).not.toHaveBeenCalled();
+    fake.hasUserStream.value = true;
+    await nextTick();
+    expect(fake.saveBuiltIn.mock.lastCall![0].map(({ id }: { id: string }) => id)).toEqual([
+      "kubernetes",
+    ]);
+  });
+
   it("saves every unfinished setup, one running elsewhere included", () => {
     fake.flows.kubernetes = fakeFlow({ interrupted: ref(true) });
     fake.flows.hosts = fakeFlow({ runningBy: ref("o@x") });
@@ -123,6 +139,51 @@ describe("useHomePacks", () => {
       "kubernetes",
       "hosts",
     ]);
+  });
+
+  describe("an org that already has resources (B2, B4)", () => {
+    beforeEach(() => {
+      fake.noResources.value = false;
+    });
+
+    it("reads records on Home but matches nothing and leaves the saved matches alone", () => {
+      const packs = home();
+      expect(fake.flow.load).toHaveBeenCalledWith({ shared: true, recordOnly: true });
+      expect(fake.matcher.checkShared).not.toHaveBeenCalled();
+      expect(fake.saveBuiltIn).not.toHaveBeenCalled();
+      expect(packs.loading.value).toBe(false);
+    });
+
+    it("still says a stopped setup on Home", () => {
+      fake.flow = fakeFlow({ interrupted: ref(true) });
+      const packs = home();
+      expect(packs.notices.value.map((item) => item.pack.id)).toEqual(["kubernetes"]);
+      expect(packs.labelShown.value).toBe(true);
+    });
+
+    it("previews nothing when another surface's check finds the match (A10)", async () => {
+      fake.matcher.state.value = "none";
+      home();
+      home(["kubernetes"], "offer");
+      fake.matcher.state.value = "matched";
+      await nextTick();
+      expect(fake.flow.loadPreview).not.toHaveBeenCalled();
+      // The org's last resource goes, so Home now offers the pack and needs its counts.
+      fake.noResources.value = true;
+      await nextTick();
+      expect(fake.flow.loadPreview).toHaveBeenCalled();
+    });
+
+    it("reads nothing for the offer beside a chat box", () => {
+      home(["kubernetes"], "offer");
+      expect(fake.flow.load).not.toHaveBeenCalled();
+      expect(fake.matcher.checkShared).not.toHaveBeenCalled();
+    });
+
+    it("reads the whole record for rows in a conversation, which show its counts (B5)", () => {
+      home(["kubernetes"], "rows");
+      expect(fake.flow.load).toHaveBeenCalledWith({ shared: true, recordOnly: false });
+    });
   });
 
   describe("an org whose own streams are listed before their stats arrive", () => {

@@ -56,7 +56,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @close="stopFollowingRca"
           @reanalyze="({ runId }) => followNewRun(runId)"
         />
-        <AssistantShell v-show="!followed" placement="sidebar" :covered="!!followed" />
+        <AssistantShell
+          v-show="!followed"
+          placement="sidebar"
+          :covered="!!followed"
+          :on-screen="shellOnScreen"
+        />
       </div>
     </div>
     <OSheet
@@ -103,6 +108,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         placement="sidebar"
         sheet
         :covered="!!followed"
+        :on-screen="shellOnScreen"
         :sid="sheetWindowSid"
       />
     </OSheet>
@@ -269,6 +275,10 @@ const visible = computed(
 );
 
 const followed = followedRcaRun();
+// The host only hides the shell, and a sheet at peek shows one row of it.
+const shellOnScreen = computed(
+  () => visible.value && !followed.value && (lgUp.value || store.state.shell.sheetSnap !== "peek"),
+);
 watch(() => store.state.userOrgKey, keepRcaFollowFor, { immediate: true });
 const { opening } = useOpeningMotion(() => visible.value && lgUp.value);
 

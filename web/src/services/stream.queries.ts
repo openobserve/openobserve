@@ -22,6 +22,12 @@ import { buildFieldStreamIndex, type FieldStreams } from "@/utils/logs/fieldStre
 
 export const STREAM_PROBE_PAGE = 20;
 
+interface ListedFields {
+  columns: string[];
+  /** Whether the stream's stats show a document or an ingest time. */
+  hasData: boolean;
+}
+
 export const streamNameListQuery = (org: string, type: string) =>
   queryOptions({
     queryKey: streamKeys.nameList(org, type),
@@ -99,6 +105,25 @@ export const streamFieldIndexQuery = (org: string, type: string, timestampColumn
         (await stream.nameList(org, type, true)).data.list ?? [],
         timestampColumn,
       ),
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** The field names of every stream whose name contains `keyword`, by stream name; an empty keyword reads the whole type. */
+export const streamFieldsQuery = (org: string, type: string, keyword: string) =>
+  queryOptions({
+    queryKey: streamKeys.fields(org, type, keyword),
+    queryFn: async (): Promise<Map<string, ListedFields>> => {
+      const res = await stream.nameList(org, type, true, -1, -1, encodeURIComponent(keyword));
+      return new Map(
+        ((res.data.list ?? []) as any[]).map((row) => [
+          row.name,
+          {
+            columns: (row.schema ?? []).map((field: { name: string }) => field.name),
+            hasData: Number(row.stats?.doc_num) > 0 || Number(row.stats?.doc_time_max) > 0,
+          },
+        ]),
+      );
+    },
     staleTime: MEDIUM_STALE_TIME,
   });
 

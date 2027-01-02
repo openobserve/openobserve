@@ -100,6 +100,7 @@ describe("useStarterPackMatcher with the Library on, Hosts pack", () => {
       HOSTS_PACK,
       expect.anything(),
       expect.anything(),
+      false,
     );
   });
 

@@ -41,6 +41,7 @@ import { adaptSavedView } from "./packAdapt";
 import { RESERVED_FIELD } from "./packBinding";
 import { isLiveRun } from "./useInstallRecords";
 import { forgetPackCatalog } from "./usePackCatalog";
+import { nextStep } from "./packChecks";
 import { forgetPackGate } from "./usePackGate";
 import { useStarterPacks } from "./useStarterPacks";
 
@@ -87,6 +88,8 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
   const isMe = (email: string): boolean => !!email && email === myEmail();
   const record = shallowRef<PackInstallRecord | null>(null);
   const loaded = ref(false);
+  /** The record is a finished setup whose alerts and dashboards were not read with it. */
+  const detailsPending = ref(false);
   const loadFailed = ref(false);
   const running = ref(false);
   /** The last run got its claim; a run still without one shows nothing as started. */
@@ -104,6 +107,7 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
   const isGone = ({ kind, id }: PackRecordItem) =>
     kind === "dashboard" && !!id && goneDashboards.value.has(id);
   let previewRun = 0;
+  let previewStep = 0;
   const choices = ref<PackChoices>({ streams: {}, fields: {} });
   const nowUs = ref(Date.now() * 1000);
   const clock = setInterval(() => (nowUs.value = Date.now() * 1000), CLOCK_TICK_MS);
@@ -198,10 +202,12 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
     );
   };
 
-  const load = async () => {
+  /** `shared` reads the check's one key list; `recordOnly` leaves a finished setup's items unread. */
+  const load = async ({ shared = false, recordOnly = false } = {}) => {
     loadFailed.value = false;
+    if (!recordOnly) detailsPending.value = false;
     try {
-      const rows = await listInstalls(pack.id);
+      const rows = await listInstalls(pack.id, shared);
       // A background tab's clock barely ticks, so a late one would misread these stamps.
       nowUs.value = Date.now() * 1000;
       record.value = newestRecord(rows, myEmail());
@@ -210,9 +216,10 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
         busyBy.value = null;
       }
       // The old set stays until the new one is read, so a reload never flashes a deleted dashboard.
-      if (record.value) {
+      detailsPending.value = recordOnly && record.value?.status === "complete";
+      if (record.value && !detailsPending.value) {
         await Promise.all([readAlertsOn(), readGoneDashboards(record.value)]);
-      } else goneDashboards.value = new Set();
+      } else if (!record.value) goneDashboards.value = new Set();
     } catch (error) {
       // A retry cannot get past a refusal, so it reads as ask an admin, not as a failed load.
       if (isForbidden(error)) forbidden.value = true;
@@ -233,6 +240,7 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
   );
 
   const loadPreview = async () => {
+    previewStep = nextStep();
     previewRun += 1;
     const run = previewRun;
     previewState.value = "loading";
@@ -379,7 +387,7 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
     forbidden.value = false;
     busyBy.value = null;
     try {
-      const plan = preview.value ?? (await previewPack(pack, choices.value));
+      const plan = preview.value ?? (await previewPack(pack, choices.value, true));
       const exclude = [...new Set([...leftOutIds(plan), ...unticked])];
       startPlan.value = plan.items.filter(
         (item) => !exclude.includes(item.itemId) && !exclude.includes(item.copyOf ?? item.itemId),
@@ -471,6 +479,7 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
     dashboardCount,
     dashboardItem,
     dashboardsRoute,
+    detailsPending,
     enabledAlertIds,
     failed,
     forbidden,
@@ -494,6 +503,8 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
     pack,
     preview,
     previewState,
+    /** When the last preview began. */
+    previewStep: () => previewStep,
     record,
     retry,
     running,
