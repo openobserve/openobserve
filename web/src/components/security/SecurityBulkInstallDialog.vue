@@ -102,6 +102,10 @@ const batchRules = ref(0);
 const destinations = ref<string[]>([]);
 const folders = ref<{ id: string; name: string }[]>([]);
 const destinationNames = ref<string[]>([]);
+const foldersFailed = ref(false);
+const destinationsFailed = ref(false);
+const foldersLoading = ref(false);
+const destinationsLoading = ref(false);
 const queue = useBulkInstallQueue();
 const results = queue.results;
 const configuring = ref(true);
@@ -178,18 +182,34 @@ const form = useOForm<BulkInstallForm>({
   onSubmit: install,
 });
 
-async function loadChoices() {
+let foldersSeq = 0;
+let destinationsSeq = 0;
+
+async function loadFolders() {
+  const seq = ++foldersSeq;
+  foldersLoading.value = true;
   try {
     const res = await commonService.list_Folders(props.orgId, "alerts", {
       skipAccessToast: true,
     });
+    if (seq !== foldersSeq) return;
     folders.value = (res.data?.list ?? []).map((f: any) => ({
       id: String(f.folderId),
       name: String(f.name),
     }));
+    foldersFailed.value = false;
   } catch {
+    if (seq !== foldersSeq) return;
     folders.value = [];
+    foldersFailed.value = true;
+  } finally {
+    if (seq === foldersSeq) foldersLoading.value = false;
   }
+}
+
+async function loadDestinations() {
+  const seq = ++destinationsSeq;
+  destinationsLoading.value = true;
   try {
     const res = await destinationService.list({
       org_identifier: props.orgId,
@@ -199,10 +219,16 @@ async function loadChoices() {
       desc: false,
       module: "alert",
     });
+    if (seq !== destinationsSeq) return;
     const list = res.data?.list ?? res.data ?? [];
     destinationNames.value = (Array.isArray(list) ? list : []).map((d: any) => String(d.name));
+    destinationsFailed.value = false;
   } catch {
+    if (seq !== destinationsSeq) return;
     destinationNames.value = [];
+    destinationsFailed.value = true;
+  } finally {
+    if (seq === destinationsSeq) destinationsLoading.value = false;
   }
 }
 
@@ -222,7 +248,11 @@ watch(
     folderId.value = DEFAULT_FOLDER;
     excluded.value = new Set(targets.value.filter(targetMismatch).map(targetKey));
     form.reset(bulkInstallDefaults());
-    void loadChoices();
+    foldersFailed.value = false;
+    destinationsFailed.value = false;
+    destinations.value = [];
+    void loadFolders();
+    void loadDestinations();
   },
   { immediate: true },
 );
@@ -381,6 +411,27 @@ function onPrimary() {
           @update:model-value="folderId = String($event ?? DEFAULT_FOLDER)"
         />
       </div>
+      <OBanner
+        v-if="foldersFailed"
+        variant="error-soft"
+        icon="error-outline"
+        dense
+        inline-actions
+        data-test="security-content-bulk-folders-error"
+      >
+        {{ t("siem.content.bulk.foldersLoadFailed") }}
+        <template #actions>
+          <OButton
+            variant="outline"
+            size="xs"
+            :loading="foldersLoading"
+            data-test="security-content-bulk-folders-error-retry"
+            @click="loadFolders"
+          >
+            {{ t("common.retry") }}
+          </OButton>
+        </template>
+      </OBanner>
       <OSelect
         :model-value="destinations"
         :options="destinationOptions"
@@ -390,6 +441,27 @@ function onPrimary() {
         data-test="security-content-bulk-destinations"
         @update:model-value="destinations = (($event as string[]) ?? []).map(String)"
       />
+      <OBanner
+        v-if="destinationsFailed"
+        variant="error-soft"
+        icon="error-outline"
+        dense
+        inline-actions
+        data-test="security-content-bulk-destinations-error"
+      >
+        {{ t("siem.content.bulk.destinationsLoadFailed") }}
+        <template #actions>
+          <OButton
+            variant="outline"
+            size="xs"
+            :loading="destinationsLoading"
+            data-test="security-content-bulk-destinations-error-retry"
+            @click="loadDestinations"
+          >
+            {{ t("common.retry") }}
+          </OButton>
+        </template>
+      </OBanner>
       <OForm :id="FORM_ID" :form="form" class="grid grid-cols-1 gap-3 md:grid-cols-3">
         <OFormInput
           name="period"
