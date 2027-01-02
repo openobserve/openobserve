@@ -11,7 +11,13 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import SecurityKeyValues, { type KeyValueRow } from "@/components/security/SecurityKeyValues.vue";
 import type { NormalizedEvent } from "@/utils/security/ocsf";
-import { evidenceFallbackFields, evidenceKeyFields } from "@/utils/security/firings";
+import {
+  evidenceFallbackFields,
+  evidenceKeyFields,
+  FINDING_FIELDS,
+  type EvidenceField,
+  type FindingFieldKey,
+} from "@/utils/security/firings";
 
 const props = defineProps<{
   event: NormalizedEvent;
@@ -22,11 +28,21 @@ const props = defineProps<{
 
 const { t } = useI18nTyped();
 
+const isFinding = (key: EvidenceField["key"]): key is FindingFieldKey =>
+  (FINDING_FIELDS as readonly string[]).includes(key);
+function labelOf({ key, column }: EvidenceField) {
+  if (isFinding(key)) return t(`siem.vulnerabilities.col.${key}`);
+  return key === "counted" ? raw(column ?? "") : t(`siem.alerts.evidenceField.${key}`);
+}
+
 const fields = computed(() => {
   const keyed = evidenceKeyFields(props.event, props.valueField ?? null).map((f) => ({
     id: f.key,
-    label: f.key === "counted" ? raw(f.column ?? "") : t(`siem.alerts.evidenceField.${f.key}`),
-    value: f.value,
+    label: labelOf(f),
+    value:
+      f.key === "severity" && f.value === "unknown"
+        ? t("siem.vulnerabilities.notRated").toLowerCase()
+        : f.value,
   }));
   if (keyed.length) return keyed;
   return evidenceFallbackFields(props.event.raw).map((f) => ({

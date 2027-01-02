@@ -33,6 +33,9 @@ use crate::{
 
 /// Context attribute that marks an alert as a SIEM detection.
 pub const SIEM_ATTRIBUTE: &str = "siem";
+/// Names the built-in a detection is; its query and schedule are ours, not the org's to edit.
+pub const SIEM_BUILTIN_ATTRIBUTE: &str = "siem_builtin";
+pub const VULNERABILITIES_BUILTIN: &str = "vulnerabilities";
 
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, ToSchema, PartialEq)]
 #[repr(i16)]
@@ -590,6 +593,17 @@ pub fn is_siem_detection(attrs: Option<&HashMap<String, String>>) -> bool {
     attrs
         .and_then(|attrs| attrs.get(SIEM_ATTRIBUTE))
         .is_some_and(|v| v == "true")
+}
+
+/// Which built-in detection the attributes mark; `None` for one a person made.
+pub fn builtin_detection(attrs: Option<&HashMap<String, String>>) -> Option<&str> {
+    if !is_siem_detection(attrs) {
+        return None;
+    }
+    attrs?
+        .get(SIEM_BUILTIN_ATTRIBUTE)
+        .map(String::as_str)
+        .filter(|name| !name.is_empty())
 }
 
 #[cfg(test)]

@@ -342,7 +342,7 @@ pub fn preview(req: &PreviewRequest) -> Result<PreviewResponse, PreviewError> {
                     .collect()
             })
             .collect(),
-        row_lines: content.row_lines.clone(),
+        row_lines: content.lines_within(usize::MAX, str::to_string),
     };
 
     let variable_groups = super::examples::variable_groups();
@@ -935,6 +935,7 @@ mod tests {
             max: 5,
             columns: Some(vec!["host".into()]),
             format: format.map(str::to_string),
+            count_hidden: false,
         };
         PreviewRequest {
             definition: spec,

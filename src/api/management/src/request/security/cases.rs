@@ -22,7 +22,13 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-use config::meta::alerts::incidents::{IncidentSeverity, StatsWindow};
+use config::{
+    meta::{
+        alerts::incidents::{IncidentSeverity, StatsWindow},
+        stream::StreamType,
+    },
+    utils::sql::{quote_identifier, quote_sql_string},
+};
 use o2_enterprise::enterprise::security::{
     audit, case_metrics,
     cases::{AttachedFiring, CaseSettings, most_severe, sigma_severity},
@@ -32,7 +38,7 @@ use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 
-use super::{guard_siem_case, try_security_allowed};
+use super::{guard_siem_case, sigma::search_rows, try_security_allowed};
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const MAX_LOOKUP_IDS: usize = 500;
@@ -41,6 +47,8 @@ const MAX_CASE_TITLE_CHARS: usize = 255;
 const MAX_EVENT_FIELDS: usize = 500;
 const MAX_CASE_ENTITIES: usize = 10;
 const MAX_CASE_NOTE_CHARS: usize = 4000;
+/// Where the scanner pack names the image: on a finding, and on a scan report.
+const IMAGE_COLUMNS: [&str; 2] = ["o2_vuln_image", "o2_vuln_scan_image"];
 
 #[derive(Debug, Deserialize)]
 pub struct CaseLookupQuery {
@@ -460,10 +468,12 @@ async fn promote_event(
     {
         return resp;
     }
+    let image = scanned_image(org_id, user_id, stream, &event).await;
     let event = openobserve_core::alerts::incidents::CaseEvent {
         stream: stream.to_string(),
         at: event.timestamp,
         fields: event.fields,
+        image,
         opening,
     };
     audit::mark();
@@ -482,6 +492,39 @@ async fn promote_event(
         }
         Err(e) => MetaHttpResponse::internal_error(e),
     }
+}
+
+/// The image a scanner's event is about, only when a row stored at the event's time names it.
+async fn scanned_image(
+    org_id: &str,
+    user_id: &str,
+    stream: &str,
+    event: &PromoteEvent,
+) -> Option<String> {
+    let image = IMAGE_COLUMNS
+        .iter()
+        .filter_map(|column| event.fields.get(*column)?.as_str())
+        .find(|image| !image.is_empty())?;
+    let schema = infra::schema::get(org_id, stream, StreamType::Logs)
+        .await
+        .ok()?;
+    // The image's newest row can be a report, which names it in the other column.
+    let named: Vec<String> = IMAGE_COLUMNS
+        .iter()
+        .filter(|column| schema.field_with_name(column).is_ok())
+        .map(|column| format!("{column} = {}", quote_sql_string(image)))
+        .collect();
+    if named.is_empty() {
+        return None;
+    }
+    let sql = format!(
+        "SELECT _timestamp FROM {} WHERE {} LIMIT 1",
+        quote_identifier(stream),
+        named.join(" OR ")
+    );
+    let (start, end) = (event.timestamp, event.timestamp.saturating_add(1));
+    let rows = search_rows(org_id, user_id, stream, sql, start, end, 1).await?;
+    (!rows.is_empty()).then(|| image.to_string())
 }
 
 /// The priority, entities and note an analyst set on an event case, or why they are refused.

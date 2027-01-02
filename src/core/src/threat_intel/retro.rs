@@ -317,6 +317,7 @@ async fn file_case(
         stream: sighting.map(|s| s.stream.clone()).unwrap_or_default(),
         at: first.first,
         fields: case_fields(source, first),
+        image: None,
         opening: EventCaseOpening {
             severity: Some(retro_priority(matches)),
             entities: Vec::new(),

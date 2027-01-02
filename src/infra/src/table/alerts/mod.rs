@@ -21,7 +21,7 @@ use config::meta::{
         QueryCondition as MetaQueryCondition, TriggerCondition as MetaTriggerCondition,
         alert::{
             Alert as MetaAlert, AlertSortField as MetaAlertSortField, AlertTypeFilter,
-            ListAlertsParams,
+            ListAlertsParams, VULNERABILITIES_BUILTIN, builtin_detection,
         },
     },
     folder::{Folder as MetaFolder, FolderType},
@@ -1149,6 +1149,10 @@ fn update_mutable_fields(
 ) -> Result<(), errors::Error> {
     let last_triggered_at = alert.get_last_triggered_at_from_table();
     let last_satisfied_at = alert.get_last_satisfied_at_from_table();
+    // It outlives the stream it was made on, and a save is refused for a stream that is gone.
+    if builtin_detection(alert.context_attributes.as_ref()) == Some(VULNERABILITIES_BUILTIN) {
+        alert_am.stream_name = Set(alert.stream_name);
+    }
     let name = alert.name;
     let is_real_time = alert.is_real_time;
     let destinations = serde_json::to_value(alert.destinations)?;

@@ -152,6 +152,7 @@ pub fn compiled_default_content() -> ContentSpec {
             max: 5,
             columns: None,
             format: None,
+            count_hidden: false,
         },
         // An anomaly's alert_url is this explore link, so resolve drops the copy; it stays for a
         // context whose data button points elsewhere.
@@ -180,7 +181,16 @@ pub(crate) async fn ensure_default_content_template(
         shipped_rev,
         applied_rev,
     )
-    .await
+    .await?;
+    #[cfg(feature = "enterprise")]
+    ensure_compiled_row(
+        infra::table::templates::VULNERABILITIES_TEMPLATE_NAME,
+        &o2_enterprise::enterprise::security::vuln::message(),
+        shipped_rev,
+        applied_rev,
+    )
+    .await?;
+    Ok(())
 }
 
 async fn ensure_compiled_row(

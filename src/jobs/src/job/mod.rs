@@ -95,6 +95,8 @@ mod rca_run_sweeper;
 mod red_insights;
 mod scheduler;
 #[cfg(feature = "enterprise")]
+mod security_vulnerabilities;
+#[cfg(feature = "enterprise")]
 mod service_graph;
 #[cfg(feature = "enterprise")]
 mod service_signals;
@@ -1480,6 +1482,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_scheduler() {
         tokio::task::spawn(autoobserve_self_alerts::run());
+        tokio::task::spawn(security_vulnerabilities::run());
     }
     // Every node that serves writes publishes them, not only the scheduler.
     openobserve_synthetics::service::start_publish_queue();

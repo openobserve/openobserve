@@ -55,6 +55,8 @@ export type CaseVerdict = (typeof CASE_VERDICTS)[number];
 
 /** The account the server closes cases as when no person did. */
 export const SYSTEM_USER = "system@openobserve.ai";
+/** The author of the notes the server itself writes on a timeline. */
+export const SYSTEM_COMMENTER = "system";
 
 /** Closed cases with a verdict a detection needs before its false-positive rate is shown. */
 export const MIN_FP_SAMPLE = 5;
@@ -255,8 +257,9 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
         ...base,
         kind: "evidence",
         icon: "manage-search",
-        key: "eventAttached",
+        key: d.image ? "eventAttachedImage" : "eventAttached",
         params: {
+          ...(d.image ? { image: String(d.image) } : {}),
           stream: String(d.stream ?? ""),
           at: d.event_at ? securityTime(Number(d.event_at) / 1000) : "",
         },

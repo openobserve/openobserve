@@ -117,6 +117,7 @@ mod tests {
             links: vec![],
             rows: vec![],
             row_lines: None,
+            rows_beyond: None,
             severity: None,
             unknown_variables: vec![],
         };

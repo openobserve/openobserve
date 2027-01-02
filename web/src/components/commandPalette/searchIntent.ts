@@ -47,6 +47,9 @@ export const PAGE_INTENT: Record<string, Intent> = {
   "securityAlerts:": { keywords: ["findings"] },
   "securityCases:": { keywords: ["investigation", "triage"] },
   "securityEntities:": { keywords: ["ip addresses"] },
+  "securityVulnerabilities:": {
+    keywords: ["vulnerabilities", "cve", "trivy", "container images", "image scan"],
+  },
   "securityIntel:": { keywords: ["ioc", "indicators of compromise", "threat feeds"] },
   "securityUEBA:": { keywords: ["user behavior", "anomaly", "insider"] },
   "securityMitre:": { keywords: ["attack", "tactics", "techniques", "att&ck"] },

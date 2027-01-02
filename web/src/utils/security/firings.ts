@@ -107,9 +107,12 @@ export function evidenceValueField(sql: string | null | undefined): string | nul
 }
 
 export type EvidenceFieldKey = "actor" | "counted" | "src" | "dst" | "action" | "object" | "host";
+/** Fields of a vulnerability finding, labelled as the Vulnerabilities page labels them. */
+export const FINDING_FIELDS = ["cve", "package", "fixed", "severity", "image"] as const;
+export type FindingFieldKey = (typeof FINDING_FIELDS)[number];
 
 export interface EvidenceField {
-  key: EvidenceFieldKey;
+  key: EvidenceFieldKey | FindingFieldKey;
   /** The raw column the value came from, when read straight off the row. */
   column: string | null;
   value: string;
@@ -145,14 +148,32 @@ const scalarText = (value: unknown): string => {
 
 const isInternal = (column: string) => column.startsWith("_") || column.startsWith("zo_");
 
+/** What a vulnerability finding is about; empty for any other row. */
+function findingFields(raw: Record<string, unknown>): EvidenceField[] {
+  const text = (name: string) => scalarText(raw[`o2_vuln_${name}`]);
+  if (!text("cve")) return [];
+  const values: Record<FindingFieldKey, string> = {
+    cve: text("cve"),
+    package: `${text("package")} ${text("installed")}`.trim(),
+    fixed: text("fixed"),
+    severity: text("severity").toLowerCase(),
+    image: text("image"),
+  };
+  return FINDING_FIELDS.map((key) => ({ key, column: null, value: values[key] })).filter(
+    (f) => f.value,
+  );
+}
+
 /** A row's key fields for its source (actor, src → dst, action, object), falling back to its raw column names. */
 export function evidenceKeyFields(
   ev: NormalizedEvent,
   valueField: string | null = null,
 ): EvidenceField[] {
+  const finding = findingFields(ev.raw);
+  if (finding.length) return finding;
   const counted = valueField ? scalarText(ev.raw[valueField]) : "";
   const join = (ip: string, port: string) => (ip && port ? `${ip}:${port}` : ip);
-  const mapped: EvidenceField[] = [
+  const mapped: (EvidenceField & { key: EvidenceFieldKey })[] = [
     { key: "actor" as const, column: null, value: ev.actor },
     { key: "counted" as const, column: valueField, value: counted },
     { key: "src" as const, column: null, value: join(ev.srcIp, ev.srcPort) },

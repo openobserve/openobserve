@@ -368,6 +368,10 @@ pub async fn create_alert(
     if let Err(resp) = security::validate_detection(&org_id, Some(&folder_id), &alert).await {
         return resp;
     }
+    #[cfg(feature = "enterprise")]
+    if let Err(resp) = security::refuse_builtin_copy(&alert) {
+        return resp;
+    }
     // An import or `?overwrite=true` naming a stored detection's id must not rewrite its query.
     #[cfg(feature = "enterprise")]
     if let Some(alert_id) = alert.id
@@ -2264,6 +2268,10 @@ pub async fn clone_alert(
             )
             .await
             {
+                return resp;
+            }
+            #[cfg(feature = "enterprise")]
+            if let Err(resp) = security::refuse_builtin_copy(&src_alert) {
                 return resp;
             }
             // Clone the alert: copy fields, generate new name

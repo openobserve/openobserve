@@ -83,6 +83,18 @@ describe("SecurityCaseFiringEvidence", () => {
     expect(rows[1].text()).toContain("nina.lin");
   });
 
+  it("calls a CVE without a severity not rated, as the Vulnerabilities page does", async () => {
+    const row = { _timestamp: FIRED_US, o2_vuln_cve: "CVE-1", o2_vuln_severity: "UNKNOWN" };
+    const group = { values: {}, first_seen: 1, last_seen: 2, event_count: 1, sql: "", rows: [row] };
+    vi.mocked(securitySigma.evidence).mockResolvedValue(
+      okResponse({ stream: "s", correlation: false, stored: true, groups: [group] }) as never,
+    );
+    const w = await mountEvidence();
+    const fields = w.find('[data-test="security-evidence-event-fields"]').text();
+    expect(fields).toContain("not rated");
+    expect(fields).not.toContain("unknown");
+  });
+
   it("scopes the evidence to the case's own events", async () => {
     vi.mocked(securitySigma.evidence).mockResolvedValue(
       okResponse({ stream: "s", correlation: false, stored: false, groups: [] }) as never,

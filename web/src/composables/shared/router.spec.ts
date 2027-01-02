@@ -3143,6 +3143,7 @@ describe("useRoutes (router.ts)", () => {
       "securityAlerts",
       "securityCases",
       "securityEntities",
+      "securityVulnerabilities",
       "securityIntel",
       "securityUEBA",
       "securityMitre",

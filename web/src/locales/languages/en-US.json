@@ -15498,9 +15498,11 @@
     },
     "siemDetection": {
       "notice": "This alert is a Security detection. Its query is compiled from its Sigma rule, so the rule, stream and schedule are edited in Security, which keeps the rule and the query in step.",
+      "builtIn": "This detection comes with OpenObserve, so its query and schedule can't be changed. You can choose where it sends messages, or turn it off.",
       "open": "Edit in Security",
       "runsInSecurity": "Runs for Security detections are in Security.",
-      "openRuns": "Open in Security"
+      "openRuns": "Open in Security",
+      "opensCaseHelp": "Each day's message opens its own case in Security and still goes to this alert's destinations. No message is sent when the list is empty again."
     },
     "form": {
       "warning": {

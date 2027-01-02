@@ -67,13 +67,11 @@ pub fn render_slack(c: &RenderedContent, ctx: &NotificationContext) -> Value {
         blocks.push(json!({"type": "section", "fields": fields}));
     }
 
-    if let Some(lines) = &c.row_lines {
+    if let Some(lines) = c.lines_within(SECTION_TEXT_MAX, |l| {
+        guard_leading_blockquote(&escape_mrkdwn(l)).into_owned()
+    }) {
         if !lines.is_empty() {
-            let text = lines
-                .iter()
-                .map(|l| guard_leading_blockquote(&escape_mrkdwn(l)).into_owned())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let text = lines.join("\n");
             blocks.push(json!({
                 "type": "section",
                 "text": {"type": "mrkdwn", "text": clamp(&text, SECTION_TEXT_MAX)}
@@ -569,6 +567,7 @@ mod tests {
             links,
             rows: vec![],
             row_lines: None,
+            rows_beyond: None,
             severity: None,
             unknown_variables: vec![],
         };
@@ -620,6 +619,7 @@ mod tests {
             links: vec![],
             rows: vec![],
             row_lines: None,
+            rows_beyond: None,
             severity: None,
             unknown_variables: vec![],
         };

@@ -179,7 +179,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <OSettingRow
               :label="t('alerts.plain.openIncident')"
-              :description="t('alerts.alertSettings.createsIncidentHelp')"
+              :description="
+                t(
+                  builtInDetection
+                    ? 'alerts.siemDetection.opensCaseHelp'
+                    : 'alerts.alertSettings.createsIncidentHelp',
+                )
+              "
               fill
             >
               <OFormSwitch
@@ -470,6 +476,11 @@ export default defineComponent({
     isRealTime: {
       type: String,
       default: "false",
+    },
+    /** Its message goes to its own destinations although each firing opens a case. */
+    builtInDetection: {
+      type: Boolean,
+      default: false,
     },
     // Passed by the parent but not consumed here (kept to avoid attr fallthrough).
     columns: {

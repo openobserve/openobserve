@@ -65,11 +65,11 @@ pub fn render_teams_adaptive_card(c: &RenderedContent, ctx: &NotificationContext
         body.push(json!({"type": "FactSet", "facts": facts}));
     }
 
-    if let Some(lines) = &c.row_lines {
+    if let Some(lines) = c.lines_within(usize::MAX, |l| card_raw(l).to_string()) {
         if !lines.is_empty() {
             body.push(json!({
                 "type": "TextBlock",
-                "text": lines.iter().map(|l| card_raw(l)).collect::<Vec<_>>().join("\n\n"),
+                "text": lines.join("\n\n"),
                 "wrap": true,
             }));
         }
@@ -155,15 +155,9 @@ pub fn render_teams_message_card(c: &RenderedContent) -> Value {
             text_parts.push(t);
         }
     }
-    if let Some(lines) = &c.row_lines {
+    if let Some(lines) = c.lines_within(usize::MAX, |l| escape_html(l).to_string()) {
         if !lines.is_empty() {
-            text_parts.push(
-                lines
-                    .iter()
-                    .map(|l| escape_html(l))
-                    .collect::<Vec<_>>()
-                    .join("<br>"),
-            );
+            text_parts.push(lines.join("<br>"));
         }
     } else if !c.rows.is_empty() {
         let t = c

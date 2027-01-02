@@ -359,11 +359,15 @@ pub fn is_reserved_default_name(name: &str) -> bool {
         || name.starts_with(RESERVED_PREFIX)
 }
 
+/// The daily vulnerabilities message, seeded in `_meta` for every org.
+pub const VULNERABILITIES_TEMPLATE_NAME: &str = "prebuilt_vulnerabilities";
+
 /// A system template: the `prebuilt_*` family, the reserved default names and the retired names.
 pub fn is_system_template_name(name: &str) -> bool {
     config::prebuilt_loader::is_prebuilt_template_name(name)
         || is_reserved_default_name(name)
         || RETIRED_DEFAULT_NAMES.contains(&name)
+        || name == VULNERABILITIES_TEMPLATE_NAME
 }
 
 /// Whether a lookup that misses in `org_id` reads the `_meta` org's row: only for a system

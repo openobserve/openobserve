@@ -124,6 +124,7 @@ import {
   CASE_STATUSES,
   ENTITY_ICON,
   STATUS_VARIANT,
+  SYSTEM_COMMENTER,
   TRANSITIONS,
   activitySpan,
   caseDetectionId,
@@ -140,6 +141,7 @@ import {
   type IncidentEventRaw,
   type TimelineEntry,
 } from "@/utils/security/cases";
+import { VULN_DETECTION } from "@/utils/security/vulnerabilities";
 import {
   severityRailColor,
   severityTagValue,
@@ -1354,6 +1356,17 @@ const detections = computed(() =>
   })),
 );
 
+/** What the case was opened with: a person's first note, or the CVE list O2 writes on a daily case. */
+const openingNote = computed(() => {
+  if (detailLoading.value || !detail.value) return "";
+  const triggers = detail.value.triggers ?? [];
+  const daily = triggers.some((alert) => alert.alert_name === VULN_DETECTION);
+  const notes = events.value.filter(
+    (e) => e.kind === "comment" && (daily ? e.actor === SYSTEM_COMMENTER : !triggers.length),
+  );
+  return notes.at(-1)?.body ?? "";
+});
+
 // A real-time or composite detection cannot start an AutoResolve, as on the detection's own tab.
 const responseDetections = computed(() =>
   detections.value.map((d) => ({
@@ -1623,6 +1636,12 @@ function linkEventTitle(e: TimelineEntry) {
     ? t("siem.cases.event.movedOut", { entity: title })
     : t("siem.cases.event.movedOutUnnamed");
 }
+
+/** The image open on the CVEs page, which also finds one no longer reported. */
+const imageRoute = (image: string) => ({
+  name: "securityVulnerabilities",
+  query: { org_identifier: orgId.value, view: "images", image },
+});
 
 /** A run line also counts the digests it folded, in its own plural. */
 function eventTitle(e: TimelineEntry) {
@@ -2598,6 +2617,20 @@ onMounted(() => {
             </RouterLink>
           </div>
         </section>
+        <section
+          v-if="openingNote"
+          class="flex flex-col gap-2"
+          data-test="security-cases-drawer-note"
+        >
+          <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
+            {{ t("siem.cases.event.comment") }}
+          </h3>
+          <p
+            class="text-text-heading bg-surface-subtle rounded-surface px-3 py-2 text-sm break-words whitespace-pre-wrap"
+          >
+            {{ openingNote }}
+          </p>
+        </section>
         <SecurityCaseRiskReasons :entries="events" />
         <SecurityIntelMatchPanel :org="orgId" :values="shownEntities.map((e) => e.value)" />
         <section class="flex flex-col gap-2">
@@ -2889,6 +2922,20 @@ onMounted(() => {
             :icon="e.icon"
             :variant="TIMELINE_VARIANT[e.kind]"
           >
+            <template v-if="e.params.image" #title>
+              <i18n-t :keypath="`siem.cases.event.${e.key}`" scope="global">
+                <template #image>
+                  <RouterLink
+                    :to="imageRoute(String(e.params.image))"
+                    class="text-text-link focus-visible:ring-accent rounded-default outline-none hover:underline focus-visible:ring-2"
+                    data-test="security-cases-drawer-timeline-image"
+                    >{{ raw(String(e.params.image)) }}</RouterLink
+                  >
+                </template>
+                <template #stream>{{ raw(String(e.params.stream)) }}</template>
+                <template #at>{{ raw(String(e.params.at)) }}</template>
+              </i18n-t>
+            </template>
             <LinkedRecordTag
               v-if="SPLIT_KEYS.has(e.key)"
               class="mt-1"

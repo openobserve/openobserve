@@ -20,6 +20,7 @@ import securityCases, {
   MAX_LOOKUP_IDS,
   searchQueryOf,
 } from "@/services/securityCases";
+import { titledCaseQuery } from "@/services/securityCases.queries";
 
 vi.mock("@/services/http", () => ({ default: vi.fn() }));
 
@@ -44,6 +45,16 @@ describe("securityCases service", () => {
       verdict: "false_positive",
       reason: "admin script",
     });
+  });
+
+  it("finds a case by its whole title, not by the part the server matches", async () => {
+    const read = (title: string) => (titledCaseQuery("acme", title).queryFn as any)({});
+    const other = { id: "c1", title: "Rebuild shop/api:1.10" };
+    client.get.mockResolvedValue({ data: { incidents: [other] } });
+    expect(await read("Rebuild shop/api:1.1")).toBeNull();
+    const own = { id: "c2", title: "Rebuild shop/api:1.1" };
+    client.get.mockResolvedValue({ data: { incidents: [other, own] } });
+    expect(await read("Rebuild shop/api:1.1")).toEqual(own);
   });
 
   it("assigns and unassigns through the same field", async () => {

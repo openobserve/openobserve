@@ -254,6 +254,16 @@ describe("SecuritySources", () => {
     expect(row?.textContent?.trim()).toBe("severity → unmapped_severity");
   });
 
+  it("names what Security sets up after a scanner's pack", async () => {
+    const setsUp = { detection_title: "New high or critical CVEs" };
+    api.plan.mockResolvedValue({ plan: { ...entityPlan, sets_up: setsUp }, dry_run: true });
+    const w = await mountView();
+    await rowOf(w, "linux_auth").find('[data-test="security-sources-attach"]').trigger("click");
+    await flushPromises();
+    const setup = document.querySelector('[data-test="security-sources-setup"]')?.textContent;
+    expect(setup).toContain(setsUp.detection_title);
+  });
+
   it("shows the attach running on the row and in the preview until the server answers", async () => {
     let finish: (v: unknown) => void = () => {};
     api.attach.mockReturnValue(new Promise((resolve) => (finish = resolve)));

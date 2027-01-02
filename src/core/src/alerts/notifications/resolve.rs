@@ -106,9 +106,39 @@ pub struct RenderedContent {
     pub rows: Vec<Vec<(String, String)>>,
     /// Present when `RowsSpec.enabled` is true and `RowsSpec.format` is set.
     pub row_lines: Option<Vec<String>>,
+    /// Rows past `rows.max`, when the template says how many are not shown.
+    pub rows_beyond: Option<usize>,
     pub severity: Option<AlertLevel>,
     /// Tokens with no context value.
     pub unknown_variables: Vec<String>,
+}
+
+impl RenderedContent {
+    /// The row lines as `escape` writes them. A template that counts hidden rows keeps whole
+    /// lines within `max` characters, joined by a newline, and ends with that count.
+    pub fn lines_within(&self, max: usize, escape: impl Fn(&str) -> String) -> Option<Vec<String>> {
+        let mut lines: Vec<String> = self.row_lines.as_ref()?.iter().map(|l| escape(l)).collect();
+        let Some(beyond) = self.rows_beyond else {
+            return Some(lines);
+        };
+        let total = lines.len() + beyond;
+        let note = |shown: usize| format!("{} more not shown.", total - shown);
+        let mut used: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+        while !lines.is_empty() {
+            let end = match total - lines.len() {
+                0 => 0,
+                _ => note(lines.len()).chars().count() + 1,
+            };
+            if used + end <= max.saturating_add(1) {
+                break;
+            }
+            used -= lines.pop().map_or(0, |l| l.chars().count() + 1);
+        }
+        if lines.len() < total {
+            lines.push(note(lines.len()));
+        }
+        Some(lines)
+    }
 }
 
 /// Resolve `spec` against `ctx` for one channel family.
@@ -228,6 +258,10 @@ pub fn resolve_content(
         links,
         rows,
         row_lines,
+        rows_beyond: spec
+            .rows
+            .count_hidden
+            .then(|| ctx.rows.len().saturating_sub(max)),
         severity: ctx.level,
         unknown_variables,
     }
@@ -779,6 +813,45 @@ mod tests {
     use super::*;
     use crate::alerts::notifications::context::NotificationContext;
 
+    #[test]
+    fn counted_rows_keep_whole_lines_and_say_how_many_are_left() {
+        use config::meta::alerts::content_spec::{ContentSpec, RowsSpec};
+
+        let lines = |max: u16, limit: usize, count_hidden: bool| {
+            let mut ctx = fixture_ctx();
+            ctx.rows = ["a>1", "b>22", "c>333"]
+                .map(|host| serde_json::Map::from_iter([("host".to_string(), host.into())]))
+                .to_vec();
+            let spec = ContentSpec {
+                rows: RowsSpec {
+                    enabled: true,
+                    max,
+                    format: Some("{host}".to_string()),
+                    count_hidden,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            resolve_content(&spec, &ctx, "slack")
+                .lines_within(limit, |l| l.replace('>', "&gt;"))
+                .unwrap()
+                .join("|")
+        };
+        let all = "a&gt;1|b&gt;22|c&gt;333";
+        for (max, limit, count, want) in [
+            (3, usize::MAX, true, all),
+            (3, all.len(), true, all),
+            (3, all.len() - 1, true, "3 more not shown."),
+            (3, 100, true, all),
+            (2, 100, true, "a&gt;1|b&gt;22|1 more not shown."),
+            (2, 28, true, "a&gt;1|2 more not shown."),
+            (2, 100, false, "a&gt;1|b&gt;22"),
+            (3, 1, false, all),
+        ] {
+            assert_eq!(lines(max, limit, count), want, "max {max}, {limit} chars");
+        }
+    }
+
     /// Mirrors `custom::golden::fixture_ctx` (Task 5). Duplicated rather than
     /// shared because that fixture is private to `custom.rs`'s golden-test
     /// module; the values relevant to this module's tests match it exactly.
@@ -934,6 +1007,7 @@ mod tests {
                 max: 1,
                 columns: Some(vec!["host".into()]),
                 format: Some("{host} at {cpu}".into()),
+                count_hidden: false,
             },
             ..Default::default()
         };
@@ -1208,6 +1282,7 @@ mod tests {
                 max: 5,
                 columns: None,
                 format: Some("{...row}".into()),
+                count_hidden: false,
             },
             ..Default::default()
         };
@@ -1231,6 +1306,7 @@ mod tests {
                 max: 5,
                 columns: None,
                 format: Some("row={...row}".into()),
+                count_hidden: false,
             },
             ..Default::default()
         };

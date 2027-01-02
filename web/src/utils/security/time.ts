@@ -24,6 +24,12 @@ export function securityTime(ms: number): string {
   });
 }
 
+/** The day alone, for a time only known to the day: "Nov 9". */
+export function securityDay(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 /** The time of day alone, to the minute, as `securityTime` prints it: "03:59 AM". */
 export function securityClock(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "—";

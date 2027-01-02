@@ -206,7 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           icon="shield-alert-outline"
           data-test="add-alert-siem-detection"
         >
-          {{ t("alerts.siemDetection.notice") }}
+          {{ t(builtInDetection ? "alerts.siemDetection.builtIn" : "alerts.siemDetection.notice") }}
           <template #actions>
             <OButton
               variant="outline"
@@ -214,7 +214,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               icon-right="open-in-new"
               data-test="add-alert-siem-detection-open"
               @click="openInSecurity"
-              >{{ t("alerts.siemDetection.open") }}</OButton
+              >{{
+                t(builtInDetection ? "alerts.siemDetection.openRuns" : "alerts.siemDetection.open")
+              }}</OButton
             >
           </template>
         </OBanner>
@@ -836,6 +838,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :section-targets="sectionTargets"
                   :formData="formData"
                   :isRealTime="formData.is_real_time"
+                  :built-in-detection="builtInDetection"
                   :columns="filteredColumns"
                   :isAggregationEnabled="isAggregationEnabled"
                   :destinations="formData.destinations"
@@ -984,7 +987,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <Teleport :to="sectionTargets.narrowPreview" :disabled="!railInCondition">
             <div class="flex flex-col gap-3 max-lg:pt-3" data-test="add-alert-rail-content">
               <div
-                v-if="!isCompositeMode"
+                v-if="!isCompositeMode && !builtInDetection"
                 class="bg-surface-base border-border-default rounded-surface flex shrink-0 flex-col overflow-hidden border"
               >
                 <div
@@ -1747,8 +1750,11 @@ export default defineComponent({
     onMounted(async () => {
       await alertForm.formReady;
       const opened = alertForm.router.currentRoute.value.query;
-      // An edit opens at the top, where its stream, starter and limit are.
-      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
+      // An edit opens at the top, where its stream, starter and limit are, unless its link names a section.
+      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) {
+        if (typeof opened.section === "string") goToSection(opened.section);
+        return;
+      }
       // On a phone a focused field scrolls the page past the alert type and opens the keyboard.
       if (opened.prefill || !lgUp.value) return;
       await nextTick();
@@ -2249,16 +2255,22 @@ export default defineComponent({
         // A failed read keeps the old version; Save then offers the conflict reload.
       }
     };
-    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
-    const siemDetectionId = computed(() => {
+    const contextAttribute = (key: string) => {
       const attrs = props.modelValue?.context_attributes;
-      const marker = Array.isArray(attrs)
-        ? attrs.find((a: { key?: string }) => a?.key === "siem")?.value
-        : attrs?.siem;
-      return props.isUpdated && String(marker) === "true"
+      return Array.isArray(attrs)
+        ? attrs.find((a: { key?: string }) => a?.key === key)?.value
+        : attrs?.[key];
+    };
+    // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
+    const siemDetectionId = computed(() =>
+      props.isUpdated && String(contextAttribute("siem")) === "true"
         ? String(props.modelValue?.id ?? props.modelValue?.alert_id ?? "")
-        : "";
-    });
+        : "",
+    );
+    // It has no Sigma rule to edit, and its query is not one the preview can run.
+    const builtInDetection = computed(
+      () => !!siemDetectionId.value && !!contextAttribute("siem_builtin"),
+    );
     const editHeader = useAlertEditHeader({
       alertId: () => (isEditingAlert.value ? editAlertId.value : ""),
       name: () => String(unsaved.baseline.value?.name ?? alertForm.formData.value?.name ?? ""),
@@ -2478,6 +2490,7 @@ export default defineComponent({
         incidentsEnabled: incidentsEnabled.value,
         oncallEnabled: store.state.zoConfig?.oncall_enabled === true,
         suppressRepeatsEnabled: config.isEnterprise === "true" || config.isCloud === "true",
+        builtInDetection: builtInDetection.value,
       }),
     );
     const tierValues = () => ({
@@ -3296,6 +3309,7 @@ export default defineComponent({
       raw,
       prefillWarningText,
       siemDetectionId,
+      builtInDetection,
       openInSecurity,
       streamPickerOptions,
       onMetricLabelInsert,

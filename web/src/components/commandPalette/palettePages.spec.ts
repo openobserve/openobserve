@@ -2039,6 +2039,7 @@ describe("pages of the other product", () => {
     ["ueba", "securityUEBA:"],
     ["threat", "securityIntel:"],
     ["entities", "securityEntities:"],
+    ["vulnerabilities", "securityVulnerabilities:"],
   ])("finds %s from the observability palette", (query, id) => {
     expect(find(obs(), query)).toContain(id);
   });

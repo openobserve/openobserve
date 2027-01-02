@@ -17,17 +17,20 @@
 
 use config::{
     meta::{
-        alerts::{TriggerEvalResults, alert::Alert},
+        alerts::{
+            TriggerEvalResults,
+            alert::{Alert, VULNERABILITIES_BUILTIN, builtin_detection},
+        },
         triggers::ScheduledTriggerData,
     },
     utils::json,
 };
 use o2_enterprise::enterprise::{
     common::config::get_config as get_o2_config,
-    security::{cases::EntityRole, detection, tuning},
+    security::{cases::EntityRole, detection, tuning, vuln},
 };
 
-use crate::alerts::alert::AlertExt;
+use crate::alerts::alert::{AlertExt, detection_streams};
 
 /// One scheduled run of a SIEM detection.
 pub(super) struct SiemRun {
@@ -51,7 +54,9 @@ impl SiemRun {
         if !detection::is_siem(attrs) {
             return None;
         }
-        let grouped = detection::is_grouped(attrs);
+        // The vulnerability query counts nothing per window, so a second one only repeats its rows.
+        let grouped = detection::is_grouped(attrs)
+            && builtin_detection(attrs) != Some(VULNERABILITIES_BUILTIN);
         let mut dedupe_keys = detection::group_by(attrs);
         // An ungrouped threshold is one group, so only its newest event tells two firings apart.
         if grouped && dedupe_keys.is_empty() {
@@ -86,6 +91,19 @@ impl SiemRun {
     }
 
     /// One query per timespan-wide window, so a threshold never counts more than its timespan.
+    fn windows(&self, start_time: i64, end_time: i64) -> Vec<(i64, i64)> {
+        if !self.grouped {
+            return vec![(start_time, end_time)];
+        }
+        detection::grouped_windows(
+            start_time,
+            end_time,
+            self.plan.width_us,
+            self.plan.stride_us,
+        )
+    }
+
+    /// Runs the detection over each of [`Self::windows`] and merges what they find.
     pub(super) async fn evaluate(
         &self,
         alert: &Alert,
@@ -93,16 +111,6 @@ impl SiemRun {
         end_time: i64,
         trace_id: &str,
     ) -> Result<TriggerEvalResults, anyhow::Error> {
-        let windows = if !self.grouped {
-            vec![(start_time, end_time)]
-        } else {
-            detection::grouped_windows(
-                start_time,
-                end_time,
-                self.plan.width_us,
-                self.plan.stride_us,
-            )
-        };
         let settings =
             db::organization::read_org_setting(&alert.org_id, |s| s.security_tuning.shared())
                 .await
@@ -119,7 +127,7 @@ impl SiemRun {
         let tuned = excepted_alert(alert, &exceptions, &settings).await;
         let alert = tuned.as_ref().unwrap_or(alert);
         let mut merged: Option<TriggerEvalResults> = None;
-        for (from, to) in windows {
+        for (from, to) in self.windows(start_time, end_time) {
             let window = alert
                 .evaluate(None, (Some(from), to), Some(trace_id.to_string()))
                 .await?;
@@ -129,6 +137,18 @@ impl SiemRun {
             });
         }
         let mut results = merged.unwrap_or_default();
+        // Before any row is dropped, since only the query's own count shows a cut.
+        if builtin_detection(alert.context_attributes.as_ref()) == Some(VULNERABILITIES_BUILTIN)
+            && let Some(rows) = &mut results.data
+            && vuln::note_if_cut(rows)
+        {
+            log::warn!(
+                "[SECURITY] {}: the new CVEs reached the detection's limit of {} rows; the least \
+                 severe are not reported",
+                alert.org_id,
+                rows.len()
+            );
+        }
         let role = EntityRole::of_attributes(alert.context_attributes.as_ref());
         let group_by = detection::group_by(alert.context_attributes.as_ref());
         // Rows are checked too: a missing schema or unparsable SQL runs the detection unguarded.
@@ -203,40 +223,43 @@ async fn excepted_alert(
         return None;
     }
     let sql = alert.query_condition.sql.as_deref()?;
-    let columns: Vec<String> =
-        match infra::schema::get(&alert.org_id, &alert.stream_name, alert.stream_type).await {
+    let mut rewritten = sql.to_string();
+    for stream in detection_streams(alert) {
+        let columns: Vec<String> = match infra::schema::get(
+            &alert.org_id,
+            &stream,
+            alert.stream_type,
+        )
+        .await
+        {
             Ok(schema) => schema.fields().iter().map(|f| f.name().clone()).collect(),
             Err(e) => {
                 log::warn!(
-                    "[SIEM] no schema for {}/{}, exceptions apply to result rows only: {e}",
+                    "[SIEM] no schema for {}/{stream}, exceptions apply to result rows only: {e}",
                     alert.org_id,
-                    alert.stream_name
                 );
                 return None;
             }
         };
-    match tuning::apply_exceptions_sql(
-        sql,
-        &alert.stream_name,
-        exceptions,
-        &settings.lists,
-        &columns,
-    ) {
-        Ok(rewritten) if rewritten != sql => {
-            let mut tuned = alert.clone();
-            tuned.query_condition.sql = Some(rewritten);
-            Some(tuned)
-        }
-        Ok(_) => None,
-        Err(e) => {
-            log::warn!(
-                "[SIEM] detection {}/{} keeps its SQL; exceptions apply to result rows only: {e}",
-                alert.org_id,
-                alert.name
-            );
-            None
+        let lists = &settings.lists;
+        match tuning::apply_exceptions_sql(&rewritten, &stream, exceptions, lists, &columns) {
+            Ok(guarded) => rewritten = guarded,
+            Err(e) => {
+                log::warn!(
+                    "[SIEM] detection {}/{} keeps its SQL; exceptions apply to result rows only: {e}",
+                    alert.org_id,
+                    alert.name
+                );
+                return None;
+            }
         }
     }
+    if rewritten == sql {
+        return None;
+    }
+    let mut tuned = alert.clone();
+    tuned.query_condition.sql = Some(rewritten);
+    Some(tuned)
 }
 
 #[cfg(test)]
@@ -244,6 +267,49 @@ mod tests {
     use config::meta::alerts::alert::Alert;
 
     use super::*;
+
+    #[test]
+    fn the_vulnerability_detection_reads_its_whole_range_in_one_query() {
+        let mut alert = vuln::detection("scans", String::new());
+        let end = 100 * 24 * 60 * 60_000_000;
+        let queries = |alert: &Alert| {
+            let run = SiemRun::for_alert(alert, &ScheduledTriggerData::default()).unwrap();
+            run.windows(run.window_start(end), end)
+        };
+        let start = end - vuln::DETECTION_RANGE_MINUTES * 60_000_000;
+        assert_eq!(queries(&alert), [(start, end)]);
+        let attributes = alert.context_attributes.as_mut().unwrap();
+        attributes.remove(config::meta::alerts::alert::SIEM_BUILTIN_ATTRIBUTE);
+        assert!(queries(&alert).len() > 1, "other detections keep theirs");
+    }
+
+    #[tokio::test]
+    async fn an_exception_reaches_every_stream_of_the_vulnerability_query() {
+        use arrow_schema::{DataType, Field, Schema};
+        use config::meta::stream::StreamType;
+
+        crate::ingestion::feature_writer::tests::meta_store().await;
+        let org = format!("vuln_except_{}", config::ider::ksuid());
+        let fields = vuln::PACK_COLUMNS.map(|name| Field::new(name, DataType::Utf8, true));
+        let schema = Schema::new(fields.to_vec());
+        for stream in ["eu", "scans"] {
+            infra::schema::merge(&org, stream, StreamType::Logs, &schema, Some(1))
+                .await
+                .unwrap();
+        }
+        let columns = vuln::PACK_COLUMNS.map(String::from).into_iter().collect();
+        let sql = vuln::detection_sql([("eu", &columns), ("scans", &columns)]).unwrap();
+        let mut alert = vuln::detection("eu", sql);
+        alert.org_id = org;
+        let exception = json::from_value(json::json!({
+            "id": "e", "alert_id": "a", "field": "o2_vuln_cve", "operator": "equals",
+            "values": ["CVE-1"], "comment": "", "created_by": "", "created_at": 0
+        }))
+        .unwrap();
+        let tuned = excepted_alert(&alert, &[&exception], &Default::default()).await;
+        let sql = tuned.unwrap().query_condition.sql.unwrap();
+        assert_eq!(sql.matches("NOT COALESCE").count(), 2, "{sql}");
+    }
 
     fn rows(n: usize) -> TriggerEvalResults {
         TriggerEvalResults {

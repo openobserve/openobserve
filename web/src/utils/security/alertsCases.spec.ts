@@ -345,6 +345,13 @@ describe("case times", () => {
     expect(entry.key).toBe("eventAttached");
     expect(entry.params.stream).toBe("okta_auth");
     expect(entry.actor).toBe("a@acme.io");
+    const scanned = toTimelineEntry({
+      timestamp: 1,
+      type: "EventAttached",
+      data: { user_id: "a@acme.io", stream: "scans", event_at: 1, image: "acme/web:1" },
+    });
+    expect(scanned.key).toBe("eventAttachedImage");
+    expect(scanned.params).toMatchObject({ image: "acme/web:1", stream: "scans" });
   });
 
   it("reads a detection joining the case as its rule and level, with any priority raise", () => {

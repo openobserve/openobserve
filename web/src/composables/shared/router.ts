@@ -1656,6 +1656,12 @@ const useRoutes = () => {
               meta: { title: "Security Entities" },
             },
             {
+              path: "security/vulnerabilities",
+              name: "securityVulnerabilities",
+              component: () => import("@/views/Security/SecurityVulnerabilities.vue"),
+              meta: { title: "Vulnerabilities" },
+            },
+            {
               path: "security/intel",
               name: "securityIntel",
               component: () => import("@/views/Security/SecurityIntel.vue"),
@@ -1677,7 +1683,7 @@ const useRoutes = () => {
               path: "security/sources",
               name: "securitySources",
               component: () => import("@/views/Security/SecuritySources.vue"),
-              meta: { title: "Data Sources" },
+              meta: { title: "Data sources" },
             },
             {
               path: "security/content",

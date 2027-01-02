@@ -332,6 +332,7 @@ const SECURITY_PAGES = [
   "mitre",
   "content",
   "sources",
+  "vulnerabilities",
 ];
 
 /** Only the Security routes: the app router pulls in every view and runs the org route guard. */

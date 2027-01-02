@@ -65,6 +65,7 @@ export interface AlertTierContext {
   incidentsEnabled: boolean;
   oncallEnabled: boolean;
   suppressRepeatsEnabled: boolean;
+  builtInDetection?: boolean;
 }
 
 /** The form fields the tier rules read; structural, so the loosely typed form fits. */
@@ -224,6 +225,7 @@ export function alertTierContext(input: {
   incidentsEnabled: boolean;
   oncallEnabled: boolean;
   suppressRepeatsEnabled: boolean;
+  builtInDetection?: boolean;
 }): AlertTierContext {
   const { isRealTime, queryType, ...flags } = input;
   const kind: AlertKind =
@@ -251,10 +253,12 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
     case "forecast":
       return scheduled && ctx.shape === "promql";
     case "warning":
-    case "recovery":
     case "warningDestinations":
     case "keepFiring":
       return scheduled;
+    // A built-in detection reports each finding once, so there is nothing to recover from.
+    case "recovery":
+      return scheduled && !ctx.builtInDetection;
     case "suppressRepeats":
       return scheduled && ctx.suppressRepeatsEnabled;
     case "holdFor":

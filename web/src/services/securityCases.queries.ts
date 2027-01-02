@@ -54,6 +54,7 @@ export const securityCaseKeys = {
   suppressions: (org: string) => orgKey(org, "security", "suppressions"),
   onEntities: (org: string, values: string[]) =>
     orgKey(org, "security", "cases", "on_entities", [...values].sort().join(",")),
+  titled: (org: string, title: string) => orgKey(org, "security", "cases", "titled", title),
   escalationTargets: (org: string) => orgKey(org, "security", "cases", "escalation_targets"),
   stats: (org: string, window: StatsWindow, detections: boolean) =>
     orgKey(org, "security", "cases", "stats", window, detections),
@@ -63,6 +64,9 @@ export const securityCaseKeys = {
 
 /** Most open cases offered per entity when opening a case from an event. */
 export const MAX_ENTITY_CASES = 5;
+
+/** The server's largest page: app:1.1 also matches every case of app:1.10 to app:1.19. */
+const MAX_TITLE_MATCHES = 500;
 
 /** Open and investigating cases on any of `values`, so an event can join the case already on it. */
 export const entityCasesQuery = (org: string, values: string[]) =>
@@ -81,6 +85,21 @@ export const entityCasesQuery = (org: string, values: string[]) =>
       const out = new Map<string, CaseRow>();
       for (const page of pages) for (const c of page.data?.incidents ?? []) out.set(c.id, c);
       return [...out.values()].sort((a, b) => b.last_alert_at - a.last_alert_at);
+    },
+    staleTime: LIVE_STALE_TIME,
+  });
+
+/** The open case with exactly this title; the server matches part of a title, so more than one can answer. */
+export const titledCaseQuery = (org: string, title: string) =>
+  queryOptions({
+    queryKey: securityCaseKeys.titled(org, title),
+    queryFn: async (): Promise<CaseRow | null> => {
+      const { data } = await securityCases.searchCases(org, {
+        q: title,
+        status: ["open", "acknowledged"],
+        limit: MAX_TITLE_MATCHES,
+      });
+      return data?.incidents?.find((c) => c.title === title) ?? null;
     },
     staleTime: LIVE_STALE_TIME,
   });

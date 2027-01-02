@@ -77,6 +77,25 @@ describe("evidenceKeyFields", () => {
     ]);
   });
 
+  it("reads a vulnerability finding by its CVE, package, image and severity", () => {
+    const raw = {
+      last_seen: 1796710580518000,
+      o2_vuln_digest: "sha256:02fe",
+      o2_vuln_cve: "CVE-2026-55200",
+      o2_vuln_package: "zlib",
+      o2_vuln_installed: "1.2",
+      o2_vuln_fixed: "",
+      o2_vuln_image: "web:1",
+      o2_vuln_severity: "CRITICAL",
+    };
+    expect(evidenceKeyFields(event({ raw })).map((f) => [f.key, f.value])).toEqual([
+      ["cve", "CVE-2026-55200"],
+      ["package", "zlib 1.2"],
+      ["severity", "critical"],
+      ["image", "web:1"],
+    ]);
+  });
+
   it("falls back to the first populated columns when nothing is recognised", () => {
     expect(
       evidenceFallbackFields({ _timestamp: 1, zo_rn: 1, a: "x", b: "", c: { d: 1 }, e: 2 }),

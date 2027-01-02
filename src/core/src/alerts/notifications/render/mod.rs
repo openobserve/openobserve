@@ -420,6 +420,7 @@ mod tests {
                 ("cpu".into(), "92.5".into()),
             ]],
             row_lines: None,
+            rows_beyond: None,
             severity: Some(AlertLevel::Critical),
             unknown_variables: vec![],
         }
