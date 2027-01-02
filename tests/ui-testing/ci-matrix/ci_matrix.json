@@ -291,6 +291,7 @@
       "dashboard-panel-time-config-behavior.spec.js",
       "dashboard-panel-time-url-priority.spec.js",
       "dashboard-refresh-button.spec.js",
+      "dashboard-promql-refresh-cache.spec.js",
       "dashboard-refresh-without-cache.spec.js",
       "dashboard-time-range-apply.spec.js",
       "maxquery.spec.js",
