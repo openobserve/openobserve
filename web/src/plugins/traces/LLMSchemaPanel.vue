@@ -26,8 +26,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <LLMPanelCard :title="displayTitle">
-    <template v-if="panel.alert" #actions>
+    <template v-if="panel.alert || $slots.actions" #actions>
+      <slot name="actions" />
       <CreateAlertAction
+        v-if="panel.alert"
         variant="icon"
         source="ai"
         :build="buildAlert"

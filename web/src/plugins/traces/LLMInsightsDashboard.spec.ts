@@ -41,7 +41,9 @@ const mockRouterPush = vi.fn();
 const mockRouterReplace = vi.fn(() => Promise.resolve());
 const mockListAgents = vi.fn();
 const mockListVersionsForCompare = vi.fn();
-const mockRouterResolve = vi.fn(() => ({ href: "/traces" }));
+const mockRouterResolve = vi.fn((_location: { query: { query: string; tab: string } }) => ({
+  href: "/traces",
+}));
 // Mutable per test; the default (set in beforeEach) is `?type=stream`.
 const mockRouteQuery: Record<string, string> = {};
 
@@ -188,7 +190,13 @@ vi.mock("vuex", async (importOriginal) => {
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, flushPromises, enableAutoUnmount, config as vtuConfig } from "@vue/test-utils";
+import {
+  mount,
+  flushPromises,
+  enableAutoUnmount,
+  config as vtuConfig,
+  type VueWrapper,
+} from "@vue/test-utils";
 import { createStore } from "vuex";
 import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
 import AiCancelView from "@/enterprise/components/AIObservability/AiCancelView.vue";
@@ -264,6 +272,16 @@ function mountDashboard(
         },
         KpiSparkline: { template: '<div data-test="kpi-sparkline" />' },
         LLMDataHealthStrip: { template: '<div data-test="llm-data-health-strip" />' },
+        LLMInsightsUsageTab: {
+          props: ["kind", "refreshKey"],
+          emits: ["drill", "rows"],
+          template:
+            '<div data-test="llm-usage-tab" :data-kind="kind" :data-refresh="refreshKey" />',
+        },
+        LLMInsightsModelsTab: { template: '<div data-test="llm-models-tab" />' },
+        LLMInsightsCostTab: { template: '<div data-test="llm-cost-tab" />' },
+        LLMInsightsToolsTab: { template: '<div data-test="llm-tools-tab" />' },
+        LLMInsightsPromptsTab: { template: '<div data-test="llm-prompts-tab" />' },
         LLMInsightsSkeleton: { template: '<div data-test="llm-insights-skeleton" />' },
         ReleaseWatchCard: {
           props: ["variants"],
@@ -1609,6 +1627,137 @@ describe("LLMInsightsDashboard — traces chart drill", () => {
     });
     expect(state.traceListSelection).toMatchObject({ seriesValue: "execute_tool grep" });
     expect(state.traceListTitle).toContain('"series":"execute_tool grep failed (no error text)"');
+  });
+});
+
+describe("LLMInsightsDashboard — tabs", () => {
+  const drill = { spanSql: "gen_ai_skill_name = 'alpha'", title: "Skill alpha" };
+  const state = (w: VueWrapper) => (w.vm as any).$.setupState;
+
+  async function mountOn(tab?: string) {
+    if (tab) mockRouteQuery.tab = tab;
+    mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
+    mockHasLoadedOnce.value = true;
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("opens on Overview without a tab, and on Overview for an unknown one", async () => {
+    let wrapper = await mountOn();
+    expect(state(wrapper).activeTab).toBe("overview");
+    expect(wrapper.find("[data-test='llm-insights-tabs']").exists()).toBe(true);
+    expect(wrapper.find("[data-test='llm-insights-kpi-cost']").exists()).toBe(true);
+    wrapper.unmount();
+
+    wrapper = await mountOn("nope");
+    expect(state(wrapper).activeTab).toBe("overview");
+  });
+
+  it("opens the tab in the URL, and runs no Overview query there", async () => {
+    mockFetchAll.mockClear();
+    const wrapper = await mountOn("mcp");
+    expect(wrapper.find("[data-test='llm-usage-tab']").attributes("data-kind")).toBe("mcp");
+    expect(wrapper.find("[data-test='llm-insights-kpi-cost']").exists()).toBe(false);
+    expect(mockFetchAll).not.toHaveBeenCalled();
+  });
+
+  it("keeps the tab in the URL and drops it on Overview", async () => {
+    const wrapper = await mountOn();
+    state(wrapper).activeTab = "skills";
+    await flushPromises();
+    expect((mockRouterReplace.mock.calls.at(-1) as any[])[0].query.tab).toBe("skills");
+    expect(wrapper.find("[data-test='llm-usage-tab']").attributes("data-kind")).toBe("skills");
+
+    state(wrapper).activeTab = "overview";
+    await flushPromises();
+    expect((mockRouterReplace.mock.calls.at(-1) as any[])[0].query).not.toHaveProperty("tab");
+  });
+
+  it("re-queries the open tab on Refresh and the Overview when it next opens", async () => {
+    const wrapper = await mountOn("models");
+    mockFetchAll.mockClear();
+    await (wrapper.vm as any).refresh(undefined, undefined, true);
+    await flushPromises();
+    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(state(wrapper).tabRefreshKey).toBe(1);
+
+    state(wrapper).activeTab = "overview";
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the trace list on a tab row's span predicate", async () => {
+    const wrapper = await mountOn("skills");
+    wrapper.findComponent('[data-test="llm-usage-tab"]').vm.$emit("rows", drill);
+    await flushPromises();
+
+    expect(state(wrapper).traceListOpen).toBe(true);
+    expect(state(wrapper).traceListSelection).toMatchObject({
+      spanSql: drill.spanSql,
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+    });
+    expect(state(wrapper).traceListTitle).toBe("Skill alpha");
+  });
+
+  // MCP calls need no GenAI operation, so a window of only MCP calls has no GenAI requests.
+  it("keeps the tab row over the first-run empty state, so MCP stays reachable", async () => {
+    mockKpi.value = { ...mockKpi.value, requestCount: 0, traceCount: 0 };
+    mockHasLoadedOnce.value = true;
+    mockGetStreams.mockResolvedValue({
+      list: [{ name: "default", settings: { is_llm_stream: true } }],
+    });
+    mockStreamsLoaded.value = true;
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
+    expect(wrapper.find("[data-test='llm-insights-tabs']").exists()).toBe(true);
+
+    state(wrapper).activeTab = "mcp";
+    await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='llm-usage-tab']").exists()).toBe(true);
+  });
+
+  it("shows no tabs when the org has no LLM stream", async () => {
+    mockGetStreams.mockResolvedValue({ list: [] });
+    mockStreamsLoaded.value = true;
+    const wrapper = mountDashboard();
+    await (wrapper.vm as any).refresh(undefined, undefined, false);
+    await flushPromises();
+    expect(wrapper.find("[data-test='llm-insights-tabs']").exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-usage-tab"]').exists()).toBe(false);
+  });
+
+  it("carries the span predicate into Open in Traces", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const wrapper = mountDashboard();
+    await flushPromises();
+    state(wrapper).traceListSelection = { startTime: 1, endTime: 2, spanSql: drill.spanSql };
+    state(wrapper).openTraceListInTraces();
+
+    const query = (mockRouterResolve.mock.calls.at(-1) as any[])[0].query.query;
+    expect(b64DecodeUnicode(query)).toBe(drill.spanSql);
+    open.mockRestore();
+  });
+
+  it("opens scoped usage in Spans so the trace-level scope subquery can run", async () => {
+    mockRouteQuery.q = "user_id = 'demo'";
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const wrapper = await mountOn("mcp");
+    wrapper.findComponent('[data-test="llm-usage-tab"]').vm.$emit("rows", drill);
+    await flushPromises();
+    wrapper.findComponent({ name: "LLMTraceListDrawer" }).vm.$emit("open-in-traces");
+
+    const { query } = mockRouterResolve.mock.lastCall![0];
+    expect(query.tab).toBe("spans");
+    expect(b64DecodeUnicode(query.query)).toBe(
+      `trace_id IN (SELECT trace_id FROM "default" WHERE (user_id = 'demo')) AND ${drill.spanSql}`,
+    );
+    open.mockRestore();
   });
 });
 

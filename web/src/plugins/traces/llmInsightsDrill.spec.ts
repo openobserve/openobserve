@@ -109,6 +109,26 @@ describe("traceListSql", () => {
     );
   });
 
+  it("selects the traces with a span matching spanSql, in place of a series", () => {
+    const spanSql = "gen_ai_skill_name = 'alpha' AND gen_ai_operation_name = 'execute_tool'";
+    const sel = {
+      startTime: 0,
+      endTime: 1,
+      spanSql,
+      seriesSql: "gen_ai_tool_name",
+      seriesValue: "g",
+    };
+    const sql = traceListSql("s", sel, "");
+    expect(sql).toContain(`HAVING max(CASE WHEN ${spanSql} THEN 1 ELSE 0 END) = 1`);
+    expect(sql).not.toContain("gen_ai_tool_name = 'g'");
+    expect(traceListSql("s", { ...sel, errored: true }, "")).toContain(
+      `HAVING max(CASE WHEN ${spanSql} AND span_status = 'ERROR' THEN 1 ELSE 0 END) = 1`,
+    );
+    expect(traceCandidatesSql("s", sel, "service_name = 'demo'")).toContain(
+      `WHERE (service_name = 'demo') AND (${spanSql})`,
+    );
+  });
+
   it("has no HAVING for a whole-window list", () => {
     expect(traceListSql("s", { startTime: 0, endTime: 1 }, "")).not.toContain("HAVING");
   });

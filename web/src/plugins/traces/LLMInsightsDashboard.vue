@@ -62,7 +62,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #version-action>
         <OButton
           v-if="
-            genAiAgentMappingAccess.allowed && canCompare && !compareMode && !aiObsLock.locked.value
+            genAiAgentMappingAccess.allowed &&
+            canCompare &&
+            !compareMode &&
+            !aiObsLock.locked.value &&
+            activeTab === 'overview'
           "
           variant="outline"
           size="sm"
@@ -82,7 +86,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <template #trailing>
         <OTooltip
-          v-if="aiObsLock.locked.value && genAiAgentMappingAccess.visible && !compareMode"
+          v-if="
+            aiObsLock.locked.value &&
+            genAiAgentMappingAccess.visible &&
+            !compareMode &&
+            activeTab === 'overview'
+          "
           :content="aiObsLock.lockedReason.value"
         >
           <span class="inline-flex">
@@ -100,7 +109,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- A build that offers Agent mode but isn't entitled shows the entry locked instead of hiding it. -->
         <OButton
           v-else-if="
-            genAiAgentMappingAccess.visible && !genAiAgentMappingAccess.allowed && !compareMode
+            genAiAgentMappingAccess.visible &&
+            !genAiAgentMappingAccess.allowed &&
+            !compareMode &&
+            activeTab === 'overview'
           "
           variant="outline"
           size="sm"
@@ -192,6 +204,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="llm-insights"
     />
 
+    <!-- Under the scope bar and banners: the scope applies to every tab. Compare replaces the tabs. -->
+    <div v-if="showTabs" class="px-page-edge shrink-0">
+      <OTabs
+        :model-value="activeTab"
+        dense
+        bordered
+        :aria-label="t('llmInsightsTabs.label')"
+        data-test="llm-insights-tabs"
+        @update:model-value="(v) => (activeTab = parseInsightsTab(v))"
+      >
+        <OTab
+          v-for="tab in INSIGHTS_TABS"
+          :key="tab"
+          :name="tab"
+          :aria-label="t(`llmInsightsTabs.tabs.${tab}`)"
+          :data-test="`llm-insights-tabs-${tab}`"
+        >
+          <OIcon :name="INSIGHTS_TAB_ICONS[tab]" size="sm" class="shrink-0" />
+          <span :class="tab === activeTab ? '' : 'max-md:hidden'">{{
+            t(`llmInsightsTabs.tabs.${tab}`)
+          }}</span>
+        </OTab>
+      </OTabs>
+    </div>
+
     <VersionCompareView
       v-if="genAiAgentMappingAccess.allowed && compareMode"
       pickers-target="#llm-insights-compare-pickers"
@@ -254,57 +291,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <!-- Consolidated empty state — single OEmptyState covers all three
-         "no data" shapes (no LLM streams in the org, the active stream has
-         no gen_ai_* fields, or the time window returned nothing). The page
-         doesn't expose a search/filter widget, so we never set `:filtered`.
-         Its actions open a specific integration guide: the one whose docs
-         page the user came from (first), the coding-agent setup, then all
-         integrations, with the most-read guides as chips underneath. -->
-      <div
-        v-else-if="isEmpty"
-        class="px-page-edge flex min-h-0 flex-1 items-center justify-center"
-        data-test="llm-insights-empty"
-      >
-        <OEmptyState
-          size="hero"
-          preset="no-llm-insights"
-          :actions="emptyStateActions"
-          @action="onEmptyAction"
-        >
-          <template #extra>
-            <div
-              class="flex flex-wrap items-center justify-center gap-2"
-              data-test="llm-insights-empty-integrations"
-            >
-              <span class="text-text-secondary text-compact">
-                {{ t("emptyState.noLLMInsights.startFrom") }}
-              </span>
-              <EmptyStateIngestionChip
-                v-for="integration in popularIntegrations"
-                :key="integration.routeName"
-                :data-test="`o2-empty-state-action-integration-${integration.slug}`"
-                :data-empty-state-action="`integration-${integration.slug}`"
-                @click="onEmptyAction(`integration-${integration.slug}`)"
-              >
-                <img
-                  v-if="integration.logo"
-                  :src="integration.logo"
-                  alt=""
-                  class="size-3.5 shrink-0 object-contain"
-                />
-                {{ integration.name }}
-              </EmptyStateIngestionChip>
-            </div>
-          </template>
-        </OEmptyState>
-      </div>
-
       <!-- Agent tab with no agents in the window — its own empty state (reuses
          the same constellation illustration) rather than bare text, with a way
          back to the Stream tab. -->
       <div
-        v-else-if="agentEmpty"
+        v-else-if="!isEmpty && agentEmpty"
         class="px-page-edge flex min-h-0 flex-1 items-center justify-center"
         data-test="llm-insights-agent-empty"
       >
@@ -319,8 +310,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <div v-else-if="largeStreamBytes !== null" class="px-page-edge flex-1 overflow-y-auto pb-3">
-        <KpiCardRow :columns="5" class="mt-2.5 mb-2.5">
+      <div
+        v-else-if="!isEmpty && largeStreamBytes !== null"
+        class="px-page-edge flex-1 overflow-y-auto pb-3"
+      >
+        <KpiCardRow v-if="activeTab === 'overview'" :columns="5" class="mt-2.5 mb-2.5">
           <div
             v-for="card in kpiCards"
             :key="card.id"
@@ -341,7 +335,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </KpiCardRow>
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
+        <div
+          v-if="activeTab === 'overview'"
+          class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1"
+        >
           <div
             v-for="panel in LLM_INSIGHTS_PANELS"
             :key="panel.id"
@@ -358,212 +355,307 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </div>
+        <div
+          v-else
+          class="bg-card-glass-bg rounded-default border-border-default text-text-muted mt-2.5 flex h-60 items-center justify-center border text-sm"
+          data-test="llm-insights-not-run"
+        >
+          {{ t("aiObservability.largeStream.notRun") }}
+        </div>
       </div>
 
-      <div v-else class="px-page-edge flex-1 overflow-y-auto pb-3">
-        <!-- AI data health: hidden when every check passes. -->
-        <LLMDataHealthStrip
-          :health="dataHealth"
-          :loading="dataHealthLoading"
-          :error="dataHealthError"
-          :stream="effectiveStream"
-          :checked-window="dataHealthWindow"
-          :samples="dataHealthSamples"
-          :samples-loading="dataHealthSamplesLoading"
-          @rerun="loadDataHealth(true)"
-          @load-samples="fetchSamples"
-          @view-trace="onViewTrace"
-        />
-        <!-- A new agent version against the previous one. Enterprise only. -->
-        <ReleaseWatchCard
-          v-if="
-            genAiAgentMappingAccess.allowed && filterMode === 'agent' && releaseVariants.length > 1
-          "
-          :variants="releaseVariants"
-          :stream="effectiveStream"
-          class="mt-2.5"
-          @open-compare="(p) => enterCompareMode({ a: p.prev.version!, b: p.next.version! })"
-        />
-        <!-- KPI strip: keep a skeleton until the first KPI result lands so the
+      <div v-else class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
+        <template v-if="activeTab === 'overview'">
+          <div
+            v-if="isEmpty"
+            class="flex flex-1 items-center justify-center"
+            data-test="llm-insights-empty"
+          >
+            <OEmptyState
+              size="hero"
+              preset="no-llm-insights"
+              :actions="emptyStateActions"
+              @action="onEmptyAction"
+            >
+              <template #extra>
+                <div
+                  class="flex flex-wrap items-center justify-center gap-2"
+                  data-test="llm-insights-empty-integrations"
+                >
+                  <span class="text-text-secondary text-compact">
+                    {{ t("emptyState.noLLMInsights.startFrom") }}
+                  </span>
+                  <EmptyStateIngestionChip
+                    v-for="integration in popularIntegrations"
+                    :key="integration.routeName"
+                    :data-test="`o2-empty-state-action-integration-${integration.slug}`"
+                    :data-empty-state-action="`integration-${integration.slug}`"
+                    @click="onEmptyAction(`integration-${integration.slug}`)"
+                  >
+                    <img
+                      v-if="integration.logo"
+                      :src="integration.logo"
+                      alt=""
+                      class="size-3.5 shrink-0 object-contain"
+                    />
+                    {{ integration.name }}
+                  </EmptyStateIngestionChip>
+                </div>
+              </template>
+            </OEmptyState>
+          </div>
+          <div v-else class="shrink-0">
+            <!-- AI data health: hidden when every check passes. -->
+            <LLMDataHealthStrip
+              :health="dataHealth"
+              :loading="dataHealthLoading"
+              :error="dataHealthError"
+              :stream="effectiveStream"
+              :checked-window="dataHealthWindow"
+              :samples="dataHealthSamples"
+              :samples-loading="dataHealthSamplesLoading"
+              @rerun="loadDataHealth(true)"
+              @load-samples="fetchSamples"
+              @view-trace="onViewTrace"
+            />
+            <!-- A new agent version against the previous one. Enterprise only. -->
+            <ReleaseWatchCard
+              v-if="
+                genAiAgentMappingAccess.allowed &&
+                filterMode === 'agent' &&
+                releaseVariants.length > 1
+              "
+              :variants="releaseVariants"
+              :stream="effectiveStream"
+              class="mt-2.5"
+              @open-compare="(p) => enterCompareMode({ a: p.prev.version!, b: p.next.version! })"
+            />
+            <!-- KPI strip: keep a skeleton until the first KPI result lands so the
            cards never flash zeros. The panels below render regardless, so
            their queries fire in parallel with the KPI fetch. -->
-        <LLMInsightsSkeleton v-if="kpiLoading || !hasLoadedOnce" kpi-only class="mb-2.5" />
-        <!-- KPI Cards Row -->
-        <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
-          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the stretched button inside is the keyboard control and its click bubbles here -->
-          <div
-            v-for="card in kpiCards"
-            :key="card.id"
-            :data-test="`llm-insights-kpi-${card.id}`"
-            class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
-            @click="openKpiTraces(card)"
-          >
-            <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
-            <button
-              type="button"
-              class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
-              :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
-              :data-test="`llm-insights-kpi-${card.id}-open`"
-            />
-            <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
+            <LLMInsightsSkeleton v-if="kpiLoading || !hasLoadedOnce" kpi-only class="mb-2.5" />
+            <!-- KPI Cards Row -->
+            <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions, vuejs-accessibility/click-events-have-key-events -- the stretched button inside is the keyboard control and its click bubbles here -->
+              <div
+                v-for="card in kpiCards"
+                :key="card.id"
+                :data-test="`llm-insights-kpi-${card.id}`"
+                class="bg-card-glass-bg rounded-default border-border-default hover:border-border-strong hover:bg-surface-subtle relative flex min-w-0 cursor-pointer flex-col gap-1 border px-3.5 py-2.5 transition-colors max-lg:shrink-0 max-lg:basis-auto max-lg:gap-0.5 max-lg:px-2 max-lg:py-1.5"
+                @click="openKpiTraces(card)"
+              >
+                <!-- Stretched behind the content so the note stays a sibling control; its click bubbles to the tile. -->
+                <button
+                  type="button"
+                  class="rounded-default focus-visible:outline-focus-ring-accent absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
+                  :aria-labelledby="`llm-kpi-${card.id}-label llm-kpi-${card.id}-value`"
+                  :data-test="`llm-insights-kpi-${card.id}-open`"
+                />
+                <!-- P95 rides its own (slower) query — skeleton the WHOLE card while
                it loads, matching the initial strip skeleton tile (see
                LLMInsightsSkeleton). Its sparkline comes from the histogram, but
                showing a chart before the number reads as ready, so we hold both. -->
-            <template v-if="card.loading">
-              <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
-              <div class="relative mb-1 flex items-center justify-between gap-2">
-                <OSkeleton type="text" class="h-3 w-[60%]" />
-                <OSkeleton type="text" class="h-6 w-6 shrink-0" />
-              </div>
-              <OSkeleton type="text" class="relative h-6 w-[55%]" />
-            </template>
-            <template v-else>
-              <!-- The label stays visible at every width; a compact tile
+                <template v-if="card.loading">
+                  <span :id="`llm-kpi-${card.id}-label`" class="sr-only">{{ card.label }}</span>
+                  <div class="relative mb-1 flex items-center justify-between gap-2">
+                    <OSkeleton type="text" class="h-3 w-[60%]" />
+                    <OSkeleton type="text" class="h-6 w-6 shrink-0" />
+                  </div>
+                  <OSkeleton type="text" class="relative h-6 w-[55%]" />
+                </template>
+                <template v-else>
+                  <!-- The label stays visible at every width; a compact tile
                  without it is a bare number. -->
-              <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
-                <div
-                  :id="`llm-kpi-${card.id}-label`"
-                  class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
-                >
-                  <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
-                    <OTruncatedText
-                      as="div"
-                      class="text-2xs text-text-secondary leading-normal font-semibold"
+                  <div class="relative flex flex-col gap-1 max-lg:gap-0.5">
+                    <div
+                      :id="`llm-kpi-${card.id}-label`"
+                      class="mb-1 flex items-center justify-between gap-2 max-lg:mb-0"
                     >
-                      {{ card.label }}
-                    </OTruncatedText>
-                  </OTooltip>
-                  <span
-                    class="rounded-default bg-surface-subtle text-text-secondary inline-flex h-6 w-6 shrink-0 items-center justify-center"
-                  >
-                    <OIcon :name="card.icon" size="sm" />
-                  </span>
-                </div>
-                <div
-                  :id="`llm-kpi-${card.id}-value`"
-                  class="flex items-baseline gap-[0.2rem]"
-                  data-test="llm-insights-kpi-value"
-                >
-                  <span
-                    v-if="card.prefix"
-                    class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
-                    >{{ card.prefix }}</span
-                  >
-                  <span class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg">
-                    {{ card.value }}
-                  </span>
-                  <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
-                    {{ card.unit }}
-                  </span>
-                </div>
-                <OButton
-                  v-if="card.note && card.onNote"
-                  variant="link"
-                  class="text-2xs self-start text-start"
-                  :data-test="card.noteTestId"
-                  @click.stop="card.onNote"
-                >
-                  <span
-                    :class="
-                      card.noteTone === 'warning'
-                        ? 'text-status-warning-text'
-                        : 'text-text-secondary'
-                    "
-                    >{{ card.note }}</span
-                  >
-                  <OTooltip v-if="card.noteTooltip" :content="card.noteTooltip" />
-                </OButton>
-                <span
-                  v-else-if="card.note"
-                  class="text-2xs text-text-secondary"
-                  :data-test="card.noteTestId"
-                  >{{ card.note }}</span
-                >
+                      <OTooltip :content="card.tooltip" :disabled="!card.tooltip">
+                        <OTruncatedText
+                          as="div"
+                          class="text-2xs text-text-secondary leading-normal font-semibold"
+                        >
+                          {{ card.label }}
+                        </OTruncatedText>
+                      </OTooltip>
+                      <span
+                        class="rounded-default bg-surface-subtle text-text-secondary inline-flex h-6 w-6 shrink-0 items-center justify-center"
+                      >
+                        <OIcon :name="card.icon" size="sm" />
+                      </span>
+                    </div>
+                    <div
+                      :id="`llm-kpi-${card.id}-value`"
+                      class="flex items-baseline gap-[0.2rem]"
+                      data-test="llm-insights-kpi-value"
+                    >
+                      <span
+                        v-if="card.prefix"
+                        class="text-text-secondary text-lg leading-none font-bold max-lg:text-base"
+                        >{{ card.prefix }}</span
+                      >
+                      <span
+                        class="text-text-secondary text-2xl leading-none font-bold max-lg:text-lg"
+                      >
+                        {{ card.value }}
+                      </span>
+                      <span v-if="card.unit" class="text-compact text-text-secondary font-semibold">
+                        {{ card.unit }}
+                      </span>
+                    </div>
+                    <OButton
+                      v-if="card.note && card.onNote"
+                      variant="link"
+                      class="text-2xs self-start text-start"
+                      :data-test="card.noteTestId"
+                      @click.stop="card.onNote"
+                    >
+                      <span
+                        :class="
+                          card.noteTone === 'warning'
+                            ? 'text-status-warning-text'
+                            : 'text-text-secondary'
+                        "
+                        >{{ card.note }}</span
+                      >
+                      <OTooltip v-if="card.noteTooltip" :content="card.noteTooltip" />
+                    </OButton>
+                    <span
+                      v-else-if="card.note"
+                      class="text-2xs text-text-secondary"
+                      :data-test="card.noteTestId"
+                      >{{ card.note }}</span
+                    >
+                  </div>
+                  <div class="relative mt-auto h-8 max-lg:hidden">
+                    <KpiSparkline
+                      v-if="card.sparkData && card.sparkData.length > 1"
+                      :data="card.sparkData"
+                      :color="card.sparkColor"
+                      :height="32"
+                    />
+                  </div>
+                </template>
               </div>
-              <div class="relative mt-auto h-8 max-lg:hidden">
-                <KpiSparkline
-                  v-if="card.sparkData && card.sparkData.length > 1"
-                  :data="card.sparkData"
-                  :color="card.sparkColor"
-                  :height="32"
-                />
-              </div>
-            </template>
-          </div>
-        </KpiCardRow>
+            </KpiCardRow>
 
-        <!-- Trend panels (config-driven). The key carries the panel-cache id
+            <!-- Trend panels (config-driven). The key carries the panel-cache id
            (stream + agent + window), so changing tab / agent / time range
            REMOUNTS each panel. That remount is deliberate: PanelSchemaRenderer
            only consults its IndexedDB cache on mount (runCount === 0), so a
            remount is what lets it restore an already-fetched result instead of
            re-querying. Same selection + window → instant cache hit; a new one →
            a clean miss that fetches. -->
-        <!-- One column below xl: at 1024 px a half-width panel leaves its table too narrow. -->
-        <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
-          <div
-            v-for="panel in LLM_INSIGHTS_PANELS"
-            :key="`${panel.id}::${panelCacheDashboardId}`"
-            class="flex min-w-0 flex-col *:flex-1"
-            :class="
-              panel.layout.colSpan === 2 || tableSpansRow(panel.id)
-                ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1'
-                : ''
-            "
-          >
-            <!-- Table panels use OTable (interactive, app-navigation) — matches
+            <!-- One column below xl: at 1024 px a half-width panel leaves its table too narrow. -->
+            <div class="grid grid-cols-1 gap-2.5 xl:grid-cols-2 xl:@max-4xl/page:grid-cols-1">
+              <div
+                v-for="panel in LLM_INSIGHTS_PANELS"
+                :key="`${panel.id}::${panelCacheDashboardId}`"
+                class="flex min-w-0 flex-col *:flex-1"
+                :class="
+                  panel.layout.colSpan === 2 || tableSpansRow(panel.id)
+                    ? 'xl:col-span-2 xl:@max-4xl/page:col-span-1'
+                    : ''
+                "
+              >
+                <!-- Table panels use OTable (interactive, app-navigation) — matches
                the other AI Observability tables; every chart panel renders
                through the shared dashboards engine (PanelSchemaRenderer). -->
-            <!-- Errors by message: a row click lists the traces with that error. -->
-            <LLMTopErrorsTable
-              v-if="panel.type === 'error-table'"
-              :panel="panel"
-              :stream-name="effectiveStream"
+                <!-- Errors by message: a row click lists the traces with that error. -->
+                <LLMTopErrorsTable
+                  v-if="panel.type === 'error-table'"
+                  :panel="panel"
+                  :stream-name="effectiveStream"
+                  :start-time="startTime"
+                  :end-time="endTime"
+                  :agent-filter="scopeClause"
+                  @drill="onDrill"
+                  @empty="(e: boolean) => (emptyTables[panel.id] = e)"
+                />
+                <!-- The failing-tools ranking: a table, a row click lists the failed traces. -->
+                <LLMFailingToolsTable
+                  v-else-if="panel.type === 'tool-table'"
+                  :panel="panel"
+                  :stream-name="effectiveStream"
+                  :start-time="startTime"
+                  :end-time="endTime"
+                  :agent-filter="scopeClause"
+                  @drill="onDrill"
+                  @empty="(e: boolean) => (emptyTables[panel.id] = e)"
+                />
+                <LLMSchemaPanel
+                  v-else
+                  :panel="panel"
+                  :streamName="effectiveStream"
+                  :startTime="startTime"
+                  :endTime="endTime"
+                  :agent-filter="scopeClause"
+                  :dashboard-id="panelCacheDashboardId"
+                  :folder-id="PANEL_CACHE_FOLDER"
+                  :alert-agent="effectiveAgent?.name ?? null"
+                  @drill="onDrill"
+                />
+              </div>
+            </div>
+
+            <!-- Below the trends: it breaks the cost trend down. -->
+            <LLMCostAttribution
+              :stream="effectiveStream"
+              :scope="scopeClause"
               :start-time="startTime"
               :end-time="endTime"
-              :agent-filter="scopeClause"
-              @drill="onDrill"
-              @empty="(e: boolean) => (emptyTables[panel.id] = e)"
+              class="mt-2.5"
+              @filter="openAttributionTraces"
             />
-            <!-- The failing-tools ranking: a table, a row click lists the failed traces. -->
-            <LLMFailingToolsTable
-              v-else-if="panel.type === 'tool-table'"
-              :panel="panel"
-              :stream-name="effectiveStream"
-              :start-time="startTime"
-              :end-time="endTime"
-              :agent-filter="scopeClause"
-              @drill="onDrill"
-              @empty="(e: boolean) => (emptyTables[panel.id] = e)"
-            />
-            <LLMSchemaPanel
-              v-else
-              :panel="panel"
-              :streamName="effectiveStream"
-              :startTime="startTime"
-              :endTime="endTime"
-              :agent-filter="scopeClause"
-              :dashboard-id="panelCacheDashboardId"
-              :folder-id="PANEL_CACHE_FOLDER"
-              :alert-agent="effectiveAgent?.name ?? null"
-              @drill="onDrill"
-            />
-          </div>
-        </div>
 
-        <!-- Below the trends: it breaks the cost trend down. -->
-        <LLMCostAttribution
-          :stream="effectiveStream"
-          :scope="scopeClause"
-          :start-time="startTime"
-          :end-time="endTime"
-          class="mt-2.5"
-          @filter="openAttributionTraces"
-        />
-
-        <!-- Agent behavior signals (loops / failure taxonomy) moved to their own
+            <!-- Agent behavior signals (loops / failure taxonomy) moved to their own
            dedicated "Agent Behavior" page under Monitor. LLM Insights keeps the
            cost/latency/error story; behavior lives beside Agent Graph. -->
+          </div>
+        </template>
+
+        <!-- A tab mounts on first open and queries only while it is shown. Every other tab reads
+         the same scope and window; an empty LLM request window can still hold MCP calls. -->
+        <template v-else-if="effectiveStream">
+          <LLMInsightsUsageTab
+            v-if="activeTab === 'mcp' || activeTab === 'skills'"
+            :key="activeTab"
+            :kind="activeTab"
+            v-bind="tabProps"
+            :agent-mode="filterMode === 'agent'"
+            @drill="onDrill"
+            @rows="onRowDrill"
+          />
+          <LLMInsightsModelsTab
+            v-else-if="activeTab === 'models'"
+            v-bind="tabProps"
+            @drill="onDrill"
+            @rows="onRowDrill"
+            @view-trace="onViewTrace"
+          />
+          <LLMInsightsCostTab
+            v-else-if="activeTab === 'cost'"
+            v-bind="tabProps"
+            @drill="onDrill"
+            @rows="onRowDrill"
+            @view-trace="onViewTrace"
+          />
+          <LLMInsightsToolsTab
+            v-else-if="activeTab === 'tools'"
+            v-bind="tabProps"
+            @drill="onDrill"
+            @rows="onRowDrill"
+            @view-trace="onViewTrace"
+          />
+          <LLMInsightsPromptsTab
+            v-else-if="activeTab === 'prompts'"
+            v-bind="tabProps"
+            @drill="onDrill"
+            @rows="onRowDrill"
+            @view-trace="onViewTrace"
+          />
+        </template>
       </div>
     </AiCancelGate>
 
@@ -604,6 +696,18 @@ import LLMDataHealthStrip from "./LLMDataHealthStrip.vue";
 import AiTraceDrawer from "./AiTraceDrawer.vue";
 import LLMTraceListDrawer from "./LLMTraceListDrawer.vue";
 import LLMCostAttribution from "./LLMCostAttribution.vue";
+import LLMInsightsUsageTab from "./LLMInsightsUsageTab.vue";
+import LLMInsightsModelsTab from "./LLMInsightsModelsTab.vue";
+import LLMInsightsCostTab from "./LLMInsightsCostTab.vue";
+import LLMInsightsToolsTab from "./LLMInsightsToolsTab.vue";
+import LLMInsightsPromptsTab from "./LLMInsightsPromptsTab.vue";
+import {
+  INSIGHTS_TABS,
+  INSIGHTS_TAB_ICONS,
+  parseInsightsTab,
+  type InsightsTab,
+  type TabRowDrill,
+} from "./llmInsightsTabs";
 import LLMFailingToolsTable from "./LLMFailingToolsTable.vue";
 import AiAlertPackDialog from "@/components/alerts/AiAlertPackDialog.vue";
 import ReleaseWatchCard from "@/enterprise/components/AIObservability/ReleaseWatchCard.vue";
@@ -628,6 +732,8 @@ import LLMInsightsSkeleton from "./LLMInsightsSkeleton.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import EmptyStateIngestionChip from "@/lib/core/EmptyState/EmptyStateIngestionChip.vue";
@@ -1352,6 +1458,8 @@ function syncFilterUrl() {
     });
     if (searchQuery.value) query.q = searchQuery.value;
     else delete query.q;
+    if (activeTab.value !== "overview") query.tab = activeTab.value;
+    else delete query.tab;
     return query;
   });
 }
@@ -1380,6 +1488,37 @@ function openTraceList(sel: Partial<TraceListSelection>, title: I18nText) {
     to: timestampToTimezoneDate(selection.startedTo ?? selection.endTime, tz, "MMM d HH:mm"),
   });
   traceListOpen.value = true;
+}
+
+// --- Tabs --------------------------------------------------------------------
+// `?tab=`; absent or unknown is Overview, so links from before the tabs land where they did.
+const activeTab = ref<InsightsTab>(parseInsightsTab(route.query.tab));
+// Bumped by a Refresh: the open tab re-reads the schema and re-queries.
+const tabRefreshKey = ref(0);
+// A Refresh on another tab leaves the Overview's numbers stale until it opens again.
+let overviewStale = false;
+
+const tabProps = computed(() => ({
+  stream: effectiveStream.value,
+  scope: scopeClause.value,
+  startTime: props.startTime,
+  endTime: props.endTime,
+  refreshKey: tabRefreshKey.value,
+  dashboardId: panelCacheDashboardId.value,
+  folderId: PANEL_CACHE_FOLDER,
+}));
+
+watch(activeTab, (tab) => {
+  syncFilterUrl();
+  if (tab !== "overview" || !scopeReady.value) return;
+  const force = overviewStale;
+  overviewStale = false;
+  loadInsights(undefined, undefined, { force });
+});
+
+// A tab row: the traces with any span the row counts.
+function onRowDrill({ title, ...selection }: TabRowDrill) {
+  openTraceList(selection, title);
 }
 
 // A clicked bar or point: its series, inside its time bucket on a time axis.
@@ -1427,9 +1566,10 @@ function openTraceListInTraces() {
   const sel = traceListSelection.value;
   if (!sel) return;
   const series =
-    sel.seriesSql && sel.seriesValue !== undefined
+    sel.spanSql ??
+    (sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
-      : "";
+      : "");
   const where = [
     scopeClause.value,
     series,
@@ -1450,7 +1590,8 @@ function openTraceListInTraces() {
       to: String(sel.startedTo ?? sel.endTime),
       query: b64EncodeUnicode(where),
       org_identifier: store.state.selectedOrganization?.identifier,
-      tab: "traces",
+      // The trace view rejects subqueries; scoped usage links open matching spans instead.
+      tab: sel.spanSql && scopeClause.value ? "spans" : "traces",
     },
   }).href;
   window.open(href, "_blank");
@@ -1561,6 +1702,10 @@ const isEmpty = computed<boolean>(
 // No LLM data at all here: the filter bar has nothing to narrow.
 const emptyOrg = computed(
   () => streamsLoaded.value && (availableStreams.value.length === 0 || streamHasNoLLMFields.value),
+);
+// No trace streams, no tabs; Compare replaces them.
+const showTabs = computed(
+  () => streamsLoaded.value && scopeReady.value && !emptyOrg.value && !compareMode.value,
 );
 
 // The integration guide the user most likely needs: the one whose docs page
@@ -1883,6 +2028,13 @@ async function loadInsights(
     if (largeStreamHold(start, end) !== null) {
       cancelAll();
       resetDataHealth();
+      return;
+    }
+    if (force) tabRefreshKey.value++;
+    // The KPI strip and data health belong to the Overview; another tab runs its own queries.
+    if (activeTab.value !== "overview") {
+      if (force) overviewStale = true;
+      lastRunAt.value = Date.now();
       return;
     }
     // Data health runs alongside (server-cached ~1 min; a manual refresh re-runs it).
