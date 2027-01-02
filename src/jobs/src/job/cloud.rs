@@ -113,22 +113,22 @@ pub fn start() {
     tokio::spawn(run_once_per_interval(
         "no_ingestion_daily",
         DAILY_REPORT_INTERVAL,
-        |_| report_no_ingestion_daily(),
+        report_no_ingestion_daily,
     ));
     tokio::spawn(run_once_per_interval(
         "org_expiry_daily",
         DAILY_REPORT_INTERVAL,
-        |_| report_org_expiry_daily(),
+        report_org_expiry_daily,
     ));
     tokio::spawn(run_once_per_interval(
         "external_contract_expiry",
         EXTERNAL_CONTRACT_CHECK_INTERVAL,
-        |_| check_external_contract_expiry(),
+        check_external_contract_expiry,
     ));
     tokio::spawn(run_once_per_interval(
         "budget_warning",
         BUDGET_WARNING_INTERVAL,
-        |_| send_all_budget_warnings(),
+        send_all_budget_warnings,
     ));
     tokio::spawn(async move { run_ai_quota_check().await });
     tokio::spawn(async move { run_org_domain_ownership_validation().await });
@@ -143,10 +143,10 @@ pub fn start_trial_quota_jobs() {
     });
 }
 
-/// Runs `job` once in each interval on one scheduler node, and passes it the start of the interval.
+/// Runs `job` once in each interval, on one scheduler node. Intervals start on the clock.
 async fn run_once_per_interval<F, Fut>(name: &str, interval_secs: u64, job: F)
 where
-    F: Fn(i64) -> Fut,
+    F: Fn() -> Fut,
     Fut: Future<Output = ()>,
 {
     let key = format!("/cloud/jobs/{name}");
@@ -155,8 +155,8 @@ where
     loop {
         ticker.tick().await;
         match take_due_run(&key, interval_micros, now_micros()).await {
-            Ok(Some(run_at)) => job(run_at).await,
-            Ok(None) => {}
+            Ok(true) => job().await,
+            Ok(false) => {}
             Err(e) => {
                 log::error!("[CLOUD] {name}: could not select the node, skipped this check: {e}")
             }
@@ -164,22 +164,22 @@ where
     }
 }
 
-/// The start of the current interval if this node must run it. It is stored before the run, as a
+/// Whether this node must run the current interval. The run is stored before it starts, as a
 /// reminder that is lost in a crash is better than one that is sent twice.
 async fn take_due_run(
     key: &str,
     interval_micros: i64,
     now: i64,
-) -> Result<Option<i64>, infra::errors::Error> {
+) -> Result<bool, infra::errors::Error> {
     let Some((last, _)) = job_owner::take_ownership(key).await? else {
-        return Ok(None);
+        return Ok(false);
     };
-    let run_at = now - now % interval_micros;
-    if run_at <= last {
-        return Ok(None);
+    let interval_start = now - now % interval_micros;
+    if interval_start <= last {
+        return Ok(false);
     }
-    job_owner::update_offset(key, last, run_at).await?;
-    Ok(Some(run_at))
+    job_owner::update_offset(key, last, interval_start).await?;
+    Ok(true)
 }
 
 async fn run_org_domain_ownership_validation() {
@@ -223,10 +223,13 @@ async fn run_org_domain_ownership_validation() {
     }
 }
 
-async fn report_no_ingestion_period(run_at: i64) {
-    report_org_no_ingestion(run_at, 24, "24hr").await;
-    report_org_no_ingestion(run_at, 24 * 7, "7d").await;
-    report_org_no_ingestion(run_at, 24 * 13, "13d").await;
+/// Counts back from the start of the hour, so the checked hours of two runs do not overlap.
+async fn report_no_ingestion_period() {
+    let now = now_micros();
+    let current_hour = now - now % hour_micros(1);
+    report_org_no_ingestion(current_hour, 24, "24hr").await;
+    report_org_no_ingestion(current_hour, 24 * 7, "7d").await;
+    report_org_no_ingestion(current_hour, 24 * 13, "13d").await;
 }
 
 async fn report_to_segment(event: &str, org_id: &str, duration: &str) {
@@ -263,16 +266,15 @@ async fn report_to_segment(event: &str, org_id: &str, duration: &str) {
         .await;
 }
 
-/// Counts back from `run_at`, not from now, so the checked hours of two runs do not overlap.
-async fn report_org_no_ingestion(run_at: i64, start_hour: i64, duration: &str) {
+async fn report_org_no_ingestion(current_hour: i64, start_hour: i64, duration: &str) {
     let h_start_micro = hour_micros(start_hour);
     let h_end_micro = hour_micros(start_hour + 1);
 
     log::info!("checking no ingestion for duration {duration}");
 
     let filter = infra::table::organizations::ListFilter {
-        created_after: Some(run_at - h_end_micro),
-        created_before: Some(run_at - h_start_micro),
+        created_after: Some(current_hour - h_end_micro),
+        created_before: Some(current_hour - h_start_micro),
         limit: None,
         exclude_deleted: true,
     };
@@ -1220,11 +1222,12 @@ mod tests {
         let key = format!("/cloud/jobs/test_{}", config::ider::uuid());
         let midnight = 1_700_000_000_000_000 / DAY * DAY;
         for (now, want) in [
-            (midnight + DAY / 2, Some(midnight)),
-            (midnight + DAY / 2 + 1, None),
-            (midnight + DAY - 1, None),
-            (midnight + DAY, Some(midnight + DAY)),
-            (midnight + 4 * DAY + 1, Some(midnight + 4 * DAY)),
+            (midnight + DAY / 2, true),
+            (midnight + DAY / 2 + 1, false),
+            (midnight + DAY - 1, false),
+            (midnight + DAY, true),
+            (midnight + 4 * DAY + 1, true),
+            (midnight + 5 * DAY, true),
         ] {
             assert_eq!(take_due_run(&key, DAY, now).await.unwrap(), want, "{now}");
         }
